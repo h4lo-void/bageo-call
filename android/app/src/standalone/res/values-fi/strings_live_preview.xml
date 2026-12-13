@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Soittaja</string>
+    <string name="lp_who_ai">Tekoäly</string>
+    <string name="lp_who_owner_note">Kerroit tekoälylle</string>
+    <string name="lp_who_carrier">Operaattorin viesti</string>
+    <string name="lp_btn_reject">Hylkää</string>
+    <string name="lp_btn_ai">Anna tekoälyn vastata</string>
+    <string name="lp_btn_me">Vastaa</string>
+    <string name="lp_btn_hangup">Lopeta puhelu</string>
+    <string name="lp_btn_minimize">Pienennä</string>
+    <string name="lp_btn_take_over">Ota puhelu</string>
+    <string name="lp_btn_view">Näytä puhelu</string>
+    <string name="lp_btn_send">Lähetä</string>
+    <string name="lp_btn_tell_ai">Kerro tekoälylle</string>
+    <string name="lp_translate">Käännä</string>
+    <string name="lp_note_hint">Kerro tekoälylle tilanne, esim. olen tänään kotona</string>
+    <string name="lp_note_hint_reply">Mitä tekoälyn pitäisi tietää?</string>
+    <string name="lp_ring_unknown">Tuntematon numero</string>
+    <string name="lp_kind_mobile">Matkapuhelin</string>
+    <string name="lp_kind_landline">Lankapuhelin</string>
+    <string name="lp_kind_toll_free">Maksuton</string>
+    <string name="lp_kind_premium">Erikoishintainen</string>
+    <string name="lp_kind_hidden">Piilotettu numero</string>
+    <string name="lp_last_none">Ei aiempia puheluita</string>
+    <string name="lp_locked_hint">Avaa lukitus nähdäksesi puhelun</string>
+    <string name="lp_ai_listening">Tekoäly kuuntelee</string>
+    <string name="lp_ai_speaking">Tekoäly puhuu</string>
+    <string name="lp_note_dropped_other">Ei välitetty tekoälylle.</string>
+    <string name="lp_note_send_failed">Ei lähetetty. Yritä uudelleen.</string>
+    <string name="lp_evt_ai_live">Tekoäly vastaa</string>
+    <string name="lp_reject_failed">Hylkääminen epäonnistui. Tekoäly vastaa.</string>
+    <string name="lp_answer_failed">Vastaaminen epäonnistui. Yritä uudelleen.</string>
+</resources>

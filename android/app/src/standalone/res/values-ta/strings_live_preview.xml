@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">அழைப்பாளர்</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">நீங்கள் AI-க்குச் சொன்னது</string>
+    <string name="lp_who_carrier">சேவை வழங்குநர் செய்தி</string>
+    <string name="lp_btn_reject">நிராகரி</string>
+    <string name="lp_btn_ai">AI பதிலளிக்கட்டும்</string>
+    <string name="lp_btn_me">பதிலளி</string>
+    <string name="lp_btn_hangup">துண்டி</string>
+    <string name="lp_btn_minimize">சிறிதாக்கு</string>
+    <string name="lp_btn_take_over">ஏற்றுக்கொள்</string>
+    <string name="lp_btn_view">அழைப்பைப் பார்</string>
+    <string name="lp_btn_send">அனுப்பு</string>
+    <string name="lp_btn_tell_ai">AI-க்குச் சொல்</string>
+    <string name="lp_translate">மொழிபெயர்</string>
+    <string name="lp_note_hint">என்ன நடக்கிறது என்பதை AI-க்குச் சொல்லுங்கள், எ.கா. இன்று நான் வீட்டில் இருக்கிறேன்</string>
+    <string name="lp_note_hint_reply">AI என்ன தெரிந்துகொள்ள வேண்டும்?</string>
+    <string name="lp_ring_unknown">தெரியாத எண்</string>
+    <string name="lp_kind_mobile">மொபைல்</string>
+    <string name="lp_kind_landline">லேண்ட்லைன்</string>
+    <string name="lp_kind_toll_free">கட்டணமில்லா</string>
+    <string name="lp_kind_premium">கூடுதல் கட்டணம்</string>
+    <string name="lp_kind_hidden">மறைக்கப்பட்ட எண்</string>
+    <string name="lp_last_none">முந்தைய அழைப்புகள் இல்லை</string>
+    <string name="lp_locked_hint">அழைப்பைப் பார்க்க திறக்கவும்</string>
+    <string name="lp_ai_listening">AI கேட்கிறது</string>
+    <string name="lp_ai_speaking">AI பேசுகிறது</string>
+    <string name="lp_note_dropped_other">AI-க்குத் தெரிவிக்கப்படவில்லை.</string>
+    <string name="lp_note_send_failed">அனுப்பப்படவில்லை. மீண்டும் முயலவும்.</string>
+    <string name="lp_evt_ai_live">AI பதிலளிக்கிறது</string>
+    <string name="lp_reject_failed">நிராகரிக்க முடியவில்லை. AI பதிலளிக்கும்.</string>
+    <string name="lp_answer_failed">ஏற்க முடியவில்லை. மீண்டும் முயலவும்.</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">കോളർ</string>
+    <string name="lp_who_ai">എഐ</string>
+    <string name="lp_who_owner_note">നിങ്ങൾ എഐയോട് പറഞ്ഞു</string>
+    <string name="lp_who_carrier">കാരിയർ സന്ദേശം</string>
+    <string name="lp_btn_reject">നിരസിക്കുക</string>
+    <string name="lp_btn_ai">എഐ മറുപടി നൽകട്ടെ</string>
+    <string name="lp_btn_me">എടുക്കുക</string>
+    <string name="lp_btn_hangup">കട്ട് ചെയ്യുക</string>
+    <string name="lp_btn_minimize">ചെറുതാക്കുക</string>
+    <string name="lp_btn_take_over">ഏറ്റെടുക്കുക</string>
+    <string name="lp_btn_view">കോൾ കാണുക</string>
+    <string name="lp_btn_send">അയയ്ക്കുക</string>
+    <string name="lp_btn_tell_ai">എഐയോട് പറയുക</string>
+    <string name="lp_translate">വിവർത്തനം ചെയ്യുക</string>
+    <string name="lp_note_hint">എന്താണ് നടക്കുന്നതെന്ന് എഐയോട് പറയൂ, ഉദാ. ഇന്ന് ഞാൻ വീട്ടിലുണ്ട്</string>
+    <string name="lp_note_hint_reply">എഐ എന്താണ് അറിയേണ്ടത്?</string>
+    <string name="lp_ring_unknown">അജ്ഞാത നമ്പർ</string>
+    <string name="lp_kind_mobile">മൊബൈൽ</string>
+    <string name="lp_kind_landline">ലാൻഡ്‌ലൈൻ</string>
+    <string name="lp_kind_toll_free">ടോൾ-ഫ്രീ</string>
+    <string name="lp_kind_premium">പ്രീമിയം നിരക്ക്</string>
+    <string name="lp_kind_hidden">മറച്ച നമ്പർ</string>
+    <string name="lp_last_none">മുൻ കോളുകളില്ല</string>
+    <string name="lp_locked_hint">കോൾ കാണാൻ അൺലോക്ക് ചെയ്യുക</string>
+    <string name="lp_ai_listening">എഐ കേൾക്കുന്നു</string>
+    <string name="lp_ai_speaking">എഐ സംസാരിക്കുന്നു</string>
+    <string name="lp_note_dropped_other">എഐക്ക് കൈമാറിയില്ല.</string>
+    <string name="lp_note_send_failed">അയച്ചില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="lp_evt_ai_live">എഐ മറുപടി നൽകുന്നു</string>
+    <string name="lp_reject_failed">നിരസിക്കാനായില്ല. എഐ മറുപടി നൽകും.</string>
+    <string name="lp_answer_failed">എടുക്കാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+</resources>

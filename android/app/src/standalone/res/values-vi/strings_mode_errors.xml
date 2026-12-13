@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Mô-đun hệ thống của Bageo không chạy. Hãy khởi động lại điện thoại rồi thử lại.</string>
+    <string name="sa_mode_err_in_call">Bạn đang trong cuộc gọi. Hãy cúp máy rồi thử lại.</string>
+    <string name="sa_mode_err_busy">Vẫn đang chuyển. Vui lòng chờ chút.</string>
+    <string name="sa_mode_err_save">Không lưu được thay đổi. Hãy thử lại.</string>
+    <string name="sa_mode_err_dialer">Không đặt được Bageo làm ứng dụng điện thoại mặc định. Hãy thử lại.</string>
+    <string name="sa_mode_err_screening">Không đặt được Bageo làm ứng dụng lọc cuộc gọi. Hãy thử lại.</string>
+    <string name="sa_mode_err_dnd">Không đổi được chế độ Không làm phiền. Hãy thử lại.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Hãy tắt “%1$s” trong Cài đặt → Chế độ, rồi thử lại.</string>
+    <string name="sa_mode_err_volume">Âm lượng chuông vẫn thấp. Hãy tăng bằng nút âm lượng.</string>
+    <string name="sa_mode_err_other">Không chuyển được. Hãy thử lại.</string>
+</resources>

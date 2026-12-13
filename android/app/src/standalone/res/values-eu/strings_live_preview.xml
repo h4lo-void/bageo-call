@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Deitzailea</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">IAri esan diozu</string>
+    <string name="lp_who_carrier">Operadorearen mezua</string>
+    <string name="lp_btn_reject">Baztertu</string>
+    <string name="lp_btn_ai">Utzi IAri erantzuten</string>
+    <string name="lp_btn_me">Erantzun</string>
+    <string name="lp_btn_hangup">Eseki</string>
+    <string name="lp_btn_minimize">Minimizatu</string>
+    <string name="lp_btn_take_over">Hartu</string>
+    <string name="lp_btn_view">Ikusi deia</string>
+    <string name="lp_btn_send">Bidali</string>
+    <string name="lp_btn_tell_ai">Esan IAri</string>
+    <string name="lp_translate">Itzuli</string>
+    <string name="lp_note_hint">Esan IAri zer gertatzen den, adib. Gaur etxean nago</string>
+    <string name="lp_note_hint_reply">Zer jakin behar du IAk?</string>
+    <string name="lp_ring_unknown">Zenbaki ezezaguna</string>
+    <string name="lp_kind_mobile">Mugikorra</string>
+    <string name="lp_kind_landline">Telefono finkoa</string>
+    <string name="lp_kind_toll_free">Doakoa</string>
+    <string name="lp_kind_premium">Tarifa bereziko</string>
+    <string name="lp_kind_hidden">Ezkutuko zenbakia</string>
+    <string name="lp_last_none">Ez dago aurreko deirik</string>
+    <string name="lp_locked_hint">Desblokeatu deia ikusteko</string>
+    <string name="lp_ai_listening">IA entzuten ari da</string>
+    <string name="lp_ai_speaking">IA hitz egiten ari da</string>
+    <string name="lp_note_dropped_other">Ez zaio IAri helarazi.</string>
+    <string name="lp_note_send_failed">Ez da bidali. Saiatu berriro.</string>
+    <string name="lp_evt_ai_live">IA erantzuten ari da</string>
+    <string name="lp_reject_failed">Ezin izan da baztertu. IAk erantzungo du.</string>
+    <string name="lp_answer_failed">Ezin izan da erantzun. Saiatu berriro.</string>
+</resources>

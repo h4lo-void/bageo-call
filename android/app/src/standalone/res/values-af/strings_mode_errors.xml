@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo se stelselmodule loop nie. Herbegin jou foon en probeer weer.</string>
+    <string name="sa_mode_err_in_call">Jy is in \'n oproep. Beëindig dit en probeer weer.</string>
+    <string name="sa_mode_err_busy">Skakel nog. Wag \'n oomblik.</string>
+    <string name="sa_mode_err_save">Kon nie die verandering stoor nie. Probeer weer.</string>
+    <string name="sa_mode_err_dialer">Kon nie Bageo die verstek-foonprogram maak nie. Probeer weer.</string>
+    <string name="sa_mode_err_screening">Kon nie Bageo die oproepsifprogram maak nie. Probeer weer.</string>
+    <string name="sa_mode_err_dnd">Kon nie Moenie Steur Nie verander nie. Probeer weer.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Skakel “%1$s” af in Instellings → Modusse en probeer dan weer.</string>
+    <string name="sa_mode_err_volume">Luitoon-volume is nog laag. Draai dit op met die volumeknoppies.</string>
+    <string name="sa_mode_err_other">Kon nie wissel nie. Probeer weer.</string>
+</resources>

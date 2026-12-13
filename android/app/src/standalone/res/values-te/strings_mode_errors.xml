@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo సిస్టమ్ మాడ్యూల్ నడవడం లేదు. ఫోన్‌ను రీస్టార్ట్ చేసి మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_in_call">మీరు కాల్‌లో ఉన్నారు. కట్ చేసి మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_busy">ఇంకా మారుతోంది. కొద్దిసేపు ఆగండి.</string>
+    <string name="sa_mode_err_save">మార్పును సేవ్ చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_dialer">Bageoను డిఫాల్ట్ ఫోన్ యాప్‌గా చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_screening">Bageoను కాల్ స్క్రీనింగ్ యాప్‌గా చేయలేకపోయాం. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_dnd">అంతరాయం కలిగించవద్దును మార్చలేకపోయాం. మళ్లీ ప్రయత్నించండి.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">సెట్టింగ్స్ → మోడ్స్‌లో “%1$s” ఆఫ్ చేసి, మళ్లీ ప్రయత్నించండి.</string>
+    <string name="sa_mode_err_volume">రింగ్ వాల్యూమ్ ఇంకా తక్కువగా ఉంది. వాల్యూమ్ బటన్లతో పెంచండి.</string>
+    <string name="sa_mode_err_other">మార్చలేకపోయాం. మళ్లీ ప్రయత్నించండి.</string>
+</resources>

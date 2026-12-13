@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">المتصل</string>
+    <string name="lp_who_ai">الذكاء الاصطناعي</string>
+    <string name="lp_who_owner_note">أخبرتَ الذكاء الاصطناعي</string>
+    <string name="lp_who_carrier">رسالة المشغّل</string>
+    <string name="lp_btn_reject">رفض</string>
+    <string name="lp_btn_ai">دع الذكاء الاصطناعي يرد</string>
+    <string name="lp_btn_me">رد</string>
+    <string name="lp_btn_hangup">إنهاء</string>
+    <string name="lp_btn_minimize">تصغير</string>
+    <string name="lp_btn_take_over">استلام</string>
+    <string name="lp_btn_view">عرض المكالمة</string>
+    <string name="lp_btn_send">إرسال</string>
+    <string name="lp_btn_tell_ai">أخبر الذكاء الاصطناعي</string>
+    <string name="lp_translate">ترجمة</string>
+    <string name="lp_note_hint">أخبر الذكاء الاصطناعي بما يجري، مثل: أنا في البيت اليوم</string>
+    <string name="lp_note_hint_reply">ماذا ينبغي أن يعرف الذكاء الاصطناعي؟</string>
+    <string name="lp_ring_unknown">رقم غير معروف</string>
+    <string name="lp_kind_mobile">جوال</string>
+    <string name="lp_kind_landline">هاتف ثابت</string>
+    <string name="lp_kind_toll_free">رقم مجاني</string>
+    <string name="lp_kind_premium">رقم بتعرفة مرتفعة</string>
+    <string name="lp_kind_hidden">رقم مخفي</string>
+    <string name="lp_last_none">لا توجد مكالمات سابقة</string>
+    <string name="lp_locked_hint">افتح القفل لعرض المكالمة</string>
+    <string name="lp_ai_listening">الذكاء الاصطناعي يستمع</string>
+    <string name="lp_ai_speaking">الذكاء الاصطناعي يتحدث</string>
+    <string name="lp_note_dropped_other">لم يتم تمريرها إلى الذكاء الاصطناعي.</string>
+    <string name="lp_note_send_failed">لم يُرسل. حاول مرة أخرى.</string>
+    <string name="lp_evt_ai_live">الذكاء الاصطناعي يرد</string>
+    <string name="lp_reject_failed">تعذّر الرفض. سيرد الذكاء الاصطناعي.</string>
+    <string name="lp_answer_failed">تعذّر الرد. حاول مرة أخرى.</string>
+</resources>

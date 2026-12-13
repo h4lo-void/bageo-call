@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Beller</string>
+    <string name="ov_who_ai">KI</string>
+    <string name="ov_who_owner_note">Jy het KI gesê</string>
+    <string name="ov_who_carrier">Netwerkboodskap</string>
+    <string name="ov_btn_hangup">Beëindig</string>
+    <string name="ov_btn_take_over">Ek neem dit</string>
+    <string name="ov_btn_collapse">Vou in</string>
+    <string name="ov_btn_send">Stuur</string>
+    <string name="ov_btn_close">Maak toe</string>
+    <string name="ov_note_hint">Sê vir KI wat aangaan, bv. Ek is vandag tuis</string>
+    <string name="ov_translate">Vertaal</string>
+    <string name="ov_ai_speaking">KI praat</string>
+    <string name="ov_ai_listening">KI luister</string>
+    <string name="ov_ring_unknown">Onbekende nommer</string>
+    <string name="ov_note_waiting">Wag</string>
+    <string name="ov_note_sent">Deurgegee</string>
+    <string name="ov_note_failed">Nie gestuur nie. Probeer weer.</string>
+    <string name="ov_note_dropped">Nie deurgegee nie</string>
+    <string name="ov_capsule_desc">Bageo-oproep. Tik om oop te maak, sleep om te skuif.</string>
+    <string name="ov_btn_tell_ai">Sê vir die KI</string>
+    <string name="ov_note_hint_reply">Wat moet die KI weet?</string>
+</resources>

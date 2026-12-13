@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Wala nagdagan ang system module sa Bageo. I-restart ang imong telepono ug sulayi pag-usab.</string>
+    <string name="sa_mode_err_in_call">Naa ka sa tawag. Tapuson una ug sulayi pag-usab.</string>
+    <string name="sa_mode_err_busy">Nagalilis pa. Paghulat usa ka gutlo.</string>
+    <string name="sa_mode_err_save">Wala ma-save ang giilisan. Sulayi pag-usab.</string>
+    <string name="sa_mode_err_dialer">Wala mahimong default nga phone app ang Bageo. Sulayi pag-usab.</string>
+    <string name="sa_mode_err_screening">Wala mahimong call screening app ang Bageo. Sulayi pag-usab.</string>
+    <string name="sa_mode_err_dnd">Wala mailisan ang Do Not Disturb. Sulayi pag-usab.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">I-off ang “%1$s” sa Settings → Modes, unya sulayi pag-usab.</string>
+    <string name="sa_mode_err_volume">Ubos pa ang volume sa ring. Taasa gamit ang volume buttons.</string>
+    <string name="sa_mode_err_other">Wala makalilis. Sulayi pag-usab.</string>
+</resources>

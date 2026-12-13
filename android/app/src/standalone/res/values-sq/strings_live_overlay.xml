@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Thirrësi</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">I the AI-t</string>
+    <string name="ov_who_carrier">Mesazh nga operatori</string>
+    <string name="ov_btn_hangup">Mbyll</string>
+    <string name="ov_btn_take_over">Po e marr unë</string>
+    <string name="ov_btn_collapse">Palos</string>
+    <string name="ov_btn_send">Dërgo</string>
+    <string name="ov_btn_close">Mbyll</string>
+    <string name="ov_note_hint">Tregoji AI-t çfarë po ndodh, p.sh. Sot jam në shtëpi</string>
+    <string name="ov_translate">Përkthe</string>
+    <string name="ov_ai_speaking">AI po flet</string>
+    <string name="ov_ai_listening">AI po dëgjon</string>
+    <string name="ov_ring_unknown">Numër i panjohur</string>
+    <string name="ov_note_waiting">Në pritje</string>
+    <string name="ov_note_sent">U përcoll</string>
+    <string name="ov_note_failed">Nuk u dërgua. Provo përsëri.</string>
+    <string name="ov_note_dropped">Nuk u përcoll</string>
+    <string name="ov_capsule_desc">Thirrje Bageo. Prek për ta hapur, tërhiq për ta lëvizur.</string>
+    <string name="ov_btn_tell_ai">Tregoji AI-t</string>
+    <string name="ov_note_hint_reply">Çfarë duhet të dijë AI?</string>
+</resources>

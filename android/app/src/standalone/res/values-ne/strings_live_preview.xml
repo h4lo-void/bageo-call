@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">कलर</string>
+    <string name="lp_who_ai">एआई</string>
+    <string name="lp_who_owner_note">तपाईंले एआईलाई भन्नुभयो</string>
+    <string name="lp_who_carrier">अपरेटरको सन्देश</string>
+    <string name="lp_btn_reject">अस्वीकार</string>
+    <string name="lp_btn_ai">एआईले उठाओस्</string>
+    <string name="lp_btn_me">उठाउनुहोस्</string>
+    <string name="lp_btn_hangup">काट्नुहोस्</string>
+    <string name="lp_btn_minimize">सानो पार्नुहोस्</string>
+    <string name="lp_btn_take_over">लिनुहोस्</string>
+    <string name="lp_btn_view">कल हेर्नुहोस्</string>
+    <string name="lp_btn_send">पठाउनुहोस्</string>
+    <string name="lp_btn_tell_ai">एआईलाई भन्नुहोस्</string>
+    <string name="lp_translate">अनुवाद</string>
+    <string name="lp_note_hint">एआईलाई के भइरहेको छ भन्नुहोस्, जस्तै म आज घरमै छु</string>
+    <string name="lp_note_hint_reply">एआईले के जान्नुपर्छ?</string>
+    <string name="lp_ring_unknown">अज्ञात नम्बर</string>
+    <string name="lp_kind_mobile">मोबाइल</string>
+    <string name="lp_kind_landline">ल्यान्डलाइन</string>
+    <string name="lp_kind_toll_free">निःशुल्क</string>
+    <string name="lp_kind_premium">प्रिमियम दर</string>
+    <string name="lp_kind_hidden">लुकाइएको नम्बर</string>
+    <string name="lp_last_none">अघिल्ला कल छैनन्</string>
+    <string name="lp_locked_hint">कल हेर्न अनलक गर्नुहोस्</string>
+    <string name="lp_ai_listening">एआई सुन्दैछ</string>
+    <string name="lp_ai_speaking">एआई बोल्दैछ</string>
+    <string name="lp_note_dropped_other">एआईलाई पुर्‍याइएन।</string>
+    <string name="lp_note_send_failed">पठाइएन। फेरि प्रयास गर्नुहोस्।</string>
+    <string name="lp_evt_ai_live">एआईले उठाउँदैछ</string>
+    <string name="lp_reject_failed">अस्वीकार गर्न सकिएन। एआईले उठाउनेछ।</string>
+    <string name="lp_answer_failed">उठाउन सकिएन। फेरि प्रयास गर्नुहोस्।</string>
+</resources>

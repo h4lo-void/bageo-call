@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Zəng edən</string>
+    <string name="lp_who_ai">Aİ</string>
+    <string name="lp_who_owner_note">Siz Aİ-yə dediniz</string>
+    <string name="lp_who_carrier">Operator mesajı</string>
+    <string name="lp_btn_reject">Rədd et</string>
+    <string name="lp_btn_ai">Aİ cavab versin</string>
+    <string name="lp_btn_me">Cavab ver</string>
+    <string name="lp_btn_hangup">Bitir</string>
+    <string name="lp_btn_minimize">Kiçilt</string>
+    <string name="lp_btn_take_over">Götür</string>
+    <string name="lp_btn_view">Zəngə bax</string>
+    <string name="lp_btn_send">Göndər</string>
+    <string name="lp_btn_tell_ai">Aİ-yə de</string>
+    <string name="lp_translate">Tərcümə et</string>
+    <string name="lp_note_hint">Aİ-yə nə baş verdiyini deyin, məs. Bu gün evdəyəm</string>
+    <string name="lp_note_hint_reply">Aİ nəyi bilməlidir?</string>
+    <string name="lp_ring_unknown">Naməlum nömrə</string>
+    <string name="lp_kind_mobile">Mobil</string>
+    <string name="lp_kind_landline">Stasionar</string>
+    <string name="lp_kind_toll_free">Ödənişsiz</string>
+    <string name="lp_kind_premium">Yüksək tarifli</string>
+    <string name="lp_kind_hidden">Gizli nömrə</string>
+    <string name="lp_last_none">Əvvəlki zəng yoxdur</string>
+    <string name="lp_locked_hint">Zəngi görmək üçün kilidi açın</string>
+    <string name="lp_ai_listening">Aİ dinləyir</string>
+    <string name="lp_ai_speaking">Aİ danışır</string>
+    <string name="lp_note_dropped_other">Aİ-yə ötürülmədi.</string>
+    <string name="lp_note_send_failed">Göndərilmədi. Yenidən cəhd edin.</string>
+    <string name="lp_evt_ai_live">Aİ cavab verir</string>
+    <string name="lp_reject_failed">Rədd edilə bilmədi. Aİ cavab verəcək.</string>
+    <string name="lp_answer_failed">Cavab verilə bilmədi. Yenidən cəhd edin.</string>
+</resources>

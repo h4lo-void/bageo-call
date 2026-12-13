@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Arayan</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">AI\'a söylediğiniz</string>
+    <string name="lp_who_carrier">Operatör mesajı</string>
+    <string name="lp_btn_reject">Reddet</string>
+    <string name="lp_btn_ai">AI yanıtlasın</string>
+    <string name="lp_btn_me">Yanıtla</string>
+    <string name="lp_btn_hangup">Kapat</string>
+    <string name="lp_btn_minimize">Küçült</string>
+    <string name="lp_btn_take_over">Devral</string>
+    <string name="lp_btn_view">Aramayı gör</string>
+    <string name="lp_btn_send">Gönder</string>
+    <string name="lp_btn_tell_ai">AI\'a söyle</string>
+    <string name="lp_translate">Çevir</string>
+    <string name="lp_note_hint">AI\'a neler olduğunu söyleyin, örn. Bugün evdeyim</string>
+    <string name="lp_note_hint_reply">AI neyi bilmeli?</string>
+    <string name="lp_ring_unknown">Bilinmeyen numara</string>
+    <string name="lp_kind_mobile">Cep</string>
+    <string name="lp_kind_landline">Sabit hat</string>
+    <string name="lp_kind_toll_free">Ücretsiz</string>
+    <string name="lp_kind_premium">Ek ücretli</string>
+    <string name="lp_kind_hidden">Gizli numara</string>
+    <string name="lp_last_none">Önceki arama yok</string>
+    <string name="lp_locked_hint">Aramayı görmek için kilidi açın</string>
+    <string name="lp_ai_listening">AI dinliyor</string>
+    <string name="lp_ai_speaking">AI konuşuyor</string>
+    <string name="lp_note_dropped_other">AI\'a iletilmedi.</string>
+    <string name="lp_note_send_failed">Gönderilemedi. Tekrar deneyin.</string>
+    <string name="lp_evt_ai_live">AI yanıtlıyor</string>
+    <string name="lp_reject_failed">Reddedilemedi. AI yanıtlayacak.</string>
+    <string name="lp_answer_failed">Açılamadı. Tekrar deneyin.</string>
+</resources>

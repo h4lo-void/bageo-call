@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Modul sistem Bageo ora mlaku. Urupake maneh telpon sampeyan lan coba maneh.</string>
+    <string name="sa_mode_err_in_call">Sampeyan lagi nelpon. Tutup telpon lan coba maneh.</string>
+    <string name="sa_mode_err_busy">Isih ngowahi. Antia sedhela.</string>
+    <string name="sa_mode_err_save">Owah-owahan ora bisa disimpen. Coba maneh.</string>
+    <string name="sa_mode_err_dialer">Bageo ora bisa dadi aplikasi telpon bawaan. Coba maneh.</string>
+    <string name="sa_mode_err_screening">Bageo ora bisa dadi aplikasi panyaring telpon. Coba maneh.</string>
+    <string name="sa_mode_err_dnd">Aja Ganggu ora bisa diowahi. Coba maneh.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Pateni “%1$s” ing Setelan → Mode, banjur coba maneh.</string>
+    <string name="sa_mode_err_volume">Volume dering isih cendhak. Gedhekna nganggo tombol volume.</string>
+    <string name="sa_mode_err_other">Ora bisa ngowahi. Coba maneh.</string>
+</resources>

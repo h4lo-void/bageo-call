@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo-வின் கணினி தொகுதி இயங்கவில்லை. தொலைபேசியை மறுதொடக்கம் செய்து மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_in_call">நீங்கள் அழைப்பில் உள்ளீர்கள். துண்டித்து மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_busy">இன்னும் மாற்றுகிறது. சற்றுக் காத்திருக்கவும்.</string>
+    <string name="sa_mode_err_save">மாற்றத்தைச் சேமிக்க முடியவில்லை. மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_dialer">Bageo-ஐ இயல்புநிலை தொலைபேசி பயன்பாடாக்க முடியவில்லை. மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_screening">Bageo-ஐ அழைப்புத் திரையிடல் பயன்பாடாக்க முடியவில்லை. மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_dnd">தொந்தரவு செய்யாதே என்பதை மாற்ற முடியவில்லை. மீண்டும் முயலவும்.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">அமைப்புகள் → முறைகளில் “%1$s” என்பதை அணைத்து, மீண்டும் முயலவும்.</string>
+    <string name="sa_mode_err_volume">ரிங் ஒலியளவு இன்னும் குறைவாக உள்ளது. ஒலியளவு பொத்தான்களால் உயர்த்தவும்.</string>
+    <string name="sa_mode_err_other">மாற்ற முடியவில்லை. மீண்டும் முயலவும்.</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">מודול המערכת של Bageo לא פועל. הפעילו מחדש את הטלפון ונסו שוב.</string>
+    <string name="sa_mode_err_in_call">אתם בשיחה. נתקו ונסו שוב.</string>
+    <string name="sa_mode_err_busy">ההחלפה עדיין מתבצעת. המתינו רגע.</string>
+    <string name="sa_mode_err_save">לא ניתן לשמור את השינוי. נסו שוב.</string>
+    <string name="sa_mode_err_dialer">לא ניתן להגדיר את Bageo כאפליקציית הטלפון המוגדרת כברירת מחדל. נסו שוב.</string>
+    <string name="sa_mode_err_screening">לא ניתן להגדיר את Bageo כאפליקציית סינון שיחות. נסו שוב.</string>
+    <string name="sa_mode_err_dnd">לא ניתן לשנות את מצב ״נא לא להפריע״. נסו שוב.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">כבו את ״%1$s״ בהגדרות ← מצבים, ונסו שוב.</string>
+    <string name="sa_mode_err_volume">עוצמת הצלצול עדיין נמוכה. הגבירו אותה בלחצני העוצמה.</string>
+    <string name="sa_mode_err_other">לא ניתן להחליף. נסו שוב.</string>
+</resources>

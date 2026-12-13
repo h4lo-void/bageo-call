@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Zəng edən</string>
+    <string name="ov_who_ai">Aİ</string>
+    <string name="ov_who_owner_note">Siz Aİ-yə dediniz</string>
+    <string name="ov_who_carrier">Operator mesajı</string>
+    <string name="ov_btn_hangup">Bitir</string>
+    <string name="ov_btn_take_over">Mən cavab verirəm</string>
+    <string name="ov_btn_collapse">Yığ</string>
+    <string name="ov_btn_send">Göndər</string>
+    <string name="ov_btn_close">Bağla</string>
+    <string name="ov_note_hint">Aİ-yə nə baş verdiyini deyin, məs. Bu gün evdəyəm</string>
+    <string name="ov_translate">Tərcümə et</string>
+    <string name="ov_ai_speaking">Aİ danışır</string>
+    <string name="ov_ai_listening">Aİ dinləyir</string>
+    <string name="ov_ring_unknown">Naməlum nömrə</string>
+    <string name="ov_note_waiting">Gözlənilir</string>
+    <string name="ov_note_sent">Ötürüldü</string>
+    <string name="ov_note_failed">Göndərilmədi. Yenidən cəhd edin.</string>
+    <string name="ov_note_dropped">Ötürülmədi</string>
+    <string name="ov_capsule_desc">Bageo zəngi. Açmaq üçün toxunun, yerini dəyişmək üçün sürüşdürün.</string>
+    <string name="ov_btn_tell_ai">Aİ-yə de</string>
+    <string name="ov_note_hint_reply">Aİ nəyi bilməlidir?</string>
+</resources>

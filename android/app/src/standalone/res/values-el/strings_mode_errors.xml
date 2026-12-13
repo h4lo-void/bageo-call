@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Η μονάδα συστήματος του Bageo δεν εκτελείται. Επανεκκινήστε το τηλέφωνο και δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_in_call">Βρίσκεστε σε κλήση. Τερματίστε την και δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_busy">Η εναλλαγή βρίσκεται σε εξέλιξη. Περιμένετε λίγο.</string>
+    <string name="sa_mode_err_save">Δεν ήταν δυνατή η αποθήκευση της αλλαγής. Δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_dialer">Δεν ήταν δυνατό να οριστεί το Bageo ως προεπιλεγμένη εφαρμογή τηλεφώνου. Δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_screening">Δεν ήταν δυνατό να οριστεί το Bageo ως εφαρμογή φιλτραρίσματος κλήσεων. Δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_dnd">Δεν ήταν δυνατή η αλλαγή του Μην ενοχλείτε. Δοκιμάστε ξανά.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Απενεργοποιήστε το «%1$s» στις Ρυθμίσεις → Λειτουργίες και δοκιμάστε ξανά.</string>
+    <string name="sa_mode_err_volume">Η ένταση κουδουνίσματος είναι ακόμα χαμηλή. Αυξήστε την με τα κουμπιά έντασης.</string>
+    <string name="sa_mode_err_other">Δεν ήταν δυνατή η εναλλαγή. Δοκιμάστε ξανά.</string>
+</resources>

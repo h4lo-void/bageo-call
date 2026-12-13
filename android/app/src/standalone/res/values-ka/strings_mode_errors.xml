@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo-ს სისტემური მოდული არ მუშაობს. გადატვირთეთ ტელეფონი და სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_in_call">ზარზე ხართ. გათიშეთ და სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_busy">გადართვა ჯერ კიდევ მიმდინარეობს. ცოტა დაელოდეთ.</string>
+    <string name="sa_mode_err_save">ცვლილების შენახვა ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_dialer">Bageo-ს ტელეფონის ნაგულისხმევ აპად დაყენება ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_screening">Bageo-ს ზარების გაფილტვრის აპად დაყენება ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_dnd">„არ შემაწუხოთ“ რეჟიმის შეცვლა ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">გამორთეთ „%1$s“ პარამეტრები → რეჟიმები და სცადეთ ხელახლა.</string>
+    <string name="sa_mode_err_volume">ზარის ხმა ჯერ კიდევ დაბალია. გაზარდეთ ხმის ღილაკებით.</string>
+    <string name="sa_mode_err_other">გადართვა ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+</resources>

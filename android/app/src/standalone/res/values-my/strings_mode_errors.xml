@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo ၏ စနစ်မော်ဂျူး မလည်ပတ်ပါ။ ဖုန်းကို ပြန်စတင်ပြီး ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_in_call">သင် ခေါ်ဆိုနေဆဲဖြစ်သည်။ ချပြီး ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_busy">ပြောင်းနေဆဲဖြစ်သည်။ ခဏစောင့်ပါ။</string>
+    <string name="sa_mode_err_save">ပြောင်းလဲမှုကို မသိမ်းနိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_dialer">Bageo ကို မူလဖုန်းအက်ပ်အဖြစ် မသတ်မှတ်နိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_screening">Bageo ကို ခေါ်ဆိုမှုစစ်ထုတ်အက်ပ်အဖြစ် မသတ်မှတ်နိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_dnd">မနှောင့်ယှက်ရန်ကို မပြောင်းနိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">ဆက်တင် → မုဒ်များတွင် “%1$s” ကို ပိတ်ပြီး ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="sa_mode_err_volume">ဖုန်းမြည်သံ အသံအတိုးအကျယ် မနိမ့်သေးပါ။ အသံခလုတ်များဖြင့် တိုးပါ။</string>
+    <string name="sa_mode_err_other">မပြောင်းနိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Chiamante</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Hai detto all\'IA</string>
+    <string name="lp_who_carrier">Messaggio dell\'operatore</string>
+    <string name="lp_btn_reject">Rifiuta</string>
+    <string name="lp_btn_ai">Fai rispondere l\'IA</string>
+    <string name="lp_btn_me">Rispondi</string>
+    <string name="lp_btn_hangup">Chiudi chiamata</string>
+    <string name="lp_btn_minimize">Riduci a icona</string>
+    <string name="lp_btn_take_over">Rispondi tu</string>
+    <string name="lp_btn_view">Vedi chiamata</string>
+    <string name="lp_btn_send">Invia</string>
+    <string name="lp_btn_tell_ai">Dillo all\'IA</string>
+    <string name="lp_translate">Traduci</string>
+    <string name="lp_note_hint">Di\' all\'IA cosa succede, ad es. oggi sono a casa</string>
+    <string name="lp_note_hint_reply">Cosa deve sapere l\'IA?</string>
+    <string name="lp_ring_unknown">Numero sconosciuto</string>
+    <string name="lp_kind_mobile">Cellulare</string>
+    <string name="lp_kind_landline">Fisso</string>
+    <string name="lp_kind_toll_free">Numero verde</string>
+    <string name="lp_kind_premium">Tariffa maggiorata</string>
+    <string name="lp_kind_hidden">Numero nascosto</string>
+    <string name="lp_last_none">Nessuna chiamata precedente</string>
+    <string name="lp_locked_hint">Sblocca per vedere la chiamata</string>
+    <string name="lp_ai_listening">L\'IA sta ascoltando</string>
+    <string name="lp_ai_speaking">L\'IA sta parlando</string>
+    <string name="lp_note_dropped_other">Non inoltrato all\'IA.</string>
+    <string name="lp_note_send_failed">Non inviato. Riprova.</string>
+    <string name="lp_evt_ai_live">L\'IA risponde</string>
+    <string name="lp_reject_failed">Impossibile rifiutare. Risponderà l\'IA.</string>
+    <string name="lp_answer_failed">Impossibile rispondere. Riprova.</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageon järjestelmämoduuli ei ole käynnissä. Käynnistä puhelin uudelleen ja yritä uudelleen.</string>
+    <string name="sa_mode_err_in_call">Olet puhelussa. Lopeta puhelu ja yritä uudelleen.</string>
+    <string name="sa_mode_err_busy">Vaihto on vielä kesken. Odota hetki.</string>
+    <string name="sa_mode_err_save">Muutosta ei voitu tallentaa. Yritä uudelleen.</string>
+    <string name="sa_mode_err_dialer">Bageota ei voitu asettaa oletuspuhelinsovellukseksi. Yritä uudelleen.</string>
+    <string name="sa_mode_err_screening">Bageota ei voitu asettaa puhelujen seulontasovellukseksi. Yritä uudelleen.</string>
+    <string name="sa_mode_err_dnd">Älä häiritse -tilaa ei voitu muuttaa. Yritä uudelleen.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Poista ”%1$s” käytöstä kohdassa Asetukset → Tilat ja yritä uudelleen.</string>
+    <string name="sa_mode_err_volume">Soittoäänen voimakkuus on yhä pieni. Lisää sitä äänenvoimakkuusnäppäimillä.</string>
+    <string name="sa_mode_err_other">Vaihtaminen ei onnistunut. Yritä uudelleen.</string>
+</resources>

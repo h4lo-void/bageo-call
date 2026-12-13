@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Qui truca</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Heu dit a la IA</string>
+    <string name="lp_who_carrier">Missatge de l\'operador</string>
+    <string name="lp_btn_reject">Rebutja</string>
+    <string name="lp_btn_ai">Que respongui la IA</string>
+    <string name="lp_btn_me">Respon</string>
+    <string name="lp_btn_hangup">Penja</string>
+    <string name="lp_btn_minimize">Minimitza</string>
+    <string name="lp_btn_take_over">Prendre el control</string>
+    <string name="lp_btn_view">Mostra la trucada</string>
+    <string name="lp_btn_send">Envia</string>
+    <string name="lp_btn_tell_ai">Digues-ho a la IA</string>
+    <string name="lp_translate">Tradueix</string>
+    <string name="lp_note_hint">Digueu a la IA què passa, p. ex. Avui sóc a casa</string>
+    <string name="lp_note_hint_reply">Què ha de saber la IA?</string>
+    <string name="lp_ring_unknown">Número desconegut</string>
+    <string name="lp_kind_mobile">Mòbil</string>
+    <string name="lp_kind_landline">Fix</string>
+    <string name="lp_kind_toll_free">Gratuït</string>
+    <string name="lp_kind_premium">Tarifa especial</string>
+    <string name="lp_kind_hidden">Número ocult</string>
+    <string name="lp_last_none">Cap trucada anterior</string>
+    <string name="lp_locked_hint">Desbloqueu per veure la trucada</string>
+    <string name="lp_ai_listening">La IA escolta</string>
+    <string name="lp_ai_speaking">La IA parla</string>
+    <string name="lp_note_dropped_other">No s\'ha transmès a la IA.</string>
+    <string name="lp_note_send_failed">No s\'ha enviat. Torneu-ho a provar.</string>
+    <string name="lp_evt_ai_live">La IA respon</string>
+    <string name="lp_reject_failed">No s\'ha pogut rebutjar. Respondrà la IA.</string>
+    <string name="lp_answer_failed">No s\'ha pogut respondre. Torneu-ho a provar.</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Beller</string>
+    <string name="lp_who_ai">KI</string>
+    <string name="lp_who_owner_note">Jy het die KI gesê</string>
+    <string name="lp_who_carrier">Netwerkboodskap</string>
+    <string name="lp_btn_reject">Weier</string>
+    <string name="lp_btn_ai">Laat KI antwoord</string>
+    <string name="lp_btn_me">Antwoord</string>
+    <string name="lp_btn_hangup">Beëindig</string>
+    <string name="lp_btn_minimize">Verklein</string>
+    <string name="lp_btn_take_over">Neem oor</string>
+    <string name="lp_btn_view">Sien oproep</string>
+    <string name="lp_btn_send">Stuur</string>
+    <string name="lp_btn_tell_ai">Sê vir die KI</string>
+    <string name="lp_translate">Vertaal</string>
+    <string name="lp_note_hint">Sê vir die KI wat aangaan, bv. Ek is vandag tuis</string>
+    <string name="lp_note_hint_reply">Wat moet die KI weet?</string>
+    <string name="lp_ring_unknown">Onbekende nommer</string>
+    <string name="lp_kind_mobile">Mobiel</string>
+    <string name="lp_kind_landline">Vaste lyn</string>
+    <string name="lp_kind_toll_free">Tolvry</string>
+    <string name="lp_kind_premium">Premiumtarief</string>
+    <string name="lp_kind_hidden">Versteekte nommer</string>
+    <string name="lp_last_none">Geen vorige oproepe nie</string>
+    <string name="lp_locked_hint">Ontsluit om die oproep te sien</string>
+    <string name="lp_ai_listening">KI luister</string>
+    <string name="lp_ai_speaking">KI praat</string>
+    <string name="lp_note_dropped_other">Nie aan die KI deurgegee nie.</string>
+    <string name="lp_note_send_failed">Nie gestuur nie. Probeer weer.</string>
+    <string name="lp_evt_ai_live">KI beantwoord</string>
+    <string name="lp_reject_failed">Kon nie weier nie. Die KI sal antwoord.</string>
+    <string name="lp_answer_failed">Kon nie antwoord nie. Probeer weer.</string>
+</resources>

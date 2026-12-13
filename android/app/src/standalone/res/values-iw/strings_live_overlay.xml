@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">מתקשר</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">אמרת ל-AI</string>
+    <string name="ov_who_carrier">הודעת מפעיל</string>
+    <string name="ov_btn_hangup">ניתוק</string>
+    <string name="ov_btn_take_over">אני עונה</string>
+    <string name="ov_btn_collapse">כיווץ</string>
+    <string name="ov_btn_send">שליחה</string>
+    <string name="ov_btn_close">סגירה</string>
+    <string name="ov_note_hint">ספרו ל-AI מה קורה, למשל היום אני בבית</string>
+    <string name="ov_translate">תרגום</string>
+    <string name="ov_ai_speaking">ה-AI מדבר</string>
+    <string name="ov_ai_listening">ה-AI מקשיב</string>
+    <string name="ov_ring_unknown">מספר לא מזוהה</string>
+    <string name="ov_note_waiting">ממתין</string>
+    <string name="ov_note_sent">הועבר</string>
+    <string name="ov_note_failed">לא נשלח. נסו שוב.</string>
+    <string name="ov_note_dropped">לא הועבר</string>
+    <string name="ov_capsule_desc">שיחת Bageo. הקישו כדי לפתוח, גררו כדי להזיז.</string>
+    <string name="ov_btn_tell_ai">לספר ל-AI</string>
+    <string name="ov_note_hint_reply">מה ה-AI צריך לדעת?</string>
+</resources>

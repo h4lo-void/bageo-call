@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">زنګ وهونکی</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">تاسو AI ته وویل</string>
+    <string name="lp_who_carrier">د شبکې پیغام</string>
+    <string name="lp_btn_reject">رد کړئ</string>
+    <string name="lp_btn_ai">AI ته پرېږدئ ځواب ورکړي</string>
+    <string name="lp_btn_me">ځواب ورکړئ</string>
+    <string name="lp_btn_hangup">بند کړئ</string>
+    <string name="lp_btn_minimize">کوچنی کړئ</string>
+    <string name="lp_btn_take_over">واخلئ</string>
+    <string name="lp_btn_view">زنګ وګورئ</string>
+    <string name="lp_btn_send">لېږل</string>
+    <string name="lp_btn_tell_ai">AI ته ووایاست</string>
+    <string name="lp_translate">ژباړل</string>
+    <string name="lp_note_hint">AI ته ووایاست څه پیښ دي، لکه نن زه په کور کې یم</string>
+    <string name="lp_note_hint_reply">AI باید څه پوه شي؟</string>
+    <string name="lp_ring_unknown">نامعلومه شمېره</string>
+    <string name="lp_kind_mobile">موبایل</string>
+    <string name="lp_kind_landline">ثابت ټیلیفون</string>
+    <string name="lp_kind_toll_free">وړیا شمېره</string>
+    <string name="lp_kind_premium">لوړ نرخ شمېره</string>
+    <string name="lp_kind_hidden">پټه شمېره</string>
+    <string name="lp_last_none">مخکینی زنګ نشته</string>
+    <string name="lp_locked_hint">زنګ لیدلو لپاره پرانیزئ</string>
+    <string name="lp_ai_listening">AI اوري</string>
+    <string name="lp_ai_speaking">AI خبرې کوي</string>
+    <string name="lp_note_dropped_other">AI ته نه دی رسول شوی.</string>
+    <string name="lp_note_send_failed">نه دی لېږل شوی. بیا هڅه وکړئ.</string>
+    <string name="lp_evt_ai_live">AI ځواب ورکوي</string>
+    <string name="lp_reject_failed">رد نه شو. AI به ځواب ورکړي.</string>
+    <string name="lp_answer_failed">ځواب نه شو ورکړل. بیا هڅه وکړئ.</string>
+</resources>

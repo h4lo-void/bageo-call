@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">ผู้โทร</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">คุณบอก AI</string>
+    <string name="lp_who_carrier">ข้อความจากผู้ให้บริการ</string>
+    <string name="lp_btn_reject">ปฏิเสธ</string>
+    <string name="lp_btn_ai">ให้ AI รับสาย</string>
+    <string name="lp_btn_me">รับสาย</string>
+    <string name="lp_btn_hangup">วางสาย</string>
+    <string name="lp_btn_minimize">ย่อ</string>
+    <string name="lp_btn_take_over">รับช่วง</string>
+    <string name="lp_btn_view">ดูสาย</string>
+    <string name="lp_btn_send">ส่ง</string>
+    <string name="lp_btn_tell_ai">บอก AI</string>
+    <string name="lp_translate">แปล</string>
+    <string name="lp_note_hint">บอก AI ว่าเกิดอะไรขึ้น เช่น วันนี้ฉันอยู่บ้าน</string>
+    <string name="lp_note_hint_reply">AI ควรรู้อะไร?</string>
+    <string name="lp_ring_unknown">ไม่ทราบเบอร์</string>
+    <string name="lp_kind_mobile">มือถือ</string>
+    <string name="lp_kind_landline">โทรศัพท์บ้าน</string>
+    <string name="lp_kind_toll_free">โทรฟรี</string>
+    <string name="lp_kind_premium">อัตราพิเศษ</string>
+    <string name="lp_kind_hidden">เบอร์ที่ซ่อนอยู่</string>
+    <string name="lp_last_none">ไม่มีสายก่อนหน้า</string>
+    <string name="lp_locked_hint">ปลดล็อกเพื่อดูสาย</string>
+    <string name="lp_ai_listening">AI กำลังฟัง</string>
+    <string name="lp_ai_speaking">AI กำลังพูด</string>
+    <string name="lp_note_dropped_other">ไม่ได้ส่งต่อให้ AI</string>
+    <string name="lp_note_send_failed">ยังไม่ได้ส่ง ลองอีกครั้ง</string>
+    <string name="lp_evt_ai_live">AI กำลังรับสาย</string>
+    <string name="lp_reject_failed">ปฏิเสธไม่ได้ AI จะรับสายแทน</string>
+    <string name="lp_answer_failed">รับสายไม่ได้ ลองอีกครั้ง</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Panelpon</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Sampeyan ngandhani AI</string>
+    <string name="lp_who_carrier">Pesen operator</string>
+    <string name="lp_btn_reject">Tolak</string>
+    <string name="lp_btn_ai">Ayo AI sing mangsuli</string>
+    <string name="lp_btn_me">Wangsuli</string>
+    <string name="lp_btn_hangup">Tutup telpon</string>
+    <string name="lp_btn_minimize">Ciutake</string>
+    <string name="lp_btn_take_over">Ambil alih</string>
+    <string name="lp_btn_view">Deleng telpon</string>
+    <string name="lp_btn_send">Kirim</string>
+    <string name="lp_btn_tell_ai">Kandhani AI</string>
+    <string name="lp_translate">Terjemahake</string>
+    <string name="lp_note_hint">Kandhanana AI kahanane, contone dina iki aku ana ngomah</string>
+    <string name="lp_note_hint_reply">Apa sing kudu dingerteni AI?</string>
+    <string name="lp_ring_unknown">Nomer ora dikenal</string>
+    <string name="lp_kind_mobile">Seluler</string>
+    <string name="lp_kind_landline">Telpon omah</string>
+    <string name="lp_kind_toll_free">Bebas pulsa</string>
+    <string name="lp_kind_premium">Tarif premium</string>
+    <string name="lp_kind_hidden">Nomer didhelikake</string>
+    <string name="lp_last_none">Ora ana telpon sadurunge</string>
+    <string name="lp_locked_hint">Bukak kunci kanggo ndeleng telpon</string>
+    <string name="lp_ai_listening">AI lagi ngrungokake</string>
+    <string name="lp_ai_speaking">AI lagi ngomong</string>
+    <string name="lp_note_dropped_other">Ora diterusake menyang AI.</string>
+    <string name="lp_note_send_failed">Ora kekirim. Coba maneh.</string>
+    <string name="lp_evt_ai_live">AI lagi mangsuli</string>
+    <string name="lp_reject_failed">Ora bisa nolak. AI sing bakal mangsuli.</string>
+    <string name="lp_answer_failed">Ora bisa mangsuli. Coba maneh.</string>
+</resources>

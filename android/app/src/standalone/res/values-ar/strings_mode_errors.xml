@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">وحدة النظام الخاصة بـ Bageo لا تعمل. أعد تشغيل هاتفك وحاول مرة أخرى.</string>
+    <string name="sa_mode_err_in_call">أنت في مكالمة. أنهِها وحاول مرة أخرى.</string>
+    <string name="sa_mode_err_busy">لا يزال التبديل جاريًا. انتظر لحظة.</string>
+    <string name="sa_mode_err_save">تعذّر حفظ التغيير. حاول مرة أخرى.</string>
+    <string name="sa_mode_err_dialer">تعذّر جعل Bageo تطبيق الهاتف الافتراضي. حاول مرة أخرى.</string>
+    <string name="sa_mode_err_screening">تعذّر جعل Bageo تطبيق فحص المكالمات. حاول مرة أخرى.</string>
+    <string name="sa_mode_err_dnd">تعذّر تغيير وضع عدم الإزعاج. حاول مرة أخرى.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">أوقف «%1$s» من الإعدادات ← الأوضاع، ثم حاول مرة أخرى.</string>
+    <string name="sa_mode_err_volume">مستوى صوت الرنين لا يزال منخفضًا. ارفعه بأزرار الصوت.</string>
+    <string name="sa_mode_err_other">تعذّر التبديل. حاول مرة أخرى.</string>
+</resources>

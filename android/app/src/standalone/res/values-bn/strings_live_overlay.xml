@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">কলার</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">আপনি AI-কে বলেছেন</string>
+    <string name="ov_who_carrier">ক্যারিয়ারের বার্তা</string>
+    <string name="ov_btn_hangup">কেটে দিন</string>
+    <string name="ov_btn_take_over">আমি ধরছি</string>
+    <string name="ov_btn_collapse">ছোট করুন</string>
+    <string name="ov_btn_send">পাঠান</string>
+    <string name="ov_btn_close">বন্ধ করুন</string>
+    <string name="ov_note_hint">AI-কে পরিস্থিতি জানান, যেমন আজ আমি বাসায় আছি</string>
+    <string name="ov_translate">অনুবাদ</string>
+    <string name="ov_ai_speaking">AI কথা বলছে</string>
+    <string name="ov_ai_listening">AI শুনছে</string>
+    <string name="ov_ring_unknown">অজানা নম্বর</string>
+    <string name="ov_note_waiting">অপেক্ষমাণ</string>
+    <string name="ov_note_sent">পৌঁছে দেওয়া হয়েছে</string>
+    <string name="ov_note_failed">পাঠানো যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="ov_note_dropped">পৌঁছানো হয়নি</string>
+    <string name="ov_capsule_desc">Bageo কল। খুলতে ট্যাপ করুন, সরাতে টেনে আনুন।</string>
+    <string name="ov_btn_tell_ai">AI-কে বলুন</string>
+    <string name="ov_note_hint_reply">AI-র কী জানা দরকার?</string>
+</resources>

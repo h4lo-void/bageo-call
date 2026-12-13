@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">დამრეკი</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">თქვენ უთხარით AI-ს</string>
+    <string name="lp_who_carrier">ოპერატორის შეტყობინება</string>
+    <string name="lp_btn_reject">უარყოფა</string>
+    <string name="lp_btn_ai">AI-მ უპასუხოს</string>
+    <string name="lp_btn_me">პასუხი</string>
+    <string name="lp_btn_hangup">გათიშვა</string>
+    <string name="lp_btn_minimize">ჩაკეცვა</string>
+    <string name="lp_btn_take_over">ზარის აღება</string>
+    <string name="lp_btn_view">ზარის ნახვა</string>
+    <string name="lp_btn_send">გაგზავნა</string>
+    <string name="lp_btn_tell_ai">AI-ს უთხარით</string>
+    <string name="lp_translate">თარგმნა</string>
+    <string name="lp_note_hint">უთხარით AI-ს, რა ხდება, მაგ. დღეს სახლში ვარ</string>
+    <string name="lp_note_hint_reply">რა უნდა იცოდეს AI-მ?</string>
+    <string name="lp_ring_unknown">უცნობი ნომერი</string>
+    <string name="lp_kind_mobile">მობილური</string>
+    <string name="lp_kind_landline">სტაციონარული</string>
+    <string name="lp_kind_toll_free">უფასო</string>
+    <string name="lp_kind_premium">გაძვირებული ტარიფი</string>
+    <string name="lp_kind_hidden">დამალული ნომერი</string>
+    <string name="lp_last_none">წინა ზარები არ არის</string>
+    <string name="lp_locked_hint">ზარის სანახავად განბლოკეთ</string>
+    <string name="lp_ai_listening">AI უსმენს</string>
+    <string name="lp_ai_speaking">AI ლაპარაკობს</string>
+    <string name="lp_note_dropped_other">AI-სთვის არ გადაცემულა.</string>
+    <string name="lp_note_send_failed">არ გაიგზავნა. სცადეთ ხელახლა.</string>
+    <string name="lp_evt_ai_live">AI პასუხობს</string>
+    <string name="lp_reject_failed">უარყოფა ვერ მოხერხდა. AI უპასუხებს.</string>
+    <string name="lp_answer_failed">პასუხი ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+</resources>

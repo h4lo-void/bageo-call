@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">تماس‌گیرنده</string>
+    <string name="lp_who_ai">هوش مصنوعی</string>
+    <string name="lp_who_owner_note">شما به هوش مصنوعی گفتید</string>
+    <string name="lp_who_carrier">پیام اپراتور</string>
+    <string name="lp_btn_reject">رد کردن</string>
+    <string name="lp_btn_ai">هوش مصنوعی جواب بدهد</string>
+    <string name="lp_btn_me">پاسخ</string>
+    <string name="lp_btn_hangup">قطع</string>
+    <string name="lp_btn_minimize">کوچک کردن</string>
+    <string name="lp_btn_take_over">تصاحب</string>
+    <string name="lp_btn_view">مشاهدهٔ تماس</string>
+    <string name="lp_btn_send">ارسال</string>
+    <string name="lp_btn_tell_ai">به هوش مصنوعی بگو</string>
+    <string name="lp_translate">ترجمه</string>
+    <string name="lp_note_hint">به هوش مصنوعی بگویید چه خبر است، مثلاً امروز خانه‌ام</string>
+    <string name="lp_note_hint_reply">هوش مصنوعی باید چه بداند؟</string>
+    <string name="lp_ring_unknown">شمارهٔ ناشناس</string>
+    <string name="lp_kind_mobile">همراه</string>
+    <string name="lp_kind_landline">ثابت</string>
+    <string name="lp_kind_toll_free">رایگان</string>
+    <string name="lp_kind_premium">با تعرفهٔ ویژه</string>
+    <string name="lp_kind_hidden">شمارهٔ پنهان</string>
+    <string name="lp_last_none">تماس قبلی وجود ندارد</string>
+    <string name="lp_locked_hint">برای دیدن تماس قفل را باز کنید</string>
+    <string name="lp_ai_listening">هوش مصنوعی گوش می‌دهد</string>
+    <string name="lp_ai_speaking">هوش مصنوعی صحبت می‌کند</string>
+    <string name="lp_note_dropped_other">به هوش مصنوعی منتقل نشد.</string>
+    <string name="lp_note_send_failed">ارسال نشد. دوباره تلاش کنید.</string>
+    <string name="lp_evt_ai_live">هوش مصنوعی پاسخ می‌دهد</string>
+    <string name="lp_reject_failed">رد کردن ممکن نشد. هوش مصنوعی پاسخ می‌دهد.</string>
+    <string name="lp_answer_failed">پاسخ دادن ممکن نشد. دوباره تلاش کنید.</string>
+</resources>

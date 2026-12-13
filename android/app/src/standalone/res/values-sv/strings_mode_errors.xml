@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageos systemmodul körs inte. Starta om telefonen och försök igen.</string>
+    <string name="sa_mode_err_in_call">Du är i ett samtal. Lägg på och försök igen.</string>
+    <string name="sa_mode_err_busy">Växlar fortfarande. Vänta ett ögonblick.</string>
+    <string name="sa_mode_err_save">Kunde inte spara ändringen. Försök igen.</string>
+    <string name="sa_mode_err_dialer">Kunde inte göra Bageo till standardtelefonapp. Försök igen.</string>
+    <string name="sa_mode_err_screening">Kunde inte göra Bageo till app för samtalsgranskning. Försök igen.</string>
+    <string name="sa_mode_err_dnd">Kunde inte ändra Stör ej. Försök igen.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Stäng av ”%1$s” i Inställningar → Lägen och försök igen.</string>
+    <string name="sa_mode_err_volume">Ringvolymen är fortfarande låg. Höj den med volymknapparna.</string>
+    <string name="sa_mode_err_other">Kunde inte växla. Försök igen.</string>
+</resources>

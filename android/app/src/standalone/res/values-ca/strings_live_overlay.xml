@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Qui truca</string>
+    <string name="ov_who_ai">IA</string>
+    <string name="ov_who_owner_note">Heu dit a la IA</string>
+    <string name="ov_who_carrier">Missatge de l\'operador</string>
+    <string name="ov_btn_hangup">Penja</string>
+    <string name="ov_btn_take_over">Ho agafo jo</string>
+    <string name="ov_btn_collapse">Redueix</string>
+    <string name="ov_btn_send">Envia</string>
+    <string name="ov_btn_close">Tanca</string>
+    <string name="ov_note_hint">Digueu a la IA què passa, p. ex. Avui sóc a casa</string>
+    <string name="ov_translate">Tradueix</string>
+    <string name="ov_ai_speaking">La IA parla</string>
+    <string name="ov_ai_listening">La IA escolta</string>
+    <string name="ov_ring_unknown">Número desconegut</string>
+    <string name="ov_note_waiting">En espera</string>
+    <string name="ov_note_sent">Transmès</string>
+    <string name="ov_note_failed">No s\'ha enviat. Torneu-ho a provar.</string>
+    <string name="ov_note_dropped">No transmès</string>
+    <string name="ov_capsule_desc">Trucada de Bageo. Toqueu per obrir, arrossegueu per moure.</string>
+    <string name="ov_btn_tell_ai">Digues-ho a la IA</string>
+    <string name="ov_note_hint_reply">Què ha de saber la IA?</string>
+</resources>

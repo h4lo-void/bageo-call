@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Moduł systemowy Bageo nie działa. Uruchom telefon ponownie i spróbuj jeszcze raz.</string>
+    <string name="sa_mode_err_in_call">Trwa rozmowa. Rozłącz się i spróbuj ponownie.</string>
+    <string name="sa_mode_err_busy">Wciąż trwa przełączanie. Chwilę poczekaj.</string>
+    <string name="sa_mode_err_save">Nie udało się zapisać zmiany. Spróbuj ponownie.</string>
+    <string name="sa_mode_err_dialer">Nie udało się ustawić Bageo jako domyślnej aplikacji telefonu. Spróbuj ponownie.</string>
+    <string name="sa_mode_err_screening">Nie udało się ustawić Bageo jako aplikacji do filtrowania połączeń. Spróbuj ponownie.</string>
+    <string name="sa_mode_err_dnd">Nie udało się zmienić trybu Nie przeszkadzać. Spróbuj ponownie.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Wyłącz „%1$s” w Ustawienia → Tryby i spróbuj ponownie.</string>
+    <string name="sa_mode_err_volume">Głośność dzwonka jest nadal niska. Zwiększ ją przyciskami głośności.</string>
+    <string name="sa_mode_err_other">Nie udało się przełączyć. Spróbuj ponownie.</string>
+</resources>

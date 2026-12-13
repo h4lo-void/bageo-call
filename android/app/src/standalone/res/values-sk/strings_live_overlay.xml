@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Volajúci</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Povedali ste AI</string>
+    <string name="ov_who_carrier">Správa operátora</string>
+    <string name="ov_btn_hangup">Zložiť</string>
+    <string name="ov_btn_take_over">Beriem to</string>
+    <string name="ov_btn_collapse">Zbaliť</string>
+    <string name="ov_btn_send">Odoslať</string>
+    <string name="ov_btn_close">Zavrieť</string>
+    <string name="ov_note_hint">Povedzte AI, čo sa deje, napr. Dnes som doma</string>
+    <string name="ov_translate">Preložiť</string>
+    <string name="ov_ai_speaking">AI hovorí</string>
+    <string name="ov_ai_listening">AI počúva</string>
+    <string name="ov_ring_unknown">Neznáme číslo</string>
+    <string name="ov_note_waiting">Čaká sa</string>
+    <string name="ov_note_sent">Odovzdané</string>
+    <string name="ov_note_failed">Neodoslané. Skúste to znova.</string>
+    <string name="ov_note_dropped">Neodovzdané</string>
+    <string name="ov_capsule_desc">Hovor Bageo. Ťuknutím otvoríte, ťahaním presuniete.</string>
+    <string name="ov_btn_tell_ai">Povedať AI</string>
+    <string name="ov_note_hint_reply">Čo má AI vedieť?</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">കോളർ</string>
+    <string name="ov_who_ai">എഐ</string>
+    <string name="ov_who_owner_note">നിങ്ങൾ എഐയോട് പറഞ്ഞു</string>
+    <string name="ov_who_carrier">കാരിയർ സന്ദേശം</string>
+    <string name="ov_btn_hangup">കട്ട് ചെയ്യുക</string>
+    <string name="ov_btn_take_over">ഞാൻ എടുക്കാം</string>
+    <string name="ov_btn_collapse">ചുരുക്കുക</string>
+    <string name="ov_btn_send">അയയ്ക്കുക</string>
+    <string name="ov_btn_close">അടയ്ക്കുക</string>
+    <string name="ov_note_hint">എന്താണ് നടക്കുന്നതെന്ന് എഐയോട് പറയൂ, ഉദാ. ഇന്ന് ഞാൻ വീട്ടിലുണ്ട്</string>
+    <string name="ov_translate">വിവർത്തനം ചെയ്യുക</string>
+    <string name="ov_ai_speaking">എഐ സംസാരിക്കുന്നു</string>
+    <string name="ov_ai_listening">എഐ കേൾക്കുന്നു</string>
+    <string name="ov_ring_unknown">അജ്ഞാത നമ്പർ</string>
+    <string name="ov_note_waiting">കാത്തിരിക്കുന്നു</string>
+    <string name="ov_note_sent">കൈമാറി</string>
+    <string name="ov_note_failed">അയച്ചില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="ov_note_dropped">കൈമാറിയില്ല</string>
+    <string name="ov_capsule_desc">Bageo കോൾ. തുറക്കാൻ ടാപ്പ് ചെയ്യുക, നീക്കാൻ വലിക്കുക.</string>
+    <string name="ov_btn_tell_ai">എഐയോട് പറയുക</string>
+    <string name="ov_note_hint_reply">എഐ എന്താണ് അറിയേണ്ടത്?</string>
+</resources>

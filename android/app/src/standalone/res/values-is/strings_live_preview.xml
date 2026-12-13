@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Hringjandi</string>
+    <string name="lp_who_ai">Gervigreind</string>
+    <string name="lp_who_owner_note">Þú sagðir gervigreindinni</string>
+    <string name="lp_who_carrier">Skilaboð frá símafyrirtæki</string>
+    <string name="lp_btn_reject">Hafna</string>
+    <string name="lp_btn_ai">Láta gervigreind svara</string>
+    <string name="lp_btn_me">Svara</string>
+    <string name="lp_btn_hangup">Leggja á</string>
+    <string name="lp_btn_minimize">Minnka</string>
+    <string name="lp_btn_take_over">Taka yfir</string>
+    <string name="lp_btn_view">Skoða símtal</string>
+    <string name="lp_btn_send">Senda</string>
+    <string name="lp_btn_tell_ai">Segja gervigreindinni</string>
+    <string name="lp_translate">Þýða</string>
+    <string name="lp_note_hint">Segðu gervigreindinni hvað er í gangi, t.d. ég er heima í dag</string>
+    <string name="lp_note_hint_reply">Hvað á gervigreindin að vita?</string>
+    <string name="lp_ring_unknown">Óþekkt númer</string>
+    <string name="lp_kind_mobile">Farsími</string>
+    <string name="lp_kind_landline">Heimasími</string>
+    <string name="lp_kind_toll_free">Gjaldfrjálst</string>
+    <string name="lp_kind_premium">Hátt gjald</string>
+    <string name="lp_kind_hidden">Falið númer</string>
+    <string name="lp_last_none">Engin fyrri símtöl</string>
+    <string name="lp_locked_hint">Opnaðu til að sjá símtalið</string>
+    <string name="lp_ai_listening">Gervigreind hlustar</string>
+    <string name="lp_ai_speaking">Gervigreind talar</string>
+    <string name="lp_note_dropped_other">Ekki komið áleiðis til gervigreindar.</string>
+    <string name="lp_note_send_failed">Ekki sent. Reyndu aftur.</string>
+    <string name="lp_evt_ai_live">Gervigreind svarar</string>
+    <string name="lp_reject_failed">Ekki tókst að hafna. Gervigreind svarar.</string>
+    <string name="lp_answer_failed">Ekki tókst að svara. Reyndu aftur.</string>
+</resources>

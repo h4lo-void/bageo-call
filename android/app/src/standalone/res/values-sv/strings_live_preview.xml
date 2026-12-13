@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Uppringare</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Du sa till AI</string>
+    <string name="lp_who_carrier">Operatörsmeddelande</string>
+    <string name="lp_btn_reject">Avvisa</string>
+    <string name="lp_btn_ai">Låt AI svara</string>
+    <string name="lp_btn_me">Svara</string>
+    <string name="lp_btn_hangup">Lägg på</string>
+    <string name="lp_btn_minimize">Minimera</string>
+    <string name="lp_btn_take_over">Ta över</string>
+    <string name="lp_btn_view">Visa samtal</string>
+    <string name="lp_btn_send">Skicka</string>
+    <string name="lp_btn_tell_ai">Berätta för AI</string>
+    <string name="lp_translate">Översätt</string>
+    <string name="lp_note_hint">Berätta för AI vad som händer, t.ex. Jag är hemma idag</string>
+    <string name="lp_note_hint_reply">Vad ska AI veta?</string>
+    <string name="lp_ring_unknown">Okänt nummer</string>
+    <string name="lp_kind_mobile">Mobil</string>
+    <string name="lp_kind_landline">Fast telefon</string>
+    <string name="lp_kind_toll_free">Gratisnummer</string>
+    <string name="lp_kind_premium">Betalnummer</string>
+    <string name="lp_kind_hidden">Dolt nummer</string>
+    <string name="lp_last_none">Inga tidigare samtal</string>
+    <string name="lp_locked_hint">Lås upp för att se samtalet</string>
+    <string name="lp_ai_listening">AI lyssnar</string>
+    <string name="lp_ai_speaking">AI talar</string>
+    <string name="lp_note_dropped_other">Inte vidarebefordrat till AI.</string>
+    <string name="lp_note_send_failed">Inte skickat. Försök igen.</string>
+    <string name="lp_evt_ai_live">AI svarar</string>
+    <string name="lp_reject_failed">Kunde inte avvisa. AI svarar.</string>
+    <string name="lp_answer_failed">Kunde inte svara. Försök igen.</string>
+</resources>

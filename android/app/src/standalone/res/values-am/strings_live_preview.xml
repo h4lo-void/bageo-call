@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">ደዋይ</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">ለAI የነገሩት</string>
+    <string name="lp_who_carrier">የአገልግሎት አቅራቢ መልዕክት</string>
+    <string name="lp_btn_reject">አትቀበል</string>
+    <string name="lp_btn_ai">AI ይመልስ</string>
+    <string name="lp_btn_me">መልስ</string>
+    <string name="lp_btn_hangup">ዝጋ</string>
+    <string name="lp_btn_minimize">አሳንስ</string>
+    <string name="lp_btn_take_over">ተረከብ</string>
+    <string name="lp_btn_view">ጥሪውን እይ</string>
+    <string name="lp_btn_send">ላክ</string>
+    <string name="lp_btn_tell_ai">ለAI ንገር</string>
+    <string name="lp_translate">ተርጉም</string>
+    <string name="lp_note_hint">ለAI ምን እየተከናወነ እንዳለ ይንገሩት፣ ለምሳሌ ዛሬ ቤት ነኝ</string>
+    <string name="lp_note_hint_reply">AI ምን ማወቅ አለበት?</string>
+    <string name="lp_ring_unknown">ያልታወቀ ቁጥር</string>
+    <string name="lp_kind_mobile">ሞባይል</string>
+    <string name="lp_kind_landline">መደበኛ ስልክ</string>
+    <string name="lp_kind_toll_free">ነጻ ጥሪ</string>
+    <string name="lp_kind_premium">ልዩ ክፍያ ያለው</string>
+    <string name="lp_kind_hidden">የተደበቀ ቁጥር</string>
+    <string name="lp_last_none">ምንም ቀደምት ጥሪዎች የሉም</string>
+    <string name="lp_locked_hint">ጥሪውን ለማየት ይክፈቱ</string>
+    <string name="lp_ai_listening">AI እያዳመጠ ነው</string>
+    <string name="lp_ai_speaking">AI እየተናገረ ነው</string>
+    <string name="lp_note_dropped_other">ለAI አልተላለፈም።</string>
+    <string name="lp_note_send_failed">አልተላከም። እንደገና ይሞክሩ።</string>
+    <string name="lp_evt_ai_live">AI እየመለሰ ነው</string>
+    <string name="lp_reject_failed">አለመቀበል አልተቻለም። AI ይመልሳል።</string>
+    <string name="lp_answer_failed">ማንሳት አልተቻለም። እንደገና ይሞክሩ።</string>
+</resources>

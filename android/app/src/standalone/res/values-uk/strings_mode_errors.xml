@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Системний модуль Bageo не працює. Перезапустіть телефон і спробуйте ще раз.</string>
+    <string name="sa_mode_err_in_call">Ви розмовляєте. Завершіть дзвінок і спробуйте ще раз.</string>
+    <string name="sa_mode_err_busy">Перемикання ще триває. Зачекайте.</string>
+    <string name="sa_mode_err_save">Не вдалося зберегти зміну. Спробуйте ще раз.</string>
+    <string name="sa_mode_err_dialer">Не вдалося зробити Bageo типовим застосунком для дзвінків. Спробуйте ще раз.</string>
+    <string name="sa_mode_err_screening">Не вдалося зробити Bageo застосунком для фільтрації дзвінків. Спробуйте ще раз.</string>
+    <string name="sa_mode_err_dnd">Не вдалося змінити режим «Не турбувати». Спробуйте ще раз.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Вимкніть «%1$s» у Налаштування → Режими й спробуйте ще раз.</string>
+    <string name="sa_mode_err_volume">Гучність дзвінка все ще низька. Збільште її кнопками гучності.</string>
+    <string name="sa_mode_err_other">Не вдалося перемкнути. Спробуйте ще раз.</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">„Bageo“ sistemos modulis neveikia. Iš naujo paleiskite telefoną ir bandykite dar kartą.</string>
+    <string name="sa_mode_err_in_call">Kalbate telefonu. Padėkite ragelį ir bandykite dar kartą.</string>
+    <string name="sa_mode_err_busy">Vis dar perjungiama. Šiek tiek luktelėkite.</string>
+    <string name="sa_mode_err_save">Nepavyko išsaugoti pakeitimo. Bandykite dar kartą.</string>
+    <string name="sa_mode_err_dialer">Nepavyko nustatyti „Bageo“ kaip numatytosios telefono programos. Bandykite dar kartą.</string>
+    <string name="sa_mode_err_screening">Nepavyko nustatyti „Bageo“ kaip skambučių filtravimo programos. Bandykite dar kartą.</string>
+    <string name="sa_mode_err_dnd">Nepavyko pakeisti „Netrukdyti“. Bandykite dar kartą.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Išjunkite „%1$s“ skiltyje Nustatymai → Režimai ir bandykite dar kartą.</string>
+    <string name="sa_mode_err_volume">Skambučio garsumas vis dar mažas. Padidinkite jį garsumo mygtukais.</string>
+    <string name="sa_mode_err_other">Nepavyko perjungti. Bandykite dar kartą.</string>
+</resources>

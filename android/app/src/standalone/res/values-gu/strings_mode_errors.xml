@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageoનું સિસ્ટમ મૉડ્યૂલ ચાલી રહ્યું નથી. ફોન રીસ્ટાર્ટ કરીને ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_in_call">તમે કૉલ પર છો. કૉલ કાપીને ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_busy">હજુ બદલાઈ રહ્યું છે. થોડી રાહ જુઓ.</string>
+    <string name="sa_mode_err_save">ફેરફાર સાચવી શકાયો નહીં. ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_dialer">Bageoને ડિફૉલ્ટ ફોન ઍપ બનાવી શકાઈ નથી. ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_screening">Bageoને કૉલ સ્ક્રીનિંગ ઍપ બનાવી શકાઈ નથી. ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_dnd">ખલેલ પાડશો નહીં બદલી શકાયું નથી. ફરી પ્રયાસ કરો.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">સેટિંગ → મોડમાં “%1$s” બંધ કરો, પછી ફરી પ્રયાસ કરો.</string>
+    <string name="sa_mode_err_volume">રિંગનો અવાજ હજુ ઓછો છે. વૉલ્યૂમ બટનથી વધારો.</string>
+    <string name="sa_mode_err_other">બદલી શકાયું નથી. ફરી પ્રયાસ કરો.</string>
+</resources>

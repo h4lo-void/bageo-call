@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo کا سسٹم ماڈیول نہیں چل رہا۔ فون ری اسٹارٹ کر کے دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_in_call">آپ کال پر ہیں۔ کال ختم کر کے دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_busy">ابھی تبدیل ہو رہا ہے۔ ذرا انتظار کریں۔</string>
+    <string name="sa_mode_err_save">تبدیلی محفوظ نہیں ہو سکی۔ دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_dialer">Bageo کو ڈیفالٹ فون ایپ نہیں بنایا جا سکا۔ دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_screening">Bageo کو کال اسکریننگ ایپ نہیں بنایا جا سکا۔ دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_dnd">’مخل نہ کریں‘ تبدیل نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">سیٹنگز ← موڈز میں “%1$s” بند کریں، پھر دوبارہ کوشش کریں۔</string>
+    <string name="sa_mode_err_volume">رنگ ٹون کی آواز ابھی کم ہے۔ والیوم بٹنوں سے بڑھائیں۔</string>
+    <string name="sa_mode_err_other">تبدیل نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
+</resources>

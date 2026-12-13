@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo-nun sistem modulu işləmir. Telefonu yenidən başladın və təkrar cəhd edin.</string>
+    <string name="sa_mode_err_in_call">Zəngdəsiniz. Zəngi bitirin və yenidən cəhd edin.</string>
+    <string name="sa_mode_err_busy">Keçid hələ davam edir. Bir az gözləyin.</string>
+    <string name="sa_mode_err_save">Dəyişiklik yadda saxlanıla bilmədi. Yenidən cəhd edin.</string>
+    <string name="sa_mode_err_dialer">Bageo susmaya görə telefon tətbiqi edilə bilmədi. Yenidən cəhd edin.</string>
+    <string name="sa_mode_err_screening">Bageo zəng süzgəci tətbiqi edilə bilmədi. Yenidən cəhd edin.</string>
+    <string name="sa_mode_err_dnd">Narahat Etməyin rejimi dəyişdirilə bilmədi. Yenidən cəhd edin.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Ayarlar → Rejimlər bölməsində “%1$s” rejimini söndürün və yenidən cəhd edin.</string>
+    <string name="sa_mode_err_volume">Zəng səsi hələ də aşağıdır. Səs düymələri ilə artırın.</string>
+    <string name="sa_mode_err_other">Keçid alınmadı. Yenidən cəhd edin.</string>
+</resources>
