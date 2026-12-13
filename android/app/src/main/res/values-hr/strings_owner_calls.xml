@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Hitni poziv je upućen: AI se ne javlja do %1$s</string>
+    <string name="emergency_pause_text">Do tada svi pozivi zvone na vašem telefonu, da vam hitna služba može uzvratiti poziv.</string>
+    <string name="emergency_pause_resume">Ponovno uključite javljanje AI-ja</string>
+    <string name="emergency_pause_channel">AI pauziran nakon hitnog poziva</string>
+    <string name="owner_answer_failed">Poziv nije primljen. Pokušajte ponovno.</string>
+    <string name="owner_ring_ai_unavailable">AI se sada ne može javiti, zvoni kod vas</string>
+</resources>

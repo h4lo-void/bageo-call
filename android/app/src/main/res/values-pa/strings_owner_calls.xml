@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">ਐਮਰਜੈਂਸੀ ਕਾਲ ਹੋ ਚੁੱਕੀ ਹੈ: %1$s ਤੱਕ AI ਕਾਲ ਨਹੀਂ ਚੁੱਕੇਗਾ</string>
+    <string name="emergency_pause_text">ਉਦੋਂ ਤੱਕ ਸਾਰੀਆਂ ਕਾਲਾਂ ਤੁਹਾਡੇ ਫ਼ੋਨ ਉੱਤੇ ਵੱਜਣਗੀਆਂ, ਤਾਂ ਜੋ ਐਮਰਜੈਂਸੀ ਸੇਵਾ ਵਾਪਸ ਕਾਲ ਕਰ ਸਕੇ।</string>
+    <string name="emergency_pause_resume">AI ਨਾਲ ਫਿਰ ਕਾਲਾਂ ਚੁੱਕਣਾ ਚਾਲੂ ਕਰੋ</string>
+    <string name="emergency_pause_channel">ਐਮਰਜੈਂਸੀ ਕਾਲ ਤੋਂ ਬਾਅਦ AI ਰੁਕਿਆ</string>
+    <string name="owner_answer_failed">ਕਾਲ ਨਹੀਂ ਚੁੱਕੀ ਜਾ ਸਕੀ। ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।</string>
+    <string name="owner_ring_ai_unavailable">AI ਹੁਣ ਕਾਲ ਨਹੀਂ ਚੁੱਕ ਸਕਦਾ, ਤੁਹਾਡੇ ਫ਼ੋਨ ਉੱਤੇ ਵੱਜ ਰਿਹਾ ਹੈ</string>
+</resources>

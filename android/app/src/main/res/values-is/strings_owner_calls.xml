@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Neyðarsímtal: AI svarar ekki fyrr en %1$s</string>
+    <string name="emergency_pause_text">Þangað til hringja öll símtöl í símanum þínum, svo neyðarþjónustan geti hringt til baka.</string>
+    <string name="emergency_pause_resume">Láta AI svara aftur</string>
+    <string name="emergency_pause_channel">AI í pásu eftir neyðarsímtal</string>
+    <string name="owner_answer_failed">Tókst ekki að svara símtalinu. Reyndu aftur.</string>
+    <string name="owner_ring_ai_unavailable">AI getur ekki svarað núna, hringir hjá þér</string>
+</resources>

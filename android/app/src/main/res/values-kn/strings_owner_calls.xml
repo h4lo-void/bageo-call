@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">ತುರ್ತು ಕರೆ ಮಾಡಲಾಗಿದೆ: %1$s ವರೆಗೆ AI ಕರೆ ತೆಗೆಯುವುದಿಲ್ಲ</string>
+    <string name="emergency_pause_text">ಅಲ್ಲಿಯವರೆಗೆ ಎಲ್ಲಾ ಕರೆಗಳು ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ರಿಂಗ್ ಆಗುತ್ತವೆ, ತುರ್ತು ಸೇವೆ ಮರಳಿ ಕರೆ ಮಾಡಲು.</string>
+    <string name="emergency_pause_resume">AI ಮೂಲಕ ಮತ್ತೆ ಕರೆ ತೆಗೆಯಿರಿ</string>
+    <string name="emergency_pause_channel">ತುರ್ತು ಕರೆಯ ನಂತರ AI ನಿಲ್ಲಿಸಲಾಗಿದೆ</string>
+    <string name="owner_answer_failed">ಕರೆ ತೆಗೆಯಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="owner_ring_ai_unavailable">AI ಈಗ ಕರೆ ತೆಗೆಯಲು ಆಗುವುದಿಲ್ಲ, ನಿಮಗೆ ರಿಂಗ್ ಆಗುತ್ತಿದೆ</string>
+</resources>

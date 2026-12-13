@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">ہنگامی کال ہو چکی ہے: %1$s تک AI کال نہیں اٹھائے گا</string>
+    <string name="emergency_pause_text">اس وقت تک تمام کالز آپ کے فون پر بجیں گی، تاکہ ہنگامی سروس واپس کال کر سکے۔</string>
+    <string name="emergency_pause_resume">AI سے پھر کالیں اٹھانا شروع کریں</string>
+    <string name="emergency_pause_channel">ہنگامی کال کے بعد AI رکا ہوا ہے</string>
+    <string name="owner_answer_failed">کال نہیں اٹھائی جا سکی۔ دوبارہ کوشش کریں۔</string>
+    <string name="owner_ring_ai_unavailable">AI ابھی کال نہیں اٹھا سکتا، آپ کے فون پر بج رہا ہے</string>
+</resources>

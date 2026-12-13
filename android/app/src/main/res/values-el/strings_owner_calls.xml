@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Έγινε κλήση έκτακτης ανάγκης: το AI δεν απαντά μέχρι %1$s</string>
+    <string name="emergency_pause_text">Μέχρι τότε όλες οι κλήσεις χτυπούν στο τηλέφωνό σας, για να μπορέσει η υπηρεσία έκτακτης ανάγκης να σας καλέσει πίσω.</string>
+    <string name="emergency_pause_resume">Να απαντά ξανά το AI</string>
+    <string name="emergency_pause_channel">Το AI σε παύση μετά από κλήση έκτακτης ανάγκης</string>
+    <string name="owner_answer_failed">Δεν ήταν δυνατή η απάντηση στην κλήση. Δοκιμάστε ξανά.</string>
+    <string name="owner_ring_ai_unavailable">Το AI δεν μπορεί να απαντήσει τώρα, χτυπά σε εσάς</string>
+</resources>

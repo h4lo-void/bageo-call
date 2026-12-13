@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Noodoproep gedaan: de AI neemt niet op tot %1$s</string>
+    <string name="emergency_pause_text">Tot die tijd gaan alle oproepen over op je telefoon, zodat de hulpdiensten je kunnen terugbellen.</string>
+    <string name="emergency_pause_resume">AI weer laten opnemen</string>
+    <string name="emergency_pause_channel">AI gepauzeerd na een noodoproep</string>
+    <string name="owner_answer_failed">De oproep kon niet worden beantwoord. Probeer het opnieuw.</string>
+    <string name="owner_ring_ai_unavailable">De AI kan nu niet opnemen, hij gaat over bij jou</string>
+</resources>

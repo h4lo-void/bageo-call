@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Chamaches a emerxencias: a AI non responde ata as %1$s</string>
+    <string name="emergency_pause_text">Mentres tanto todas as chamadas soan no teu teléfono, para que emerxencias che poida devolver a chamada.</string>
+    <string name="emergency_pause_resume">Volver a responder coa AI</string>
+    <string name="emergency_pause_channel">AI en pausa tras unha chamada de emerxencia</string>
+    <string name="owner_answer_failed">Non se puido responder a chamada. Ténteo de novo.</string>
+    <string name="owner_ring_ai_unavailable">A AI non pode responder agora; soa para ti</string>
+</resources>

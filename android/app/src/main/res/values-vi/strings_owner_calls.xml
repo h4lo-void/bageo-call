@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Đã gọi khẩn cấp: AI không trả lời đến %1$s</string>
+    <string name="emergency_pause_text">Trong lúc đó mọi cuộc gọi sẽ đổ chuông trên điện thoại của bạn, để dịch vụ khẩn cấp gọi lại được.</string>
+    <string name="emergency_pause_resume">Tiếp tục để AI trả lời</string>
+    <string name="emergency_pause_channel">AI tạm dừng sau cuộc gọi khẩn cấp</string>
+    <string name="owner_answer_failed">Không trả lời được cuộc gọi. Hãy thử lại.</string>
+    <string name="owner_ring_ai_unavailable">AI không trả lời được lúc này, đang đổ chuông cho bạn</string>
+</resources>

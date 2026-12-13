@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Təcili zəng edildi: AI %1$s-dək cavab vermir</string>
+    <string name="emergency_pause_text">Bu arada bütün zənglər telefonunuzda çalır ki, təcili xidmət geri zəng edə bilsin.</string>
+    <string name="emergency_pause_resume">AI cavabını davam etdir</string>
+    <string name="emergency_pause_channel">Təcili zəngdən sonra AI dayandırılıb</string>
+    <string name="owner_answer_failed">Zəngə cavab verilmədi. Yenidən cəhd edin.</string>
+    <string name="owner_ring_ai_unavailable">AI indi cavab verə bilmir, sizə zəng çalır</string>
+</resources>

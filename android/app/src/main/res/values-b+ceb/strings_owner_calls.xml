@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Nakatawag ka og emerhensya: ang AI dili motubag hangtod %1$s</string>
+    <string name="emergency_pause_text">Samtang, ang tanang tawag motingog sa imong telepono aron makatawag balik ang emerhensya.</string>
+    <string name="emergency_pause_resume">Ipadayon ang pagtubag sa AI</string>
+    <string name="emergency_pause_channel">AI gihunong human sa tawag sa emerhensya</string>
+    <string name="owner_answer_failed">Wala matubag ang tawag. Sulayi pag-usab.</string>
+    <string name="owner_ring_ai_unavailable">Dili makatubag ang AI karon, nagtingog para nimo</string>
+</resources>

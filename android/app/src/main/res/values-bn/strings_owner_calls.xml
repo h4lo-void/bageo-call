@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">জরুরি কল করা হয়েছে: %1$s পর্যন্ত AI কল ধরবে না</string>
+    <string name="emergency_pause_text">এই সময়ে সব কল আপনার ফোনে বাজবে, যাতে জরুরি সেবা আপনাকে ফোন করতে পারে।</string>
+    <string name="emergency_pause_resume">AI দিয়ে আবার কল ধরা চালু করুন</string>
+    <string name="emergency_pause_channel">জরুরি কলের পর AI থামানো</string>
+    <string name="owner_answer_failed">কল ধরা যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="owner_ring_ai_unavailable">AI এখন কল ধরতে পারছে না, আপনার ফোনে বাজছে</string>
+</resources>

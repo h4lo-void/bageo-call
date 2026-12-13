@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Panggilan kecemasan dibuat: AI tidak menjawab sehingga %1$s</string>
+    <string name="emergency_pause_text">Sementara itu semua panggilan berdering di telefon anda, supaya perkhidmatan kecemasan boleh memanggil balik.</string>
+    <string name="emergency_pause_resume">Sambung semula jawapan AI</string>
+    <string name="emergency_pause_channel">AI dijeda selepas panggilan kecemasan</string>
+    <string name="owner_answer_failed">Panggilan tidak dapat dijawab. Cuba lagi.</string>
+    <string name="owner_ring_ai_unavailable">AI tidak dapat menjawab sekarang, berdering untuk anda</string>
+</resources>
