@@ -268,11 +268,13 @@ pub fn reply_options(rt: &RuntimeSettings, caller_id: &str, region: Option<&str>
 /// `appointment_reply`): `auto` = a text when one can reach the caller (a
 /// mobile), else a call (a landline, a toll-free or foreign number that takes
 /// no texts), else nobody (a hidden number); `sms` / `call` = only that one,
-/// else nobody.
+/// else nobody. `sms` that cannot go (texts switched off, or a number that
+/// takes none) falls back to a call when the number may be called.
 pub fn default_reply(setting: &str, opts: ReplyOptions) -> Reply {
     let pick = |way: Reply| if opts.allows(way) { way } else { Reply::None };
     match setting.trim().to_ascii_lowercase().as_str() {
-        "sms" => pick(Reply::Sms),
+        "sms" if opts.sms => Reply::Sms,
+        "sms" => pick(Reply::Call),
         "call" => pick(Reply::Call),
         _ if opts.sms => Reply::Sms,
         _ => pick(Reply::Call),
@@ -5305,13 +5307,22 @@ mod tests {
             assert_eq!(default_reply(auto, landline), Reply::Call);
             assert_eq!(default_reply(auto, hidden), Reply::None);
         }
-        // Always a text / always a call: only that, else nobody.
+        // Always a text: a text when it can go, else a call when the number may be called, else nobody.
         assert_eq!(default_reply("sms", mobile), Reply::Sms);
-        assert_eq!(default_reply("sms", landline), Reply::None);
+        assert_eq!(default_reply("sms", landline), Reply::Call);
         assert_eq!(default_reply(" CALL ", mobile), Reply::Call);
         assert_eq!(default_reply("call", landline), Reply::Call);
         assert_eq!(default_reply("call", hidden), Reply::None);
         assert_eq!(default_reply("sms", hidden), Reply::None);
+        // An older setting "always a text" with texts switched off: a callable number is
+        // still told, by a call; a hidden one cannot be.
+        let mut off = plain_settings();
+        off.appointment_sms = false;
+        off.appointment_reply = "sms".into();
+        assert_eq!(default_reply(&off.appointment_reply, reply_options(&off, "0912345678", Some("tw"))), Reply::Call);
+        assert_eq!(default_reply(&off.appointment_reply, reply_options(&off, "", Some("tw"))), Reply::None);
+        off.appointment_mode = "confirm".into();
+        assert_eq!(ApptSession::for_call(&off, "0912345678").unwrap().reply, Reply::Call);
         // What a number allows: texts need the setting and a number that takes
         // them; a call needs a number that is shown.
         let mut rt = plain_settings();
@@ -6486,12 +6497,14 @@ mod tests {
         let landline = task_for("0225550123", &a);
         assert!(card_text(&rt, &landline, &a, "").1.contains("回覆方式：按同意或不同意後，AI 會打電話告訴對方"));
         rt.appointment_reply = "sms".into();
-        assert!(card_text(&rt, &landline, &a, "").1.contains("此號碼收不到簡訊，請回電"));
+        assert!(card_text(&rt, &landline, &a, "").1.contains("AI 會打電話告訴對方"));
         let hidden = task_for("", &a);
         let body = card_text(&rt, &hidden, &a, "").1;
         assert!(body.contains("號碼：未顯示號碼") && body.contains("回覆方式：未顯示號碼，沒辦法通知對方"), "{body}");
         rt.appointment_sms = false;
-        assert!(card_text(&rt, &task, &a, "").1.contains("簡訊：不會傳"));
+        assert!(card_text(&rt, &task, &a, "").1.contains("AI 會打電話告訴對方"));
+        let hidden_off = card_text(&rt, &hidden, &a, "").1;
+        assert!(hidden_off.contains("未顯示號碼，沒辦法通知對方"), "{hidden_off}");
         rt.appointment_reply = "call".into();
         assert!(card_text(&rt, &task, &a, "").1.contains("AI 會打電話告訴對方"));
     }
