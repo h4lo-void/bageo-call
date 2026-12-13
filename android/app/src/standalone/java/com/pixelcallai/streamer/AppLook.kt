@@ -3,7 +3,9 @@
 
 package com.pixelcallai.streamer
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.app.Activity
@@ -55,9 +57,30 @@ object AppLook {
         }
     }
 
-    /** The app icon the owner picked ("" before any pick: the original). */
+    private val ICON_ALIASES = listOf("white" to "LauncherWhite", "black" to "LauncherBlack", "line" to "LauncherLine", "blue" to "LauncherBlue", "theme" to "LauncherTheme")
+
+    /**
+     * The app icon the owner picked ("" = the original). After the app's data was cleared the
+     * choice is gone but the launcher entry the system has on stays: read it back and keep it.
+     */
     fun pickedIcon(ctx: Context): String = try {
-        ctx.getSharedPreferences("standalone_ui", Context.MODE_PRIVATE).getString("app_icon", null).orEmpty()
+        val prefs = ctx.getSharedPreferences("standalone_ui", Context.MODE_PRIVATE)
+        val saved = prefs.getString("app_icon", null)
+        if (saved != null) {
+            saved
+        } else {
+            val pm = ctx.packageManager
+            val pkg = AppLook::class.java.`package`?.name ?: ctx.packageName
+            val found = ICON_ALIASES.firstOrNull { (_, alias) ->
+                try {
+                    pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "$pkg.$alias")) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } catch (_: Exception) {
+                    false
+                }
+            }?.first ?: "default"
+            prefs.edit().putString("app_icon", found).apply()
+            found
+        }
     } catch (_: Exception) {
         ""
     }
@@ -69,7 +92,7 @@ object AppLook {
         "line" -> R.mipmap.sa_launcher_line
         "blue" -> R.mipmap.sa_launcher_blue
         "theme" -> R.mipmap.sa_launcher_theme
-        else -> R.drawable.ic_bageo_bird
+        else -> R.mipmap.ic_launcher
     }
 
     /** The splash theme for app icon [icon] and theme choice [mode]; 0 = the manifest's own. */

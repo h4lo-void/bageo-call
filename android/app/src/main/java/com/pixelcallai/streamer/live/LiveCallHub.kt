@@ -192,7 +192,7 @@ object LiveCallHub {
         } catch (_: Exception) {
         }
         val id = ctx.resources.getIdentifier("lp_$key", "string", ctx.packageName)
-        return if (id != 0) ctx.getString(id) else key
+        return if (id != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(id) else key
     }
 
     /**

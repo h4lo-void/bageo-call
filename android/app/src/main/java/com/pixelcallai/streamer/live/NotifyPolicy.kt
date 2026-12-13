@@ -412,7 +412,7 @@ object NotifyPolicy {
 
     private fun resString(ctx: Context, name: String, fallback: String): String = try {
         val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
-        if (id != 0) ctx.getString(id) else fallback
+        if (id != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(id) else fallback
     } catch (_: Exception) {
         fallback
     }

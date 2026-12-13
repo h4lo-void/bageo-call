@@ -126,6 +126,7 @@ class OwnerCallActivity : Activity() {
         btnSpeaker = findViewById(R.id.ocBtnSpeaker)
         btnMute = findViewById(R.id.ocBtnMute)
         btnKeypad = findViewById(R.id.ocBtnKeypad)
+        listOf(btnSpeaker, btnMute, btnKeypad).forEach { fitWordsOnLayout(it) }
         dialInput = findViewById(R.id.ocDialInput)
         dialSimContainer = findViewById(R.id.ocSimRow)
         btnDialPlace = findViewById(R.id.ocBtnDialPlace)
@@ -353,6 +354,33 @@ class OwnerCallActivity : Activity() {
     private fun styleToggleButton(btn: Button, active: Boolean) {
         btn.setBackgroundResource(if (active) R.drawable.bg_btn_active else R.drawable.bg_btn_secondary)
         btn.setTextColor(getColor(if (active) R.color.bg_on_accent else R.color.bg_on_secondary))
+        fitWords(btn)
+    }
+
+    private val baseTextPx = HashMap<TextView, Float>()
+
+    /**
+     * Shrink [btn]'s text (down to 8sp) until its longest word fits the width, so a long label
+     * wraps between words and never in the middle of one.
+     */
+    private fun fitWords(btn: TextView) {
+        val room = btn.width - btn.paddingLeft - btn.paddingRight
+        if (room <= 0) return
+        val base = baseTextPx.getOrPut(btn) { btn.textSize }
+        val floor = minOf(base, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, resources.displayMetrics))
+        val words = btn.text.toString().split(' ', '\n').filter { it.isNotEmpty() }
+        val paint = android.graphics.Paint(btn.paint)
+        var size = base
+        while (size > floor) {
+            paint.textSize = size
+            if (words.all { paint.measureText(it) <= room }) break
+            size -= 1f
+        }
+        if (btn.textSize != size) btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+    }
+
+    private fun fitWordsOnLayout(btn: TextView) {
+        btn.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) fitWords(btn) }
     }
 
     private fun setupDialpads() {

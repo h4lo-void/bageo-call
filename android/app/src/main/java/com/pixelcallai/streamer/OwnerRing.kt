@@ -630,7 +630,7 @@ object OwnerRing {
 
     private fun text(ctx: Context, name: String, fallback: String): String = try {
         val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
-        if (id != 0) ctx.getString(id) else fallback
+        if (id != 0) Prefs.localized(ctx).getString(id) else fallback
     } catch (_: Exception) {
         fallback
     }

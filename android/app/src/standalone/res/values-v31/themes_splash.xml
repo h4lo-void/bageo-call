@@ -21,15 +21,15 @@
         <item name="android:windowLightStatusBar">@bool/sa_is_light_theme</item>
         <item name="android:windowLightNavigationBar">@bool/sa_is_light_theme</item>
         <item name="android:windowSplashScreenBackground">@color/sa_page</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_bird</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
     </style>
     <style name="Theme.PixelCallStreamer.SplashLight" parent="Theme.PixelCallStreamer">
         <item name="android:windowSplashScreenBackground">#FFFFFF</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_bird</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
     </style>
 
     <style name="Theme.PixelCallStreamer.SplashDark" parent="Theme.PixelCallStreamer">
         <item name="android:windowSplashScreenBackground">#000000</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_bird</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
     </style>
 </resources>

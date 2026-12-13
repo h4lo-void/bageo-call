@@ -51,7 +51,7 @@ object LocalNotices {
         val firstLine = body.lineSequence().firstOrNull().orEmpty()
         val callBack: Pair<String, PendingIntent>? = if (callerId.isNotBlank()) {
             val labelId = ctx.resources.getIdentifier("sa_btn_callback", "string", ctx.packageName)
-            val label = if (labelId != 0) ctx.getString(labelId) else "Call back"
+            val label = if (labelId != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(labelId) else "Call back"
             val dialIntent = Intent().apply {
                 setClassName(ctx, "com.pixelcallai.streamer.OwnerCallActivity")
                 putExtra("mode", "dialer")

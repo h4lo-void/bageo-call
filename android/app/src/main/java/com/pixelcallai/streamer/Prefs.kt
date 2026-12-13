@@ -514,6 +514,20 @@ object Prefs {
     /** The language the page shows (a BCP 47 tag such as "zh-TW"); "" = follow the phone. */
     fun appLanguage(ctx: Context): String = sp(ctx).getString(KEY_APP_LANGUAGE, "").orEmpty()
 
+    /** [ctx] with the app's language for strings (notifications); [ctx] itself when it follows the phone. */
+    fun localized(ctx: Context): Context = try {
+        val locale = appLanguage(ctx).takeIf { it.isNotBlank() }?.let { java.util.Locale.forLanguageTag(it) }
+        if (locale == null || locale.language.isEmpty()) {
+            ctx
+        } else {
+            val cfg = android.content.res.Configuration(ctx.resources.configuration)
+            cfg.setLocale(locale)
+            ctx.createConfigurationContext(cfg)
+        }
+    } catch (_: Exception) {
+        ctx
+    }
+
     fun setAppLanguage(ctx: Context, tag: String) {
         sp(ctx).edit().putString(KEY_APP_LANGUAGE, tag.trim().take(35)).apply()
     }

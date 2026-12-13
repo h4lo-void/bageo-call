@@ -225,6 +225,8 @@
 
                 <Button
                     android:id="@+id/ocBtnSpeaker"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="8dp"
@@ -240,6 +242,8 @@
 
                 <Button
                     android:id="@+id/ocBtnMute"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="8dp"
@@ -255,6 +259,8 @@
 
                 <Button
                     android:id="@+id/ocBtnKeypad"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"

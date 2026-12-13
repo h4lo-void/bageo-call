@@ -30,7 +30,7 @@ class ModeErrorsTest {
         assertEquals(R.mipmap.sa_launcher_black, AppLook.loadingIcon("black"))
         assertEquals(R.mipmap.sa_launcher_line, AppLook.loadingIcon("line"))
         assertEquals(R.mipmap.sa_launcher_theme, AppLook.loadingIcon("theme"))
-        assertEquals(R.drawable.ic_bageo_bird, AppLook.loadingIcon(""))
-        assertEquals(R.drawable.ic_bageo_bird, AppLook.loadingIcon("default"))
+        assertEquals(R.mipmap.ic_launcher, AppLook.loadingIcon(""))
+        assertEquals(R.mipmap.ic_launcher, AppLook.loadingIcon("default"))
     }
 }

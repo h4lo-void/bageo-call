@@ -3628,7 +3628,7 @@ class CallAudioService : Service() {
 
     private fun standaloneString(name: String, fallback: String): String = try {
         val id = resources.getIdentifier(name, "string", packageName)
-        if (id != 0) getString(id) else fallback
+        if (id != 0) Prefs.localized(this).getString(id) else fallback
     } catch (_: Exception) {
         fallback
     }
