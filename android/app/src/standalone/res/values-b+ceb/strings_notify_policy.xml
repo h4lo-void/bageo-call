@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI naa sa tawag</string>
+    <string name="np_evt_important_call">Importante nga nanawag</string>
+    <string name="np_evt_urgent">Dinalian nga tawag</string>
+    <string name="np_evt_scam">Gidudahang scam</string>
+    <string name="np_evt_summary">Sumaryo sa tawag</string>
+    <string name="np_evt_errand_result">Resulta sa sugo sa AI</string>
+    <string name="np_evt_ai_question">Naay pangutana ang AI</string>
+    <string name="np_evt_reminder">Nagpaabot nga pahinumdom</string>
+</resources>

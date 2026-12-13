@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Ответ ИИ включён</string>
+    <string name="sa_call_idle_text">ИИ отвечает на звонки первым</string>
+    <string name="sa_call_notready_title">Ответ ИИ не готов</string>
+    <string name="sa_call_notready_module">Модуль не запущен</string>
+    <string name="sa_call_notready_perms">Нет разрешений для звонков</string>
+    <string name="sa_call_notready_dialer">Bageo не является приложением для звонков по умолчанию</string>
+    <string name="sa_call_notready_screening">Bageo не является приложением для фильтрации звонков</string>
+    <string name="sa_call_notready_key">Ключ ИИ ещё не задан</string>
+    <string name="sa_channel_live_call">Текущие звонки</string>
+    <string name="sa_ai_missed_title">ИИ не смог ответить</string>
+    <string name="sa_ai_missed_ringing_text">Телефон звонит, чтобы вы ответили сами</string>
+    <string name="sa_channel_ai_missed">Звонки, на которые ИИ не смог ответить</string>
+    <string name="sa_dnd_rule_trigger">Когда включено, ИИ отвечает на звонки первым</string>
+    <string name="sa_channel_incoming">Входящие звонки</string>
+    <string name="sa_incoming_title">Входящий звонок</string>
+    <string name="sa_missed_title">Пропущенный звонок</string>
+    <string name="sa_channel_missed">Пропущенные звонки</string>
+</resources>

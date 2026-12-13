@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI जवाफ अन छ</string>
+    <string name="sa_call_idle_text">तपाईंको कल पहिले AI ले उठाउँछ</string>
+    <string name="sa_call_notready_title">AI जवाफ तयार छैन</string>
+    <string name="sa_call_notready_module">मोड्युल चलिरहेको छैन</string>
+    <string name="sa_call_notready_perms">कल अनुमतिहरू छुटेका छन्</string>
+    <string name="sa_call_notready_dialer">Bageo डिफल्ट फोन एप होइन</string>
+    <string name="sa_call_notready_screening">Bageo कल स्क्रिनिङ एप होइन</string>
+    <string name="sa_call_notready_key">अझै AI कुञ्जी छैन</string>
+    <string name="sa_channel_live_call">चलिरहेका कलहरू</string>
+    <string name="sa_ai_missed_title">AI ले उठाउन सकेन</string>
+    <string name="sa_ai_missed_ringing_text">तपाईंले उठाउन फोन बजिरहेको छ</string>
+    <string name="sa_channel_ai_missed">AI ले उठाउन नसकेका कलहरू</string>
+    <string name="sa_dnd_rule_trigger">अन हुँदा पहिले AI ले कल उठाउँछ</string>
+    <string name="sa_channel_incoming">आउने कलहरू</string>
+    <string name="sa_incoming_title">आउने कल</string>
+    <string name="sa_missed_title">छुटेको कल</string>
+    <string name="sa_channel_missed">छुटेका कलहरू</string>
+</resources>

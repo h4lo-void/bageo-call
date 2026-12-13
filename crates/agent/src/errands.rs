@@ -737,7 +737,9 @@ fn clip(s: &str, max: usize) -> String {
 
 /// A text box counts what the owner sees (grapheme clusters), as the page does; a text with
 /// more than this many characters per limit unit is cut or refused whatever it looks like.
-const GRAPHEME_CHARS_PER_UNIT: usize = 8;
+/// Roomy enough for a field full of the longest emoji (a family of four with skin tones is 11);
+/// the page applies the same bound, so what it shows is what is kept.
+const GRAPHEME_CHARS_PER_UNIT: usize = 16;
 
 /// True when [s] has more than [max] grapheme clusters (or is far longer in characters).
 pub(crate) fn over_graphemes(s: &str, max: usize) -> bool {
@@ -12483,8 +12485,14 @@ mod grapheme_limits {
     use super::*;
 
     /// One visible letter each, as several characters (the page counts these as one).
-    const GRAPHEME_UNITS: [&str; 7] = [
+    const GRAPHEME_UNITS: [&str; 10] = [
         "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        // A family of four, each with a skin tone (11 characters).
+        "\u{1F468}\u{1F3FD}\u{200D}\u{1F469}\u{1F3FD}\u{200D}\u{1F467}\u{1F3FD}\u{200D}\u{1F466}\u{1F3FD}",
+        // A kiss with skin tones (10 characters).
+        "\u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD}",
+        // A subdivision flag (7 characters).
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
         "\u{1F1F9}\u{1F1FC}",
         "\u{0E17}\u{0E35}\u{0E48}",
         "\u{0915}\u{093F}",
@@ -12514,6 +12522,6 @@ mod grapheme_limits {
     fn a_text_of_endless_combining_marks_is_still_bounded() {
         let zalgo = format!("a{}", "\u{0301}".repeat(50_000));
         assert!(over_graphemes(&zalgo, 10));
-        assert!(take_graphemes(&zalgo, 10).chars().count() <= 80);
+        assert!(take_graphemes(&zalgo, 10).chars().count() <= 10 * GRAPHEME_CHARS_PER_UNIT);
     }
 }

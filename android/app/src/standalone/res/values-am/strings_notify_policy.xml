@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI በጥሪ ላይ</string>
+    <string name="np_evt_important_call">አስፈላጊ ደዋይ</string>
+    <string name="np_evt_urgent">አስቸኳይ ጥሪ</string>
+    <string name="np_evt_scam">የተጠረጠረ ማጭበርበር</string>
+    <string name="np_evt_summary">የጥሪ ማጠቃለያ</string>
+    <string name="np_evt_errand_result">የAI ተልዕኮ ውጤት</string>
+    <string name="np_evt_ai_question">AI ጥያቄ አለው</string>
+    <string name="np_evt_reminder">በመጠባበቅ ላይ ያለ አስታዋሽ</string>
+</resources>

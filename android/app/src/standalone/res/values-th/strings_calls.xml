@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">เปิดการรับสายด้วยเอไอแล้ว</string>
+    <string name="sa_call_idle_text">เอไอรับสายของคุณก่อน</string>
+    <string name="sa_call_notready_title">การรับสายด้วยเอไอยังไม่พร้อม</string>
+    <string name="sa_call_notready_module">โมดูลไม่ได้ทำงาน</string>
+    <string name="sa_call_notready_perms">ขาดสิทธิ์การโทร</string>
+    <string name="sa_call_notready_dialer">Bageo ไม่ใช่แอปโทรศัพท์เริ่มต้น</string>
+    <string name="sa_call_notready_screening">Bageo ไม่ใช่แอปคัดกรองสาย</string>
+    <string name="sa_call_notready_key">ยังไม่มีคีย์เอไอ</string>
+    <string name="sa_channel_live_call">สายที่กำลังคุยอยู่</string>
+    <string name="sa_ai_missed_title">เอไอรับสายไม่สำเร็จ</string>
+    <string name="sa_ai_missed_ringing_text">โทรศัพท์กำลังดังเพื่อให้คุณรับสายเอง</string>
+    <string name="sa_channel_ai_missed">สายที่เอไอรับไม่สำเร็จ</string>
+    <string name="sa_dnd_rule_trigger">เมื่อเปิด เอไอจะรับสายของคุณก่อน</string>
+    <string name="sa_channel_incoming">สายเรียกเข้า</string>
+    <string name="sa_incoming_title">สายเรียกเข้า</string>
+    <string name="sa_missed_title">สายที่ไม่ได้รับ</string>
+    <string name="sa_channel_missed">สายที่ไม่ได้รับ</string>
+</resources>

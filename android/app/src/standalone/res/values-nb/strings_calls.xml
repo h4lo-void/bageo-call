@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI-svaring er på</string>
+    <string name="sa_call_idle_text">AI-en svarer på anropene dine først</string>
+    <string name="sa_call_notready_title">AI-svaring er ikke klar</string>
+    <string name="sa_call_notready_module">Modulen kjører ikke</string>
+    <string name="sa_call_notready_perms">Anropstillatelser mangler</string>
+    <string name="sa_call_notready_dialer">Bageo er ikke standard telefonapp</string>
+    <string name="sa_call_notready_screening">Bageo er ikke app for anropsfiltrering</string>
+    <string name="sa_call_notready_key">Ingen AI-nøkkel ennå</string>
+    <string name="sa_channel_live_call">Pågående samtaler</string>
+    <string name="sa_ai_missed_title">AI-en kunne ikke svare</string>
+    <string name="sa_ai_missed_ringing_text">Telefonen ringer så du kan svare</string>
+    <string name="sa_channel_ai_missed">Anrop AI-en ikke kunne svare på</string>
+    <string name="sa_dnd_rule_trigger">Når den er på, svarer AI-en først</string>
+    <string name="sa_channel_incoming">Innkommende anrop</string>
+    <string name="sa_incoming_title">Innkommende anrop</string>
+    <string name="sa_missed_title">Tapt anrop</string>
+    <string name="sa_channel_missed">Tapte anrop</string>
+</resources>

@@ -946,6 +946,14 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .beer .sl-pack .up-x::after{inset:-5px}
 .beer dialog.bottom .dlg-head{align-items:center}
 .beer dialog.bottom .dlg-head .up-x{min-width:44px;min-height:44px;margin-inline-end:-8px}
+/* a field's name sits close over it, so with big type the two still fit in the strip */
+html.kb-tight .beer .bfld,html.kb-tight .beer dialog .bfld{padding-block:4px}
+html.kb-tight .beer .bfld>:is(label,.lbl){margin-block-end:2px}
+/* Keep the whole name field together during the WebView's keyboard pan.
+   The card and field each have 4px of padding above the label. */
+html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
+  position:sticky;inset-block-start:calc(var(--inset-top) - 8px);z-index:1
+}
 </style>
 </head>
 <body>
@@ -2564,6 +2572,7 @@ function textLen(s) {
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
 const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
   if (v.length <= max) return false;
@@ -2571,8 +2580,12 @@ function capGraphemes(el, max) {
   let n = 0;
   let end = v.length;
   if (graphemes) {
+    // Same bound as the server: no more than GRAPHEME_CHARS_PER_UNIT characters per letter allowed in all.
+    const charCap = max * GRAPHEME_CHARS_PER_UNIT;
+    let chars = 0;
     for (const g of graphemes.segment(v)) {
-      if (n === max) { end = g.index; break; }
+      chars += Array.from(g.segment).length;
+      if (n === max || chars > charCap) { end = g.index; break; }
       n++;
     }
   } else {
@@ -10181,6 +10194,14 @@ window.__bageoHandleBack = function () {
         lineEls.delete(id);
       }
     }
+    // A line filled in later (a reconnect brings back one that was missed) goes where the call has it, not at the end.
+    let prevEl = null;
+    for (const line of s.lines || []) {
+      const rec = lineEls.get(String(line.id || ""));
+      if (!rec) continue;
+      if (prevEl && rec.el.previousElementSibling !== prevEl) feed.insertBefore(rec.el, prevEl.nextSibling);
+      prevEl = rec.el;
+    }
 
     const waveHidden = !(s.phase === "ai_answering" && s.ai_speaking);
     if (wave.hidden !== waveHidden) { wave.hidden = waveHidden; grew = true; }
@@ -10757,9 +10778,9 @@ window.__bageoHandleBack = function () {
   };
   // The field and its name above it are both kept in view: the name's top edge goes to the top of
   // what is left (under the top bar, clear of the status bar in a sheet). When the two do not fit
-  // above the keyboard, the field itself comes first.
+  // above the keyboard, keep the name and the start of the field visible.
   const center = (el) => {
-    if (!el.isConnected || document.activeElement !== el) return;
+    if (ownerMoved || !el.isConnected || document.activeElement !== el) return;
     try {
       const lab = el.labels && el.labels[0];
       const lr = lab ? lab.getBoundingClientRect() : null;
@@ -10778,11 +10799,61 @@ window.__bageoHandleBack = function () {
       lab.scrollIntoView({ block: "start", behavior: "auto" });
       lab.style.scrollMarginTop = "";
       const bottom = box ? Math.min(vBottom, box.getBoundingClientRect().bottom) : vBottom;
-      if (el.getBoundingClientRect().bottom > bottom) el.scrollIntoView({ block: "nearest", behavior: "auto" });
+      // Moving the field up only as far as its name stays whole: when the two cannot both fit, the
+      // name stays readable and the field shows from its top (where the typing is).
+      const edge = nameEdge(lab, box, vTop);
+      const over = el.getBoundingClientRect().bottom - bottom;
+      if (over > 0) scrollIn(box, Math.min(over, Math.max(0, Math.floor(lab.getBoundingClientRect().top - edge))));
+      keepName(el);
     } catch (_) {}
   };
+  const scrollIn = (box, dy) => { if (!dy) return; if (box) box.scrollTop += dy; else window.scrollBy(0, dy); };
+  // The first line nothing covers: below the status bar and the top bar, or a sheet's clipping edge.
+  const nameEdge = (lab, box, vTop) => {
+    const bar = document.getElementById("appBar");
+    if (box && box.closest("dialog")) return Math.max(vTop + Math.max(parseFloat(getComputedStyle(bar).paddingTop) || 0, safeTop()), clipTop(lab));
+    return Math.max(vTop + safeTop(), bar ? bar.getBoundingClientRect().bottom : 0, box ? box.getBoundingClientRect().top : 0);
+  };
+  // Whatever moved the page (the steps above, or the browser bringing the field into view as the keyboard
+  // settles), the name of the field being typed in is never left under that edge.
+  const keepName = (el) => {
+    if (!el.isConnected || document.activeElement !== el) return;
+    const lab = el.labels && el.labels[0];
+    if (!lab || !lab.getBoundingClientRect().height) return;
+    const box = scroller(el);
+    const under = Math.ceil(nameEdge(lab, box, vv ? vv.offsetTop : 0) - lab.getBoundingClientRect().top);
+    if (under > 0) scrollIn(box, -under);
+  };
+  // Once the owner moves the page with a finger or the wheel, where it goes is theirs until the next field.
+  let keepFrame = 0, ownerMoved = false;
+  const ownerMoves = () => {
+    if (!isText(document.activeElement)) return;
+    ownerMoved = true;
+    root.classList.add("kb-manual");
+    cancelAnimationFrame(keepFrame);
+    keepFrame = 0;
+  };
+  document.addEventListener("touchmove", ownerMoves, { capture: true, passive: true });
+  document.addEventListener("wheel", ownerMoves, { capture: true, passive: true });
+  // The bar can shrink after the last scroll as the keyboard opens. Check the
+  // resulting layout before paint, even when there is no further scroll event.
+  const keepSoon = () => {
+    if (keepFrame || ownerMoved || !root.classList.contains("kb-tight")) return;
+    keepFrame = requestAnimationFrame(() => {
+      keepFrame = 0;
+      const el = document.activeElement;
+      if (!ownerMoved && root.classList.contains("kb-tight") && isText(el)) keepName(el);
+    });
+  };
+  document.addEventListener("scroll", keepSoon, true);
+  if (typeof ResizeObserver !== "undefined") {
+    const bar = document.getElementById("appBar");
+    if (bar) new ResizeObserver(keepSoon).observe(bar);
+  }
   document.addEventListener("focusin", (e) => {
     if (!isText(e.target)) return;
+    ownerMoved = false;
+    root.classList.remove("kb-manual");
     clearTimeout(outTimer);
     root.classList.add("kb-open");
     measure();
@@ -10812,6 +10883,7 @@ window.__bageoHandleBack = function () {
   function place() {
     root.style.setProperty("--vv-h", Math.round(vv ? vv.height : innerHeight) + "px");
     root.style.setProperty("--vv-top", Math.round(vv ? vv.offsetTop : 0) + "px");
+    keepSoon();
   }
   if (vv) vv.addEventListener("scroll", place);
   window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };

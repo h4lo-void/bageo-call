@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AIaren erantzuna aktibatuta</string>
+    <string name="sa_call_idle_text">AIak erantzuten die lehenik zure deiei</string>
+    <string name="sa_call_notready_title">AIaren erantzuna ez dago prest</string>
+    <string name="sa_call_notready_module">Modulua ez dabil</string>
+    <string name="sa_call_notready_perms">Dei-baimenak falta dira</string>
+    <string name="sa_call_notready_dialer">Bageo ez da lehenetsitako telefono-aplikazioa</string>
+    <string name="sa_call_notready_screening">Bageo ez da dei-iragazki aplikazioa</string>
+    <string name="sa_call_notready_key">Oraindik ez dago AI gakorik</string>
+    <string name="sa_channel_live_call">Abian diren deiak</string>
+    <string name="sa_ai_missed_title">AIak ezin izan du erantzun</string>
+    <string name="sa_ai_missed_ringing_text">Telefonoa jotzen ari da zuk erantzuteko</string>
+    <string name="sa_channel_ai_missed">AIak erantzun ezin izan dituen deiak</string>
+    <string name="sa_dnd_rule_trigger">Aktibatuta, AIak erantzuten die lehenik deiei</string>
+    <string name="sa_channel_incoming">Sarrerako deiak</string>
+    <string name="sa_incoming_title">Sarrerako deia</string>
+    <string name="sa_missed_title">Galdutako deia</string>
+    <string name="sa_channel_missed">Galdutako deiak</string>
+</resources>

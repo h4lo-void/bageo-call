@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">מענה ה-AI פעיל</string>
+    <string name="sa_call_idle_text">ה-AI עונה ראשון לשיחות שלכם</string>
+    <string name="sa_call_notready_title">מענה ה-AI לא מוכן</string>
+    <string name="sa_call_notready_module">המודול אינו פועל</string>
+    <string name="sa_call_notready_perms">חסרות הרשאות שיחה</string>
+    <string name="sa_call_notready_dialer">Bageo אינה אפליקציית הטלפון כברירת מחדל</string>
+    <string name="sa_call_notready_screening">Bageo אינה אפליקציית סינון השיחות</string>
+    <string name="sa_call_notready_key">עדיין אין מפתח AI</string>
+    <string name="sa_channel_live_call">שיחות פעילות</string>
+    <string name="sa_ai_missed_title">ה-AI לא הצליח לענות</string>
+    <string name="sa_ai_missed_ringing_text">הטלפון מצלצל כדי שתוכלו לענות</string>
+    <string name="sa_channel_ai_missed">שיחות שה-AI לא הצליח לענות להן</string>
+    <string name="sa_dnd_rule_trigger">כשהמצב פעיל, ה-AI עונה ראשון לשיחות</string>
+    <string name="sa_channel_incoming">שיחות נכנסות</string>
+    <string name="sa_incoming_title">שיחה נכנסת</string>
+    <string name="sa_missed_title">שיחה שלא נענתה</string>
+    <string name="sa_channel_missed">שיחות שלא נענו</string>
+</resources>

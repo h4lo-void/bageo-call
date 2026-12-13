@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI ဖုန်းဖြေခြင်း ဖွင့်ထားသည်</string>
+    <string name="sa_call_idle_text">AI က သင့်ဖုန်းများကို ဦးစွာဖြေပေးသည်</string>
+    <string name="sa_call_notready_title">AI ဖုန်းဖြေခြင်း အသင့်မဖြစ်သေးပါ</string>
+    <string name="sa_call_notready_module">မော်ဂျူး မလည်ပတ်ပါ</string>
+    <string name="sa_call_notready_perms">ဖုန်းခွင့်ပြုချက်များ မရှိသေးပါ</string>
+    <string name="sa_call_notready_dialer">Bageo သည် မူလဖုန်းအက်ပ် မဟုတ်ပါ</string>
+    <string name="sa_call_notready_screening">Bageo သည် ဖုန်းစစ်ထုတ်သည့်အက်ပ် မဟုတ်ပါ</string>
+    <string name="sa_call_notready_key">AI ကီး မရှိသေးပါ</string>
+    <string name="sa_channel_live_call">ပြောဆိုနေဆဲ ဖုန်းများ</string>
+    <string name="sa_ai_missed_title">AI ဖုန်းမဖြေနိုင်ပါ</string>
+    <string name="sa_ai_missed_ringing_text">သင်ကိုယ်တိုင်ဖြေနိုင်ရန် ဖုန်းမြည်နေသည်</string>
+    <string name="sa_channel_ai_missed">AI မဖြေနိုင်ခဲ့သော ဖုန်းများ</string>
+    <string name="sa_dnd_rule_trigger">ဖွင့်ထားချိန်တွင် AI က ဖုန်းများကို ဦးစွာဖြေသည်</string>
+    <string name="sa_channel_incoming">အဝင်ဖုန်းများ</string>
+    <string name="sa_incoming_title">အဝင်ဖုန်း</string>
+    <string name="sa_missed_title">မကိုင်လိုက်သော ဖုန်း</string>
+    <string name="sa_channel_missed">မကိုင်လိုက်သော ဖုန်းများ</string>
+</resources>

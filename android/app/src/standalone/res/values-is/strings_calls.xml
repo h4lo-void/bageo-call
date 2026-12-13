@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI-svörun er á</string>
+    <string name="sa_call_idle_text">AI svarar símtölunum þínum fyrst</string>
+    <string name="sa_call_notready_title">AI-svörun er ekki tilbúin</string>
+    <string name="sa_call_notready_module">Einingin er ekki í gangi</string>
+    <string name="sa_call_notready_perms">Símtalaheimildir vantar</string>
+    <string name="sa_call_notready_dialer">Bageo er ekki sjálfgefna símaforritið</string>
+    <string name="sa_call_notready_screening">Bageo er ekki símtalasíuforritið</string>
+    <string name="sa_call_notready_key">Enginn AI-lykill enn</string>
+    <string name="sa_channel_live_call">Símtöl í gangi</string>
+    <string name="sa_ai_missed_title">AI gat ekki svarað</string>
+    <string name="sa_ai_missed_ringing_text">Síminn hringir svo þú getir svarað</string>
+    <string name="sa_channel_ai_missed">Símtöl sem AI gat ekki svarað</string>
+    <string name="sa_dnd_rule_trigger">Þegar kveikt er svarar AI símtölunum fyrst</string>
+    <string name="sa_channel_incoming">Símtöl inn</string>
+    <string name="sa_incoming_title">Símtal inn</string>
+    <string name="sa_missed_title">Ósvarað símtal</string>
+    <string name="sa_channel_missed">Ósvöruð símtöl</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI në thirrje</string>
+    <string name="np_evt_important_call">Telefonues i rëndësishëm</string>
+    <string name="np_evt_urgent">Thirrje urgjente</string>
+    <string name="np_evt_scam">Dyshim për mashtrim</string>
+    <string name="np_evt_summary">Përmbledhja e thirrjes</string>
+    <string name="np_evt_errand_result">Rezultati i detyrës së AI</string>
+    <string name="np_evt_ai_question">AI ka një pyetje</string>
+    <string name="np_evt_reminder">Kujtesë në pritje</string>
+</resources>

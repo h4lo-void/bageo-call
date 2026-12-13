@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">የAI ጥሪ መመለስ በርቷል</string>
+    <string name="sa_call_idle_text">AI መጀመሪያ ጥሪዎችዎን ይመልሳል</string>
+    <string name="sa_call_notready_title">የAI ጥሪ መመለስ ዝግጁ አይደለም</string>
+    <string name="sa_call_notready_module">ሞጁሉ እየሰራ አይደለም</string>
+    <string name="sa_call_notready_perms">የጥሪ ፈቃዶች ይጎድላሉ</string>
+    <string name="sa_call_notready_dialer">Bageo ነባሪ የስልክ መተግበሪያ አይደለም</string>
+    <string name="sa_call_notready_screening">Bageo የጥሪ ማጣሪያ መተግበሪያ አይደለም</string>
+    <string name="sa_call_notready_key">ገና የAI ቁልፍ የለም</string>
+    <string name="sa_channel_live_call">በሂደት ላይ ያሉ ጥሪዎች</string>
+    <string name="sa_ai_missed_title">AI መመለስ አልቻለም</string>
+    <string name="sa_ai_missed_ringing_text">እርስዎ እንዲመልሱ ስልክዎ እየጠራ ነው</string>
+    <string name="sa_channel_ai_missed">AI መመለስ ያልቻላቸው ጥሪዎች</string>
+    <string name="sa_dnd_rule_trigger">ሲበራ AI መጀመሪያ ጥሪዎችዎን ይመልሳል</string>
+    <string name="sa_channel_incoming">ገቢ ጥሪዎች</string>
+    <string name="sa_incoming_title">ገቢ ጥሪ</string>
+    <string name="sa_missed_title">ያመለጠ ጥሪ</string>
+    <string name="sa_channel_missed">ያመለጡ ጥሪዎች</string>
+</resources>
