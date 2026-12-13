@@ -26,7 +26,15 @@
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
 
-    <application>
+    <!--
+      Android 16 draws this icon at the start of every notification card (not the launcher
+      alias the owner picked), so it is the Bageo bird rather than the original yellow one.
+      The original stays available as a launcher icon (LauncherDefault).
+    -->
+    <application
+        android:icon="@mipmap/sa_launcher_blue"
+        android:roundIcon="@mipmap/sa_launcher_blue"
+        tools:replace="android:icon,android:roundIcon">
         <meta-data android:name="xposedmodule" tools:node="remove" />
         <meta-data android:name="xposeddescription" tools:node="remove" />
         <meta-data android:name="xposedminversion" tools:node="remove" />
@@ -39,6 +47,7 @@
         <activity
             android:name=".MainActivity"
             android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:excludeFromRecents="false"
             android:windowSoftInputMode="adjustResize"
             tools:replace="android:excludeFromRecents"

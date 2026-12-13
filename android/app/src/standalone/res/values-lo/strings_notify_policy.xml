@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI ກຳລັງຮັບສາຍ</string>
+    <string name="np_evt_important_call">ຜູ້ໂທສຳຄັນ</string>
+    <string name="np_evt_urgent">ສາຍດ່ວນ</string>
+    <string name="np_evt_scam">ສົງໄສການຫຼອກລວງ</string>
+    <string name="np_evt_summary">ສະຫຼຸບສາຍໂທ</string>
+    <string name="np_evt_errand_result">ຜົນວຽກຂອງ AI</string>
+    <string name="np_evt_ai_question">AI ມີຄຳຖາມ</string>
+    <string name="np_evt_reminder">ການແຈ້ງເຕືອນທີ່ຄ້າງຢູ່</string>
+</resources>

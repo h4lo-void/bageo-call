@@ -13,6 +13,8 @@ import org.json.JSONArray
 object Prefs {
     private const val TAG = "Prefs"
     private const val NAME = "pixel_call_ai"
+    private const val KEY_APP_THEME_MODE = "app_theme_mode"
+    private const val KEY_APP_LANGUAGE = "app_language"
     const val KEY_MODE = "AUDIO_MODE"
     const val KEY_LAST_CALLER_ID = "LAST_CALLER_ID"
     const val KEY_LAST_SIM_COUNTRY = "LAST_SIM_COUNTRY"
@@ -500,6 +502,35 @@ object Prefs {
     /** Standalone edition: trigger AI auto-switch on any system DND mode, not only the dedicated rule. */
     fun isStandaloneDndAnyMode(ctx: Context): Boolean =
         sp(ctx).getBoolean(KEY_STANDALONE_DND_ANY_MODE, true)
+
+    /** The app's own theme choice ("auto", "light" or "dark"), mirrored from the page by [setAppThemeMode]. */
+    fun appThemeMode(ctx: Context): String =
+        sp(ctx).getString(KEY_APP_THEME_MODE, "auto")?.takeIf { it == "light" || it == "dark" } ?: "auto"
+
+    fun setAppThemeMode(ctx: Context, mode: String) {
+        sp(ctx).edit().putString(KEY_APP_THEME_MODE, if (mode == "light" || mode == "dark") mode else "auto").apply()
+    }
+
+    /** The language the page shows (a BCP 47 tag such as "zh-TW"); "" = follow the phone. */
+    fun appLanguage(ctx: Context): String = sp(ctx).getString(KEY_APP_LANGUAGE, "").orEmpty()
+
+    /** [ctx] with the app's language for strings (notifications); [ctx] itself when it follows the phone. */
+    fun localized(ctx: Context): Context = try {
+        val locale = appLanguage(ctx).takeIf { it.isNotBlank() }?.let { java.util.Locale.forLanguageTag(it) }
+        if (locale == null || locale.language.isEmpty()) {
+            ctx
+        } else {
+            val cfg = android.content.res.Configuration(ctx.resources.configuration)
+            cfg.setLocale(locale)
+            ctx.createConfigurationContext(cfg)
+        }
+    } catch (_: Exception) {
+        ctx
+    }
+
+    fun setAppLanguage(ctx: Context, tag: String) {
+        sp(ctx).edit().putString(KEY_APP_LANGUAGE, tag.trim().take(35)).apply()
+    }
 
     fun setStandaloneDndAnyMode(ctx: Context, enabled: Boolean) {
         sp(ctx).edit().putBoolean(KEY_STANDALONE_DND_ANY_MODE, enabled).apply()

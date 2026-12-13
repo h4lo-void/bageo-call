@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Resposta con AI activada</string>
+    <string name="sa_call_idle_text">A AI responde primeiro ás súas chamadas</string>
+    <string name="sa_call_notready_title">A resposta con AI non está lista</string>
+    <string name="sa_call_notready_module">O módulo non está en marcha</string>
+    <string name="sa_call_notready_perms">Faltan permisos de chamada</string>
+    <string name="sa_call_notready_dialer">Bageo non é a app de teléfono por defecto</string>
+    <string name="sa_call_notready_screening">Bageo non é a app de filtro de chamadas</string>
+    <string name="sa_call_notready_key">Aínda falta a clave de AI</string>
+    <string name="sa_channel_live_call">Chamadas en curso</string>
+    <string name="sa_ai_missed_title">A AI non puido responder</string>
+    <string name="sa_ai_missed_ringing_text">O teléfono está soando para que responda</string>
+    <string name="sa_channel_ai_missed">Chamadas que a AI non puido responder</string>
+    <string name="sa_dnd_rule_trigger">Ao activalo, a AI responde primeiro ás chamadas</string>
+    <string name="sa_channel_incoming">Chamadas entrantes</string>
+    <string name="sa_incoming_title">Chamada entrante</string>
+    <string name="sa_missed_title">Chamada perdida</string>
+    <string name="sa_channel_missed">Chamadas perdidas</string>
+</resources>

@@ -4,6 +4,12 @@
 <resources>
     <string name="sa_call_idle_title">AI-Annahme ist an</string>
     <string name="sa_call_idle_text">Anrufe nimmt zuerst die AI an</string>
+    <string name="sa_call_notready_title">AI-Annahme ist nicht bereit</string>
+    <string name="sa_call_notready_module">Das Modul läuft nicht</string>
+    <string name="sa_call_notready_perms">Anrufberechtigungen fehlen</string>
+    <string name="sa_call_notready_dialer">Bageo ist nicht die Standard-Telefon-App</string>
+    <string name="sa_call_notready_screening">Bageo ist nicht die App zur Anruffilterung</string>
+    <string name="sa_call_notready_key">AI-Schlüssel fehlt</string>
     <string name="sa_channel_live_call">Laufende Anrufe</string>
     <string name="sa_ai_missed_title">AI konnte nicht annehmen</string>
     <string name="sa_ai_missed_ringing_text">Dein Telefon klingelt, damit du selbst annimmst</string>

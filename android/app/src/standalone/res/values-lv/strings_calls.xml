@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI atbildēšana ir ieslēgta</string>
+    <string name="sa_call_idle_text">AI vispirms atbild uz jūsu zvaniem</string>
+    <string name="sa_call_notready_title">AI atbildēšana nav gatava</string>
+    <string name="sa_call_notready_module">Modulis nedarbojas</string>
+    <string name="sa_call_notready_perms">Trūkst zvanu atļauju</string>
+    <string name="sa_call_notready_dialer">Bageo nav noklusējuma tālruņa lietotne</string>
+    <string name="sa_call_notready_screening">Bageo nav zvanu filtrēšanas lietotne</string>
+    <string name="sa_call_notready_key">Vēl nav AI atslēgas</string>
+    <string name="sa_channel_live_call">Notiekošie zvani</string>
+    <string name="sa_ai_missed_title">AI nevarēja atbildēt</string>
+    <string name="sa_ai_missed_ringing_text">Tālrunis zvana, lai jūs varētu atbildēt</string>
+    <string name="sa_channel_ai_missed">Zvani, uz kuriem AI nevarēja atbildēt</string>
+    <string name="sa_dnd_rule_trigger">Kad ieslēgts, AI vispirms atbild uz zvaniem</string>
+    <string name="sa_channel_incoming">Ienākošie zvani</string>
+    <string name="sa_incoming_title">Ienākošs zvans</string>
+    <string name="sa_missed_title">Neatbildēts zvans</string>
+    <string name="sa_channel_missed">Neatbildēti zvani</string>
+</resources>

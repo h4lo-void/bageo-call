@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Odbieranie przez AI jest włączone</string>
+    <string name="sa_call_idle_text">AI odbiera Twoje połączenia jako pierwsza</string>
+    <string name="sa_call_notready_title">Odbieranie przez AI nie jest gotowe</string>
+    <string name="sa_call_notready_module">Moduł nie działa</string>
+    <string name="sa_call_notready_perms">Brak uprawnień do połączeń</string>
+    <string name="sa_call_notready_dialer">Bageo nie jest domyślną aplikacją telefonu</string>
+    <string name="sa_call_notready_screening">Bageo nie jest aplikacją do filtrowania połączeń</string>
+    <string name="sa_call_notready_key">Brak jeszcze klucza AI</string>
+    <string name="sa_channel_live_call">Trwające połączenia</string>
+    <string name="sa_ai_missed_title">AI nie mogła odebrać</string>
+    <string name="sa_ai_missed_ringing_text">Telefon dzwoni, abyś mógł odebrać</string>
+    <string name="sa_channel_ai_missed">Połączenia nieodebrane przez AI</string>
+    <string name="sa_dnd_rule_trigger">Po włączeniu AI odbiera połączenia jako pierwsza</string>
+    <string name="sa_channel_incoming">Połączenia przychodzące</string>
+    <string name="sa_incoming_title">Połączenie przychodzące</string>
+    <string name="sa_missed_title">Połączenie nieodebrane</string>
+    <string name="sa_channel_missed">Połączenia nieodebrane</string>
+</resources>

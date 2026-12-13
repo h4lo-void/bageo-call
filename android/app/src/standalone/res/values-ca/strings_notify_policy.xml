@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI en trucada</string>
+    <string name="np_evt_important_call">Trucada important</string>
+    <string name="np_evt_urgent">Trucada urgent</string>
+    <string name="np_evt_scam">Sospita d\'estafa</string>
+    <string name="np_evt_summary">Resum de la trucada</string>
+    <string name="np_evt_errand_result">Resultat de l\'encàrrec d\'AI</string>
+    <string name="np_evt_ai_question">L\'AI té una pregunta</string>
+    <string name="np_evt_reminder">Recordatori pendent</string>
+</resources>

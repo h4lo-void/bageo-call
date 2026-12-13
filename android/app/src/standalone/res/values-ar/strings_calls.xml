@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">الرد بالذكاء الاصطناعي قيد التشغيل</string>
+    <string name="sa_call_idle_text">يرد الذكاء الاصطناعي على مكالماتك أولا</string>
+    <string name="sa_call_notready_title">الرد بالذكاء الاصطناعي غير جاهز</string>
+    <string name="sa_call_notready_module">الوحدة لا تعمل</string>
+    <string name="sa_call_notready_perms">أذونات المكالمات مفقودة</string>
+    <string name="sa_call_notready_dialer">Bageo ليس تطبيق الهاتف الافتراضي</string>
+    <string name="sa_call_notready_screening">Bageo ليس تطبيق فحص المكالمات</string>
+    <string name="sa_call_notready_key">لا يوجد مفتاح للذكاء الاصطناعي بعد</string>
+    <string name="sa_channel_live_call">مكالمات جارية</string>
+    <string name="sa_ai_missed_title">تعذر على الذكاء الاصطناعي الرد</string>
+    <string name="sa_ai_missed_ringing_text">هاتفك يرن لتتمكن من الرد</string>
+    <string name="sa_channel_ai_missed">مكالمات لم يتمكن الذكاء الاصطناعي من الرد عليها</string>
+    <string name="sa_dnd_rule_trigger">عند التشغيل، يرد الذكاء الاصطناعي على مكالماتك أولا</string>
+    <string name="sa_channel_incoming">المكالمات الواردة</string>
+    <string name="sa_incoming_title">مكالمة واردة</string>
+    <string name="sa_missed_title">مكالمة فائتة</string>
+    <string name="sa_channel_missed">المكالمات الفائتة</string>
+</resources>

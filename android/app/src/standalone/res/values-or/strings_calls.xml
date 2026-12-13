@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI ଉତ୍ତର ଦେବା ଚାଲୁ ଅଛି</string>
+    <string name="sa_call_idle_text">AI ପ୍ରଥମେ ଆପଣଙ୍କ କଲ୍ ର ଉତ୍ତର ଦିଏ</string>
+    <string name="sa_call_notready_title">AI ଉତ୍ତର ଦେବା ପ୍ରସ୍ତୁତ ନୁହେଁ</string>
+    <string name="sa_call_notready_module">ମଡ୍ୟୁଲ୍ ଚାଲୁ ନାହିଁ</string>
+    <string name="sa_call_notready_perms">କଲ୍ ଅନୁମତି ନାହିଁ</string>
+    <string name="sa_call_notready_dialer">Bageo ଡିଫଲ୍ଟ ଫୋନ ଆପ୍ ନୁହେଁ</string>
+    <string name="sa_call_notready_screening">Bageo କଲ୍ ସ୍କ୍ରିନିଂ ଆପ୍ ନୁହେଁ</string>
+    <string name="sa_call_notready_key">ଏପର୍ଯ୍ୟନ୍ତ AI କୀ ନାହିଁ</string>
+    <string name="sa_channel_live_call">ଚାଲୁଥିବା କଲ୍</string>
+    <string name="sa_ai_missed_title">AI ଉତ୍ତର ଦେଇପାରିଲା ନାହିଁ</string>
+    <string name="sa_ai_missed_ringing_text">ଆପଣ ଉଠାଇବା ପାଇଁ ଫୋନ୍ ବାଜୁଛି</string>
+    <string name="sa_channel_ai_missed">AI ଉତ୍ତର ଦେଇପାରି ନଥିବା କଲ୍</string>
+    <string name="sa_dnd_rule_trigger">ଚାଲୁ ଥିଲେ AI ପ୍ରଥମେ କଲ୍ ର ଉତ୍ତର ଦିଏ</string>
+    <string name="sa_channel_incoming">ଆସୁଥିବା କଲ୍</string>
+    <string name="sa_incoming_title">ଆସୁଥିବା କଲ୍</string>
+    <string name="sa_missed_title">ମିସ୍ଡ୍ କଲ୍</string>
+    <string name="sa_channel_missed">ମିସ୍ଡ୍ କଲ୍</string>
+</resources>

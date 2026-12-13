@@ -67,6 +67,44 @@ class LiveCallHubTest {
         assertEquals(LivePhase.AI_ANSWERING, core.state?.phase)
     }
 
+    private fun talk(call: String, count: Int) {
+        core.ingest(ring(call))
+        core.ingest(open(call, 2))
+        for (i in 1..count) core.ingest(line(call, 2 + i, "l$i", "caller", "sentence $i"))
+    }
+
+    @Test
+    fun a_call_of_82_sentences_keeps_the_first_one() {
+        talk("lc_long", 82)
+        val lines = core.state!!.lines
+        assertEquals(82, lines.size)
+        assertEquals("l1", lines.first().id)
+        assertEquals("l82", lines.last().id)
+    }
+
+    @Test
+    fun a_reconnect_snapshot_of_the_last_40_keeps_the_lines_before_it() {
+        talk("lc_re", 82)
+        val window = (43..82).joinToString(",") { "{\"id\":\"l$it\",\"who\":\"caller\",\"text\":\"sentence $it\",\"final\":true}" }
+        val partial = "{\"id\":\"l83\",\"who\":\"caller\",\"text\":\"ส่วน\",\"final\":false}"
+        assertTrue(core.ingest(ev("lc_re", 85, "snapshot", "\"lines\":[$window,$partial],\"verdict\":null,\"speaking\":false")))
+        val ids = core.state!!.lines.map { it.id }
+        assertEquals((1..83).map { "l$it" }, ids)
+        // A later snapshot that shares nothing keeps the finished lines and drops the unfinished one.
+        val next = (90..91).joinToString(",") { "{\"id\":\"l$it\",\"who\":\"caller\",\"text\":\"مرحبا $it 👨‍👩‍👧\",\"final\":true}" }
+        assertTrue(core.ingest(ev("lc_re", 86, "snapshot", "\"lines\":[$next],\"verdict\":null,\"speaking\":false")))
+        assertEquals((1..82).map { "l$it" } + listOf("l90", "l91"), core.state!!.lines.map { it.id })
+    }
+
+    @Test
+    fun past_2000_sentences_only_the_oldest_is_dropped() {
+        talk("lc_huge", 2001)
+        val lines = core.state!!.lines
+        assertEquals(LiveHubCore.MAX_LINES, lines.size)
+        assertEquals("l2", lines.first().id)
+        assertEquals("l2001", lines.last().id)
+    }
+
     @Test
     fun ring_then_ring_cancel_ends_without_open() {
         val cancelled = golden().filter { it.contains("\"lc_1735000000600\"") }
@@ -112,8 +150,9 @@ class LiveCallHubTest {
         )
         assertTrue(core.ingest(snap))
         val s = core.state!!
-        assertEquals(listOf("l2", "n1"), s.lines.map { it.id })
-        assertEquals("a1b2c3d4", s.lines[1].nid)
+        // The line shown before the snapshot's window stays.
+        assertEquals(listOf("l1", "l2", "n1"), s.lines.map { it.id })
+        assertEquals("a1b2c3d4", s.lines[2].nid)
         assertTrue(s.rtl)
         assertEquals("callback", s.mode)
         assertTrue(s.aiSpeaking)

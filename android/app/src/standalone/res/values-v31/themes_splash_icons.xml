@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!--
+      The splash screen follows the app icon the owner picked (the original keeps the yellow bird in
+      themes_splash.xml): the icon is the launcher icon itself. Plain = the phone's light or dark,
+      Light and Dark = the app's own choice. AppLook.applySplashTheme picks one for the next start
+      (an activity-alias theme is not used by the system for the splash screen).
+    -->
+    <style name="Theme.PixelCallStreamer.SplashWhite" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/sa_launcher_white</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashWhiteLight" parent="Theme.PixelCallStreamer.SplashWhite">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashWhiteDark" parent="Theme.PixelCallStreamer.SplashWhite">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlack" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/sa_launcher_black</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlackLight" parent="Theme.PixelCallStreamer.SplashBlack">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlackDark" parent="Theme.PixelCallStreamer.SplashBlack">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashLine" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/sa_launcher_line</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashLineLight" parent="Theme.PixelCallStreamer.SplashLine">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashLineDark" parent="Theme.PixelCallStreamer.SplashLine">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlue" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/sa_launcher_blue</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlueLight" parent="Theme.PixelCallStreamer.SplashBlue">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashBlueDark" parent="Theme.PixelCallStreamer.SplashBlue">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashTheme" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/sa_launcher_theme</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashThemeLight" parent="Theme.PixelCallStreamer.SplashTheme">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashThemeDark" parent="Theme.PixelCallStreamer.SplashTheme">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+</resources>

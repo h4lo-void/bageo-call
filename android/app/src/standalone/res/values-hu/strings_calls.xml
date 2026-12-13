@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Az AI hívásfogadás be van kapcsolva</string>
+    <string name="sa_call_idle_text">Az AI veszi fel először a hívásait</string>
+    <string name="sa_call_notready_title">Az AI hívásfogadás nem áll készen</string>
+    <string name="sa_call_notready_module">A modul nem fut</string>
+    <string name="sa_call_notready_perms">Hiányoznak a hívásengedélyek</string>
+    <string name="sa_call_notready_dialer">A Bageo nem az alapértelmezett telefonalkalmazás</string>
+    <string name="sa_call_notready_screening">A Bageo nem a hívásszűrő alkalmazás</string>
+    <string name="sa_call_notready_key">Még nincs AI-kulcs</string>
+    <string name="sa_channel_live_call">Folyamatban lévő hívások</string>
+    <string name="sa_ai_missed_title">Az AI nem tudta fogadni</string>
+    <string name="sa_ai_missed_ringing_text">A telefon csörög, hogy felvehesse</string>
+    <string name="sa_channel_ai_missed">Hívások, amelyeket az AI nem tudott fogadni</string>
+    <string name="sa_dnd_rule_trigger">Bekapcsolva az AI veszi fel először a hívásokat</string>
+    <string name="sa_channel_incoming">Bejövő hívások</string>
+    <string name="sa_incoming_title">Bejövő hívás</string>
+    <string name="sa_missed_title">Nem fogadott hívás</string>
+    <string name="sa_channel_missed">Nem fogadott hívások</string>
+</resources>

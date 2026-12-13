@@ -13,6 +13,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.CallAudioService
 import com.pixelcallai.streamer.SilentInCallService
@@ -191,7 +192,7 @@ object LiveCallHub {
         } catch (_: Exception) {
         }
         val id = ctx.resources.getIdentifier("lp_$key", "string", ctx.packageName)
-        return if (id != 0) ctx.getString(id) else key
+        return if (id != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(id) else key
     }
 
     /**
@@ -340,7 +341,7 @@ object LiveCallHub {
         val who = LiveText.callerTitle(ctx, s)
         val sub = LiveText.callerSubtitle(ctx, s)
         val b = NotificationCompat.Builder(ctx, channel)
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(who)
             .setContentText(s.noteNotice?.let { label(ctx, it) } ?: sub.ifBlank { label(ctx, "ai_listening") })
             .setCategory(NotificationCompat.CATEGORY_CALL)

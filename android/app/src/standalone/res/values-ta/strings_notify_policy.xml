@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI அழைப்பில் உள்ளது</string>
+    <string name="np_evt_important_call">முக்கிய அழைப்பாளர்</string>
+    <string name="np_evt_urgent">அவசர அழைப்பு</string>
+    <string name="np_evt_scam">மோசடி சந்தேகம்</string>
+    <string name="np_evt_summary">அழைப்புச் சுருக்கம்</string>
+    <string name="np_evt_errand_result">AI பணி முடிவு</string>
+    <string name="np_evt_ai_question">AI-யிடம் ஒரு கேள்வி உள்ளது</string>
+    <string name="np_evt_reminder">நிலுவை நினைவூட்டல்</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">ການຮັບສາຍດ້ວຍ AI ເປີດຢູ່</string>
+    <string name="sa_call_idle_text">AI ຈະຮັບສາຍຂອງທ່ານກ່ອນ</string>
+    <string name="sa_call_notready_title">ການຮັບສາຍດ້ວຍ AI ຍັງບໍ່ພ້ອມ</string>
+    <string name="sa_call_notready_module">ໂມດູນບໍ່ໄດ້ເຮັດວຽກ</string>
+    <string name="sa_call_notready_perms">ຂາດສິດການໂທ</string>
+    <string name="sa_call_notready_dialer">Bageo ບໍ່ແມ່ນແອັບໂທລະສັບເລີ່ມຕົ້ນ</string>
+    <string name="sa_call_notready_screening">Bageo ບໍ່ແມ່ນແອັບກັ່ນຕອງສາຍໂທ</string>
+    <string name="sa_call_notready_key">ຍັງບໍ່ມີລະຫັດ AI</string>
+    <string name="sa_channel_live_call">ສາຍທີ່ກຳລັງລົມຢູ່</string>
+    <string name="sa_ai_missed_title">AI ບໍ່ສາມາດຮັບສາຍໄດ້</string>
+    <string name="sa_ai_missed_ringing_text">ໂທລະສັບກຳລັງດັງເພື່ອໃຫ້ທ່ານຮັບສາຍ</string>
+    <string name="sa_channel_ai_missed">ສາຍທີ່ AI ບໍ່ສາມາດຮັບໄດ້</string>
+    <string name="sa_dnd_rule_trigger">ເມື່ອເປີດ, AI ຈະຮັບສາຍຂອງທ່ານກ່ອນ</string>
+    <string name="sa_channel_incoming">ສາຍໂທເຂົ້າ</string>
+    <string name="sa_incoming_title">ສາຍໂທເຂົ້າ</string>
+    <string name="sa_missed_title">ສາຍທີ່ບໍ່ໄດ້ຮັບ</string>
+    <string name="sa_channel_missed">ສາຍທີ່ບໍ່ໄດ້ຮັບ</string>
+</resources>

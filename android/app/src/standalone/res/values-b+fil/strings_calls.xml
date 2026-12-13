@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Naka-on ang pagsagot ng AI</string>
+    <string name="sa_call_idle_text">AI ang unang sumasagot sa iyong mga tawag</string>
+    <string name="sa_call_notready_title">Hindi pa handa ang pagsagot ng AI</string>
+    <string name="sa_call_notready_module">Hindi tumatakbo ang module</string>
+    <string name="sa_call_notready_perms">Kulang ang mga pahintulot sa tawag</string>
+    <string name="sa_call_notready_dialer">Hindi default na phone app ang Bageo</string>
+    <string name="sa_call_notready_screening">Hindi call screening app ang Bageo</string>
+    <string name="sa_call_notready_key">Wala pang AI key</string>
+    <string name="sa_channel_live_call">Mga kasalukuyang tawag</string>
+    <string name="sa_ai_missed_title">Hindi nakasagot ang AI</string>
+    <string name="sa_ai_missed_ringing_text">Nagri-ring ang telepono mo para makasagot ka</string>
+    <string name="sa_channel_ai_missed">Mga tawag na hindi nasagot ng AI</string>
+    <string name="sa_dnd_rule_trigger">Kapag naka-on, AI ang unang sumasagot sa mga tawag mo</string>
+    <string name="sa_channel_incoming">Mga papasok na tawag</string>
+    <string name="sa_incoming_title">Papasok na tawag</string>
+    <string name="sa_missed_title">Hindi nasagot na tawag</string>
+    <string name="sa_channel_missed">Mga hindi nasagot na tawag</string>
+</resources>

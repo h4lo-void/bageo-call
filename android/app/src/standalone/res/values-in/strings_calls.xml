@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Penjawab AI aktif</string>
+    <string name="sa_call_idle_text">AI menjawab telepon Anda lebih dulu</string>
+    <string name="sa_call_notready_title">Penjawab AI belum siap</string>
+    <string name="sa_call_notready_module">Modul tidak berjalan</string>
+    <string name="sa_call_notready_perms">Izin telepon belum lengkap</string>
+    <string name="sa_call_notready_dialer">Bageo bukan aplikasi telepon default</string>
+    <string name="sa_call_notready_screening">Bageo bukan aplikasi penyaring telepon</string>
+    <string name="sa_call_notready_key">Belum ada kunci AI</string>
+    <string name="sa_channel_live_call">Panggilan berlangsung</string>
+    <string name="sa_ai_missed_title">AI gagal menjawab</string>
+    <string name="sa_ai_missed_ringing_text">Ponsel berdering agar Anda bisa menjawab</string>
+    <string name="sa_channel_ai_missed">Panggilan yang gagal dijawab AI</string>
+    <string name="sa_dnd_rule_trigger">Saat aktif, AI menjawab telepon Anda lebih dulu</string>
+    <string name="sa_channel_incoming">Panggilan masuk</string>
+    <string name="sa_incoming_title">Panggilan masuk</string>
+    <string name="sa_missed_title">Panggilan tak terjawab</string>
+    <string name="sa_channel_missed">Panggilan tak terjawab</string>
+</resources>

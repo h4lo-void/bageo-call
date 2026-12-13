@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI cavablandırması aktivdir</string>
+    <string name="sa_call_idle_text">Zənglərinizə əvvəlcə AI cavab verir</string>
+    <string name="sa_call_notready_title">AI cavablandırması hazır deyil</string>
+    <string name="sa_call_notready_module">Modul işləmir</string>
+    <string name="sa_call_notready_perms">Zəng icazələri çatışmır</string>
+    <string name="sa_call_notready_dialer">Bageo standart telefon tətbiqi deyil</string>
+    <string name="sa_call_notready_screening">Bageo zəng süzgəci tətbiqi deyil</string>
+    <string name="sa_call_notready_key">Hələ AI açarı yoxdur</string>
+    <string name="sa_channel_live_call">Davam edən zənglər</string>
+    <string name="sa_ai_missed_title">AI cavab verə bilmədi</string>
+    <string name="sa_ai_missed_ringing_text">Cavab verməyiniz üçün telefonunuz zəng çalır</string>
+    <string name="sa_channel_ai_missed">AI-nin cavab verə bilmədiyi zənglər</string>
+    <string name="sa_dnd_rule_trigger">Aktiv olanda zənglərinizə əvvəlcə AI cavab verir</string>
+    <string name="sa_channel_incoming">Gələn zənglər</string>
+    <string name="sa_incoming_title">Gələn zəng</string>
+    <string name="sa_missed_title">Buraxılmış zəng</string>
+    <string name="sa_channel_missed">Buraxılmış zənglər</string>
+</resources>

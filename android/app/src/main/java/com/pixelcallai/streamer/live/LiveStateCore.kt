@@ -140,10 +140,13 @@ internal class LiveHubCore(private val clock: () -> Long) {
                     null
                 } else {
                     val nids = rawLineNids(raw)
-                    val lines = event.lines.mapIndexed { i, w ->
-                        val old = s?.lines?.firstOrNull { it.id == w.id }
+                    val before = s?.lines?.associateBy { it.id }.orEmpty()
+                    val fromSnapshot = event.lines.mapIndexed { i, w ->
+                        val old = before[w.id]
                         lineOf(w, nids.getOrNull(i), old)
-                    }.takeLast(MAX_LINES)
+                    }
+                    val kept = if (s != null && s.call == event.call) earlierLines(s.lines, fromSnapshot) else emptyList()
+                    val lines = (kept + fromSnapshot).takeLast(MAX_LINES)
                     opened.copy(
                         lines = lines,
                         verdict = event.verdict?.let { verdictOf(it) } ?: opened.verdict,
@@ -442,7 +445,9 @@ internal class LiveHubCore(private val clock: () -> Long) {
     }
 
     companion object {
-        const val MAX_LINES = 80
+        /** The whole call is kept: 2000 sentences of about 300 bytes are under 1 MB; only past that is the oldest dropped. */
+        const val MAX_LINES = 2000
+        const val MAX_NOTES = 80
         const val RING_GRACE_MS = 15_000L
         const val NO_CALL_GRACE_MS = 3_000L
         const val ENDED_KEEP_MS = 10_000L
@@ -475,6 +480,20 @@ internal class LiveHubCore(private val clock: () -> Long) {
             nid = nid ?: old?.nid,
         )
 
+        /**
+         * A reconnect snapshot of the same call carries only its last lines; the ones shown before
+         * them stay. Kept: the finished lines before the first line the snapshot also has (all of
+         * them when it shares none), minus any id the snapshot carries. An unfinished line from
+         * before the gap would never be completed, so it goes.
+         */
+        fun earlierLines(shown: List<LiveLine>, snapshot: List<LiveLine>): List<LiveLine> {
+            if (shown.isEmpty()) return emptyList()
+            val ids = snapshot.mapTo(HashSet()) { it.id }
+            val firstShared = shown.indexOfFirst { it.id in ids }
+            val head = if (firstShared < 0) shown else shown.subList(0, firstShared)
+            return head.filter { it.final && it.id !in ids }
+        }
+
         /** A new version of a line replaces the one with the same id; a changed text drops its old translation. */
         fun upsertLine(lines: List<LiveLine>, w: WireLine, nid: String?): List<LiveLine> {
             val i = lines.indexOfFirst { it.id == w.id }
@@ -486,7 +505,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
 
         fun upsertNote(notes: List<NoteState>, n: NoteState): List<NoteState> {
             val i = notes.indexOfFirst { it.nid == n.nid }
-            if (i < 0) return (notes + n).takeLast(MAX_LINES)
+            if (i < 0) return (notes + n).takeLast(MAX_NOTES)
             val out = notes.toMutableList()
             // An ack that comes after "sent" (a late "queued") does not move the note back.
             if (out[i].status == NoteStatus.SENT && n.status == NoteStatus.QUEUED) return notes

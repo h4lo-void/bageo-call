@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI პასუხი ჩართულია</string>
+    <string name="sa_call_idle_text">ზარებს პირველად AI პასუხობს</string>
+    <string name="sa_call_notready_title">AI პასუხი მზად არ არის</string>
+    <string name="sa_call_notready_module">მოდული არ მუშაობს</string>
+    <string name="sa_call_notready_perms">ზარის ნებართვები აკლია</string>
+    <string name="sa_call_notready_dialer">Bageo არ არის ნაგულისხმევი ტელეფონის აპი</string>
+    <string name="sa_call_notready_screening">Bageo არ არის ზარების გაფილტვრის აპი</string>
+    <string name="sa_call_notready_key">AI გასაღები ჯერ არ არის</string>
+    <string name="sa_channel_live_call">მიმდინარე ზარები</string>
+    <string name="sa_ai_missed_title">AI-მ ვერ უპასუხა</string>
+    <string name="sa_ai_missed_ringing_text">ტელეფონი რეკავს, რომ უპასუხოთ</string>
+    <string name="sa_channel_ai_missed">ზარები, რომლებსაც AI-მ ვერ უპასუხა</string>
+    <string name="sa_dnd_rule_trigger">ჩართვისას ზარებს პირველად AI პასუხობს</string>
+    <string name="sa_channel_incoming">შემომავალი ზარები</string>
+    <string name="sa_incoming_title">შემომავალი ზარი</string>
+    <string name="sa_missed_title">გამოტოვებული ზარი</string>
+    <string name="sa_channel_missed">გამოტოვებული ზარები</string>
+</resources>

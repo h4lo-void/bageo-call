@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI vastamine on sees</string>
+    <string name="sa_call_idle_text">AI vastab kõnedele esimesena</string>
+    <string name="sa_call_notready_title">AI vastamine pole valmis</string>
+    <string name="sa_call_notready_module">Moodul ei tööta</string>
+    <string name="sa_call_notready_perms">Kõneload puuduvad</string>
+    <string name="sa_call_notready_dialer">Bageo pole vaikimisi telefonirakendus</string>
+    <string name="sa_call_notready_screening">Bageo pole kõnefiltri rakendus</string>
+    <string name="sa_call_notready_key">AI võti puudub</string>
+    <string name="sa_channel_live_call">Pooleliolevad kõned</string>
+    <string name="sa_ai_missed_title">AI ei saanud vastata</string>
+    <string name="sa_ai_missed_ringing_text">Telefon heliseb, et saaksid ise vastata</string>
+    <string name="sa_channel_ai_missed">Kõned, millele AI ei vastanud</string>
+    <string name="sa_dnd_rule_trigger">Sisselülitatuna vastab AI kõnedele esimesena</string>
+    <string name="sa_channel_incoming">Sissetulevad kõned</string>
+    <string name="sa_incoming_title">Sissetulev kõne</string>
+    <string name="sa_missed_title">Vastamata kõne</string>
+    <string name="sa_channel_missed">Vastamata kõned</string>
+</resources>

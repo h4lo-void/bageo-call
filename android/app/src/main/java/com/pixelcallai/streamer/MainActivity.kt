@@ -9,10 +9,12 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -219,6 +221,8 @@ class MainActivity : Activity() {
             // switch is confirmed and done.
             bindingSwitch = true
             switchAi.isChecked = !isChecked
+            // No thumb sliding out and straight back while the owner confirms.
+            switchAi.jumpDrawablesToCurrentState()
             bindingSwitch = false
             confirmModeSwitch(if (isChecked) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL)
         }
@@ -291,6 +295,15 @@ class MainActivity : Activity() {
             return
         }
         handleLaunchIntent(intent)
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(StandaloneUi.wrapContext(newBase))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (StandaloneUi.ENABLED) standaloneUi.onConfigurationChanged()
     }
 
     private fun handleLaunchIntent(intent: Intent?) {

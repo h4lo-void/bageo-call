@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">پاسخگویی AI روشن است</string>
+    <string name="sa_call_idle_text">AI ابتدا به تماس‌های شما پاسخ می‌دهد</string>
+    <string name="sa_call_notready_title">پاسخگویی AI آماده نیست</string>
+    <string name="sa_call_notready_module">ماژول در حال اجرا نیست</string>
+    <string name="sa_call_notready_perms">مجوزهای تماس ناقص است</string>
+    <string name="sa_call_notready_dialer">Bageo برنامه پیش‌فرض تلفن نیست</string>
+    <string name="sa_call_notready_screening">Bageo برنامه غربالگری تماس نیست</string>
+    <string name="sa_call_notready_key">هنوز کلید AI ثبت نشده</string>
+    <string name="sa_channel_live_call">تماس‌های در جریان</string>
+    <string name="sa_ai_missed_title">AI نتوانست پاسخ دهد</string>
+    <string name="sa_ai_missed_ringing_text">گوشی زنگ می‌خورد تا خودتان پاسخ دهید</string>
+    <string name="sa_channel_ai_missed">تماس‌هایی که AI نتوانست پاسخ دهد</string>
+    <string name="sa_dnd_rule_trigger">وقتی روشن باشد، AI ابتدا به تماس‌ها پاسخ می‌دهد</string>
+    <string name="sa_channel_incoming">تماس‌های ورودی</string>
+    <string name="sa_incoming_title">تماس ورودی</string>
+    <string name="sa_missed_title">تماس ازدست‌رفته</string>
+    <string name="sa_channel_missed">تماس‌های ازدست‌رفته</string>
+</resources>

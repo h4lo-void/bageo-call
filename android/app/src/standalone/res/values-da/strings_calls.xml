@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI-besvarelse er slået til</string>
+    <string name="sa_call_idle_text">AI\'en besvarer dine opkald først</string>
+    <string name="sa_call_notready_title">AI-besvarelse er ikke klar</string>
+    <string name="sa_call_notready_module">Modulet kører ikke</string>
+    <string name="sa_call_notready_perms">Opkaldstilladelser mangler</string>
+    <string name="sa_call_notready_dialer">Bageo er ikke standardtelefonapp</string>
+    <string name="sa_call_notready_screening">Bageo er ikke app til opkaldsfiltrering</string>
+    <string name="sa_call_notready_key">Ingen AI-nøgle endnu</string>
+    <string name="sa_channel_live_call">Igangværende opkald</string>
+    <string name="sa_ai_missed_title">AI\'en kunne ikke svare</string>
+    <string name="sa_ai_missed_ringing_text">Din telefon ringer, så du kan svare</string>
+    <string name="sa_channel_ai_missed">Opkald AI\'en ikke kunne besvare</string>
+    <string name="sa_dnd_rule_trigger">Når den er slået til, svarer AI\'en først</string>
+    <string name="sa_channel_incoming">Indgående opkald</string>
+    <string name="sa_incoming_title">Indgående opkald</string>
+    <string name="sa_missed_title">Ubesvaret opkald</string>
+    <string name="sa_channel_missed">Ubesvarede opkald</string>
+</resources>

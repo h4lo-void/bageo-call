@@ -154,7 +154,7 @@ object EmergencyPause {
             NotifyPolicy.legacyChannel(
                 ctx,
                 CHANNEL_ID,
-                ctx.getString(R.string.emergency_pause_channel),
+                Prefs.localized(ctx).getString(R.string.emergency_pause_channel),
                 NotificationManager.IMPORTANCE_DEFAULT,
                 silent = true,
             )
@@ -166,15 +166,15 @@ object EmergencyPause {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle(ctx.getString(R.string.emergency_pause_title, until))
-                .setContentText(ctx.getString(R.string.emergency_pause_text))
-                .setStyle(NotificationCompat.BigTextStyle().bigText(ctx.getString(R.string.emergency_pause_text)))
+                .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
+                .setContentTitle(Prefs.localized(ctx).getString(R.string.emergency_pause_title, until))
+                .setContentText(Prefs.localized(ctx).getString(R.string.emergency_pause_text))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(Prefs.localized(ctx).getString(R.string.emergency_pause_text)))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setTimeoutAfter((ends - now).coerceAtLeast(1L))
-                .addAction(android.R.drawable.ic_menu_revert, ctx.getString(R.string.emergency_pause_resume), resume)
+                .addAction(android.R.drawable.ic_menu_revert, Prefs.localized(ctx).getString(R.string.emergency_pause_resume), resume)
                 .build()
             nm.notify(NOTIF_ID, n)
         } catch (e: Exception) {

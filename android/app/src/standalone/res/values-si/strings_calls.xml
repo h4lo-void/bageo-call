@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI පිළිතුරු දීම ක්‍රියාත්මකයි</string>
+    <string name="sa_call_idle_text">AI පළමුව ඔබගේ ඇමතුම්වලට පිළිතුරු දෙයි</string>
+    <string name="sa_call_notready_title">AI පිළිතුරු දීම සූදානම් නැත</string>
+    <string name="sa_call_notready_module">මොඩියුලය ක්‍රියාත්මක නොවේ</string>
+    <string name="sa_call_notready_perms">ඇමතුම් අවසර අඩුය</string>
+    <string name="sa_call_notready_dialer">Bageo පෙරනිමි දුරකථන යෙදුම නොවේ</string>
+    <string name="sa_call_notready_screening">Bageo ඇමතුම් පෙරීමේ යෙදුම නොවේ</string>
+    <string name="sa_call_notready_key">තවම AI යතුරක් නැත</string>
+    <string name="sa_channel_live_call">පවතින ඇමතුම්</string>
+    <string name="sa_ai_missed_title">AI හට පිළිතුරු දීමට නොහැකි විය</string>
+    <string name="sa_ai_missed_ringing_text">ඔබට පිළිතුරු දීමට දුරකථනය නාද වෙයි</string>
+    <string name="sa_channel_ai_missed">AI හට පිළිතුරු දීමට නොහැකි වූ ඇමතුම්</string>
+    <string name="sa_dnd_rule_trigger">ක්‍රියාත්මක විට AI පළමුව ඇමතුම්වලට පිළිතුරු දෙයි</string>
+    <string name="sa_channel_incoming">ලැබෙන ඇමතුම්</string>
+    <string name="sa_incoming_title">ලැබෙන ඇමතුම</string>
+    <string name="sa_missed_title">මගහැරුණු ඇමතුම</string>
+    <string name="sa_channel_missed">මගහැරුණු ඇමතුම්</string>
+</resources>

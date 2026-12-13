@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.MainActivity
 import org.json.JSONObject
@@ -50,7 +51,7 @@ object LocalNotices {
         val firstLine = body.lineSequence().firstOrNull().orEmpty()
         val callBack: Pair<String, PendingIntent>? = if (callerId.isNotBlank()) {
             val labelId = ctx.resources.getIdentifier("sa_btn_callback", "string", ctx.packageName)
-            val label = if (labelId != 0) ctx.getString(labelId) else "Call back"
+            val label = if (labelId != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(labelId) else "Call back"
             val dialIntent = Intent().apply {
                 setClassName(ctx, "com.pixelcallai.streamer.OwnerCallActivity")
                 putExtra("mode", "dialer")
@@ -78,7 +79,7 @@ object LocalNotices {
             }
         }
         val builder = NotificationCompat.Builder(ctx, chId)
-            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(title)
             .setContentText(firstLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

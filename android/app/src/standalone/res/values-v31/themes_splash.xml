@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!--
+      Splash screens that do not follow the phone's dark mode: AppLook.applySplashTheme picks one
+      (Android 13+) for the next start when the app's own theme differs from the phone's. The
+      colours are the page's (sa_page): white, and black.
+    -->
+    <!-- The default (phone's theme): the same theme as values/themes.xml, with the Bageo bird as splash icon. -->
+    <style name="Theme.PixelCallStreamer" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/bg_page</item>
+        <item name="android:colorBackground">@color/bg_page</item>
+        <item name="android:statusBarColor">@color/bg_page</item>
+        <item name="android:navigationBarColor">@color/bg_page</item>
+        <item name="android:colorPrimary">@color/bg_accent</item>
+        <item name="android:colorAccent">@color/bg_accent</item>
+        <item name="android:colorControlActivated">@color/bg_accent</item>
+        <item name="android:windowLightStatusBar">@bool/sa_is_light_theme</item>
+        <item name="android:windowLightNavigationBar">@bool/sa_is_light_theme</item>
+        <item name="android:windowSplashScreenBackground">@color/sa_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+    <style name="Theme.PixelCallStreamer.SplashLight" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+
+    <style name="Theme.PixelCallStreamer.SplashDark" parent="Theme.PixelCallStreamer">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

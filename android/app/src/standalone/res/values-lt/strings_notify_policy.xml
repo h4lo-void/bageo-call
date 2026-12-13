@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI pokalbyje</string>
+    <string name="np_evt_important_call">Svarbus skambintojas</string>
+    <string name="np_evt_urgent">Skubus skambutis</string>
+    <string name="np_evt_scam">Įtariamas sukčiavimas</string>
+    <string name="np_evt_summary">Skambučio suvestinė</string>
+    <string name="np_evt_errand_result">AI užduoties rezultatas</string>
+    <string name="np_evt_ai_question">AI turi klausimą</string>
+    <string name="np_evt_reminder">Laukiantis priminimas</string>
+</resources>
