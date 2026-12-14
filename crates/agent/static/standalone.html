@@ -304,6 +304,9 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .seg.full button[aria-selected=true]{background:var(--accent-c);color:var(--on-accent-c)}
 .chips{display:flex;flex-wrap:wrap;gap:4px 12px}
 .actions{display:flex;gap:10px;flex-wrap:wrap}
+.rep-row{min-inline-size:0;max-inline-size:100%}
+.rep-row>.btn{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.rep-help{max-inline-size:100%;overflow-wrap:anywhere}
 .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .btn-grid>.btn{width:100%;min-width:0;white-space:normal}
 .btn-grid>:nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])){grid-column:1/-1}
@@ -1143,12 +1146,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="d_tech"></span></summary>
           <dl class="kv" id="dKv"></dl>
           <div class="chips" id="dEvents" style="margin-top:8px"></div>
-          <div class="actions" style="margin-top:10px;align-items:center">
+          <div class="actions rep-row" style="margin-top:10px;align-items:center">
             <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
             <button type="button" class="btn sm" id="btnReport" data-i18n="d_report"></button>
-            <label class="trsw" style="min-height:40px"><input type="checkbox" class="ck" id="reportDlg" /><span data-i18n="d_report_dlg"></span></label>
           </div>
-          <div class="help" data-i18n="d_report_h"></div>
+          <div class="help rep-help" data-i18n="d_report_h"></div>
         </details>
       </div>
     </div>
@@ -4864,92 +4866,93 @@ $("btnJson").addEventListener("click", async () => {
     if (saveBlobViaAndroid(blob, `call-${detail.id}.json`)) return;
   } catch (e) { toast(t("err_load", { msg: e.message }), true); }
 });
-// "Export report data": what a developer needs to look into this call. Only fields
-// that hold no number, name, address, serial or key are copied; the conversation
-// only when asked, with numbers, e-mail addresses and known names masked. As in
-// the debug box, no AI service or model names on the phone.
-const REPORT_DIGIT = "\\p{Nd}〇零一二两兩三四五六七八九";
-const REPORT_NUM_RE = new RegExp(`[+＋]?[${REPORT_DIGIT}](?:[${REPORT_DIGIT}\\s().\\-‐‑‒–—―・/]*[${REPORT_DIGIT}])?`, "gu");
-const REPORT_ONE_DIGIT_RE = new RegExp(`[${REPORT_DIGIT}]`, "gu");
-const REPORT_MAIL_RE = /[^\s@<>()[\]{}"',;:]+@[^\s@<>()[\]{}"',;:]+\.[^\s@<>()[\]{}"',;:]+/gu;
-function reportMask(text, names) {
-  let s = String(text == null ? "" : text).replace(REPORT_MAIL_RE, "[email]");
-  s = s.replace(REPORT_NUM_RE, (m) => {
-    const n = (m.match(REPORT_ONE_DIGIT_RE) || []).length;
-    return n >= 6 || (/^[+＋]/.test(m) && n >= 2) ? "[number]" : m;
-  });
-  for (const name of names) s = s.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu"), "[name]");
-  return s;
+// "Export report data": what a developer needs to look into this call. Each field is
+// picked on its own and kept only when it is a code, a number, a yes/no or a version;
+// anything else is left out. Never the conversation, summary, notes, numbers, names,
+// addresses, serials, device names, SIM details or free text (end_hint, error words).
+// As in the debug box, no AI service or model names on the phone.
+const REPORT_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const REPORT_EVENT_RE = /^([a-z][a-z0-9_]{0,63})(?::([a-z][a-z0-9_]{0,40}))?$/;
+const REPORT_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,39}$/;
+const REPORT_VER_RE = /^v?\d{1,4}(?:\.\d{1,6}){0,3}(?:[-+][0-9A-Za-z.]{1,24})?$/;
+// No run of 4 digits (a number or id written into a code), no 9 digits in all.
+const reportDigitsOk = (s) => !/\d{4}/.test(s) && (s.match(/\d/g) || []).length < 9;
+const reportCode = (x) => (typeof x === "string" && REPORT_CODE_RE.test(x) && reportDigitsOk(x) ? x : "");
+const reportPick = (x, list) => (x == null || x === "" ? "" : list.includes(x) ? x : "other");
+const reportNum = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const reportBool = (x) => (typeof x === "boolean" ? x : null);
+const reportVer = (x) => (typeof x === "string" && REPORT_VER_RE.test(x.trim()) ? x.trim() : "");
+const reportBuild = (x) => (typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x : reportCode(x));
+const reportLang = (x) => (typeof x === "string" && /^[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,2}$/.test(x) ? x : "");
+const reportId = (x) => (typeof x === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x) ? x.toLowerCase() : "");
+// To the hour (UTC): enough to line it up with a version, too coarse to pick the call out of a phone bill.
+function reportHour(x) {
+  const d = new Date(typeof x === "string" ? x : NaN);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 13) + ":00Z";
 }
-// Names the conversation may say: the contact's, the owner's and the owner's other names.
-function reportNames(contact, set) {
-  const out = [contact && contact.name, set && set.owner_name];
-  const al = set && set.owner_aliases;
-  out.push(...(Array.isArray(al) ? al : String(al || "").split(/[\n,，、]/)));
-  return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
+// An event the agent wrote is a code, or a code and a reason code ("x:no_answer"); anything else is dropped whole.
+function reportEvent(e) {
+  const m = REPORT_EVENT_RE.exec(typeof e === "string" ? e : "");
+  return m && reportDigitsOk(m[1]) && (!m[2] || reportDigitsOk(m[2])) ? e : "";
 }
-async function callReport(id, withDialogue) {
+// The phone's model as it reported it (Pixel 7a), never the owner's name for it or its id.
+function reportModel(x, serial, label) {
+  const s = typeof x === "string" ? x.trim() : "";
+  if (!REPORT_MODEL_RE.test(s) || (s.match(/\d/g) || []).length >= 9) return "";
+  if (s.split(/\s+/).some((w) => w.length >= 12 && /\d/.test(w))) return "";
+  const low = s.toLowerCase();
+  return [serial, label].some((v) => v && String(v).trim().toLowerCase() === low) ? "" : s;
+}
+const REPORT_FAIL_RE = /fail|error|timeout|zero|reconnect|reject|declined/;
+async function callReport(id) {
   const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates" + upAppQuery())]);
   if (rec.status !== "fulfilled") throw rec.reason;
-  // The names to mask come from the settings, which the page has only once Settings was opened.
-  const set = withDialogue ? await api("/settings").then((x) => x.settings || S, () => S) : S;
   const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
   const hh = (hl.status === "fulfilled" && hl.value) || health || {};
-  const names = reportNames(d.contact, set);
-  const mask = (x) => reportMask(x, names);
   const sj = c.scam || null;
-  const failEvents = (c.events || []).filter((e) => /fail|error|timeout|zero|reconnect|reject|declined/i.test(e));
-  const out = {
+  const events = (Array.isArray(c.events) ? c.events : []).map(reportEvent).filter(Boolean);
+  return {
     report: "bageo-call-report",
-    schema: 1,
-    made_at: new Date().toISOString(),
-    bageo: { version: hh.version || "", build: hh.build || "" },
-    platform: (up.status === "fulfilled" && up.value && up.value.kind) || "",
+    schema: 2,
+    made_at: reportHour(new Date().toISOString()),
+    bageo: { version: reportVer(hh.version), build: reportBuild(hh.build) },
+    platform: reportCode((up.status === "fulfilled" && up.value && up.value.kind) || ""),
     page: "phone",
-    phone: { model: String(c.phone_model || ""), app_version: upAppVer() },
-    language: { console: lang, call: hh.language || "", notify: hh.notify_language || "" },
+    phone: { model: reportModel(c.phone_model, c.serial, native.serial), app_version: reportVer(upAppVer()) },
+    language: { console: reportLang(lang), call: reportLang(hh.language), notify: reportLang(hh.notify_language) },
     call: {
-      id: c.id || id,
-      status: c.status || "",
-      kind: callKind(c).label,
-      started_at: c.started_at || "",
-      ended_at: c.ended_at || "",
-      duration_ms: c.duration_ms || 0,
-      sim_country: c.sim_country || "",
-      events: (c.events || []).map(mask),
+      id: reportId(c.id || id),
+      status: reportCode(c.status),
+      kind: reportCode(callKind(c).label),
+      started_hour: reportHour(c.started_at),
+      duration_ms: reportNum(c.duration_ms),
+      sim_country: typeof c.sim_country === "string" && /^[a-z]{2}$/i.test(c.sim_country) ? c.sim_country.toLowerCase() : "",
+      events,
       recorded: !!(c.audio_path || c.remote_audio_path || c.ai_audio_path),
-      voicemail_ms: c.vm_duration_ms || 0,
-      echo_free: c.echo_free ?? null,
-      contact_kind: (d.contact && d.contact.kind) || "",
+      voicemail_ms: reportNum(c.vm_duration_ms),
+      echo_free: reportBool(c.echo_free),
+      contact_kind: reportCode(d.contact && d.contact.kind),
       had_appointment: !!(c.appointment || (n && n.appointment)),
     },
     judgement: {
-      result: sj && !sj.released ? sj.kind : "normal",
-      typology: (sj && sj.typology) || "",
-      typology_name: (sj && d.scam_names && d.scam_names.en) || "",
-      confidence: (sj && sj.confidence) || "",
-      source: (sj && sj.source) || "",
+      result: sj && !sj.released ? reportPick(sj.kind, ["scam", "sales"]) : "normal",
+      typology: reportCode(sj && sj.typology),
+      confidence: reportPick(sj && sj.confidence, ["high", "medium", "low"]),
+      source: reportPick(sj && sj.source, ["review", "hard_words", "keywords"]),
       released: !!(sj && sj.released),
-      owner_feedback: c.scam_feedback || "",
+      owner_feedback: reportPick(c.scam_feedback, ["scam", "sales", "safe", "not_scam", "normal"]),
     },
     problem: {
-      end: endKey(c),
-      ended_by: c.ended_by || "",
-      ended_why: c.ended_why || "",
-      end_hint: mask((n && n.end_hint) || ""),
-      summary_source: (n && n.source) || "",
-      fail_events: failEvents.map(mask),
-      setup_missing: Array.isArray(hh.setup_missing) ? hh.setup_missing.map((m) => (m === "gemini_key" ? "voice_ai_key" : m)) : [],
+      end: reportCode(endKey(c)),
+      ended_by: reportPick(c.ended_by, ["remote", "bageo", "unknown"]),
+      ended_why: reportPick(c.ended_why, END_WHY),
+      summary_source: reportPick(n && n.source, ["model", "fallback", "quota", "no_key", "ai_fail", "none"]),
+      fail_events: events.filter((e) => REPORT_FAIL_RE.test(e)),
+      setup_missing: (Array.isArray(hh.setup_missing) ? hh.setup_missing : []).map((m) => (m === "gemini_key" ? "voice_ai_key" : m)).map(reportCode).filter(Boolean),
     },
     // Bageo-wide, not only this call.
-    reply_latency_ms: { last: hh.ai_reply_latency_last_ms ?? null, avg: hh.ai_reply_latency_avg_ms ?? null, count: hh.ai_reply_latency_count ?? null },
+    reply_latency_ms: { last: reportNum(hh.ai_reply_latency_last_ms), avg: reportNum(hh.ai_reply_latency_avg_ms), count: reportNum(hh.ai_reply_latency_count) },
   };
-  if (withDialogue) {
-    const lines = String((n && n.dialogue) || "").split("\n");
-    const tr = (n && n.dialogue_translations) || [];
-    out.dialogue = lines.map((l, i) => (tr[i] ? { line: mask(l), translation: mask(tr[i]) } : { line: mask(l) })).filter((x) => x.line.trim());
-  }
-  return out;
 }
 $("btnReport").addEventListener("click", async () => {
   const id = detail.id;
@@ -4957,8 +4960,8 @@ $("btnReport").addEventListener("click", async () => {
   const btn = $("btnReport");
   btn.disabled = true;
   try {
-    const rep = await callReport(id, $("reportDlg").checked);
-    const name = `bageo-report-${String(id).slice(0, 8)}.json`;
+    const rep = await callReport(id);
+    const name = `bageo-report-${(rep.call.id || "call").slice(0, 8)}.json`;
     const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
     if (saveBlobViaAndroid(blob, name)) return;
     const url = URL.createObjectURL(blob);

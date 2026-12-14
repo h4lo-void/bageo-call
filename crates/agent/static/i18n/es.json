@@ -1729,7 +1729,6 @@
     "up_r_not_writable": "Bageo no puede actualizarse donde está. Descarga la nueva versión.",
     "up_r_slow": "Bageo aún no se ha reiniciado. Recarga la página más tarde.",
     "d_report": "Exportar datos para reportar",
-    "d_report_dlg": "Incluir la conversación",
     "d_report_h": "Para que los desarrolladores arreglen problemas. Sin números ni nombres."
   }
 }

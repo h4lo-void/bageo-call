@@ -1729,7 +1729,6 @@
     "up_r_not_writable": "Bageo 放的位置不能自動更新，請下載新版",
     "up_r_slow": "Bageo 還沒重新開啟，稍後再重新整理頁面",
     "d_report": "匯出回報資料",
-    "d_report_dlg": "包含對話內容",
     "d_report_h": "給開發者修問題用，號碼和姓名已拿掉。"
   }
 }
