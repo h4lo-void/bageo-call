@@ -389,6 +389,7 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .rep-row>.btn{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
 .rep-row>.trsw{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal}
 .rep-row>.trsw>span{min-inline-size:0;overflow-wrap:anywhere}
+.rep-row>.trsw>input:disabled,.rep-row>.trsw>input:disabled+span{opacity:.45;cursor:default}
 .rep-help{max-inline-size:100%;overflow-wrap:anywhere}
 
 /* ---------- settings ---------- */
@@ -2472,13 +2473,13 @@ function bswitch(input) {
   return sw;
 }
 let toastTimer = 0, toastSeq = 0;
-function toast(msg, isErr) {
+function toast(msg, isErr, ms) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.toggle("err", !!isErr);
   el.classList.add("active");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 5000 : 2600);
+  toastTimer = setTimeout(() => el.classList.remove("active"), ms || (isErr ? 5000 : 2600));
   return ++toastSeq;
 }
 // Takes a toast away while it is still the one showing (an error the next try put right).
@@ -3432,9 +3433,14 @@ const detail = { id: null, call: null, notes: undefined, calLinks: null, track: 
 let showTr = store.get("pca.show_tr") !== "0";
 const endedRecently = (c) => !!c.ended_at && Date.now() - new Date(c.ended_at).getTime() < 3 * 60 * 1000;
 
+// The settings last read for the export's names to mask (the page may not have loaded them yet).
+let reportSet = null;
 async function openCallById(id) {
   // "Include the conversation" is asked anew for each call opened.
   $("reportDlg").checked = false;
+  const set = reportNamesKnown(S) ? S : reportSet;
+  if (set) reportSwitch(set);
+  else reportSettings();
   if (detail.id === id && detail.call) { showDetail(); revealDetail(); return; }
   const known = calls.find((c) => c.id === id) || live.calls.find((c) => c.id === id);
   detail.id = id;
@@ -4012,11 +4018,27 @@ function reportNames(contact, set) {
   if (dl && typeof dl === "object") out.push(...Object.values(dl));
   return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
 }
+// The owner's names come from the settings. Without them (not readable) the conversation
+// stays out: the switch is turned off and cannot be turned on.
+function reportNamesKnown(set) {
+  return !!set && typeof set === "object" && "owner_name" in set;
+}
+function reportSwitch(set) {
+  const sw = $("reportDlg");
+  sw.disabled = !reportNamesKnown(set);
+  if (sw.disabled) sw.checked = false;
+}
+async function reportSettings() {
+  const got = await api("/settings").then((x) => x.settings, () => null);
+  if (reportNamesKnown(got)) reportSet = got;
+  const set = reportNamesKnown(got) ? got : reportNamesKnown(S) ? S : reportSet;
+  reportSwitch(set);
+  return reportNamesKnown(set) ? set : null;
+}
 async function callReport(id, withDialogue) {
   const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates")]);
   if (rec.status !== "fulfilled") throw rec.reason;
-  // The names to mask come from the settings, which the page has only once Settings was opened.
-  const set = withDialogue ? await api("/settings").then((x) => x.settings || S, () => S) : S;
+  const set = withDialogue ? await reportSettings() : null;
   const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
   const hh = (hl.status === "fulfilled" && hl.value) || health || {};
   const ph = ((devices && devices.phones) || []).find((p) => p.serial === c.serial);
@@ -4069,7 +4091,7 @@ async function callReport(id, withDialogue) {
     // Bageo-wide, not only this call.
     reply_latency_ms: { last: reportNum(hh.ai_reply_latency_last_ms), avg: reportNum(hh.ai_reply_latency_avg_ms), count: reportNum(hh.ai_reply_latency_count) },
   };
-  if (withDialogue) {
+  if (withDialogue && set) {
     const names = reportNames(d.contact, set);
     const mask = (x) => reportMask(x, names);
     const lines = String((n && n.dialogue) || "").split("\n");
@@ -4096,7 +4118,7 @@ $("btnReport").addEventListener("click", async () => {
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
     // Once more where it is seen: look the file over before sending it.
-    toast(t("d_report_h"));
+    toast(t("d_report_h"), false, 6000);
   } catch (e) { toast(failText("err_load", e), true); }
   finally { btn.disabled = false; }
 });
