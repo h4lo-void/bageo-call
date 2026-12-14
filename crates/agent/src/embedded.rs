@@ -12,7 +12,7 @@
 //! request that does not start the link check ([`crate::phone_link`]) with the key
 //! made at start. The key lives in memory only, reaches the app over JNI once the
 //! bridge listens, and never goes over the socket. Errand tests from a computer
-//! go through the app's provider to [`errand_test`]: adb or root only, off until
+//! go through the app's provider to [`errand_test`]: root only, off until
 //! turned on, and never more than the errand routes.
 
 pub mod errand_test;
@@ -172,7 +172,7 @@ impl EmbeddedControl {
     /// One call to the errand test entry from the uid `caller` ([`errand_test`]).
     /// Blocks like [`Self::http`].
     pub fn errand_test(&self, caller: i64, action: &str, arg: &str) -> LocalResponse {
-        if let Some(r) = errand_test::before_routes(&self.errand_test, caller, action, std::time::Instant::now()) {
+        if let Some(r) = errand_test::before_routes(&self.errand_test, caller, action, errand_test::Now::read()) {
             return r;
         }
         let Some(h) = self.handles() else {

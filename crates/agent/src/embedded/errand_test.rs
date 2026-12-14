@@ -6,15 +6,18 @@
 //! screen (`tools/errand_test/`).
 //!
 //! The app's `ErrandTestProvider` hands each call here with the caller's Linux
-//! uid, which Android's binder sets and no app can fake. Only adb's shell
-//! (2000) and root (0) are taken; any other app is refused before anything is
-//! read. The entry is also off until a test turns it on (`enable`), and only for
-//! [`ON_FOR`]: the switch lives in memory, so restarting the app or the phone
-//! turns it off again. Only the errand routes below are reachable, as the app's
-//! own console would call them; nothing else of the console is.
+//! uid, which Android's binder sets and no app can fake. Only root (0) is taken
+//! (`adb shell su -c 'content call …'`, with root granted to the shell on the
+//! phone). adb's own shell (2000) is refused like any app: other apps can run as
+//! it too (Shizuku, a paired wireless adb). The entry is also off until a test
+//! turns it on (`enable`), and only for [`ON_FOR`], counted on clocks that keep
+//! going while the phone sleeps ([`Now`]): the switch lives in memory, so
+//! restarting the app or the phone turns it off again. Only the errand routes
+//! below are reachable, as the app's own console would call them; nothing else
+//! of the console is.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use axum::http::StatusCode;
 use axum::Router;
@@ -25,30 +28,74 @@ use super::{dispatch_local, LocalRequest, LocalResponse};
 
 /// The Linux uid of root.
 pub const ROOT_UID: i64 = 0;
-/// The Linux uid of `adb shell`.
-pub const SHELL_UID: i64 = 2000;
 /// How long the entry stays on after `enable` (each `enable` starts it again).
 pub const ON_FOR: Duration = Duration::from_secs(60 * 60);
 
-/// Only adb's shell and root may use the entry.
+/// Only root may use the entry.
 pub fn caller_allowed(uid: i64) -> bool {
-    uid == SHELL_UID || uid == ROOT_UID
+    uid == ROOT_UID
 }
 
-/// Whether the entry is on, and until when. Off when made: a new agent (the
+/// A moment on two clocks. `boot` keeps counting while the phone sleeps
+/// (`CLOCK_BOOTTIME`, as `SystemClock.elapsedRealtime()`), unlike `Instant`
+/// on Android; `wall` is the time of day, a second limit for where `boot` is
+/// not that clock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Now {
+    pub boot: Duration,
+    pub wall: SystemTime,
+}
+
+impl Now {
+    pub fn read() -> Self {
+        Self { boot: boot_clock(), wall: SystemTime::now() }
+    }
+}
+
+/// Since boot, sleep included. Zero if it cannot be read: [`Switch`] then
+/// takes the hour as over, or leaves it to the wall clock when no read worked.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn boot_clock() -> Duration {
+    // SAFETY: all zeros is a valid timespec, and the call only fills it in.
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) } != 0 {
+        return Duration::ZERO;
+    }
+    Duration::new(u64::try_from(ts.tv_sec).unwrap_or(0), u32::try_from(ts.tv_nsec).unwrap_or(0))
+}
+
+/// Elsewhere (the tests on a computer) a monotonic clock; `wall` still limits it.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn boot_clock() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// Time left of the hour that started at `on`: it is over when either clock
+/// says an hour passed, or when the boot clock went back (it cannot, unless
+/// misread). A wall clock set back counts as no time passed on it.
+fn left_of(on: Now, now: Now) -> Duration {
+    let Some(boot) = now.boot.checked_sub(on.boot) else {
+        return Duration::ZERO;
+    };
+    let wall = now.wall.duration_since(on.wall).unwrap_or(Duration::ZERO);
+    ON_FOR.saturating_sub(boot.max(wall))
+}
+
+/// Whether the entry is on, and since when. Off when made: a new agent (the
 /// app or the phone restarted) starts with it off.
 #[derive(Debug, Default)]
 pub struct Switch {
-    until: Mutex<Option<Instant>>,
+    since: Mutex<Option<Now>>,
 }
 
 impl Switch {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
-        self.until.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Now>> {
+        self.since.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn turn_on(&self, now: Instant) {
-        *self.lock() = Some(now + ON_FOR);
+    pub fn turn_on(&self, now: Now) {
+        *self.lock() = Some(now);
     }
 
     pub fn turn_off(&self) {
@@ -56,19 +103,18 @@ impl Switch {
     }
 
     /// Time left while on; None when off or run out.
-    pub fn left(&self, now: Instant) -> Option<Duration> {
-        let mut until = self.lock();
-        match *until {
-            Some(t) if t > now => Some(t - now),
-            Some(_) => {
-                *until = None;
-                None
-            }
-            None => None,
+    pub fn left(&self, now: Now) -> Option<Duration> {
+        let mut since = self.lock();
+        let on = (*since)?;
+        let left = left_of(on, now);
+        if left.is_zero() {
+            *since = None;
+            return None;
         }
+        Some(left)
     }
 
-    pub fn is_on(&self, now: Instant) -> bool {
+    pub fn is_on(&self, now: Now) -> bool {
         self.left(now).is_some()
     }
 }
@@ -85,15 +131,15 @@ fn refused(status: StatusCode, code: &str) -> LocalResponse {
     answer(status, json!({"ok": false, "code": code, "error": code}))
 }
 
-fn switch_state(switch: &Switch, now: Instant) -> LocalResponse {
+fn switch_state(switch: &Switch, now: Now) -> LocalResponse {
     let left = switch.left(now).map(|d| d.as_secs()).unwrap_or(0);
     answer(StatusCode::OK, json!({"ok": true, "on": left > 0, "left_s": left}))
 }
 
 /// What is answered before the agent's routes are needed: a caller that is not
-/// adb or root, the switch's own actions, and anything while it is off. None:
-/// the action goes on to [`through_routes`].
-pub fn before_routes(switch: &Switch, uid: i64, action: &str, now: Instant) -> Option<LocalResponse> {
+/// root, the switch's own actions, and anything while it is off. None: the
+/// action goes on to [`through_routes`].
+pub fn before_routes(switch: &Switch, uid: i64, action: &str, now: Now) -> Option<LocalResponse> {
     if !caller_allowed(uid) {
         info!("errand test entry refused a caller (uid {uid})");
         return Some(refused(StatusCode::FORBIDDEN, "caller_not_allowed"));
@@ -221,9 +267,12 @@ mod tests {
     use crate::callback::test_socket::{next_json, phone_socket};
     use std::path::PathBuf;
 
+    /// The uid of `adb shell`, and of what runs as it (Shizuku, a paired wireless adb).
+    const ADB_SHELL_UID: i64 = 2000;
+
     /// One call to the entry as the app's provider makes it.
     async fn call(switch: &Switch, app: &Router, uid: i64, action: &str, arg: &str) -> (u16, Value) {
-        let res = match before_routes(switch, uid, action, Instant::now()) {
+        let res = match before_routes(switch, uid, action, Now::read()) {
             Some(r) => r,
             None => through_routes(app.clone(), "", uid, action, arg).await,
         };
@@ -242,18 +291,24 @@ mod tests {
         let (app, state, root) = full_app("errand-test-uid", "");
         let switch = Switch::default();
         let arg = task_arg("Reservar una mesa para 4 a las 19:00", "+886 2 2345 6701");
-        // An ordinary app (10000 and up), the system (1000), another user's shell.
-        for uid in [10_123, 1000, 1_002_000, -1] {
-            for action in ["enable", "status", "create", "list", "cancel"] {
+        let actions = ["enable", "disable", "status", "create", "list", "live", "say", "cancel"];
+        // adb's shell, an ordinary app (10000 and up), the system (1000), another user's shell.
+        for uid in [ADB_SHELL_UID, 10_123, 1000, 1_002_000, -1] {
+            for action in actions {
                 let (status, body) = call(&switch, &app, uid, action, &arg).await;
                 assert_eq!((status, body["code"].as_str()), (403, Some("caller_not_allowed")), "{uid} {action}");
             }
         }
-        assert!(!switch.is_on(Instant::now()), "another app cannot turn it on");
-        // On for adb, still refused for an app.
-        assert_eq!(call(&switch, &app, SHELL_UID, "enable", "").await.0, 200);
-        let (status, body) = call(&switch, &app, 10_123, "create", &arg).await;
-        assert_eq!((status, body["code"].as_str()), (403, Some("caller_not_allowed")));
+        assert!(!switch.is_on(Now::read()), "neither adb's shell nor another app can turn it on");
+        // On for root, still refused for adb's shell and for an app, and they cannot turn it off.
+        assert_eq!(call(&switch, &app, ROOT_UID, "enable", "").await.0, 200);
+        for uid in [ADB_SHELL_UID, 10_123] {
+            for action in actions {
+                let (status, body) = call(&switch, &app, uid, action, &arg).await;
+                assert_eq!((status, body["code"].as_str()), (403, Some("caller_not_allowed")), "{uid} {action}");
+            }
+        }
+        assert!(switch.is_on(Now::read()));
         assert!(state.errands.list().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -262,25 +317,23 @@ mod tests {
     async fn nothing_goes_through_while_the_entry_is_off() {
         let (app, state, root) = full_app("errand-test-off", "");
         let switch = Switch::default();
-        for uid in [SHELL_UID, ROOT_UID] {
-            for (action, arg) in [
-                ("create", task_arg("予約の確認をお願いします", "+886 2 2345 6702")),
-                ("list", String::new()),
-                ("live", "e0123456789abcdef".into()),
-                ("cancel", "e0123456789abcdef".into()),
-                ("say", r#"{"id":"e0123456789abcdef","text":"oui"}"#.into()),
-            ] {
-                let (status, body) = call(&switch, &app, uid, action, &arg).await;
-                assert_eq!((status, body["code"].as_str()), (403, Some("test_entry_off")), "{uid} {action}");
-            }
+        for (action, arg) in [
+            ("create", task_arg("予約の確認をお願いします", "+886 2 2345 6702")),
+            ("list", String::new()),
+            ("live", "e0123456789abcdef".into()),
+            ("cancel", "e0123456789abcdef".into()),
+            ("say", r#"{"id":"e0123456789abcdef","text":"oui"}"#.into()),
+        ] {
+            let (status, body) = call(&switch, &app, ROOT_UID, action, &arg).await;
+            assert_eq!((status, body["code"].as_str()), (403, Some("test_entry_off")), "{action}");
         }
-        let (status, body) = call(&switch, &app, SHELL_UID, "status", "").await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "status", "").await;
         assert_eq!((status, body["on"].as_bool()), (200, Some(false)));
         // Turned off again: refused again.
         call(&switch, &app, ROOT_UID, "enable", "").await;
         call(&switch, &app, ROOT_UID, "disable", "").await;
-        let (status, _) = call(&switch, &app, SHELL_UID, "list", "").await;
-        assert_eq!(status, 403);
+        let (status, body) = call(&switch, &app, ROOT_UID, "list", "").await;
+        assert_eq!((status, body["code"].as_str()), (403, Some("test_entry_off")));
         assert!(state.errands.list().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -298,12 +351,12 @@ mod tests {
             .apply_patch(&json!({"gemini_live_enabled": true, "gemini_api_key": "test-key"}))
             .unwrap();
         let switch = Switch::default();
-        let (status, body) = call(&switch, &app, SHELL_UID, "enable", "").await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "enable", "").await;
         assert_eq!((status, body["on"].as_bool()), (200, Some(true)));
         assert!(body["left_s"].as_u64().unwrap() > 3500);
 
         // A task in Spanish, sent as the script sends it (base64): the phone is asked to dial.
-        let (status, body) = call(&switch, &app, SHELL_UID, "create", &task_arg("Reservar una mesa para 4 a las 19:00, a nombre de Alex", "+886 2 2345 6703")).await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "create", &task_arg("Reservar una mesa para 4 a las 19:00, a nombre de Alex", "+886 2 2345 6703")).await;
         assert_eq!(status, 200, "{body}");
         let id = body["errand"]["id"].as_str().expect("errand id").to_string();
         assert_eq!(body["errand"]["task"], "Reservar una mesa para 4 a las 19:00, a nombre de Alex");
@@ -311,17 +364,17 @@ mod tests {
         assert_eq!(dial["type"], "place_call", "{dial}");
 
         // The same check the console makes: a bad number is refused with its code, nothing dialed.
-        let (status, body) = call(&switch, &app, SHELL_UID, "create", r#"{"number":"110","task":"Bitte bestätigen"}"#).await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "create", r#"{"number":"110","task":"Bitte bestätigen"}"#).await;
         assert_eq!((status, body["code"].as_str()), (400, Some("not_allowed")));
 
-        let (status, body) = call(&switch, &app, SHELL_UID, "list", "").await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "list", "").await;
         assert_eq!(status, 200);
         assert!(body["errands"].as_array().unwrap().iter().any(|e| e["id"] == id.as_str()));
         let (status, body) = call(&switch, &app, ROOT_UID, "live", &format!(r#"{{"id":"{id}","after":0}}"#)).await;
         assert_eq!(status, 200, "{body}");
         assert!(body["status"].is_string());
 
-        let (status, body) = call(&switch, &app, SHELL_UID, "cancel", &id).await;
+        let (status, body) = call(&switch, &app, ROOT_UID, "cancel", &id).await;
         assert_eq!((status, body["errand"]["status"].as_str()), (200, Some(crate::errands::CANCELLED)), "{body}");
         assert_eq!(state.errands.get(&id).map(|e| e.status), Some(crate::errands::CANCELLED.to_string()));
         let _ = std::fs::remove_dir_all(&root);
@@ -331,17 +384,17 @@ mod tests {
     async fn only_the_errand_actions_are_reachable() {
         let (app, _state, root) = full_app("errand-test-routes", "");
         let switch = Switch::default();
-        switch.turn_on(Instant::now());
+        switch.turn_on(Now::read());
         for action in ["settings", "delete", "retry", "schedule", "preflight", "../settings", "", "LIST"] {
-            let (status, body) = call(&switch, &app, SHELL_UID, action, "e0123456789abcdef").await;
+            let (status, body) = call(&switch, &app, ROOT_UID, action, "e0123456789abcdef").await;
             assert_eq!((status, body["code"].as_str()), (400, Some("unknown_action")), "{action:?}");
         }
         for id in ["", "../settings", "e1/cancel", "e1?x=1", "ｅ１", &"a".repeat(65)] {
-            let (status, body) = call(&switch, &app, SHELL_UID, "cancel", id).await;
+            let (status, body) = call(&switch, &app, ROOT_UID, "cancel", id).await;
             assert_eq!((status, body["code"].as_str()), (400, Some("bad_id")), "{id:?}");
         }
         for arg in ["", "[]", "not json", "b64:!!!", "b64:WzFd"] {
-            let (status, body) = call(&switch, &app, SHELL_UID, "create", arg).await;
+            let (status, body) = call(&switch, &app, ROOT_UID, "create", arg).await;
             assert_eq!((status, body["code"].as_str()), (400, Some("bad_request")), "{arg:?}");
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -350,19 +403,72 @@ mod tests {
     #[test]
     fn a_restart_or_the_time_running_out_turns_the_entry_off() {
         let ctrl = EmbeddedControl::new(PathBuf::from("/path/to/data"), PathBuf::from("/path/to/assets"));
-        let t0 = Instant::now();
+        let t0 = Now::read();
         assert!(!ctrl.errand_test.is_on(t0), "off when the agent starts");
-        assert!(before_routes(&ctrl.errand_test, SHELL_UID, "enable", t0).is_some());
+        assert!(before_routes(&ctrl.errand_test, ROOT_UID, "enable", t0).is_some());
         assert!(ctrl.errand_test.is_on(t0));
         // The app or the phone restarted: a new agent, off again.
         let again = EmbeddedControl::new(PathBuf::from("/path/to/data"), PathBuf::from("/path/to/assets"));
         assert!(!again.errand_test.is_on(t0));
-        let res = before_routes(&again.errand_test, SHELL_UID, "list", t0).expect("refused");
+        let res = before_routes(&again.errand_test, ROOT_UID, "list", t0).expect("refused");
         assert_eq!(res.status, 403);
         // On only for its hour.
-        assert!(ctrl.errand_test.is_on(t0 + ON_FOR - Duration::from_secs(1)));
-        assert!(!ctrl.errand_test.is_on(t0 + ON_FOR));
+        assert!(ctrl.errand_test.is_on(later(t0, ON_FOR - Duration::from_secs(1), ON_FOR - Duration::from_secs(1))));
+        assert!(!ctrl.errand_test.is_on(later(t0, ON_FOR, ON_FOR)));
         assert!(!ctrl.errand_test.is_on(t0), "once run out it stays off");
+    }
+
+    /// `t` with `boot` more on the boot clock and `wall` more on the wall clock.
+    fn later(t: Now, boot: Duration, wall: Duration) -> Now {
+        Now { boot: t.boot + boot, wall: t.wall + wall }
+    }
+
+    fn turned_on_at(t: Now) -> Switch {
+        let switch = Switch::default();
+        assert!(before_routes(&switch, ROOT_UID, "enable", t).is_some());
+        switch
+    }
+
+    #[test]
+    fn the_hour_counts_the_time_the_phone_slept() {
+        let t0 = Now::read();
+        // Asleep for two hours: the boot clock and the wall clock both moved on.
+        let switch = turned_on_at(t0);
+        let woke = later(t0, Duration::from_secs(2 * 3600), Duration::from_secs(2 * 3600));
+        let res = before_routes(&switch, ROOT_UID, "create", woke).expect("refused");
+        assert_eq!(res.status, 403);
+        assert!(String::from_utf8_lossy(&res.body).contains("test_entry_off"));
+        assert!(!switch.is_on(woke));
+        // A clock that stood still while asleep (as Instant does on Android) is not enough:
+        // the wall clock says the hour is over.
+        let switch = turned_on_at(t0);
+        assert!(!switch.is_on(later(t0, Duration::from_secs(10 * 60), ON_FOR)));
+        // Either clock at 59 minutes: still on, with the minute left.
+        let switch = turned_on_at(t0);
+        let at = later(t0, Duration::from_secs(59 * 60), Duration::from_secs(30 * 60));
+        assert_eq!(switch.left(at), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_clock_going_back_does_not_keep_the_entry_on() {
+        let t0 = Now { boot: Duration::from_secs(5000), wall: std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000) };
+        // The wall clock set back an hour: the boot clock still ends the hour on time.
+        let switch = turned_on_at(t0);
+        let back = Now { boot: t0.boot + Duration::from_secs(10 * 60), wall: t0.wall - Duration::from_secs(3600) };
+        assert_eq!(switch.left(back), Some(Duration::from_secs(50 * 60)));
+        let back = Now { boot: t0.boot + ON_FOR, wall: t0.wall - Duration::from_secs(3600) };
+        assert!(!switch.is_on(back));
+        // The boot clock read lower than when turned on (it cannot go back): off.
+        let switch = turned_on_at(t0);
+        assert!(!switch.is_on(Now { boot: t0.boot - Duration::from_secs(1), wall: t0.wall }));
+    }
+
+    #[test]
+    fn the_boot_clock_moves_forward() {
+        let a = Now::read();
+        std::thread::sleep(Duration::from_millis(20));
+        let b = Now::read();
+        assert!(b.boot >= a.boot + Duration::from_millis(10), "{a:?} {b:?}");
     }
 
     #[test]

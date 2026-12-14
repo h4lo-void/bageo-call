@@ -247,14 +247,14 @@ During the call the AI can ask you (`ask_owner`). The question shows in the cons
 
 `tools/errand_test/errand_test.py` makes an errand, waits until it is over and prints a summary, with no screen to tap. It needs Python 3 and nothing else. The errand really dials: use test numbers only.
 
-Bageo on a computer goes through the API above. With a console password, put it in `BAGEO_PASSWORD` or a file given with `--password-file`:
+Bageo on a computer goes through the API above, so set a console password first: without one the API refuses every request (`set_password` on that computer, `need_password` from another). Put the password in `BAGEO_PASSWORD` or a file given with `--password-file`:
 
 ```bash
 python3 tools/errand_test/errand_test.py --url http://127.0.0.1:8787 \
   run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
 ```
 
-The phone app has no console port. Add `--adb` (and `--device <serial>` with several phones), and the script goes through the app's errand test entry with `adb shell content call`. The entry works only for adb or root, only while USB or wireless debugging is on, and only after `enable`. It turns itself off after an hour, when the app or the phone restarts, or with `disable`. Other apps cannot use it. Keep the Bageo app running, or the errand gets `no_phone`.
+The phone app has no console port. Add `--adb` (and `--device <serial>` with several phones), and the script goes through the app's errand test entry with `adb shell su -c 'content call …'`. The entry works only for root, so the phone needs root, and the shell must be allowed root in the root manager (KernelSU, for example). adb's shell without `su` is refused, because other apps can run as it too (Shizuku, for example). It also works only while USB or wireless debugging is on, and only after `enable`. It turns itself off after an hour (time the phone sleeps counts), when the app or the phone restarts, or with `disable`. Other apps cannot use it. Keep the Bageo app running, or the errand gets `no_phone`.
 
 ```bash
 python3 tools/errand_test/errand_test.py --adb enable
@@ -274,7 +274,7 @@ python3 tools/errand_test/errand_test.py --adb disable
 
 Exit codes: 0 the errand ended (read the summary for how), 1 Bageo refused (the code is printed), 2 the time ran out, 3 Bageo could not be reached.
 
-Without the script: `adb shell content call --uri content://com.pixelcallai.streamer.errand-test --method <command> [--arg <arg>]`. `create` takes the body of `POST /calls/api/errands` as JSON (or `b64:` and the JSON in base64). `live`, `cancel` and `say` take the errand id, or JSON with `id`. The answer is `Result: Bundle[{json={"status":200,"body":{…}}}]`, where `body` is what the API above returns. Refusals: `caller_not_allowed` (not adb or root), `debugging_off`, `test_entry_off` (run `enable`), `unknown_action`, `bad_id`.
+Without the script: `adb shell su -c 'content call --uri content://com.pixelcallai.streamer.errand-test --method <command> [--arg <arg>]'`. `create` takes the body of `POST /calls/api/errands` as JSON (or `b64:` and the JSON in base64). `live`, `cancel` and `say` take the errand id, or JSON with `id`. The answer is `Result: Bundle[{json={"status":200,"body":{…}}}]`, where `body` is what the API above returns. Refusals: `caller_not_allowed` (not root), `debugging_off`, `test_entry_off` (run `enable`), `unknown_action`, `bad_id`.
 
 ## Contacts
 

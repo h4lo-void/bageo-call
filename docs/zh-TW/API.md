@@ -247,14 +247,14 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 `tools/errand_test/errand_test.py` 會建一筆代打、等它結束、印出摘要，不用點畫面。只要 Python 3，不用另外安裝。代打會真的撥出去：只用測試號碼。
 
-電腦上的 Bageo 走上面的 API。控制台有密碼時，放在 `BAGEO_PASSWORD`，或用 `--password-file` 指定存放密碼的檔案：
+電腦上的 Bageo 走上面的 API，所以要先設好控制台密碼：沒設密碼時 API 每個要求都會拒絕（在那台電腦上回 `set_password`，從別台來回 `need_password`）。密碼放在 `BAGEO_PASSWORD`，或用 `--password-file` 指定存放密碼的檔案：
 
 ```bash
 python3 tools/errand_test/errand_test.py --url http://127.0.0.1:8787 \
   run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
 ```
 
-手機 App 沒有控制台的連接埠。加上 `--adb`（接了好幾支手機再加 `--device <序號>`），腳本就用 `adb shell content call` 走 App 的代打測試入口。這個入口只接受 adb 或 root，而且要開著 USB 偵錯或無線偵錯，還要先 `enable`。一小時後、App 或手機重開，或執行 `disable`，就會自己關掉。其他 App 用不了。Bageo App 要開著，不然代打會得到 `no_phone`。
+手機 App 沒有控制台的連接埠。加上 `--adb`（接了好幾支手機再加 `--device <序號>`），腳本就用 `adb shell su -c 'content call …'` 走 App 的代打測試入口。這個入口只接受 root，所以手機要有 root，而且要在 root 管理程式（例如 KernelSU）允許 Shell 取得 root。沒加 `su` 的 adb shell 會被拒絕，因為別的 App 也能用這個身分（例如 Shizuku）。另外要開著 USB 偵錯或無線偵錯，還要先 `enable`。一小時後（手機休眠的時間也算）、App 或手機重開，或執行 `disable`，就會自己關掉。其他 App 用不了。Bageo App 要開著，不然代打會得到 `no_phone`。
 
 ```bash
 python3 tools/errand_test/errand_test.py --adb enable
@@ -274,7 +274,7 @@ python3 tools/errand_test/errand_test.py --adb disable
 
 結束碼：0 代打結束了（結果看摘要）、1 Bageo 拒絕（會印出代碼）、2 時間到了、3 連不上 Bageo。
 
-不用腳本：`adb shell content call --uri content://com.pixelcallai.streamer.errand-test --method <指令> [--arg <參數>]`。`create` 的參數是 `POST /calls/api/errands` 的 JSON 內容（或 `b64:` 加上 base64 編碼的 JSON）。`live`、`cancel`、`say` 的參數是代打 id，或帶 `id` 的 JSON。回應是 `Result: Bundle[{json={"status":200,"body":{…}}}]`，`body` 就是上面 API 的回應。拒絕的代碼：`caller_not_allowed`（不是 adb 或 root）、`debugging_off`、`test_entry_off`（先執行 `enable`）、`unknown_action`、`bad_id`。
+不用腳本：`adb shell su -c 'content call --uri content://com.pixelcallai.streamer.errand-test --method <指令> [--arg <參數>]'`。`create` 的參數是 `POST /calls/api/errands` 的 JSON 內容（或 `b64:` 加上 base64 編碼的 JSON）。`live`、`cancel`、`say` 的參數是代打 id，或帶 `id` 的 JSON。回應是 `Result: Bundle[{json={"status":200,"body":{…}}}]`，`body` 就是上面 API 的回應。拒絕的代碼：`caller_not_allowed`（不是 root）、`debugging_off`、`test_entry_off`（先執行 `enable`）、`unknown_action`、`bad_id`。
 
 ## 聯絡人
 

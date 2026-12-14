@@ -43,14 +43,21 @@ class FakeRun:
         return subprocess.CompletedProcess(cmd, 0, stdout=self.out, stderr="")
 
 
+def as_root(line):
+    """What `su -c` runs, split the way the phone's shell splits it (as shlex does)."""
+    outer = shlex.split(line)
+    assert outer[:2] == ["su", "-c"] and len(outer) == 3, outer
+    return shlex.split(outer[2])
+
+
 class AdbTests(unittest.TestCase):
     def test_a_task_in_any_language_reaches_the_phone_unchanged(self):
         adb = et.AdbBageo("adb", "SERIAL01", "com.pixelcallai.streamer")
         for task in TASKS:
             cmd = adb.command("create", {"number": "+1 202 555 0100", "task": task})
             self.assertEqual(cmd[:4], ["adb", "-s", "SERIAL01", "shell"])
-            # The phone's shell splits the line the way shlex does.
-            remote = shlex.split(cmd[4])
+            self.assertEqual(len(cmd), 5)
+            remote = as_root(cmd[4])
             self.assertEqual(remote[:6], ["content", "call", "--uri", "content://com.pixelcallai.streamer.errand-test", "--method", "create"])
             self.assertEqual(remote[6], "--arg")
             self.assertTrue(remote[7].startswith("b64:"))
@@ -58,10 +65,28 @@ class AdbTests(unittest.TestCase):
             sent = json.loads(base64.b64decode(remote[7][4:]).decode("utf-8"))
             self.assertEqual(sent["task"], task)
 
+    def test_every_action_goes_as_root(self):
+        # The entry takes only root: adb's own shell (uid 2000) is refused.
+        adb = et.AdbBageo()
+        for action, payload in (("enable", None), ("disable", None), ("status", None), ("list", None),
+                                ("create", {"number": "+1 202 555 0100", "task": TASKS[1]}),
+                                ("live", {"id": "e0123456789abcdef", "after": 2}), ("cancel", {"id": "e0123456789abcdef"}),
+                                ("say", {"id": "e0123456789abcdef", "text": TASKS[3]})):
+            cmd = adb.command(action, payload)
+            self.assertEqual(cmd[:2], ["adb", "shell"])
+            self.assertTrue(cmd[2].startswith("su -c "), cmd)
+            self.assertEqual(as_root(cmd[2])[:2], ["content", "call"])
+
+    def test_a_package_name_cannot_break_out_of_su(self):
+        adb = et.AdbBageo(package="com.example.x'; reboot; echo '")
+        remote = as_root(adb.command("status")[2])
+        self.assertEqual(remote[3], "content://com.example.x'; reboot; echo '.errand-test")
+        self.assertEqual(len(remote), 6)
+
     def test_actions_without_an_argument_send_none(self):
         adb = et.AdbBageo()
         for action in ("enable", "disable", "status", "list"):
-            remote = shlex.split(adb.command(action)[2])
+            remote = as_root(adb.command(action)[2])
             self.assertNotIn("--arg", remote)
             self.assertEqual(remote[-1], action)
 
@@ -224,6 +249,18 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("test_entry_off", err.getvalue())
         self.assertIn("--adb enable", err.getvalue())
+
+    def test_refusals_say_what_to_do(self):
+        for code, words in (("caller_not_allowed", "only root"), ("set_password", "set a console password"),
+                            ("need_password", "BAGEO_PASSWORD"), ("unauthorized", "wrong console password")):
+            b = Scripted([errand("queued")], create_status=403)
+            b.call = lambda action, payload=None, code=code: (403, {"ok": False, "code": code, "error": code})
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(et.main(["list"], bageo=b), 1)
+            self.assertIn(code, err.getvalue())
+            self.assertIn(words, err.getvalue())
+        self.assertIsNone(et.hint({"code": "bad_id"}))
 
     def test_the_summary_keeps_the_text_as_written(self):
         e = errand("done", call_code="answered", attempts=2, record_id="r-1", questions=[{"answer": "七點"}, {"answer": None}],

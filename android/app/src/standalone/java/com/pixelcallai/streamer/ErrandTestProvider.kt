@@ -17,14 +17,16 @@ import android.util.Log
 /**
  * Errand tests from a computer, without tapping the screen (`tools/errand_test/`):
  *
- * `adb shell content call --uri content://com.pixelcallai.streamer.errand-test --method <action> [--arg <arg>]`
+ * `adb shell su -c 'content call --uri content://com.pixelcallai.streamer.errand-test --method <action> [--arg <arg>]'`
  *
- * Actions: `enable`, `disable`, `status`, `create`, `list`, `live`, `cancel`, `say`. Only adb's
- * shell or root may call ([ErrandTestEntry.refusal]), and only while USB or wireless debugging is
- * on; the agent checks the caller again and keeps the entry off until `enable`, for an hour at
- * most, and off again after any restart. Another app cannot reach it: the provider needs
- * `DUMP`, which only the system, adb's shell and root hold, and the caller's uid is checked.
- * The answer is one Bundle value, [ErrandTestEntry.RESULT_KEY]: `{"status", "body"}` as JSON.
+ * Actions: `enable`, `disable`, `status`, `create`, `list`, `live`, `cancel`, `say`. Only root may
+ * call ([ErrandTestEntry.refusal]), and only while USB or wireless debugging is on; the agent
+ * checks the caller again and keeps the entry off until `enable`, for an hour at most, and off
+ * again after any restart. adb's own shell (uid 2000) is refused: other apps can get it too
+ * (Shizuku, a paired wireless adb). The provider needs `DUMP`, but that is only a first gate:
+ * privileged and platform-signed apps can hold it, and it can be granted with `pm grant`, so
+ * the caller's uid decides. The answer is one Bundle value, [ErrandTestEntry.RESULT_KEY]:
+ * `{"status", "body"}` as JSON.
  */
 class ErrandTestProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -76,12 +78,11 @@ class ErrandTestProvider : ContentProvider() {
 /** What [ErrandTestProvider] decides itself, and its way into the agent. */
 object ErrandTestEntry {
     const val ROOT_UID = 0
-    const val SHELL_UID = 2000
     const val RESULT_KEY = "json"
     /** A test call that starts the agent waits this long for it. */
     private const val READY_WAIT_MS = 20_000L
 
-    fun callerAllowed(uid: Int): Boolean = uid == SHELL_UID || uid == ROOT_UID
+    fun callerAllowed(uid: Int): Boolean = uid == ROOT_UID
 
     /** The answer for a caller turned away here; null: it goes on to the agent. */
     fun refusal(uid: Int, debuggingOn: Boolean): String? = when {
@@ -101,13 +102,42 @@ object ErrandTestEntry {
             Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1
     }
 
-    /** One action through the agent, started if it is not running. Blocks. */
+    /**
+     * The answer while the agent is not running, without starting it: the entry is off then (a
+     * new agent starts with it off). Null for `enable`, the one action that starts the agent.
+     */
+    fun whileStopped(action: String): String? = when (action) {
+        "enable" -> null
+        "status", "disable" -> """{"status":200,"body":{"ok":true,"on":false,"left_s":0}}"""
+        else -> answer(403, "test_entry_off")
+    }
+
+    /** The agent answered that it is still starting (nothing was done). */
+    fun notReady(json: String): Boolean =
+        json.contains("\"status\":503") && json.contains("\"code\":\"agent_not_ready\"")
+
+    /**
+     * One action through the agent. Only `enable` starts it; while it runs, the agent answers
+     * anything with the entry off before it needs its routes. Blocks.
+     */
     fun run(ctx: Context, uid: Int, action: String, arg: String): String {
-        if (!BuildConfig.STANDALONE || !EmbeddedAgent.ensureStarted(ctx)) return answer(503, "agent_not_ready")
+        if (!BuildConfig.STANDALONE) return answer(503, "agent_not_ready")
+        if (!EmbeddedAgent.status().running) {
+            whileStopped(action)?.let { return it }
+            if (!EmbeddedAgent.ensureStarted(ctx)) return answer(503, "agent_not_ready")
+        }
+        val first = callAgent(uid, action, arg)
+        if (!notReady(first)) return first
         val deadline = SystemClock.elapsedRealtime() + READY_WAIT_MS
-        while (!EmbeddedAgent.status().ready && SystemClock.elapsedRealtime() < deadline) {
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val st = EmbeddedAgent.status()
+            if (!st.running || st.ready) break
             Thread.sleep(200)
         }
+        return callAgent(uid, action, arg)
+    }
+
+    private fun callAgent(uid: Int, action: String, arg: String): String {
         val raw = try {
             nativeCall(uid, action.toByteArray(Charsets.UTF_8), arg.toByteArray(Charsets.UTF_8))
         } catch (t: Throwable) {

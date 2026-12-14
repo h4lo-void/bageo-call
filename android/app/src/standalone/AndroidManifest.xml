@@ -201,9 +201,10 @@
             android:exported="false" />
 
         <!--
-          Errand tests from a computer (`adb shell content call`, tools/errand_test/). Exported so
-          adb can reach it, but it needs DUMP, which apps cannot hold, and it takes only adb's
-          shell or root, with debugging on, after `enable` (ErrandTestProvider).
+          Errand tests from a computer (`adb shell su -c 'content call …'`, tools/errand_test/).
+          Exported so root can reach it. DUMP is only a first gate (privileged and platform-signed
+          apps can hold it, and `pm grant` can give it): the provider and the agent take only
+          root (uid 0), not adb's shell, with debugging on, after `enable` (ErrandTestProvider).
         -->
         <provider
             android:name=".ErrandTestProvider"

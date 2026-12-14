@@ -6,12 +6,16 @@
 Two ways in, same commands:
 
   * a computer running Bageo: the console API (`--url`, default
-    http://127.0.0.1:8787). With a console password set, put it in the
-    BAGEO_PASSWORD environment variable or a file given with --password-file.
-  * the phone app (standalone): `--adb`, through `adb shell content call` to the
-    app's errand test entry. Only adb or root can use it, only while USB or
-    wireless debugging is on, and only after `enable` (it turns itself off after
-    an hour, and when the app or the phone restarts).
+    http://127.0.0.1:8787). Set a console password in Bageo first: without one
+    the API refuses every request (403 set_password on that computer,
+    need_password from another). Put it in the BAGEO_PASSWORD environment
+    variable or a file given with --password-file.
+  * the phone app (standalone): `--adb`, through
+    `adb shell su -c 'content call …'` to the app's errand test entry. Only root
+    can use it (allow root for the shell in the root manager, e.g. KernelSU;
+    adb's shell alone is refused), only while USB or wireless debugging is on,
+    and only after `enable` (it turns itself off after an hour, and when the app
+    or the phone restarts).
 
   errand_test.py --adb enable
   errand_test.py --adb run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
@@ -126,7 +130,8 @@ def parse_content_call(out: str) -> tuple[int, Any]:
 
 
 class AdbBageo:
-    """The phone app's errand test entry, through `adb shell content call`."""
+    """The phone app's errand test entry, through `adb shell su -c 'content call …'`
+    (the entry takes only root)."""
 
     def __init__(
         self,
@@ -151,7 +156,8 @@ class AdbBageo:
         cmd = [self.adb]
         if self.device:
             cmd += ["-s", self.device]
-        return cmd + ["shell", " ".join(shlex.quote(p) for p in remote)]
+        line = " ".join(shlex.quote(p) for p in remote)
+        return cmd + ["shell", "su -c " + shlex.quote(line)]
 
     def call(self, action: str, payload: Optional[dict] = None) -> tuple[int, Any]:
         cmd = self.command(action, payload)
@@ -166,6 +172,20 @@ def error_code(body: Any) -> str:
     if isinstance(body, dict):
         return str(body.get("code") or body.get("error") or "error")
     return "error"
+
+
+HINTS = {
+    "test_entry_off": "turn it on first: errand_test.py --adb enable",
+    "caller_not_allowed": "the entry takes only root: allow root for the shell on the phone (e.g. in KernelSU)",
+    "set_password": "set a console password in Bageo on the computer first, then pass it in BAGEO_PASSWORD or --password-file",
+    "need_password": "give the console password in BAGEO_PASSWORD or --password-file",
+    "unauthorized": "wrong console password (BAGEO_PASSWORD or --password-file)",
+}
+
+
+def hint(body: Any) -> Optional[str]:
+    """What to do about a refusal, when there is something to do."""
+    return HINTS.get(error_code(body))
 
 
 def find_errand(listing: Any, errand_id: str) -> Optional[dict]:
@@ -334,8 +354,8 @@ def main(argv: Optional[list[str]] = None, bageo: Any = None) -> int:
         print_json(body)
         if status != 200:
             print(f"HTTP {status}: {error_code(body)}", file=sys.stderr)
-            if error_code(body) == "test_entry_off":
-                print("turn it on first: errand_test.py --adb enable", file=sys.stderr)
+            if hint(body):
+                print(hint(body), file=sys.stderr)
             return 1
         return 0
     except ValueError as e:
@@ -351,8 +371,8 @@ def run(bageo: Any, a: argparse.Namespace) -> int:
     if status != 200 or not isinstance(body, dict) or not isinstance(body.get("errand"), dict):
         print_json(body)
         print(f"HTTP {status}: {error_code(body)}", file=sys.stderr)
-        if error_code(body) == "test_entry_off":
-            print("turn it on first: errand_test.py --adb enable", file=sys.stderr)
+        if hint(body):
+            print(hint(body), file=sys.stderr)
         return 1
     errand_id = body["errand"]["id"]
     print(f"errand {errand_id} made", flush=True)
