@@ -947,8 +947,9 @@ pub fn merge_countries(db: &mut ScamDb, json: &str) -> Result<(), String> {
             if s.signals_en.trim().is_empty() || s.legit_en.trim().is_empty() {
                 return Err(format!("{}: signals_en and legit_en required", s.id));
             }
-            if s.signals_en.chars().count() > 260 || s.legit_en.chars().count() > 260 {
-                return Err(format!("{}: keep signals_en and legit_en <= 260 chars", s.id));
+            let max_chars = bageo_packs::scam_rules::MAX_COUNTRY_TEXT_CHARS;
+            if s.signals_en.chars().count() > max_chars || s.legit_en.chars().count() > max_chars {
+                return Err(format!("{}: keep signals_en and legit_en <= {max_chars} chars", s.id));
             }
             if s.bait_tactics.is_empty() {
                 return Err(format!("{}: at least one bait_tactic required", s.id));
@@ -2151,6 +2152,13 @@ mod tests {
         "sl", "mk", "sq", "he", "ur", "ne", "si", "my", "lo", "mn", "fa", "ps", "az", "hy", "ka", "sw", "am", "af", "et", "lv", "lt", "be",
         "ca", "ceb", "eu", "fil", "gl", "gu", "jv", "kn", "ml", "or", "pa", "sd",
     ];
+
+    #[test]
+    fn the_source_check_holds_the_same_word_lists_as_the_data_pack() {
+        use bageo_packs::scam_rules as shared;
+        assert_eq!(ANTI_STALL_MARKERS.iter().copied().collect::<Vec<&str>>(), shared::ANTI_STALL_MARKERS);
+        assert_eq!(NAME_LANGS.iter().copied().collect::<Vec<&str>>(), shared::NAME_LANGS);
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("bageo-scamdb-{tag}-{}", uuid::Uuid::new_v4()));

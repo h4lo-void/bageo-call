@@ -113,6 +113,7 @@ pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) ->
 
     let mut seen_kw = BTreeSet::new();
     let mut all_keywords = Vec::new();
+    let mut kw_src: Vec<(&str, Value)> = Vec::new();
     for (src_file, list) in [("scams/base.json", &base.keywords), ("scams/keywords.json", &ext_kw.keywords)] {
         for item in list {
             let Some(lang) = item.get("lang").and_then(Value::as_str) else {
@@ -124,11 +125,13 @@ pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) ->
                 continue;
             }
             all_keywords.push(item.clone());
+            kw_src.push((src_file, item.clone()));
         }
     }
 
     let mut seen_om = BTreeSet::new();
     let mut all_own_matter = Vec::new();
+    let mut om_src: Vec<(&str, Value)> = Vec::new();
     for (src_file, list) in [("scams/base.json", &base.own_matter), ("scams/keywords.json", &ext_kw.own_matter)] {
         for item in list {
             let Some(lang) = item.get("lang").and_then(Value::as_str) else {
@@ -140,6 +143,7 @@ pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) ->
                 continue;
             }
             all_own_matter.push(item.clone());
+            om_src.push((src_file, item.clone()));
         }
     }
 
@@ -181,6 +185,8 @@ pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) ->
             }
         }
     }
+
+    issues.extend(crate::scam_rules::check_content(base.version, &base.typologies, &kw_src, &om_src, &base.number_rules, &countries_map));
 
     if !issues.is_empty() {
         return Err(issues);
@@ -350,11 +356,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bageo-scams-test-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("scams/countries")).unwrap();
-        let base = json!({"format": 1, "version": 1, "name_languages": ["en"], "typologies": [{}],
-            "keywords": [{"lang": "en", "match": "word", "words": []}], "own_matter": [], "number_rules": []});
+        let names = json!({"zh-TW": "a", "zh-CN": "a", "en": "a", "ja": "a", "ko": "a", "es": "a", "fr": "a", "de": "a", "pt": "a"});
+        let typology = json!({"id": "bank", "category": "scam", "hard": false, "names": names, "signals": "s", "legit": "l"});
+        let base = json!({"format": 1, "version": 1, "name_languages": ["en"], "typologies": [typology],
+            "keywords": [{"lang": "en", "match": "word", "words": [["loan", 1, "bank"]]}], "own_matter": [], "number_rules": []});
         fs::write(dir.join("scams/base.json"), base.to_string()).unwrap();
         fs::write(dir.join("scams/keywords.json"), json!({"format": 1, "keywords": []}).to_string()).unwrap();
-        let country = json!({"scams": [{"id": "xx_test", "lang": country_lang}]});
+        let scam = json!({"id": "xx_test", "typology": "bank", "name": "n", "name_en": "n", "prevalence": "high", "lang": country_lang,
+            "signals_en": "s", "legit_en": "l", "bait_tactics": ["ask about the fee"]});
+        let country = json!({"name": "Xx", "iso": "xx", "calling_code": "+99", "scams": [scam]});
         fs::write(dir.join("scams/countries/xx.json"), country.to_string()).unwrap();
         dir
     }
