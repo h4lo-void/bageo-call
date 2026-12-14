@@ -1,3 +1,41 @@
+# Bageo v2.7.0
+
+## Updates · 更新 · 更新
+
+- **Bageo tells you what can be updated.** When you open the console, Bageo checks GitHub for new releases at most once a day (an hour later after a failed check). An Updates button at the top lists new Bageo versions, the phone module, call data and language packs; data and language packs install in one tap, with an offer to back up first. You can turn the check off under Update → More options. Nothing runs in the background.
+- **Bageo 會告訴你有哪些可以更新。** 打開控制台時，Bageo 一天最多到 GitHub 查一次新版本（查不到就一小時後再試）。上方的「更新」按鈕會列出 Bageo 新版本、手機模組、通話資料和語言包；資料和語言包按一下就裝好，裝之前會問要不要先備份。可以在「更新 → 更多選項」關掉自動檢查。不會在背景偷偷執行。
+- **Bageo 会告诉你有哪些可以更新。** 打开控制台时，Bageo 一天最多到 GitHub 查一次新版本（查不到就一小时后再试）。上方的“更新”按钮会列出 Bageo 新版本、手机模块、通话数据和语言包；数据和语言包点一下就装好，装之前会问要不要先备份。可以在“更新 → 更多选项”关掉自动检查。不会在后台偷偷运行。
+- **One-tap Bageo updates on Windows and Mac.** Bageo installs only a newer release whose checksum file carries a valid signature, only when the console has a password, and never during a call or right before a scheduled errand. On Windows the new version is prepared beside the running one and swapped in after calls end; if any step fails, every file is put back. Docker and Linux show the steps to update by hand.
+- **Windows 和 Mac 一鍵更新 Bageo。** 只裝比現在新、而且校驗檔有正確簽章的正式版；控制台要有密碼才會更新，通話中或代打快要開始時不更新。Windows 會先把新版準備在旁邊，等通話結束才換上；任何一步失敗，所有檔案都會換回原本的。Docker 和 Linux 會顯示手動更新的步驟。
+- **Windows 和 Mac 一键更新 Bageo。** 只装比现在新、而且校验文件有正确签名的正式版；控制台要有密码才会更新，通话中或代打快要开始时不更新。Windows 会先把新版准备在旁边，等通话结束才换上；任何一步失败，所有文件都会换回原来的。Docker 和 Linux 会显示手动更新的步骤。
+
+## Calls · 通話 · 通话
+
+- **Your live note reaches the caller sooner.** A note you type on the live call screen ("Tell the AI") is passed on at the next pause, in the AI's own words, instead of waiting until the caller speaks again.
+- **通話中打給 AI 的話更快轉達。** 在即時通話畫面「告訴 AI」打的話，AI 會在下一個空檔用自己的話轉達，不用等對方再開口。
+- **通话中打给 AI 的话更快转达。** 在实时通话画面“告诉 AI”打的话，AI 会在下一个空档用自己的话转达，不用等对方再开口。
+- **Long sales and scam calls end in different ways.** Bageo picks one everyday reason per call to wrap up, avoiding the last few it used, instead of almost always saying someone is at the door.
+- **推銷和詐騙電話收尾不再千篇一律。** Bageo 每通挑一個日常理由收尾，避開最近用過的，不會幾乎每次都說有人按門鈴。
+- **推销和诈骗电话收尾不再千篇一律。** Bageo 每通挑一个日常理由收尾，避开最近用过的，不会几乎每次都说有人按门铃。
+- **European Portuguese for Portugal.** Calls in Portugal use pt-PT for speech recognition, voice lines and the preview; Brazil and other Portuguese-speaking regions keep pt-BR.
+- **葡萄牙改用歐洲葡語。** 葡萄牙的通話在語音辨識、語音和試聽都用 pt-PT；巴西和其他葡語地區照舊用 pt-BR。
+- **葡萄牙改用欧洲葡语。** 葡萄牙的通话在语音识别、语音和试听都用 pt-PT；巴西和其他葡语地区照旧用 pt-BR。
+- **AI errands say dates in the other side's own day.** A US or Canadian number uses the time zone of its area code, so a call that is still yesterday there is not called "today". When the time zone is unknown, the AI says the weekday and the date.
+- **AI 代打照對方當地的日子講日期。** 美國、加拿大的號碼照區碼的時區算，對方那邊還是前一天就不會說成「今天」。查不到時區時，AI 會講星期幾和日期。
+- **AI 代打按对方当地的日子讲日期。** 美国、加拿大的号码按区号的时区算，对方那边还是前一天就不会说成“今天”。查不到时区时，AI 会讲星期几和日期。
+
+## Phones and console · 手機與控制台 · 手机与控制台
+
+- **Cleaner look for the phone app and the console.** Settings pages that showed up blank are fixed, the phone page follows dark mode, and switches, sheets and dialogs look the same everywhere. The app gets a one-colour Bageo status bar icon and predictive back.
+- **手機 App 和控制台換上更清爽的樣式。** 修好會變空白的設定頁，手機頁面跟著深色模式，開關、面板和對話框到處都一樣。App 的狀態列換成單色 Bageo 圖示，支援預測式返回。
+- **手机 App 和控制台换上更清爽的样式。** 修好会变空白的设置页，手机页面跟着深色模式，开关、面板和对话框到处都一样。App 的状态栏换成单色 Bageo 图标，支持预测式返回。
+- **More languages in the phone app.** Setup, call controls and the live call overlay of the phone-only edition, and the notices about pausing AI answering after an emergency call, now come in 63 more languages.
+- **手機 App 多了更多語言。** 手機獨立版的設定步驟、通話按鈕、即時通話畫面，以及撥過緊急電話後暫停 AI 接聽的通知，多了 63 種語言。
+- **手机 App 多了更多语言。** 手机独立版的设置步骤、通话按钮、实时通话画面，以及拨过紧急电话后暂停 AI 接听的通知，多了 63 种语言。
+- **Drawings for every region and a few tidy-ups.** Four region drawings are redrawn and six uninhabited territories get their own. Notices say Whitelist like the console, and text limits for messages and contact names count visible letters.
+- **每個地區都有插圖，以及一些整理。** 重畫四張地區插圖，六個無人島也有了自己的插圖。通知改用跟控制台一樣的「白名單」，簡訊和聯絡人名字的字數上限改算看得到的字。
+- **每个地区都有插图，以及一些整理。** 重画四张地区插图，六个无人岛也有了自己的插图。通知改用跟控制台一样的“白名单”，短信和联系人名字的字数上限改算看得到的字。
+
 # Bageo v2.6.2
 
 ## Phones · 手機 · 手机
