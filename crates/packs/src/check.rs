@@ -849,9 +849,9 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
 /// cancellation habits, which ID or insurance numbers may be asked for.
 pub const PLACE_TIPS: [&str; 4] = ["address_tip", "messaging_tip", "payment_tip", "id_tip"];
 
-/// The most characters of one of [PLACE_TIPS], as Bageo uses a region tip in
-/// an errand's script (one line of at most 140).
-pub const PLACE_TIP_MAX_CHARS: usize = 140;
+/// The most characters of one of [PLACE_TIPS]. Bageo puts at most the first
+/// 140 of them in an errand's script, so the main point goes first.
+pub const PLACE_TIP_MAX_CHARS: usize = 320;
 
 /// Every rule on a bundle, with today's date from the system clock.
 pub fn check_bundle(b: &Bundle) -> Vec<Issue> {
