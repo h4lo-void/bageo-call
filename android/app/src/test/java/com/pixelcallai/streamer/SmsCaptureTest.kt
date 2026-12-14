@@ -87,4 +87,41 @@ class SmsCaptureTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun a_text_held_until_the_unlock_stays_known_past_the_usual_time() {
+        // A phone restarted and left locked: the hook queues the text at once, Android keeps it
+        // until the unlock and dispatches it then, weeks later. It must not be queued again.
+        val dir = Files.createTempDirectory("sms-seen").toFile()
+        try {
+            val now = System.currentTimeMillis()
+            val day = 24L * 3600 * 1000
+            val seen = SmsCapture.Seen(dir, keepMs = 10 * day, max = 3, heldKeepMs = 100 * day)
+            val held = "h".repeat(32)
+            seen.mark(held, now - 50 * day, held = true)
+            seen.mark("p".repeat(32), now - 50 * day)
+            seen.mark("q".repeat(32), now - 3000)
+            assertTrue("held: kept past keepMs", seen.has(held))
+            assertTrue(seen.isHeld(held))
+            assertFalse("a plain mark is not", seen.has("p".repeat(32)))
+            // Plain marks go first when there are too many, even newer ones.
+            seen.mark("r".repeat(32), now - 2000)
+            seen.mark("s".repeat(32), now - 1000)
+            seen.mark("t".repeat(32), now)
+            assertTrue(seen.has(held))
+            assertFalse(seen.has("q".repeat(32)))
+            assertFalse(seen.has("r".repeat(32)))
+            assertTrue(seen.has("s".repeat(32)) && seen.has("t".repeat(32)))
+            // The dispatch after the unlock settles it: then it ages like any other.
+            seen.settle(held, now)
+            assertFalse(seen.isHeld(held))
+            assertTrue(seen.has(held))
+            seen.settle("x".repeat(32), now)
+            assertFalse("settling an unknown text makes no mark", seen.has("x".repeat(32)))
+            seen.mark("u".repeat(32), now + 11 * day)
+            assertFalse(seen.has(held))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

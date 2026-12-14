@@ -39,7 +39,14 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
 | **Inbox** | `adb shell content query --uri content://sms/inbox`, every 60 s, rows newer than a saved position | USB debugging. No app on the phone. |
 | **Hook queue** (optional, faster) | One small file per incoming SMS, written on the phone by the Bageo app's SMS hook, checked every 4 s | The app, an LSPosed-compatible framework, root. See [Requirements](#requirements). |
 
-- **Each message once.** A message seen by both sources is sent once.
+- **Each message once.** A message seen by both sources is sent once. A message is
+  also known by its sent time for 60 days: a phone that stays locked after a restart
+  keeps its texts from the messages app until it is unlocked, for days if nobody
+  unlocks it. The hook forwards them as they arrive; at the unlock Android writes them
+  to the inbox with that day's date, and those rows are skipped (`skip ...` in the log).
+  An inbox row written more than 12 hours after its sent time is forwarded only when
+  the same text from that sender did not go out in the last 60 days, so a text held
+  back by the network, or by a phone without the hook, still arrives.
 - **No backlog.** What is already on a phone when the script first sees it is never
   forwarded: the inbox position starts at the newest message, and hook files already
   waiting are deleted (the messages stay in the phone's inbox).
@@ -221,7 +228,8 @@ WantedBy=default.target
   messages and `AGENT_TOKEN` travel as plain HTTP unless you give an `https://` URL.
 - **`state.json`** holds phone serials and model names, each inbox position (row id
   and timestamp), and for each forwarded message a shortened SHA-256 fingerprint of
-  phone + sender + text, dropped after `SMS_DEDUP_SEC`. No message text, no phone
+  phone + sender + text, dropped after `SMS_DEDUP_SEC`; with it the message's sent time
+  and when it was forwarded, dropped after 60 days. No message text, no phone
   numbers. A fingerprint cannot be read back, but a short, guessable text could be
   confirmed by trying candidates.
 - **`health.json`** holds the process id, timestamps, counters, serials and models.

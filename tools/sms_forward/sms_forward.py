@@ -14,6 +14,11 @@ Optional add-on. For every phone that `adb devices` reports, two sources are rea
     in progress.
 
 A message seen by both sources is sent once (phone + sender + text, for SMS_DEDUP_SEC).
+A message is also known by its sent time: the same phone, sender, text and sent time
+are forwarded once for SENT_KEEP_SEC. A phone that stays locked after a restart keeps
+its texts from the messages app until the first unlock, for days if nobody unlocks
+it; the hook forwards them as they arrive, and when the phone is unlocked Android
+writes them to the inbox with that day's date. Those rows are recognised and skipped.
 What is already on a phone when it is first seen is never forwarded: its queued files
 are discarded and the inbox cursor starts at the newest row.
 
@@ -173,6 +178,24 @@ USE_SU = _env_flag("SMS_USE_SU", True)
 PUSH_SEC = _env_num("SMS_PUSH_SEC", 4, 1, 3600)
 INBOX_SEC = _env_num("SMS_INBOX_SEC", 60, 5, 86400)
 DEDUP_SEC = _env_num("SMS_DEDUP_SEC", 24 * 3600, 60, 30 * 86400)
+# Messages forwarded are remembered with their sent time this long. Phones next to the
+# computer can stay locked after a restart for weeks; Android hands the texts of that time
+# to the messages app only at the first unlock.
+SENT_KEEP_SEC = 60 * 86400
+SENT_MAX = 5000  # remembered messages, all phones together
+SENT_PER_KEY = 20  # sent times kept for one phone + sender + text
+# The sent time of one text as the hook (its last part) and the inbox (as the messages
+# app writes it) read it may differ by this much.
+SENT_MATCH_SEC = 120
+# An inbox row written this long after its sent time was held back, by the phone (locked
+# since a restart) or by the network (phone off or out of reach: the carrier keeps texts
+# for days). Such a row is only checked harder against what was forwarded before; it is
+# not dropped for its age alone, because a text held back by the network, or by a phone
+# without the hook, was never forwarded. 12 h is also more than a carrier clock that is
+# a whole time zone off (which some are) can make a fresh text look.
+HELD_SEC = 12 * 3600
+# Sent times before this are a phone that did not know its clock, not a time.
+SENT_MIN_MS = 946684800000  # 2000-01-01
 # More new inbox rows than this at once means the cursor is stale; they are skipped.
 FLOOD_CAP = int(_env_num("SMS_FLOOD_CAP", 20, 1, 10000))
 
@@ -212,7 +235,8 @@ LIST_QUEUE = (f"[ -d {QUEUE_DIR} ] || {{ echo @@NODIR; exit 0; }}; cd {QUEUE_DIR
 # The inbox is read in two steps: which messages are new (numbers only, so the text of a
 # message can never pass for another row), then each of them on its own.
 INBOX_IDS_QUERY = "content query --uri content://sms/inbox --projection _id:date --where {where} --sort _id"
-INBOX_ONE_QUERY = "content query --uri content://sms/inbox --projection _id:address:date:sub_id:body --where {where}"
+INBOX_ONE_QUERY = ("content query --uri content://sms/inbox --projection _id:address:date:date_sent:sub_id:body "
+                   "--where {where}")
 INBOX_MAX_QUERY = "content query --uri content://sms/inbox --projection _id:date"
 SIM_QUERY = ("content query --uri content://telephony/siminfo "
              "--projection _id:sim_id:icc_id:number:carrier_name")
@@ -465,20 +489,24 @@ def agent_request(path: str, payload: dict | None = None, timeout: float = 10.0)
 
 
 def deliver(title: str, body: str, sender: str = "", text: str = "", to: str = "", serial: str = "",
-            device: str = "", received_ms: int = 0, ref: str = "", sub_id: int | None = None) -> tuple[bool, str]:
+            device: str = "", received_ms: int = 0, ref: str = "", sub_id: int | None = None,
+            sent_ms: int = 0) -> tuple[bool, str]:
     """Hand a message to the agent's notification channels. (delivered, reason).
 
     With a sender or text the request also says it is an SMS and carries its parts:
     sender, text, the receiving line, the phone, the time it arrived and `ref` (the
-    agent stores a message with the same `ref` only once). The agent keeps it for the
-    console's SMS page and the desktop status app. An older agent ignores the extra
-    fields."""
+    agent stores a message with the same `ref` only once), and when known the sender's
+    time `sent_ms` (the agent takes the same sender, text and sent time only once). The
+    agent keeps it for the console's SMS page and the desktop status app. An older agent
+    ignores the extra fields."""
     payload = {"title": title, "body": body}
     if sender or text:
         payload.update({"kind": "sms", "from": sender, "text": text[:SMS_TEXT_MAX], "to": to, "serial": serial,
                         "device": device, "received_ms": int(received_ms or 0), "ref": ref})
         if sub_id is not None:
             payload["sub_id"] = int(sub_id)  # the SIM it came in on: a reply goes out on it
+        if sent_ms and sent_ms >= SENT_MIN_MS:
+            payload["sent_ms"] = int(sent_ms)
     status, obj = agent_request("/calls/api/notify/send", payload, SEND_TIMEOUT)
     if status == 401:
         fresh = local_agent_token()
@@ -781,10 +809,11 @@ def parse_inbox_row(out: str, want_id: int, want_date: int) -> dict | str | None
     """The one row of INBOX_ONE_QUERY for message `want_id` received at `want_date`: the first
     row of the output (anything printed before it is passed over) must say that _id and date;
     the address may run over lines, and the body is the last column and keeps every line that
-    follows, whatever it looks like. GONE when there is no such message any more; None on error
-    or when the row is another one."""
+    follows, whatever it looks like. `sent` is the sender's time (date_sent), 0 when the row
+    does not say. GONE when there is no such message any more; None on error or when the row
+    is another one."""
     head = re.compile(rf"Row: \d+ _id={int(want_id)}, address=(.*?), date={int(want_date)}, "
-                      r"sub_id=(-?\d+|NULL), body=", re.S)
+                      r"(?:date_sent=(-?\d+|NULL), )?sub_id=(-?\d+|NULL), body=", re.S)
     first = out.find("Row: ")
     if first < 0:
         return GONE if "No result found" in out else None
@@ -795,11 +824,13 @@ def parse_inbox_row(out: str, want_id: int, want_date: int) -> dict | str | None
     if body.endswith("\n"):
         body = body[:-1]
     addr = m.group(1)
+    sent = m.group(2)
     return {
         "id": int(want_id),
         "addr": "" if addr == "NULL" else addr,
         "date": int(want_date),
-        "sub": None if m.group(2) == "NULL" else int(m.group(2)),
+        "sent": int(sent) if sent and sent != "NULL" else 0,
+        "sub": None if m.group(3) == "NULL" else int(m.group(3)),
         "body": "" if body == "NULL" else body,
     }
 
@@ -976,6 +1007,8 @@ class Forwarder:
         self.state = read_json(STATE)
         self.state.setdefault("phones", {})
         self.state.setdefault("dedup", {})
+        if not isinstance(self.state.get("sent"), dict):
+            self.state["sent"] = {}
         self.dirty = False
         self.present: dict[str, str] = {}
         self.status: dict[str, dict] = {}
@@ -1022,13 +1055,60 @@ class Forwarder:
             return cached[1][sub]
         return ", ".join(cached[2])
 
+    def sent_entries(self, key: str) -> list[list[int]]:
+        """[[sent time in s (0: not known), when it was forwarded]] of one phone + sender + text."""
+        got = self.state["sent"].get(key)
+        return [e for e in got if isinstance(e, list) and len(e) == 2] if isinstance(got, list) else []
+
+    def sent_before(self, key: str, sent_ms: int, now: float) -> bool:
+        """This phone, sender and text with this sent time was forwarded before."""
+        return any(s and abs(s * 1000 - sent_ms) <= SENT_MATCH_SEC * 1000 and now - at < SENT_KEEP_SEC
+                   for s, at in self.sent_entries(key))
+
+    def forwarded_since(self, key: str, since: float) -> bool:
+        """This phone, sender and text was forwarded at `since` or later, whatever its sent time."""
+        seen = self.state["dedup"].get(key)
+        return bool(seen and seen >= since) or any(at >= since for _, at in self.sent_entries(key))
+
+    def remember_sent(self, key: str, sent_ms: int, now: float) -> None:
+        entries = self.sent_entries(key)
+        entries.append([int(sent_ms // 1000) if sent_ms >= SENT_MIN_MS else 0, int(now)])
+        self.state["sent"][key] = entries[-SENT_PER_KEY:]
+
+    def prune_sent(self, now: float) -> None:
+        sent = self.state["sent"]
+        for key in list(sent):
+            kept = [e for e in self.sent_entries(key) if now - e[1] < SENT_KEEP_SEC]
+            if kept != sent[key]:
+                self.dirty = True
+                if kept:
+                    sent[key] = kept
+                else:
+                    del sent[key]
+        if len(sent) > SENT_MAX:
+            newest = lambda k: max(at for _, at in sent[k])
+            for key in sorted(sent, key=newest)[:len(sent) - SENT_MAX]:
+                del sent[key]
+            self.dirty = True
+
     def forward(self, serial: str, src: str, ref: str, sender: str, body: str,
-                received_ms: int, sub: int | None) -> bool:
-        """True once delivered (or already delivered); False = try again later."""
+                received_ms: int, sub: int | None, sent_ms: int = 0) -> bool:
+        """True once delivered (or already delivered, or a copy of one); False = try again later.
+        `sent_ms`: the sender's time of the message, 0 when not known."""
         key = sms_key(serial, sender, body)
         seen = self.state["dedup"].get(key)
         who = mask_sender(sender)
-        if seen and time.time() - seen < DEDUP_SEC:
+        now = time.time()
+        sent_ms = sent_ms if sent_ms >= SENT_MIN_MS else 0
+        if sent_ms and self.sent_before(key, sent_ms, now):
+            log(f"skip {serial} {src}={ref} from={who}: forwarded before (same sender, text and sent time)")
+            return True
+        held_s = (received_ms - sent_ms) / 1000 if sent_ms and received_ms else 0
+        if src == "inbox" and held_s > HELD_SEC and self.forwarded_since(key, now - SENT_KEEP_SEC):
+            log(f"skip {serial} {src}={ref} from={who}: written {held_s / 3600:.0f} h after it was sent and "
+                "the same text was forwarded before (a held-back copy, e.g. delivered at the first unlock)")
+            return True
+        if seen and now - seen < DEDUP_SEC:
             log(f"dedup skip {serial} {src}={ref} from={who}")
             return True
         if self.dry:
@@ -1050,19 +1130,24 @@ class Forwarder:
         model = self.phone(serial).get("model", "")
         title, text = format_sms(lang, sender, line, body, serial, model, received_ms, time.time(),
                                  self.zone() if late else None)
-        ok, via = self.deliver(title, text, sender, body, to=line, serial=serial, device=model,
-                               received_ms=received_ms, ref=sms_ref(key, received_ms, time.time()), sub_id=sub)
+        parts = {"to": line, "serial": serial, "device": model, "received_ms": received_ms,
+                 "ref": sms_ref(key, received_ms, time.time()), "sub_id": sub}
+        if sent_ms:
+            parts["sent_ms"] = sent_ms
+        ok, via = self.deliver(title, text, sender, body, **parts)
         self.last_send = time.time()
         self.sends += 1
         if not self.note_delivery(ok, via, f"{serial} {src}={ref}"):
             return False
         self.state["dedup"][key] = int(time.time())
+        self.remember_sent(key, sent_ms, time.time())
         self.dirty = True
         self.save()
         self.sent_total += 1
         self.last_forward = time.time()
         age = int(time.time() - received_ms / 1000) if received_ms else -1
-        log(f"forwarded {serial} {src}={ref} via={via} from={who} age_s={age}")
+        held = f" held_h={held_s / 3600:.0f}" if held_s > HELD_SEC else ""
+        log(f"forwarded {serial} {src}={ref} via={via} from={who} age_s={age}{held}")
         return True
 
     def note_delivery(self, ok: bool, via: str, what: str) -> bool:
@@ -1140,7 +1225,9 @@ class Forwarder:
             sender, body = str(obj.get("addr") or ""), str(obj.get("body") or "")
             sub = obj.get("sub")
             sub = sub if isinstance(sub, int) and not isinstance(sub, bool) and sub >= 0 else None
-            if not self.forward(serial, "hook", name[:12], sender, body, mtime * 1000, sub):
+            ts = obj.get("ts")  # the sender's time, from the message itself
+            sent = ts if isinstance(ts, int) and not isinstance(ts, bool) else 0
+            if not self.forward(serial, "hook", name[:12], sender, body, mtime * 1000, sub, sent):
                 break
             if not self.dry:
                 queue_remove(self.adb, serial, [name])
@@ -1198,7 +1285,8 @@ class Forwarder:
                     self.note_delivery(ok, via, f"skipped notice {serial}")
             else:
                 self.row_fail.pop((serial, msg_id), None)
-                if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):
+                if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"],
+                                                  r["sent"]):
                     break
             ph["inbox_id"] = max(ph["inbox_id"], msg_id)
             ph["inbox_date"] = max(ph.get("inbox_date", 0), date)
@@ -1289,6 +1377,7 @@ class Forwarder:
         for k in [k for k, ts in dedup.items() if now - ts > DEDUP_SEC]:
             del dedup[k]
             self.dirty = True
+        self.prune_sent(now)
         self.save()
         self.write_health()
         if now >= self.next_beat:

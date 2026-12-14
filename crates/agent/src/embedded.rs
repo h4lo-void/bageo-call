@@ -706,12 +706,13 @@ pub(crate) async fn handle_incoming_sms(state: &AppState, serial: &str, msg: &Va
             device: &device,
             reference: &reference,
             sub_id,
+            sent_ms: 0,
         },
     );
 
     let eff = rt.effective(&state.settings);
     let (title, body) = format_incoming_sms_notification(from, to, &device, text);
-    if pushed != sms_store::Pushed::Duplicate {
+    if matches!(pushed, sms_store::Pushed::Stored(_)) {
         recent_notices::record("sms", &title, from, text, &body);
     }
 
@@ -727,8 +728,8 @@ pub(crate) async fn handle_incoming_sms(state: &AppState, serial: &str, msg: &Va
         "incoming_sms serial={} id={} stored={} duplicate={} channels_on={} notified={}",
         canon_serial,
         id,
-        pushed != sms_store::Pushed::Duplicate,
-        pushed == sms_store::Pushed::Duplicate,
+        matches!(pushed, sms_store::Pushed::Stored(_)),
+        !matches!(pushed, sms_store::Pushed::Stored(_)),
         channels_on,
         notified
     );

@@ -4139,6 +4139,7 @@ mod tests {
             device: "Test phone",
             reference: "ref-test-1",
             sub_id: None,
+            sent_ms: 0,
         });
         let crate::sms_store::Pushed::Stored(text_id) = text else { panic!("stored") };
         let task = crate::tasks::draft_from_voicemail("call-a", "pixel-test-1", "+15555550100", "2026-02-03/call-a.wav", crate::tasks::ReplyMethod::None, None, false);

@@ -71,11 +71,12 @@ class FakePhone:
         self.boot = (1700000000, 100)  # (the phone's clock, its uptime) in seconds
 
     @staticmethod
-    def rows(rows: list[dict]) -> str:
+    def rows(rows: list[dict], sent: bool = True) -> str:
         if not rows:
             return "No result found.\n"
         return "".join(f"Row: {i} _id={r['id']}, address={r['addr']}, date={r['date']}, "
-                       f"sub_id={r['sub']}, body={r['body']}\n" for i, r in enumerate(rows))
+                       + (f"date_sent={r['sent']}, " if sent and "sent" in r else "")
+                       + f"sub_id={r['sub']}, body={r['body']}\n" for i, r in enumerate(rows))
 
     def run(self, cmd: str, root: bool) -> str:
         if cmd == "getprop ro.product.model":
@@ -116,7 +117,8 @@ class FakePhone:
                 return ids(sorted((r for r in self.inbox if r["id"] > last_id or r["date"] > last_date),
                                   key=lambda r: r["id"]))
             m = re.search(r"_id=(\d+)", cmd)
-            return self.rows([r for r in self.inbox if r["id"] == int(m.group(1))])
+            # Only the columns asked for are printed.
+            return self.rows([r for r in self.inbox if r["id"] == int(m.group(1))], "date_sent" in cmd)
         return ""
 
 
@@ -201,8 +203,8 @@ class FakeAgent:
         self.thread.join(5)
 
 
-def hook_json(addr: str, body: str, sub: int | None = None) -> str:
-    obj = {"v": 1, "addr": addr, "body": body, "ts": 1}
+def hook_json(addr: str, body: str, sub: int | None = None, ts: int = 1) -> str:
+    obj = {"v": 1, "addr": addr, "body": body, "ts": ts}
     if sub is not None:
         obj["sub"] = sub
     return json.dumps(obj, ensure_ascii=False)
@@ -297,6 +299,16 @@ class ParserTests(Base):
         """A message the phone did not tie to a SIM prints sub_id=NULL."""
         r = sf.parse_inbox_row("Row: 0 _id=3, address=+15555550126, date=5, sub_id=NULL, body=only\n", 3, 5)
         self.assertEqual((r["id"], r["sub"], r["body"]), (3, None, "only"))
+
+    def test_inbox_row_sent_time(self) -> None:
+        """date_sent is the sender's time; a row without it (or NULL) says 0."""
+        r = sf.parse_inbox_row("Row: 0 _id=3, address=+15555550126, date=5, date_sent=4, sub_id=1, body=x\n", 3, 5)
+        self.assertEqual((r["sent"], r["sub"], r["body"]), (4, 1, "x"))
+        r = sf.parse_inbox_row("Row: 0 _id=3, address=A, date=5, date_sent=NULL, sub_id=1, body=x\n", 3, 5)
+        self.assertEqual((r["addr"], r["sent"]), ("A", 0))
+        r = sf.parse_inbox_row("Row: 0 _id=3, address=A, date=5, sub_id=1, body=x, date_sent=9\n", 3, 5)
+        self.assertEqual((r["sent"], r["body"]), (0, "x, date_sent=9"), "a text cannot pass for the sent time")
+        self.assertIn("date_sent", sf.INBOX_ONE_QUERY)
 
     def test_queue_listing(self) -> None:
         q = sf.parse_queue("@@FILE " + qname("a") + " 200\n{\"addr\":\"1\",\"body\":\"b\"}\n"
@@ -987,6 +999,109 @@ class ForwarderTests(Base):
         self.assertEqual((phone.queue, fw.state["phones"][P1]["inbox_id"]), ({}, 4))
         self.assertEqual(self.log_text().count("dedup skip"), 2)
 
+    @staticmethod
+    def age(fw: sf.Forwarder, seconds: float) -> None:
+        """Make everything the forwarder remembers `seconds` older, as if that much time passed."""
+        for k in fw.state["dedup"]:
+            fw.state["dedup"][k] -= int(seconds)
+        for entries in fw.state.get("sent", {}).values():
+            for e in entries:
+                e[1] -= int(seconds)
+
+    def locked_for_days(self, ts_of_hook) -> tuple[FakePhone, sf.Forwarder, list, int, str]:
+        """A phone restarted and left locked: a text reaches the hook and goes out. Days later the
+        phone is unlocked and Android writes the text to the inbox with that day's date."""
+        phone = FakePhone("Pixel 7")
+        phone.inbox.append({"id": 385, "addr": "+15555550190", "date": 1, "sent": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        phone.unlocked = False
+        days = 3
+        sent_ms = int((time.time() - days * 86400) * 1000)
+        text = "TEST-CODE 424242 held until the unlock"
+        phone.queue[qname("c")] = (int(time.time()), hook_json("+15555550191", text, 10, ts_of_hook(sent_ms)))
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.age(fw, days * 86400)
+        phone.unlocked = True
+        phone.inbox.append({"id": 386, "addr": "5555550191", "date": int(time.time() * 1000), "sent": sent_ms,
+                            "sub": 10, "body": text})
+        return phone, fw, sent, sent_ms, text
+
+    def test_text_held_until_the_unlock_days_later_goes_out_once(self) -> None:
+        """The incident: phones left locked for days after a restart; at the unlock Android wrote
+        the texts of those days to the inbox with the unlock date, and each went out a second time."""
+        phone, fw, sent, _, _ = self.locked_for_days(lambda sent_ms: sent_ms + 3000)
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(fw.state["phones"][P1]["inbox_id"], 386)
+        self.assertIn("skip TESTSERIAL0001 inbox=386 from=...0191: forwarded before (same sender, text and sent time)",
+                      self.log_text())
+        # It stays known: read once more later (the cursor lost, say), still not sent again.
+        fw.state["phones"][P1]["inbox_id"] = 385
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+
+    def test_held_copy_is_known_by_its_text_when_the_hook_had_no_sent_time(self) -> None:
+        phone, fw, sent, _, _ = self.locked_for_days(lambda sent_ms: 0)
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("written 72 h after it was sent and the same text was forwarded before", self.log_text())
+
+    def test_text_held_back_that_never_went_out_is_forwarded(self) -> None:
+        """No hook (no root), or the carrier kept the text while the phone was off: the inbox row
+        comes days after its sent time, and it is the only copy. It must go out."""
+        phone = FakePhone("Pixel 7", root=False)
+        phone.inbox.append({"id": 1, "addr": "+15555550190", "date": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, up = self.forwarder(adb)
+        tick(fw)
+        sent_ms = int((time.time() - 3 * 86400) * 1000)
+        phone.inbox.append({"id": 2, "addr": "+15555550192", "date": int(time.time() * 1000), "sent": sent_ms,
+                            "sub": 10, "body": "HELD-NEVER-FORWARDED"})
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Original SMS: HELD-NEVER-FORWARDED", sent[0][1])
+        self.assertEqual(up["parts"][0]["sent_ms"], sent_ms)
+        self.assertRegex(self.log_text(), r"forwarded TESTSERIAL0001 inbox=2 .* held_h=72")
+
+    def test_same_words_later_are_a_new_message(self) -> None:
+        """After the dedup window, the same words with a new sent time (a new code mail, the
+        same reminder) are another message, as before."""
+        phone = FakePhone("Pixel 7")
+        phone.inbox.append({"id": 1, "addr": "+15555550190", "date": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        first = int((time.time() - 2 * 86400) * 1000)  # forwarded two days ago (see age below)
+        phone.inbox.append({"id": 2, "addr": "+15555550193", "date": first, "sent": first - 5000, "sub": 10,
+                            "body": "Your parcel is at the door"})
+        tick(fw)
+        self.age(fw, 2 * 86400)
+        now_ms = int(time.time() * 1000)
+        phone.inbox.append({"id": 3, "addr": "+15555550193", "date": now_ms, "sent": now_ms - 5000, "sub": 10,
+                            "body": "Your parcel is at the door"})
+        tick(fw)
+        self.assertEqual(len(sent), 2)
+
+    def test_sent_times_are_forgotten_after_their_time(self) -> None:
+        phone = FakePhone("Pixel 7")
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        phone.queue[qname("d")] = (int(time.time()), hook_json("+15555550194", "KEEP-ME",
+                                                                10, int(time.time() * 1000)))
+        tick(fw, inbox=False)
+        self.assertEqual(len(fw.state["sent"]), 1)
+        self.age(fw, sf.SENT_KEEP_SEC - 3600)
+        tick(fw, inbox=False)
+        self.assertEqual(len(fw.state["sent"]), 1)
+        self.age(fw, 7200)
+        tick(fw, inbox=False)
+        self.assertEqual(fw.state["sent"], {})
+        self.assertEqual(json.loads(sf.STATE.read_text(encoding="utf-8"))["sent"], {})
+
     def test_dry_run_changes_nothing(self) -> None:
         phone = FakePhone("Pixel 7")
         adb = FakeAdb({P1: phone})
@@ -1296,6 +1411,12 @@ class AgentTests(Base):
         self.assertEqual(self.sent_json(), {"title": "t", "body": "b", "kind": "sms", "from": "+15555550123",
                                             "text": "x", "to": "", "serial": "", "device": "",
                                             "received_ms": 0, "ref": ""})
+
+    def test_deliver_says_the_sent_time_when_known(self) -> None:
+        sf.deliver("t", "b", "+15555550123", "x", received_ms=1700000000111, sent_ms=1700000000000)
+        self.assertEqual(self.sent_json()["sent_ms"], 1700000000000)
+        sf.deliver("t", "b", "+15555550123", "x", sent_ms=1)  # not a time: left out
+        self.assertNotIn("sent_ms", self.sent_json())
 
     def test_deliver_without_sender_and_text_keeps_the_old_request(self) -> None:
         self.assertTrue(sf.deliver("Notice", "plain")[0])
