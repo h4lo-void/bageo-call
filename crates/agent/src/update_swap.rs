@@ -697,18 +697,47 @@ fn launch_status(exe: &Path, after_update: bool) {
     let _ = cmd.spawn();
 }
 
+/// How often, and how far apart, the swap program's start is tried while
+/// Windows refuses it for a moment.
+const START_TRIES: u32 = 5;
+const START_EVERY: Duration = Duration::from_millis(100);
+
+/// Starts the swap program with `start` while `held` (its copy, held open
+/// so that nothing replaces it) stays held. Windows refusing for a moment
+/// (a sharing violation: a scanner opening the new file) is tried again a
+/// moment later, `held` still held, at most `tries` times in all; then it
+/// fails and the update is called off. It never starts without `held`,
+/// which is let go only once it has started or failed.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn start_held<H, T>(held: H, tries: u32, every: Duration, mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const SHARING_VIOLATION: i32 = 32;
+    let mut left = tries.max(1);
+    let done = loop {
+        match start() {
+            Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) && left > 1 => {
+                left -= 1;
+                std::thread::sleep(every);
+            }
+            done => break done,
+        }
+    };
+    drop(held);
+    done
+}
+
 /// Starts this program for `version` from a copy of the Bageo that runs
 /// (put into `updates`): it outlives Bageo, which closes next. The copy is
 /// written anew, then held open with only reading shared and checked
-/// against the running Bageo until it has started, so that nothing can put
-/// another program in its place in between.
+/// against the running Bageo (a plain file with one name, the same bytes)
+/// until it has started ([start_held]), so that nothing can put another
+/// program in its place in between.
 #[cfg(windows)]
 pub(crate) fn spawn_apply(app: &Path, updates: &Path, version: &str) -> std::io::Result<std::process::Child> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const SHARING_VIOLATION: i32 = 32;
+    no_link_on_the_way(updates).map_err(std::io::Error::other)?;
     let me = std::env::current_exe()?;
     let copy = updates.join(format!("{HELPER_PREFIX}{version}.exe"));
     let _ = std::fs::remove_file(&copy);
@@ -720,7 +749,7 @@ pub(crate) fn spawn_apply(app: &Path, updates: &Path, version: &str) -> std::io:
     }
     let mut held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&copy)?;
     let meta = held.metadata()?;
-    if !plain(&meta) || !meta.is_file() || sha256_of(&mut held)? != sha256_of(&mut std::fs::File::open(&me)?)? {
+    if !plain(&meta) || !meta.is_file() || link_count(&held)? != 1 || sha256_of(&mut held)? != sha256_of(&mut std::fs::File::open(&me)?)? {
         drop(held);
         let _ = std::fs::remove_file(&copy);
         return Err(std::io::Error::other("the copy of Bageo is not the one written"));
@@ -738,14 +767,11 @@ pub(crate) fn spawn_apply(app: &Path, updates: &Path, version: &str) -> std::io:
             .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
             .spawn()
     };
-    match start() {
-        Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {
-            drop(held);
-            tracing::warn!("program update: the swap program could not start while its copy was held ({e}); starting it without");
-            start()
-        }
-        started => started,
+    let started = start_held(held, START_TRIES, START_EVERY, start);
+    if started.is_err() {
+        let _ = std::fs::remove_file(&copy);
     }
+    started
 }
 
 /// Only the Windows setup install swaps this way.
@@ -831,6 +857,13 @@ struct UninstallLog {
     recs: Vec<LogRec>,
 }
 
+/// Room for the records a header counts: a record takes at least 10 bytes
+/// of `body`, so a count the log cannot hold (a damaged or forged header)
+/// reserves no more than the body could hold.
+fn records_room(count: usize, body: usize) -> usize {
+    count.min(body / 10)
+}
+
 fn read_uninstall_log(bytes: &[u8]) -> Result<UninstallLog, String> {
     let header = bytes.get(..LOG_HEADER).ok_or("shorter than its header")?;
     if le32(header, LOG_HEADER - 4) != Some(crc32(&header[..LOG_HEADER - 4])) {
@@ -865,7 +898,7 @@ fn read_uninstall_log(bytes: &[u8]) -> Result<UninstallLog, String> {
         body.extend_from_slice(data);
         at += 12 + size as usize;
     }
-    let mut recs = Vec::with_capacity(count);
+    let mut recs = Vec::with_capacity(records_room(count, body.len()));
     let mut p = 0;
     for _ in 0..count {
         let typ = body.get(p..p + 2).map(|s| u16::from_le_bytes([s[0], s[1]])).ok_or("a record is cut")?;
@@ -1454,6 +1487,62 @@ mod tests {
         let mut newer = read_uninstall_log(&before).unwrap();
         newer.header[320..324].copy_from_slice(&(LOG_HIGHEST_VERSION + 1).to_le_bytes());
         assert!(patch_uninstall_log(&write_uninstall_log(&newer), &format!("{app}\\_"), app).unwrap_err().contains("newer"));
+    }
+
+    /// A header that counts far more records than the log holds (damaged or
+    /// forged) reserves no more room than the log could hold, and is refused.
+    #[test]
+    fn a_forged_record_count_reserves_no_more_than_the_log_holds() {
+        assert_eq!(records_room(3, 1000), 3);
+        assert_eq!(records_room(u32::MAX as usize, 1000), 100);
+        assert_eq!(records_room(usize::MAX, 0), 0);
+        let mut log = read_uninstall_log(&uninstall_log(vec![LogRec { typ: LOG_DELETE_FILE, extra: 0, data: log_strings_data(&["C:\\x".to_string()]) }])).unwrap();
+        log.header[324..328].copy_from_slice(&u32::MAX.to_le_bytes());
+        let forged = write_uninstall_log(&log);
+        assert!(read_uninstall_log(&forged).unwrap_err().contains("cut"));
+    }
+
+    /// The swap program starts only while its copy is held: a start Windows
+    /// refuses for a moment is tried again, the copy still held, and one
+    /// refused every time fails (the update is called off) instead of
+    /// starting without it. Other errors are not tried again.
+    #[test]
+    fn the_swap_program_never_starts_without_its_copy_held() {
+        struct Held<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        let busy = || std::io::Error::from_raw_os_error(32);
+        let let_go = std::cell::Cell::new(false);
+        let mut tries = 0;
+        let started = start_held(Held(&let_go), 5, Duration::ZERO, || {
+            assert!(!let_go.get(), "started without the copy held");
+            tries += 1;
+            if tries < 3 {
+                Err(busy())
+            } else {
+                Ok(tries)
+            }
+        });
+        assert_eq!(started.unwrap(), 3);
+        assert!(let_go.get(), "let go once started");
+        let let_go = std::cell::Cell::new(false);
+        let mut tries = 0;
+        let refused = start_held(Held(&let_go), 4, Duration::ZERO, || -> std::io::Result<()> {
+            assert!(!let_go.get(), "started without the copy held");
+            tries += 1;
+            Err(busy())
+        });
+        assert_eq!((refused.unwrap_err().raw_os_error(), tries), (Some(32), 4));
+        assert!(let_go.get());
+        let mut tries = 0;
+        let other = start_held((), 4, Duration::ZERO, || -> std::io::Result<()> {
+            tries += 1;
+            Err(std::io::Error::other("not there"))
+        });
+        assert!(other.is_err() && tries == 1);
     }
 
     /// The whole swap, with the uninstaller's log the staging setup left:

@@ -41,15 +41,16 @@
 //!   says what is being installed, and Bageo closes itself: [CLOSING_FILE]
 //!   tells the status app to let it close and to close too, and a moment
 //!   later ([CLOSE_AFTER]) a last look for calls decides. A call keeps both
-//!   running and the swap waits again. None: every way in (the console, port
-//!   80, the phones' Wi-Fi entry) stops taking connections and a phone
-//!   connection that says a call rings or begins calls the closing off and
-//!   the call is taken as always ([call_arrives], [closed]); the calls are
-//!   looked at once more ([leave]) and, still none, the swap program starts
-//!   and Bageo ends. A call found then calls the update off and Bageo
-//!   listens again. (A phone that already sent its `incoming` answers the
-//!   call whatever Bageo says, then needs Bageo for its media connection:
-//!   so no call is turned away while Bageo can still stay.)
+//!   running and the swap waits again. None: Bageo closes ([closed]), every
+//!   way in (the console, port 80, the phones' Wi-Fi entry) still
+//!   listening, and a phone connection that says a call rings or begins
+//!   calls the closing off and the call is taken as always ([call_arrives]).
+//!   A moment later the swap program starts, the calls are looked at once
+//!   more ([leave]) and, still none, Bageo ends at once: only then do the
+//!   ways in stop ([gone]) and the program exits. A call found calls the
+//!   update off and Bageo stays. (A phone that already sent its `incoming`
+//!   answers the call whatever Bageo says, then needs Bageo for its media
+//!   connection: so no call is turned away while Bageo can still stay.)
 //! - The swap program ([crate::update_swap::apply]) waits for Bageo and the
 //!   status app to be gone, renames the staged files into place (a rename
 //!   that fails puts the old ones back) and starts the status app again,
@@ -132,8 +133,8 @@ const WAITS: Waits = Waits {
     postpone_for: Duration::from_secs(60 * 60),
     close_after: CLOSE_AFTER,
 };
-/// Between closing every way in and the last look for calls: a call that
-/// was just starting is counted.
+/// Between Bageo closing and the last look for calls: a call that was just
+/// starting is counted.
 const SETTLE: Duration = Duration::from_secs(1);
 const BAGEO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -433,15 +434,15 @@ fn write_closing(dir: &Path, to: &str, now: i64) -> std::io::Result<()> {
     done
 }
 
-/// Whether Bageo closes for its update, and a wake-up for the server the
-/// moment it does.
+/// Whether Bageo closes for its update, a wake-up for the last look the
+/// moment it does, and whether it ends.
 struct Closing {
     on: AtomicBool,
     wake: tokio::sync::Notify,
-    back: tokio::sync::Notify,
     /// While closing: a call came (true, false), or Bageo already ends (_, true).
     call_or_gone: std::sync::Mutex<(bool, bool)>,
     called: tokio::sync::Notify,
+    ends: tokio::sync::Notify,
 }
 
 impl Closing {
@@ -449,9 +450,9 @@ impl Closing {
         Closing {
             on: AtomicBool::new(false),
             wake: tokio::sync::Notify::const_new(),
-            back: tokio::sync::Notify::const_new(),
             call_or_gone: std::sync::Mutex::new((false, false)),
             called: tokio::sync::Notify::const_new(),
+            ends: tokio::sync::Notify::const_new(),
         }
     }
 
@@ -472,14 +473,11 @@ impl Closing {
         self.wake.notify_waiters();
     }
 
-    /// Bageo stays after all: every way in opens again.
+    /// Bageo stays after all.
     fn reopen(&self) {
-        {
-            let mut m = self.marks();
-            *m = (false, false);
-            self.on.store(false, Ordering::SeqCst);
-        }
-        self.back.notify_waiters();
+        let mut m = self.marks();
+        *m = (false, false);
+        self.on.store(false, Ordering::SeqCst);
     }
 
     /// A phone says a call rings or begins (its `incoming`, a media hello).
@@ -500,13 +498,17 @@ impl Closing {
     }
 
     /// The last step before Bageo ends: true unless a call came while it
-    /// closed. From then on [Closing::call_arrives] refuses every call.
+    /// closed. From then on [Closing::call_arrives] refuses every call and
+    /// the ways in stop ([Closing::gone]).
     fn commit(&self) -> bool {
-        let mut m = self.marks();
-        if m.0 {
-            return false;
+        {
+            let mut m = self.marks();
+            if m.0 {
+                return false;
+            }
+            m.1 = true;
         }
-        m.1 = true;
+        self.ends.notify_waiters();
         true
     }
 
@@ -531,11 +533,13 @@ impl Closing {
         woken.await;
     }
 
-    async fn reopened(&self) {
-        let woken = self.back.notified();
+    /// Ends once Bageo ends for its update ([Closing::commit]); never while
+    /// it only closes.
+    async fn gone(&self) {
+        let woken = self.ends.notified();
         tokio::pin!(woken);
         woken.as_mut().enable();
-        if !self.is_on() {
+        if self.marks().1 {
             return;
         }
         woken.await;
@@ -543,12 +547,6 @@ impl Closing {
 }
 
 static CLOSING: Closing = Closing::new();
-
-/// Bageo is closing for its update: no way in takes a connection and a
-/// phone connection takes no new call.
-pub(crate) fn closing() -> bool {
-    CLOSING.is_on()
-}
 
 /// A phone's call rings or begins (its `incoming`, its media hello). While
 /// Bageo closes for its update the closing is called off and the call is
@@ -558,21 +556,22 @@ pub(crate) fn call_arrives() -> bool {
     CLOSING.call_arrives()
 }
 
-/// Ends the moment Bageo is to close for its update (no polling, so no call
-/// can begin between the decision and the ways in closing): the console's
-/// server, port 80 and the phones' Wi-Fi entry stop with it (`cli_main`).
+/// Ends the moment Bageo is to close for its update (no polling): the last
+/// look for calls begins ([leave], `cli_main`).
 pub(crate) async fn closed() {
     CLOSING.closed().await
 }
 
-/// Ends once Bageo stays after all ([leave]): the ways in [closed] stopped
-/// listen again.
-pub(crate) async fn reopened() {
-    CLOSING.reopened().await
+/// Ends only once Bageo ends for its update, right before the program
+/// exits: until then every way in (the console, port 80, the phones' Wi-Fi
+/// entry) keeps listening, also while Bageo closes, so that a call that
+/// begins meanwhile reaches Bageo and calls the update off.
+pub(crate) async fn gone() {
+    CLOSING.gone().await
 }
 
-/// What ends Bageo for its update once every way in is closed: the swap
-/// program to start (Windows) or the swap that waits for Bageo (Mac).
+/// What ends Bageo for its update: the swap program to start (Windows) or
+/// the swap that waits for Bageo (Mac).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Leave {
     Windows { app: PathBuf, updates: PathBuf, version: String },
@@ -581,57 +580,71 @@ enum Leave {
 
 static LEAVE: std::sync::Mutex<Option<Leave>> = std::sync::Mutex::new(None);
 
-/// Right before the program ends for its update, once every way in is
-/// closed: the calls are looked at once more. True when Bageo ends now (the
-/// swap program started); false when it stays, the update called off and
-/// every way in open again (`cli_main` listens again).
+/// Once Bageo closes for its update, every way in still open: the calls are
+/// looked at once more. True when Bageo ends now (the swap program started);
+/// false when it stays, the update called off.
 pub(crate) async fn leave(state: &CallsState) -> bool {
-    // A call that rings meanwhile ends the wait: the ways in open again at once.
-    tokio::select! {
-        _ = tokio::time::sleep(SETTLE) => {}
-        _ = CLOSING.call_came() => {}
-    }
-    let busy = crate::calls_http::busy_with_calls(state).await || dial_soon(state);
     let plan = LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-    let spawn = |app: &Path, updates: &Path, version: &str| {
-        crate::update_swap::spawn_apply(app, updates, version).map(|mut child| {
+    let spawn = |app: PathBuf, updates: PathBuf, version: String| async move {
+        let started = tokio::task::spawn_blocking(move || crate::update_swap::spawn_apply(&app, &updates, &version)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+        started.map(|mut child| {
             Box::new(move || {
                 let _ = child.kill();
                 let _ = child.wait();
             }) as CallOff
         })
     };
-    leave_with(&CLOSING, busy, plan, spawn)
+    let busy = || async { crate::calls_http::busy_with_calls(state).await || dial_soon(state) };
+    leave_in(&CLOSING, SETTLE, plan, spawn, busy).await
 }
 
 /// Stops the swap program [leave] started, before it moved anything.
-type CallOff<'a> = Box<dyn FnOnce() + 'a>;
+type CallOff<'a> = Box<dyn FnOnce() + Send + 'a>;
 
-/// [leave] with the calls looked at (`busy`), the plan and the way the
-/// swap program starts given. The swap program starts first (it only waits
-/// for Bageo to end); only then does Bageo end ([Closing::commit]), unless a
-/// call came meanwhile, which stops it again.
-fn leave_with<'a>(closing: &Closing, busy: bool, plan: Option<Leave>, spawn: impl FnOnce(&Path, &Path, &str) -> std::io::Result<CallOff<'a>>) -> bool {
-    let came = "a call came";
-    let why = match (&plan, busy) {
-        (Some(Leave::Windows { app, updates, version }), false) => match spawn(app.as_path(), updates.as_path(), version.as_str()) {
-            Ok(call_off) => {
-                if closing.commit() {
-                    return true;
-                }
-                call_off();
-                came.to_string()
-            }
-            Err(e) => format!("the swap program did not start ({e})"),
-        },
-        (Some(Leave::Mac { .. }) | None, false) => {
-            if closing.commit() {
-                return true;
-            }
-            came.to_string()
-        }
-        (_, true) => "a call is going on".to_string(),
+/// [leave], step by step: a moment for a call that was just beginning
+/// (`settle`, cut short by a call), then the swap program starts (`spawn`,
+/// Windows: copying and checking Bageo takes a moment, and a call that
+/// begins meanwhile still counts), then the calls are looked at (`busy`)
+/// and Bageo ends at once ([leave_with]).
+async fn leave_in<'a, F, B>(closing: &Closing, settle: Duration, plan: Option<Leave>, spawn: impl FnOnce(PathBuf, PathBuf, String) -> F, busy: impl FnOnce() -> B) -> bool
+where
+    F: std::future::Future<Output = std::io::Result<CallOff<'a>>>,
+    B: std::future::Future<Output = bool>,
+{
+    tokio::select! {
+        _ = tokio::time::sleep(settle) => {}
+        _ = closing.call_came() => {}
+    }
+    let started = match &plan {
+        Some(Leave::Windows { app, updates, version }) => Some(spawn(app.clone(), updates.clone(), version.clone()).await),
+        _ => None,
     };
+    let busy = busy().await;
+    leave_with(closing, plan, started, busy)
+}
+
+/// The last step of [leave]: with no call going on (`busy`) and the swap
+/// program started (Windows, `started`), Bageo ends ([Closing::commit])
+/// unless a call came meanwhile. Otherwise the swap program is stopped, the
+/// update called off and Bageo stays.
+fn leave_with(closing: &Closing, plan: Option<Leave>, started: Option<std::io::Result<CallOff<'_>>>, busy: bool) -> bool {
+    let mut call_off = None;
+    let why = match started {
+        Some(Err(e)) => format!("the swap program did not start ({e})"),
+        started => {
+            call_off = started.and_then(Result::ok);
+            if busy {
+                "a call is going on".to_string()
+            } else if closing.commit() {
+                return true;
+            } else {
+                "a call came".to_string()
+            }
+        }
+    };
+    if let Some(stop) = call_off {
+        stop();
+    }
     match plan {
         Some(Leave::Windows { app, updates, .. }) => crate::update_swap::give_up(&app, &updates),
         Some(Leave::Mac { updates, copy }) => {
@@ -1268,7 +1281,7 @@ mod tests {
         let mut whole = std::ffi::OsString::from("/LOG=");
         whole.push(std::env::current_dir().unwrap().join(&relative));
         assert_eq!(setup_args(&relative).last(), Some(&whole));
-        assert!(!closing(), "only start() closes Bageo, once the stage is whole");
+        assert!(!CLOSING.is_on(), "only start() closes Bageo, once the stage is whole");
         assert!(setup_ended().is_none(), "no setup started in a test");
     }
 
@@ -1390,10 +1403,18 @@ mod tests {
         assert!(!t.place.app_dir.join("_").exists());
     }
 
-    /// Once every way in closed, a call found at the last look calls the
-    /// update off: the swap program is not started, the stage and the notes
-    /// go, and every way in opens again. No call: the swap program starts
-    /// and Bageo ends; one that does not start keeps Bageo too.
+    /// A swap program that only records it was stopped.
+    fn stoppable(stopped: &AtomicBool) -> std::io::Result<CallOff<'_>> {
+        Ok(Box::new(move || stopped.store(true, Ordering::SeqCst)))
+    }
+
+    fn never_stopped() -> std::io::Result<CallOff<'static>> {
+        Ok(Box::new(|| -> () { panic!("not stopped") }))
+    }
+
+    /// A call found at the last look calls the update off: the swap program
+    /// that started is stopped, the stage and the notes go and Bageo stays.
+    /// No call: Bageo ends; a swap program that does not start keeps Bageo too.
     #[tokio::test]
     async fn a_call_found_as_bageo_closes_keeps_it_running() {
         let t = setup();
@@ -1407,22 +1428,10 @@ mod tests {
         };
         notes(&t);
         one.close();
-        let reopened = tokio::spawn(async {
-            static TWO: Closing = Closing::new();
-            TWO.close();
-            let w = tokio::spawn(TWO.reopened());
-            tokio::task::yield_now().await;
-            TWO.reopen();
-            w.await.is_ok()
-        });
-        assert!(reopened.await.unwrap());
-        let started = std::cell::Cell::new(false);
-        assert!(!leave_with(&one, true, Some(plan()), |_, _, _| {
-            started.set(true);
-            Ok(Box::new(|| {}) as CallOff)
-        }));
-        assert!(!started.get(), "no swap with a call going on");
-        assert!(!one.is_on(), "every way in opens again");
+        let stopped = AtomicBool::new(false);
+        assert!(!leave_with(&one, Some(plan()), Some(stoppable(&stopped)), true));
+        assert!(stopped.load(Ordering::SeqCst), "no swap with a call going on");
+        assert!(!one.is_on(), "Bageo stays");
         assert!(!t.place.app_dir.join("_").exists());
         for f in [PENDING_FILE, CLOSING_FILE] {
             assert!(!t.place.updates().join(f).exists(), "{f}");
@@ -1430,23 +1439,18 @@ mod tests {
         // The swap program does not start: Bageo stays the same way.
         notes(&t);
         one.close();
-        assert!(!leave_with(&one, false, Some(plan()), |_, _, _| Err(std::io::Error::other("blocked"))));
+        assert!(!leave_with(&one, Some(plan()), Some(Err(std::io::Error::other("blocked"))), false));
         assert!(!one.is_on() && !t.place.app_dir.join("_").exists());
-        // No call: the swap program starts for this version and Bageo ends.
+        // No call: the swap program started and Bageo ends.
         notes(&t);
         one.close();
-        let got = std::cell::RefCell::new(None);
-        assert!(leave_with(&one, false, Some(plan()), |a, u, v| {
-            *got.borrow_mut() = Some((a.to_path_buf(), u.to_path_buf(), v.to_string()));
-            Ok(Box::new(|| -> () { panic!("not stopped") }) as CallOff)
-        }));
-        assert_eq!(got.into_inner(), Some((t.place.app_dir.clone(), t.place.updates(), NEW.to_string())));
+        assert!(leave_with(&one, Some(plan()), Some(never_stopped()), false));
         assert!(one.is_on() && t.place.app_dir.join("_").exists());
         // A Mac's swap waits for Bageo by itself; a call there removes its notes.
         one.close();
-        assert!(leave_with(&one, false, Some(Leave::Mac { updates: t.place.updates(), copy: None }), |_, _, _| unreachable!()));
+        assert!(leave_with(&one, Some(Leave::Mac { updates: t.place.updates(), copy: None }), None, false));
         one.close();
-        assert!(!leave_with(&one, true, Some(Leave::Mac { updates: t.place.updates(), copy: None }), |_, _, _| unreachable!()));
+        assert!(!leave_with(&one, Some(Leave::Mac { updates: t.place.updates(), copy: None }), None, true));
         assert!(!t.place.updates().join(CLOSING_FILE).exists());
     }
 
@@ -1454,8 +1458,7 @@ mod tests {
     /// closes is taken as always: the phone answers a call it reported
     /// whatever Bageo says, and then needs Bageo. So the closing is called
     /// off: the swap program that already started is stopped, the stage
-    /// and notes go, every way in opens again. Only once Bageo ends is a
-    /// call left to the phone.
+    /// and notes go. Only once Bageo ends is a call left to the phone.
     #[tokio::test]
     async fn a_call_that_rings_while_bageo_closes_calls_the_closing_off() {
         let t = setup();
@@ -1473,10 +1476,10 @@ mod tests {
         one.close();
         assert!(one.call_arrives(), "closing: the call is taken");
         assert!(tokio::time::timeout(Duration::from_millis(50), one.call_came()).await.is_ok(), "the wait for the last look ends at once");
-        let stopped = std::cell::Cell::new(false);
-        assert!(!leave_with(&one, false, Some(plan()), |_, _, _| Ok(Box::new(|| stopped.set(true)) as CallOff)));
-        assert!(stopped.get(), "the swap program that started is stopped");
-        assert!(!one.is_on(), "every way in opens again");
+        let stopped = AtomicBool::new(false);
+        assert!(!leave_with(&one, Some(plan()), Some(stoppable(&stopped)), false));
+        assert!(stopped.load(Ordering::SeqCst), "the swap program that started is stopped");
+        assert!(!one.is_on(), "Bageo stays");
         assert!(!t.place.app_dir.join("_").exists());
         for f in [PENDING_FILE, CLOSING_FILE] {
             assert!(!t.place.updates().join(f).exists(), "{f}");
@@ -1485,22 +1488,86 @@ mod tests {
         // after all takes every call again.
         notes(&t);
         one.close();
-        assert!(leave_with(&one, false, Some(plan()), |_, _, _| Ok(Box::new(|| -> () { panic!("not stopped") }) as CallOff)));
+        assert!(leave_with(&one, Some(plan()), Some(never_stopped()), false));
         assert!(!one.call_arrives());
         one.reopen();
         assert!(one.call_arrives());
         // A Mac's close is called off the same way.
         one.close();
         assert!(one.call_arrives());
-        assert!(!leave_with(&one, false, Some(Leave::Mac { updates: t.place.updates(), copy: None }), |_, _, _| unreachable!()));
+        assert!(!leave_with(&one, Some(Leave::Mac { updates: t.place.updates(), copy: None }), None, false));
         assert!(!one.is_on());
     }
 
-    /// The server stops the moment Bageo decides to close, not at the next
-    /// tick of a timer (a call could begin in between); one that waits after
-    /// the decision ends at once too.
+    /// Every way in keeps listening while Bageo closes for its update, also
+    /// while the swap program is copied and checked (a call that begins then
+    /// reaches Bageo and calls the closing off), and stops only the moment
+    /// Bageo ends ([gone]); the swap program starts before the last look.
+    /// A call that comes before the last look cuts its wait short.
     #[tokio::test(start_paused = true)]
-    async fn the_server_stops_the_moment_bageo_decides_to_close() {
+    async fn the_ways_in_stay_open_until_bageo_ends() {
+        static ONE: Closing = Closing::new();
+        let t = setup();
+        let plan = || Some(Leave::Windows { app: t.place.app_dir.clone(), updates: t.place.updates(), version: NEW.into() });
+        let ways_in = tokio::spawn(ONE.gone());
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        ONE.close();
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!ways_in.is_finished(), "closing: still listening");
+        assert!(tokio::time::timeout(Duration::from_millis(1), ONE.gone()).await.is_err(), "closing: still listening");
+        // A call rings while the swap program is copied: Bageo stays.
+        staged(&t);
+        let steps = Mutex::new(Vec::new());
+        let stopped = AtomicBool::new(false);
+        let began = tokio::time::Instant::now();
+        let ends = leave_in(
+            &ONE,
+            SETTLE,
+            plan(),
+            |app, updates, version| {
+                steps.lock().unwrap().push(format!("swap program {version}"));
+                assert_eq!((app, updates), (t.place.app_dir.clone(), t.place.updates()));
+                assert!(ONE.call_arrives(), "a call while it is copied is taken");
+                std::future::ready(stoppable(&stopped))
+            },
+            || {
+                steps.lock().unwrap().push("last look".to_string());
+                std::future::ready(false)
+            },
+        )
+        .await;
+        assert!(!ends && stopped.load(Ordering::SeqCst) && !ONE.is_on());
+        assert!(began.elapsed() >= SETTLE, "{:?}", began.elapsed());
+        assert_eq!(*steps.lock().unwrap(), [format!("swap program {NEW}"), "last look".to_string()]);
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!ways_in.is_finished(), "called off: still listening");
+        // A call before the last look: the wait ends at once.
+        staged(&t);
+        ONE.close();
+        assert!(ONE.call_arrives());
+        let began = tokio::time::Instant::now();
+        assert!(!leave_in(&ONE, SETTLE, plan(), |_, _, _| std::future::ready(stoppable(&stopped)), || std::future::ready(false)).await);
+        assert!(began.elapsed() < SETTLE);
+        // No call: Bageo ends, and only now the ways in stop.
+        staged(&t);
+        ONE.close();
+        assert!(!ways_in.is_finished());
+        assert!(leave_in(&ONE, SETTLE, plan(), |_, _, _| std::future::ready(never_stopped()), || std::future::ready(false)).await);
+        assert!(tokio::time::timeout(Duration::from_millis(1), ways_in).await.is_ok(), "the ways in stop as Bageo ends");
+        assert!(tokio::time::timeout(Duration::from_millis(1), ONE.gone()).await.is_ok());
+    }
+
+    /// The last look begins the moment Bageo decides to close, not at the
+    /// next tick of a timer (a call could begin in between); one that waits
+    /// after the decision begins at once too.
+    #[tokio::test(start_paused = true)]
+    async fn the_last_look_begins_the_moment_bageo_decides_to_close() {
         static ONE: Closing = Closing::new();
         let waiting = tokio::spawn(ONE.closed());
         for _ in 0..3 {
@@ -1509,7 +1576,7 @@ mod tests {
         assert!(!waiting.is_finished() && !ONE.is_on());
         ONE.close();
         // On the paused clock any timer the wait used would fire after this one.
-        assert!(tokio::time::timeout(Duration::from_millis(1), waiting).await.is_ok(), "stopped without waiting for a timer");
+        assert!(tokio::time::timeout(Duration::from_millis(1), waiting).await.is_ok(), "begun without waiting for a timer");
         assert!(tokio::time::timeout(Duration::from_millis(1), ONE.closed()).await.is_ok(), "already closing");
     }
 
@@ -1520,7 +1587,7 @@ mod tests {
         let t = setup();
         let state = crate::calls_http::tests::quick_state(&t.place.data_dir);
         assert!(!crate::calls_http::busy_with_calls(&state).await && !dial_soon(&state));
-        assert!(leave_with(&Closing::new(), false, None, |_, _, _| unreachable!()));
+        assert!(leave_with(&Closing::new(), None, None, false));
     }
 
     /// A phone that reported a ringing call (`incoming`, not cancelled) or

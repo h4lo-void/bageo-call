@@ -1282,25 +1282,24 @@ pub async fn cli_main() -> Result<()> {
     } else {
         info!("web console: http://{}:{}/", if listen.ip().is_unspecified() { "localhost".to_string() } else { listen.ip().to_string() }, listen.port());
     }
-    // The console stops when Bageo closes for its own update (so do port 80
-    // and the phones' Wi-Fi entry, and phone connections take no new call).
-    let mut listener = listener;
-    loop {
-        wifi_tls::serve_dual(listener, app.clone(), wifi_tls::current(), false, update_program::closed()).await?;
-        if !update_program::closing() {
-            return Ok(());
+    // Bageo closing for its own update: every way in (the console, port 80,
+    // the phones' Wi-Fi entry) keeps listening until the moment Bageo ends
+    // (update_program::gone), so that a call that begins meanwhile reaches
+    // it and calls the update off (update_program::leave). What Bageo keeps
+    // is written as it changes; nothing is left to save.
+    tokio::spawn(async move {
+        loop {
+            update_program::closed().await;
+            if update_program::leave(&calls_at_exit).await {
+                info!("closed for the update of Bageo itself");
+                std::process::exit(0);
+            }
         }
-        // What Bageo keeps is written as it changes; nothing is left to save.
-        // A call found now calls the update off and Bageo listens again.
-        if update_program::leave(&calls_at_exit).await {
-            info!("closed for the update of Bageo itself");
-            std::process::exit(0);
-        }
-        listener = tokio::net::TcpListener::bind(listen)
-            .await
-            .map_err(|e| anyhow::anyhow!("cannot listen on {listen} again after the update was called off: {e}"))?;
-        info!("web console: listening again on {listen} (the update was called off)");
-    }
+    });
+    wifi_tls::serve_dual(listener, app, wifi_tls::current(), false, update_program::gone()).await?;
+    // Bageo ends for its update: the program exits next (above).
+    std::future::pending::<()>().await;
+    Ok(())
 }
 
 /// Initialize shared Bageo stores, assets, background workers, and HTTP/WS state.
@@ -1915,35 +1914,13 @@ async fn open_port_80(app: &Router, port: u16) {
             lan::set_port_80(true);
             info!("web console also at port 80");
             let app = app.clone();
+            // Open until Bageo ends, also while it closes for its own update.
             tokio::spawn(async move {
-                let mut listener = listener;
-                loop {
-                    // Closed with the console when Bageo closes for its own update.
-                    let serve = std::future::IntoFuture::into_future(axum::serve(listener, app.clone().into_make_service_with_connect_info::<lan::ConnAddrs>()));
-                    tokio::select! {
-                        served = serve => {
-                            if let Err(e) = served {
-                                warn!("web console at port 80 stopped ({e})");
-                            }
-                            lan::set_port_80(false);
-                            return;
-                        }
-                        _ = update_program::closed() => {}
-                    }
-                    lan::set_port_80(false);
-                    // The update was called off: port 80 again.
-                    update_program::reopened().await;
-                    match tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, 80)).await {
-                        Ok(l) => {
-                            listener = l;
-                            lan::set_port_80(true);
-                        }
-                        Err(e) => {
-                            info!("web console not at port 80 again ({e}); it stays at port {port}");
-                            return;
-                        }
-                    }
+                let serve = axum::serve(listener, app.into_make_service_with_connect_info::<lan::ConnAddrs>()).with_graceful_shutdown(update_program::gone());
+                if let Err(e) = serve.await {
+                    warn!("web console at port 80 stopped ({e})");
                 }
+                lan::set_port_80(false);
             });
         }
         Err(e) => info!("web console not at port 80 ({e}); it stays at port {port}"),
@@ -2254,11 +2231,17 @@ impl PhoneLink {
     }
 }
 
-/// A phone message that begins a call (its hello or its ringing): while
-/// Bageo closes for its own update it calls the closing off
-/// ([update_program::call_arrives]).
-fn call_begins(mtype: &str) -> bool {
-    matches!(mtype, "hello" | "ringing")
+/// A phone message that begins a call (the hello of a call's media
+/// connection, or its ringing): while Bageo closes for its own update it
+/// calls the closing off ([update_program::call_arrives]). The hello of a
+/// phone's control connection (`mode` CONTROL_IDLE, an idle phone
+/// connecting again) begins none.
+fn call_begins(parsed: &Value) -> bool {
+    match parsed.get("type").and_then(Value::as_str) {
+        Some("ringing") => true,
+        Some("hello") => parsed.get("mode").and_then(Value::as_str) != Some("CONTROL_IDLE"),
+        _ => false,
+    }
 }
 
 /// What a phone connection reads: the WebSocket, ending early when a phone
@@ -2699,8 +2682,7 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                 running = None;
                 phone_wifi::set_entry_port(0);
             }
-            // Closed while Bageo closes for its own update; open again if it stays.
-            if own_entry && on && running.is_none() && !update_program::closing() && retry_at.is_none_or(|t| tokio::time::Instant::now() >= t) {
+            if own_entry && on && running.is_none() && retry_at.is_none_or(|t| tokio::time::Instant::now() >= t) {
                 match tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await {
                     Ok(listener) => {
                         let app = wifi_entry_gate(
@@ -2724,10 +2706,11 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                             error!("phone Wi-Fi: no TLS certificate, so phones cannot connect over Wi-Fi (see the TLS error above)");
                         }
                         let task = tokio::spawn(async move {
+                            // Open until Bageo ends, also while it closes for its own update.
                             let served = wifi_tls::serve_dual(listener, app, tls, require_tls, async {
                                 tokio::select! {
                                     _ = stopped => {}
-                                    _ = update_program::closed() => {}
+                                    _ = update_program::gone() => {}
                                 }
                             })
                             .await;
@@ -4023,7 +4006,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                         // begins calls the closing off and is taken as always
                         // (the phone already answered it); only once Bageo
                         // ends is it left to the phone.
-                        if call_begins(mtype) && !update_program::call_arrives() {
+                        if call_begins(&parsed) && !update_program::call_arrives() {
                             warn!("phone connection closed: {mtype:?} as Bageo ends for its update");
                             break;
                         }
@@ -9965,16 +9948,20 @@ fn local_summary_notice_in(lang: locale::Lang, caller_disp: &str, callback: bool
 mod closing_for_update_tests {
     use super::*;
 
-    /// While Bageo closes for its own update a phone's hello or ringing is
-    /// what begins a call (and calls the closing off); audio and the rest
-    /// of a call going on change nothing. Not closing: every call as always.
+    /// While Bageo closes for its own update the hello of a call's media
+    /// connection or its ringing is what begins a call (and calls the
+    /// closing off); an idle phone's control connection coming back, audio
+    /// and the rest of a call going on change nothing. Not closing: every
+    /// call as always.
     #[test]
     fn only_what_begins_a_call_counts_while_closing() {
-        assert!(call_begins("hello") && call_begins("ringing"));
-        for other in ["pcm", "hangup", "call_state", "dtmf", "sms", ""] {
-            assert!(!call_begins(other), "{other}");
+        for media in [json!({"type": "hello", "mode": "SILENT_LOCAL", "direction": "incoming"}), json!({"type": "hello"}), json!({"type": "ringing"})] {
+            assert!(call_begins(&media), "{media}");
         }
-        assert!(!update_program::closing(), "nothing closes Bageo in a test");
+        assert!(!call_begins(&json!({"type": "hello", "mode": "CONTROL_IDLE", "in_call": false})), "an idle phone connecting again");
+        for other in ["pcm", "hangup", "call_state", "dtmf", "sms", ""] {
+            assert!(!call_begins(&json!({ "type": other })), "{other}");
+        }
         assert!(update_program::call_arrives());
     }
 }
