@@ -108,7 +108,11 @@ give_up() {
 
 n=0
 until gone "$pid" && gone "$status"; do
-  there "$pending" || called_off "the update was called off (a call keeps Bageo)"
+  if ! there "$pending"; then
+    # Called off once Bageo had already ended: start it again.
+    gone "$pid" && give_up "the update was called off after Bageo ended"
+    called_off "the update was called off (a call keeps Bageo)"
+  fi
   if [ "$n" -ge "$wait_for" ]; then
     /bin/rm -f "$pending" "$closing"
     gone "$pid" || called_off "Bageo did not end; it keeps running"
@@ -120,7 +124,7 @@ until gone "$pid" && gone "$status"; do
   /bin/sleep 1
   n=$((n + 1))
 done
-there "$pending" || called_off "the update was called off"
+there "$pending" || give_up "the update was called off after Bageo ended"
 /bin/rm -f "$closing"
 # Each rename goes to a name where nothing is, not even a link (one to a
 # folder would take the app inside it).

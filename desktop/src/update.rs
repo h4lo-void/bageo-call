@@ -255,8 +255,13 @@ pub fn old_is_ours(old: &Path, from: Option<&str>, #[cfg_attr(not(unix), allow(u
         }
     }
     let plist = fs::read_to_string(old.join("Contents").join("Info.plist")).map_err(|e| format!("{}: no Info.plist ({e})", old.display()))?;
-    if plist_string(&plist, "CFBundleIdentifier") != Some(BUNDLE_ID) {
+    if plist_string(&plist, "CFBundleIdentifier") != Some(BUNDLE_ID) || plist_string(&plist, "CFBundleName") != Some("Bageo") {
         return Err(format!("{} is not Bageo", old.display()));
+    }
+    // The whole of Bageo, not the status app alone (same identifier).
+    let agent_is_file = fs::symlink_metadata(old.join("Contents").join("MacOS").join("agent")).map(|m| m.is_file()).unwrap_or(false);
+    if !agent_is_file {
+        return Err(format!("{} has no Bageo inside", old.display()));
     }
     if let Some(from) = from {
         let ver = plist_string(&plist, "CFBundleShortVersionString");
@@ -578,6 +583,16 @@ mod tests {
         assert_eq!(old_is_ours(&old, None, current_uid()), Ok(()));
         // Another user's.
         assert!(old_is_ours(&old, None, current_uid().wrapping_add(1)).unwrap_err().contains("another user"));
+        // Bageo Status.app alone: same identifier, but its own name and no Bageo inside.
+        fs::write(old.join("Contents").join("Info.plist"), plist(BUNDLE_ID, "2.6.2").replace("<string>Bageo</string>", "<string>Bageo Status</string>")).unwrap();
+        assert!(old_is_ours(&old, None, current_uid()).unwrap_err().contains("is not Bageo"));
+        fs::write(old.join("Contents").join("Info.plist"), plist(BUNDLE_ID, "2.6.2")).unwrap();
+        let agent = old.join("Contents").join("MacOS").join("agent");
+        let kept = fs::read(&agent).unwrap();
+        fs::remove_file(&agent).unwrap();
+        assert!(put_back_app(&app, &old, None, any).unwrap_err().contains("no Bageo inside"));
+        unchanged("no Bageo inside");
+        fs::write(&agent, kept).unwrap();
         // No Info.plist.
         fs::remove_file(old.join("Contents").join("Info.plist")).unwrap();
         assert!(put_back_app(&app, &old, None, any).is_err());
