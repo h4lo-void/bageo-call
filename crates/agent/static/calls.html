@@ -7063,7 +7063,7 @@ function upRenderPanel() {
     }
     list.append(row);
   }
-  if (upSkipErr) list.append(h("div", { class: "up-row-detail err", role: "alert", text: t("up_skip_failed") }));
+  if (upSkipErr) list.append(h("div", { class: "up-row-detail err", role: "alert", text: t("up_failed") }));
   const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
   if (applyItems.length >= 2) {
     foot.append(h("button", { type: "button", class: "btn sm", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));

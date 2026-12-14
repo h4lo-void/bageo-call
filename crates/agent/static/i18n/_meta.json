@@ -8885,11 +8885,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "up_skip_failed": {
-    "where": "inline error in the updates panel when saving 'Skip these' failed; the list stays so the owner can try again. English: Couldn't skip these. Try again.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "up_auto": {
     "where": "switch under More options in the Updates settings; when on, Bageo checks GitHub for new versions once a day when the console or app is opened. English: Check for updates automatically",
     "who": "the owner",
@@ -8941,7 +8936,7 @@
     "placeholders": []
   },
   "up_linux": {
-    "where": "one-line instruction shown under the Bageo row in the updates panel for Linux installs. English: To get it: download it, replace the program folder, and keep your existing data",
+    "where": "one-line instruction shown under the Bageo row in the updates panel for Linux installs. English: To get it: download and replace the program folder; keep the data folder",
     "who": "the owner",
     "placeholders": []
   },
