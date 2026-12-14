@@ -4206,6 +4206,16 @@ fn first_delivery_action(
     }
 }
 
+/// How long an errand's model may stay quiet after the other side picked up
+/// and spoke before it gets its cue ([`errand_pickup_kick_due`]).
+const ERRAND_PICKUP_KICK_AFTER: Duration = Duration::from_millis(700);
+
+/// An errand's cue is due: the other side picked up and spoke `since` ago, the
+/// model has played nothing, they are not talking now, and no cue went yet.
+fn errand_pickup_kick_due(since: Duration, delivered_bytes: u64, caller_talking: bool, kicked: bool) -> bool {
+    !kicked && delivered_bytes == 0 && !caller_talking && since >= ERRAND_PICKUP_KICK_AFTER
+}
+
 /// Opening turn completed with spoken-text transcript but no audio at all —
 /// the Live socket is producing text-only turns and will not recover.
 fn is_transcript_only_turn(
@@ -6634,6 +6644,13 @@ pub async fn run_session(
     let mut cb_held_text = String::new();
     let mut cb_drop_now = false;
     let cb_hold_cap = (phone_sr as usize).max(8_000) * 2 * CALLBACK_HOLD_SECS;
+    // An errand: the other side's voice (not a ringing tone) tells they picked
+    // up even when no words of theirs were transcribed (a short 「喂喂喂」 was
+    // not, and the AI only spoke 23 s later); when they have, and the model
+    // says nothing, its cue goes at once instead of after the first-audio wait.
+    let mut errand_callee = CalleeHeard { voice_only: true, ..Default::default() };
+    let mut errand_heard_at: Option<tokio::time::Instant> = None;
+    let mut errand_pickup_kicked = false;
     // An errand: what the owner types on the web console, a voice menu heard
     // (since when, and the AI's audio count then), the carrier's recording.
     let mut errand_says = errand.as_ref().and_then(|e| e.take_says());
@@ -7618,9 +7635,14 @@ pub async fn run_session(
             let now = tokio::time::Instant::now();
             let kick = if cb_once { cb_floor.pickup() } else { None };
             let errand_heard = !cb_once
-                && (!caller_text_all.trim().is_empty() || delivered_bytes.load(Ordering::Relaxed) > 0);
+                && (!caller_text_all.trim().is_empty()
+                    || delivered_bytes.load(Ordering::Relaxed) > 0
+                    || (errand.is_some() && errand_callee.picked_up()));
             if kick.is_some() || errand_heard {
                 callback_waiting = false;
+                if errand_heard && errand.is_some() {
+                    errand_heard_at = Some(now);
+                }
                 first_delivery_window_start = now;
                 first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
                 fd_grace = Duration::ZERO;
@@ -7656,6 +7678,34 @@ pub async fn run_session(
                 };
             } else {
                 first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
+            }
+        }
+        // An errand's other side has picked up and spoken and the model is
+        // still quiet: its cue now, once (it says to stay silent to a
+        // recording), not 2.5 s later after the first-audio wait.
+        if let Some(at) = errand_heard_at {
+            if errand_pickup_kick_due(
+                at.elapsed(),
+                delivered_bytes.load(Ordering::Relaxed),
+                activity_open,
+                errand_pickup_kicked || first_delivery_kick_retried,
+            ) {
+                errand_pickup_kicked = true;
+                model_turn_pending = true;
+                reply_clock.disarm();
+                // Its reply gets the whole first-audio wait from here.
+                first_delivery_window_start = tokio::time::Instant::now();
+                first_delivery_deadline = first_delivery_window_start + FIRST_DELIVERY_TIMEOUT;
+                fd_grace = Duration::ZERO;
+                let sent = send_text_before_deadline(
+                    &mut sink,
+                    greets_kick_text.clone(),
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini errand pickup kick send",
+                )
+                .await
+                .is_ok();
+                info!("Gemini Live errand serial={serial} — they picked up and spoke, the AI is quiet: cue sent={sent}");
             }
         }
         let fd_now = tokio::time::Instant::now();
@@ -10853,6 +10903,9 @@ pub async fn run_session(
                                     && frame_voice
                                     && delivered_bytes.load(Ordering::Relaxed) == 0);
                             cb_floor.line_frame(&pcm16, cb_voiced, frame_ms);
+                        } else if errand.is_some() && callback_waiting {
+                            let voiced = (is_voice || frame_voice) && !ringback_like(&pcm16);
+                            errand_callee.frame(voiced, frame_ms);
                         }
                         // Caller already talking when our reply started (or local VAD
                         // mode): stop our playback like a person who gets interrupted

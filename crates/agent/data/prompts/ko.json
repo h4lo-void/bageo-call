@@ -47,7 +47,7 @@
     "errands_check_owner": "잠깐 생각해 볼게요. 잠시만 기다려 주세요",
     "errands_example_question": "7시는 자리가 없고 7시 반은 괜찮으신가요?",
     "errands_readback": "오늘 오후 4시 30분 맞으신가요?",
-    "errands_intro_assistant": "안녕하세요, {owner}님 측입니다",
+    "errands_intro_assistant": "안녕하세요, 고객님을 대신해서 전화드렸습니다",
     "errands_intro_owner": "안녕하세요, {owner}입니다",
     "appointments_read_back_example": "\"{month}월 {day}일 {weekday}요일 {part} {hour12}시{mins}, 맞으신가요?\"",
     "scenario_cue_mark": "[메모] ",

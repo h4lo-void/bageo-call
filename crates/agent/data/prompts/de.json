@@ -38,7 +38,7 @@
     "errands_errand_prompt_with_2": "Also heute Nachmittag um 16:30 Uhr, richtig?",
     "errands_check_assistant": "Ich frage kurz bei {owner} nach, einen Moment bitte",
     "errands_check_owner": "Ich überlege kurz, einen Moment bitte",
-    "errands_intro_assistant": "Guten Tag, ich rufe im Auftrag von {owner} an",
+    "errands_intro_assistant": "Guten Tag, ich rufe im Auftrag eines Kunden an",
     "errands_intro_owner": "Guten Tag, hier spricht {owner}",
     "appointments_read_back_example": "\"Also {weekday}, der {day}. {month} um {hour}:{minute} Uhr, stimmt das?\"",
     "scenario_cue_mark": "[Note] ",

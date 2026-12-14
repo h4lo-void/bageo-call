@@ -1380,9 +1380,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !contains_any(&low, *SERVICE_WORDS) {
                 miss.push("item");
             }
-            if !phone && !name {
-                miss.push("contact");
-            }
+            contact_gaps(&mut miss, known, place, phone, name);
             if !miss.is_empty() && time_ok && !(clocks.len() >= 2 || contains_any(&low, *BACKUP_WORDS)) {
                 miss.push("backup");
             }
@@ -1402,9 +1400,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !time_ok && !has_date(&low, &c) {
                 miss.push("orig_time");
             }
-            if !phone && !name {
-                miss.push("contact");
-            }
+            contact_gaps(&mut miss, known, place, phone, name);
         }
         "contact" => {}
         _ => {
@@ -1443,6 +1439,28 @@ pub fn local_with(task: &str, known: &Known) -> Local {
         || (kind == Kind::Contact && place == "contact" && (vague || foreign_script(&low) || (has_digit && c.len() >= 24)))
         || (unread && miss.is_empty());
     Local { kind, place, missing: miss, unsure }
+}
+
+/// The name and number a booking, an appointment or a change needs where the
+/// number is ([crate::place_habits::must_have]: the region's data, so each
+/// country's own needs): the number to call back unless the words give one,
+/// and the name unless the words give one or the owner's name stands for it.
+/// No data for that kind there: a name or a number, as before.
+fn contact_gaps(miss: &mut Vec<&'static str>, known: &Known, place: &str, phone: bool, name: bool) {
+    let needs = crate::place_habits::must_have(known.region.as_deref(), place);
+    if !needs.contains(&"phone") && !needs.contains(&"name") {
+        if !phone && !name {
+            miss.push("contact");
+        }
+        return;
+    }
+    if needs.contains(&"phone") && !phone {
+        miss.push("phone");
+    }
+    let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region.as_deref(), place);
+    if needs.contains(&"name") && !name && !owner_name {
+        miss.push("name");
+    }
 }
 
 /// The times the owner would accept, best first ("19:30", "20:30"); empty
@@ -1887,7 +1905,7 @@ fn assemble(ladder: &[String], details: &[String], lang: Lang) -> String {
         lines.push(format!("[AUTHORIZED DETAILS] you may say: {}", details.join("; ")));
     }
     let local = if lang == Lang::Ja { " (no もしもし)" } else { "" };
-    lines.push(format!("[BUSINESS OPENING] greet, {} or similar, then say for whom and why you call{local}", opening(lang)));
+    lines.push(format!("[BUSINESS OPENING] greet, {} or similar, then say briefly why you call{local}", opening(lang)));
     lines.join("
 ")
 }
@@ -1987,7 +2005,7 @@ mod tests {
             ("訂位 19:30 4人 電話 0912345678 王先生", Kind::Restaurant),
             ("預約剪頭髮 明天下午 3 點，王小姐 0912345678", Kind::Appointment),
             ("點一份雞排加辣，問幾點可以拿", Kind::Order),
-            ("取消明天晚上 7 點的訂位，姓王", Kind::Change),
+            ("取消明天晚上 7 點的訂位，姓王，0912345678", Kind::Change),
             ("幫我打給媽媽說晚點回家", Kind::Contact),
             ("問他這週六或週日哪天有空一起吃飯", Kind::Contact),
             ("Ask Sam if he is coming to dinner", Kind::Contact),
@@ -2002,16 +2020,27 @@ mod tests {
         assert_eq!(local("訂位 19:30 4人 電話 0912345678").missing, ["name"]);
         let named = Known { owner_named: true, region: None };
         assert!(local_with("訂位 19:30 4人 電話 0912345678", &named).missing.is_empty());
+        // A change or an appointment needs a number to call back too, as the
+        // data of the places says, not just a name or a number.
+        assert_eq!(local("取消明天晚上 7 點的訂位，姓王").missing, ["phone"]);
+        assert_eq!(local_with("Cancel my booking tomorrow at 7 pm, phone 212-555-0123", &named).missing, Vec::<&str>::new());
+        // Each country's own data says what it needs: a region whose places
+        // need a name gets that asked too, unless the owner's name stands for it.
+        let us = Known { owner_named: false, region: crate::place_habits::for_country("us") };
+        let us_needs_name = crate::place_habits::must_have(us.region.as_deref(), "beauty").contains(&"name");
+        assert_eq!(local_with("Book a haircut tomorrow at 3 pm, 212-555-0123", &us).missing.contains(&"name"), us_needs_name);
+        let us_named = Known { owner_named: true, ..us.clone() };
+        assert!(local_with("Book a haircut tomorrow at 3 pm, 212-555-0123", &us_named).missing.is_empty());
     }
 
     #[test]
     fn a_request_with_gaps_gets_at_most_the_three_key_questions() {
         let cases: [(&str, Kind, Vec<&str>); 6] = [
             ("訂餐廳 7 點半，不行就 8 點半", Kind::Restaurant, vec!["party", "phone", "name"]),
-            ("預約剪頭髮", Kind::Appointment, vec!["time", "contact"]),
-            ("預約剪頭髮 明天 3 點", Kind::Appointment, vec!["contact", "backup"]),
+            ("預約剪頭髮", Kind::Appointment, vec!["time", "phone", "name"]),
+            ("預約剪頭髮 明天 3 點", Kind::Appointment, vec!["phone", "name", "backup"]),
             ("幫我外帶訂購雞排", Kind::Order, vec!["spec", "pickup", "substitute"]),
-            ("取消我的訂位", Kind::Change, vec!["orig_time", "contact"]),
+            ("取消我的訂位", Kind::Change, vec!["orig_time", "phone", "name"]),
             ("レストランを予約したい", Kind::Restaurant, vec!["time", "party", "phone"]),
         ];
         for (task, kind, missing) in cases {
@@ -2201,10 +2230,10 @@ mod tests {
         assert!(opening(Lang::Fr).contains("Excusez-moi, je ne vous dérange pas ?"));
         let ja = prompt_block("予約したい", &[], Lang::Ja);
         assert!(ja.contains("お忙しいところ恐れ入りますが") && ja.contains("(no もしもし)"), "{ja}");
-        // An example to word its own opener on, then the reason for the call.
-        // An example to word its own opener on, then whose call it is and why:
-        // a French booking opened on the polite line and went straight to the table.
-        assert!(ja.contains("or similar, then say for whom and why you call"), "{ja}");
+        // An example to word its own opener on, then briefly why it calls (a
+        // French booking opened on the polite line and went straight to the
+        // table); whose call it is stays the script's rule (no owner's name).
+        assert!(ja.contains("or similar, then say briefly why you call"), "{ja}");
     }
 
     #[test]

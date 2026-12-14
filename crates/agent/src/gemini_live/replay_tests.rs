@@ -2467,7 +2467,7 @@ fn cc_text(v: &Value) -> String {
 }
 
 /// The still-asking note, not the opening or a late answer.
-const STILL_ASKING_MARK: &str = "needs nothing more from you: do not say it again";
+const STILL_ASKING_MARK: &str = "do not say it again on your own";
 
 fn still_asking_notes(fake: &Fake, conn: usize) -> usize {
     fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(STILL_ASKING_MARK)).count()

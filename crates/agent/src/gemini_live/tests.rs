@@ -2,6 +2,40 @@
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
+    /// An errand's other side picked up and spoke and the model stays quiet:
+    /// its cue goes once, a moment after they stop, not while they talk, and
+    /// not when the model already spoke or a cue already went.
+    #[test]
+    fn an_errand_cue_goes_once_soon_after_they_pick_up() {
+        let soon = ERRAND_PICKUP_KICK_AFTER;
+        assert!(!errand_pickup_kick_due(soon - Duration::from_millis(1), 0, false, false));
+        assert!(errand_pickup_kick_due(soon, 0, false, false));
+        assert!(!errand_pickup_kick_due(soon * 4, 0, true, false), "they are talking");
+        assert!(!errand_pickup_kick_due(soon * 4, 640, false, false), "the model spoke");
+        assert!(!errand_pickup_kick_due(soon * 4, 0, false, true), "once");
+        // Well before the first-audio wait would kick.
+        assert!(soon < FIRST_DELIVERY_RETRY_AFTER);
+    }
+
+    /// Their voice, not a ringing tone, says they picked up when no words of
+    /// theirs were transcribed.
+    #[test]
+    fn an_errands_callee_is_heard_by_voice_alone() {
+        let mut c = CalleeHeard { voice_only: true, ..Default::default() };
+        for _ in 0..40 {
+            c.frame(true, 20);
+        }
+        for _ in 0..40 {
+            c.frame(false, 20);
+        }
+        assert!(c.picked_up());
+        let mut quiet = CalleeHeard { voice_only: true, ..Default::default() };
+        for _ in 0..80 {
+            quiet.frame(false, 20);
+        }
+        assert!(!quiet.picked_up());
+    }
+
     /// The reminder to keep it short comes after two long AI turns in a row,
     /// once per call.
     #[test]
