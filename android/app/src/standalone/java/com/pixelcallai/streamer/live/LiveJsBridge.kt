@@ -246,13 +246,18 @@ internal object LiveBridgeCodec {
         "send_note" -> {
             val raw = extractText(argJson) ?: return null
             val clean = LiveFrames.sanitizeOwnerNote(raw) ?: return null
-            LiveAction.SendNote(clean)
+            LiveAction.SendNote(clean, extractCall(argJson))
         }
         "set_translate" -> {
             val on = extractBool(argJson) ?: return null
             LiveAction.SetTranslate(on)
         }
         else -> null
+    }
+
+    private fun extractCall(argJson: String?): String? {
+        val parsed = LiveJson.parse(argJson?.trim().orEmpty()) as? LiveJson.Obj ?: return null
+        return (parsed.map["call"] as? LiveJson.Str)?.value?.takeIf { it.isNotEmpty() }
     }
 
     private fun extractText(argJson: String?): String? {

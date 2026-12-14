@@ -116,7 +116,7 @@ sealed interface LiveAction {
     data object Hangup : LiveAction
     data object TakeOver : LiveAction
     data object Minimize : LiveAction
-    data class SendNote(val text: String) : LiveAction
+    data class SendNote(val text: String, val call: String? = null) : LiveAction
     data class SetTranslate(val on: Boolean) : LiveAction
     data object DismissPromo : LiveAction
 }

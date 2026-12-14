@@ -3624,7 +3624,14 @@ function renderLive() {
   if (!show) return;
   if (c) {
     const who = contactOf(c);
-    $("liveWho").textContent = who ? `${who.name} · ${c.caller_id}` : (c.caller_id || t("hidden_number"));
+    const whoEl = clear($("liveWho"));
+    const num = c.caller_id ? h("bdi", { dir: "ltr", text: c.caller_id }) : null;
+    if (who) {
+      whoEl.append(h("bdi", { text: who.name }));
+      if (num) whoEl.append(" · ", num);
+    } else {
+      whoEl.append(num || t("hidden_number"));
+    }
     $("liveState").textContent = t(c.status === "ringing" ? "k_ringing" : "live_active");
   } else {
     $("liveWho").textContent = t("live_active");
@@ -5824,8 +5831,9 @@ function erLiveBox(e) {
   const sayBtn = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
-    const text = sayIn.value.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
+    const sentRaw = sayIn.value;
+    const text = sentRaw.trim();
+    if (text && (await erSay(e.id, text, "", sayBtn)) && sayIn.value === sentRaw) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
@@ -6393,6 +6401,24 @@ function makeCombo(box, opts) {
   input.addEventListener("click", () => { if (list.hidden) open(false); });
   input.addEventListener("input", () => open(true));
   input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) { open(false); return; }
+      if (!shownList.length) return;
+      active = e.key === "ArrowDown" ? Math.min(shownList.length - 1, active + 1) : Math.max(0, active - 1);
+      paint();
+      const on = list.querySelector("li.on");
+      if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && !list.hidden) {
+      e.preventDefault();
+      if (shownList[active]) pick(shownList[active]);
+    } else if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      close();
+    }
+  });
   return {
     input,
     setOptions(o) { all = o; if (list.hidden) input.value = labelOf(value); else open(true); },
@@ -8450,7 +8476,7 @@ const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands"
 const BK_EXPORT_ON = new Set(["settings"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
-let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
+let bk = null, bkBusy = false, bkPhase = "", bkAll = false, bkFail = "";
 const bkHas = (key) => (I18N[lang] && I18N[lang][key]) != null || I18N.en[key] != null;
 const bkName = (id) => bkHas("bk_item_" + id) ? t("bk_item_" + id) : id;
 function bkSize(n) {
@@ -8469,6 +8495,7 @@ function bkRender() {
   else if (bkPhase === "apply") st.textContent = t("bk_st_restoring");
   else if (d && d.last) st.textContent = d.last.ok ? t("bk_st_ok", { time: fmtFull(d.last.at) }) : t("bk_st_fail", { time: fmtFull(d.last.at), why: "" });
   else st.textContent = d ? t("bk_st_none") : "";
+  if (bkFail) st.append(h("div", { class: "bad", role: "alert", text: bkFail }));
 
   const list = d && Array.isArray(d.backups) ? d.backups : [];
   $("bkCount").textContent = list.length ? `(${list.length})` : "";
@@ -8606,10 +8633,17 @@ async function bkFinish(p) {
   const notes = (Array.isArray(d.notices) ? d.notices : []).map(String).filter(hasText).map((k) => t(k));
   if (notes.length) await ask({ title: t("bk_done_apply", { name: d.before_import || "" }), body: notes.join("\n\n"), ok: t("ok"), info: true });
 }
+function bkErr(e) {
+  const d = (e && e.data) || {};
+  const code = String(d.code || d.error || (e && e.detail) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (code === "dir_unwritable" && hasText("err_backup_dir_unwritable")) return t("err_backup_dir_unwritable");
+  if (code === "wrong_password" && hasText("token_wrong")) return t("token_wrong");
+  return code && hasText("bk_err_" + code) ? t("bk_err_" + code) : (e && e.message) || t("err_try_again");
+}
 async function bkGuard(work, phase) {
   if (bkBusy) return;
-  bkBusy = true; bkPhase = phase || ""; bkRender();
-  try { await work(); } catch (e) { if (e.status !== 401) toast(e.message, true); }
+  bkBusy = true; bkPhase = phase || ""; bkFail = ""; bkRender();
+  try { await work(); } catch (e) { if (e.status !== 401) { bkFail = bkErr(e); toast(bkFail, true); } }
   finally { bkBusy = false; bkPhase = ""; await bkLoad(); }
 }
 $("btnBkRun").addEventListener("click", () => bkGuard(async () => {
@@ -8677,7 +8711,8 @@ $("bkFile").addEventListener("change", () => {
   const file = $("bkFile").files[0];
   $("bkFile").value = "";
   if (!file) return;
-  if (file.size > BK_MAX_IMPORT) { toast(t("bk_err_too_large"), true); return; }
+  bkFail = "";
+  if (file.size > BK_MAX_IMPORT) { bkFail = t("bk_err_too_large"); toast(bkFail, true); bkRender(); return; }
   bkGuard(async () => {
     const p = await api("/backup/import", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name || "backup") }, body: file });
     await bkFinish(p);
@@ -9288,6 +9323,8 @@ async function upApply(applyItems) {
         upRender();
         await upRefresh();
       }, delay);
+    } else if (results.some((r) => r && r.result === "skipped")) {
+      await upRefresh();
     }
   } catch (e) {
     for (const id of ids) upUpdatingIds.delete(id);
@@ -9306,6 +9343,24 @@ async function upDismiss() {
   upDoneIds.clear();
   const items = Array.isArray(upState.items) ? upState.items : [];
   const ids = items.map((it) => it.id).filter(Boolean);
+  if (ids.length) {
+    upBusy = true;
+    upRender(true);
+    let ok = false;
+    try {
+      const d = await api("/updates/dismiss", jsonBody("POST", { ids }));
+      ok = !(d && d.ok === false);
+    } catch (e) {
+      if (e && e.status === 401) { upBusy = false; upRender(true); return; }
+    }
+    upBusy = false;
+    if (!ok) {
+      for (const id of ids) upRowErr.set(id, t("up_failed"));
+      toast(t("up_failed"), true);
+      upRender(true);
+      return;
+    }
+  }
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -9316,9 +9371,6 @@ async function upDismiss() {
   upRender();
   lpRender();
   if ($("hdrRefresh") && !$("hdrRefresh").hidden) $("hdrRefresh").focus();
-  if (ids.length) {
-    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
-  }
 }
 $("upPill").addEventListener("click", () => { haptic("tap"); upOpenSheet(); });
 $("upPanelClose").addEventListener("click", upCloseSheet);
@@ -10236,6 +10288,14 @@ window.__bageoHandleBack = function () {
     }
   }
 
+  function clearNoteDraft() {
+    const inp = $("liveOvNoteIn");
+    if (!inp) return;
+    inp.value = "";
+    delete inp.dataset.call;
+    $("liveOvNoteErr").hidden = true;
+  }
+
   function renderLivePreview() {
     const s = liveState;
     const ov = $("liveOv");
@@ -10256,7 +10316,9 @@ window.__bageoHandleBack = function () {
       lineEls.clear();
       feedPinned = true;
       actsSig = "";
+      clearNoteDraft();
     }
+    if (!s || s.phase !== "ai_answering") clearNoteDraft();
 
     if (s && s.phase === "ended" && s.record_id && endedRefreshedCall !== s.call) {
       endedRefreshedCall = s.call;
@@ -10349,14 +10411,24 @@ window.__bageoHandleBack = function () {
     callBridgeAct("set_translate", { on: !!liveState.translate_dismissed });
   });
 
+  $("liveOvNoteIn").addEventListener("input", (e) => {
+    const inp = e.currentTarget;
+    if (!inp.value) delete inp.dataset.call;
+    else if (!inp.dataset.call && liveState) inp.dataset.call = liveState.call || "";
+  });
+
   $("liveOvAsk").addEventListener("submit", (e) => {
     e.preventDefault();
     const inp = $("liveOvNoteIn");
     const txt = inp.value.trim();
     if (!txt) return;
-    if (callBridgeAct("send_note", { text: txt })) {
-      inp.value = "";
-      $("liveOvNoteErr").hidden = true;
+    const draftCall = inp.dataset.call || (liveState && liveState.call) || "";
+    if (liveState && draftCall && draftCall !== liveState.call) {
+      clearNoteDraft();
+      return;
+    }
+    if (callBridgeAct("send_note", { text: txt, call: draftCall })) {
+      clearNoteDraft();
       toast(t("m_live_note_told"));
     } else {
       $("liveOvNoteErr").textContent = t("m_live_note_send_failed");

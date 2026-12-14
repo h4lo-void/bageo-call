@@ -107,6 +107,11 @@ class LiveJsBridgeTest {
         val note = LiveBridgeCodec.parseAction("send_note", "{\"text\":\"  我今天在家\\n\u202E  \"}")
         assertEquals(LiveAction.SendNote("我今天在家"), note)
         assertNull(LiveBridgeCodec.parseAction("send_note", "{\"text\":\"  \u202A\\n  \"}"))
+        assertEquals(
+            LiveAction.SendNote("hi", "lc_a"),
+            LiveBridgeCodec.parseAction("send_note", "{\"text\":\"hi\",\"call\":\"lc_a\"}"),
+        )
+        assertEquals(LiveAction.SendNote("hi", null), LiveBridgeCodec.parseAction("send_note", "{\"text\":\"hi\",\"call\":\"\"}"))
         assertNull(LiveBridgeCodec.parseAction("unknown_action", "{}"))
     }
 

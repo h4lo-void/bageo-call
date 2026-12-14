@@ -239,6 +239,20 @@ class LiveCallHubTest {
     }
 
     @Test
+    fun a_note_drafted_for_another_call_is_refused() {
+        val host = FakeHost()
+        val engine = LiveHubEngine(core, host, { now }) { "n1" }
+        core.ingest(ring("lc_new"))
+        core.ingest(open("lc_new", 2))
+        assertFalse(engine.act(LiveAction.SendNote("Only for caller A", "lc_old")))
+        assertTrue(core.state!!.notes.isEmpty())
+        assertTrue(host.sent.isEmpty())
+        assertTrue(engine.act(LiveAction.SendNote("Only for caller B", "lc_new")))
+        assertEquals(1, host.sent.size)
+        assertTrue(host.sent.single().contains("\"call\":\"lc_new\""))
+    }
+
+    @Test
     fun buttons_reach_the_phone_only_in_the_right_phase() {
         val host = FakeHost()
         val engine = LiveHubEngine(core, host, { now }) { "n" }
