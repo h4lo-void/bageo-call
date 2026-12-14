@@ -1727,6 +1727,9 @@
     "up_r_no_space": "Nicht genug Speicherplatz.",
     "up_r_translocated": "Verschiebe Bageo zuerst in „Programme“.",
     "up_r_not_writable": "Bageo kann sich an diesem Ort nicht aktualisieren. Lade die neue Version herunter.",
-    "up_r_slow": "Bageo ist noch nicht neu gestartet. Lade die Seite später neu."
+    "up_r_slow": "Bageo ist noch nicht neu gestartet. Lade die Seite später neu.",
+    "d_report": "Berichtsdaten exportieren",
+    "d_report_dlg": "Gespräch einschließen",
+    "d_report_h": "Hilft den Entwicklern, Fehler zu beheben. Ohne Nummern und Namen."
   }
 }

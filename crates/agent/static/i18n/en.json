@@ -1727,6 +1727,9 @@
     "up_r_no_space": "Not enough disk space.",
     "up_r_translocated": "Move Bageo to Applications first.",
     "up_r_not_writable": "Bageo can't update itself where it is. Download the new version.",
-    "up_r_slow": "Bageo hasn't restarted yet. Reload the page later."
+    "up_r_slow": "Bageo hasn't restarted yet. Reload the page later.",
+    "d_report": "Export report data",
+    "d_report_dlg": "Include the conversation",
+    "d_report_h": "For developers to fix problems. Numbers and names are removed."
   }
 }

@@ -1143,7 +1143,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="d_tech"></span></summary>
           <dl class="kv" id="dKv"></dl>
           <div class="chips" id="dEvents" style="margin-top:8px"></div>
-          <button type="button" class="btn sm" id="btnJson" style="margin-top:10px" data-i18n="d_json"></button>
+          <div class="actions" style="margin-top:10px;align-items:center">
+            <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
+            <button type="button" class="btn sm" id="btnReport" data-i18n="d_report"></button>
+            <label class="trsw" style="min-height:40px"><input type="checkbox" class="ck" id="reportDlg" /><span data-i18n="d_report_dlg"></span></label>
+          </div>
+          <div class="help" data-i18n="d_report_h"></div>
         </details>
       </div>
     </div>
@@ -4851,6 +4856,112 @@ $("btnJson").addEventListener("click", async () => {
     const blob = new Blob([JSON.stringify({ call: d.call, notes: d.notes || null }, null, 2)], { type: "application/json" });
     if (saveBlobViaAndroid(blob, `call-${detail.id}.json`)) return;
   } catch (e) { toast(t("err_load", { msg: e.message }), true); }
+});
+// "Export report data": what a developer needs to look into this call. Only fields
+// that hold no number, name, address, serial or key are copied; the conversation
+// only when asked, with numbers, e-mail addresses and known names masked. As in
+// the debug box, no AI service or model names on the phone.
+const REPORT_DIGIT = "\\p{Nd}〇零一二两兩三四五六七八九";
+const REPORT_NUM_RE = new RegExp(`[+＋]?[${REPORT_DIGIT}](?:[${REPORT_DIGIT}\\s().\\-‐‑‒–—―・/]*[${REPORT_DIGIT}])?`, "gu");
+const REPORT_ONE_DIGIT_RE = new RegExp(`[${REPORT_DIGIT}]`, "gu");
+const REPORT_MAIL_RE = /[^\s@<>()[\]{}"',;:]+@[^\s@<>()[\]{}"',;:]+\.[^\s@<>()[\]{}"',;:]+/gu;
+function reportMask(text, names) {
+  let s = String(text == null ? "" : text).replace(REPORT_MAIL_RE, "[email]");
+  s = s.replace(REPORT_NUM_RE, (m) => {
+    const n = (m.match(REPORT_ONE_DIGIT_RE) || []).length;
+    return n >= 6 || (/^[+＋]/.test(m) && n >= 2) ? "[number]" : m;
+  });
+  for (const name of names) s = s.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu"), "[name]");
+  return s;
+}
+// Names the conversation may say: the contact's, the owner's and the owner's other names.
+function reportNames(contact, set) {
+  const out = [contact && contact.name, set && set.owner_name];
+  const al = set && set.owner_aliases;
+  out.push(...(Array.isArray(al) ? al : String(al || "").split(/[\n,，、]/)));
+  return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
+}
+async function callReport(id, withDialogue) {
+  const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates" + upAppQuery())]);
+  if (rec.status !== "fulfilled") throw rec.reason;
+  // The names to mask come from the settings, which the page has only once Settings was opened.
+  const set = withDialogue ? await api("/settings").then((x) => x.settings || S, () => S) : S;
+  const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
+  const hh = (hl.status === "fulfilled" && hl.value) || health || {};
+  const names = reportNames(d.contact, set);
+  const mask = (x) => reportMask(x, names);
+  const sj = c.scam || null;
+  const failEvents = (c.events || []).filter((e) => /fail|error|timeout|zero|reconnect|reject|declined/i.test(e));
+  const out = {
+    report: "bageo-call-report",
+    schema: 1,
+    made_at: new Date().toISOString(),
+    bageo: { version: hh.version || "", build: hh.build || "" },
+    platform: (up.status === "fulfilled" && up.value && up.value.kind) || "",
+    page: "phone",
+    phone: { model: String(c.phone_model || ""), app_version: upAppVer() },
+    language: { console: lang, call: hh.language || "", notify: hh.notify_language || "" },
+    call: {
+      id: c.id || id,
+      status: c.status || "",
+      kind: callKind(c).label,
+      started_at: c.started_at || "",
+      ended_at: c.ended_at || "",
+      duration_ms: c.duration_ms || 0,
+      sim_country: c.sim_country || "",
+      events: (c.events || []).map(mask),
+      recorded: !!(c.audio_path || c.remote_audio_path || c.ai_audio_path),
+      voicemail_ms: c.vm_duration_ms || 0,
+      echo_free: c.echo_free ?? null,
+      contact_kind: (d.contact && d.contact.kind) || "",
+      had_appointment: !!(c.appointment || (n && n.appointment)),
+    },
+    judgement: {
+      result: sj && !sj.released ? sj.kind : "normal",
+      typology: (sj && sj.typology) || "",
+      typology_name: (sj && d.scam_names && d.scam_names.en) || "",
+      confidence: (sj && sj.confidence) || "",
+      source: (sj && sj.source) || "",
+      released: !!(sj && sj.released),
+      owner_feedback: c.scam_feedback || "",
+    },
+    problem: {
+      end: endKey(c),
+      ended_by: c.ended_by || "",
+      ended_why: c.ended_why || "",
+      end_hint: mask((n && n.end_hint) || ""),
+      summary_source: (n && n.source) || "",
+      fail_events: failEvents.map(mask),
+      setup_missing: Array.isArray(hh.setup_missing) ? hh.setup_missing.map((m) => (m === "gemini_key" ? "voice_ai_key" : m)) : [],
+    },
+    // Bageo-wide, not only this call.
+    reply_latency_ms: { last: hh.ai_reply_latency_last_ms ?? null, avg: hh.ai_reply_latency_avg_ms ?? null, count: hh.ai_reply_latency_count ?? null },
+  };
+  if (withDialogue) {
+    const lines = String((n && n.dialogue) || "").split("\n");
+    const tr = (n && n.dialogue_translations) || [];
+    out.dialogue = lines.map((l, i) => (tr[i] ? { line: mask(l), translation: mask(tr[i]) } : { line: mask(l) })).filter((x) => x.line.trim());
+  }
+  return out;
+}
+$("btnReport").addEventListener("click", async () => {
+  const id = detail.id;
+  if (!id) return;
+  const btn = $("btnReport");
+  btn.disabled = true;
+  try {
+    const rep = await callReport(id, $("reportDlg").checked);
+    const name = `bageo-report-${String(id).slice(0, 8)}.json`;
+    const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
+    if (saveBlobViaAndroid(blob, name)) return;
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (e) { toast(t("err_load", { msg: e.message }), true); }
+  finally { btn.disabled = false; }
 });
 $("btnBlock").addEventListener("click", async () => {
   const c = detail.call;
