@@ -11,7 +11,11 @@
 //! own call service uses; it serves only the phone WebSocket and refuses every
 //! request that does not start the link check ([`crate::phone_link`]) with the key
 //! made at start. The key lives in memory only, reaches the app over JNI once the
-//! bridge listens, and never goes over the socket.
+//! bridge listens, and never goes over the socket. Errand tests from a computer
+//! go through the app's provider to [`errand_test`]: adb or root only, off until
+//! turned on, and never more than the errand routes.
+
+pub mod errand_test;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -102,6 +106,8 @@ pub struct EmbeddedControl {
     pub alive: AtomicBool,
     bridge_key: String,
     pub handles: Mutex<Option<EmbeddedHandles>>,
+    /// The errand test entry's switch: off with every start.
+    pub errand_test: errand_test::Switch,
 }
 
 impl EmbeddedControl {
@@ -113,6 +119,7 @@ impl EmbeddedControl {
             alive: AtomicBool::new(false),
             bridge_key: new_bridge_key(),
             handles: Mutex::new(None),
+            errand_test: errand_test::Switch::default(),
         })
     }
 
@@ -160,6 +167,19 @@ impl EmbeddedControl {
         };
         let token = settings_store::active_ui_token(&h.settings.calls_ui_token);
         h.runtime.block_on(dispatch_local(h.app, &token, req))
+    }
+
+    /// One call to the errand test entry from the uid `caller` ([`errand_test`]).
+    /// Blocks like [`Self::http`].
+    pub fn errand_test(&self, caller: i64, action: &str, arg: &str) -> LocalResponse {
+        if let Some(r) = errand_test::before_routes(&self.errand_test, caller, action, std::time::Instant::now()) {
+            return r;
+        }
+        let Some(h) = self.handles() else {
+            return LocalResponse::not_ready();
+        };
+        let token = settings_store::active_ui_token(&h.settings.calls_ui_token);
+        h.runtime.block_on(errand_test::through_routes(h.app, &token, caller, action, arg))
     }
 }
 
@@ -959,7 +979,7 @@ mod tests {
     }
 
     /// The agent's real routes over a temp data folder, with `password` as the console password.
-    fn full_app(tag: &str, password: &str) -> (Router, AppState, PathBuf) {
+    pub(super) fn full_app(tag: &str, password: &str) -> (Router, AppState, PathBuf) {
         let (mut state, root) = make_test_app_state(tag);
         state.settings.calls_ui_token = password.to_string();
         let calls_state = crate::calls_http::CallsState {

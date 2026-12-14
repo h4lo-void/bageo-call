@@ -200,6 +200,18 @@
             android:directBootAware="true"
             android:exported="false" />
 
+        <!--
+          Errand tests from a computer (`adb shell content call`, tools/errand_test/). Exported so
+          adb can reach it, but it needs DUMP, which apps cannot hold, and it takes only adb's
+          shell or root, with debugging on, after `enable` (ErrandTestProvider).
+        -->
+        <provider
+            android:name=".ErrandTestProvider"
+            android:authorities="${applicationId}.errand-test"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            tools:ignore="ExportedContentProvider" />
+
         <service
             android:name=".BageoModeTileService"
             android:exported="true"

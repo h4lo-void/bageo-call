@@ -176,4 +176,26 @@ mod imp {
         .unwrap_or_else(|_| LocalResponse::failed());
         new_bytes(env, &res.encode())
     }
+
+    /// One call to the errand test entry (`ErrandTestEntry`): the caller's uid as
+    /// binder gave it to the app's provider, the action and its argument (UTF-8).
+    /// The answer is `{"status", "body"}` as UTF-8 JSON. Blocks.
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_com_pixelcallai_streamer_ErrandTestEntry_nativeCall(
+        env: JNIEnv,
+        _cls: JClass,
+        caller: i32,
+        action: JByteArray,
+        arg: JByteArray,
+    ) -> JByteArray {
+        let (Some(action), Some(arg)) = (read_text(env, action), read_text(env, arg)) else {
+            return std::ptr::null_mut();
+        };
+        let res = catch_unwind(AssertUnwindSafe(move || match embedded::current() {
+            Some(ctrl) => ctrl.errand_test(i64::from(caller), &action, &arg),
+            None => LocalResponse::not_ready(),
+        }))
+        .unwrap_or_else(|_| LocalResponse::failed());
+        new_bytes(env, res.for_test_caller().as_bytes())
+    }
 }

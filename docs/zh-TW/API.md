@@ -243,6 +243,39 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 通話中 AI 可以問主人（`ask_owner`）。你開著這筆代打的即時畫面（最近 6 秒內有讀取），問題才出現在控制台；開了可下指令的聊天室，也會送到那裡。有一邊問到了才等，最多 40 秒，一通最多 5 次。兩邊都沒有，就當作沒問到，AI 不能自己挑答案。一通最長 10 分鐘，9 分 30 秒開始收尾。70 秒沒人出聲算沒接。語音選單最多再等 90 秒。
 
+### 用腳本測試代打
+
+`tools/errand_test/errand_test.py` 會建一筆代打、等它結束、印出摘要，不用點畫面。只要 Python 3，不用另外安裝。代打會真的撥出去：只用測試號碼。
+
+電腦上的 Bageo 走上面的 API。控制台有密碼時，放在 `BAGEO_PASSWORD`，或用 `--password-file` 指定存放密碼的檔案：
+
+```bash
+python3 tools/errand_test/errand_test.py --url http://127.0.0.1:8787 \
+  run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
+```
+
+手機 App 沒有控制台的連接埠。加上 `--adb`（接了好幾支手機再加 `--device <序號>`），腳本就用 `adb shell content call` 走 App 的代打測試入口。這個入口只接受 adb 或 root，而且要開著 USB 偵錯或無線偵錯，還要先 `enable`。一小時後、App 或手機重開，或執行 `disable`，就會自己關掉。其他 App 用不了。Bageo App 要開著，不然代打會得到 `no_phone`。
+
+```bash
+python3 tools/errand_test/errand_test.py --adb enable
+python3 tools/errand_test/errand_test.py --adb run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
+python3 tools/errand_test/errand_test.py --adb disable
+```
+
+| 指令 | 做什麼 |
+|---|---|
+| `enable`、`disable`、`status` | 打開、關掉或查看手機 App 的入口。只有手機 App 用得到。 |
+| `run` | 建代打、等它結束（`--timeout`，預設 900 秒）、印摘要。時間到了會取消這筆代打，加 `--keep` 就不取消。 |
+| `create` | 建代打並印出回應。選項和 `run` 一樣：`--number`、`--task`、`--name`、`--phone`、`--sub-id`、`--identity`、`--at`、`--redial`、`--abroad-ok`。 |
+| `list`、`show <id>` | 全部代打的 JSON，或一筆的摘要。 |
+| `live <id>` | 通話內容和正在等的問題。讀它算是在看，所以 `ask_owner` 的問題會送過來；`run` 和 `list` 不算。 |
+| `say <id> <文字>` | 通話中告訴 AI 一件事。加 `--question <id>` 就是回答那個問題。 |
+| `cancel <id>` | 取消這筆代打。 |
+
+結束碼：0 代打結束了（結果看摘要）、1 Bageo 拒絕（會印出代碼）、2 時間到了、3 連不上 Bageo。
+
+不用腳本：`adb shell content call --uri content://com.pixelcallai.streamer.errand-test --method <指令> [--arg <參數>]`。`create` 的參數是 `POST /calls/api/errands` 的 JSON 內容（或 `b64:` 加上 base64 編碼的 JSON）。`live`、`cancel`、`say` 的參數是代打 id，或帶 `id` 的 JSON。回應是 `Result: Bundle[{json={"status":200,"body":{…}}}]`，`body` 就是上面 API 的回應。拒絕的代碼：`caller_not_allowed`（不是 adb 或 root）、`debugging_off`、`test_entry_off`（先執行 `enable`）、`unknown_action`、`bad_id`。
+
 ## 聯絡人
 
 `kind`：`""`（一般聯絡人）、`whitelist`（白名單）、`blacklist`（黑名單）、`stall`（拖延名單）。
