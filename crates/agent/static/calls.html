@@ -248,7 +248,7 @@ pre.block.prose{font:inherit;font-size:.9rem}
 #view-sms .th-empty{padding:28px 14px;text-align:center;color:var(--muted);font-size:.88rem}
 #view-sms .th-empty b{display:block;color:var(--text);font-weight:600;margin-bottom:4px}
 #view-sms .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface2);color:var(--muted);font-weight:600;font-size:.9rem;flex:0 0 auto}
-#view-sms .av svg{width:18px;height:18px;display:block}
+#view-sms .av svg{width:18px;height:18px;display:block;fill:none}
 #view-sms .chat-list-foot{padding:6px 10px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;min-height:40px}
 #view-sms .convo{display:flex;flex-direction:column;min-width:0;min-height:0}
 #view-sms .chat-pick{flex:1 1 auto;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted);font-size:.92rem}
@@ -2334,6 +2334,13 @@ function textLen(s) {
   for (const _ of graphemes.segment(s)) n++;
   return n;
 }
+function firstGrapheme(s) {
+  s = String(s || "").trim();
+  if (graphemes === null) graphemes = typeof Intl === "object" && Intl.Segmenter ? new Intl.Segmenter() : false;
+  if (!graphemes) return Array.from(s)[0];
+  for (const g of graphemes.segment(s)) return g.segment;
+  return undefined;
+}
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
 const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["smsText", 500], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
@@ -3997,7 +4004,7 @@ function smsPersonIcon() {
 }
 // A contact's first letter, else a person.
 function smsAvatar(name) {
-  const first = Array.from(String(name || "").trim())[0];
+  const first = firstGrapheme(name);
   const av = h("span", { class: "av", attr: { "aria-hidden": "true" } });
   if (first) av.textContent = first.toLocaleUpperCase(loc());
   else av.append(smsPersonIcon());
@@ -4448,7 +4455,7 @@ function ctKindBadge(k) {
   return null;
 }
 function contactRow(c) {
-  const first = Array.from(String(c.name || "").trim())[0] || "?";
+  const first = firstGrapheme(c.name) || "?";
   const badge = ctKindBadge(c.kind || "");
   const row = h("button", { type: "button", class: "ct-row", dataset: { id: c.id } },
     h("span", { class: "ct-av", "aria-hidden": "true", text: first.toLocaleUpperCase(loc()) }),
