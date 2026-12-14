@@ -224,6 +224,7 @@ fn wait_closed(app: &Path, limit: Duration) -> bool {
 /// nothing to check or put back), `closing.json` and the downloaded setup.
 pub(crate) fn give_up(app: &Path, updates: &Path) {
     let _ = std::fs::remove_dir_all(app.join(STAGE_DIR));
+    clear_setup_temp(app);
     for f in [crate::update_program::PENDING_FILE, crate::update_program::CLOSING_FILE] {
         let _ = std::fs::remove_file(updates.join(f));
     }
@@ -233,6 +234,18 @@ pub(crate) fn give_up(app: &Path, updates: &Path) {
             if n.starts_with(crate::update_program::INCOMING_PREFIX) {
                 let _ = std::fs::remove_file(e.path());
             }
+        }
+    }
+}
+
+/// A setup stopped while it runs leaves the uninstaller it was writing in
+/// the program folder under a temporary name (`is-<letters>.tmp`); it goes.
+fn clear_setup_temp(app: &Path) {
+    let Ok(rd) = std::fs::read_dir(app) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if n.starts_with("is-") && n.ends_with(".tmp") && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -377,6 +390,7 @@ pub(crate) fn clear_at_start(app: &Path, updates: &Path) {
     } else {
         let _ = std::fs::remove_dir_all(app.join(STAGE_DIR));
         let _ = std::fs::remove_dir_all(app.join(ASIDE_DIR));
+        clear_setup_temp(app);
     }
     let Ok(rd) = std::fs::read_dir(updates) else { return };
     for e in rd.flatten() {
@@ -539,8 +553,9 @@ mod tests {
         std::fs::write(app.join(STAGE_DIR).join("docs").join("half.md"), "half").unwrap();
         std::fs::write(updates.join("apply-99.1.0.exe"), "copy").unwrap();
         std::fs::write(updates.join("apply-99.1.0.log"), "log").unwrap();
+        std::fs::write(app.join("is-AB12CD34EF.tmp"), "uninstaller being written").unwrap();
         clear_at_start(&app, &updates);
-        assert!(!app.join(STAGE_DIR).exists());
+        assert!(!app.join(STAGE_DIR).exists() && !app.join("is-AB12CD34EF.tmp").exists());
         assert!(!updates.join("apply-99.1.0.exe").exists() && updates.join("apply-99.1.0.log").exists());
         unchanged(&app, "after the start");
         // A swap that was itself stopped: left for the owner.
