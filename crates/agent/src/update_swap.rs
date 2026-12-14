@@ -44,6 +44,10 @@ pub(crate) const HELPER_PREFIX: &str = "apply-";
 /// How long Bageo and its status app get to close (as the setup gave them).
 const CLOSE_WAIT: Duration = Duration::from_secs(120);
 const WAIT_EVERY: Duration = Duration::from_millis(500);
+/// A rename refused (a scanner looking at the file, as inno-updater's
+/// `util::retry` allows for) is tried this many times in all.
+const RENAME_TRIES: u32 = 10;
+const RENAME_EVERY: Duration = Duration::from_millis(300);
 /// The programs that must be closed before a file is moved.
 const PROGRAMS: [&str; 2] = ["agent.exe", "bageo-status.exe"];
 const STATUS_APP: &str = "bageo-status.exe";
@@ -179,6 +183,22 @@ fn undo(app: &Path, done: &[Moved], rename: &mut dyn FnMut(&Path, &Path) -> std:
     }
 }
 
+/// Renames `from` to `to` with `rename`, trying again a moment later while
+/// it is refused, at most `tries` times in all.
+fn rename_patiently(from: &Path, to: &Path, tries: u32, every: Duration, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut left = tries.max(1);
+    loop {
+        match rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if left <= 1 || !from.exists() => return Err(e),
+            Err(_) => {
+                left -= 1;
+                std::thread::sleep(every);
+            }
+        }
+    }
+}
+
 /// `path` is a program that runs: Windows does not let a running program's
 /// file be opened for writing (nothing is written here).
 fn in_use(path: &Path) -> bool {
@@ -248,7 +268,7 @@ pub(crate) fn apply(app: &Path, updates: &Path, version: &str, wait: impl FnOnce
     } else {
         let note = app.join(SWAP_NOTE);
         let _ = std::fs::write(&note, json!({ "to": version }).to_string());
-        match swap_with(app, &mut |a, b| std::fs::rename(a, b)) {
+        match swap_with(app, &mut |a, b| rename_patiently(a, b, RENAME_TRIES, RENAME_EVERY, &mut |x, y| std::fs::rename(x, y))) {
             Ok(n) => {
                 log(&format!("Bageo {version} is in place ({n} files)"));
                 let _ = std::fs::remove_dir_all(app.join(ASIDE_DIR));
@@ -462,6 +482,33 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.contains("not put back: agent.exe"), "{err}");
+    }
+
+    /// A rename refused for a moment (a scanner holding the file) goes
+    /// through on a later try; one refused every time fails after the last.
+    #[test]
+    fn a_rename_refused_for_a_moment_is_tried_again() {
+        let d = tmp();
+        let (a, b) = (d.0.join("a"), d.0.join("b"));
+        std::fs::write(&a, "x").unwrap();
+        let mut n = 0;
+        let mut flaky = |x: &Path, y: &Path| {
+            n += 1;
+            if n < 3 {
+                return Err(std::io::Error::other("busy"));
+            }
+            std::fs::rename(x, y)
+        };
+        assert!(rename_patiently(&a, &b, 10, Duration::ZERO, &mut flaky).is_ok());
+        assert_eq!(n, 3);
+        assert_eq!(read(&b), "x");
+        let mut m = 0;
+        let mut never = |_: &Path, _: &Path| {
+            m += 1;
+            Err(std::io::Error::other("locked"))
+        };
+        assert!(rename_patiently(&b, &a, 4, Duration::ZERO, &mut never).is_err());
+        assert_eq!(m, 4);
     }
 
     /// A setup stopped while it wrote the stage leaves one without its mark
