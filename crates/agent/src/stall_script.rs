@@ -973,7 +973,8 @@ mod tests {
         ]
     }
 
-    const STALL_ADDITION_BUDGET: usize = 3_100;
+    // 3,300 since bageo-packs v2026121405: the US region's habits and talk style also cover callers from other English-speaking places.
+    const STALL_ADDITION_BUDGET: usize = 3_300;
 
     /// Whatever the kind of call and language, the stalling prompt keeps its
     /// one character's way with hands-on requests: wanting to go along and

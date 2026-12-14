@@ -6689,13 +6689,17 @@
             bageo_packs::Text { en: "only two local excuses".into(), zh: "只有兩條的地區理由".into() },
         ];
 
-        // 0 items in built-in region -> falls back to generic list.
-        let tw = crate::country_profile::Region::of_code("tw");
-        let mut recent = RecentWrapUpReasons::default();
-        let mut rng = seeded_rng(0x9E37_79B9_7F4A_7C15);
-        let generic_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
-        assert!(!generic_msg.contains("{reason}") && !generic_msg.contains('{') && !generic_msg.contains('}'));
-        assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| generic_msg.contains(r)), "{generic_msg}");
+        // 0 items in the region -> falls back to generic list.
+        let mut snap_none = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap_none.regions = crate::packs_store::table_with_region_wrap_up("tw", Vec::new());
+        crate::call_snap::sync_scope(Arc::new(snap_none), || {
+            let tw = crate::country_profile::Region::of_code("tw");
+            let mut recent = RecentWrapUpReasons::default();
+            let mut rng = seeded_rng(0x9E37_79B9_7F4A_7C15);
+            let generic_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
+            assert!(!generic_msg.contains("{reason}") && !generic_msg.contains('{') && !generic_msg.contains('}'));
+            assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| generic_msg.contains(r)), "{generic_msg}");
+        });
 
         // < 3 items (2 items) -> falls back to generic list.
         let mut snap_short = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
