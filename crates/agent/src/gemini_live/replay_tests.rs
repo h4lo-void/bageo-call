@@ -3228,10 +3228,11 @@ async fn replay_errand_notification_final_answer_when_sent_response_fails() {
 }
 
 /// A question already with the owner, and the store only says it will wait:
-/// no still-asking note after the AI's turn. On the branch before this fix
-/// that turn sent one.
+/// the AI's turn after it (the one that tells them it is asking) gets one note
+/// that names the question, as every turn of theirs does while it waits — a
+/// model told once, turns ago, answered the question itself.
 #[tokio::test]
-async fn replay_still_asking_wait_does_not_remind() {
+async fn replay_still_asking_wait_names_the_question_once() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let (root, store) = reach_errand("replay-wait", true);
@@ -3252,7 +3253,8 @@ async fn replay_still_asking_wait_does_not_remind() {
     let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
     report("still_asking_wait", &fake, &r, force);
-    assert_eq!(notes, 0, "a reached ask plus \"I'll wait\" must not remind: {texts:?}");
+    assert_eq!(notes, 1, "one note for the turn after \"I'll wait\": {texts:?}");
+    assert!(texts.iter().any(|t| t.contains("«Is 7 pm fine?»")), "{texts:?}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }

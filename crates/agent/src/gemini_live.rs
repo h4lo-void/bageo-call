@@ -4210,6 +4210,11 @@ fn first_delivery_action(
 /// and spoke before it gets its cue ([`errand_pickup_kick_due`]).
 const ERRAND_PICKUP_KICK_AFTER: Duration = Duration::from_millis(700);
 
+/// How long the line stays quiet after the AI's message on an errand's
+/// voicemail before it closes (it used to ask "are you still there?" until
+/// the recording ran out).
+const ERRAND_VM_QUIET: Duration = Duration::from_secs(4);
+
 /// An errand's cue is due: the other side picked up and spoke `since` ago, the
 /// model has played nothing, they are not talking now, and no cue went yet.
 fn errand_pickup_kick_due(since: Duration, delivered_bytes: u64, caller_talking: bool, kicked: bool) -> bool {
@@ -4405,13 +4410,43 @@ enum ToolEvent {
     AskDelivered { gen: u32, key: String, id: String },
 }
 
-async fn send_still_asking_note(sink: &mut LiveSink, as_owner: bool, lang: crate::locale::Lang, sent: &mut u32) -> bool {
+/// The questions with the owner that reached them and still wait for their
+/// answer, as the AI wrote them.
+fn delivered_questions<'a>(
+    waiting: &std::collections::HashSet<String>,
+    not_delivered: &std::collections::HashSet<String>,
+    questions: &'a std::collections::HashMap<String, String>,
+) -> Vec<&'a str> {
+    let mut v: Vec<&str> = questions
+        .iter()
+        .filter(|(k, _)| waiting.contains(*k) && !not_delivered.contains(*k))
+        .map(|(_, q)| q.as_str())
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// The AI's words in a turn while a question it told the other side it is
+/// asking still waits (`told`), say it again or run on ([`crate::errands::waiting_turn_overrun`]):
+/// the rest of the turn is cut, once per turn (`cut`). Not a closing line: it
+/// may say goodbye when they cannot wait.
+fn waiting_turn_cut_due(told: bool, cut: bool, turn_words: &str) -> bool {
+    told && !cut && crate::errands::waiting_turn_overrun(turn_words) && !errand_ai_closing(turn_words, true)
+}
+
+async fn send_still_asking_note(
+    sink: &mut LiveSink,
+    as_owner: bool,
+    lang: crate::locale::Lang,
+    questions: &[&str],
+    sent: &mut u32,
+) -> bool {
     if !crate::errands::still_asking_room(*sent) {
         return false;
     }
     match send_text_before_deadline(
         sink,
-        crate::errands::still_asking_context(as_owner, lang),
+        crate::errands::still_asking_context(as_owner, lang, questions),
         tokio::time::Instant::now() + API_SEND_TIMEOUT,
         "gemini errand still-asking note send",
     ).await {
@@ -6663,6 +6698,10 @@ pub async fn run_session(
     let mut errand_carrier: Option<String> = None;
     // "Redial until answered": voicemail picked up (hung up, no message).
     let mut errand_voicemail = false;
+    // Voicemail picked up and the AI leaves a message: the AI's audio count
+    // when its greeting was heard. Once the message is over the line closes,
+    // with no "are you still there?" to a recording.
+    let mut errand_vm_at: Option<u64> = None;
     // "Redial until answered": a queue's recording (hold, music, your place in
     // line): the AI stays on the line for a person (errand_menu_since times it).
     let mut errand_queue = false;
@@ -6690,6 +6729,14 @@ pub async fn run_session(
     // The note at cancellation and the note after a later turn share this count.
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // A question that reached the owner: the AI has had its turn to tell the
+    // other side it is asking (`ask_told`), and its first note is still owed
+    // after that turn (`ask_note_owed`). While it waits, a turn that says so
+    // again or runs on is cut (`ask_cut_turn`: this turn's done).
+    let mut ask_told = false;
+    let mut ask_note_owed = false;
+    let mut ask_cut_turn = false;
+    let mut ask_wait_cuts: u32 = 0;
     // The other side's words since the last model turn: a question mark here
     // is a chase. Cleared at each turnComplete, so "I'll wait" does not inherit
     // an earlier mark.
@@ -7928,7 +7975,12 @@ pub async fn run_session(
                 caller_settled: last_caller_voice_at.map_or(true, |t| t.elapsed() >= crate::end_call::BYE_SETTLE),
                 ai_busy: model_generating || !play_head.speech_left(phone_sr).is_zero(),
                 ai_spoke: p.spoke_before || audio_chunks_out > p.audio_at_accept,
-                ai_asked: crate::end_call::ends_on_question(&ai_reply_text),
+                // An errand's question anywhere in its last words waits for the answer.
+                ai_asked: if errand.is_some() {
+                    crate::errands::asks_before_bye(&ai_reply_text)
+                } else {
+                    crate::end_call::ends_on_question(&ai_reply_text)
+                },
                 quiet_for_grace: play_head.drained_for(crate::end_call::GRACE, PLAYER_DRAIN_SLACK_BYTES),
                 quiet_for_close: play_head.drained_for(crate::end_call::QUIET_CLOSE, PLAYER_DRAIN_SLACK_BYTES)
                     && last_caller_voice_at.map_or(true, |t| t.elapsed() >= crate::end_call::QUIET_CLOSE),
@@ -8203,15 +8255,35 @@ pub async fn run_session(
             }
             last_activity_at = tokio::time::Instant::now();
         }
+        // An errand's voicemail: the AI has left its message and the line has
+        // stayed quiet since — closed, not asked whether anyone is still there.
+        if errand_vm_at.is_some_and(|at| audio_chunks_out > at)
+            && !activity_open
+            && !model_generating
+            && !ai_playing
+            && play_head.drained_for(ERRAND_VM_QUIET, PLAYER_DRAIN_SLACK_BYTES)
+            && last_caller_voice_at.map_or(true, |t| t.elapsed() >= ERRAND_VM_QUIET)
+        {
+            if persona {
+                closing_sm.hangup("errand_voicemail_left");
+            }
+            info!("Errand call: the message is left on voicemail serial={serial} — hang up");
+            break SessionExit {
+                reason: SessionEndReason::Goodbye,
+                force_hangup: true,
+                wait_playout: None,
+            };
+        }
         // A function call open (appointments) is not a quiet line; a recording gets no
         // nudge; nor does an appointment's call-back (the AI talks only when the
-        // callee has). An errand's call does get one.
+        // callee has). An errand's call does get one, but not on voicemail.
         if persona
             && !cb_once
             && first_downlink_at.is_some()
             && !goodbye_pending
             && tool_open.is_empty()
             && !errand_asking
+            && errand_vm_at.is_none()
             && ivr_since.is_none()
             && !urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet())
             && (stall_quiet || plain_quiet)
@@ -8651,6 +8723,8 @@ pub async fn run_session(
                                             ask_questions.insert(key.clone(), question);
                                             if reached {
                                                 still_asking_at_eou = local_eou_sent;
+                                                ask_told = false;
+                                                ask_note_owed = true;
                                                 let msg = crate::errands::ask_response(&call.id, crate::errands::ask_sent_response(), true);
                                                 match send_text_before_deadline(
                                                     &mut sink,
@@ -8774,8 +8848,9 @@ pub async fn run_session(
                                     // speak again.
                                     if ask_waiting.contains(&id) {
                                         ask_cancelled.insert(id.clone());
+                                        let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
                                         if !ask_not_delivered.contains(&id)
-                                            && send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &mut still_asking_reminders).await
+                                            && send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, &mut still_asking_reminders).await
                                         {
                                             still_asking_at_eou = local_eou_sent;
                                         }
@@ -9040,8 +9115,11 @@ pub async fn run_session(
                                         // Never on the opening line (caller has not spoken yet).
                                         // An errand's words go with what it said before them: its
                                         // opening 「お忙しいところ失礼いたします」 is no farewell.
+                                        // …and asked nothing before it: a question and a goodbye
+                                        // in one breath wait for the answer.
                                         let closing = if errand.is_some() {
                                             errand_ai_closing(&out_tx_window, errand_ai_opened)
+                                                && !crate::errands::asks_before_bye(&ai_reply_text)
                                         } else {
                                             looks_like_persona_closing(s) || looks_like_persona_closing(&out_tx_window)
                                         };
@@ -9173,6 +9251,35 @@ pub async fn run_session(
                                         );
                                     }
                                 }
+                                // An errand waiting for the owner's answer after the AI told
+                                // them it is asking: a turn that says so again (「還在確認中，
+                                // 請稍等」 four times in a call) or runs past a few words (its
+                                // own answer to the question) is cut where it is; the note
+                                // after the turn asks for a word or two.
+                                if errand.is_some()
+                                    && !out_tx.is_empty()
+                                    && !goodbye_pending
+                                    && ask_waiting.iter().any(|k| !ask_not_delivered.contains(k))
+                                    && waiting_turn_cut_due(ask_told, ask_cut_turn, &turn_out_text)
+                                {
+                                    ask_cut_turn = true;
+                                    ask_wait_cuts += 1;
+                                    let cut = play_head.ai_audible(Duration::ZERO);
+                                    if cut || model_generating {
+                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                    }
+                                    if cut {
+                                        play_head.request_flush();
+                                    }
+                                    if model_generating {
+                                        mute_model_audio = true;
+                                        play_head.set_generating(false);
+                                    }
+                                    info!(
+                                        "Gemini Live errand waiting for the owner serial={serial} n={ask_wait_cuts} cut_playback={cut} — the AI said it is asking again or ran on: rest of the turn cut text={t}",
+                                        t = Said(&turn_out_text)
+                                    );
+                                }
                                 // Caller farewell also arms hangup (after model turn / idle).
                                 for s_raw in &in_tx {
                                     let s = s_raw.trim();
@@ -9268,6 +9375,16 @@ pub async fn run_session(
                                             } else if crate::errands::busy_message(&in_tx_window) {
                                                 errand_carrier = Some(in_tx_window.clone());
                                             }
+                                        }
+                                        // Voicemail the AI leaves a message on: closed once it has.
+                                        if errand_vm_at.is_none()
+                                            && !errand_voicemail
+                                            && errand_carrier.is_none()
+                                            && first_downlink_at.is_none()
+                                            && crate::errands::voicemail_message(&in_tx_window)
+                                        {
+                                            errand_vm_at = Some(audio_chunks_out);
+                                            info!("Errand call: voicemail greeting serial={serial} — the line closes once the AI's message is over");
                                         }
                                         // …while a queue's recording keeps it on the line: its
                                         // place is lost on hanging up. The call may run that long.
@@ -9580,6 +9697,7 @@ pub async fn run_session(
                                 if has_audio {
                                     if !model_generating {
                                         // A new turn: words coming in now are its own.
+                                        ask_cut_turn = false;
                                         closing_sm.ai_started();
                                         ai_spoke_since_caller = true;
                                         caller_turn_text.clear();
@@ -10010,25 +10128,37 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
-                                    // The model dropped an ask, or the other side chased
-                                    // (a question mark in this turn's words). Not on a
-                                    // turn that was dropped, gated, or otherwise quiet
-                                    // (tool_quiet already includes those), and not for
-                                    // "I'll wait". Once per turn of the other side's.
-                                    // This note and the one at cancellation share the
-                                    // count, and only a send that lands uses one.
+                                    // While a question that reached the owner waits, every
+                                    // turn of theirs gets the note with that question (a model
+                                    // told once, turns ago, answered it itself), and so does
+                                    // the turn in which the AI told them it is asking; a
+                                    // dropped ask too. Not on a turn that was dropped, gated,
+                                    // or otherwise quiet (tool_quiet already includes those).
+                                    // Once per turn of the other side's. This note and the one
+                                    // at cancellation share the count, and only a send that
+                                    // lands uses one.
                                     let delivered = ask_waiting.iter().filter(|key| !ask_not_delivered.contains(*key));
-                                    let chased = delivered.clone().next().is_some() && crate::errands::store_chased(&store_turn_text);
+                                    let waiting_now = delivered.clone().next().is_some();
+                                    let told_now = waiting_now && !ask_told && turn_had_audio && !tool_quiet;
+                                    if told_now {
+                                        ask_told = true;
+                                    }
+                                    if !waiting_now {
+                                        ask_told = false;
+                                        ask_note_owed = false;
+                                    }
+                                    let chased = waiting_now && crate::errands::store_chased(&store_turn_text);
                                     store_turn_text.clear();
                                     if crate::errands::still_asking_after_turn(
-                                        crate::errands::owner_answer_owed(delivered, &ask_cancelled) || chased,
-                                        local_eou_sent > still_asking_at_eou,
+                                        crate::errands::owner_answer_owed(delivered, &ask_cancelled) || chased || waiting_now,
+                                        local_eou_sent > still_asking_at_eou || (told_now && ask_note_owed),
                                         tool_quiet,
                                         still_asking_reminders,
                                     ) {
+                                        let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(errand_as_owner, errand_lang),
+                                            crate::errands::still_asking_context(errand_as_owner, errand_lang, &questions),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -10037,8 +10167,9 @@ pub async fn run_session(
                                             Ok(()) => {
                                                 still_asking_reminders += 1;
                                                 still_asking_at_eou = local_eou_sent;
+                                                ask_note_owed = false;
                                                 info!(
-                                                    "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                                    "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders} told={ask_told}"
                                                 );
                                             }
                                             Err(e) => warn!(
@@ -10353,8 +10484,11 @@ pub async fn run_session(
                         if gen != live_gen || !ask_waiting.contains(&key) {
                             continue;
                         }
+                        ask_told = false;
+                        ask_note_owed = true;
                         if ask_cancelled.contains(&key) {
-                            if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &mut still_asking_reminders).await {
+                            let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
+                            if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, &mut still_asking_reminders).await {
                                 still_asking_at_eou = local_eou_sent;
                             }
                         } else if tool_open.contains(&key) {
