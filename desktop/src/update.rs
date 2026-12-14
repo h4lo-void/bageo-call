@@ -21,7 +21,9 @@
 //! it after is older.
 //!
 //! On a Mac the previous version is the whole `Bageo.app.old` beside the app
-//! ([put_back_app]): the two are swapped by renaming, never copied over.
+//! ([put_back_app]): the two are swapped by renaming, never copied over, and
+//! only when it is Bageo's own ([old_is_ours]). When nothing can be put back
+//! the owner is offered Bageo's download page ([offer_download]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,20 +203,81 @@ pub fn program_dir() -> Option<PathBuf> {
 }
 
 /// The Mac app `dir` (`<…>.app/Contents/MacOS`) belongs to, when the one
-/// from before its last update is beside it (`<name>.old`): both.
+/// from before its last update is beside it (`<name>.old`, a folder itself,
+/// not a link to one): both.
 pub fn app_with_old(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let contents = dir.parent()?;
     let app = contents.parent()?;
     let is_app = dir.file_name()? == "MacOS" && contents.file_name()? == "Contents" && app.extension().is_some_and(|e| e == "app");
     let old = app.parent()?.join(format!("{}.old", app.file_name()?.to_string_lossy()));
-    (is_app && old.is_dir()).then(|| (app.to_path_buf(), old))
+    (is_app && real_folder(&old)).then(|| (app.to_path_buf(), old))
 }
 
-/// Puts the Mac app `old` back as `app`: the app now is renamed aside, `old`
-/// renamed into its place and checked with `verify`; anything that fails
-/// puts both back as they were. The app set aside is then removed (this
-/// program, running from it, keeps running). The data is not in the app.
-pub fn put_back_app(app: &Path, old: &Path, verify: impl Fn(&Path) -> bool) -> Result<usize, String> {
+fn real_folder(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+}
+
+/// The bundle identifier of Bageo's Mac app (desktop/scripts/package-macos.sh).
+const BUNDLE_ID: &str = "app.bageo.status";
+
+/// The string an `Info.plist` gives for `key`.
+fn plist_string<'a>(plist: &'a str, key: &str) -> Option<&'a str> {
+    let (_, rest) = plist.split_once(&format!("<key>{key}</key>"))?;
+    let rest = rest.trim_start().strip_prefix("<string>")?;
+    let (value, _) = rest.split_once("</string>")?;
+    Some(value.trim())
+}
+
+/// The user this program runs as.
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    extern "C" {
+        fn getuid() -> u32;
+    }
+    // SAFETY: getuid takes nothing, cannot fail and only returns a number.
+    unsafe { getuid() }
+}
+
+/// `old` is Bageo's own app from before the update: a folder itself (not a
+/// link), owned by `uid` (this user), Bageo's bundle identifier and, when
+/// the update's note says, the version it was updated `from`. Anything else
+/// is never put in place of the app, signed or not.
+pub fn old_is_ours(old: &Path, from: Option<&str>, #[cfg_attr(not(unix), allow(unused_variables))] uid: u32) -> Result<(), String> {
+    let meta = fs::symlink_metadata(old).map_err(|e| format!("{}: {e}", old.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", old.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != uid {
+            return Err(format!("{} belongs to another user", old.display()));
+        }
+    }
+    let plist = fs::read_to_string(old.join("Contents").join("Info.plist")).map_err(|e| format!("{}: no Info.plist ({e})", old.display()))?;
+    if plist_string(&plist, "CFBundleIdentifier") != Some(BUNDLE_ID) {
+        return Err(format!("{} is not Bageo", old.display()));
+    }
+    if let Some(from) = from {
+        let ver = plist_string(&plist, "CFBundleShortVersionString");
+        if ver != Some(from) {
+            return Err(format!("{} is version {ver:?}, not {from}", old.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Puts the Mac app `old` back as `app`, only when it is Bageo's own from
+/// before the update ([old_is_ours]; `from`, the version the update's note
+/// says): the app now is renamed aside, `old` renamed into its place and
+/// checked with `verify`; anything that fails puts both back as they were.
+/// The app set aside is then removed (this program, running from it, keeps
+/// running). The data is not in the app.
+pub fn put_back_app(app: &Path, old: &Path, from: Option<&str>, verify: impl Fn(&Path) -> bool) -> Result<usize, String> {
+    #[cfg(unix)]
+    old_is_ours(old, from, current_uid())?;
+    #[cfg(not(unix))]
+    old_is_ours(old, from, 0)?;
     let name = app.file_name().ok_or("no app")?.to_string_lossy().into_owned();
     let aside = app.with_file_name(format!(".{name}.bad"));
     let _ = fs::remove_dir_all(&aside);
@@ -251,12 +314,41 @@ fn signature_ok(_app: &Path) -> bool {
     true
 }
 
-/// Puts the previous version back: the whole app on a Mac, else the
-/// program files kept in `rollback`.
-pub fn restore(dir: &Path) -> Result<usize, String> {
+/// Puts the previous version back: the whole app on a Mac (the version the
+/// update was `from`, when its note says), else the program files kept in
+/// `rollback`.
+pub fn restore(dir: &Path, from: Option<&str>) -> Result<usize, String> {
     match app_with_old(dir) {
-        Some((app, old)) => put_back_app(&app, &old, signature_ok),
+        Some((app, old)) => put_back_app(&app, &old, from, signature_ok),
         None => put_back(dir),
+    }
+}
+
+/// Where Bageo can be downloaded again when the previous version cannot be put back.
+const RELEASES_URL: &str = "https://github.com/h4lo-void/bageo-call/releases/latest";
+
+/// The question when the previous version could not be put back: title, then text.
+pub fn failed_texts(lang: &str) -> (&'static str, &'static str) {
+    match lang {
+        "zh-TW" => ("無法還原", "沒辦法放回更新前的版本，Bageo 維持現狀。按「是」打開 GitHub 上的 Bageo 下載頁，重新安裝。"),
+        "zh-CN" => ("无法还原", "没办法放回更新前的版本，Bageo 保持现状。按“是”打开 GitHub 上的 Bageo 下载页，重新安装。"),
+        "ja" => ("元に戻せません", "更新前のバージョンに戻せませんでした。Bageo はそのままです。「はい」で GitHub の Bageo ダウンロードページを開き、入れ直してください。"),
+        "ko" => ("되돌릴 수 없음", "업데이트 전 버전으로 되돌리지 못했습니다. Bageo는 그대로입니다. '예'를 누르면 GitHub의 Bageo 다운로드 페이지가 열립니다. 다시 설치해 주세요."),
+        "es" => ("No se pudo volver atrás", "No se pudo recuperar la versión de antes; Bageo queda como está. Pulse «Sí» para abrir la página de descarga de Bageo en GitHub e instalarlo de nuevo."),
+        "fr" => ("Retour impossible", "La version d'avant n'a pas pu être remise ; Bageo reste tel quel. Choisissez « Oui » pour ouvrir la page de téléchargement de Bageo sur GitHub et le réinstaller."),
+        "de" => ("Zurück nicht möglich", "Die Version von vorher konnte nicht zurückgeholt werden; Bageo bleibt, wie es ist. Mit „Ja“ öffnet sich die Download-Seite von Bageo auf GitHub zum Neuinstallieren."),
+        "pt" => ("Não foi possível voltar", "Não foi possível voltar à versão anterior; o Bageo fica como está. Toque em \"Sim\" para abrir a página de download do Bageo no GitHub e instalá-lo de novo."),
+        _ => ("Could not go back", "The version from before could not be put back; Bageo stays as it is. Choose Yes to open Bageo's download page on GitHub and install it again."),
+    }
+}
+
+/// The previous version could not be put back: offers Bageo's download page.
+pub async fn offer_download(app: AppHandle) {
+    use tauri_plugin_opener::OpenerExt as _;
+    let lang = crate::status::resolve_lang(None, &sys_locale::get_locale().unwrap_or_default());
+    let (title, text) = failed_texts(&lang);
+    if tauri::async_runtime::spawn_blocking(move || ask(title, text)).await.unwrap_or(false) {
+        let _ = app.opener().open_url(RELEASES_URL, None::<&str>);
     }
 }
 
@@ -337,7 +429,8 @@ fn ask(_title: &str, _text: &str) -> bool {
 /// Puts the previous version back before Bageo starts (`--rollback`).
 pub fn rollback_now(app: &AppHandle) -> Result<usize, String> {
     let dir = program_dir().ok_or("no program folder")?;
-    let n = restore(&dir)?;
+    let from = app.state::<Shared>().local.as_ref().and_then(|l| read_pending(l.data_dir())).map(|p| p.from);
+    let n = restore(&dir, from.as_deref())?;
     if let Some(local) = app.state::<Shared>().local.as_ref() {
         clear_pending(local.data_dir());
     }
@@ -374,9 +467,12 @@ pub async fn watch(app: AppHandle) {
     }
     let Some(dir) = program_dir() else { return };
     let handle = app.clone();
-    let done = tauri::async_runtime::spawn_blocking(move || local::restart_with(&handle, || restore(&dir))).await;
+    let from = pending.from.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || local::restart_with(&handle, || restore(&dir, Some(&from)))).await;
     if matches!(done, Ok(Ok(_))) {
         clear_pending(&data_dir);
+    } else {
+        offer_download(app).await;
     }
 }
 
@@ -434,9 +530,10 @@ mod tests {
         let apps = d.0.join("Applications");
         let app = apps.join("Bageo.app");
         let old = apps.join("Bageo.app.old");
-        for (dir, what) in [(&app, "new agent"), (&old, "old agent")] {
+        for (dir, what, ver) in [(&app, "new agent", "2.7.0"), (&old, "old agent", "2.6.2")] {
             fs::create_dir_all(dir.join("Contents").join("MacOS")).unwrap();
             fs::write(dir.join("Contents").join("MacOS").join("agent"), what).unwrap();
+            fs::write(dir.join("Contents").join("Info.plist"), plist(BUNDLE_ID, ver)).unwrap();
         }
         let data = d.0.join("Library").join("Bageo").join("data").join("calls");
         fs::create_dir_all(&data).unwrap();
@@ -444,8 +541,65 @@ mod tests {
         (app, old, data)
     }
 
+    /// An `Info.plist` as desktop/scripts/package-macos.sh writes it.
+    fn plist(id: &str, ver: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleName</key><string>Bageo</string>\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleShortVersionString</key><string>{ver}</string>\n</dict>\n</plist>\n"
+        )
+    }
+
     fn agent_of(app: &Path) -> String {
         fs::read_to_string(app.join("Contents").join("MacOS").join("agent")).unwrap()
+    }
+
+    /// Only Bageo's own app from before is put back, whatever its signature
+    /// says (`verify` here passes anything): not a link to an app elsewhere,
+    /// not another app, not another version than the update came from, not
+    /// one of another user, not one with no `Info.plist`. Nothing changes then.
+    #[cfg(unix)]
+    #[test]
+    fn only_bageos_own_app_from_before_is_put_back() {
+        let d = tmp("mac-own");
+        let (app, old, _) = mac_apps(&d);
+        let macos = app.join("Contents").join("MacOS");
+        let any = |_: &Path| true;
+        let unchanged = |what: &str| {
+            assert_eq!(agent_of(&app), "new agent", "{what}");
+            assert!(fs::symlink_metadata(app.with_file_name(".Bageo.app.bad")).is_err(), "{what}");
+        };
+        // Another app, then another version.
+        fs::write(old.join("Contents").join("Info.plist"), plist("com.example.other", "2.6.2")).unwrap();
+        assert!(put_back_app(&app, &old, Some("2.6.2"), any).unwrap_err().contains("is not Bageo"));
+        unchanged("another app");
+        fs::write(old.join("Contents").join("Info.plist"), plist(BUNDLE_ID, "2.6.2")).unwrap();
+        assert!(put_back_app(&app, &old, Some("2.6.1"), any).unwrap_err().contains("not 2.6.1"));
+        unchanged("another version");
+        assert_eq!(old_is_ours(&old, Some("2.6.2"), current_uid()), Ok(()));
+        assert_eq!(old_is_ours(&old, None, current_uid()), Ok(()));
+        // Another user's.
+        assert!(old_is_ours(&old, None, current_uid().wrapping_add(1)).unwrap_err().contains("another user"));
+        // No Info.plist.
+        fs::remove_file(old.join("Contents").join("Info.plist")).unwrap();
+        assert!(put_back_app(&app, &old, None, any).is_err());
+        unchanged("no Info.plist");
+        fs::write(old.join("Contents").join("Info.plist"), plist(BUNDLE_ID, "2.6.2")).unwrap();
+        // A link to Bageo's app elsewhere: not one from before here.
+        let elsewhere = d.0.join("elsewhere").join("Bageo.app");
+        fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+        fs::rename(&old, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &old).unwrap();
+        assert_eq!(app_with_old(&macos), None);
+        assert!(restore(&macos, Some("2.6.2")).is_err());
+        assert!(put_back_app(&app, &old, Some("2.6.2"), any).unwrap_err().contains("not a folder"));
+        unchanged("a link");
+        assert_eq!(agent_of(&elsewhere), "old agent", "the app the link points to stays");
+        assert!(fs::symlink_metadata(&old).unwrap().file_type().is_symlink());
+        // Bageo's own, as a folder: it comes back.
+        fs::remove_file(&old).unwrap();
+        fs::rename(&elsewhere, &old).unwrap();
+        assert_eq!(app_with_old(&macos), Some((app.clone(), old.clone())));
+        assert_eq!(put_back_app(&app, &old, Some("2.6.2"), any), Ok(1));
+        assert_eq!(agent_of(&app), "old agent");
     }
 
     /// On a Mac the whole app from before comes back by renaming: the newer
@@ -456,11 +610,11 @@ mod tests {
         let (app, old, data) = mac_apps(&d);
         let macos = app.join("Contents").join("MacOS");
         assert_eq!(app_with_old(&macos), Some((app.clone(), old.clone())));
-        assert_eq!(put_back_app(&app, &old, |_| false), Err("Bageo.app.old does not check out".into()));
+        assert_eq!(put_back_app(&app, &old, Some("2.6.2"), |_| false), Err("Bageo.app.old does not check out".into()));
         assert_eq!((agent_of(&app), agent_of(&old)), ("new agent".into(), "old agent".into()), "nothing changed");
         let checked = std::cell::RefCell::new(Vec::new());
         assert_eq!(
-            put_back_app(&app, &old, |a| {
+            put_back_app(&app, &old, Some("2.6.2"), |a| {
                 checked.borrow_mut().push(a.to_path_buf());
                 true
             }),
@@ -474,7 +628,7 @@ mod tests {
         assert_eq!(fs::read_to_string(data.join("settings.json")).unwrap(), "{}");
         // Nothing from before: no Mac app to put back, and restore changes nothing.
         assert_eq!(app_with_old(&macos), None);
-        assert!(restore(&macos).is_err());
+        assert!(restore(&macos, None).is_err());
         assert_eq!(agent_of(&app), "old agent");
         assert_eq!(app_with_old(&d.0), None);
         assert_eq!(app_with_old(&d.0.join("Applications").join("Bageo").join("Contents").join("MacOS")), None);
@@ -577,5 +731,12 @@ mod tests {
             assert!(all.iter().filter(|o| o.0 == *title).count() == 1, "{}: its own title", langs[i]);
         }
         assert_eq!(texts("th"), texts("en"));
+        let failed: Vec<(&str, &str)> = langs.iter().map(|l| failed_texts(l)).collect();
+        for (i, (title, text)) in failed.iter().enumerate() {
+            assert!(!title.is_empty() && text.contains("Bageo") && text.contains("GitHub"), "{}", langs[i]);
+            assert!(failed.iter().filter(|o| o.0 == *title).count() == 1 && !all.iter().any(|o| o.0 == *title), "{}: its own title", langs[i]);
+        }
+        assert_eq!(failed_texts("th"), failed_texts("en"));
+        assert!(RELEASES_URL.starts_with("https://github.com/h4lo-void/bageo-call/releases/"));
     }
 }

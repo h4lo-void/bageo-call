@@ -346,8 +346,8 @@ fn main() {
             if let Some(dir) = update::program_dir() {
                 update::clear_old(&dir);
             }
-            if std::env::args().any(|a| a == update::ROLLBACK_ARG) {
-                let _ = update::rollback_now(&handle);
+            if std::env::args().any(|a| a == update::ROLLBACK_ARG) && update::rollback_now(&handle).is_err() {
+                tauri::async_runtime::spawn(update::offer_download(handle.clone()));
             }
             poll::spawn(handle.clone());
             tauri::async_runtime::spawn(update::watch(handle.clone()));
