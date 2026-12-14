@@ -975,12 +975,13 @@ fn log_strings_data(names: &[String]) -> Vec<u8> {
     out
 }
 
-/// `path` under `from` (the folder itself, or a name below it; letters in
-/// any case), as under `to`.
+/// A name below `from` (letters in any case), as below `to`. Never `from`
+/// itself: the uninstaller's "delete {app}\_ with all in it" must not
+/// become "delete {app} with all in it", which would take the data too.
 fn rebased(path: &str, from: &str, to: &str) -> Option<String> {
     let head = path.get(..from.len())?;
     let rest = &path[from.len()..];
-    (head.eq_ignore_ascii_case(from) && (rest.is_empty() || rest.starts_with('\\'))).then(|| format!("{to}{rest}"))
+    (head.eq_ignore_ascii_case(from) && rest.starts_with('\\') && rest.len() > 1).then(|| format!("{to}{rest}"))
 }
 
 /// The log `bytes` with every file or folder to delete under `from` named
@@ -1469,7 +1470,11 @@ mod tests {
         assert_eq!(names[0], [format!("{app}\\agent.exe")]);
         assert_eq!(names[1], [format!("{app}\\agent.exe")]);
         assert_eq!(names[2], (0..300).map(|i| format!("{app}\\docs\\page-{i:03}.md")).collect::<Vec<_>>());
-        assert_eq!(names[3], [app.to_string(), format!("{app}\\_old\\x"), format!("{app}\\Y")]);
+        // "Delete {app}\_ with all in it" stays so: never "{app}", which would take the data.
+        assert_eq!(names[3], [format!("{app}\\_"), format!("{app}\\_old\\x"), format!("{app}\\Y")]);
+        assert_eq!(rebased(&format!("{app}\\_"), &format!("{app}\\_"), app), None);
+        assert_eq!(rebased(&format!("{app}\\_\\"), &format!("{app}\\_"), app), None);
+        assert_eq!(rebased(&format!("{app}\\_x"), &format!("{app}\\_"), app), None);
         let (b, a) = (read_uninstall_log(&before).unwrap(), read_uninstall_log(&after).unwrap());
         assert_eq!((a.recs[0].clone(), a.recs[5].clone()), (b.recs[0].clone(), b.recs[5].clone()), "other records stay");
         assert_eq!(a.recs.iter().map(|r| (r.typ, r.extra)).collect::<Vec<_>>(), b.recs.iter().map(|r| (r.typ, r.extra)).collect::<Vec<_>>());
