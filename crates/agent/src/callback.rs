@@ -959,6 +959,12 @@ impl ControlRegistry {
         if allowed.abroad_ok {
             payload["abroad_ok"] = json!(true);
         }
+        // A call Bageo places while it closes for its update calls the update
+        // off; in the moment it ends none is placed.
+        if !crate::update_program::call_arrives() {
+            info!(task_id, serial, "callback: not placed, Bageo is ending for its update");
+            return Ok(false);
+        }
 
         send_ws_json(&sink, payload)
             .await
@@ -1015,6 +1021,12 @@ impl ControlRegistry {
         // only when the owner confirmed it.
         if abroad_ok {
             payload["abroad_ok"] = json!(true);
+        }
+        // As in try_dispatch: a call placed while Bageo closes calls the
+        // update off; in the moment it ends none is placed.
+        if !crate::update_program::call_arrives() {
+            info!(task_id, serial, "place_call: not sent, Bageo is ending for its update");
+            return Ok(false);
         }
         send_ws_json(&sink, payload)
             .await

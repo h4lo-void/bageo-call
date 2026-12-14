@@ -3489,6 +3489,10 @@ async fn handle_control_idle_ws(
                         }
                         if let Some(in_call) = parsed.get("in_call").and_then(|v| v.as_bool()) {
                             appointments::note_phone_in_call(&serial, in_call);
+                            if in_call {
+                                // A phone on a call keeps Bageo from ending for its update.
+                                let _ = update_program::call_arrives();
+                            }
                             if !in_call {
                                 appointments::clear_phone_incoming(&serial);
                                 appointment_retry_held(&state).await;
