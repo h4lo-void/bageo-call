@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">કટોકટીનો કૉલ કર્યો: %1$s સુધી AI કૉલ નહીં ઉપાડે</string>
+    <string name="emergency_pause_text">ત્યાં સુધી બધા કૉલ તમારા ફોન પર વાગશે, જેથી કટોકટી સેવા પાછી કૉલ કરી શકે.</string>
+    <string name="emergency_pause_resume">AIથી ફરી કૉલ ઉપાડવાનું ચાલુ કરો</string>
+    <string name="emergency_pause_channel">કટોકટીના કૉલ પછી AI અટક્યું</string>
+    <string name="owner_answer_failed">કૉલ ઉપાડી શકાયો નહીં. ફરી પ્રયાસ કરો.</string>
+    <string name="owner_ring_ai_unavailable">AI હમણાં કૉલ ઉપાડી શકતું નથી, તમારા ફોન પર વાગે છે</string>
+</resources>

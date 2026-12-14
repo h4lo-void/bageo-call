@@ -21,6 +21,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_MESSAGES: usize = 5000;
 /// Longest text, in characters (an ellipsis is added after cutting).
 pub const MAX_TEXT_CHARS: usize = 2000;
+/// Longest text the console sends, in letters as a person counts them (a letter
+/// with its marks, or an emoji made of several parts, is one). The page and the
+/// phone use the same bound.
+pub const SEND_MAX_LETTERS: usize = 500;
 /// Longest sender, receiving number, phone name and serial, in characters.
 pub const MAX_LABEL_CHARS: usize = 80;
 /// Messages on one page of the list unless the request asks otherwise.
@@ -317,7 +321,7 @@ impl SmsBook {
             at_ms: now_ms,
             from: clean_label(new.from),
             to: clean_label(new.to),
-            text: clean_text(new.text),
+            text: clean_out_text(new.text),
             serial: clean_label(new.serial),
             device: clean_label(new.device),
             reference: String::new(),
@@ -486,6 +490,15 @@ fn clean_label(s: &str) -> String {
     cut_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), MAX_LABEL_CHARS).0
 }
 
+/// Outgoing console text: line breaks kept as `\n`, trimmed, at most
+/// [SEND_MAX_LETTERS] letters as written. The received-message cut
+/// ([MAX_TEXT_CHARS] characters) would split a letter made of many parts and
+/// drop text the page still allows.
+fn clean_out_text(s: &str) -> String {
+    let unified = s.replace("\r\n", "\n").replace('\r', "\n");
+    crate::errands::take_graphemes(unified.trim(), SEND_MAX_LETTERS)
+}
+
 /// The text with its line breaks (as \n), trimmed, cut to [MAX_TEXT_CHARS]
 /// characters (not bytes, nor inside a grapheme) with a trailing ellipsis.
 fn clean_text(s: &str) -> String {
@@ -515,7 +528,7 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
         at_ms: m.at_ms.min(latest),
         from: clean_label(&m.from),
         to: clean_label(&m.to),
-        text: clean_text(&m.text),
+        text: if m.dir == DIR_OUT { clean_out_text(&m.text) } else { clean_text(&m.text) },
         serial: clean_label(&m.serial),
         device: clean_label(&m.device),
         reference: m.reference.trim().chars().take(MAX_REF_CHARS).collect(),
@@ -1585,6 +1598,12 @@ mod tests {
         assert_eq!(book.merge(NOW, incoming), texts.len());
         let got: Vec<&str> = book.messages().iter().map(|m| m.text.as_str()).collect();
         assert_eq!(got, texts);
+        // A sent text of 500 letters (each an emoji sequence) comes back whole.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(SEND_MAX_LETTERS);
+        assert!(family.chars().count() > MAX_TEXT_CHARS);
+        let mut sent = SmsBook::default();
+        sent.merge(NOW, vec![backup_msg(1, DIR_OUT, STATUS_SENT, &family)]);
+        assert_eq!(sent.messages()[0].text, family);
         // Cut to the limit, never inside a grapheme: a letter keeps its vowel signs and marks.
         use unicode_segmentation::UnicodeSegmentation;
         for word in ["नमस्ते ", "สวัสดี", "مَرْحَبًا ", "Привет ", "👨‍👩‍👧", "e\u{301}"] {

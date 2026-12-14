@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Thirrje urgjence e bërë: AI nuk përgjigjet deri në %1$s</string>
+    <string name="emergency_pause_text">Deri atëherë të gjitha thirrjet bien në telefonin tuaj, që shërbimi i urgjencës të mund t\'ju telefonojë.</string>
+    <string name="emergency_pause_resume">Vazhdo përgjigjen me AI</string>
+    <string name="emergency_pause_channel">AI në pauzë pas një thirrjeje urgjence</string>
+    <string name="owner_answer_failed">Thirrja nuk u përgjigj. Provoni përsëri.</string>
+    <string name="owner_ring_ai_unavailable">AI nuk mund të përgjigjet tani, po bie për ju</string>
+</resources>

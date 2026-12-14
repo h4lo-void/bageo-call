@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Nödsamtal är ringt: AI:n svarar inte förrän %1$s</string>
+    <string name="emergency_pause_text">Tills dess ringer alla samtal på din telefon, så att larmcentralen kan ringa tillbaka.</string>
+    <string name="emergency_pause_resume">Låt AI:n svara igen</string>
+    <string name="emergency_pause_channel">AI pausad efter ett nödsamtal</string>
+    <string name="owner_answer_failed">Det gick inte att svara på samtalet. Försök igen.</string>
+    <string name="owner_ring_ai_unavailable">AI:n kan inte svara nu, det ringer hos dig</string>
+</resources>

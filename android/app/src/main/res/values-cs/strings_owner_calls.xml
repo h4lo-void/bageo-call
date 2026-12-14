@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Tísňové volání: AI nepřijímá hovory do %1$s</string>
+    <string name="emergency_pause_text">Do té doby všechny hovory vyzvánějí na vašem telefonu, aby vám tísňová linka mohla zavolat zpět.</string>
+    <string name="emergency_pause_resume">Znovu zapnout přijímání přes AI</string>
+    <string name="emergency_pause_channel">AI pozastavena po tísňovém volání</string>
+    <string name="owner_answer_failed">Hovor se nepodařilo přijmout. Zkuste to znovu.</string>
+    <string name="owner_ring_ai_unavailable">AI teď nemůže přijmout hovor, vyzvání u vás</string>
+</resources>

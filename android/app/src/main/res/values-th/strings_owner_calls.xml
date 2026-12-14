@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">โทรฉุกเฉินแล้ว เอไอไม่รับสายจนถึง %1$s</string>
+    <string name="emergency_pause_text">ระหว่างนี้สายทั้งหมดจะดังที่โทรศัพท์ของคุณ เพื่อให้หน่วยฉุกเฉินโทรกลับได้</string>
+    <string name="emergency_pause_resume">ให้เอไอรับสายต่อ</string>
+    <string name="emergency_pause_channel">เอไอหยุดหลังโทรฉุกเฉิน</string>
+    <string name="owner_answer_failed">รับสายไม่ได้ โปรดลองอีกครั้ง</string>
+    <string name="owner_ring_ai_unavailable">เอไอรับสายไม่ได้ตอนนี้ กำลังดังให้คุณ</string>
+</resources>

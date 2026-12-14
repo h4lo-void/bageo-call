@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Экстренный звонок сделан: ИИ не отвечает до %1$s</string>
+    <string name="emergency_pause_text">До этого все звонки звонят на ваш телефон, чтобы экстренная служба могла перезвонить.</string>
+    <string name="emergency_pause_resume">Снова включить ответы ИИ</string>
+    <string name="emergency_pause_channel">ИИ на паузе после экстренного звонка</string>
+    <string name="owner_answer_failed">Не удалось ответить на звонок. Попробуйте ещё раз.</string>
+    <string name="owner_ring_ai_unavailable">ИИ сейчас не может ответить, звонит вам</string>
+</resources>

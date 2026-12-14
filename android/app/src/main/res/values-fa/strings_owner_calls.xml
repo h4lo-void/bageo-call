@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">تماس اضطراری گرفته شد: پاسخگویی AI تا %1$s متوقف است</string>
+    <string name="emergency_pause_text">تا آن وقت همه تماس‌ها روی گوشی شما زنگ می‌خورند تا اورژانس بتواند دوباره تماس بگیرد.</string>
+    <string name="emergency_pause_resume">ادامه پاسخگویی AI</string>
+    <string name="emergency_pause_channel">توقف AI پس از تماس اضطراری</string>
+    <string name="owner_answer_failed">تماس پاسخ داده نشد. دوباره امتحان کنید.</string>
+    <string name="owner_ring_ai_unavailable">AI الان نمی‌تواند پاسخ دهد، برای شما زنگ می‌خورد</string>
+</resources>

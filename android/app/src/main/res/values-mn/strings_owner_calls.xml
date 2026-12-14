@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Яаралтай дуудлага хийгдлээ: AI %1$s хүртэл хариулахгүй</string>
+    <string name="emergency_pause_text">Тэр хүртэл бүх дуудлага таны утсанд дуугарна, яаралтай алба буцааж залгах боломжтой.</string>
+    <string name="emergency_pause_resume">AI-ийн хариултыг үргэлжлүүлэх</string>
+    <string name="emergency_pause_channel">Яаралтай дуудлагын дараа AI түр зогссон</string>
+    <string name="owner_answer_failed">Дуудлагад хариулж чадсангүй. Дахин оролдоно уу.</string>
+    <string name="owner_ring_ai_unavailable">AI одоо хариулж чадахгүй, танд дуугарч байна</string>
+</resources>

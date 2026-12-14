@@ -1605,7 +1605,7 @@
     "m_nset_evt_ai_live": "AI 통화 중",
     "m_nset_evt_ai_live_d": "AI가 받는 동안 대화를 보고 상황을 알립니다.",
     "m_nset_evt_important_call": "중요한 사람 전화",
-    "m_nset_evt_important_call_d": "허용 목록의 전화가 오면 바로 알립니다.",
+    "m_nset_evt_important_call_d": "화이트리스트의 전화가 오면 바로 알립니다.",
     "m_nset_evt_urgent": "급한 전화",
     "m_nset_evt_urgent_d": "AI가 급한 일이라고 판단하면 연결합니다.",
     "m_nset_evt_scam": "사기 의심",

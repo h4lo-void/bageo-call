@@ -60,6 +60,7 @@ mod end_call;
 mod ended_by;
 mod errand_plan;
 mod errands;
+mod tz_rules;
 mod extract;
 mod flac;
 mod fulfill;

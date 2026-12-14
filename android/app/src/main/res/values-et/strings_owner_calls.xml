@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Hädaabikõne tehtud: AI ei vasta kuni %1$s</string>
+    <string name="emergency_pause_text">Seni helisevad kõik kõned sinu telefonis, et hädaabi saaks tagasi helistada.</string>
+    <string name="emergency_pause_resume">Lase AI-l jälle vastata</string>
+    <string name="emergency_pause_channel">AI peatatud pärast hädaabikõnet</string>
+    <string name="owner_answer_failed">Kõnele ei saanud vastata. Proovi uuesti.</string>
+    <string name="owner_ring_ai_unavailable">AI ei saa praegu vastata, heliseb sinule</string>
+</resources>

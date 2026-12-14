@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">आणीबाणीचा कॉल केला: %1$s पर्यंत AI कॉल उचलणार नाही</string>
+    <string name="emergency_pause_text">तोपर्यंत सर्व कॉल तुमच्या फोनवर वाजतील, जेणेकरून आणीबाणी सेवा परत कॉल करू शकेल.</string>
+    <string name="emergency_pause_resume">AI ने पुन्हा कॉल उचलणे सुरू करा</string>
+    <string name="emergency_pause_channel">आणीबाणीच्या कॉलनंतर AI थांबवला</string>
+    <string name="owner_answer_failed">कॉल उचलता आला नाही. पुन्हा प्रयत्न करा.</string>
+    <string name="owner_ring_ai_unavailable">AI आत्ता कॉल उचलू शकत नाही, तुमच्याकडे वाजत आहे</string>
+</resources>

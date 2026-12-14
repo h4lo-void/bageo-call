@@ -84,7 +84,7 @@
     "tc_confirm_failed": "Não foi possível confirmar",
     "tc_ignore_failed": "Não foi possível ignorar",
     "f_callback_waiting": "O retorno está agendado, mas o telefone não está conectado; conecte-o ao Bageo e confirme de novo.",
-    "f_callback_whitelist": "Este número não está na lista permitida; adicione-o nas Configurações e tente de novo.",
+    "f_callback_whitelist": "Este número não está na Lista branca; adicione-o nas Configurações e tente de novo.",
     "f_callback_no_number": "Não há número para retornar.",
     "f_callback_send_failed": "Não foi possível enviar o retorno",
     "f_email_no_address": "Falta o e-mail. Complete-o pela transcrição.",

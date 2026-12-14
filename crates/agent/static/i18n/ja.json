@@ -1605,7 +1605,7 @@
     "m_nset_evt_ai_live": "AI が応対中",
     "m_nset_evt_ai_live_d": "応対中の会話表示や状況の追記ができます。",
     "m_nset_evt_important_call": "大切な人からの着信",
-    "m_nset_evt_important_call_d": "許可リストの相手から着信したらすぐ知らせます。",
+    "m_nset_evt_important_call_d": "ホワイトリストの相手から着信したらすぐ知らせます。",
     "m_nset_evt_urgent": "急ぎの用件",
     "m_nset_evt_urgent_d": "AI が急用と判断したとき呼び出します。",
     "m_nset_evt_scam": "詐欺の疑い",

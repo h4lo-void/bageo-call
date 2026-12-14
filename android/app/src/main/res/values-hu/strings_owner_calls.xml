@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Segélyhívás történt: az AI %1$s-ig nem fogad hívást</string>
+    <string name="emergency_pause_text">Addig minden hívás az Ön telefonján csörög, hogy a segélyszolgálat visszahívhassa.</string>
+    <string name="emergency_pause_resume">AI fogadás folytatása</string>
+    <string name="emergency_pause_channel">AI szüneteltetve segélyhívás után</string>
+    <string name="owner_answer_failed">A hívást nem sikerült fogadni. Próbálja újra.</string>
+    <string name="owner_ring_ai_unavailable">Az AI most nem tud fogadni, Önnél csörög</string>
+</resources>

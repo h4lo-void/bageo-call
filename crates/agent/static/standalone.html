@@ -2232,7 +2232,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
     </div>
-    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
+    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" autocomplete="off" /></div>
     <div class="bfld">
       <label for="ctPhones" data-i18n="ct_phones"></label>
       <textarea id="ctPhones" rows="3" autocomplete="off" spellcheck="false" inputmode="tel"></textarea>
@@ -2575,7 +2575,7 @@ function textLen(s) {
   return n;
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
-const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
@@ -6537,10 +6537,10 @@ function countryName(cc) {
 }
 const LANG_COUNTRIES = {
   "zh-TW": ["tw", "hk", "mo", "sg", "my", "cn"], "zh-CN": ["cn", "sg", "my"],
-  en: ["us", "gb", "ca", "au", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo", "ae", "sa", "qa", "kw", "bh", "om", "bt", "lk", "kh", "mv", "mt", "mu", "sc", "bw", "na", "ls", "sz", "zm", "zw", "mw", "ng", "gh", "sl", "lr", "gm", "ug", "rw", "ss", "pg", "fj", "sb", "vu", "ws", "to", "ki", "fm", "mh", "pw", "nr", "tv", "jm", "bb", "bs", "tt", "gd", "lc", "vc", "dm", "kn", "ag", "bz", "gy"],
+  en: ["us", "um", "gb", "gs", "io", "ca", "au", "hm", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo", "ae", "sa", "qa", "kw", "bh", "om", "bt", "lk", "kh", "mv", "mt", "mu", "sc", "bw", "na", "ls", "sz", "zm", "zw", "mw", "ng", "gh", "sl", "lr", "gm", "ug", "rw", "ss", "pg", "fj", "sb", "vu", "ws", "to", "ki", "fm", "mh", "pw", "nr", "tv", "jm", "bb", "bs", "tt", "gd", "lc", "vc", "dm", "kn", "ag", "bz", "gy"],
   ja: ["jp"], ko: ["kr"],
   es: ["mx", "es", "us", "ar", "co", "cl", "pe", "uy", "ve", "ec", "gt", "cu", "bo", "do", "hn", "py", "sv", "ni", "cr", "pa", "pr", "ad", "gq"],
-  fr: ["fr", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg", "sn", "ci", "bf", "ml", "ne", "tg", "bj", "gn", "cd", "cg", "cm", "ga", "cf", "td", "bi", "gq", "mu", "sc", "km", "mr", "rw"],
+  fr: ["fr", "tf", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg", "sn", "ci", "bf", "ml", "ne", "tg", "bj", "gn", "cd", "cg", "cm", "ga", "cf", "td", "bi", "gq", "mu", "sc", "km", "mr", "rw"],
   de: ["de", "at", "ch", "li", "be", "lu"], pt: ["br", "pt", "tl", "ao", "mz", "gw", "cv", "st"],
   ar: ["eg", "sa", "ae", "qa", "kw", "bh", "om", "jo", "lb", "iq", "ma", "dz", "tn", "ly", "ps", "sy", "sd", "ye", "il", "mr", "km", "so", "dj"],
   ru: ["ru", "kz", "by", "kg", "il", "ee", "lv", "ua", "uz", "tj", "tm"], it: ["it", "ch", "sm", "va"], nl: ["nl", "be", "aw", "cw", "bq"], pl: ["pl"], th: ["th"], tr: ["tr", "cy"], vi: ["vn"],
@@ -6550,7 +6550,7 @@ const LANG_COUNTRIES = {
   eu: ["es"], be: ["by"], bg: ["bg"], my: ["mm"], ca: ["es", "ad"], ceb: ["ph"], fil: ["ph"], hr: ["hr"], cs: ["cz"],
   da: ["dk"], et: ["ee"], fi: ["fi"], gl: ["es"], ka: ["ge"], el: ["gr", "cy"], he: ["il"], hu: ["hu"],
   is: ["is"], jv: ["id"], lo: ["la"], lv: ["lv"], lt: ["lt"], mk: ["mk"],
-  mn: ["mn"], ne: ["np"], nb: ["no"], sr: ["rs", "ba", "me"], si: ["lk"], sk: ["sk"], sl: ["si"], sw: ["ke", "tz", "cd", "ug", "rw"], sv: ["se", "fi"],
+  mn: ["mn"], ne: ["np"], nb: ["no", "bv"], sr: ["rs", "ba", "me"], si: ["lk"], sk: ["sk"], sl: ["si"], sw: ["ke", "tz", "cd", "ug", "rw"], sv: ["se", "fi"],
 };
 let packRegions = null;
 let packAsked = false;

@@ -1160,7 +1160,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <div class="msgs" id="smsMsgs" hidden></div>
         <form class="composer" id="smsForm" hidden>
           <div class="from"><label for="smsFrom" data-i18n="sms_from"></label><select id="smsFrom"></select></div>
-          <div class="crow"><textarea id="smsText" rows="1" maxlength="500" data-i18n-ph="sms_input_ph"></textarea><button type="submit" class="btn primary" id="smsSend" data-i18n="sms_send"></button></div>
+          <div class="crow"><textarea id="smsText" rows="1" data-i18n-ph="sms_input_ph"></textarea><button type="submit" class="btn primary" id="smsSend" data-i18n="sms_send"></button></div>
           <div class="count" id="smsCount" hidden></div>
           <div class="note" id="smsNote" hidden></div>
         </form>
@@ -2070,7 +2070,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select>
     </div>
-    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
+    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" autocomplete="off" /></div>
     <div class="bfld">
       <label for="ctPhones" data-i18n="ct_phones"></label>
       <textarea id="ctPhones" rows="3" autocomplete="off" spellcheck="false" inputmode="tel"></textarea>
@@ -2335,7 +2335,7 @@ function textLen(s) {
   return n;
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
-const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300]]);
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["smsText", 500], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
@@ -4260,7 +4260,7 @@ function smsRenderComposer() {
 }
 function smsUpdateSend() {
   const op = sms.open;
-  const n = $("smsText").value.length;
+  const n = textLen($("smsText").value);
   $("smsCount").textContent = n + "/500";
   $("smsCount").hidden = n <= 400;
   const noTo = !!(op && op.isNew) && !$("smsTo").value.trim();
@@ -7638,11 +7638,11 @@ function nativeCountryName(cc, r) {
 const LANG_COUNTRIES = {
   "zh-TW": ["tw", "hk", "mo", "sg", "my", "cn"],
   "zh-CN": ["cn", "sg", "my"],
-  en: ["us", "gb", "ca", "au", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo", "ae", "sa", "qa", "kw", "bh", "om", "bt", "lk", "kh", "mv", "mt", "mu", "sc", "bw", "na", "ls", "sz", "zm", "zw", "mw", "ng", "gh", "sl", "lr", "gm", "ug", "rw", "ss", "pg", "fj", "sb", "vu", "ws", "to", "ki", "fm", "mh", "pw", "nr", "tv", "jm", "bb", "bs", "tt", "gd", "lc", "vc", "dm", "kn", "ag", "bz", "gy"],
+  en: ["us", "um", "gb", "gs", "io", "ca", "au", "hm", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo", "ae", "sa", "qa", "kw", "bh", "om", "bt", "lk", "kh", "mv", "mt", "mu", "sc", "bw", "na", "ls", "sz", "zm", "zw", "mw", "ng", "gh", "sl", "lr", "gm", "ug", "rw", "ss", "pg", "fj", "sb", "vu", "ws", "to", "ki", "fm", "mh", "pw", "nr", "tv", "jm", "bb", "bs", "tt", "gd", "lc", "vc", "dm", "kn", "ag", "bz", "gy"],
   ja: ["jp"],
   ko: ["kr"],
   es: ["mx", "es", "us", "ar", "co", "cl", "pe", "uy", "ve", "ec", "gt", "cu", "bo", "do", "hn", "py", "sv", "ni", "cr", "pa", "pr", "ad", "gq"],
-  fr: ["fr", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg", "sn", "ci", "bf", "ml", "ne", "tg", "bj", "gn", "cd", "cg", "cm", "ga", "cf", "td", "bi", "gq", "mu", "sc", "km", "mr", "rw"],
+  fr: ["fr", "tf", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg", "sn", "ci", "bf", "ml", "ne", "tg", "bj", "gn", "cd", "cg", "cm", "ga", "cf", "td", "bi", "gq", "mu", "sc", "km", "mr", "rw"],
   de: ["de", "at", "ch", "li", "be", "lu"],
   pt: ["br", "pt", "tl", "ao", "mz", "gw", "cv", "st"],
   ar: ["eg", "sa", "ae", "qa", "kw", "bh", "om", "jo", "lb", "iq", "ma", "dz", "tn", "ly", "ps", "sy", "sd", "ye", "il", "mr", "km", "so", "dj"],
@@ -7701,7 +7701,7 @@ const LANG_COUNTRIES = {
   mk: ["mk"],
   mn: ["mn"],
   ne: ["np"],
-  nb: ["no"],
+  nb: ["no", "bv"],
   sr: ["rs", "ba", "me"],
   si: ["lk"],
   sk: ["sk"],

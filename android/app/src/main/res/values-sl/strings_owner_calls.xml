@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Klic v sili je opravljen: AI ne prevzema do %1$s</string>
+    <string name="emergency_pause_text">Do takrat vsi klici zvonijo na vašem telefonu, da vam lahko nujna služba pokliče nazaj.</string>
+    <string name="emergency_pause_resume">Znova vklopi prevzemanje z AI</string>
+    <string name="emergency_pause_channel">AI v premoru po klicu v sili</string>
+    <string name="owner_answer_failed">Klica ni bilo mogoče prevzeti. Poskusite znova.</string>
+    <string name="owner_ring_ai_unavailable">AI zdaj ne more prevzeti, zvoni pri vas</string>
+</resources>

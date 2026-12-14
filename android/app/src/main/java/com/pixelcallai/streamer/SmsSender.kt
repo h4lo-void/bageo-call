@@ -25,6 +25,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
+ * True when [text] has more than [charsPerLetter] code points per allowed letter.
+ * The agent already refuses more than [maxLetters] letters as a person counts
+ * them (and more than 16 code points per letter); the phone only keeps this loose
+ * bound, which is never stricter than the agent's, because letter counting differs
+ * between the JVM and Android.
+ */
+internal fun smsTextOverLimit(text: String, maxLetters: Int, charsPerLetter: Int = 16): Boolean =
+    maxLetters < 0 || text.codePointCount(0, text.length) > maxLetters * charsPerLetter
+
+/**
  * Agent `send_sms` (control connection): sends a text message from the phone's own
  * number — the SIM named by `sub_id`, else the default SMS SIM — and answers with
  * `send_sms_result` once every part was reported sent, one part failed, or [TIMEOUT_MS]
@@ -123,7 +133,7 @@ class SmsSender(
         val text = obj.optString("text")
         val subId = SimSubscriptions.fromCommand(obj)
         if (id.isEmpty() || id.length > MAX_ID_LENGTH || !NUMBER.matches(to) ||
-            text.isBlank() || text.codePointCount(0, text.length) > MAX_TEXT_CHARS
+            text.isBlank() || smsTextOverLimit(text, MAX_TEXT_CHARS)
         ) {
             Log.w(TAG, "send_sms bad request id_len=${id.length} to=${mask(to)} text_len=${text.length}")
             answer(id, "bad_request")
@@ -447,6 +457,7 @@ class SmsSender(
         /** Ids whose answers are sent again after a reconnect. */
         private const val REPLAY_LIMIT = 20
         private const val MAX_ID_LENGTH = 64
+        /** Letters as a person counts them, not UTF-16 units. Same bound as the console. */
         private const val MAX_TEXT_CHARS = 500
         private val NUMBER = Regex("^\\+?[0-9]{3,20}$")
         private const val EXTRA_ID = "id"

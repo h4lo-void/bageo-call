@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">အရေးပေါ်ဖုန်းခေါ်ပြီးပါပြီ။ AI က %1$s အထိ ဖုန်းမဖြေပါ</string>
+    <string name="emergency_pause_text">အဲဒီအချိန်အထိ ဖုန်းအားလုံး သင့်ဖုန်းမှာ မြည်မည်၊ အရေးပေါ်ဌာန ပြန်ခေါ်နိုင်အောင်။</string>
+    <string name="emergency_pause_resume">AI ဖုန်းဖြေခြင်း ပြန်ဖွင့်ပါ</string>
+    <string name="emergency_pause_channel">အရေးပေါ်ဖုန်းပြီး AI ရပ်ထားသည်</string>
+    <string name="owner_answer_failed">ဖုန်းမဖြေနိုင်ပါ။ ထပ်ကြိုးစားပါ။</string>
+    <string name="owner_ring_ai_unavailable">AI က အခု ဖုန်းမဖြေနိုင်ပါ၊ သင့်ဆီ မြည်နေသည်</string>
+</resources>

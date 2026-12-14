@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">ଜରୁରୀକାଳୀନ କଲ୍ କରାଯାଇଛି: %1$s ପର୍ଯ୍ୟନ୍ତ AI କଲ୍ ଉଠାଇବ ନାହିଁ</string>
+    <string name="emergency_pause_text">ସେପର୍ଯ୍ୟନ୍ତ ସବୁ କଲ୍ ଆପଣଙ୍କ ଫୋନରେ ବାଜିବ, ଯାହାଫଳରେ ଜରୁରୀ ସେବା ଫେରି କଲ୍ କରିପାରିବ।</string>
+    <string name="emergency_pause_resume">AI ଦ୍ୱାରା ପୁଣି କଲ୍ ଉଠାଇବା ଆରମ୍ଭ କରନ୍ତୁ</string>
+    <string name="emergency_pause_channel">ଜରୁରୀ କଲ୍ ପରେ AI ବନ୍ଦ</string>
+    <string name="owner_answer_failed">କଲ୍ ଉଠାଯାଇପାରିଲା ନାହିଁ। ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।</string>
+    <string name="owner_ring_ai_unavailable">AI ଏବେ କଲ୍ ଉଠାଇପାରୁନାହିଁ, ଆପଣଙ୍କ ଫୋନରେ ବାଜୁଛି</string>
+</resources>

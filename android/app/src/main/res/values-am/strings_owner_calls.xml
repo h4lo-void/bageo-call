@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">የአደጋ ጊዜ ጥሪ ተደውሏል፦ AI እስከ %1$s ድረስ አይመልስም</string>
+    <string name="emergency_pause_text">በዚህ ጊዜ ሁሉም ጥሪዎች ስልክዎ ላይ ይደውላሉ፣ የአደጋ ጊዜ አገልግሎት መልሶ እንዲደውልልዎ።</string>
+    <string name="emergency_pause_resume">AI መልስን ቀጥል</string>
+    <string name="emergency_pause_channel">ከአደጋ ጥሪ በኋላ AI ቆሟል</string>
+    <string name="owner_answer_failed">ጥሪው አልተመለሰም። እንደገና ይሞክሩ።</string>
+    <string name="owner_ring_ai_unavailable">AI አሁን መመለስ አይችልም፣ ለእርስዎ እየደወለ ነው</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Екстрений дзвінок зроблено: ШІ не відповідає до %1$s</string>
+    <string name="emergency_pause_text">До того всі дзвінки дзвонять на ваш телефон, щоб екстрена служба могла передзвонити.</string>
+    <string name="emergency_pause_resume">Знову увімкнути відповіді ШІ</string>
+    <string name="emergency_pause_channel">ШІ на паузі після екстреного дзвінка</string>
+    <string name="owner_answer_failed">Не вдалося відповісти на дзвінок. Спробуйте ще раз.</string>
+    <string name="owner_ring_ai_unavailable">ШІ зараз не може відповісти, дзвонить вам</string>
+</resources>

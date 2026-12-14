@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Направен е итен повик: AI не одговара до %1$s</string>
+    <string name="emergency_pause_text">Дотогаш сите повици ѕвонат на вашиот телефон, за итната служба да може да ве повика назад.</string>
+    <string name="emergency_pause_resume">Продолжи со одговарање на AI</string>
+    <string name="emergency_pause_channel">AI паузиран по итен повик</string>
+    <string name="owner_answer_failed">Повикот не можеше да се прими. Обидете се повторно.</string>
+    <string name="owner_ring_ai_unavailable">AI сега не може да одговори, ѕвони кај вас</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Hätäpuhelu soitettu: tekoäly ei vastaa puheluihin %1$s asti</string>
+    <string name="emergency_pause_text">Siihen asti kaikki puhelut soivat puhelimessasi, jotta hätäkeskus voi soittaa takaisin.</string>
+    <string name="emergency_pause_resume">Jatka tekoälyn vastaamista</string>
+    <string name="emergency_pause_channel">Tekoäly tauolla hätäpuhelun jälkeen</string>
+    <string name="owner_answer_failed">Puheluun ei voitu vastata. Yritä uudelleen.</string>
+    <string name="owner_ring_ai_unavailable">Tekoäly ei voi vastata nyt, puhelin soi sinulle</string>
+</resources>

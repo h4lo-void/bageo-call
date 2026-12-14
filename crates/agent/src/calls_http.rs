@@ -2308,9 +2308,6 @@ pub async fn purge_expired_records(
 const SMS_SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(test)]
 const SMS_SEND_WAIT: std::time::Duration = std::time::Duration::from_millis(800);
-/// Longest text the console sends, in characters (what the phone app takes).
-const SMS_SEND_MAX_CHARS: usize = 500;
-
 /// A SIM a text can go out from: every SIM the phones reported, and a phone
 /// that is connected without a SIM list (its default SIM, sub_id None).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2796,9 +2793,10 @@ async fn sms_send(
     let Some(req) = req else {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "the body must be {to, text, serial, sub_id}");
     };
+    // Letters as a person counts them, the same bound as the page and the phone.
     let text = req.text.trim();
-    if text.is_empty() || text.chars().count() > SMS_SEND_MAX_CHARS {
-        return api_error(StatusCode::BAD_REQUEST, "bad_text", "the text must have 1 to 500 characters");
+    if text.is_empty() || crate::errands::over_graphemes(text, crate::sms_store::SEND_MAX_LETTERS) {
+        return api_error(StatusCode::BAD_REQUEST, "bad_text", "the text must have 1 to 500 letters");
     }
     let Some(to) = crate::sms_store::sendable_number(&req.to) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_number", "not a number a text can go to");
@@ -6586,6 +6584,55 @@ pub(crate) mod tests {
         assert_eq!(sms_threads_get(&locked, None, "").await.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(total().await, before);
         assert!(crate::callback::test_socket::next_json(&mut phone, std::time::Duration::from_millis(200)).await.is_none());
+    }
+
+    /// A letter with its marks, or an emoji made of several parts, counts as one.
+    /// 500 of those are sent whole; one more is refused. A letter with thousands
+    /// of marks is refused even though it is one letter.
+    #[tokio::test]
+    async fn sms_send_counts_letters_not_code_points() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let state = recent_state("sms-letters");
+        let a = sms_serial("A");
+        let mut phone = sms_phone(&state, &a, json!([{"sub_id": 1, "country": "tw", "number": "0912000111"}]), true).await;
+        let send = |text: String| {
+            tokio::spawn(sms_post_send(
+                state.clone(),
+                sms_json_headers(None),
+                json!({"to": "0912345678", "text": text, "serial": &a, "sub_id": 1}),
+            ))
+        };
+        let units = [
+            "e\u{0301}",
+            "\u{1F1F9}\u{1F1FC}",
+            "\u{0E17}\u{0E35}\u{0E48}",
+            "\u{0915}\u{093F}",
+            "\u{0645}\u{064E}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "字",
+            "Я",
+        ];
+        for unit in units {
+            assert_eq!(unit.graphemes(true).count(), 1, "{unit:?}");
+            let at = unit.repeat(crate::sms_store::SEND_MAX_LETTERS);
+            if unit.chars().count() > 1 {
+                assert!(at.chars().count() > crate::sms_store::SEND_MAX_LETTERS, "{unit:?}");
+            }
+            let task = send(at.clone());
+            let got = sms_phone_gets(&mut phone).await;
+            assert_eq!(got["text"].as_str(), Some(at.as_str()), "{unit:?}");
+            assert_eq!(got["text"].as_str().unwrap().graphemes(true).count(), crate::sms_store::SEND_MAX_LETTERS, "{unit:?}");
+            state.control.handle_sms_result(&json!({"type": "send_sms_result", "id": got["id"], "ok": true})).await;
+            assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+            let over = send(format!("{at}{unit}"));
+            let r = over.await.unwrap();
+            assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{unit:?}");
+            assert_eq!(serde_json::from_str::<Value>(&body_text(r).await).unwrap()["code"], "bad_text", "{unit:?}");
+        }
+        let zalgo = format!("a{}", "\u{0301}".repeat(50_000));
+        let r = send(zalgo).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(serde_json::from_str::<Value>(&body_text(r).await).unwrap()["code"], "bad_text");
     }
 
     #[tokio::test]

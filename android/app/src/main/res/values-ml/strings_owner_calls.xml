@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">അടിയന്തര കോൾ ചെയ്തു: %1$s വരെ AI കോൾ എടുക്കില്ല</string>
+    <string name="emergency_pause_text">അതുവരെ എല്ലാ കോളുകളും നിങ്ങളുടെ ഫോണിൽ മുഴങ്ങും, അടിയന്തര സേവനത്തിന് തിരിച്ചു വിളിക്കാൻ.</string>
+    <string name="emergency_pause_resume">AI വീണ്ടും കോൾ എടുക്കട്ടെ</string>
+    <string name="emergency_pause_channel">അടിയന്തര കോളിന് ശേഷം AI നിർത്തി</string>
+    <string name="owner_answer_failed">കോൾ എടുക്കാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="owner_ring_ai_unavailable">AI-ക്ക് ഇപ്പോൾ കോൾ എടുക്കാനാവില്ല, നിങ്ങൾക്ക് മുഴങ്ങുന്നു</string>
+</resources>
