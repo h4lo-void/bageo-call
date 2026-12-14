@@ -10,8 +10,12 @@
 //! program folder's `rollback` folder; the data folder is not touched). The
 //! swap starts this program again (`--after-update` once the new version is
 //! in place); the check runs whenever the note is there, so it also runs at
-//! the next start after a swap that was stopped. `--rollback` puts the
-//! previous version back before Bageo starts.
+//! the next start after a swap that was stopped. A swap stopped halfway
+//! (its `_swap.json` still in the program folder) is asked about at once,
+//! whatever Bageo answers, and putting the previous version back also puts
+//! back the other files it replaced and clears what it left
+//! ([swap_stopped]). `--rollback` puts the previous version back before
+//! Bageo starts.
 //!
 //! Before that, once the new version is staged: Bageo closes itself and
 //! writes `closing.json` first ([read_closing]). This program then lets it
@@ -54,6 +58,12 @@ const CLOSING_EVERY: Duration = Duration::from_secs(1);
 const DECIDE_FOR: Duration = Duration::from_secs(6);
 const INCOMING_PREFIX: &str = "incoming-";
 const ROLLBACK_DIR: &str = "rollback";
+/// In the program folder, as the swap leaves them (crates/agent/src/update_swap.rs):
+/// the note of a swap that was stopped halfway, the files it replaced and
+/// the staged ones it did not move yet.
+const SWAP_NOTE: &str = "_swap.json";
+const ASIDE_DIR: &str = "_old";
+const STAGE_DIR: &str = "_";
 /// A program file set aside while the previous one is put back (one still
 /// running cannot be deleted, only renamed); removed at the next start.
 const OLD_SUFFIX: &str = ".bageo-old";
@@ -183,7 +193,77 @@ pub fn put_back(app: &Path) -> Result<usize, String> {
         }
     }
     clear_old(app);
+    undo_stopped_swap(app, &names)?;
     Ok(names.len())
+}
+
+/// The swap that put the new version in place was stopped halfway: its
+/// note is still in the program folder.
+pub fn swap_stopped(app: &Path) -> bool {
+    fs::symlink_metadata(app.join(SWAP_NOTE)).is_ok()
+}
+
+/// After the program files came back ([put_back]), what a swap stopped
+/// halfway left: every other file it replaced comes back from `_old`
+/// (`done`, those already back, are skipped), then `_old`, the staged files
+/// it never moved and its note go. A file that cannot come back keeps all
+/// three for the next try. Nothing to do when no swap was stopped.
+fn undo_stopped_swap(app: &Path, done: &[String]) -> Result<(), String> {
+    if !swap_stopped(app) {
+        return Ok(());
+    }
+    let aside = app.join(ASIDE_DIR);
+    let mut files = Vec::new();
+    if fs::symlink_metadata(&aside).is_ok_and(|m| m.is_dir()) {
+        walk_files(&aside, Path::new(""), &mut files)?;
+    }
+    let mut left = Vec::new();
+    for rel in files {
+        if rel.parent().is_some_and(|p| p.as_os_str().is_empty()) && done.iter().any(|d| Path::new(d) == rel) {
+            continue;
+        }
+        let dest = app.join(&rel);
+        let back = (|| -> std::io::Result<()> {
+            if let Some(dir) = dest.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            if fs::symlink_metadata(&dest).is_ok() {
+                fs::remove_file(&dest)?;
+            }
+            fs::rename(aside.join(&rel), &dest)
+        })();
+        if back.is_err() {
+            left.push(rel.display().to_string());
+        }
+    }
+    if !left.is_empty() {
+        return Err(format!("not back from {ASIDE_DIR}: {}", left.join(", ")));
+    }
+    for dir in [ASIDE_DIR, STAGE_DIR] {
+        let p = app.join(dir);
+        if fs::symlink_metadata(&p).is_ok() {
+            fs::remove_dir_all(&p).map_err(|e| format!("{dir}: {e}"))?;
+        }
+    }
+    fs::remove_file(app.join(SWAP_NOTE)).map_err(|e| format!("{SWAP_NOTE}: {e}"))
+}
+
+/// The files under `root` (`rel` below it), never through a link.
+fn walk_files(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let rd = fs::read_dir(root.join(rel)).map_err(|e| format!("{}: {e}", root.join(rel).display()))?;
+    for e in rd.flatten() {
+        let r = rel.join(e.file_name());
+        let m = fs::symlink_metadata(e.path()).map_err(|err| format!("{}: {err}", r.display()))?;
+        if m.file_type().is_symlink() {
+            return Err(format!("{} is a link", r.display()));
+        }
+        if m.is_dir() {
+            walk_files(root, &r, out)?;
+        } else if m.is_file() {
+            out.push(r);
+        }
+    }
+    Ok(())
 }
 
 /// Removes the files a put-back set aside (those still running stay until
@@ -451,7 +531,10 @@ pub async fn watch(app: AppHandle) {
     let Some(pending) = read_pending(&data_dir) else { return };
     let Ok(client) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build() else { return };
     let deadline = Instant::now() + CHECK_FOR;
-    loop {
+    // A swap stopped halfway: part of the program folder is the new
+    // version, part the old one, whatever Bageo answers. Asked at once.
+    let halfway = program_dir().is_some_and(|d| swap_stopped(&d));
+    while !halfway {
         if let Ok(resp) = client.get(format!("{}health", local.base)).send().await {
             if resp.json::<Value>().await.is_ok_and(|h| is_version(&h, &pending.to)) {
                 clear_pending(&data_dir);
@@ -528,6 +611,47 @@ mod tests {
         fs::create_dir_all(app.join(ROLLBACK_DIR)).unwrap();
         assert!(put_back(app).is_err());
         assert_eq!(fs::read_to_string(app.join("agent.exe")).unwrap(), "old agent");
+    }
+
+    /// A swap stopped halfway (its note there): putting the previous
+    /// version back also brings back the other files it replaced from
+    /// `_old`, and `_old`, the staged files it never moved and the note go.
+    /// Without a note `_` and `_old` are left alone.
+    #[test]
+    fn a_swap_stopped_halfway_is_undone_with_the_previous_version() {
+        let d = tmp("halfway");
+        let app = &d.0;
+        for (rel, body) in [
+            ("rollback/agent.exe", "old agent"),
+            ("rollback/bageo-status.exe", "old status"),
+            ("agent.exe", "new agent"),
+            ("bageo-status.exe", "new status"),
+            ("docs/a.md", "new a"),
+            ("_old/agent.exe", "old agent"),
+            ("_old/docs/a.md", "old a"),
+            ("_old/README.md", "old readme"),
+            ("README.md", "new readme"),
+            ("_/docs/b.md", "new b"),
+            ("data/calls/settings.json", "{}"),
+            ("_swap.json", r#"{"to":"2.7.0"}"#),
+        ] {
+            let p = app.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+        assert!(swap_stopped(app));
+        assert_eq!(put_back(app), Ok(2));
+        for (rel, body) in [("agent.exe", "old agent"), ("bageo-status.exe", "old status"), ("docs/a.md", "old a"), ("README.md", "old readme"), ("data/calls/settings.json", "{}")] {
+            assert_eq!(fs::read_to_string(app.join(rel)).unwrap(), body, "{rel}");
+        }
+        for gone in [ASIDE_DIR, STAGE_DIR, SWAP_NOTE] {
+            assert!(!app.join(gone).exists(), "{gone}");
+        }
+        assert!(!swap_stopped(app));
+        // No swap stopped: a stage there (an update under way) stays.
+        fs::create_dir_all(app.join(STAGE_DIR)).unwrap();
+        assert_eq!(put_back(app), Ok(2));
+        assert!(app.join(STAGE_DIR).exists());
     }
 
     /// A Mac app with `Bageo.app.old` beside it, Bageo's data elsewhere.
@@ -724,6 +848,9 @@ mod tests {
             "procedure DeinitializeSetup()",
             "Name: \"{app}\\_\"",
             "Name: \"{app}\\_old\"",
+            "Name: \"{app}\\_swap.json\"",
+            "Name: \"{app}\\rollback\"",
+            "Name: \"{app}\\rollback.new\"",
         ] {
             assert!(iss.contains(part), "{part}");
         }

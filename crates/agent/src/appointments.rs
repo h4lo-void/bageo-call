@@ -3316,7 +3316,7 @@ pub(crate) fn note_phone_in_call(serial: &str, in_call: bool) {
     }
 }
 
-fn phone_in_call(serial: &str) -> bool {
+pub(crate) fn phone_in_call(serial: &str) -> bool {
     let marks = phone_marks();
     mark_open(&marks.in_call, &phone_key(serial))
 }

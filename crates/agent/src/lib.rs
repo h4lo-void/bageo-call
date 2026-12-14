@@ -2254,8 +2254,9 @@ impl PhoneLink {
     }
 }
 
-/// A phone message that begins a call (its hello or its ringing): refused
-/// while Bageo closes for its own update.
+/// A phone message that begins a call (its hello or its ringing): while
+/// Bageo closes for its own update it calls the closing off
+/// ([update_program::call_arrives]).
 fn call_begins(mtype: &str) -> bool {
     matches!(mtype, "hello" | "ringing")
 }
@@ -3536,6 +3537,13 @@ async fn handle_control_idle_ws(
                     // Phone rings (not answered yet): how long to ring, and the AI gets
                     // ready meanwhile (ring once before answering).
                     "incoming" => {
+                        // Bageo closing for its own update: this call calls that off and is
+                        // answered as always (the phone answers a call it reported even
+                        // without a plan). Only once Bageo ends is it left to the phone.
+                        if !update_program::call_arrives() {
+                            warn!("incoming serial={serial} as Bageo ends for its update: no answer plan");
+                            continue;
+                        }
                         // Whitelist urgent call dialing / merged on this phone: the merge adds
                         // calls; none of them is a new call for the AI.
                         if urgent_call::owner_on_call(&canonical_device_serial(&serial)) {
@@ -4011,10 +4019,12 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                             warn!("phone connection closed: {mtype:?} before the hello finished the link check");
                             break;
                         }
-                        // Bageo closes for its own update: no new call. The
-                        // phone, as with Bageo gone, handles it by itself.
-                        if update_program::closing() && call_begins(mtype) {
-                            warn!("phone connection closed: {mtype:?} while Bageo closes for its update; the phone takes the call by itself");
+                        // While Bageo closes for its own update a call that
+                        // begins calls the closing off and is taken as always
+                        // (the phone already answered it); only once Bageo
+                        // ends is it left to the phone.
+                        if call_begins(mtype) && !update_program::call_arrives() {
+                            warn!("phone connection closed: {mtype:?} as Bageo ends for its update");
                             break;
                         }
                         match mtype {
@@ -9955,16 +9965,17 @@ fn local_summary_notice_in(lang: locale::Lang, caller_disp: &str, callback: bool
 mod closing_for_update_tests {
     use super::*;
 
-    /// While Bageo closes for its own update a phone connection takes no new
-    /// call: its hello and its ringing are what begin one; audio and the
-    /// rest of a call going on are not refused.
+    /// While Bageo closes for its own update a phone's hello or ringing is
+    /// what begins a call (and calls the closing off); audio and the rest
+    /// of a call going on change nothing. Not closing: every call as always.
     #[test]
-    fn only_what_begins_a_call_is_refused_while_closing() {
+    fn only_what_begins_a_call_counts_while_closing() {
         assert!(call_begins("hello") && call_begins("ringing"));
         for other in ["pcm", "hangup", "call_state", "dtmf", "sms", ""] {
             assert!(!call_begins(other), "{other}");
         }
         assert!(!update_program::closing(), "nothing closes Bageo in a test");
+        assert!(update_program::call_arrives());
     }
 }
 

@@ -84,9 +84,16 @@ Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{code:GetDestDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; The setup Bageo starts logs its files under {app}\_; once they are in place
+; the swap points the uninstaller's log at {app} (as VS Code's inno_updater
+; did), so that removing Bageo removes them there. What the update itself
+; makes in the program folder goes too.
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_"
 Type: filesandordirs; Name: "{app}\_old"
+Type: files; Name: "{app}\_swap.json"
+Type: filesandordirs; Name: "{app}\rollback"
+Type: filesandordirs; Name: "{app}\rollback.new"
 
 [Icons]
 Name: "{autodesktop}\Bageo"; Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"

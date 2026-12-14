@@ -2872,15 +2872,18 @@ async fn sms_retry(
 }
 
 /// A call is going on: one Bageo handles, one a connected phone reports
-/// ringing or up, or an outbound call (a call-back or an errand) dialing.
-/// What must wait for the line to be free (a program update) asks this.
+/// ringing or up (its `status`, or an `incoming` not cancelled yet), or an
+/// outbound call (a call-back or an errand) dialing. What must wait for the
+/// line to be free (a program update) asks this.
 pub(crate) async fn busy_with_calls(state: &CallsState) -> bool {
     if !state.store.live_calls().await.is_empty() || state.phones.any_in_call() {
         return true;
     }
     let mut serials = state.control.connected_serials().await;
     serials.extend(state.phones.serials());
-    serials.iter().any(|s| crate::appointments::outbound_busy_on(s))
+    serials.iter().any(|s| {
+        crate::appointments::outbound_busy_on(s) || crate::appointments::phone_incoming_open(s) || crate::appointments::phone_in_call(s)
+    })
 }
 
 /// Phones: what is plugged in (USB), what is connected to the agent, and the
