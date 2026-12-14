@@ -13,12 +13,14 @@ Optional add-on. For every phone that `adb devices` reports, two sources are rea
     `adb shell content query` every SMS_INBOX_SEC. Skipped while the agent has a call
     in progress.
 
-A message seen by both sources is sent once (phone + sender + text, for SMS_DEDUP_SEC).
-A message is also known by its sent time: the same phone, sender, text and sent time
-are forwarded once for SENT_KEEP_SEC. A phone that stays locked after a restart keeps
-its texts from the messages app until the first unlock, for days if nobody unlocks
-it; the hook forwards them as they arrive, and when the phone is unlocked Android
-writes them to the inbox with that day's date. Those rows are recognised and skipped.
+A message seen by both sources is sent once. One message is the same phone, sender
+(the whole number), text (every character) and sent time (the service centre's stamp in
+the message); a side without a sent time is never matched. Two messages from one source
+are two texts, even with the same words. A phone that stays locked after a restart
+keeps its texts from the messages app until the first unlock, for days if nobody
+unlocks it; the hook forwards them as they arrive, and when the phone is unlocked
+Android writes them to the inbox with that day's date and new row ids. Those rows are
+recognised the same way for SENT_KEEP_SEC and skipped.
 What is already on a phone when it is first seen is never forwarded: its queued files
 are discarded and the inbox cursor starts at the newest row.
 
@@ -50,7 +52,6 @@ import shutil
 import subprocess
 import sys
 import time
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -177,22 +178,26 @@ SIM_NUMBERS = _pairs(os.environ.get("SMS_SIM_NUMBERS", ""))
 USE_SU = _env_flag("SMS_USE_SU", True)
 PUSH_SEC = _env_num("SMS_PUSH_SEC", 4, 1, 3600)
 INBOX_SEC = _env_num("SMS_INBOX_SEC", 60, 5, 86400)
-DEDUP_SEC = _env_num("SMS_DEDUP_SEC", 24 * 3600, 60, 30 * 86400)
 # Messages forwarded are remembered with their sent time this long. Phones next to the
 # computer can stay locked after a restart for weeks; Android hands the texts of that time
 # to the messages app only at the first unlock.
 SENT_KEEP_SEC = 60 * 86400
 SENT_MAX = 5000  # remembered messages, all phones together
-SENT_PER_KEY = 20  # sent times kept for one phone + sender + text
-# The sent time of one text as the hook (its last part) and the inbox (as the messages
-# app writes it) read it may differ by this much.
-SENT_MATCH_SEC = 120
+SENT_PER_KEY = 20  # messages kept for one phone + sender + text
+# The sent time is the service centre's stamp in the message itself (whole seconds). The hook
+# and the messages app (date_sent) read it from the same first part with the same Android
+# call, so one text gives the same value to the millisecond. A hook from before this release
+# took the stamp of the last part; the parts of one text are stamped as they reach the
+# service centre, one right after the other, so 2 s is the most two readings of one text
+# differ.
+SENT_MATCH_MS = 2000
 # An inbox row written this long after its sent time was held back, by the phone (locked
 # since a restart) or by the network (phone off or out of reach: the carrier keeps texts
-# for days). Such a row is only checked harder against what was forwarded before; it is
-# not dropped for its age alone, because a text held back by the network, or by a phone
-# without the hook, was never forwarded. 12 h is also more than a carrier clock that is
-# a whole time zone off (which some are) can make a fresh text look.
+# for days). Such a row may be a copy of an inbox row forwarded before, not only of a hook
+# file, but only with the same sent time; it is not dropped for its age alone, because a
+# text held back by the network, or by a phone without the hook, was never forwarded.
+# 12 h is also more than a carrier clock that is a whole time zone off (which some are)
+# can make a fresh text look.
 HELD_SEC = 12 * 3600
 # Sent times before this are a phone that did not know its clock, not a time.
 SENT_MIN_MS = 946684800000  # 2000-01-01
@@ -902,22 +907,19 @@ def read_sims(adb, serial: str) -> tuple[dict[int, str], list[str]] | None:
 # --- message ---------------------------------------------------------------------------
 
 def norm_sender(s: str) -> str:
-    """Sender as compared for de-duplication.
-
-    A phone number is reduced to its last seven digits, so that the national and the
-    international spelling of one number (which the two sources may report) are equal.
-    """
-    t = re.sub(r"[\x00-\x1f\x7f]", "", s or "")
-    digits = re.sub(r"\D", "", t)
-    if len(digits) >= 7:
-        return digits[-7:]
-    return digits or re.sub(r"\s+", " ", t.lower()).strip()
+    """Sender as compared for de-duplication: the whole number, only the marks between its
+    digits ("+886 912-345 678" is "+886912345678"); a name exactly as given, less the
+    spaces around it. Both sources take it from the same field of the message."""
+    t = (s or "").strip()
+    if re.fullmatch(r"\+?[0-9][0-9 ()./-]*", t):
+        return ("+" if t.startswith("+") else "") + re.sub(r"\D", "", t)
+    return t
 
 
 def norm_body(s: str) -> str:
-    t = unicodedata.normalize("NFKC", s or "")
-    t = re.sub(r"[\x00-\x1f\x7f]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    """Text as compared for de-duplication: exactly as received, less the spaces around it.
+    No case, space or Unicode folding: two texts are the same only when every character is."""
+    return (s or "").strip()
 
 
 def sms_key(serial: str, sender: str, body: str) -> str:
@@ -925,12 +927,13 @@ def sms_key(serial: str, sender: str, body: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def sms_ref(key: str, received_ms: int, now: float) -> str:
-    """What the agent knows one SMS by: its dedup key and the SMS_DEDUP_SEC window it
-    arrived in. Sending it again (the notification failed) gives the same ref; the
-    same text from the same sender after the window is a message of its own."""
-    at_ms = received_ms if received_ms and received_ms > 0 else int(now * 1000)
-    return f"{key}-{int(at_ms // (DEDUP_SEC * 1000))}"
+def sms_ref(src: str, key: str, ident: str) -> str:
+    """What the agent knows one SMS by: the source on the phone that read it (`hook` or
+    `inbox`, before the first ':'), its dedup key and its id on that source. Sending it
+    again (the notification failed) gives the same ref; two messages are two refs, even
+    with the same words. The agent takes the same text under another ref as a copy only
+    from the other source and with the same sent time."""
+    return f"{src}:{key}-{ident}"
 
 
 def mask_sender(sender: str) -> str:
@@ -1006,10 +1009,12 @@ class Forwarder:
         self.dry = dry_run
         self.state = read_json(STATE)
         self.state.setdefault("phones", {})
-        self.state.setdefault("dedup", {})
-        if not isinstance(self.state.get("sent"), dict):
-            self.state["sent"] = {}
-        self.dirty = False
+        # What older versions kept: `dedup` matched by the words alone, `sent` without the
+        # source. Neither can tell two texts apart well enough; both are dropped.
+        old = [self.state.pop(k, None) for k in ("dedup", "sent")]
+        if not isinstance(self.state.get("forwarded"), dict):
+            self.state["forwarded"] = {}
+        self.dirty = any(v is not None for v in old)
         self.present: dict[str, str] = {}
         self.status: dict[str, dict] = {}
         self.sims: dict[str, tuple[float, dict[int, str], list[str]]] = {}
@@ -1055,40 +1060,70 @@ class Forwarder:
             return cached[1][sub]
         return ", ".join(cached[2])
 
-    def sent_entries(self, key: str) -> list[list[int]]:
-        """[[sent time in s (0: not known), when it was forwarded]] of one phone + sender + text."""
-        got = self.state["sent"].get(key)
-        return [e for e in got if isinstance(e, list) and len(e) == 2] if isinstance(got, list) else []
+    def records(self, key: str) -> list[dict]:
+        """What was forwarded of one phone + sender + text: {"sent": the sent time in ms (0: not
+        known), "at": when it was forwarded, "src": "hook" or "inbox", "id": its id there,
+        "copy": "<src>/<id>" of the later copy it stood for, "" while it stood for none}."""
+        got = self.state["forwarded"].get(key)
+        out: list[dict] = []
+        for e in got if isinstance(got, list) else []:
+            if (isinstance(e, dict) and isinstance(e.get("sent"), int) and isinstance(e.get("at"), int)
+                    and isinstance(e.get("src"), str) and isinstance(e.get("id"), str)):
+                out.append({"sent": e["sent"], "at": e["at"], "src": e["src"], "id": e["id"],
+                            "copy": str(e.get("copy") or "")})
+        return out
 
-    def sent_before(self, key: str, sent_ms: int, now: float) -> bool:
-        """This phone, sender and text with this sent time was forwarded before."""
-        return any(s and abs(s * 1000 - sent_ms) <= SENT_MATCH_SEC * 1000 and now - at < SENT_KEEP_SEC
-                   for s, at in self.sent_entries(key))
+    def copy_of(self, key: str, src: str, ident: str, sent_ms: int, received_ms: int,
+                now: float) -> str | None:
+        """Why this message was forwarded already, or None when it is a message of its own.
 
-    def forwarded_since(self, key: str, since: float) -> bool:
-        """This phone, sender and text was forwarded at `since` or later, whatever its sent time."""
-        seen = self.state["dedup"].get(key)
-        return bool(seen and seen >= since) or any(at >= since for _, at in self.sent_entries(key))
+        One message is the same phone, sender (whole number), text (every character) and
+        sent time (within SENT_MATCH_MS); without a sent time on either side nothing is
+        matched. On one source, another id is another message, even with the same words in
+        the same second; a copy comes from the other source (the hook took it, the inbox has
+        it too), or is an inbox row written more than HELD_SEC after its sent time (the
+        messages app wrote it again, e.g. at the first unlock after a restart; it has a new
+        row id). A message forwarded stands for one copy only: two texts alike to the second
+        are forwarded twice, and two copies of them are skipped, not more."""
+        records = self.records(key)
+        here = f"{src}/{ident}"
+        for r in records:
+            if now - r["at"] < SENT_KEEP_SEC and ((r["src"] == src and r["id"] == ident) or r["copy"] == here):
+                return "the same message read again"
+        if not sent_ms:
+            return None
+        rewritten = src == "inbox" and received_ms - sent_ms > HELD_SEC * 1000
+        for r in records:
+            if (now - r["at"] >= SENT_KEEP_SEC or r["copy"] or not r["sent"]
+                    or (r["src"] == src and not rewritten) or abs(r["sent"] - sent_ms) > SENT_MATCH_MS):
+                continue
+            r["copy"] = here
+            self.state["forwarded"][key] = records
+            self.dirty = True
+            self.save()
+            return f"a copy of {r['src']}={r['id'].split('@')[0]} (same sender, text and sent time)"
+        return None
 
-    def remember_sent(self, key: str, sent_ms: int, now: float) -> None:
-        entries = self.sent_entries(key)
-        entries.append([int(sent_ms // 1000) if sent_ms >= SENT_MIN_MS else 0, int(now)])
-        self.state["sent"][key] = entries[-SENT_PER_KEY:]
+    def remember(self, key: str, sent_ms: int, now: float, src: str, ident: str) -> None:
+        records = self.records(key)
+        records.append({"sent": int(sent_ms) if sent_ms >= SENT_MIN_MS else 0, "at": int(now),
+                        "src": src, "id": ident, "copy": ""})
+        self.state["forwarded"][key] = records[-SENT_PER_KEY:]
 
-    def prune_sent(self, now: float) -> None:
-        sent = self.state["sent"]
-        for key in list(sent):
-            kept = [e for e in self.sent_entries(key) if now - e[1] < SENT_KEEP_SEC]
-            if kept != sent[key]:
+    def prune_forwarded(self, now: float) -> None:
+        kept_all = self.state["forwarded"]
+        for key in list(kept_all):
+            kept = [r for r in self.records(key) if now - r["at"] < SENT_KEEP_SEC]
+            if kept != kept_all[key]:
                 self.dirty = True
                 if kept:
-                    sent[key] = kept
+                    kept_all[key] = kept
                 else:
-                    del sent[key]
-        if len(sent) > SENT_MAX:
-            newest = lambda k: max(at for _, at in sent[k])
-            for key in sorted(sent, key=newest)[:len(sent) - SENT_MAX]:
-                del sent[key]
+                    del kept_all[key]
+        if len(kept_all) > SENT_MAX:
+            newest = lambda k: max(r["at"] for r in kept_all[k])
+            for key in sorted(kept_all, key=newest)[:len(kept_all) - SENT_MAX]:
+                del kept_all[key]
             self.dirty = True
 
     def forward(self, serial: str, src: str, ref: str, sender: str, body: str,
@@ -1096,20 +1131,19 @@ class Forwarder:
         """True once delivered (or already delivered, or a copy of one); False = try again later.
         `sent_ms`: the sender's time of the message, 0 when not known."""
         key = sms_key(serial, sender, body)
-        seen = self.state["dedup"].get(key)
         who = mask_sender(sender)
         now = time.time()
         sent_ms = sent_ms if sent_ms >= SENT_MIN_MS else 0
-        if sent_ms and self.sent_before(key, sent_ms, now):
-            log(f"skip {serial} {src}={ref} from={who}: forwarded before (same sender, text and sent time)")
-            return True
+        received_ms = int(received_ms or 0)
+        # One message on its source: a hook file is named after the message itself, an inbox
+        # row id can be handed out again after the newest row was deleted.
+        ident = ref if src == "hook" else f"{ref}@{received_ms}"
         held_s = (received_ms - sent_ms) / 1000 if sent_ms and received_ms else 0
-        if src == "inbox" and held_s > HELD_SEC and self.forwarded_since(key, now - SENT_KEEP_SEC):
-            log(f"skip {serial} {src}={ref} from={who}: written {held_s / 3600:.0f} h after it was sent and "
-                "the same text was forwarded before (a held-back copy, e.g. delivered at the first unlock)")
-            return True
-        if seen and now - seen < DEDUP_SEC:
-            log(f"dedup skip {serial} {src}={ref} from={who}")
+        why = self.copy_of(key, src, ident, sent_ms, received_ms, now)
+        if why:
+            # No sender, not even a part of the number: the source and its id are enough.
+            held = f", written {held_s / 3600:.0f} h after it was sent" if held_s > HELD_SEC else ""
+            log(f"skip {serial} {src}={ref}: {why}{held}")
             return True
         if self.dry:
             log(f"dry-run would forward {serial} {src}={ref} from={who} len={len(body)}")
@@ -1131,7 +1165,7 @@ class Forwarder:
         title, text = format_sms(lang, sender, line, body, serial, model, received_ms, time.time(),
                                  self.zone() if late else None)
         parts = {"to": line, "serial": serial, "device": model, "received_ms": received_ms,
-                 "ref": sms_ref(key, received_ms, time.time()), "sub_id": sub}
+                 "ref": sms_ref(src, key, ident), "sub_id": sub}
         if sent_ms:
             parts["sent_ms"] = sent_ms
         ok, via = self.deliver(title, text, sender, body, **parts)
@@ -1139,8 +1173,7 @@ class Forwarder:
         self.sends += 1
         if not self.note_delivery(ok, via, f"{serial} {src}={ref}"):
             return False
-        self.state["dedup"][key] = int(time.time())
-        self.remember_sent(key, sent_ms, time.time())
+        self.remember(key, sent_ms, time.time(), src, ident)
         self.dirty = True
         self.save()
         self.sent_total += 1
@@ -1373,11 +1406,7 @@ class Forwarder:
                             self.poll_inbox(s)
                         except Exception as e:
                             self.warn(f"{s}:inbox-x", f"ERROR inbox {s} {err_tag(e)}")
-        dedup = self.state["dedup"]
-        for k in [k for k, ts in dedup.items() if now - ts > DEDUP_SEC]:
-            del dedup[k]
-            self.dirty = True
-        self.prune_sent(now)
+        self.prune_forwarded(now)
         self.save()
         self.write_health()
         if now >= self.next_beat:

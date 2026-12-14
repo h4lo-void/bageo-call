@@ -33,9 +33,13 @@ pub const PAGE_DEFAULT: usize = 50;
 pub const PAGE_MAX: usize = 200;
 const MAX_REF_CHARS: usize = 200;
 const DAY_MS: u64 = 86_400_000;
-/// The sender's time of one text as two readers on the phone give it (the SMS
-/// hook takes its last part, the messages app writes its own) differs by at most this.
-const SENT_MATCH_MS: u64 = 120_000;
+/// The sender's time of one text is the service centre's stamp in the message
+/// (whole seconds). The SMS hook and the messages app (date_sent) read it from
+/// the same first part with the same Android call, so they agree to the
+/// millisecond; a hook from before took the last part's stamp, and the parts of
+/// one text are stamped one right after the other. Two readings of one text
+/// differ by at most this.
+const SENT_MATCH_MS: u64 = 2_000;
 /// Sent times before 2000-01-01 are a phone that did not know its clock.
 const SENT_MIN_MS: u64 = 946_684_800_000;
 const FILE_NAME: &str = "messages.json";
@@ -97,6 +101,10 @@ pub struct SmsMessage {
     /// the forwarder knew it, else 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub sent_ms: u64,
+    /// A received message: the ref of the one copy of it taken since
+    /// ([Pushed::Replayed]), else "". One message stands for one copy only.
+    #[serde(default, rename = "copy_ref", skip_serializing_if = "String::is_empty")]
+    pub copy_ref: String,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -153,10 +161,11 @@ pub enum Pushed {
     Stored(u64),
     /// A message with the same ref is already there; nothing was stored.
     Duplicate,
-    /// The same message under another ref: the same phone, sender, text and
-    /// sent time. A phone left locked after a restart hands its texts to the
-    /// messages app only at the unlock, days later; the forwarder may then
-    /// send one it already sent. Nothing was stored.
+    /// The same message under another ref from the other reader on the phone
+    /// (`hook:` and `inbox:` refs): the same phone, sender, text and sent time.
+    /// A phone left locked after a restart hands its texts to the messages app
+    /// only at the unlock, days later; the forwarder may then send one it
+    /// already sent. Nothing was stored.
     Replayed,
 }
 
@@ -316,7 +325,11 @@ impl SmsBook {
         let from = clean_label(new.from);
         let text = clean_text(new.text);
         let serial = clean_label(new.serial);
-        if sent_ms > 0 && self.messages.iter().any(|m| same_received(m, &from, &text, &serial, sent_ms)) {
+        if !reference.is_empty() && self.messages.iter().any(|m| m.copy_ref == reference) {
+            return Pushed::Replayed;
+        }
+        if let Some(m) = self.messages.iter_mut().find(|m| same_received(m, &from, &text, &serial, sent_ms, &reference)) {
+            m.copy_ref = reference;
             return Pushed::Replayed;
         }
         let id = self.next_id(now_ms);
@@ -340,6 +353,7 @@ impl SmsBook {
             error: String::new(),
             unread: true,
             sent_ms,
+            copy_ref: String::new(),
         });
         self.prune(now_ms, keep_days);
         Pushed::Stored(id)
@@ -364,6 +378,7 @@ impl SmsBook {
             error: String::new(),
             unread: false,
             sent_ms: 0,
+            copy_ref: String::new(),
         });
         self.prune(now_ms, keep_days);
         id
@@ -497,27 +512,58 @@ fn fold(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-/// A sender as two readers on one phone may write it ("+886912…", "0912…"):
-/// the last seven digits of a number, else the name in lower case.
-fn sender_tail(s: &str) -> String {
-    let digits: String = s.chars().map(ascii_form).filter(char::is_ascii_digit).collect();
-    if digits.len() >= 7 {
-        digits[digits.len() - 7..].to_string()
+/// A sender as compared for "the same message": the whole number, only the
+/// marks between its digits left out ("+886 912-345 678" is "+886912345678");
+/// a name exactly as given.
+fn sender_id(s: &str) -> String {
+    let t = s.trim();
+    let mut chars = t.chars();
+    let plus = t.starts_with('+');
+    if plus {
+        chars.next();
+    }
+    let rest = chars.as_str();
+    let number = rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest.chars().all(|c| c.is_ascii_digit() || " ()./-".contains(c));
+    if !number {
+        return t.to_string();
+    }
+    let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
+    if plus {
+        format!("+{digits}")
     } else {
-        fold(s)
+        digits
     }
 }
 
-/// `m` is a received message from this sender with this text, on this phone
-/// when both say which, sent at `sent_ms`. A message stored without a sent time
-/// is compared by when it arrived: the hook takes a text within seconds.
-fn same_received(m: &SmsMessage, from: &str, text: &str, serial: &str, sent_ms: u64) -> bool {
-    let when = if m.sent_ms > 0 { m.sent_ms } else { m.at_ms };
+/// Which reader on the phone a forwarder's ref names: `hook` or `inbox`
+/// before the first ':'. None for any other ref (an older forwarder, a script).
+fn ref_source(reference: &str) -> Option<&str> {
+    match reference.split_once(':') {
+        Some((src @ ("hook" | "inbox"), _)) => Some(src),
+        _ => None,
+    }
+}
+
+/// `m` is the received message this one under `reference` is a copy of: from
+/// the other reader on the same phone, with the same sender (whole number),
+/// the same text (every character) and the same sent time, and not yet taken
+/// as a copy of anything. Without a sent time, a phone, or a reader on either
+/// side, nothing is the same: two messages from one reader are two texts.
+fn same_received(m: &SmsMessage, from: &str, text: &str, serial: &str, sent_ms: u64, reference: &str) -> bool {
+    let (Some(here), Some(there)) = (ref_source(reference), ref_source(&m.reference)) else {
+        return false;
+    };
     !m.is_out()
-        && when.abs_diff(sent_ms) <= SENT_MATCH_MS
-        && (m.serial.is_empty() || serial.is_empty() || m.serial == serial)
-        && sender_tail(&m.from) == sender_tail(from)
-        && fold(&m.text) == fold(text)
+        && here != there
+        && m.copy_ref.is_empty()
+        && sent_ms > 0
+        && m.sent_ms > 0
+        && m.sent_ms.abs_diff(sent_ms) <= SENT_MATCH_MS
+        && !serial.is_empty()
+        && m.serial == serial
+        && sender_id(&m.from) == sender_id(from)
+        && m.text == text
 }
 
 /// At most `max` characters of `s`, never cut inside a grapheme (a letter and
@@ -581,6 +627,7 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
     }
     let unread = m.unread && m.dir == DIR_IN;
     let sent_ms = if m.dir == DIR_IN && m.sent_ms >= SENT_MIN_MS { m.sent_ms } else { 0 };
+    let copy_ref = if m.dir == DIR_IN { m.copy_ref.trim().chars().take(MAX_REF_CHARS).collect() } else { String::new() };
     Some(SmsMessage {
         id: m.id,
         at_ms: m.at_ms.min(latest),
@@ -596,6 +643,7 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
         error: clean_label(&m.error),
         unread,
         sent_ms,
+        copy_ref,
     })
 }
 
@@ -811,7 +859,8 @@ impl SmsStore {
         let mut book = self.lock();
         let before = book.len();
         let pushed = book.push(now_ms, keep_days, new);
-        if matches!(pushed, Pushed::Stored(_)) || book.len() != before {
+        // A copy marks the message it is a copy of: saved too.
+        if matches!(pushed, Pushed::Stored(_) | Pushed::Replayed) || book.len() != before {
             self.save(&book);
         }
         pushed
@@ -1327,7 +1376,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_message_under_another_ref_is_stored_once() {
+    fn the_same_message_from_the_other_reader_is_taken_once() {
         // Sent three days ago; the hook took it then, the inbox gave it again at the unlock.
         let sent = NOW - 3 * DAY_MS;
         let dir = temp_dir("replay");
@@ -1341,44 +1390,87 @@ mod tests {
             reference: r,
             ..Default::default()
         };
-        assert!(matches!(store.push(NOW, KEEP, msg("+15555550123", "code 4242", "P1", sent + 3_000, "hook-1")), Pushed::Stored(_)));
-        // Another spelling of the number, another ref, the sent time as the inbox has it.
-        assert_eq!(store.push(NOW + 1, KEEP, msg("5555550123", "code 4242", "P1", sent, "inbox-1")), Pushed::Replayed);
-        assert_eq!(store.push(NOW + 2, KEEP, msg("5555550123", " code  4242 ", "", sent, "inbox-2")), Pushed::Replayed);
-        // Anything else that differs is another message.
+        assert!(matches!(store.push(NOW, KEEP, msg("+15555550123", "code 4242", "P1", sent, "hook:a")), Pushed::Stored(_)));
+        // Anything that differs is another message: the time past 2 s, another number or
+        // spelling of it, another letter, case or space, another phone, no phone, no sent
+        // time, a ref of no known reader, the same reader.
         for (n, other) in [
-            msg("+15555550123", "code 4242", "P1", sent + DAY_MS, "a"),
-            msg("+15555550124", "code 4242", "P1", sent, "b"),
-            msg("+15555550123", "code 4243", "P1", sent, "c"),
-            msg("+15555550123", "code 4242", "P2", sent, "d"),
-            msg("+15555550123", "code 4242", "P1", 0, "e"),
-            msg("+15555550123", "code 4242", "P1", 5, "f"),
+            msg("+15555550123", "code 4242", "P1", sent + 3_000, "inbox:1"),
+            msg("+15555550123", "code 4242", "P1", sent + DAY_MS, "inbox:2"),
+            msg("+15555550124", "code 4242", "P1", sent, "inbox:3"),
+            msg("+445555550123", "code 4242", "P1", sent, "inbox:4"),
+            msg("5555550123", "code 4242", "P1", sent, "inbox:5"),
+            msg("+15555550123", "code 4243", "P1", sent, "inbox:6"),
+            msg("+15555550123", "Code 4242", "P1", sent, "inbox:7"),
+            msg("+15555550123", "code  4242", "P1", sent, "inbox:8"),
+            msg("+15555550123", "code 4242", "P2", sent, "inbox:9"),
+            msg("+15555550123", "code 4242", "", sent, "inbox:10"),
+            msg("+15555550123", "code 4242", "P1", 0, "inbox:11"),
+            msg("+15555550123", "code 4242", "P1", 5, "inbox:12"),
+            msg("+15555550123", "code 4242", "P1", sent, "other-13"),
+            msg("+15555550123", "code 4242", "P1", sent, "hook:b"),
         ]
         .into_iter()
         .enumerate()
         {
             assert!(matches!(store.push(NOW + 10 + n as u64, KEEP, other), Pushed::Stored(_)), "{n}");
         }
-        // The sent time is kept on disk (and left out when there is none).
-        let again = SmsStore::open(dir.clone(), NOW + 20, KEEP);
-        assert_eq!(again.push(NOW + 21, KEEP, msg("15555550123", "code 4242", "P1", sent - 1_000, "inbox-3")), Pushed::Replayed);
+        // The copy: the number with marks, spaces around the text, the stamp 2 s off.
+        let copy = msg("+1 555-555-0123", " code 4242 ", "P1", sent + 2_000, "inbox:c");
+        assert_eq!(store.push(NOW + 30, KEEP, copy), Pushed::Replayed);
+        assert_eq!(store.push(NOW + 31, KEEP, copy), Pushed::Replayed, "sent again: still the same copy");
+        // hook:a stood for one copy; it is kept on disk. Another inbox row is another text
+        // (hook:b, the same reader as hook:a, was the only other one and takes it).
+        let again = SmsStore::open(dir.clone(), NOW + 40, KEEP);
+        assert_eq!(again.push(NOW + 41, KEEP, msg("+15555550123", "code 4242", "P1", sent, "inbox:d")), Pushed::Replayed);
+        assert!(matches!(again.push(NOW + 42, KEEP, msg("+15555550123", "code 4242", "P1", sent, "inbox:e")), Pushed::Stored(_)));
+        assert_eq!(again.push(NOW + 43, KEEP, copy), Pushed::Replayed);
         let raw = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert_eq!(raw.matches("\"sent_ms\"").count(), 5);
+        assert_eq!(raw.matches("\"copy_ref\"").count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_message_stored_before_sent_times_is_matched_by_its_arrival() {
-        let sent = NOW - 2 * DAY_MS;
+    fn two_texts_alike_to_the_second_stand_for_one_copy_each() {
+        let sent = NOW - DAY_MS;
         let mut book = SmsBook::default();
-        let old = NewSms { received_ms: sent + 5_000, from: "+15555550123", text: "x", serial: "P1", reference: "h", ..Default::default() };
-        assert!(matches!(book.push(NOW, KEEP, old), Pushed::Stored(_)));
-        let copy = NewSms { received_ms: NOW, from: "+15555550123", text: "x", serial: "P1", reference: "i", sent_ms: sent, ..Default::default() };
-        assert_eq!(book.push(NOW + 1, KEEP, copy), Pushed::Replayed);
-        let sent_out = book.push_out(NOW + 2, KEEP, NewOut { to: "+15555550123", text: "x", ..Default::default() });
-        assert_eq!(book.get(sent_out).unwrap().sent_ms, 0);
-        let later = NewSms { sent_ms: NOW + 2, reference: "j", ..copy };
-        assert!(matches!(book.push(NOW + 3, KEEP, later), Pushed::Stored(_)), "a message sent from here is no received copy");
+        let msg = |r: &'static str, sent_ms: u64| NewSms {
+            received_ms: sent + 1_000,
+            from: "+15555550123",
+            text: "您好，包裹明天送到。",
+            serial: "P1",
+            sent_ms,
+            reference: r,
+            ..Default::default()
+        };
+        // Two texts, the same words in the same second: two hook files, both kept.
+        assert!(matches!(book.push(NOW, KEEP, msg("hook:a", sent)), Pushed::Stored(_)));
+        assert!(matches!(book.push(NOW + 1, KEEP, msg("hook:b", sent)), Pushed::Stored(_)));
+        // Their two inbox rows are their copies; a third row is a text of its own.
+        assert_eq!(book.push(NOW + 2, KEEP, msg("inbox:1", sent)), Pushed::Replayed);
+        assert_eq!(book.push(NOW + 3, KEEP, msg("inbox:2", sent)), Pushed::Replayed);
+        assert!(matches!(book.push(NOW + 4, KEEP, msg("inbox:3", sent)), Pushed::Stored(_)));
+        // Without a sent time nothing is a copy, not even the same words a second later.
+        assert!(matches!(book.push(NOW + 5, KEEP, msg("hook:c", 0)), Pushed::Stored(_)));
+        assert!(matches!(book.push(NOW + 6, KEEP, msg("inbox:4", 0)), Pushed::Stored(_)));
+        // A message sent from here is no received one.
+        let out = book.push_out(NOW + 7, KEEP, NewOut { to: "+15555550123", text: "您好，包裹明天送到。", serial: "P1", ..Default::default() });
+        assert_eq!(book.get(out).unwrap().sent_ms, 0);
+        assert!(matches!(book.push(NOW + 8, KEEP, msg("inbox:5", sent)), Pushed::Stored(_)));
+    }
+
+    #[test]
+    fn a_sender_is_its_whole_number() {
+        assert_eq!(sender_id(" +886 912-345 678 "), "+886912345678");
+        assert_eq!(sender_id("02 1234-5678"), "0212345678");
+        assert_ne!(sender_id("+15555550123"), sender_id("5555550123"));
+        assert_ne!(sender_id("+15555550123"), sender_id("+445555550123"));
+        assert_eq!(sender_id("ExampleBank"), "ExampleBank");
+        assert_ne!(sender_id("ExampleBank"), sender_id("examplebank"));
+        assert_eq!(ref_source("hook:k-1"), Some("hook"));
+        assert_eq!(ref_source("inbox:k-1@5"), Some("inbox"));
+        assert_eq!(ref_source("k-19675"), None);
+        assert_eq!(ref_source("other:k"), None);
     }
 
     #[test]
@@ -1602,6 +1694,7 @@ mod tests {
             error: String::new(),
             unread: false,
             sent_ms: 0,
+            copy_ref: String::new(),
         }
     }
 

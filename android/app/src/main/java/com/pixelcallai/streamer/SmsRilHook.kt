@@ -255,10 +255,12 @@ class SmsRilHook : IXposedHookLoadPackage {
             if (addr.isNullOrBlank()) addr = msg.displayOriginatingAddress
             val part = msg.displayMessageBody ?: msg.messageBody
             if (!part.isNullOrEmpty()) body.append(part)
-            if (msg.timestampMillis > ts) ts = msg.timestampMillis
+            // The sent time as the messages app writes it (date_sent): the first part's stamp.
+            if (ts <= 0L) ts = msg.timestampMillis
         }
         if (addr.isNullOrBlank() || body.isEmpty()) return null
-        return Text(addr, body.toString(), if (ts > 0L) ts else System.currentTimeMillis())
+        // The messages app turns form feeds into line breaks; the text must read the same here.
+        return Text(addr, SmsCapture.messageText(body.toString()), ts.coerceAtLeast(0L))
     }
 
     /**
@@ -295,7 +297,8 @@ class SmsRilHook : IXposedHookLoadPackage {
                 .put("v", 1)
                 .put("addr", text.addr)
                 .put("body", text.body)
-                .put("ts", text.ts)
+            // Without the stamp the forwarder matches this text to no other copy.
+            if (text.ts > 0L) json.put("ts", text.ts)
             if (sub >= 0) json.put("sub", sub)
             val raw = json.toString()
             val tmp = File(dir, "$id.json.tmp")

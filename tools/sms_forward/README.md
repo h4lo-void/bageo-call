@@ -39,14 +39,25 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
 | **Inbox** | `adb shell content query --uri content://sms/inbox`, every 60 s, rows newer than a saved position | USB debugging. No app on the phone. |
 | **Hook queue** (optional, faster) | One small file per incoming SMS, written on the phone by the Bageo app's SMS hook, checked every 4 s | The app, an LSPosed-compatible framework, root. See [Requirements](#requirements). |
 
-- **Each message once.** A message seen by both sources is sent once. A message is
-  also known by its sent time for 60 days: a phone that stays locked after a restart
-  keeps its texts from the messages app until it is unlocked, for days if nobody
-  unlocks it. The hook forwards them as they arrive; at the unlock Android writes them
-  to the inbox with that day's date, and those rows are skipped (`skip ...` in the log).
-  An inbox row written more than 12 hours after its sent time is forwarded only when
-  the same text from that sender did not go out in the last 60 days, so a text held
-  back by the network, or by a phone without the hook, still arrives.
+- **Each message once.** A message seen by both sources is sent once. Two copies are
+  one message only when all of these are the same: the phone, the sender's whole number
+  (spaces and dashes aside), the text character for character (only spaces at the start
+  and end aside: no case, space or Unicode folding, so no language is misread) and the
+  sent time, the service centre's stamp in the message (within 2 seconds: the hook and
+  the messages app read the same stamp). One forwarded message stands for one copy.
+  - Two messages from one source (two inbox rows, two hook files) are always two
+    messages, even with the same words in the same minute.
+  - A phone that stays locked after a restart keeps its texts from the messages app
+    until it is unlocked, for days if nobody unlocks it. The hook forwards them as they
+    arrive; at the unlock Android writes them to the inbox with that day's date and
+    new row ids, so row ids cannot tell they are copies; their sent time does, for 60
+    days (`skip ...` in the log).
+  - A text held back by the network, or by a phone without the hook, is forwarded
+    however late, and so is the same wording sent at another time.
+  - Without a sent time on either side nothing is matched: the message goes out. A
+    hook file from an old build of the app (no `ts`) and its inbox copy then both go
+    out. Messages forwarded by a version before this one were not remembered this
+    way, so a copy of one of those that reaches the inbox later goes out again.
 - **No backlog.** What is already on a phone when the script first sees it is never
   forwarded: the inbox position starts at the newest message, and hook files already
   waiting are deleted (the messages stay in the phone's inbox).
@@ -145,7 +156,6 @@ file. All are optional.
 | `SMS_USE_SU` | `1` | `0` = never run `su` on a phone: no hook queue, inbox as the shell user only. |
 | `SMS_PUSH_SEC` | `4` | Seconds between checks of the hook queue. |
 | `SMS_INBOX_SEC` | `60` | Seconds between inbox polls. |
-| `SMS_DEDUP_SEC` | `86400` | The same text from the same sender on the same phone is sent once within this time. |
 | `SMS_FLOOD_CAP` | `20` | More new inbox messages than this at once are skipped. |
 | `SMS_HOME` | `~/.bageo-call/sms` | Folder for the state, log, lock and settings file. Environment only. |
 | `SMS_ENV_FILE` | `<SMS_HOME>/sms_forward.env` | Another settings file. Environment only. |
@@ -228,8 +238,8 @@ WantedBy=default.target
   messages and `AGENT_TOKEN` travel as plain HTTP unless you give an `https://` URL.
 - **`state.json`** holds phone serials and model names, each inbox position (row id
   and timestamp), and for each forwarded message a shortened SHA-256 fingerprint of
-  phone + sender + text, dropped after `SMS_DEDUP_SEC`; with it the message's sent time
-  and when it was forwarded, dropped after 60 days. No message text, no phone
+  phone + sender + text with its sent time, when it was forwarded, its source and row
+  id or hook file name, dropped after 60 days. No message text, no phone
   numbers. A fingerprint cannot be read back, but a short, guessable text could be
   confirmed by trying candidates.
 - **`health.json`** holds the process id, timestamps, counters, serials and models.
@@ -258,7 +268,6 @@ Look at `sms_forward.log` and `health.json` in `SMS_HOME` first.
 | Texts arrive late after a power cut or an update | The phone restarted and waited, locked, for its PIN. Unlock it once; install the optional SMS hook to forward texts even before that. |
 | `hook queue … not readable` | Normal on a phone without root or without the hook; the inbox is used. Set `SMS_USE_SU=0` to stop it trying. |
 | Old messages did not arrive after the first start | Intended: only messages that arrive after a phone was first seen are forwarded. |
-| A repeated, identical message arrived only once | Intended within `SMS_DEDUP_SEC` (24 hours). Lower it if you need every repeat. |
 | A notice says messages were skipped | More than `SMS_FLOOD_CAP` new messages appeared at once. They stay in the phone's inbox. |
 | The same SMS arrives twice | `adb devices` lists the phone twice (USB and wireless debugging). Name one of them in `SMS_SERIALS`. |
 | Phones drop their connection to the agent when this script starts | Two different adb versions are installed and each restarts the adb server. Set `ADB_BIN` to the adb the agent uses. The script itself never runs `adb kill-server`. |

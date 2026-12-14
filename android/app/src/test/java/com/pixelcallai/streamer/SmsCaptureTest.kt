@@ -124,4 +124,41 @@ class SmsCaptureTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun a_mark_past_its_time_is_none_even_with_no_new_mark_since() {
+        // 400 days after a held mark, with no other text in between (nothing cleared the
+        // folder), the first question about that text must find no mark.
+        val dir = Files.createTempDirectory("sms-seen").toFile()
+        try {
+            val now = System.currentTimeMillis()
+            val day = 24L * 3600 * 1000
+            val seen = SmsCapture.Seen(dir)
+            val held = "h".repeat(32)
+            val plain = "p".repeat(32)
+            seen.mark(held, now, held = true)
+            seen.mark(plain, now)
+            assertTrue(seen.has(plain, now + 29 * day))
+            assertFalse("a plain mark lasts 30 days", seen.has(plain, now + 31 * day))
+            assertFalse("and is cleared", File(dir, plain).exists())
+            assertTrue("a held mark lasts longer", seen.has(held, now + 399 * day))
+            assertFalse("but not past 400 days", seen.has(held, now + 401 * day))
+            assertFalse(File(dir, held).exists())
+            // Taken again later it is a new, plain mark, not the old held one.
+            seen.mark(held, now + 401 * day)
+            assertTrue(seen.has(held, now + 401 * day))
+            assertFalse(seen.isHeld(held))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun the_text_reads_as_the_messages_app_writes_it() {
+        assertEquals("line 1\nline 2", SmsCapture.messageText("line 1\u000cline 2"))
+        // Nothing else changes: case, spaces and any script stay as they are.
+        for (text in listOf("Code  ABC abc ", "您好，包裹明天送到。", "مرحبا، هذه رسالة", "e\u0301 é", "テスト\r\n")) {
+            assertEquals(text, SmsCapture.messageText(text))
+        }
+    }
 }

@@ -36,6 +36,13 @@ internal object SmsCapture {
         else -> null
     }
 
+    /**
+     * The text of a message as the messages app writes it to the inbox: the parts as they
+     * are, form feeds made line breaks (as Android's messaging app does). Nothing else is
+     * changed, so the forwarder can compare the two copies character by character.
+     */
+    fun messageText(parts: String): String = parts.replace('\u000c', '\n')
+
     const val QUEUE_NOT_WRITABLE =
         "the queue folder is not writable for the phone app (owner or mode wrong; the module sets it right at boot)"
 
@@ -61,7 +68,14 @@ internal object SmsCapture {
         private val max: Int = MAX,
         private val heldKeepMs: Long = HELD_KEEP_MS,
     ) {
-        fun has(id: String): Boolean = File(dir, id).exists()
+        /** A mark past its time counts as none (and is cleared), even when no new mark came since. */
+        fun has(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val f = File(dir, id)
+            if (!f.exists()) return false
+            if (nowMs - f.lastModified() <= (if (isHeld(f)) heldKeepMs else keepMs)) return true
+            f.delete()
+            return false
+        }
 
         fun mark(id: String, nowMs: Long, held: Boolean = false) {
             if (!dir.exists() && !dir.mkdirs()) return
