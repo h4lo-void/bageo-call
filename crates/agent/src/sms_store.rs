@@ -40,6 +40,8 @@ const DAY_MS: u64 = 86_400_000;
 /// one text are stamped one right after the other. Two readings of one text
 /// differ by at most this.
 const SENT_MATCH_MS: u64 = 2_000;
+/// Hex digits kept of a message's [message_key] (128 bits).
+const MATCH_KEY_HEX: usize = 32;
 /// Sent times before 2000-01-01 are a phone that did not know its clock.
 const SENT_MIN_MS: u64 = 946_684_800_000;
 const FILE_NAME: &str = "messages.json";
@@ -105,6 +107,11 @@ pub struct SmsMessage {
     /// ([Pushed::Replayed]), else "". One message stands for one copy only.
     #[serde(default, rename = "copy_ref", skip_serializing_if = "String::is_empty")]
     pub copy_ref: String,
+    /// A received message: a digest of the sender and the text exactly as the
+    /// request gave them ([message_key]), before anything is cleaned up or cut
+    /// for showing; "" for one stored before this existed.
+    #[serde(default, rename = "match", skip_serializing_if = "String::is_empty")]
+    pub match_key: String,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -322,16 +329,27 @@ impl SmsBook {
         } else {
             0
         };
-        let from = clean_label(new.from);
-        let text = clean_text(new.text);
+        // Compared as the request gave them; cleaned up and cut only for showing.
+        let match_key = message_key(new.from, new.text);
         let serial = clean_label(new.serial);
         if !reference.is_empty() && self.messages.iter().any(|m| m.copy_ref == reference) {
             return Pushed::Replayed;
         }
-        if let Some(m) = self.messages.iter_mut().find(|m| same_received(m, &from, &text, &serial, sent_ms, &reference)) {
-            m.copy_ref = reference;
+        // The same sent time first, then the nearest within SENT_MATCH_MS: copies
+        // that come in another order each still find their own message.
+        let found = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| same_received(m, &match_key, &serial, sent_ms, &reference))
+            .min_by_key(|(_, m)| (m.sent_ms.abs_diff(sent_ms), m.id))
+            .map(|(i, _)| i);
+        if let Some(i) = found {
+            self.messages[i].copy_ref = reference;
             return Pushed::Replayed;
         }
+        let from = clean_label(new.from);
+        let text = clean_text(new.text);
         let id = self.next_id(now_ms);
         let at_ms = if new.received_ms > 0 && new.received_ms <= now_ms.saturating_add(DAY_MS) {
             new.received_ms
@@ -354,6 +372,7 @@ impl SmsBook {
             unread: true,
             sent_ms,
             copy_ref: String::new(),
+            match_key,
         });
         self.prune(now_ms, keep_days);
         Pushed::Stored(id)
@@ -379,6 +398,7 @@ impl SmsBook {
             unread: false,
             sent_ms: 0,
             copy_ref: String::new(),
+            match_key: String::new(),
         });
         self.prune(now_ms, keep_days);
         id
@@ -545,12 +565,22 @@ fn ref_source(reference: &str) -> Option<&str> {
     }
 }
 
-/// `m` is the received message this one under `reference` is a copy of: from
-/// the other reader on the same phone, with the same sender (whole number),
-/// the same text (every character) and the same sent time, and not yet taken
+/// What a received message is compared by: a digest of the sender's whole
+/// number ([sender_id]) and the whole text, only the spaces around it left
+/// out, each with its length in front so no two pairs read the same.
+fn message_key(from: &str, text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let (from, text) = (sender_id(from), text.trim());
+    let raw = format!("{}:{from}{}:{text}", from.len(), text.len());
+    Sha256::digest(raw.as_bytes()).iter().take(MATCH_KEY_HEX / 2).map(|b| format!("{b:02x}")).collect()
+}
+
+/// `m` is a received message this one under `reference` may be a copy of:
+/// from the other reader on the same phone, with the same sender and text
+/// ([message_key]) and a sent time within [SENT_MATCH_MS], and not yet taken
 /// as a copy of anything. Without a sent time, a phone, or a reader on either
 /// side, nothing is the same: two messages from one reader are two texts.
-fn same_received(m: &SmsMessage, from: &str, text: &str, serial: &str, sent_ms: u64, reference: &str) -> bool {
+fn same_received(m: &SmsMessage, match_key: &str, serial: &str, sent_ms: u64, reference: &str) -> bool {
     let (Some(here), Some(there)) = (ref_source(reference), ref_source(&m.reference)) else {
         return false;
     };
@@ -562,8 +592,8 @@ fn same_received(m: &SmsMessage, from: &str, text: &str, serial: &str, sent_ms: 
         && m.sent_ms.abs_diff(sent_ms) <= SENT_MATCH_MS
         && !serial.is_empty()
         && m.serial == serial
-        && sender_id(&m.from) == sender_id(from)
-        && m.text == text
+        && !m.match_key.is_empty()
+        && m.match_key == match_key
 }
 
 /// At most `max` characters of `s`, never cut inside a grapheme (a letter and
@@ -628,6 +658,11 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
     let unread = m.unread && m.dir == DIR_IN;
     let sent_ms = if m.dir == DIR_IN && m.sent_ms >= SENT_MIN_MS { m.sent_ms } else { 0 };
     let copy_ref = if m.dir == DIR_IN { m.copy_ref.trim().chars().take(MAX_REF_CHARS).collect() } else { String::new() };
+    let match_key = if m.dir == DIR_IN && m.match_key.len() == MATCH_KEY_HEX && m.match_key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        m.match_key.clone()
+    } else {
+        String::new()
+    };
     Some(SmsMessage {
         id: m.id,
         at_ms: m.at_ms.min(latest),
@@ -644,6 +679,7 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
         unread,
         sent_ms,
         copy_ref,
+        match_key,
     })
 }
 
@@ -1460,6 +1496,65 @@ mod tests {
     }
 
     #[test]
+    fn copies_in_the_other_order_each_find_their_own_message() {
+        // Three texts alike sent 2 s apart; their inbox copies come newest first.
+        let t = NOW - DAY_MS;
+        let mut book = SmsBook::default();
+        let msg = |r: &'static str, sent_ms: u64| NewSms {
+            received_ms: t + 10_000,
+            from: "+15555550123",
+            text: "code 4242",
+            serial: "P1",
+            sent_ms,
+            reference: r,
+            ..Default::default()
+        };
+        for (n, (r, s)) in [("hook:t", t), ("hook:t2", t + 2_000), ("hook:t4", t + 4_000)].into_iter().enumerate() {
+            assert!(matches!(book.push(NOW + n as u64, KEEP, msg(r, s)), Pushed::Stored(_)));
+        }
+        for (n, (r, s)) in [("inbox:4", t + 4_000), ("inbox:2", t + 2_000), ("inbox:0", t)].into_iter().enumerate() {
+            assert_eq!(book.push(NOW + 10 + n as u64, KEEP, msg(r, s)), Pushed::Replayed, "{r}");
+        }
+        let claimed: Vec<(&str, &str)> = book.messages().iter().map(|m| (m.reference.as_str(), m.copy_ref.as_str())).collect();
+        assert_eq!(claimed, [("hook:t", "inbox:0"), ("hook:t2", "inbox:2"), ("hook:t4", "inbox:4")]);
+        // Within 2 s but not the same time: the nearest one still free.
+        assert!(matches!(book.push(NOW + 20, KEEP, msg("hook:t5", t + 5_000)), Pushed::Stored(_)));
+        assert!(matches!(book.push(NOW + 21, KEEP, msg("hook:t7", t + 7_000)), Pushed::Stored(_)));
+        assert_eq!(book.push(NOW + 22, KEEP, msg("inbox:6", t + 6_500)), Pushed::Replayed);
+        assert_eq!(book.messages().iter().find(|m| m.reference == "hook:t7").unwrap().copy_ref, "inbox:6");
+        assert!(matches!(book.push(NOW + 23, KEEP, msg("inbox:00", t)), Pushed::Stored(_)), "a fourth copy of three texts");
+    }
+
+    #[test]
+    fn copies_are_compared_as_received_not_as_shown() {
+        let sent = NOW - DAY_MS;
+        let mut book = SmsBook::default();
+        let push = |book: &mut SmsBook, from: &str, text: &str, r: &str| {
+            book.push(NOW, KEEP, NewSms { received_ms: sent + 1_000, from, text, serial: "P1", sent_ms: sent, reference: r, ..Default::default() })
+        };
+        // Shown alike (line breaks made \n, spaces in a name joined, the text cut at
+        // MAX_TEXT_CHARS), but not the same message.
+        assert!(matches!(push(&mut book, "+15555550123", "A\r\nB", "hook:1"), Pushed::Stored(_)));
+        assert!(matches!(push(&mut book, "+15555550123", "A\nB", "inbox:1"), Pushed::Stored(_)));
+        assert!(matches!(push(&mut book, "BANK  X", "hello", "hook:2"), Pushed::Stored(_)));
+        assert!(matches!(push(&mut book, "BANK X", "hello", "inbox:2"), Pushed::Stored(_)));
+        let long_a = format!("{}A", "x".repeat(MAX_TEXT_CHARS));
+        let long_b = format!("{}B", "x".repeat(MAX_TEXT_CHARS));
+        assert!(matches!(push(&mut book, "+15555550123", &long_a, "hook:3"), Pushed::Stored(_)));
+        assert!(matches!(push(&mut book, "+15555550123", &long_b, "inbox:3"), Pushed::Stored(_)));
+        let shown: Vec<&str> = book.messages().iter().map(|m| m.text.as_str()).collect();
+        assert_eq!((shown[0], shown[1]), ("A\nB", "A\nB"), "shown cleaned up all the same");
+        assert_eq!(book.messages()[4].text, book.messages()[5].text);
+        // The very same message does match, the whole long text included.
+        assert_eq!(push(&mut book, "+15555550123", &format!(" {long_a}\n"), "inbox:4"), Pushed::Replayed);
+        assert_eq!(push(&mut book, "+1 555 555 0123", "A\r\nB", "inbox:5"), Pushed::Replayed);
+        // Length in front of each part: a name and a text never run together.
+        assert_ne!(message_key("BANK A", "B"), message_key("BANK", "A B"));
+        assert_ne!(message_key("BANK\tA", "B"), message_key("BANK", "A\tB"));
+        assert_eq!(message_key("+1 555-555-0123", " x "), message_key("+15555550123", "x"));
+    }
+
+    #[test]
     fn a_sender_is_its_whole_number() {
         assert_eq!(sender_id(" +886 912-345 678 "), "+886912345678");
         assert_eq!(sender_id("02 1234-5678"), "0212345678");
@@ -1695,6 +1790,7 @@ mod tests {
             unread: false,
             sent_ms: 0,
             copy_ref: String::new(),
+            match_key: String::new(),
         }
     }
 

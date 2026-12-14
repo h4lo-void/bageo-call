@@ -193,11 +193,10 @@ SENT_PER_KEY = 20  # messages kept for one phone + sender + text
 SENT_MATCH_MS = 2000
 # An inbox row written this long after its sent time was held back, by the phone (locked
 # since a restart) or by the network (phone off or out of reach: the carrier keeps texts
-# for days). Such a row may be a copy of an inbox row forwarded before, not only of a hook
-# file, but only with the same sent time; it is not dropped for its age alone, because a
-# text held back by the network, or by a phone without the hook, was never forwarded.
-# 12 h is also more than a carrier clock that is a whole time zone off (which some are)
-# can make a fresh text look.
+# for days). Only the log says so: such a row is matched like any other (to a hook file with
+# the same sent time, never to another row), because a text held back by the network, or by
+# a phone without the hook, was never forwarded, and a phone clock that runs ahead makes any
+# row look late.
 HELD_SEC = 12 * 3600
 # Sent times before this are a phone that did not know its clock, not a time.
 SENT_MIN_MS = 946684800000  # 2000-01-01
@@ -216,7 +215,9 @@ SEND_GAP_SEC = 1.5
 SENDS_PER_TICK = 15
 INBOX_ROW_TRIES = 5  # inbox polls in a row a message may fail to read before it is skipped
 BODY_MAX = 3000  # the agent cuts a whole notification at 3500 characters
-SMS_TEXT_MAX = 2000  # the agent stores at most this much of one SMS
+# The text goes to the agent whole: it tells copies apart by the whole text and cuts it
+# only for showing. This is more than the longest text a phone takes (255 parts of 153).
+SMS_TEXT_MAX = 40000
 LANG_REFRESH_SEC = 60  # the agent's language (and time zone) are asked again this often
 LANG_RETRY_SEC = 30
 LANG_TRIES = 2  # quick tries in a row before waiting LANG_RETRY_SEC
@@ -493,6 +494,12 @@ def agent_request(path: str, payload: dict | None = None, timeout: float = 10.0)
         return status, None
 
 
+# deliver(): the agent took the message as a copy of one it already has ("skipped": "duplicate").
+VIA_AGENT_COPY = "agent:200 (a copy it already has)"
+# A forwarded record's "copy" for such a message: handled, but it stands for no other message.
+COPY_AT_AGENT = "agent"
+
+
 def deliver(title: str, body: str, sender: str = "", text: str = "", to: str = "", serial: str = "",
             device: str = "", received_ms: int = 0, ref: str = "", sub_id: int | None = None,
             sent_ms: int = 0) -> tuple[bool, str]:
@@ -519,6 +526,8 @@ def deliver(title: str, body: str, sender: str = "", text: str = "", to: str = "
             globals()["AGENT_TOKEN"] = fresh
             status, obj = agent_request("/calls/api/notify/send", payload, SEND_TIMEOUT)
     if status == 200 and isinstance(obj, dict) and obj.get("ok") is True:
+        if obj.get("skipped") == "duplicate":
+            return True, VIA_AGENT_COPY
         return True, "agent:200"
     if status == 200:
         return False, "agent: no notification channel accepted it (set one up in the web console)"
@@ -923,8 +932,11 @@ def norm_body(s: str) -> str:
 
 
 def sms_key(serial: str, sender: str, body: str) -> str:
-    raw = f"{serial}\t{norm_sender(sender)}\t{norm_body(body)}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    """Fingerprint of phone + sender + text. Each part goes in with its length in front, so
+    no two different triples (a tab in a name, say) read the same."""
+    raw = b"".join(b"%d:%s" % (len(p), p) for p in
+                   (x.encode("utf-8") for x in (serial, norm_sender(sender), norm_body(body))))
+    return hashlib.sha256(raw).hexdigest()[:24]
 
 
 def sms_ref(src: str, key: str, ident: str) -> str:
@@ -1063,7 +1075,8 @@ class Forwarder:
     def records(self, key: str) -> list[dict]:
         """What was forwarded of one phone + sender + text: {"sent": the sent time in ms (0: not
         known), "at": when it was forwarded, "src": "hook" or "inbox", "id": its id there,
-        "copy": "<src>/<id>" of the later copy it stood for, "" while it stood for none}."""
+        "copy": "<src>/<id>" of the later copy it stood for, "" while it stood for none, or
+        COPY_AT_AGENT: the agent already had it (a copy itself, never one to match against)}."""
         got = self.state["forwarded"].get(key)
         out: list[dict] = []
         for e in got if isinstance(got, list) else []:
@@ -1073,18 +1086,18 @@ class Forwarder:
                             "copy": str(e.get("copy") or "")})
         return out
 
-    def copy_of(self, key: str, src: str, ident: str, sent_ms: int, received_ms: int,
-                now: float) -> str | None:
+    def copy_of(self, key: str, src: str, ident: str, sent_ms: int, now: float) -> str | None:
         """Why this message was forwarded already, or None when it is a message of its own.
 
         One message is the same phone, sender (whole number), text (every character) and
         sent time (within SENT_MATCH_MS); without a sent time on either side nothing is
-        matched. On one source, another id is another message, even with the same words in
-        the same second; a copy comes from the other source (the hook took it, the inbox has
-        it too), or is an inbox row written more than HELD_SEC after its sent time (the
-        messages app wrote it again, e.g. at the first unlock after a restart; it has a new
-        row id). A message forwarded stands for one copy only: two texts alike to the second
-        are forwarded twice, and two copies of them are skipped, not more."""
+        matched. A copy only ever comes from the other source: the hook took it and the inbox
+        has it too, also when the messages app wrote the inbox row days later (at the first
+        unlock after a restart, with a new row id). On one source, another id is another
+        message, even with the same words in the same second, however late its row was
+        written. A message forwarded stands for one copy only, the one with the same sent
+        time first, else the nearest: two texts alike to the second are forwarded twice, and
+        two copies of them are skipped, not more."""
         records = self.records(key)
         here = f"{src}/{ident}"
         for r in records:
@@ -1092,22 +1105,22 @@ class Forwarder:
                 return "the same message read again"
         if not sent_ms:
             return None
-        rewritten = src == "inbox" and received_ms - sent_ms > HELD_SEC * 1000
-        for r in records:
-            if (now - r["at"] >= SENT_KEEP_SEC or r["copy"] or not r["sent"]
-                    or (r["src"] == src and not rewritten) or abs(r["sent"] - sent_ms) > SENT_MATCH_MS):
-                continue
-            r["copy"] = here
-            self.state["forwarded"][key] = records
-            self.dirty = True
-            self.save()
-            return f"a copy of {r['src']}={r['id'].split('@')[0]} (same sender, text and sent time)"
-        return None
+        free = [r for r in records
+                if now - r["at"] < SENT_KEEP_SEC and not r["copy"] and r["sent"] and r["src"] != src
+                and abs(r["sent"] - sent_ms) <= SENT_MATCH_MS]
+        if not free:
+            return None
+        r = min(free, key=lambda r: abs(r["sent"] - sent_ms))
+        r["copy"] = here
+        self.state["forwarded"][key] = records
+        self.dirty = True
+        self.save()
+        return f"a copy of {r['src']}={r['id'].split('@')[0]} (same sender, text and sent time)"
 
-    def remember(self, key: str, sent_ms: int, now: float, src: str, ident: str) -> None:
+    def remember(self, key: str, sent_ms: int, now: float, src: str, ident: str, copy: str = "") -> None:
         records = self.records(key)
         records.append({"sent": int(sent_ms) if sent_ms >= SENT_MIN_MS else 0, "at": int(now),
-                        "src": src, "id": ident, "copy": ""})
+                        "src": src, "id": ident, "copy": copy})
         self.state["forwarded"][key] = records[-SENT_PER_KEY:]
 
     def prune_forwarded(self, now: float) -> None:
@@ -1139,7 +1152,7 @@ class Forwarder:
         # row id can be handed out again after the newest row was deleted.
         ident = ref if src == "hook" else f"{ref}@{received_ms}"
         held_s = (received_ms - sent_ms) / 1000 if sent_ms and received_ms else 0
-        why = self.copy_of(key, src, ident, sent_ms, received_ms, now)
+        why = self.copy_of(key, src, ident, sent_ms, now)
         if why:
             # No sender, not even a part of the number: the source and its id are enough.
             held = f", written {held_s / 3600:.0f} h after it was sent" if held_s > HELD_SEC else ""
@@ -1173,6 +1186,14 @@ class Forwarder:
         self.sends += 1
         if not self.note_delivery(ok, via, f"{serial} {src}={ref}"):
             return False
+        if via == VIA_AGENT_COPY:
+            # The agent took it as a copy of one it has: handled, and kept so it is not sent
+            # again, but it stands for no other message.
+            self.remember(key, sent_ms, time.time(), src, ident, COPY_AT_AGENT)
+            self.dirty = True
+            self.save()
+            log(f"skip {serial} {src}={ref}: the agent already has it (a copy of one it took)")
+            return True
         self.remember(key, sent_ms, time.time(), src, ident)
         self.dirty = True
         self.save()

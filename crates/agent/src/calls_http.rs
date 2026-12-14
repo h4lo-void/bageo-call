@@ -6509,6 +6509,7 @@ pub(crate) mod tests {
             unread: false,
             sent_ms: 0,
             copy_ref: String::new(),
+            match_key: String::new(),
         };
         let region = |_: &SmsMessage| Some("tw".to_string());
         let pick = |msgs: &[SmsMessage], lines: &[SmsLine]| sms_reply_line(msgs, lines, &region).map(|l| (l.serial.clone(), l.sub_id));

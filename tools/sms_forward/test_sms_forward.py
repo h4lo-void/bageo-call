@@ -180,7 +180,11 @@ class FakeAgent:
             def do_POST(self) -> None:
                 self.record(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 if self.path == "/calls/api/notify/send":
-                    self.reply(*agent.notify)
+                    # A fixed answer, or one picked for the request (a function of its JSON).
+                    notify = agent.notify
+                    if callable(notify):
+                        notify = notify(json.loads(agent.requests[-1]["body"].decode("utf-8")))
+                    self.reply(*notify)
                 elif self.path == "/calls/api/sms/hook-status" and agent.hook_reply:
                     self.reply(*agent.hook_reply)
                 else:
@@ -360,6 +364,9 @@ class ParserTests(Base):
         self.assertNotEqual(sf.sms_key(P1, "+15555550123", "x"), sf.sms_key(P1, "+15555550123", "y"))
         self.assertNotEqual(sf.sms_key(P1, "+15555550123", "x"), sf.sms_key(P1, "+15555550124", "x"))
         self.assertNotEqual(sf.sms_key(P1, "ExampleBank", "x"), sf.sms_key(P1, " examplebank ", "x"))
+        # Each part with its length in front: a tab in a name or a text moves nothing across.
+        self.assertNotEqual(sf.sms_key(P1, "BANK\tA", "B"), sf.sms_key(P1, "BANK", "A\tB"))
+        self.assertNotEqual(sf.sms_key(P1 + "\t", "BANK", "B"), sf.sms_key(P1, "\tBANK", "B"))
         # No folding of any kind: case, inner spaces, line breaks, width, accents, scripts.
         for a, b in (("Code ABC", "code abc"), ("a b", "a  b"), ("a\nb", "a b"), ("ＡＢＣ１２３", "ABC123"),
                      ("e\u0301", "\u00e9"), ("您好", "您好！"), ("مرحبا", "مرحبا ـ"), ("テスト", "ﾃｽﾄ")):
@@ -1211,6 +1218,58 @@ class ForwarderTests(Base):
         self.assertEqual(len(sent), 3)
         self.assertEqual(len(self.skip_lines()), 1)
 
+    def test_inbox_rows_are_never_copies_of_each_other(self) -> None:
+        """No hook. Two texts with the same words sent 1 s apart, on a phone whose clock runs 13 h
+        ahead (every row looks written long after it was sent), and two more held back by the
+        network for a day: four rows, four texts. Being late makes a row no copy of another row."""
+        phone = FakePhone("Pixel 7", root=False)
+        phone.inbox.append({"id": 1, "addr": "+15555550190", "date": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        now_ms = int(time.time()) * 1000
+        ahead, day = 13 * 3600 * 1000, 86400 * 1000
+        for msg_id, sent_ms, date in ((2, now_ms - 5000, now_ms - 5000 + ahead), (3, now_ms - 4000, now_ms - 4000 + ahead),
+                                      (4, now_ms - day, now_ms - 3000), (5, now_ms - day + 1000, now_ms - 2000)):
+            phone.inbox.append({"id": msg_id, "addr": "+15555550199", "date": date, "sent": sent_ms, "sub": 10,
+                                "body": "Your code is 9999"})
+        tick(fw)
+        self.assertEqual(len(sent), 4)
+        self.assertEqual(self.skip_lines(), [])
+
+    def test_copies_in_the_other_order_each_find_their_own_text(self) -> None:
+        """Three texts alike sent 2 s apart go out from the hook; their inbox rows come newest
+        first. Each row is the copy of the text with its own sent time, so all three are skipped."""
+        phone = FakePhone("Pixel 7")
+        phone.inbox.append({"id": 1, "addr": "+15555550190", "date": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        t = int(time.time()) * 1000 - 60000
+        text = "Your code is 2468"
+        for ch, at in (("a", t), ("b", t + 2000), ("c", t + 4000)):
+            phone.queue[qname(ch)] = (int(time.time()), hook_json("+15555550189", text, 10, at))
+        tick(fw, inbox=False)
+        self.assertEqual(len(sent), 3)
+        for msg_id, at in ((2, t + 4000), (3, t + 2000), (4, t)):
+            phone.inbox.append({"id": msg_id, "addr": "+15555550189", "date": t + 10000 + msg_id, "sent": at,
+                                "sub": 10, "body": text})
+        tick(fw)
+        self.assertEqual(len(sent), 3)
+        records = fw.records(sf.sms_key(P1, "+15555550189", text))
+        self.assertEqual({r["id"]: r["copy"].split("@")[0] for r in records},
+                         {qname("a")[:12]: "inbox/4", qname("b")[:12]: "inbox/3", qname("c")[:12]: "inbox/2"})
+        # Within 2 s but not the same time: the nearest one still free.
+        phone.queue[qname("d")] = (int(time.time()), hook_json("+15555550189", text, 10, t + 5000))
+        phone.queue[qname("e")] = (int(time.time()), hook_json("+15555550189", text, 10, t + 7000))
+        tick(fw, inbox=False)
+        phone.inbox.append({"id": 5, "addr": "+15555550189", "date": t + 20000, "sent": t + 6500, "sub": 10,
+                            "body": text})
+        tick(fw)
+        self.assertEqual(len(sent), 5)
+        records = fw.records(sf.sms_key(P1, "+15555550189", text))
+        self.assertEqual([r["copy"].split("@")[0] for r in records if r["id"] == qname("e")[:12]], ["inbox/5"])
+
     def test_sent_times_are_forgotten_after_their_time(self) -> None:
         phone = FakePhone("Pixel 7")
         adb = FakeAdb({P1: phone})
@@ -1561,14 +1620,15 @@ class AgentTests(Base):
         self.assertTrue(sf.deliver("Notice", "plain")[0])
         self.assertEqual(self.sent_json(), {"title": "Notice", "body": "plain"})
 
-    def test_deliver_cuts_text_to_2000_characters(self) -> None:
+    def test_deliver_sends_the_whole_text(self) -> None:
+        """The agent tells copies apart by the whole text (it cuts it only for showing): two long
+        texts that differ only after 2000 characters reach it different."""
         for char in ("x", "測", "😀"):
-            self.deliver_with("t", "b", "+15555550123", char * 2050)
-            sent = self.sent_json()
-            self.assertEqual(sent["text"], char * 2000)
-            self.assertEqual(len(sent["text"]), 2000)
-        self.deliver_with("t", "b", "+15555550123", "y" * 2000)
-        self.assertEqual(self.sent_json()["text"], "y" * 2000)
+            self.deliver_with("t", "b", "+15555550123", char * 2050 + "A")
+            self.assertEqual(self.sent_json()["text"], char * 2050 + "A")
+        # Longer than any text a phone takes: cut.
+        self.deliver_with("t", "b", "+15555550123", "y" * (sf.SMS_TEXT_MAX + 5))
+        self.assertEqual(self.sent_json()["text"], "y" * sf.SMS_TEXT_MAX)
 
     def test_sms_ref_names_the_source_and_the_message_there(self) -> None:
         key = sf.sms_key(P1, "+15555550123", "TEST-CODE 000000")
@@ -1600,9 +1660,58 @@ class AgentTests(Base):
         health = sf.read_json(sf.HEALTH)
         self.assertEqual((health["notify_ok"], health["notify_error"]), (True, ""))
         self.assertNotIn("deliver failed", self.log_text())
+        self.assertEqual(self.log_text().count("the agent already has it"), 2)
         tick(fw)
         tick(fw)
         self.assertEqual(len(posts()), 2)
+        # Kept as handled copies, not as messages a later copy could be matched to.
+        for text, sender in (("AGENT-COPY 1", "+15555550123"), ("AGENT-COPY 2", "+15555550124")):
+            self.assertEqual([r["copy"] for r in fw.records(sf.sms_key(P1, sender, text))], [sf.COPY_AT_AGENT])
+
+    def test_a_copy_the_agent_has_stands_for_no_other_text(self) -> None:
+        """The forwarder's own history is gone (a new computer, say) but the agent has the hook's
+        text A. The inbox row of A is answered as a copy. A second text alike to the second that
+        only the hook took (file B) must still go out: the agent's copy stands for nothing."""
+        self.agent.health = (200, {"active_call_count": 0, "language": "en"})
+        stamp = int(time.time()) * 1000 - 5000
+        self.agent.notify = lambda req: (200, {"ok": True, "skipped": "duplicate"} if req.get("ref", "").startswith("inbox:")
+                                         else {"ok": True})
+        phone = FakePhone("Pixel 7")
+        fw = sf.Forwarder(adb=FakeAdb({P1: phone}))
+        tick(fw)
+        phone.inbox.append({"id": 1, "addr": "+15555550123", "date": stamp + 1000, "sent": stamp, "sub": 10,
+                            "body": "SAME-SECOND"})
+        tick(fw)
+        phone.queue[qname("b")] = (int(time.time()), hook_json("+15555550123", "SAME-SECOND", 10, stamp))
+        tick(fw)
+        refs = [d["ref"].split(":")[0] for d in self.agent.sent() if d.get("text") == "SAME-SECOND"]
+        self.assertEqual(refs, ["inbox", "hook"])
+        self.assertEqual(phone.queue, {})
+        self.assertIn("forwarded TESTSERIAL0001 hook=", self.log_text())
+
+    def test_the_original_that_failed_is_sent_again_after_its_copy_was_taken(self) -> None:
+        """The inbox row of A reaches the agent but no channel takes it. Then the hook's file of A
+        comes, and the agent answers it as a copy of the row it keeps. The row is tried again and
+        gets through: the copy does not make the forwarder skip it."""
+        self.agent.health = (200, {"active_call_count": 0, "language": "en"})
+        stamp = int(time.time()) * 1000 - 5000
+        phone = FakePhone("Pixel 7")
+        fw = sf.Forwarder(adb=FakeAdb({P1: phone}))
+        tick(fw)
+        self.agent.notify = (200, {"ok": False})
+        phone.inbox.append({"id": 1, "addr": "+15555550123", "date": stamp + 1000, "sent": stamp, "sub": 10,
+                            "body": "RETRY-ME"})
+        tick(fw)
+        self.assertEqual(fw.state["phones"][P1]["inbox_id"], 0)
+        self.agent.notify = lambda req: (200, {"ok": True, "skipped": "duplicate"} if req.get("ref", "").startswith("hook:")
+                                         else {"ok": True})
+        phone.queue[qname("a")] = (int(time.time()), hook_json("+15555550123", "RETRY-ME", 10, stamp))
+        tick(fw)
+        refs = [d["ref"].split(":")[0] for d in self.agent.sent() if d.get("text") == "RETRY-ME"]
+        self.assertEqual(refs[-2:], ["hook", "inbox"])
+        self.assertEqual((phone.queue, fw.state["phones"][P1]["inbox_id"]), ({}, 1))
+        self.assertIs(sf.read_json(sf.HEALTH)["notify_ok"], True)
+        self.assertIn("forwarded TESTSERIAL0001 inbox=1", self.log_text())
 
     def deliver_with(self, title: str, body: str, sender: str, text: str):
         return sf.deliver(title, body, sender=sender, text=text)

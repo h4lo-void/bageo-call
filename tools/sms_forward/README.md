@@ -46,7 +46,12 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
   sent time, the service centre's stamp in the message (within 2 seconds: the hook and
   the messages app read the same stamp). One forwarded message stands for one copy.
   - Two messages from one source (two inbox rows, two hook files) are always two
-    messages, even with the same words in the same minute.
+    messages, even with the same words in the same second, and however late a row was
+    written (a phone clock that runs ahead makes every row look late). A copy only
+    comes from the other source. With several alike, a copy goes with the one of the
+    same sent time first, else the nearest.
+  - When the agent answers that it already has a message (`skipped: duplicate`), it is
+    done and not sent again, but it stands for no other message.
   - A phone that stays locked after a restart keeps its texts from the messages app
     until it is unlocked, for days if nobody unlocks it. The hook forwards them as they
     arrive; at the unlock Android writes them to the inbox with that day's date and
@@ -57,7 +62,9 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
   - Without a sent time on either side nothing is matched: the message goes out. A
     hook file from an old build of the app (no `ts`) and its inbox copy then both go
     out. Messages forwarded by a version before this one were not remembered this
-    way, so a copy of one of those that reaches the inbox later goes out again.
+    way, so a copy of one of those that reaches the inbox later goes out again (the
+    agent does not match it either: what it kept then does not say its source). This
+    is on purpose: without that proof, guessing could drop a real text.
 - **No backlog.** What is already on a phone when the script first sees it is never
   forwarded: the inbox position starts at the newest message, and hook files already
   waiting are deleted (the messages stay in the phone's inbox).
