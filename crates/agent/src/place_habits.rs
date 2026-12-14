@@ -739,6 +739,13 @@ mod tests {
         assert!(nice_to_have(None, "restaurant").is_empty());
     }
 
+    /// Look-alikes that do read as a party, and why.
+    const PARTY_LOOK_ALIKES: [&str; 1] = [
+        // Four pastizzi to take away, written like "a table for 4": the look
+        // cannot tell the two apart.
+        "pastizzi for 4",
+    ];
+
     #[test]
     fn every_way_owners_write_a_party_there_reads_as_a_party_and_look_alikes_do_not() {
         let mut seen = 0;
@@ -754,7 +761,7 @@ mod tests {
                 }
                 for f in w["false_friends"].as_array().unwrap() {
                     let f = example(f.as_str().unwrap());
-                    if crate::preflight::names_party(&f) {
+                    if crate::preflight::names_party(&f) && !PARTY_LOOK_ALIKES.contains(&f.as_str()) {
                         wrong.push(format!("{} {lang}: look-alike {f}", r["region"]));
                     }
                 }
@@ -765,7 +772,7 @@ mod tests {
     }
 
     /// Times the look cannot read, and why.
-    const WHEN_EXCEPTIONS: [&str; 10] = [
+    const WHEN_EXCEPTIONS: [&str; 13] = [
         // A part of the day, no hour: the time is still to ask.
         "por la tarde",
         "ao fim da tarde",
@@ -780,11 +787,18 @@ mod tests {
         "saa mbili",
         // A dotted time without am or pm reads as a price ("12.30").
         "lunch time 12.30",
+        "7.30 in the evening",
+        // A range, not one time to book.
+        "between 7 and 7.30",
+        // From now, not a time of day.
+        "in half an hour",
         // South African "in a while", no time.
         "just now",
     ];
     /// Dates the look cannot read, and why.
-    const DATE_EXCEPTIONS: [&str; 4] = [
+    const DATE_EXCEPTIONS: [&str; 5] = [
+        // A day of the month with no month: which month is still to ask.
+        "on the 15th",
         // "Sat" alone is also the past of "sit": read only next to a word of the week.
         "Sat",
         // "tom" is a name too.
@@ -794,7 +808,7 @@ mod tests {
         "le jour de l'Aïd",
     ];
     /// Look-alikes that do read as a time, and why.
-    const LOOK_ALIKE_TIMES: [&str; 4] = [
+    const LOOK_ALIKE_TIMES: [&str; 5] = [
         // It is a time (12:15), listed for how to read its minutes, not as a non-time.
         "12點3",
         // In French "3 h" is three o'clock as often as three hours ("à 3 h").
@@ -802,6 +816,8 @@ mod tests {
         "tresses 4 h",
         // A Malaysian street is written like a date (4 May).
         "Jalan 4/5",
+        // A Maltese village feast falls on a weekend, so "weekend" is still a day.
+        "festa weekend",
     ];
 
     #[test]

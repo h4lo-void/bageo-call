@@ -8908,7 +8908,9 @@ mod tests {
         // The owner's date is always named. (today) is the day to speak: the
         // shop's, when that date is not the machine's.
         assert!(s.contains(&before) || s.contains(&after), "{s}");
-        assert_eq!(s.matches("(today)").count(), 1, "{s}");
+        // Their today is one date, marked "(today)" when it is the owner's too.
+        let theirs = s.matches("(today)").count() + s.matches("to them: today)").count();
+        assert_eq!(theirs, 1, "{s}");
     }
 
     /// A date in the list is marked, not a mention of the word in the direction.
