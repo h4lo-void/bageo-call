@@ -1438,7 +1438,7 @@ mod tests {
         let got = std::cell::RefCell::new(None);
         assert!(leave_with(&one, false, Some(plan()), |a, u, v| {
             *got.borrow_mut() = Some((a.to_path_buf(), u.to_path_buf(), v.to_string()));
-            Ok(Box::new(|| panic!("not stopped")) as CallOff)
+            Ok(Box::new(|| -> () { panic!("not stopped") }) as CallOff)
         }));
         assert_eq!(got.into_inner(), Some((t.place.app_dir.clone(), t.place.updates(), NEW.to_string())));
         assert!(one.is_on() && t.place.app_dir.join("_").exists());
@@ -1485,7 +1485,7 @@ mod tests {
         // after all takes every call again.
         notes(&t);
         one.close();
-        assert!(leave_with(&one, false, Some(plan()), |_, _, _| Ok(Box::new(|| panic!("not stopped")) as CallOff)));
+        assert!(leave_with(&one, false, Some(plan()), |_, _, _| Ok(Box::new(|| -> () { panic!("not stopped") }) as CallOff)));
         assert!(!one.call_arrives());
         one.reopen();
         assert!(one.call_arrives());
