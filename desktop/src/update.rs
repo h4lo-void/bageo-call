@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! After Bageo updated itself (the Windows setup it started, see
-//! crates/agent/src/update_program.rs): while its `pending.json` is in the
-//! data folder, this program waits up to [CHECK_FOR] for Bageo to answer as
-//! the new version. It does: the note goes. It does not: the owner is asked
-//! whether to put the previous version back ([put_back]: the program files
-//! kept in the program folder's `rollback` folder; the data folder is not
-//! touched). The setup starts this program again with `--after-update`; the
-//! check runs whenever the note is there, so it also runs at the next start
-//! after a setup that failed (that one starts nothing). `--rollback` puts the
+//! After Bageo updated itself (on Windows the new version staged beside it
+//! and renamed into place, see crates/agent/src/update_program.rs and
+//! update_swap.rs): while its `pending.json` is in the data folder, this
+//! program waits up to [CHECK_FOR] for Bageo to answer as the new version.
+//! It does: the note goes. It does not: the owner is asked whether to put
+//! the previous version back ([put_back]: the program files kept in the
+//! program folder's `rollback` folder; the data folder is not touched). The
+//! swap starts this program again (`--after-update` once the new version is
+//! in place); the check runs whenever the note is there, so it also runs at
+//! the next start after a swap that was stopped. `--rollback` puts the
 //! previous version back before Bageo starts.
 //!
-//! Before that, while the setup waits: Bageo closes itself and writes
-//! `closing.json` first ([read_closing]). This program then lets it close
-//! without stopping it or starting it again, and closes too ([close_for_update]),
-//! so that the setup can replace both; a call that began in that moment
-//! keeps Bageo, which then removes its note, and this program stays. Only a
-//! note written since this program started counts: the one the setup started
-//! it after is older.
+//! Before that, once the new version is staged: Bageo closes itself and
+//! writes `closing.json` first ([read_closing]). This program then lets it
+//! close without stopping it or starting it again, and closes too
+//! ([close_for_update]), so that the swap can replace both; a call that
+//! began in that moment keeps Bageo, which then removes its note, and this
+//! program stays. Only a note written since this program started counts.
 //!
 //! On a Mac the previous version is the whole `Bageo.app.old` beside the app
 //! ([put_back_app]): the two are swapped by renaming, never copied over, and
@@ -40,13 +40,13 @@ use crate::state::Shared;
 pub const ROLLBACK_ARG: &str = "--rollback";
 const UPDATES_DIR: &str = "updates";
 const PENDING_FILE: &str = "pending.json";
-/// Written by Bageo once the setup of its update runs (`CLOSING_FILE` in
-/// crates/agent/src/update_program.rs); the setup removes it.
+/// Written by Bageo once it closes for its update (`CLOSING_FILE` in
+/// crates/agent/src/update_program.rs); the swap removes it.
 const CLOSING_FILE: &str = "closing.json";
 /// A `closing.json` older than this is left over, not heeded.
 const CLOSING_FRESH_SECS: i64 = 120;
 /// How long Bageo gets to close itself before this program closes anyway
-/// (Bageo is then left running and the setup gives up).
+/// (Bageo is then left running and the swap gives up).
 const LET_CLOSE_FOR: Duration = Duration::from_secs(60);
 const CLOSING_EVERY: Duration = Duration::from_secs(1);
 /// How long Bageo takes to decide whether it closes after its note (a call
@@ -684,32 +684,42 @@ mod tests {
         assert_eq!(read_closing(&d.0, start, now), None, "not json");
     }
 
-    /// Bageo's own update: the setup has no AppMutex, closes nothing (Bageo
-    /// passes /NOCLOSEAPPLICATIONS, which turns off CloseApplications), waits
-    /// for Bageo with a limit before it replaces a file and, when it does not
-    /// get to the end, starts the status app again. Run by hand it still
-    /// closes a running Bageo.
+    /// Bageo's own update (/BAGEOSTAGE=1): the setup has no AppMutex, closes
+    /// nothing (Bageo passes /NOCLOSEAPPLICATIONS) and writes every file
+    /// into `{app}\_` instead of over the running Bageo, marking the stage
+    /// whole last; one that does not get to the end removes what it wrote,
+    /// and nothing starts the status app (Bageo never stopped). Run by hand
+    /// it installs into the program folder and still closes a running Bageo.
     #[test]
-    fn the_setup_waits_for_bageo_instead_of_closing_it() {
+    fn the_update_setup_writes_beside_the_running_bageo() {
         let iss = include_str!("../installer/bageo.iss");
         let code: Vec<&str> = iss.lines().map(str::trim).filter(|l| !l.starts_with(';')).collect();
         assert!(!code.iter().any(|l| l.starts_with("AppMutex")));
         assert!(code.contains(&"CloseApplications=force"), "run by hand");
+        let files: Vec<&&str> = code.iter().filter(|l| l.starts_with("Source:")).collect();
+        assert!(!files.is_empty() && files.iter().all(|l| l.contains("DestDir: \"{code:GetDestDir}\"")), "{files:?}");
         for part in [
+            "{param:BAGEOSTAGE|0}",
+            "function GetDestDir(",
+            "ExpandConstant('{app}\\_')",
             "function PrepareToInstall(",
-            "CloseWaitSeconds",
-            "\\agent.exe",
-            "\\bageo-status.exe",
-            "fmOpenReadWrite or fmShareDenyNone",
-            "closing.json",
-            "pending.json",
-            "procedure DeinitializeSetup()",
+            "DelTree(StageDir, True, True, True)",
             "ssPostInstall",
+            "'\\.bageo-staged', '{#NumVersion}'",
+            "procedure DeinitializeSetup()",
+            "Name: \"{app}\\_\"",
+            "Name: \"{app}\\_old\"",
         ] {
             assert!(iss.contains(part), "{part}");
         }
+        // Nothing of the update closes, waits for or starts Bageo.
+        for gone in ["BAGEORELAUNCH", "--after-update", "ExecAsOriginalUser", "closing.json"] {
+            assert!(!code.iter().any(|l| l.contains(gone)), "{gone}");
+        }
         let prepare = iss.split("function PrepareToInstall(").nth(1).unwrap();
-        assert!(prepare.find("if not RelaunchRequested() then").unwrap() < prepare.find("while BageoRunning(").unwrap(), "only the update waits");
+        assert!(prepare.find("if not Staging() then").unwrap() < prepare.find("DelTree(").unwrap(), "a manual setup removes nothing");
+        let dest = iss.split("function GetDestDir(").nth(1).unwrap().split("end;").next().unwrap();
+        assert!(dest.contains("if Staging() then") && dest.contains("ExpandConstant('{app}')"), "{dest}");
     }
 
     #[test]

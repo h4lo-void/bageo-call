@@ -28,24 +28,30 @@
 //!   hashed as it comes in; a wrong size or checksum, a cut connection or a
 //!   stop leaves nothing behind. Only a whole, matching file is renamed to
 //!   `incoming-<ver>.exe`.
-//! - Then the program files next to Bageo are copied to `{app}\rollback\`
-//!   (the status app puts them back when the new version does not come up),
-//!   `{data}/updates/pending.json` says what is being installed, and the setup
-//!   starts on its own ([SETUP_ARGS]). Bageo closes itself, as VS Code does:
-//!   [CLOSING_FILE] tells the status app to let it close and to close too,
-//!   and a moment later ([CLOSE_AFTER], so the answer reaches the page) a
-//!   last look for calls decides: none, and the server stops at once and the
-//!   program ends ([closed]); a call that began in that moment keeps Bageo
-//!   and the status app running ([close_or_stay]). The
-//!   setup closes nothing: it waits for both to be gone (at most two minutes,
-//!   else it stops with nothing replaced and the reason in its log,
-//!   desktop/installer/bageo.iss), replaces the program files (the data
-//!   folder is not part of it) and starts the status app with
-//!   `--after-update`, which checks the version. A setup that does not get
-//!   to the end (any exit code but 0) starts the status app again too, which
-//!   then offers to roll back while `pending.json` is there.
-//! - At start-up ([clear_at_start]) unfinished downloads and setups go;
-//!   `pending.json` goes once this Bageo is the version it named.
+//! - Then the setup starts on its own ([SETUP_ARGS]) and, as VS Code's
+//!   background update does, only writes the new version beside the running
+//!   one, into the program folder's `_` ([crate::update_swap]); Bageo keeps
+//!   running and taking calls meanwhile. A setup that fails, is stopped or
+//!   does not end within [Waits::stage_for] changes nothing: its stage goes
+//!   and Bageo stays as it is ([finish]).
+//! - Once the stage is whole: while a call is going on the swap waits (at
+//!   most [Waits::postpone_for], then the update is given up). Then the
+//!   program files are copied to `{app}\rollback\` (the status app puts them
+//!   back when the new version does not come up), `{data}/updates/pending.json`
+//!   says what is being installed, and Bageo closes itself: [CLOSING_FILE]
+//!   tells the status app to let it close and to close too, and a moment
+//!   later ([CLOSE_AFTER]) a last look for calls decides. A call keeps both
+//!   running and the swap waits again. None: every way in (the console, port
+//!   80, the phones' Wi-Fi entry) stops taking connections and a phone
+//!   connection takes no new call ([closed]); the calls are looked at once
+//!   more ([leave]) and, still none, the swap program starts and Bageo ends.
+//!   A call found then calls the update off and Bageo listens again.
+//! - The swap program ([crate::update_swap::apply]) waits for Bageo and the
+//!   status app to be gone, renames the staged files into place (a rename
+//!   that fails puts the old ones back) and starts the status app again,
+//!   with `--after-update` after a swap, which checks the version.
+//! - At start-up ([clear_at_start]) unfinished downloads, stages and setups
+//!   go; `pending.json` goes once this Bageo is the version it named.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,18 +91,45 @@ pub(crate) const UPDATES_DIR: &str = "updates";
 pub(crate) const PENDING_FILE: &str = "pending.json";
 /// In the program folder: the program files as they were before the setup.
 pub(crate) const ROLLBACK_DIR: &str = "rollback";
-const INCOMING_PREFIX: &str = "incoming-";
-/// In the data folder's `updates`, once the setup runs: the status app lets
-/// Bageo close and closes too (desktop/src/update.rs); the setup removes it
-/// once both are gone.
+pub(crate) const INCOMING_PREFIX: &str = "incoming-";
+/// In the data folder's `updates`, once Bageo closes for its update: the
+/// status app lets Bageo close and closes too (desktop/src/update.rs); the
+/// swap (Windows, crate::update_swap) removes it once both are gone.
 pub(crate) const CLOSING_FILE: &str = "closing.json";
-/// How long Bageo stays after the setup started: the answer reaches the page.
+/// How long Bageo stays after its note to the status app, before the last
+/// look for calls (on a Mac: after the swap started, so the answer reaches the page).
 const CLOSE_AFTER: Duration = Duration::from_secs(3);
 /// How the setup is started: no window or question, no restart of Windows,
-/// nothing closed by the setup (Bageo closes itself and the setup waits for
-/// it), the status app started again after (`RelaunchRequested` in
-/// desktop/installer/bageo.iss). `/LOG=` follows.
-pub(crate) const SETUP_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"];
+/// nothing closed by the setup, the new version written beside the running
+/// one (`Staging` in desktop/installer/bageo.iss). `/LOG=` follows.
+pub(crate) const SETUP_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEOSTAGE=1"];
+/// A Windows update between its start and the swap (or its end): no other
+/// one is started.
+static STAGING: AtomicBool = AtomicBool::new(false);
+/// How long Bageo waits for each step of a Windows update after the setup started.
+pub(crate) struct Waits {
+    /// For the setup to write the stage.
+    pub(crate) stage_for: Duration,
+    /// How often the setup is looked at.
+    pub(crate) poll: Duration,
+    /// While a call is going on: how often to look again.
+    pub(crate) postpone_every: Duration,
+    /// While calls go on: how long before the update is given up.
+    pub(crate) postpone_for: Duration,
+    /// After [CLOSING_FILE]: before the last look for calls.
+    pub(crate) close_after: Duration,
+}
+
+const WAITS: Waits = Waits {
+    stage_for: Duration::from_secs(10 * 60),
+    poll: Duration::from_secs(1),
+    postpone_every: Duration::from_secs(30),
+    postpone_for: Duration::from_secs(60 * 60),
+    close_after: CLOSE_AFTER,
+};
+/// Between closing every way in and the last look for calls: a call that
+/// was just starting is counted.
+const SETTLE: Duration = Duration::from_secs(1);
 const BAGEO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How a press of "update" for Bageo itself ended ([Outcome::code]).
@@ -400,11 +433,12 @@ fn write_closing(dir: &Path, to: &str, now: i64) -> std::io::Result<()> {
 struct Closing {
     on: AtomicBool,
     wake: tokio::sync::Notify,
+    back: tokio::sync::Notify,
 }
 
 impl Closing {
     const fn new() -> Self {
-        Closing { on: AtomicBool::new(false), wake: tokio::sync::Notify::const_new() }
+        Closing { on: AtomicBool::new(false), wake: tokio::sync::Notify::const_new(), back: tokio::sync::Notify::const_new() }
     }
 
     fn is_on(&self) -> bool {
@@ -416,6 +450,12 @@ impl Closing {
         self.wake.notify_waiters();
     }
 
+    /// Bageo stays after all: every way in opens again.
+    fn reopen(&self) {
+        self.on.store(false, Ordering::SeqCst);
+        self.back.notify_waiters();
+    }
+
     async fn closed(&self) {
         let woken = self.wake.notified();
         tokio::pin!(woken);
@@ -425,32 +465,81 @@ impl Closing {
         }
         woken.await;
     }
+
+    async fn reopened(&self) {
+        let woken = self.back.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        if !self.is_on() {
+            return;
+        }
+        woken.await;
+    }
 }
 
 static CLOSING: Closing = Closing::new();
 
-/// Bageo is closing for its update.
+/// Bageo is closing for its update: no way in takes a connection and a
+/// phone connection takes no new call.
 pub(crate) fn closing() -> bool {
     CLOSING.is_on()
 }
 
 /// Ends the moment Bageo is to close for its update (no polling, so no call
-/// can begin between the decision and the server stopping): the server
-/// stops with it (`cli_main`), then the program ends.
+/// can begin between the decision and the ways in closing): the console's
+/// server, port 80 and the phones' Wi-Fi entry stop with it (`cli_main`).
 pub(crate) async fn closed() {
     CLOSING.closed().await
 }
 
-/// Right before the program ends for its update, once the server stopped:
-/// whether a call is going on all the same (it began between the last check
-/// and the server stopping). The program ends anyway, its server being gone;
-/// the log says so.
-pub(crate) async fn call_at_exit(state: &CallsState) -> bool {
-    let busy = crate::calls_http::busy_with_calls(state).await;
-    if busy {
-        tracing::warn!("program update: a call is going on as Bageo closes for its update; it ends with Bageo");
+/// Ends once Bageo stays after all ([leave]): the ways in [closed] stopped
+/// listen again.
+pub(crate) async fn reopened() {
+    CLOSING.reopened().await
+}
+
+/// What ends Bageo for its update once every way in is closed: the swap
+/// program to start (Windows) or the swap that waits for Bageo (Mac).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Leave {
+    Windows { app: PathBuf, updates: PathBuf, version: String },
+    Mac { updates: PathBuf, copy: Option<PathBuf> },
+}
+
+static LEAVE: std::sync::Mutex<Option<Leave>> = std::sync::Mutex::new(None);
+
+/// Right before the program ends for its update, once every way in is
+/// closed: the calls are looked at once more. True when Bageo ends now (the
+/// swap program started); false when it stays, the update called off and
+/// every way in open again (`cli_main` listens again).
+pub(crate) async fn leave(state: &CallsState) -> bool {
+    tokio::time::sleep(SETTLE).await;
+    let busy = crate::calls_http::busy_with_calls(state).await || dial_soon(state);
+    let plan = LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    leave_with(&CLOSING, busy, plan, crate::update_swap::spawn_apply)
+}
+
+/// [leave] with the calls looked at (`busy`), the plan and the way the
+/// swap program starts given.
+fn leave_with(closing: &Closing, busy: bool, plan: Option<Leave>, spawn: impl FnOnce(&Path, &Path, &str) -> std::io::Result<()>) -> bool {
+    let why = match (&plan, busy) {
+        (Some(Leave::Windows { app, updates, version }), false) => match spawn(app.as_path(), updates.as_path(), version.as_str()) {
+            Ok(()) => return true,
+            Err(e) => format!("the swap program did not start ({e})"),
+        },
+        (Some(Leave::Mac { .. }) | None, false) => return true,
+        (_, true) => "a call is going on".to_string(),
+    };
+    match plan {
+        Some(Leave::Windows { app, updates, .. }) => crate::update_swap::give_up(&app, &updates),
+        Some(Leave::Mac { updates, copy }) => {
+            close_or_stay(true, false, &updates, copy.as_deref());
+        }
+        None => {}
     }
-    busy
+    tracing::warn!("program update: {why} as Bageo was to close; the update is called off and Bageo stays");
+    closing.reopen();
+    false
 }
 
 /// A program file of the folder: a program or a library, never the
@@ -551,7 +640,7 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
         return Answer::of(Outcome::BusyCall);
     }
     let Some(_one) = Running::take() else { return Answer::of(Outcome::Busy) };
-    if pending_fresh(&place.updates(), now) {
+    if STAGING.load(Ordering::SeqCst) || pending_fresh(&place.updates(), now) {
         return Answer::of(Outcome::Busy);
     }
     let result = async {
@@ -567,31 +656,22 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
         };
         let fail_after = |s: Stop| {
             let _ = std::fs::remove_file(&setup);
-            let _ = std::fs::remove_file(place.updates().join(PENDING_FILE));
             s
         };
         if busy().await {
             return Err(fail_after(stop(Outcome::BusyCall, "a call began during the download")));
         }
-        make_rollback(&place.app_dir).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot copy the program files to {ROLLBACK_DIR}: {e}"))))?;
-        let pending = Pending { from: BAGEO_VERSION.into(), to: version.clone(), at: now, sha256: signed.sha256.clone(), file: signed.file.clone() };
-        write_pending(&place.updates(), &pending).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot write {PENDING_FILE}: {e}"))))?;
+        // A stage left by a setup that was stopped is never used ([finish]).
+        let _ = std::fs::remove_dir_all(place.app_dir.join(crate::update_swap::STAGE_DIR));
         let log = place.updates().join(format!("setup-{version}.log"));
+        // The setup only writes the stage; Bageo keeps running ([finish]).
         launch(&setup, &log).map_err(|e| fail_after(stop(Outcome::Failed, format!("the setup did not start: {e}"))))?;
-        // The setup runs and waits for Bageo: from here Bageo closes, even
-        // when the status app cannot be told (it then starts Bageo again, the
-        // setup gives up and nothing is replaced).
-        // Its time is now, not when the press began: the status app heeds
-        // only a fresh note, and the download may have taken minutes.
-        if let Err(e) = write_closing(&place.updates(), &version, chrono::Utc::now().timestamp()) {
-            tracing::warn!("program update: cannot write {CLOSING_FILE}: {e}");
-        }
         Ok::<String, Stop>(version)
     }
     .await;
     match result {
         Ok(version) => {
-            tracing::info!("program update: the setup of Bageo {version} runs; Bageo closes and comes back as {version}");
+            tracing::info!("program update: the setup of Bageo {version} writes it beside this one; Bageo runs on until it is ready");
             Answer { outcome: Outcome::Started, version: Some(version) }
         }
         Err(Stop(outcome, why)) => {
@@ -599,6 +679,122 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
             Answer::of(outcome)
         }
     }
+}
+
+/// How the wait for a Windows update after its setup started ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Finish {
+    /// The stage is whole and no call is going on: Bageo closes for the swap.
+    Close,
+    /// The setup failed, was stopped or did not end in time.
+    SetupFailed,
+    /// The setup ended without a whole stage of this version.
+    NotStaged,
+    /// Calls went on for [Waits::postpone_for].
+    GaveUp,
+    /// The copy to roll back to or a note could not be written.
+    Failed,
+}
+
+/// The SHA-256 of a file, read in pieces; empty when it cannot be read.
+fn file_sha256(path: &Path) -> String {
+    use std::io::Read as _;
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => return format!("{:x}", hasher.finalize()),
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return String::new(),
+        }
+    }
+}
+
+/// After the setup of `version` started ([run]): Bageo keeps running while
+/// it writes the stage. `setup` says whether it ended and with what exit
+/// code; one that fails, or does not end within [Waits::stage_for]
+/// (`stop_setup` then stops it), gives the update up with nothing replaced.
+/// A whole stage waits for the calls (`busy`) to end, at most
+/// [Waits::postpone_for]; then the copy to roll back to, `pending.json` and
+/// [CLOSING_FILE] are written and, after [Waits::close_after], the calls are
+/// looked at once more: one going on removes the note (the status app keeps
+/// Bageo) and the wait starts again. [Finish::Close]: Bageo closes now.
+pub(crate) async fn finish<B: std::future::Future<Output = bool>>(
+    place: &Place,
+    version: &str,
+    waits: &Waits,
+    setup: impl Fn() -> Option<Option<i32>>,
+    stop_setup: impl FnOnce(),
+    busy: impl Fn() -> B,
+) -> Finish {
+    let updates = place.updates();
+    let give_up = |why: &str, f: Finish| {
+        tracing::warn!("program update: {why}; nothing was replaced, Bageo stays as it is");
+        crate::update_swap::give_up(&place.app_dir, &updates);
+        f
+    };
+    let began = tokio::time::Instant::now();
+    let code = loop {
+        if let Some(code) = setup() {
+            break code;
+        }
+        if began.elapsed() >= waits.stage_for {
+            stop_setup();
+            return give_up(&format!("the setup did not end within {} s", waits.stage_for.as_secs()), Finish::SetupFailed);
+        }
+        tokio::time::sleep(waits.poll).await;
+    };
+    if code != Some(0) {
+        return give_up(&format!("the setup ended with {code:?}"), Finish::SetupFailed);
+    }
+    if let Err(e) = crate::update_swap::stage_ready(&place.app_dir, version) {
+        return give_up(&format!("the setup left no whole stage ({e})"), Finish::NotStaged);
+    }
+    tracing::info!("program update: Bageo {version} is ready beside this one");
+    let sha256 = file_sha256(&updates.join(format!("{INCOMING_PREFIX}{version}.exe")));
+    let waiting = tokio::time::Instant::now();
+    let mut said = false;
+    loop {
+        if busy().await {
+            if waiting.elapsed() >= waits.postpone_for {
+                return give_up(&format!("calls went on for {} s", waits.postpone_for.as_secs()), Finish::GaveUp);
+            }
+            if !said {
+                tracing::info!("program update: a call is going on; Bageo {version} goes in once the line is free");
+                said = true;
+            }
+            tokio::time::sleep(waits.postpone_every).await;
+            continue;
+        }
+        if let Err(e) = make_rollback(&place.app_dir) {
+            return give_up(&format!("cannot copy the program files to {ROLLBACK_DIR} ({e})"), Finish::Failed);
+        }
+        let now = chrono::Utc::now().timestamp();
+        let pending = Pending { from: BAGEO_VERSION.into(), to: version.into(), at: now, sha256: sha256.clone(), file: setup_name(version) };
+        if let Err(e) = write_pending(&updates, &pending) {
+            return give_up(&format!("cannot write {PENDING_FILE} ({e})"), Finish::Failed);
+        }
+        // Its time is now: the status app heeds only a fresh note.
+        if let Err(e) = write_closing(&updates, version, now) {
+            return give_up(&format!("cannot write {CLOSING_FILE} ({e})"), Finish::Failed);
+        }
+        tokio::time::sleep(waits.close_after).await;
+        if busy().await {
+            // The status app sees the note go and keeps Bageo.
+            let _ = std::fs::remove_file(updates.join(CLOSING_FILE));
+            let _ = std::fs::remove_file(updates.join(PENDING_FILE));
+            tracing::info!("program update: a call began as Bageo was to close; it stays and the swap waits");
+            continue;
+        }
+        return Finish::Close;
+    }
+}
+
+/// Where a Windows update of the Bageo that runs puts its files.
+fn windows_place(state: &CallsState) -> Place {
+    let app_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+    Place { data_dir: whole_path(Path::new(&state.settings.calls_data_dir)), app_dir: whole_path(&app_dir), max_bytes: MAX_SETUP_BYTES }
 }
 
 /// What the setup is started with: [SETUP_ARGS], then `/LOG=<log>`.
@@ -677,10 +873,10 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
         mac::start(state).await
     } else {
         let state = state.clone();
+        let state = state.clone();
         let task = tokio::spawn(async move {
             let gate = Gate { kind: crate::updates::install_kind(), password_set: crate::updates::password_set(&state) };
-            let app_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
-            let place = Place { data_dir: whole_path(Path::new(&state.settings.calls_data_dir)), app_dir, max_bytes: MAX_SETUP_BYTES };
+            let place = windows_place(&state);
             let busy = || {
                 let state = state.clone();
                 async move { crate::calls_http::busy_with_calls(&state).await || dial_soon(&state) }
@@ -689,7 +885,31 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
         });
         task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed))
     };
-    if answer.outcome == Outcome::Started {
+    if answer.outcome == Outcome::Started && !on_mac {
+        // The setup writes the stage; Bageo runs on until the swap.
+        STAGING.store(true, Ordering::SeqCst);
+        let after = state.clone();
+        let version = answer.version.clone().unwrap_or_default();
+        tokio::spawn(async move {
+            let place = windows_place(&after);
+            let busy = || {
+                let state = after.clone();
+                async move { crate::calls_http::busy_with_calls(&state).await || dial_soon(&state) }
+            };
+            let stop_setup = || {
+                if let Some(c) = SETUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+                    let _ = c.kill();
+                }
+            };
+            let done = finish(&place, &version, &WAITS, || setup_ended().map(|s| s.code()), stop_setup, busy).await;
+            if done == Finish::Close {
+                *LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Leave::Windows { app: place.app_dir.clone(), updates: place.updates(), version: version.clone() });
+                tracing::info!("program update: Bageo closes for the swap to {version}");
+                CLOSING.close();
+            }
+            STAGING.store(false, Ordering::SeqCst);
+        });
+    } else if answer.outcome == Outcome::Started {
         let after = state.clone();
         let updates = whole_path(Path::new(&after.settings.calls_data_dir)).join(UPDATES_DIR);
         let mac_copy = if on_mac { mac::copy_of_this_app() } else { None };
@@ -699,6 +919,7 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
             let busy = crate::calls_http::busy_with_calls(&after).await || dial_soon(&after);
             if close_or_stay(busy, ended.is_some(), &updates, mac_copy.as_deref()) {
                 tracing::info!("program update: Bageo closes for its update");
+                *LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Leave::Mac { updates: updates.clone(), copy: mac_copy.clone() });
                 CLOSING.close();
             } else if let Some(code) = ended {
                 tracing::warn!("program update: the update ended before Bageo closed ({code}); nothing was replaced, Bageo stays");
@@ -710,12 +931,11 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     answer
 }
 
-/// Right before Bageo closes for its update; nothing has stopped Bageo
-/// before this, and nothing does after: the setup (Windows) or the swap
-/// (Mac) only waits for it to end. A call that began since the update
-/// started keeps Bageo running: its [CLOSING_FILE] goes, so the status app
-/// keeps Bageo too, and the setup, which waits for Bageo, gives up with
-/// nothing replaced. On a Mac (`mac_copy`, the new app beside the app)
+/// Right before a Mac's Bageo closes for its update (and in [leave] when a
+/// call keeps it); nothing has stopped Bageo before this, and nothing does
+/// after: the swap only waits for it to end. A call that began since the
+/// update started keeps Bageo running: its [CLOSING_FILE] goes, so the
+/// status app keeps Bageo too. On a Mac (`mac_copy`, the new app beside the app)
 /// `pending.json` goes too, which calls the swap off, and so does the new
 /// copy. A setup or swap that already ended (whatever its exit code: it ends
 /// early only when it fails) keeps Bageo too, and its download and
@@ -764,6 +984,7 @@ pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    crate::update_swap::clear_at_start(app_dir, &dir);
     mac::clear_at_start(data_dir, app_dir, chrono::Utc::now().timestamp());
 }
 
@@ -894,40 +1115,36 @@ mod tests {
         assert!(launched.lock().unwrap().is_empty(), "{what}: nothing started");
     }
 
-    /// The signed list leads to the setup: downloaded whole and checked, the
-    /// program files copied to roll back to (not the data, .env or the
-    /// uninstaller), `pending.json` written, the setup started with its log;
-    /// the release number is remembered.
+    /// The signed list leads to the setup: downloaded whole and checked and
+    /// started with its log to write the new version beside this one; the
+    /// release number is remembered. Nothing tells Bageo to close yet, and
+    /// nothing is copied or noted before the stage is whole ([finish]).
     #[tokio::test]
     async fn a_signed_newer_release_is_downloaded_kept_and_started() {
         let k = key();
         let s = good(&k);
         let t = setup();
+        std::fs::create_dir_all(t.place.app_dir.join("_").join("docs")).unwrap();
         let (a, launched) = press(&windows(), &src(&s, &[&k], &t.trust), &t.place, false).await;
         assert_eq!(a, Answer { outcome: Outcome::Started, version: Some(NEW.into()) });
         let exe = t.place.updates().join(format!("incoming-{NEW}.exe"));
         assert_eq!(std::fs::read(&exe).unwrap(), SETUP);
         assert!(!t.place.updates().join(format!("incoming-{NEW}.exe.part")).exists());
         assert_eq!(*launched.lock().unwrap(), vec![(exe, t.place.updates().join(format!("setup-{NEW}.log")))]);
-        let p = read_pending(&t.place.updates()).unwrap();
-        assert_eq!((p.from.as_str(), p.to.as_str(), p.sha256.as_str(), p.file.as_str()), (BAGEO_VERSION, NEW, sha(SETUP).as_str(), setup_name(NEW).as_str()));
-        let mut kept: Vec<String> = std::fs::read_dir(t.place.app_dir.join(ROLLBACK_DIR)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        kept.sort();
-        assert_eq!(kept, ["WebView2Loader.dll", "agent.exe", "bageo-status.exe"]);
-        assert_eq!(std::fs::read_to_string(t.place.app_dir.join(ROLLBACK_DIR).join("agent.exe")).unwrap(), "old agent");
+        assert!(!t.place.app_dir.join("_").exists(), "a stage left from before is not used");
+        for f in [PENDING_FILE, CLOSING_FILE] {
+            assert!(!t.place.updates().join(f).exists(), "{f}");
+        }
+        assert!(!t.place.app_dir.join(ROLLBACK_DIR).exists());
         assert_eq!(update_trust::load(&t.trust).unwrap().seen(PROGRAM), signing::program_seq(NEW).unwrap());
         assert_eq!(s.asked(".exe"), 1);
         assert_eq!(a.result_json("bageo@99.1.0"), json!({ "id": "bageo@99.1.0", "result": "started", "version": NEW }));
-        // The status app is told to let Bageo close: the setup closes nothing.
-        let note: Value = serde_json::from_slice(&std::fs::read(t.place.updates().join(CLOSING_FILE)).unwrap()).unwrap();
-        assert_eq!(note["to"], NEW);
-        assert!((now() - note["at"].as_i64().unwrap()).abs() < 60);
         let log = t.place.updates().join(format!("setup-{NEW}.log"));
         let mut want_log = std::ffi::OsString::from("/LOG=");
         want_log.push(&log);
         assert_eq!(
             setup_args(&log),
-            ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"].map(std::ffi::OsString::from).into_iter().chain([want_log]).collect::<Vec<_>>()
+            ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEOSTAGE=1"].map(std::ffi::OsString::from).into_iter().chain([want_log]).collect::<Vec<_>>()
         );
         // A data folder given relative to Bageo's folder: the setup, which
         // runs in a folder of its own, still gets its log's whole path.
@@ -935,27 +1152,179 @@ mod tests {
         let mut whole = std::ffi::OsString::from("/LOG=");
         whole.push(std::env::current_dir().unwrap().join(&relative));
         assert_eq!(setup_args(&relative).last(), Some(&whole));
-        assert!(!closing(), "only start() closes Bageo, after the answer");
-        // Pressed again right away: the setup may still be running.
-        let (again, launched) = press(&windows(), &src(&good(&k), &[&k], &t.trust), &t.place, false).await;
-        assert_eq!(again.outcome, Outcome::Busy);
-        assert!(launched.lock().unwrap().is_empty());
-        // Right before Bageo closes, nothing new: it closes, the note stays.
+        assert!(!closing(), "only start() closes Bageo, once the stage is whole");
+        assert!(setup_ended().is_none(), "no setup started in a test");
+    }
+
+    /// The program folder of [setup] with a whole stage of 99.1.0, as the
+    /// setup leaves it, and its download.
+    fn staged(t: &Setup) {
+        let stage = t.place.app_dir.join("_");
+        std::fs::create_dir_all(&stage).unwrap();
+        for (name, body) in [("agent.exe", "new agent"), ("bageo-status.exe", "new status"), (".bageo-staged", NEW)] {
+            std::fs::write(stage.join(name), body).unwrap();
+        }
+        std::fs::create_dir_all(t.place.updates()).unwrap();
+        std::fs::write(t.place.updates().join(format!("incoming-{NEW}.exe")), SETUP).unwrap();
+    }
+
+    /// Calls answered one after another (the last one repeats), and how many were asked.
+    fn calls(seq: &[bool]) -> (impl Fn() -> std::future::Ready<bool> + '_, Arc<std::sync::atomic::AtomicUsize>) {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let a = asked.clone();
+        (
+            move || {
+                let i = a.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(seq[i.min(seq.len() - 1)])
+            },
+            asked,
+        )
+    }
+
+    const TEST_WAITS: Waits = Waits {
+        stage_for: Duration::from_secs(600),
+        poll: Duration::from_secs(1),
+        postpone_every: Duration::from_secs(30),
+        postpone_for: Duration::from_secs(3600),
+        close_after: Duration::from_secs(3),
+    };
+
+    /// While the setup writes the stage Bageo runs on; a whole stage waits
+    /// for the calls to end (a call that begins in the last moment puts the
+    /// close off again), then the copy to roll back to, `pending.json` and
+    /// the note to the status app are written and Bageo closes.
+    #[tokio::test(start_paused = true)]
+    async fn a_whole_stage_waits_for_the_calls_then_bageo_closes() {
+        let t = setup();
+        staged(&t);
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let setup_state = || (looks.fetch_add(1, Ordering::SeqCst) >= 5).then_some(Some(0));
+        // Busy twice, free, then busy again at the last look, then free.
+        let (busy, asked) = calls(&[true, true, false, true, false, false]);
+        let began = tokio::time::Instant::now();
+        let done = finish(&t.place, NEW, &TEST_WAITS, setup_state, || panic!("not stopped"), busy).await;
+        assert_eq!(done, Finish::Close);
+        assert_eq!(asked.load(Ordering::SeqCst), 6);
+        assert!(began.elapsed() >= Duration::from_secs(5 + 2 * 30 + 2 * 3), "{:?}", began.elapsed());
         let updates = t.place.updates();
-        assert!(close_or_stay(false, false, &updates, None));
-        assert!(updates.join(CLOSING_FILE).exists() && updates.join(PENDING_FILE).exists());
-        // A call that began since: Bageo stays and so does the status app
-        // (the note goes); the setup, still waiting, gives up on its own.
-        assert!(!close_or_stay(true, false, &updates, None));
-        assert!(!updates.join(CLOSING_FILE).exists());
-        assert!(updates.join(PENDING_FILE).exists() && updates.join(format!("incoming-{NEW}.exe")).exists());
-        // The setup already ended (it failed): Bageo stays, nothing of the update is left.
-        std::fs::write(updates.join(CLOSING_FILE), "{}").unwrap();
-        assert!(!close_or_stay(false, true, &updates, None));
-        for f in [CLOSING_FILE.to_string(), PENDING_FILE.to_string(), format!("incoming-{NEW}.exe")] {
+        let p = read_pending(&updates).unwrap();
+        assert_eq!((p.from.as_str(), p.to.as_str(), p.sha256.as_str(), p.file.as_str()), (BAGEO_VERSION, NEW, sha(SETUP).as_str(), setup_name(NEW).as_str()));
+        let note: Value = serde_json::from_slice(&std::fs::read(updates.join(CLOSING_FILE)).unwrap()).unwrap();
+        assert_eq!(note["to"], NEW);
+        let mut kept: Vec<String> = std::fs::read_dir(t.place.app_dir.join(ROLLBACK_DIR)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        kept.sort();
+        assert_eq!(kept, ["WebView2Loader.dll", "agent.exe", "bageo-status.exe"]);
+        assert_eq!(std::fs::read_to_string(t.place.app_dir.join("agent.exe")).unwrap(), "old agent", "the swap program swaps, not Bageo");
+        assert!(t.place.app_dir.join("_").join("agent.exe").exists());
+    }
+
+    /// Calls that go on past [Waits::postpone_for]: the update is given up,
+    /// its stage and download go and Bageo was never told to close.
+    #[tokio::test(start_paused = true)]
+    async fn calls_that_go_on_give_the_update_up() {
+        let t = setup();
+        staged(&t);
+        let (busy, _) = calls(&[true]);
+        let done = finish(&t.place, NEW, &TEST_WAITS, || Some(Some(0)), || {}, busy).await;
+        assert_eq!(done, Finish::GaveUp);
+        let updates = t.place.updates();
+        assert!(!t.place.app_dir.join("_").exists());
+        for f in [PENDING_FILE.to_string(), CLOSING_FILE.to_string(), format!("incoming-{NEW}.exe")] {
             assert!(!updates.join(&f).exists(), "{f}");
         }
-        assert!(setup_ended().is_none(), "no setup started in a test");
+        assert_eq!(std::fs::read_to_string(t.place.app_dir.join("agent.exe")).unwrap(), "old agent");
+    }
+
+    /// A setup stopped, failing or hanging while it writes the stage, or one
+    /// that ends without a whole stage: Bageo was never told to close, the
+    /// old version runs on and the stage goes.
+    #[tokio::test(start_paused = true)]
+    async fn a_setup_that_fails_or_hangs_leaves_bageo_as_it_is() {
+        for (what, code, mark, want) in [
+            ("killed", None, true, Finish::SetupFailed),
+            ("failed", Some(5), true, Finish::SetupFailed),
+            ("no mark", Some(0), false, Finish::NotStaged),
+        ] {
+            let t = setup();
+            staged(&t);
+            if !mark {
+                std::fs::remove_file(t.place.app_dir.join("_").join(".bageo-staged")).unwrap();
+            }
+            let (busy, asked) = calls(&[false]);
+            let done = finish(&t.place, NEW, &TEST_WAITS, || Some(code), || panic!("{what}: not stopped"), busy).await;
+            assert_eq!(done, want, "{what}");
+            assert_eq!(asked.load(Ordering::SeqCst), 0, "{what}");
+            assert!(!t.place.app_dir.join("_").exists(), "{what}");
+            assert!(!t.place.updates().join(CLOSING_FILE).exists() && !t.place.updates().join(PENDING_FILE).exists(), "{what}");
+            assert_eq!(std::fs::read_to_string(t.place.app_dir.join("agent.exe")).unwrap(), "old agent", "{what}");
+        }
+        let t = setup();
+        staged(&t);
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        let (busy, _) = calls(&[false]);
+        let began = tokio::time::Instant::now();
+        let done = finish(&t.place, NEW, &TEST_WAITS, || None, || stopped.store(true, Ordering::SeqCst), busy).await;
+        assert_eq!(done, Finish::SetupFailed);
+        assert!(stopped.load(Ordering::SeqCst) && began.elapsed() >= TEST_WAITS.stage_for);
+        assert!(!t.place.app_dir.join("_").exists());
+    }
+
+    /// Once every way in closed, a call found at the last look calls the
+    /// update off: the swap program is not started, the stage and the notes
+    /// go, and every way in opens again. No call: the swap program starts
+    /// and Bageo ends; one that does not start keeps Bageo too.
+    #[tokio::test]
+    async fn a_call_found_as_bageo_closes_keeps_it_running() {
+        let t = setup();
+        let plan = || Leave::Windows { app: t.place.app_dir.clone(), updates: t.place.updates(), version: NEW.into() };
+        let one = Closing::new();
+        let notes = |t: &Setup| {
+            staged(t);
+            for f in [PENDING_FILE, CLOSING_FILE] {
+                std::fs::write(t.place.updates().join(f), "{}").unwrap();
+            }
+        };
+        notes(&t);
+        one.close();
+        let reopened = tokio::spawn(async {
+            static TWO: Closing = Closing::new();
+            TWO.close();
+            let w = tokio::spawn(TWO.reopened());
+            tokio::task::yield_now().await;
+            TWO.reopen();
+            w.await.is_ok()
+        });
+        assert!(reopened.await.unwrap());
+        let started = std::cell::Cell::new(false);
+        assert!(!leave_with(&one, true, Some(plan()), |_, _, _| {
+            started.set(true);
+            Ok(())
+        }));
+        assert!(!started.get(), "no swap with a call going on");
+        assert!(!one.is_on(), "every way in opens again");
+        assert!(!t.place.app_dir.join("_").exists());
+        for f in [PENDING_FILE, CLOSING_FILE] {
+            assert!(!t.place.updates().join(f).exists(), "{f}");
+        }
+        // The swap program does not start: Bageo stays the same way.
+        notes(&t);
+        one.close();
+        assert!(!leave_with(&one, false, Some(plan()), |_, _, _| Err(std::io::Error::other("blocked"))));
+        assert!(!one.is_on() && !t.place.app_dir.join("_").exists());
+        // No call: the swap program starts for this version and Bageo ends.
+        notes(&t);
+        one.close();
+        let got = std::cell::RefCell::new(None);
+        assert!(leave_with(&one, false, Some(plan()), |a, u, v| {
+            *got.borrow_mut() = Some((a.to_path_buf(), u.to_path_buf(), v.to_string()));
+            Ok(())
+        }));
+        assert_eq!(got.into_inner(), Some((t.place.app_dir.clone(), t.place.updates(), NEW.to_string())));
+        assert!(one.is_on() && t.place.app_dir.join("_").exists());
+        // A Mac's swap waits for Bageo by itself; a call there removes its notes.
+        assert!(leave_with(&one, false, Some(Leave::Mac { updates: t.place.updates(), copy: None }), |_, _, _| unreachable!()));
+        assert!(!leave_with(&one, true, Some(Leave::Mac { updates: t.place.updates(), copy: None }), |_, _, _| unreachable!()));
+        assert!(!t.place.updates().join(CLOSING_FILE).exists());
     }
 
     /// The server stops the moment Bageo decides to close, not at the next
@@ -976,12 +1345,13 @@ mod tests {
     }
 
     /// Right before the program ends for its update, a call going on is
-    /// looked for once more (none here).
+    /// looked for once more on the real state (none here: it ends).
     #[tokio::test]
     async fn the_last_look_before_closing_finds_no_call() {
         let t = setup();
         let state = crate::calls_http::tests::quick_state(&t.place.data_dir);
-        assert!(!call_at_exit(&state).await);
+        assert!(!crate::calls_http::busy_with_calls(&state).await && !dial_soon(&state));
+        assert!(leave_with(&Closing::new(), false, None, |_, _, _| unreachable!()));
     }
 
     /// No program key in this Bageo: nothing is asked, the release page stays.

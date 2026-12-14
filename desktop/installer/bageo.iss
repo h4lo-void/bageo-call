@@ -49,14 +49,18 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 ; Bageo and Bageo Status may be running during an update or removal. The
-; update Bageo starts itself (/NOCLOSEAPPLICATIONS /BAGEORELAUNCH=1) closes
-; nothing: Bageo closes itself and Bageo Status with it, and Setup waits for
-; both before it replaces a file (PrepareToInstall below). Run by hand, Setup
-; offers to close them (Restart Manager) and stops them when they do not
-; answer: Bageo Status only hides when asked to close and Bageo has no
-; window, and Bageo Status stops Bageo the same way when it quits. There is
-; no AppMutex: with one, the silent setup would stop at once because Bageo
-; is still running when it starts.
+; update Bageo starts itself (/NOCLOSEAPPLICATIONS /BAGEOSTAGE=1) closes and
+; replaces nothing: as VS Code's background update does, it writes the new
+; version into {app}\_ while Bageo runs on, and marks it whole last
+; (.bageo-staged). Bageo then closes itself and a copy of it renames the
+; staged files into place, putting the old ones back when a rename fails
+; (crates/agent/src/update_swap.rs). Setup stopped or failing at any point
+; leaves only {app}\_, which Bageo never uses and removes at its next start.
+; Run by hand, Setup offers to close them (Restart Manager) and stops them
+; when they do not answer: Bageo Status only hides when asked to close and
+; Bageo has no window, and Bageo Status stops Bageo the same way when it
+; quits. There is no AppMutex: with one, the silent setup would stop at once
+; because Bageo is still running when it starts.
 CloseApplications=force
 RestartApplications=no
 ShowLanguageDialog=no
@@ -78,7 +82,11 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{code:GetDestDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\_"
+Type: filesandordirs; Name: "{app}\_old"
 
 [Icons]
 Name: "{autodesktop}\Bageo"; Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"
@@ -105,17 +113,22 @@ pt.SetConsolePassword=Abrir o Bageo e definir a senha do console
 ; is set with the setup code Bageo writes to its data folder (never shown here).
 Filename: "{app}\bageo-status.exe"; Parameters: "--set-password"; WorkingDir: "{app}"; Description: "{cm:SetConsolePassword}"; Flags: nowait postinstall skipifsilent; Check: NeedsConsolePassword
 Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Bageo}"; Flags: nowait postinstall skipifsilent; Check: not NeedsConsolePassword
-; The update Bageo starts itself (/VERYSILENT /BAGEORELAUNCH=1): Bageo Status
-; comes back and checks that Bageo answers as the new version, or offers to
-; put the previous one back. A failed setup gets here not at all; it starts
-; Bageo Status again from DeinitializeSetup below.
-Filename: "{app}\bageo-status.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
 [Code]
-{ Started by Bageo's own update: /BAGEORELAUNCH=1. }
-function RelaunchRequested(): Boolean;
+{ Started by Bageo's own update: /BAGEOSTAGE=1 (VS Code: /update). }
+function Staging(): Boolean;
 begin
-  Result := ExpandConstant('{param:BAGEORELAUNCH|0}') = '1';
+  Result := ExpandConstant('{param:BAGEOSTAGE|0}') = '1';
+end;
+
+{ Where the files go: beside the running Bageo while staging (VS Code's
+  GetDestDir), else the program folder. }
+function GetDestDir(Value: String): String;
+begin
+  if Staging() then
+    Result := ExpandConstant('{app}\_')
+  else
+    Result := ExpandConstant('{app}');
 end;
 
 { The value of Key in Bageo's .env, without quotes; empty when it is not set. }
@@ -173,99 +186,50 @@ begin
     Result := False;
 end;
 
-const
-  { How long Bageo's own update waits for Bageo and Bageo Status to close. }
-  CloseWaitSeconds = 120;
-
 var
-  { Set once Bageo's own update has waited for Bageo: the program folder. }
-  UpdateAppDir: String;
-  UpdateInstalled: Boolean;
+  { Set by Bageo's own update: the stage, and whether it was written whole. }
+  StageDir: String;
+  StageDone: Boolean;
 
-{ True while Path is a running program: Windows does not let a program file
-  that runs be opened for writing, whatever others share. Opening it shared
-  with everyone, a scanner that only reads it does not count. }
-function InUse(const Path: String): Boolean;
-var
-  Stream: TFileStream;
-begin
-  Result := False;
-  if not FileExists(Path) then
-    Exit;
-  try
-    Stream := TFileStream.Create(Path, fmOpenReadWrite or fmShareDenyNone);
-    Stream.Free;
-  except
-    Result := True;
-  end;
-end;
-
-function BageoRunning(const AppDir: String): Boolean;
-begin
-  Result := InUse(AppDir + '\agent.exe') or InUse(AppDir + '\bageo-status.exe');
-end;
-
-{ Bageo's own update: Bageo closes itself and Bageo Status with it; nothing
-  is closed from here. Setup waits for both, at most CloseWaitSeconds, before
-  it replaces a file. Still running after that: Setup stops with nothing
-  replaced and the reason in its log (/LOG=, in Bageo's data folder). }
+{ Bageo's own update: a stage left by a setup that was stopped goes first.
+  Nothing Bageo runs from is touched and nothing is closed or waited for. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  Waited: Integer;
-  Updates: String;
 begin
   Result := '';
-  if not RelaunchRequested() then
+  if not Staging() then
     Exit;
-  UpdateAppDir := ExpandConstant('{app}');
-  Updates := AddBackslash(DataDir()) + 'updates\';
-  Waited := 0;
-  while BageoRunning(UpdateAppDir) and (Waited < CloseWaitSeconds) do
+  StageDir := ExpandConstant('{app}\_');
+  if DirExists(StageDir) and not DelTree(StageDir, True, True, True) then
   begin
-    Sleep(1000);
-    Waited := Waited + 1;
-  end;
-  { Bageo's note to Bageo Status: one started from now on must not close. }
-  DeleteFile(Updates + 'closing.json');
-  if BageoRunning(UpdateAppDir) then
-  begin
-    Result := 'Bageo did not close within ' + IntToStr(CloseWaitSeconds) + ' seconds; nothing was replaced.';
+    Result := 'A stage from before could not be removed: ' + StageDir;
     Log('Bageo update stopped: ' + Result);
-    { Nothing changed: there is no new version to check or to put back. }
-    DeleteFile(Updates + 'pending.json');
   end
   else
-    Log('Bageo update: Bageo and Bageo Status closed after ' + IntToStr(Waited) + ' s; replacing the program files.');
+    Log('Bageo update: writing Bageo {#NumVersion} to ' + StageDir + '; Bageo keeps running.');
 end;
 
+{ Every file is in the stage: the mark says so, and which version it holds
+  (VS Code: updating_version). Bageo uses a stage only with this mark. }
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
-    UpdateInstalled := True;
+  if (CurStep = ssPostInstall) and Staging() then
+  begin
+    StageDone := SaveStringToFile(StageDir + '\.bageo-staged', '{#NumVersion}', False);
+    if StageDone then
+      Log('Bageo update: the stage is whole; Bageo puts it in place once it closes.')
+    else
+      Log('Bageo update: the stage could not be marked whole; it will not be used.');
+  end;
 end;
 
-{ Bageo's own update that did not get to the end, that is any exit code but
-  0 (stopped above, a file that could not be replaced, an error before):
-  Bageo Status comes back unless it still runs. It starts Bageo and, while
-  the update's pending.json is there, checks the version and offers to put
-  the previous one back. Only a setup that is killed gets here not at all:
-  the next start of Bageo Status does the same. }
+{ Bageo's own update that did not get to the end: what it wrote goes. Bageo
+  never stopped. A setup that is killed gets here not at all: Bageo removes
+  the stage at its next start. }
 procedure DeinitializeSetup();
-var
-  ResultCode: Integer;
-  AppDir: String;
 begin
-  if (not RelaunchRequested()) or UpdateInstalled then
-    Exit;
-  AppDir := UpdateAppDir;
-  if AppDir = '' then
-    try
-      AppDir := ExpandConstant('{app}');
-    except
-      AppDir := ExpandConstant('{localappdata}\Programs\Bageo');
-    end;
-  if (not FileExists(AppDir + '\bageo-status.exe')) or InUse(AppDir + '\bageo-status.exe') then
-    Exit;
-  Log('Bageo update: starting Bageo Status again');
-  ExecAsOriginalUser(AppDir + '\bageo-status.exe', '', AppDir, SW_SHOWNORMAL, ewNoWait, ResultCode);
+  if Staging() and (not StageDone) and (StageDir <> '') and DirExists(StageDir) then
+  begin
+    Log('Bageo update: removing the unfinished stage');
+    DelTree(StageDir, True, True, True);
+  end;
 end;
