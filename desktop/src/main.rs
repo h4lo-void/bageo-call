@@ -13,6 +13,7 @@ mod state;
 mod status;
 mod toast;
 mod tray;
+mod update;
 mod window;
 
 use std::sync::atomic::Ordering;
@@ -338,7 +339,20 @@ fn main() {
                 });
             }
 
+            // After an update of Bageo itself: what a put-back set aside goes;
+            // `--rollback` puts the previous version back before Bageo starts;
+            // while the update's note is there, check it came up as the new
+            // version (the setup starts this program with `--after-update`).
+            if let Some(dir) = update::program_dir() {
+                update::clear_old(&dir);
+            }
+            if std::env::args().any(|a| a == update::ROLLBACK_ARG) && update::rollback_now(&handle).is_err() {
+                tauri::async_runtime::spawn(update::offer_download(handle.clone()));
+            }
             poll::spawn(handle.clone());
+            tauri::async_runtime::spawn(update::watch(handle.clone()));
+            // When Bageo closes itself for its update, this program closes too.
+            tauri::async_runtime::spawn(update::close_for_update(handle.clone()));
             // `--set-password`: the installer's last page, while Bageo has no console
             // password yet. The window then asks for it as soon as Bageo is up.
             if !existed || std::env::args().any(|a| a == SET_PASSWORD_ARG) {

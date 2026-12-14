@@ -29,6 +29,11 @@
 //! keys that replace them ([KeyStatement], [trusted_keys],
 //! [usable_backup_keys]). Its signature has its own label, so an index signature
 //! can never pass for one, nor the other way round.
+//!
+//! Bageo's own release signs its SHA256SUMS.txt the same way
+//! ([sign_program_file], [verify_program_file]) with a key of its own (never
+//! the data's), under a label of its own; its release number is the version
+//! ([program_seq]: x.y.z as x*1_000_000 + y*1_000 + z).
 
 use std::fmt::{self, Write as _};
 use std::path::Path;
@@ -294,11 +299,15 @@ pub fn check_stamp(stamp: &Stamp, now: i64, seen: u64) -> Result<(), SigError> {
 /// The bytes a stamped signature covers: its label, the index's file name,
 /// the stamp, one field a line, and the index exactly as published.
 pub fn signed_message_v2(index_name: &str, stamp: &Stamp, index: &[u8]) -> Vec<u8> {
-    let head = format!("{index_name}\nseq {}\nissued {}\nexpires {}\n", stamp.seq, stamp.issued, stamp.expires);
-    let mut m = Vec::with_capacity(LABEL2.len() + head.len() + index.len());
-    m.extend_from_slice(LABEL2);
+    stamped_message(LABEL2, index_name, stamp, index)
+}
+
+fn stamped_message(label: &[u8], name: &str, stamp: &Stamp, body: &[u8]) -> Vec<u8> {
+    let head = format!("{name}\nseq {}\nissued {}\nexpires {}\n", stamp.seq, stamp.issued, stamp.expires);
+    let mut m = Vec::with_capacity(label.len() + head.len() + body.len());
+    m.extend_from_slice(label);
     m.extend_from_slice(head.as_bytes());
-    m.extend_from_slice(index);
+    m.extend_from_slice(body);
     m
 }
 
@@ -351,6 +360,103 @@ pub fn verify_index_v2(index_name: &str, index: &[u8], sig_file: &[u8], keys: &[
         return Err(SigError::Mismatch);
     }
     if !stamp.sound() {
+        return Err(SigError::BadStamp);
+    }
+    Ok(stamp)
+}
+
+// ---- Bageo's own release files ----
+
+/// The first line of every signed program file: a label of its own, so a
+/// program signature never passes for an index signature or the other way round.
+const PROGRAM_LABEL: &[u8] = b"bageo-program-file-v1\n";
+
+/// The release number of Bageo `x.y.z` (each part 0 to 999, no leading
+/// zero): `x*1_000_000 + y*1_000 + z`; None for anything else, 0.0.0 included.
+pub fn program_seq(version: &str) -> Option<u64> {
+    let mut parts = version.split('.');
+    let mut seq = 0u64;
+    for _ in 0..3 {
+        let p = parts.next()?;
+        if p.is_empty() || p.len() > 3 || (p.len() > 1 && p.starts_with('0')) || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        seq = seq * 1_000 + p.parse::<u64>().ok()?;
+    }
+    (parts.next().is_none() && seq > 0).then_some(seq)
+}
+
+/// A program file's stamp: a release number of [program_seq]'s shape, a
+/// signing time after 1970, and an expiry after it at most [MAX_VALID_DAYS] later.
+pub fn program_stamp_sound(s: &Stamp) -> bool {
+    (1..1_000_000_000).contains(&s.seq) && s.issued > 0 && s.expires > s.issued && s.expires - s.issued <= i64::from(MAX_VALID_DAYS) * DAY
+}
+
+/// The stamp of Bageo `version`'s file signed at `issued`, valid for
+/// `valid_days` (1 to [MAX_VALID_DAYS]).
+pub fn program_stamp(version: &str, issued: i64, valid_days: u32) -> Result<Stamp, SigError> {
+    let seq = program_seq(version).ok_or(SigError::BadStamp)?;
+    if !(1..=MAX_VALID_DAYS).contains(&valid_days) {
+        return Err(SigError::BadStamp);
+    }
+    let s = Stamp { seq, issued, expires: issued.saturating_add(i64::from(valid_days) * DAY) };
+    if program_stamp_sound(&s) {
+        Ok(s)
+    } else {
+        Err(SigError::BadStamp)
+    }
+}
+
+/// Whether a program file stamped so may be used at `now` by a Bageo whose
+/// highest release number seen for Bageo's own files is `seen`: signed more
+/// than a day ahead of `now` is [SigError::BadStamp], a lower number
+/// [SigError::Older], past its expiry [SigError::Expired].
+pub fn check_program_stamp(stamp: &Stamp, now: i64, seen: u64) -> Result<(), SigError> {
+    if !program_stamp_sound(stamp) || stamp.issued > now.saturating_add(DAY) {
+        return Err(SigError::BadStamp);
+    }
+    if stamp.seq < seen {
+        return Err(SigError::Older);
+    }
+    if now >= stamp.expires {
+        return Err(SigError::Expired);
+    }
+    Ok(())
+}
+
+/// The `.sig2` file of Bageo's release file `name` holding `body`, stamped
+/// so ([program_stamp]); the same one-line JSON as an index's.
+pub fn sign_program_file(seed: &Seed, name: &str, body: &[u8], stamp: &Stamp) -> Result<String, SigError> {
+    if !plain_name(name) {
+        return Err(SigError::BadName);
+    }
+    if !program_stamp_sound(stamp) {
+        return Err(SigError::BadStamp);
+    }
+    let sig = key_pair(seed)?.sign(&stamped_message(PROGRAM_LABEL, name, stamp, body));
+    let file = Sig2File { seq: stamp.seq, issued: stamp.issued, expires: stamp.expires, sig: to_hex(sig.as_ref()) };
+    serde_json::to_string(&file).map(|s| format!("{s}\n")).map_err(|_| SigError::Malformed)
+}
+
+/// Checks the `.sig2` file `sig_file` of Bageo's release file `name` holding
+/// `body` against `keys` and returns its stamp, which the caller still holds
+/// to [check_program_stamp].
+pub fn verify_program_file(name: &str, body: &[u8], sig_file: &[u8], keys: &[PublicKey]) -> Result<Stamp, SigError> {
+    if keys.is_empty() {
+        return Err(SigError::NoKey);
+    }
+    if !plain_name(name) {
+        return Err(SigError::BadName);
+    }
+    if sig_file.len() as u64 > MAX_SIG2_BYTES {
+        return Err(SigError::Malformed);
+    }
+    let (stamp, sig) = parse_stamped(sig_file).ok_or(SigError::Malformed)?;
+    let msg = stamped_message(PROGRAM_LABEL, name, &stamp, body);
+    if !keys.iter().any(|k| UnparsedPublicKey::new(&ED25519, k).verify(&msg, &sig).is_ok()) {
+        return Err(SigError::Mismatch);
+    }
+    if !program_stamp_sound(&stamp) {
         return Err(SigError::BadStamp);
     }
     Ok(stamp)
@@ -623,4 +729,73 @@ pub fn check_key_files(dir: &Path) -> Vec<Issue> {
         }
     }
     issues
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUMS: &str = "SHA256SUMS.txt";
+    const BODY: &[u8] = b"ab  bageo-call-2.7.0-windows-x64-setup.exe\n";
+    const NOW: i64 = 1_797_000_000;
+
+    fn key() -> (Seed, PublicKey) {
+        let seed = new_seed().unwrap();
+        (seed, public_key_of(&seed).unwrap())
+    }
+
+    #[test]
+    fn a_program_release_number_is_its_version() {
+        for (v, want) in [("2.7.0", Some(2_007_000)), ("0.0.1", Some(1)), ("10.20.30", Some(10_020_030)), ("999.999.999", Some(999_999_999))] {
+            assert_eq!(program_seq(v), want, "{v}");
+        }
+        for v in ["0.0.0", "2.7", "2.7.0.1", "2.07.0", "1000.0.0", "2.7.0-beta", "v2.7.0", " 2.7.0", "2..0", "", "２.7.0"] {
+            assert_eq!(program_seq(v), None, "{v}");
+        }
+        assert!(program_seq("2.7.1") > program_seq("2.7.0") && program_seq("2.10.0") > program_seq("2.9.9"));
+    }
+
+    /// A program file's signature: its own key, name and bytes only; never
+    /// taken for an index signature or the other way round; expired, older,
+    /// signed ahead or unsound stamps refused.
+    #[test]
+    fn a_program_signature_fits_only_its_file_and_stamp() {
+        let (a, pa) = key();
+        let (_, pb) = key();
+        let st = program_stamp("2.7.0", NOW - 60, 366).unwrap();
+        let file = sign_program_file(&a, SUMS, BODY, &st).unwrap();
+        assert_eq!(verify_program_file(SUMS, BODY, file.as_bytes(), &[pb, pa]), Ok(st));
+        assert_eq!(verify_program_file(SUMS, BODY, file.as_bytes(), &[pb]), Err(SigError::Mismatch));
+        assert_eq!(verify_program_file(SUMS, BODY, file.as_bytes(), &[]), Err(SigError::NoKey));
+        assert_eq!(verify_program_file("SHA256SUMS.txt.bak", BODY, file.as_bytes(), &[pa]), Err(SigError::Mismatch));
+        let mut changed = BODY.to_vec();
+        changed[0] = b'c';
+        assert_eq!(verify_program_file(SUMS, &changed, file.as_bytes(), &[pa]), Err(SigError::Mismatch));
+        assert!(verify_index_v2(SUMS, BODY, file.as_bytes(), &[pa]).is_err(), "not an index signature");
+        let idx_stamp = Stamp::new(2026121301, NOW - 60, 90).unwrap();
+        let index_sig = sign_index_v2(&a, SUMS, BODY, &idx_stamp).unwrap();
+        assert!(verify_program_file(SUMS, BODY, index_sig.as_bytes(), &[pa]).is_err(), "an index signature is not a program one");
+        let bent = file.replace("\"seq\":2007000", "\"seq\":2007001");
+        assert_eq!(verify_program_file(SUMS, BODY, bent.as_bytes(), &[pa]), Err(SigError::Mismatch));
+        // The stamp.
+        assert_eq!(check_program_stamp(&st, NOW, 0), Ok(()));
+        assert_eq!(check_program_stamp(&st, NOW, 2_007_000), Ok(()), "the same release again");
+        assert_eq!(check_program_stamp(&st, NOW, 2_007_001), Err(SigError::Older));
+        assert_eq!(check_program_stamp(&st, st.expires, 0), Err(SigError::Expired));
+        assert_eq!(check_program_stamp(&st, NOW - 2 * DAY, 0), Err(SigError::BadStamp), "signed ahead of the clock");
+        for bad in [
+            Stamp { seq: 0, ..st },
+            Stamp { seq: 1_000_000_000, ..st },
+            Stamp { expires: st.issued, ..st },
+            Stamp { expires: st.issued + 367 * DAY, ..st },
+            Stamp { issued: 0, ..st },
+        ] {
+            assert_eq!(check_program_stamp(&bad, NOW, 0), Err(SigError::BadStamp), "{bad:?}");
+            assert_eq!(sign_program_file(&a, SUMS, BODY, &bad), Err(SigError::BadStamp), "{bad:?}");
+        }
+        assert_eq!(program_stamp("2.7.0", NOW, 0), Err(SigError::BadStamp));
+        assert_eq!(program_stamp("2.7.0", NOW, 367), Err(SigError::BadStamp));
+        assert_eq!(program_stamp("2.7", NOW, 30), Err(SigError::BadStamp));
+        assert_eq!(sign_program_file(&a, "../SHA256SUMS.txt", BODY, &st), Err(SigError::BadName));
+    }
 }

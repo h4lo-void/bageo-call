@@ -92,6 +92,7 @@
     <string name="route_custom">Połączono z wpisanym adresem.</string>
     <string name="route_usb">Połączono kablem USB.</string>
     <string name="route_wifi">Połączono przez Wi-Fi.</string>
+    <string name="sa_update_channel">Aktualizacje</string>
     <string name="section_connection">Połączenie</string>
     <string name="section_details">Szczegółowe kontrole</string>
     <string name="section_runtime_perms">Uprawnienia aplikacji</string>

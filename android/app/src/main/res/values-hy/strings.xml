@@ -92,6 +92,7 @@
     <string name="route_custom">Միացված է ձեր մուտքագրած հասցեին։</string>
     <string name="route_usb">Միացված է USB մալուխով։</string>
     <string name="route_wifi">Միացված է Wi-Fi-ով։</string>
+    <string name="sa_update_channel">Թարմացումներ</string>
     <string name="section_connection">Կապ</string>
     <string name="section_details">Մանրամասն ստուգումներ</string>
     <string name="section_runtime_perms">Հավելվածի թույլտվություններ</string>

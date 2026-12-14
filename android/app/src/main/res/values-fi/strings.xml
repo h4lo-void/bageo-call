@@ -92,6 +92,7 @@
     <string name="route_custom">Yhdistetty antamaasi osoitteeseen.</string>
     <string name="route_usb">Yhdistetty USB-kaapelilla.</string>
     <string name="route_wifi">Yhdistetty Wi-Fillä.</string>
+    <string name="sa_update_channel">Päivitykset</string>
     <string name="section_connection">Yhteys</string>
     <string name="section_details">Yksityiskohtaiset tarkistukset</string>
     <string name="section_runtime_perms">Sovelluksen oikeudet</string>

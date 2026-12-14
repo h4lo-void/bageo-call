@@ -92,6 +92,7 @@
     <string name="route_custom">Koblet til adressen du skrev inn.</string>
     <string name="route_usb">Koblet til med USB-kabel.</string>
     <string name="route_wifi">Koblet til via Wi-Fi.</string>
+    <string name="sa_update_channel">Oppdateringer</string>
     <string name="section_connection">Tilkobling</string>
     <string name="section_details">Detaljerte sjekker</string>
     <string name="section_runtime_perms">Apptillatelser</string>

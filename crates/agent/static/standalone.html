@@ -498,8 +498,9 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .slrow .sl-cap{font-size:13px;color:var(--muted)}
 .slrow .sl-acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
 .slrow .sl-del{flex:0 0 auto}
-.slrow .sl-pack{margin-top:2px;font-size:14px}
-.slrow .sl-pack[hidden]{display:none}
+.sl-pack{margin-top:6px;padding:8px 10px;border-radius:12px;background:var(--fill);font-size:14px}
+.slrow .sl-pack{margin-top:2px;background:var(--bg)}
+.sl-pack[hidden]{display:none}
 .chan.offc{opacity:.7}
 .chan-head{display:flex;gap:8px;align-items:center}
 .chan-title{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
@@ -915,6 +916,36 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .kb-tight .beer dialog.bottom::before{display:none}
 .kb-tight .beer dialog.bottom>form{max-block-size:calc(100dvh - var(--inset-top))}
 .kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
+.up-hdr-btn{gap:4px;padding:0 10px;min-width:48px;min-height:48px}
+.up-hdr-btn .up-badge{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:var(--fill2);color:var(--text);font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
+.beer .up-list{display:flex;flex-direction:column}
+.beer .up-row{padding:12px 0;border-block-end:1px solid var(--b-divider)}
+.beer .up-row:last-child{border-block-end:0}
+.beer .up-row-main{display:flex;align-items:center;gap:12px}
+.beer .up-row-txt{flex:1 1 auto;min-width:0}
+.beer .up-row-name{font-size:16px;font-weight:500;line-height:1.35;color:var(--on-surface);overflow-wrap:break-word}
+.beer .up-row-sub{font-size:13.5px;color:var(--on-surface-variant);line-height:1.35;margin-block-start:2px;overflow-wrap:break-word}
+.beer .up-row-act{flex:0 0 auto;display:flex;align-items:center}
+.beer .up-row-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid var(--outline-variant);background:var(--surface);color:var(--on-surface);font:inherit;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap}
+.beer .up-row-btn::after{content:"";position:absolute;inset:-4px 0}
+.beer .up-row-btn:disabled{opacity:.45;cursor:default}
+.beer .up-row-done{font-size:14px;font-weight:500;color:var(--green);white-space:nowrap}
+.beer .up-row-detail{margin-block-start:8px;font-size:13.5px;color:var(--on-surface-variant);line-height:1.45;overflow-wrap:break-word}
+.beer .up-row-detail.err{color:var(--error)}
+.beer .up-row-detail code{font-family:var(--mono);font-size:.9em;padding:1px 5px;border-radius:4px;background:var(--surface-container-highest);color:var(--on-surface)}
+.beer dialog.bottom .up-sheet-foot{position:sticky;inset-block-end:0;z-index:11;display:flex;align-items:center;gap:10px;margin:12px calc(var(--b-pad) * -1) 0;padding:12px var(--b-pad) calc(12px + var(--b-inset-bottom));background:var(--b-sheet);border-block-start:1px solid var(--b-divider)}
+.beer dialog.bottom .up-sheet-foot .up-all-btn{display:inline-flex;align-items:center;justify-content:center;min-block-size:44px;padding:10px 18px;border:0;border-radius:22px;background:var(--secondary-container);color:var(--on-secondary-container);font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.beer dialog.bottom .up-sheet-foot .up-all-btn:disabled{opacity:.38;cursor:default}
+.beer dialog.bottom .up-sheet-foot .up-skip-btn{margin-inline-start:auto;min-block-size:44px;padding:8px 12px;border:0;border-radius:20px;background:transparent;color:var(--on-surface-variant);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.beer dialog.bottom .up-sheet-foot .up-skip-btn:disabled{opacity:.38;cursor:default}
+.beer .up-x{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:0 8px;border:0;border-radius:999px;background:transparent;color:var(--on-surface-variant);font:inherit;font-size:16px;line-height:1;cursor:pointer}
+.beer .up-x:disabled{opacity:.38;cursor:default}
+.beer .up-x::after{content:"";position:absolute;inset:-5px}
+.beer .sl-pack .btn{position:relative;background:var(--surface);color:var(--on-surface);border:1px solid var(--outline-variant);font-weight:400}
+.beer .sl-pack .btn::after{content:"";position:absolute;inset:-5px -2px}
+.beer .sl-pack .up-x::after{inset:-5px}
+.beer dialog.bottom .dlg-head{align-items:center}
+.beer dialog.bottom .dlg-head .up-x{min-width:44px;min-height:44px;margin-inline-end:-8px}
 /* a field's name sits close over it, so with big type the two still fit in the strip */
 html.kb-tight .beer .bfld,html.kb-tight .beer dialog .bfld{padding-block:4px}
 html.kb-tight .beer .bfld>:is(label,.lbl){margin-block-end:2px}
@@ -934,6 +965,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
   </button>
   <h1 class="app-title" id="appTitleBox"><span id="appTitle"></span></h1>
   <div class="app-actions" id="appActions">
+    <button type="button" class="icon-btn up-hdr-btn" id="upPill" aria-haspopup="dialog" aria-expanded="false" aria-controls="upDlg" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8.5 11.5 12 8l3.5 3.5"/></svg>
+      <span class="up-badge nums" id="upCount"></span>
+    </button>
     <button type="button" class="icon-btn" id="hdrSearch" data-i18n-aria="search_ph" hidden>
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg>
     </button>
@@ -957,14 +992,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
   <div class="banner bad" id="netBanner" hidden role="alert">
     <span class="grow" id="netBannerText"></span>
     <button type="button" class="link" id="netRetry" data-i18n="retry"></button>
-  </div>
-
-  <div class="banner" id="lpCard" hidden role="status">
-    <span class="grow"><b id="lpCardAsk"></b></span>
-    <span class="banner-acts">
-      <button type="button" class="link" id="lpCardGet" data-i18n="ex_download"></button>
-      <button type="button" class="link" id="lpCardLater" data-i18n="lp_not_now"></button>
-    </span>
   </div>
 
   <!-- ======================= TAB 1: CALLS ======================= -->
@@ -1352,6 +1379,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <div class="field border suffix"><select id="f-language" data-k="language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
             <div class="help" data-i18n="f_language_h"></div>
             <details class="fold" id="langPartial" hidden><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="lang_partial"></div></details>
+            <div class="pv sl-pack" id="langPackSlot" hidden></div>
           </div>
 
           <div class="bfld" id="homeCountryField">
@@ -1806,6 +1834,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <label for="f-notify_language" data-i18n="f_notify_lang"></label>
             <div class="field border suffix"><select id="f-notify_language" data-k="notify_language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
             <div class="help" data-i18n="f_notify_lang_h"></div>
+            <div class="pv sl-pack" id="notifyLangPackSlot" hidden></div>
           </div>
           <div class="bfld">
             <label for="f-errand_identity" data-i18n="f_er_identity"></label>
@@ -1859,6 +1888,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="pv">
             <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_title"></button>
           </div>
+          <details class="fold" style="margin-top:14px">
+            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+            <label class="bsw"><span><b data-i18n="up_auto"></b></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          </details>
         </div>
       </div>
 
@@ -2123,12 +2156,26 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
   </form>
 </dialog>
 
-<dialog id="lpDlg" class="bottom" aria-labelledby="lpDlgAsk">
-  <form method="dialog">
-    <h2 id="lpDlgAsk"></h2>
+<dialog id="upDlg" class="bottom" aria-labelledby="upPanelTitle">
+  <form method="dialog" id="upDlgForm">
+    <div class="dlg-head">
+      <h2 id="upPanelTitle" data-i18n="up_panel_title"></h2>
+      <button type="button" class="up-x" id="upPanelClose" data-i18n-aria="up_close" data-i18n-title="up_close"><span aria-hidden="true">✕</span></button>
+    </div>
+    <div class="up-list" id="upList"></div>
+    <div class="up-sheet-foot" id="upPanelFoot"></div>
+  </form>
+</dialog>
+
+<dialog id="upBkDlg" class="bottom" aria-labelledby="upBkTitle">
+  <form method="dialog" id="upBkForm">
+    <div class="dlg-head">
+      <h2 id="upBkTitle" data-i18n="up_bk_title"></h2>
+      <button type="button" class="up-x" id="upBkClose" data-i18n-aria="up_close" data-i18n-title="up_close"><span aria-hidden="true">✕</span></button>
+    </div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
-      <button type="button" class="btn primary" id="lpDlgGet" data-i18n="ex_download"></button>
+      <button type="button" class="btn" id="upBkNow" data-i18n="up_bk_now"></button>
+      <button type="submit" class="btn primary" id="upBkGo" value="go" data-i18n="up_bk_go"></button>
     </div>
   </form>
 </dialog>
@@ -2831,7 +2878,7 @@ function askToken() {
 // Requests give up after REQ_TIMEOUT_MS, except long jobs (backups, downloads, imports,
 // samples, test messages), which wait as long as they take.
 const REQ_TIMEOUT_MS = 10000;
-const LONG_API = /^\/(backup|voices|extras|packs|ambience|contacts\/import|notify\/test|preview)(\/|\?|$)/;
+const LONG_API = /^\/(backup|voices|extras|packs|updates|ambience|contacts\/import|notify\/test|preview)(\/|\?|$)/;
 function isLongRequest(url) {
   const path = String(url || "");
   return path.startsWith(apiBase) && LONG_API.test(path.slice(apiBase.length));
@@ -3046,6 +3093,7 @@ function setLang(l) {
   renderSetMenuSummaries();
   if ($("exLangDlg") && $("exLangDlg").open) exRender();
   if (detail.call) { playerPaused = null; renderPlayer(); }
+  upRender();
   requestAnimationFrame(placeTabLines);
 }
 
@@ -3186,6 +3234,7 @@ function renderHeader() {
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
   $("hdrSearch").hidden = sub || view !== "calls";
+  if ($("upPill")) $("upPill").hidden = sub || !(Array.isArray(upState.items) && upState.items.length);
   const canCallBack = inDetail && detail.call && String(detail.call.caller_id || "").trim().length > 0;
   $("hdrCallback").hidden = !canCallBack;
   updateMoreBtn();
@@ -3426,6 +3475,11 @@ function openNativePhone(num) {
     return;
   }
   if (clean) location.href = "tel:" + encodeURIComponent(clean);
+}
+// Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
+function upSafeUrl(u) {
+  u = String(u || "");
+  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119})$/.test(u) ? u : "";
 }
 // A web address (calendar, update page) in the phone's browser: the app's web view opens no new windows.
 function openExternal(url) {
@@ -6023,6 +6077,7 @@ async function savePatch(patch, quietToast) {
         if ("gemini_api_key" in send || "gemini_api_key_clear" in send) refreshSecret("gemini_api_key");
         if ("summary_api_key" in send || "summary_api_key_clear" in send) refreshSecret("summary_api_key");
         if ("backup_password" in send || "backup_password_clear" in send) refreshSecret("backup_password");
+        if ("language" in send || "notify_language" in send || "sim_languages" in send || "update_check" in send) upRefresh();
       }
       return true;
     } catch (e) {
@@ -7147,15 +7202,10 @@ function simSyncRowPacks(row) {
   const langs = [simLangPicked(row.querySelector(".sl-main")), ...Array.from(row.querySelectorAll(".sl-more-lang")).map(simLangPicked)];
   const offers = [];
   for (const l of langs) {
-    const p = l ? exFirstPackFor(l) : null;
+    const p = l ? lpShouldOffer(l) : null;
     if (p && !offers.some((o) => o.id === p.id)) offers.push(p);
   }
-  clear(box);
-  box.hidden = !offers.length;
-  for (const p of offers) {
-    const btn = h("button", { type: "button", class: "btn xs primary", text: t("ex_download"), onclick: () => lpDownload(p, btn) });
-    box.append(h("span", { class: "pv-status", text: t("lp_ask", { name: lpName(p, lang), size: packSize(p.bytes) }) }), btn);
-  }
+  lpFillPackBox(box, offers);
 }
 function simSyncAllRows() {
   refreshSimCombos();
@@ -8043,6 +8093,7 @@ async function loadSettings() {
     if (srv) store.set("pca.srvlang", srv);
     if (!qs.get("lang") && !store.get("pca.lang") && srv && srv !== lang) await chooseLang(srv, true);
     if (!exAutoOnce) { exAutoOnce = true; exLoadQuiet(); }
+    if (!upAutoOnce) { upAutoOnce = true; upLoad(); }
   } catch (e) {
     if (S) return;
     $("setLoading").hidden = true;
@@ -8114,6 +8165,7 @@ $("f-language").addEventListener("change", () => {
 });
 $("f-notify_language").addEventListener("change", () => {
   if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);
+  lpRender();
 });
 $("btnPromptCopyIn").addEventListener("click", async () => {
   const ta = $("f-gemini_persona_prompt");
@@ -8564,13 +8616,14 @@ $("btnBkRun").addEventListener("click", () => bkGuard(async () => {
   const d = await api("/backup/run", jsonBody("POST", {}));
   toast(t("bk_done_run", { name: d.entry ? d.entry.name : "" }));
 }, "run"));
-$("btnBkExport").addEventListener("click", async () => {
+async function bkRunExportFlow() {
   const r = await bkExportAsk();
-  if (!r || !r.items.length) return;
+  if (!r || !r.items.length) return false;
   const body = { items: r.items };
   if (r.password) body.password = r.password;
-  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return; body.allow_plain = true; }
-  bkGuard(async () => {
+  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return false; body.allow_plain = true; }
+  let exported = false;
+  await bkGuard(async () => {
     let d;
     try { d = await api("/backup/export", jsonBody("POST", body)); }
     catch (e) {
@@ -8581,8 +8634,11 @@ $("btnBkExport").addEventListener("click", async () => {
       d = await api("/backup/export", jsonBody("POST", body));
     }
     bkDownload(d.ticket, d.name);
+    exported = true;
   }, "export");
-});
+  return exported;
+}
+$("btnBkExport").addEventListener("click", () => { bkRunExportFlow(); });
 // In the app the phone's file picker hands the file to Bageo directly (a big backup does not
 // go through the page). The answer: {status, body} from Bageo, or {error}.
 const NATIVE_IMPORT = !!(window.BageoAndroid && typeof window.BageoAndroid.importBackupFile === "function");
@@ -8725,17 +8781,77 @@ async function loadHealth() {
     renderSetMenuSummaries();
   } catch (_) {}
 }
+function upFormatInto(el, tmpl, vars) {
+  clear(el);
+  const parts = String(tmpl || "").split(/(\{\w+\})/g);
+  for (const part of parts) {
+    const m = part.match(/^\{(\w+)\}$/);
+    if (m && vars && m[1] in vars) {
+      const v = vars[m[1]];
+      el.append(v instanceof Node ? v : document.createTextNode(String(v)));
+    } else if (part) {
+      el.append(document.createTextNode(part));
+    }
+  }
+}
+function upRenderHowto(el, howto) {
+  clear(el);
+  const txt = t(howto === "docker" ? "up_docker" : "up_linux");
+  if (howto === "docker") {
+    const cmd = "docker compose pull";
+    const idx = txt.indexOf(cmd);
+    if (idx >= 0) {
+      el.append(
+        document.createTextNode(txt.slice(0, idx)),
+        h("code", { dir: "ltr", text: cmd }),
+        document.createTextNode(txt.slice(idx + cmd.length))
+      );
+      return;
+    }
+  }
+  el.textContent = txt;
+}
+function upManualErrText(err) {
+  const c = String(err || "").trim().toLowerCase();
+  if (c === "signature") return t("pk_r_bad_pack");
+  const k = "pk_r_" + c;
+  return I18N.en[k] != null ? t(k) : t("pk_r_offline");
+}
+const upAppVer = () => String((native && native.version_name) || "").trim();
+const upAppQuery = () => { const v = upAppVer(); return v ? "?app=" + encodeURIComponent(v) : ""; };
+
 $("btnBgCheck").addEventListener("click", async () => {
   $("btnBgCheck").disabled = true;
   $("bgVerStatus").textContent = t("pk_checking");
   try {
-    const d = await api("/packs/bageo-check", jsonBody("POST", {}));
-    const url = (d && d.url) || "https://github.com/h4lo-void/bageo-call/releases/latest";
-    if (d && d.result === "update_available") {
-      clear($("bgVerStatus")).append(h("a", { href: url, target: "_blank", rel: "noopener", text: "v" + d.latest }));
-      openExternal(url);
-    } else if (d && d.result === "up_to_date") $("bgVerStatus").textContent = t("pk_r_up_to_date");
-    else $("bgVerStatus").textContent = t("pk_r_offline");
+    let d = await api("/updates/check" + upAppQuery(), jsonBody("POST", { manual: true }));
+    if (!d || d.ok === false) {
+      $("bgVerStatus").textContent = upManualErrText(d && d.error);
+      return;
+    }
+    if (upAppVer() && d.kind !== "phone_standalone") {
+      const d2 = await api("/updates" + upAppQuery()).catch(() => null);
+      if (d2 && d2.ok) d = d2;
+    }
+    upApplyState(d);
+    const items = Array.isArray(d.items) ? d.items : [];
+    const target = items.find((x) => x.kind === "phone") || items.find((x) => x.kind === "bageo");
+    const safeUrl = target && upSafeUrl(target.url);
+    if (safeUrl) {
+      clear($("bgVerStatus")).append(h("a", { href: safeUrl, target: "_blank", rel: "noopener", text: "v" + target.version }));
+      openExternal(safeUrl);
+    } else if (target && target.howto) {
+      clear($("bgVerStatus"));
+      const vSpan = document.createElement("span");
+      upFormatInto(vSpan, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(target.version || "") }) });
+      const hSpan = document.createElement("span");
+      upRenderHowto(hSpan, target.howto);
+      $("bgVerStatus").append(vSpan, " · ", hSpan);
+    } else if (items.length) {
+      upRenderLine($("bgVerStatus"), items);
+    } else {
+      $("bgVerStatus").textContent = t("pk_r_up_to_date");
+    }
   } catch (e) { $("bgVerStatus").textContent = e.message || t("pk_r_offline"); }
   finally { $("btnBgCheck").disabled = false; }
 });
@@ -8743,13 +8859,16 @@ $("btnBgCheck").addEventListener("click", async () => {
 // Extra Languages
 let exInfo = null, exBusy = "", exBusyAct = "", exTargetSel = null, exAutoOnce = false;
 const exFailed = {};
+const upFmtCount = (n) => {
+  try { return new Intl.NumberFormat(loc()).format(n); } catch (_) { return String(n); }
+};
 // A download's size as people read it ("40 KB", "3 MB").
 const packSize = (b) => {
   const n = Number(b) || 0;
-  return n > 0 && n < 5e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  return n > 0 && n < 5e5 ? `${upFmtCount(Math.max(1, Math.round(n / 1024)))} KB` : `${upFmtCount(Math.max(1, Math.round(n / 1e6)))} MB`;
 };
 
-// ----- the card that offers the language pack of a language picked here
+// ----- update pill (#upPill / #upDlg) & in-place language pack offers
 // A language pack's name in a language: "Italiano", "Italian".
 function lpName(p, inLang) {
   let ln = "";
@@ -8757,20 +8876,458 @@ function lpName(p, inLang) {
   if (!ln || ln === p.lang) ln = (inLang === "en" ? LANG_EN[p.lang] : LANG_NAMES[p.lang]) || p.native || p.en || p.lang;
   return ln;
 }
-// The first automatic offer and language packs already answered "Not now" or installed.
-const FIRST_PACK_PROMPT = "__first_pack_prompt__";
-let lpFirstOffer = null;
-let lpManualOffer = null;
-let lpDlgShownFor = "";
+let upState = { kind: "", items: [] };
+let upBusy = false;
+let upAutoOnce = false;
+let upDoneTimer = 0;
 let lpBusy = false;
-async function markFirstPackPrompt(extraId) {
-  const list = [...new Set([...(S.dismissed_pack_prompts || []), FIRST_PACK_PROMPT, extraId])];
-  S.dismissed_pack_prompts = list;
+// The Bageo row whose setup started: Bageo closes and opens again.
+let upRestartId = "";
+const upManualLangs = new Set();
+const upUpdatingIds = new Set();
+const upDoneIds = new Set();
+const upRowErr = new Map();
+const upHowIds = new Set();
+const upPhoneHowIds = new Set();
+
+function upLangName(code) {
+  const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
+  return lpName({ lang: code, native: row && row.native, en: row && row.en }, lang);
+}
+function upItemPlain(it) {
+  if (it.kind === "bageo") return t("up_i_bageo", { ver: String(it.version || "") });
+  if (it.kind === "data") return t("up_i_data");
+  if (it.kind === "lang") return t("up_i_lang", { name: upLangName(it.code) });
+  if (it.kind === "phone") return t("up_i_phone", { ver: String(it.version || "") });
+  return String(it.id || "");
+}
+function upLinePlainText(items) {
+  return t("up_line", { list: items.map(upItemPlain).join(t("up_i_sep")) });
+}
+function upSyncAndroidNotice(items) {
   try {
-    const d = await api("/settings", jsonBody("PUT", { dismissed_pack_prompts: list }));
-    if (d.settings) S.dismissed_pack_prompts = d.settings.dismissed_pack_prompts;
+    if (!window.BageoAndroid || typeof window.BageoAndroid.setUpdateNotice !== "function") return;
+    if (!Array.isArray(items) || !items.length) {
+      window.BageoAndroid.setUpdateNotice("", "");
+      return;
+    }
+    const batchId = items.map((it) => String(it.id || "")).filter(Boolean).sort().join(",");
+    window.BageoAndroid.setUpdateNotice(upLinePlainText(items), batchId);
   } catch (_) {}
 }
+function upItemNode(it) {
+  const span = document.createElement("span");
+  if (it.kind === "bageo") {
+    const tmpl = t("up_i_bageo");
+    upFormatInto(span, tmpl, { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    if (/^[\x20-\x7e{}]+$/.test(tmpl)) { span.dir = "ltr"; span.style.unicodeBidi = "isolate"; }
+  } else if (it.kind === "data") {
+    span.textContent = t("up_i_data");
+  } else if (it.kind === "lang") {
+    upFormatInto(span, t("up_i_lang"), { name: h("bdi", { text: upLangName(it.code) }) });
+  } else if (it.kind === "phone") {
+    upFormatInto(span, t("up_i_phone"), { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+  } else {
+    span.textContent = String(it.id || "");
+  }
+  return span;
+}
+function upRenderLine(el, items) {
+  const frag = document.createDocumentFragment();
+  const sep = t("up_i_sep");
+  items.forEach((it, idx) => {
+    if (idx > 0) frag.append(document.createTextNode(sep));
+    frag.append(upItemNode(it));
+  });
+  upFormatInto(el, t("up_line"), { list: frag });
+}
+function upItemSubNode(it) {
+  const span = document.createElement("span");
+  const stKey = it.kind === "lang" && it.action === "download" ? "up_st_dl" : "up_st_new";
+  span.append(document.createTextNode(t(stKey)));
+  if (Number(it.bytes) > 0) {
+    span.append(document.createTextNode(" · "), h("bdi", { dir: "ltr", text: packSize(it.bytes) }));
+  }
+  return span;
+}
+function upOpenSheet() {
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  if (!items.length) return;
+  const d = $("upDlg");
+  if (!d || typeof d.showModal !== "function") return;
+  applyI18n(d);
+  upRenderPanel();
+  if (!d.open) d.showModal();
+  $("upPill").setAttribute("aria-expanded", "true");
+  const first = d.querySelector("#upList button:not(:disabled), #upPanelFoot button:not(:disabled), #upPanelClose");
+  if (first) first.focus();
+}
+function upCloseSheet() {
+  const d = $("upDlg");
+  if (d && d.open) d.close();
+}
+function upRenderPanel() {
+  const list = $("upList");
+  const foot = $("upPanelFoot");
+  if (!list || !foot) return;
+  const title = $("upPanelTitle");
+  if (title) title.textContent = t("up_panel_title");
+  clear(list);
+  clear(foot);
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  for (const it of items) {
+    const id = String(it.id || "");
+    const row = h("div", { class: "up-row" });
+    const main = h("div", { class: "up-row-main" });
+    const txt = h("div", { class: "up-row-txt" },
+      h("div", { class: "up-row-name" }, upItemNode(it)),
+      h("div", { class: "up-row-sub" }, upItemSubNode(it)));
+    const act = h("div", { class: "up-row-act" });
+    const note = upRowErr.get(id);
+    const noteUrl = note && typeof note === "object" ? upSafeUrl(note.url) : "";
+    if (upDoneIds.has(id)) {
+      act.append(h("span", { class: "up-row-done", text: t("up_done") }));
+    } else if (upUpdatingIds.has(id) || upRestartId === id) {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "up-row-btn", disabled: true, "aria-label": t("up_updating") },
+        h("span", { class: "spin sm", attr: { "aria-hidden": "true" } }),
+        h("span", { text: btnLabel })));
+    } else if (noteUrl) {
+      act.append(h("button", { type: "button", class: "up-row-btn", text: t("up_phone_dl"), onclick: () => { openExternal(noteUrl); } }));
+    } else if (it.action === "update" || it.action === "download") {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "up-row-btn", disabled: upBusy || lpBusy || !!upRestartId, text: btnLabel, onclick: () => upApply([it]) }));
+    } else if (it.action === "link" && upSafeUrl(it.url)) {
+      const safeUrl = upSafeUrl(it.url);
+      act.append(h("button", {
+        type: "button", class: "up-row-btn", text: t("up_phone_dl"),
+        onclick: () => { openExternal(safeUrl); upPhoneHowIds.add(id); upRenderPanel(); },
+      }));
+    } else if (it.action === "howto" && it.howto) {
+      const expanded = upHowIds.has(id);
+      act.append(h("button", {
+        type: "button", class: "up-row-btn", attr: { "aria-expanded": expanded ? "true" : "false" }, text: t("up_how"),
+        onclick: () => { if (upHowIds.has(id)) upHowIds.delete(id); else upHowIds.add(id); upRenderPanel(); },
+      }));
+    }
+    main.append(txt, act);
+    row.append(main);
+    if (upRestartId === id) {
+      row.append(h("div", { class: "up-row-detail", role: "status", text: t("up_restarting") }));
+    } else if (upRowErr.has(id)) {
+      row.append(h("div", { class: "up-row-detail err", role: "alert", text: typeof note === "object" ? note.text : note }));
+    } else if (upPhoneHowIds.has(id) && it.action === "link" && upSafeUrl(it.url)) {
+      row.append(h("div", { class: "up-row-detail", text: t("up_phone_how") }));
+    } else if (upHowIds.has(id) && it.action === "howto" && it.howto) {
+      const dEl = h("div", { class: "up-row-detail" });
+      upRenderHowto(dEl, it.howto);
+      row.append(dEl);
+    }
+    list.append(row);
+  }
+  const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
+  if (applyItems.length >= 2) {
+    foot.append(h("button", { type: "button", class: "up-all-btn", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));
+  }
+  foot.append(h("button", { type: "button", class: "up-skip-btn", disabled: upBusy || !!upRestartId, text: t("up_skip"), onclick: upDismiss }));
+}
+function upRender(skipNotice) {
+  const pill = $("upPill");
+  if (!pill) return;
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  if (!skipNotice) upSyncAndroidNotice(items);
+  if (!items.length) {
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upDoneIds.clear();
+    upUpdatingIds.clear();
+    upHowIds.clear();
+    upPhoneHowIds.clear();
+    upRowErr.clear();
+    upCloseSheet();
+    pill.setAttribute("aria-expanded", "false");
+    pill.hidden = true;
+    fitBarTitle();
+    return;
+  }
+  const cnt = upFmtCount(items.length);
+  $("upCount").textContent = cnt;
+  pill.setAttribute("aria-label", t("up_pill_aria", { n: cnt }));
+  pill.hidden = isSubScreen();
+  fitBarTitle();
+  if ($("upDlg") && $("upDlg").open) upRenderPanel();
+}
+function upApplyState(d, skipNotice) {
+  if (!d || d.ok === false) return;
+  const next = Array.isArray(d.items) ? d.items : [];
+  const keep = new Set(next.map((it) => String(it.id || "")));
+  for (const k of [...upHowIds]) if (!keep.has(k)) upHowIds.delete(k);
+  for (const k of [...upPhoneHowIds]) if (!keep.has(k)) upPhoneHowIds.delete(k);
+  for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
+  upState = { kind: String(d.kind || ""), items: next };
+  upRender(skipNotice);
+}
+async function upRefresh() {
+  try {
+    const d = await api("/updates" + upAppQuery());
+    if (d && d.ok) upApplyState(d);
+  } catch (_) {}
+}
+async function upLoad() {
+  upSayDoneAfterRestart();
+  try {
+    const d = await api("/updates" + upAppQuery());
+    if (d && d.ok) {
+      const waitCheck = !!(d.due && (!Array.isArray(d.items) || !d.items.length));
+      upApplyState(d, waitCheck);
+      if (d.due) {
+        let c = await api("/updates/check" + upAppQuery(), jsonBody("POST", {}));
+        if (c && c.ok) {
+          if (upAppVer() && c.kind !== "phone_standalone") {
+            const d2 = await api("/updates" + upAppQuery()).catch(() => null);
+            if (d2 && d2.ok) c = d2;
+          }
+          upApplyState(c);
+        } else if (waitCheck) {
+          upSyncAndroidNotice(upState.items);
+        }
+      }
+    }
+  } catch (_) {}
+}
+function upBkAsk() {
+  return new Promise((resolve) => {
+    const d = $("upBkDlg");
+    if (!d || typeof d.showModal !== "function") {
+      resolve(window.confirm(t("up_bk_title")));
+      return;
+    }
+    let exported = false;
+    let pausedForExport = false;
+    let settled = false;
+    const sync = () => {
+      applyI18n(d);
+      $("upBkNow").hidden = exported;
+    };
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      d.removeEventListener("close", onClose);
+      $("upBkClose").onclick = null;
+      $("upBkNow").onclick = null;
+      $("upBkForm").onsubmit = null;
+      if (d.open) d.close();
+      resolve(ok);
+    };
+    const onClose = () => {
+      if (pausedForExport) return;
+      finish(d.returnValue === "go");
+    };
+    d.addEventListener("close", onClose);
+    $("upBkClose").onclick = () => { d.returnValue = ""; finish(false); };
+    $("upBkForm").onsubmit = (e) => { e.preventDefault(); d.returnValue = "go"; finish(true); };
+    $("upBkNow").onclick = async () => {
+      pausedForExport = true;
+      d.returnValue = "";
+      if (d.open) d.close();
+      try {
+        const ok = await bkRunExportFlow();
+        if (ok) exported = true;
+      } finally {
+        pausedForExport = false;
+        if (!settled) {
+          sync();
+          d.returnValue = "";
+          try { d.showModal(); } catch (_) { finish(false); return; }
+        }
+      }
+    };
+    sync();
+    d.returnValue = "";
+    d.showModal();
+  });
+}
+// One line for an apply result that did not go through; Bageo's own come with
+// its release page to download from instead.
+const UP_REASON = {
+  busy_call: "up_busy_call", busy: "up_busy", up_to_date: "pk_r_up_to_date", no_password: "up_r_no_password",
+  unsupported: "up_r_unsupported", unsigned: "up_r_unsigned", stale: "up_r_stale", offline: "pk_r_offline", no_space: "up_r_no_space",
+  translocated: "up_r_translocated", not_writable: "up_r_not_writable",
+};
+const UP_NO_DOWNLOAD = new Set(["busy_call", "busy", "up_to_date", "translocated"]);
+function upResultNote(r) {
+  const code = String((r && r.result) || "");
+  const text = t(UP_REASON[code] || "up_failed");
+  const url = UP_NO_DOWNLOAD.has(code) ? "" : upSafeUrl(r && r.url);
+  return url ? { text, url } : text;
+}
+// After Bageo starts its setup it closes and opens again: /health every 3 s
+// for up to 10 minutes. A new version reloads the page, which then says
+// "Updated" once; back at the old one after a gap, the setup did not go through.
+const UP_RESTART_EVERY_MS = 3000;
+const UP_RESTART_MAX_MS = 10 * 60 * 1000;
+const UP_DONE_KEY = "bageo_up_done";
+const UP_RELEASES = "https://github.com/h4lo-void/bageo-call/releases/latest";
+async function upHealthVersion() {
+  try {
+    const r = await fetch(basePath.replace(/\/calls$/, "") + "/health", { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) return "";
+    const d = await r.json();
+    return String((d && d.version) || "");
+  } catch (_) {
+    return "";
+  }
+}
+async function upWaitRestart(id, target) {
+  upRestartId = id;
+  upRowErr.delete(id);
+  upRender(true);
+  const end = Date.now() + UP_RESTART_MAX_MS;
+  let from = "";
+  let gone = false;
+  let note = t("up_r_slow");
+  while (Date.now() < end) {
+    await new Promise((res) => setTimeout(res, UP_RESTART_EVERY_MS));
+    const v = await upHealthVersion();
+    if (!v) { gone = true; continue; }
+    if (v === target || (from && v !== from)) {
+      try { sessionStorage.setItem(UP_DONE_KEY, "1"); } catch (_) {}
+      location.reload();
+      return;
+    }
+    if (gone) { note = { text: t("up_failed"), url: UP_RELEASES }; break; }
+    from = v;
+  }
+  upRestartId = "";
+  upRowErr.set(id, note);
+  upRender(true);
+}
+// Once after the reload that follows a Bageo update.
+function upSayDoneAfterRestart() {
+  let done = false;
+  try { done = sessionStorage.getItem(UP_DONE_KEY) === "1"; sessionStorage.removeItem(UP_DONE_KEY); } catch (_) {}
+  if (done) toast(t("up_done"));
+}
+async function upApply(applyItems) {
+  if (upBusy || upRestartId || !applyItems.length) return;
+  if (upDoneTimer) {
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !upDoneIds.has(it.id));
+    upDoneIds.clear();
+  }
+  const ids = applyItems.map((it) => it.id).filter(Boolean);
+  if (!ids.length) return;
+  // Bageo itself: the backup reminder every time; the data: until it was seen once.
+  const hasBageo = applyItems.some((it) => it.kind === "bageo");
+  const hasData = applyItems.some((it) => it.kind !== "lang" && it.kind !== "bageo");
+  let backupAck = false;
+  if (hasBageo || (hasData && !(S && S.update_backup_hint_seen))) {
+    const go = await upBkAsk();
+    if (!go) return;
+    backupAck = true;
+  }
+  upBusy = true;
+  for (const id of ids) { upUpdatingIds.add(id); upRowErr.delete(id); }
+  upRender(true);
+  let updatedIds = new Set();
+  try {
+    const send = (ack) => api("/updates/apply", jsonBody("POST", ack ? { items: ids, backup_ack: true } : { items: ids }));
+    let res;
+    try {
+      res = await send(backupAck);
+    } catch (e) {
+      const errCode = e && e.data && (e.data.error || e.data.code);
+      if (e && e.status === 400 && errCode === "backup_ack_required" && !backupAck) {
+        upBusy = false;
+        for (const id of ids) upUpdatingIds.delete(id);
+        upRender(true);
+        const go = await upBkAsk();
+        if (!go) return;
+        upBusy = true;
+        for (const id of ids) upUpdatingIds.add(id);
+        upRender(true);
+        res = await send(true);
+      } else {
+        throw e;
+      }
+    }
+    const results = Array.isArray(res && res.results) ? res.results : [];
+    updatedIds = new Set(results.filter((r) => r.result === "updated").map((r) => r.id));
+    const started = results.find((r) => r.result === "started");
+    const failed = results.filter((r) => r.result && r.result !== "updated" && r.result !== "skipped" && r.result !== "started");
+    const failedIds = new Set(failed.map((r) => r.id));
+    for (const id of ids) upUpdatingIds.delete(id);
+    for (const id of updatedIds) upDoneIds.add(id);
+    for (const r of failed) upRowErr.set(r.id, upResultNote(r));
+    if (started) {
+      const it = applyItems.find((x) => x.id === started.id);
+      upWaitRestart(String(started.id), String(started.version || (it && it.version) || ""));
+    }
+    const didData = applyItems.some((it) => it.kind === "data" && updatedIds.has(it.id));
+    const didLang = applyItems.some((it) => it.kind === "lang" && updatedIds.has(it.id));
+    if (didData) {
+      if (S) S.update_backup_hint_seen = true;
+      pkLoad();
+      packAsked = false;
+      loadPackRegions();
+    }
+    if (didLang) {
+      await exLoadQuiet();
+      await exSyncMenus();
+      tsArtReset();
+    }
+    if (updatedIds.size && !failedIds.size) toast(t("up_done"));
+    if (updatedIds.size) {
+      const doneList = [...updatedIds];
+      const delay = lessMotion() ? 250 : 750;
+      upDoneTimer = setTimeout(async () => {
+        upDoneTimer = 0;
+        for (const id of doneList) upDoneIds.delete(id);
+        upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !doneList.includes(it.id));
+        upRender();
+        await upRefresh();
+      }, delay);
+    }
+  } catch (e) {
+    for (const id of ids) upUpdatingIds.delete(id);
+    if (!e || e.status !== 401) {
+      for (const id of ids) upRowErr.set(id, t(e && e.status === 409 ? "up_busy" : "up_failed"));
+    }
+  } finally {
+    upBusy = false;
+    upRender(updatedIds.size > 0);
+  }
+}
+async function upDismiss() {
+  if (upBusy) return;
+  clearTimeout(upDoneTimer);
+  upDoneTimer = 0;
+  upDoneIds.clear();
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  const ids = items.map((it) => it.id).filter(Boolean);
+  for (const it of items) {
+    if (it.kind === "lang" && it.code) {
+      upManualLangs.delete(it.code);
+      if (S) S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), it.id])];
+    }
+  }
+  upState = { ...upState, items: [] };
+  upRender();
+  lpRender();
+  if ($("hdrRefresh") && !$("hdrRefresh").hidden) $("hdrRefresh").focus();
+  if (ids.length) {
+    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
+  }
+}
+$("upPill").addEventListener("click", () => { haptic("tap"); upOpenSheet(); });
+$("upPanelClose").addEventListener("click", upCloseSheet);
+$("upDlg").addEventListener("click", (e) => { if (e.target === $("upDlg")) upCloseSheet(); });
+$("upDlg").addEventListener("close", () => {
+  $("upPill").setAttribute("aria-expanded", "false");
+  if (!$("upPill").hidden && !document.querySelector("dialog[open]")) $("upPill").focus();
+});
+
 // The language pack a language needs here; null when it has none or it is here already.
 function exFirstPackFor(raw) {
   if (!exInfo || !Array.isArray(exInfo.langs)) return null;
@@ -8781,69 +9338,53 @@ function exFirstPackFor(raw) {
   if (!row || row.downloaded) return null;
   return { id: "lang-" + row.code, lang: row.code, bytes: row.bytes || 40000, native: row.native, en: row.en };
 }
-// A language just picked: its pack is offered even if "Not now" was answered before.
+function lpShouldOffer(langCode) {
+  const p = exFirstPackFor(langCode);
+  if (!p) return null;
+  if (upManualLangs.has(p.lang)) return p;
+  const dismissed = (S && S.dismissed_pack_prompts) || [];
+  return dismissed.includes(p.id) ? null : p;
+}
 function offerPackOnPick(langCode) {
   const p = exFirstPackFor(langCode);
   if (!p) return;
-  lpManualOffer = p;
-  lpDlgShownFor = "";
+  upManualLangs.add(p.lang);
   lpRender();
 }
-function lpOffer() {
-  if (!S || !exInfo) return null;
-  if (lpManualOffer) {
-    const still = exFirstPackFor(lpManualOffer.lang);
-    if (still) { lpFirstOffer = still; return still; }
-    lpManualOffer = null;
+function lpFillPackBox(box, offers) {
+  if (!box) return;
+  clear(box);
+  box.hidden = !offers.length;
+  for (const p of offers) {
+    const status = h("span", { class: "pv-status" });
+    upFormatInto(status, t("lp_ask"), { name: h("bdi", { text: lpName(p, lang) }), size: packSize(p.bytes) });
+    const dlBtn = h("button", { type: "button", class: "btn xs", text: t("ex_download"), disabled: lpBusy || !!exBusy, onclick: () => lpDownload(p, dlBtn) });
+    const xBtn = h("button", { type: "button", class: "up-x", "aria-label": t("up_close"), title: t("up_close"), disabled: lpBusy, onclick: () => lpDismiss(p) }, h("span", { attr: { "aria-hidden": "true" }, text: "✕" }));
+    box.append(status, dlBtn, xBtn);
   }
-  const dismissed = S.dismissed_pack_prompts || [];
-  const pickedLang = ($("f-language") && $("f-language").value) || S.language || lang;
-  const pickedMain = exFirstPackFor(pickedLang);
-  if (pickedMain && !dismissed.includes(pickedMain.id)) { lpFirstOffer = pickedMain; return pickedMain; }
-  const simCodes = simLangRowsNow().flatMap((e) => [e.lang, ...e.more.map((m) => m.lang)]).filter(Boolean);
-  const sp = simCodes.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id));
-  if (sp) { lpFirstOffer = sp; return sp; }
-  if (dismissed.includes(FIRST_PACK_PROMPT)) { lpFirstOffer = null; return null; }
-  const rawLangs = [pickedLang, S.language, S.notify_language, ...simCodes, ...(navigator.languages || [navigator.language])].filter(Boolean);
-  lpFirstOffer = rawLangs.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id)) || null;
-  return lpFirstOffer;
 }
 function lpRender() {
-  const offer = lpOffer();
-  $("lpCard").hidden = !offer;
-  if (offer) {
-    const askText = t("lp_ask", { name: lpName(offer, lang), size: packSize(offer.bytes) });
-    $("lpCardAsk").textContent = askText;
-    const dlg = $("lpDlg");
-    if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
-      lpDlgShownFor = offer.id;
-      $("lpDlgAsk").textContent = askText;
-      applyI18n(dlg);
-      if (!dlg.open) { try { dlg.showModal(); } catch (_) {} }
-    }
-  } else if ($("lpDlg").open) {
-    $("lpDlg").close();
-  }
+  const mainOffer = lpShouldOffer($("f-language") ? $("f-language").value : "");
+  lpFillPackBox($("langPackSlot"), mainOffer ? [mainOffer] : []);
+  const notifyOffer = lpShouldOffer($("f-notify_language") ? $("f-notify_language").value : "");
+  lpFillPackBox($("notifyLangPackSlot"), notifyOffer ? [notifyOffer] : []);
   simSyncAllRows();
-  lpButtons().forEach((b) => { b.disabled = lpBusy; });
+  upRender(true);
 }
-const lpButtons = () => [$("lpCardGet"), $("lpCardLater"), $("lpDlgGet"), $("lpDlgLater"), ...document.querySelectorAll("#simLangRows .sl-pack button")];
 async function lpDownload(offer, btn) {
   if (!offer || lpBusy || exBusy) return;
   lpBusy = true;
-  if (lpManualOffer && lpManualOffer.id === offer.id) lpManualOffer = null;
-  if (lpFirstOffer && lpFirstOffer.id === offer.id) lpFirstOffer = null;
-  if ($("lpDlg").open) $("lpDlg").close();
-  lpButtons().forEach((b) => { b.disabled = true; });
-  if (btn) btn.textContent = t("ex_downloading");
+  lpRender();
+  if (btn && btn.isConnected) btn.textContent = t("ex_downloading");
   try {
     const d = await api("/extras/download", jsonBody("POST", { lang: offer.lang }));
     exInfo = d;
     if (d.result === "installed") {
-      await markFirstPackPrompt(offer.id);
+      upManualLangs.delete(offer.lang);
       await exSyncMenus();
       tsArtReset();
       toast(t("lp_installed"));
+      upRefresh();
     } else {
       toast(exErrText(d.result), true);
     }
@@ -8851,29 +9392,25 @@ async function lpDownload(offer, btn) {
     if (e.status !== 401) toast(e.message || t("err_network"), true);
   } finally {
     lpBusy = false;
-    if (btn) btn.textContent = t("ex_download");
     lpRender();
     if (btn && btn.isConnected) btn.focus();
   }
 }
-function lpAccept(btn) {
-  return lpDownload(lpFirstOffer || lpManualOffer, btn);
-}
-// "Not now": that pack is not offered again on its own.
-async function lpDismissOffer() {
-  const id = lpFirstOffer?.id;
-  if (!id || lpBusy) return;
-  lpFirstOffer = null;
-  lpManualOffer = null;
-  $("lpCard").hidden = true;
-  if ($("lpDlg").open) $("lpDlg").close();
-  await markFirstPackPrompt(id);
+async function lpDismiss(offer) {
+  if (!offer || lpBusy) return;
+  upManualLangs.delete(offer.lang);
+  if (S) {
+    S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
+  }
+  if (Array.isArray(upState.items)) {
+    upState.items = upState.items.filter((it) => it.id !== offer.id);
+  }
   lpRender();
+  upSyncAndroidNotice(upState.items);
+  try {
+    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+  } catch (_) {}
 }
-$("lpCardGet").addEventListener("click", () => lpAccept($("lpCardGet")));
-$("lpDlgGet").addEventListener("click", () => lpAccept(null));
-$("lpCardLater").addEventListener("click", lpDismissOffer);
-$("lpDlgLater").addEventListener("click", lpDismissOffer);
 
 // Extra Languages Modal
 function exErrText(res) {
@@ -8951,6 +9488,7 @@ async function exRun(code, act) {
       await exSyncMenus();
       tsArtReset();
       toast(t(d.result === "installed" ? "lp_installed" : "lp_removed"));
+      upRefresh();
     } else {
       if (act === "get") exFailed[code] = true;
       $("exLangErr").textContent = exErrText(d.result); $("exLangErr").hidden = false;

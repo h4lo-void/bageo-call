@@ -348,6 +348,11 @@ impl Local {
     pub fn setup_code(&self) -> Option<String> {
         read_setup_code(&self.data_dir)
     }
+
+    /// Bageo's data folder.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
 }
 
 /// Bageo's data folder: `CALLS_DATA_DIR` (relative to its working directory
@@ -417,6 +422,8 @@ pub struct Supervisor {
     restarts: Restarts,
     epoch: Instant,
     quitting: bool,
+    /// Bageo closes itself for its update: neither started again nor stopped.
+    let_go: bool,
 }
 
 impl Supervisor {
@@ -432,6 +439,7 @@ impl Supervisor {
             restarts: Restarts::default(),
             epoch: now,
             quitting: false,
+            let_go: false,
         }
     }
 
@@ -558,6 +566,9 @@ fn tick(app: &AppHandle) -> bool {
         if sup.quitting {
             return false;
         }
+        if sup.let_go {
+            return true;
+        }
         let stopped = match sup.child.as_mut() {
             Some(child) => !matches!(child.try_wait(), Ok(None)),
             None => false,
@@ -618,6 +629,48 @@ fn restart(app: &AppHandle) {
         launch(&mut sup, local);
     }
     shared.notify.notify_one();
+}
+
+/// Stops the Bageo this program started, runs `between` while it is
+/// stopped (its program files can then be replaced), and starts it again.
+/// May block for a few seconds.
+pub fn restart_with<R>(app: &AppHandle, between: impl FnOnce() -> R) -> R {
+    let shared = app.state::<Shared>();
+    let r = {
+        let mut sup = lock(&shared.sup);
+        if let Some(mut child) = sup.child.take() {
+            terminate(&mut child);
+        }
+        let r = between();
+        if let Some(local) = shared.local.as_ref().filter(|_| sup.managed && !sup.quitting) {
+            sup.gave_up = false;
+            sup.restarts.clear();
+            launch(&mut sup, local);
+        }
+        r
+    };
+    shared.notify.notify_one();
+    r
+}
+
+/// Bageo closes itself (for its update): it is no longer watched, started
+/// again or stopped when this program ends. The process, when this program
+/// started it.
+pub fn let_go(app: &AppHandle) -> Option<Child> {
+    let shared = app.state::<Shared>();
+    let mut sup = lock(&shared.sup);
+    sup.let_go = true;
+    sup.restart_at = None;
+    sup.child.take()
+}
+
+/// Bageo stays after all (a call began before it closed): watched again as
+/// before [let_go].
+pub fn take_back(app: &AppHandle, child: Option<Child>) {
+    let shared = app.state::<Shared>();
+    let mut sup = lock(&shared.sup);
+    sup.let_go = false;
+    sup.child = child;
 }
 
 /// Stops the Bageo this program started, waiting up to 3 seconds. Safe to call twice.

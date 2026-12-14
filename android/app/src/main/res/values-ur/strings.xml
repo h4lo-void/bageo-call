@@ -92,6 +92,7 @@
     <string name="route_custom">آپ کے درج کردہ پتے سے منسلک۔</string>
     <string name="route_usb">USB کیبل کے ذریعے منسلک۔</string>
     <string name="route_wifi">Wi-Fi کے ذریعے منسلک۔</string>
+    <string name="sa_update_channel">اپ ڈیٹس</string>
     <string name="section_connection">کنکشن</string>
     <string name="section_details">تفصیلی جانچ</string>
     <string name="section_runtime_perms">ایپ کی اجازتیں</string>

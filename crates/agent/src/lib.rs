@@ -116,7 +116,10 @@ mod trtc_bridge;
 mod urgent_call;
 mod urgency;
 mod update_pack;
+mod update_program;
+mod update_swap;
 mod update_trust;
+mod updates;
 mod uplink_health;
 mod usb_bridge;
 mod used_links;
@@ -1163,6 +1166,11 @@ pub async fn cli_main() -> Result<()> {
 
     // `agent make-voice-samples [dir]`: record the bundled voice samples and exit.
     let args: Vec<String> = std::env::args().collect();
+    // `agent apply-update …`: a copy of Bageo that puts its staged Windows
+    // update in place once Bageo closed (crate::update_swap), then exits.
+    if args.get(1).map(String::as_str) == Some(update_swap::APPLY_ARG) {
+        std::process::exit(update_swap::apply_main(&args[2..]));
+    }
     if args.get(1).map(String::as_str) == Some("make-voice-samples") {
         let out = args.get(2).map(PathBuf::from).unwrap_or_else(|| config::assets_dir().join("voices"));
         return voice_preview::make_bundle(&out).await;
@@ -1253,6 +1261,7 @@ pub async fn cli_main() -> Result<()> {
     spawn_phone_wifi(state.clone(), addr);
 
     let auto = settings.host_auto;
+    let calls_at_exit = calls_state.clone();
     // Every mode is behind the password check for other devices (lan::guard).
     let app = build_app(state, calls_state, remote, auto);
     // Automatic: every address.
@@ -1273,14 +1282,23 @@ pub async fn cli_main() -> Result<()> {
     } else {
         info!("web console: http://{}:{}/", if listen.ip().is_unspecified() { "localhost".to_string() } else { listen.ip().to_string() }, listen.port());
     }
-    wifi_tls::serve_dual(
-        listener,
-        app,
-        wifi_tls::current(),
-        false,
-        std::future::pending(),
-    )
-    .await?;
+    // Bageo closing for its own update: every way in (the console, port 80,
+    // the phones' Wi-Fi entry) keeps listening until the moment Bageo ends
+    // (update_program::gone), so that a call that begins meanwhile reaches
+    // it and calls the update off (update_program::leave). What Bageo keeps
+    // is written as it changes; nothing is left to save.
+    tokio::spawn(async move {
+        loop {
+            update_program::closed().await;
+            if update_program::leave(&calls_at_exit).await {
+                info!("closed for the update of Bageo itself");
+                std::process::exit(0);
+            }
+        }
+    });
+    wifi_tls::serve_dual(listener, app, wifi_tls::current(), false, update_program::gone()).await?;
+    // Bageo ends for its update: the program exits next (above).
+    std::future::pending::<()>().await;
     Ok(())
 }
 
@@ -1414,6 +1432,11 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // what an unfinished download or removal left goes.
     voice_preview::remove_downloaded_packs(&packs_store::data_dir().join("voices"), &config::assets_dir().join("voices"));
     extras::clear_unfinished(&extras::extras_root());
+    // A program update: what an unfinished download or setup left goes, and
+    // its note once this Bageo is the version it was for.
+    if let Some(app_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
+        update_program::clear_at_start(std::path::Path::new(&settings.calls_data_dir), &app_dir);
+    }
     // Calls the owner has the AI make (errands), and the SIMs each phone has
     // reported (an errand dials from a SIM of the number's country).
     let phone_sims = errands::SimBook::open(PathBuf::from(&settings.calls_data_dir).join("phone_sims.json"));
@@ -1891,8 +1914,10 @@ async fn open_port_80(app: &Router, port: u16) {
             lan::set_port_80(true);
             info!("web console also at port 80");
             let app = app.clone();
+            // Open until Bageo ends, also while it closes for its own update.
             tokio::spawn(async move {
-                if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<lan::ConnAddrs>()).await {
+                let serve = axum::serve(listener, app.into_make_service_with_connect_info::<lan::ConnAddrs>()).with_graceful_shutdown(update_program::gone());
+                if let Err(e) = serve.await {
                     warn!("web console at port 80 stopped ({e})");
                 }
                 lan::set_port_80(false);
@@ -2203,6 +2228,19 @@ impl PhoneLink {
         self.verified = true;
         self.trusted = true;
         true
+    }
+}
+
+/// A phone message that begins a call (the hello of a call's media
+/// connection, or its ringing): while Bageo closes for its own update it
+/// calls the closing off ([update_program::call_arrives]). The hello of a
+/// phone's control connection (`mode` CONTROL_IDLE, an idle phone
+/// connecting again) begins none.
+fn call_begins(parsed: &Value) -> bool {
+    match parsed.get("type").and_then(Value::as_str) {
+        Some("ringing") => true,
+        Some("hello") => parsed.get("mode").and_then(Value::as_str) != Some("CONTROL_IDLE"),
+        _ => false,
     }
 }
 
@@ -2668,8 +2706,12 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                             error!("phone Wi-Fi: no TLS certificate, so phones cannot connect over Wi-Fi (see the TLS error above)");
                         }
                         let task = tokio::spawn(async move {
+                            // Open until Bageo ends, also while it closes for its own update.
                             let served = wifi_tls::serve_dual(listener, app, tls, require_tls, async {
-                                let _ = stopped.await;
+                                tokio::select! {
+                                    _ = stopped => {}
+                                    _ = update_program::gone() => {}
+                                }
                             })
                             .await;
                             if let Err(e) = served {
@@ -3447,6 +3489,10 @@ async fn handle_control_idle_ws(
                         }
                         if let Some(in_call) = parsed.get("in_call").and_then(|v| v.as_bool()) {
                             appointments::note_phone_in_call(&serial, in_call);
+                            if in_call {
+                                // A phone on a call keeps Bageo from ending for its update.
+                                let _ = update_program::call_arrives();
+                            }
                             if !in_call {
                                 appointments::clear_phone_incoming(&serial);
                                 appointment_retry_held(&state).await;
@@ -3478,6 +3524,13 @@ async fn handle_control_idle_ws(
                     // Phone rings (not answered yet): how long to ring, and the AI gets
                     // ready meanwhile (ring once before answering).
                     "incoming" => {
+                        // Bageo closing for its own update: this call calls that off and is
+                        // answered as always (the phone answers a call it reported even
+                        // without a plan). Only once Bageo ends is it left to the phone.
+                        if !update_program::call_arrives() {
+                            warn!("incoming serial={serial} as Bageo ends for its update: no answer plan");
+                            continue;
+                        }
                         // Whitelist urgent call dialing / merged on this phone: the merge adds
                         // calls; none of them is a new call for the AI.
                         if urgent_call::owner_on_call(&canonical_device_serial(&serial)) {
@@ -3951,6 +4004,14 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                         let mtype = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
                         if link.awaiting_hello() && mtype != "hello" {
                             warn!("phone connection closed: {mtype:?} before the hello finished the link check");
+                            break;
+                        }
+                        // While Bageo closes for its own update a call that
+                        // begins calls the closing off and is taken as always
+                        // (the phone already answered it); only once Bageo
+                        // ends is it left to the phone.
+                        if call_begins(&parsed) && !update_program::call_arrives() {
+                            warn!("phone connection closed: {mtype:?} as Bageo ends for its update");
                             break;
                         }
                         match mtype {
@@ -9885,6 +9946,28 @@ fn local_summary_notice_in(lang: locale::Lang, caller_disp: &str, callback: bool
         caller_disp.to_string()
     };
     (if scam { "scam_summary" } else { "call_summary" }, title, scam)
+}
+
+#[cfg(test)]
+mod closing_for_update_tests {
+    use super::*;
+
+    /// While Bageo closes for its own update the hello of a call's media
+    /// connection or its ringing is what begins a call (and calls the
+    /// closing off); an idle phone's control connection coming back, audio
+    /// and the rest of a call going on change nothing. Not closing: every
+    /// call as always.
+    #[test]
+    fn only_what_begins_a_call_counts_while_closing() {
+        for media in [json!({"type": "hello", "mode": "SILENT_LOCAL", "direction": "incoming"}), json!({"type": "hello"}), json!({"type": "ringing"})] {
+            assert!(call_begins(&media), "{media}");
+        }
+        assert!(!call_begins(&json!({"type": "hello", "mode": "CONTROL_IDLE", "in_call": false})), "an idle phone connecting again");
+        for other in ["pcm", "hangup", "call_state", "dtmf", "sms", ""] {
+            assert!(!call_begins(&json!({ "type": other })), "{other}");
+        }
+        assert!(update_program::call_arrives());
+    }
 }
 
 #[cfg(test)]

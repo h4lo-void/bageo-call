@@ -92,6 +92,7 @@
     <string name="route_custom">Nakakonekta sa address na inilagay mo.</string>
     <string name="route_usb">Nakakonekta gamit ang USB cable.</string>
     <string name="route_wifi">Nakakonekta sa Wi-Fi.</string>
+    <string name="sa_update_channel">Mga update</string>
     <string name="section_connection">Koneksyon</string>
     <string name="section_details">Detalyadong pagsusuri</string>
     <string name="section_runtime_perms">Mga permission ng app</string>

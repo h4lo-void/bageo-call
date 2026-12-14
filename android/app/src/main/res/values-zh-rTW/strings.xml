@@ -11,6 +11,7 @@
     <string name="notification_text_normal">一般手機模式</string>
     <string name="channel_service">Bageo 背景服務</string>
     <string name="channel_info">Bageo 提醒</string>
+    <string name="sa_update_channel">更新</string>
     <string name="uplink_missing_title">對方聽不到 AI 的聲音</string>
     <string name="uplink_missing_text">請安裝並啟用 Bageo 模組後重開機。</string>
 

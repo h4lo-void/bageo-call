@@ -7842,11 +7842,6 @@
       "size"
     ]
   },
-  "lp_not_now": {
-    "where": "Dismisses the extra language pack offer.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "lp_installed": {
     "where": "Confirmation after downloading an extra language pack.",
     "who": "the owner",
@@ -8805,6 +8800,208 @@
   },
   "bk_plain_ok": {
     "where": "the button in that confirmation that exports the file without encryption (the other button is Cancel). English: Export unencrypted",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_line": {
+    "where": "Android update notification and manual-check status listing what can be updated ({list} joins items with up_i_sep). English: Updates: {list}",
+    "who": "the owner",
+    "placeholders": [
+      "{list}"
+    ]
+  },
+  "up_i_bageo": {
+    "same_ok": true,
+    "where": "an item in the updates panel or notification for a new Bageo version ({ver} is the version number). English: Bageo {ver}",
+    "who": "the owner",
+    "placeholders": [
+      "{ver}"
+    ]
+  },
+  "up_i_data": {
+    "where": "an item in the updates panel or notification for updated local call data. English: Data",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_i_lang": {
+    "where": "an item in the updates panel or notification for a language pack ({name} is the language name). English: {name} language pack",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "up_i_phone": {
+    "where": "an item in the updates panel or notification for a newer phone module ({ver} is the version number). English: Phone module {ver}",
+    "who": "the owner",
+    "placeholders": [
+      "{ver}"
+    ]
+  },
+  "up_i_sep": {
+    "same_ok": true,
+    "where": "the separator joining items in up_line (use your language's list separator, e.g. \", \" for Latin/Korean, \"、\" for Chinese/Japanese, \"، \" for Arabic/Persian/Urdu). English: , ",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_pill": {
+    "where": "short label on the top-bar updates pill button next to the arrow icon and count. English: Updates",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_pill_aria": {
+    "where": "accessible label for the top-bar updates button ({n} is the localized count of available updates). English: Available updates: {n}",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "up_panel_title": {
+    "where": "heading of the updates popover/sheet listing available updates. English: Available updates",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_st_new": {
+    "where": "status text on a row in the updates panel when a newer version is available. English: New version",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_st_dl": {
+    "where": "status text on a row in the updates panel for a language pack not yet downloaded. English: Ready to download",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_btn": {
+    "where": "row button in the updates panel to install an update. English: Update",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_all": {
+    "where": "footer button in the updates panel to install all directly installable items when two or more are listed. English: Update all",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_skip": {
+    "where": "quiet footer button in the updates panel to dismiss all current update items until newer ones appear. English: Skip these",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_auto": {
+    "where": "switch under More options in the Updates settings; when on, Bageo checks GitHub for new versions once a day when the console or app is opened. English: Check for updates automatically",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_updating": {
+    "where": "status label shown on a row while that update is being installed. English: Updating…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_how": {
+    "where": "row button in the updates panel when Bageo runs in Docker or Linux and needs manual steps. English: How to update",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_close": {
+    "where": "accessible label for the close button (✕) on the updates sheet and update dialogs. English: Close",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_title": {
+    "where": "title of the confirmation dialog shown before updating. English: Back up before updating",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_now": {
+    "where": "button in the pre-update dialog that opens the backup export dialog. English: Back up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_go": {
+    "where": "button in the pre-update dialog that proceeds with the update. English: Continue",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_done": {
+    "where": "short confirmation after updates finish applying. English: Updated",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_failed": {
+    "where": "error shown under an update row when applying that update fails. English: Update failed. Nothing was changed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_docker": {
+    "where": "one-line instruction shown under the Bageo row in the updates panel for Docker installs; keep `docker compose pull` unchanged. English: To get it: pull the new image and restart (docker compose pull)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_linux": {
+    "where": "one-line instruction shown under the Bageo row in the updates panel for Linux installs. English: To get it: download and replace the program folder; keep the data folder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_phone_dl": {
+    "where": "row button in the updates panel that opens the download page for Bageo or the phone module, or downloads a language pack for the first time. English: Download",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_phone_how": {
+    "where": "one-line instruction shown under the row in the phone app updates panel after tapping Download; keep KernelSU unchanged. English: After it downloads, install the file in KernelSU",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_restarting": {
+    "where": "one line under the Bageo row in the updates panel after Update was pressed: the program update started and Bageo will close and open again by itself. English: Updating. Bageo will restart on its own.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_busy_call": {
+    "where": "one line under an update row: it was not updated because a call is going on; update after the call. English: On a call. Update after it ends.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_busy": {
+    "where": "one line under an update row: another update is already running, so this one did not start. English: Another update is running.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_no_password": {
+    "where": "one line under the Bageo row, next to a Download button: Bageo updates itself only when the console has a password. English: Set a password first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_unsupported": {
+    "where": "one line under the Bageo row, next to a Download button: this install cannot update itself, download it instead. English: Can't update automatically here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_unsigned": {
+    "where": "one line under the Bageo row, next to a Download button: the downloaded new version failed its signature check and was not installed. English: The new version didn't pass the safety check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_stale": {
+    "where": "one line under the Bageo row, next to a Download button: the signed version information is too old to trust; try later. English: Version info expired. Try again later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_no_space": {
+    "where": "one line under the Bageo row, next to a Download button: not enough free disk space for the update. English: Not enough disk space.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_translocated": {
+    "where": "one line under the Bageo row on a Mac: Bageo was opened straight from its download, so it cannot update itself; the owner drags it into the Applications folder (use the name Finder shows for that folder in this language). English: Move Bageo to Applications first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_not_writable": {
+    "where": "one line under the Bageo row on a Mac, next to a Download button: the folder Bageo is in cannot be changed, so it cannot update itself; download the new version instead. English: Bageo can't update itself where it is. Download the new version.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_slow": {
+    "where": "one line under the Bageo row when Bageo has not come back after its update for a long time; the owner reloads the page later. English: Bageo hasn't restarted yet. Reload the page later.",
     "who": "the owner",
     "placeholders": []
   }

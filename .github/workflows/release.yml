@@ -269,6 +269,48 @@ jobs:
           name: phone-module
           path: android/magisk/dist/*.zip
 
+  # A run by hand publishes nothing: it makes the SHA256SUMS.txt a release
+  # would have, signs it like a release, and keeps both as the "checksums"
+  # artifact, to try the program key before tagging. Without the key it says
+  # so in one warning and leaves the list unsigned.
+  sums:
+    needs: [agent, android]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && needs.android.result == 'success' && needs.agent.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: src
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.1"
+      - name: Build the signing tool
+        run: cargo build --release --locked --manifest-path src/Cargo.toml -p bageo-packs --bin packs
+      - name: Sign SHA256SUMS
+        env:
+          BAGEO_PROGRAM_SIGNING_KEY: ${{ secrets.BAGEO_PROGRAM_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BAGEO_PROGRAM_SIGNING_KEY" ]; then
+            echo "::warning::BAGEO_PROGRAM_SIGNING_KEY is not set; SHA256SUMS.txt is not signed"
+            exit 0
+          fi
+          version="$(sed -n 's/^version = "\([0-9.]*\).*"/\1/p' src/Cargo.toml | head -n 1)"
+          src/target/release/packs sign-file dist/SHA256SUMS.txt --version "$version" --key-env BAGEO_PROGRAM_SIGNING_KEY
+          test -s dist/SHA256SUMS.txt.sig2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checksums
+          path: dist/SHA256SUMS.txt*
+
   # Publishes whatever was built, as long as there is the phone module and at
   # least one desktop download. When a system did not get a build machine,
   # re-run the failed jobs: this job then runs again and adds the missing
@@ -302,6 +344,30 @@ jobs:
       - name: Checksums
         if: ${{ !contains(github.ref_name, '-beta') }}
         run: cd dist && sha256sum * > SHA256SUMS.txt
+      # Bageo's own key signs SHA256SUMS.txt (SHA256SUMS.txt.sig2, see
+      # crates/packs/src/signing.rs): a Bageo updates itself only from a
+      # release whose checksums this key signed. The tool is built first,
+      # without the key; the secret is read in the signing step only.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: ${{ !contains(github.ref_name, '-beta') }}
+        with:
+          toolchain: "1.100.1"
+      - name: Build the signing tool
+        if: ${{ !contains(github.ref_name, '-beta') }}
+        run: cargo build --release --locked --manifest-path src/Cargo.toml -p bageo-packs --bin packs
+      - name: Sign SHA256SUMS
+        if: ${{ !contains(github.ref_name, '-beta') }}
+        env:
+          BAGEO_PROGRAM_SIGNING_KEY: ${{ secrets.BAGEO_PROGRAM_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BAGEO_PROGRAM_SIGNING_KEY" ]; then
+            echo "BAGEO_PROGRAM_SIGNING_KEY is not set: a release needs SHA256SUMS.txt signed" >&2
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          src/target/release/packs sign-file dist/SHA256SUMS.txt --version "${version%%-*}" --key-env BAGEO_PROGRAM_SIGNING_KEY
+          test -s dist/SHA256SUMS.txt.sig2
       # The Release page shows only the short notes for this version from
       # .github/RELEASE_NOTES.md (first line "# Bageo <tag>", dropped here
       # because the Release already has that title). The full history stays

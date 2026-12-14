@@ -92,6 +92,7 @@
     <string name="route_custom">Підключено до введеної вами адреси.</string>
     <string name="route_usb">Підключено USB-кабелем.</string>
     <string name="route_wifi">Підключено через Wi-Fi.</string>
+    <string name="sa_update_channel">Оновлення</string>
     <string name="section_connection">Підключення</string>
     <string name="section_details">Докладні перевірки</string>
     <string name="section_runtime_perms">Дозволи застосунку</string>

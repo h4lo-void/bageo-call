@@ -92,6 +92,7 @@
     <string name="route_custom">ካስገቡት አድራሻ ጋር ተገናኝቷል።</string>
     <string name="route_usb">በUSB ገመድ ተገናኝቷል።</string>
     <string name="route_wifi">በWi-Fi ተገናኝቷል።</string>
+    <string name="sa_update_channel">ዝማኔዎች</string>
     <string name="section_connection">ግንኙነት</string>
     <string name="section_details">ዝርዝር ፍተሻዎች</string>
     <string name="section_runtime_perms">የመተግበሪያ ፈቃዶች</string>

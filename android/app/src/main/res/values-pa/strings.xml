@@ -92,6 +92,7 @@
     <string name="route_custom">ਤੁਹਾਡੇ ਦਿੱਤੇ ਪਤੇ ਨਾਲ ਜੁੜਿਆ।</string>
     <string name="route_usb">USB ਕੇਬਲ ਰਾਹੀਂ ਜੁੜਿਆ।</string>
     <string name="route_wifi">Wi-Fi ਰਾਹੀਂ ਜੁੜਿਆ।</string>
+    <string name="sa_update_channel">ਅੱਪਡੇਟ</string>
     <string name="section_connection">ਕਨੈਕਸ਼ਨ</string>
     <string name="section_details">ਵਿਸਤ੍ਰਿਤ ਜਾਂਚ</string>
     <string name="section_runtime_perms">ਐਪ ਇਜਾਜ਼ਤਾਂ</string>

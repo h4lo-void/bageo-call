@@ -92,6 +92,7 @@
     <string name="route_custom">તમે નાખેલા સરનામા સાથે જોડાયું.</string>
     <string name="route_usb">USB કેબલથી જોડાયું.</string>
     <string name="route_wifi">Wi-Fi થી જોડાયું.</string>
+    <string name="sa_update_channel">અપડેટ્સ</string>
     <string name="section_connection">જોડાણ</string>
     <string name="section_details">વિગતવાર તપાસ</string>
     <string name="section_runtime_perms">ઍપ પરવાનગીઓ</string>

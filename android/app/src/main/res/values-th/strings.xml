@@ -92,6 +92,7 @@
     <string name="route_custom">เชื่อมต่อกับที่อยู่ที่คุณใส่แล้ว</string>
     <string name="route_usb">เชื่อมต่อด้วยสาย USB</string>
     <string name="route_wifi">เชื่อมต่อด้วย Wi-Fi</string>
+    <string name="sa_update_channel">อัปเดต</string>
     <string name="section_connection">การเชื่อมต่อ</string>
     <string name="section_details">ตรวจสอบละเอียด</string>
     <string name="section_runtime_perms">สิทธิ์ของแอป</string>

@@ -434,8 +434,9 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .slrow .sl-cap{font-size:.8rem;color:var(--muted)}
 .slrow .sl-acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
 .slrow .sl-del{flex:0 0 auto}
-.slrow .sl-pack{margin-top:2px;padding:8px 10px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--accent) 8%,var(--surface2));border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line))}
-.slrow .sl-pack[hidden]{display:none}
+.sl-pack{margin-top:6px;padding:8px 10px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--accent) 8%,var(--surface2));border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line))}
+.slrow .sl-pack{margin-top:2px}
+.sl-pack[hidden]{display:none}
 .chan{border:1px solid var(--line);border-radius:var(--radius-sm);padding:14px 16px;background:var(--surface)}
 .chan.offc{opacity:.75}
 .chan-head{display:flex;gap:10px;align-items:center}
@@ -911,6 +912,44 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .chan-head .bsw{min-block-size:0;padding:0;margin-inline-start:auto;gap:8px}
 .chan-head .bsw span{font-size:.87rem;color:var(--muted)}
 .bk-items .bsw{min-block-size:48px;padding-block:6px}
+.up-anchor{position:relative;flex:0 0 auto}
+.pill.up-pill{gap:6px;flex:0 0 auto}
+.pill.up-pill[aria-expanded=true]{border-color:var(--line-strong);color:var(--text);background:var(--surface2)}
+.pill.up-pill .up-ic{width:15px;height:15px;flex:0 0 auto;display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.pill.up-pill .up-led{background:var(--muted)}
+.pill.up-pill .up-cnt{font-variant-numeric:tabular-nums;color:var(--text);font-weight:600}
+.up-pop{position:absolute;z-index:70;top:calc(100% + 8px);inset-inline-start:0;width:360px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--top-h) - 24px);overflow:auto;padding:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.up-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.up-pop-head h2{font-size:.95rem;font-weight:600;margin:0}
+.up-list{display:flex;flex-direction:column}
+.up-row{padding:10px 0;border-bottom:1px solid var(--line)}
+.up-row:last-child{border-bottom:0}
+.up-row-main{display:flex;align-items:center;gap:10px}
+.up-row-txt{flex:1 1 auto;min-width:0}
+.up-row-name{font-weight:550;font-size:.92rem;line-height:1.35;overflow-wrap:break-word}
+.up-row-sub{font-size:.82rem;color:var(--muted);line-height:1.35;margin-top:2px;overflow-wrap:break-word}
+.up-row-act{flex:0 0 auto;display:flex;align-items:center}
+.up-row-act .btn{gap:6px;white-space:nowrap}
+.up-row-done{font-size:.82rem;font-weight:500;color:var(--ok);white-space:nowrap}
+.up-row-detail{margin-top:6px;font-size:.82rem;color:var(--muted);line-height:1.4;overflow-wrap:break-word}
+.up-row-detail.err{color:var(--bad)}
+.up-row-detail code{font-family:var(--mono);font-size:.88em;padding:1px 5px;border-radius:4px;background:var(--surface2);color:var(--text)}
+.up-pop-foot{display:flex;align-items:center;gap:8px;padding-top:10px;margin-top:2px;border-top:1px solid var(--line)}
+.up-pop-foot .up-skip{margin-inline-start:auto}
+.beer .sl-pack .btn{position:relative}
+.beer .up-x{min-width:32px;min-height:32px;padding:4px 8px;line-height:1}
+@media (max-width:720px){
+  .pill.up-pill{padding:5px 9px}
+  .pill.up-pill .up-lbl,.pill.up-pill .up-led{display:none}
+  .beer .sl-pack .btn::after{content:"";position:absolute;inset:-6px -4px}
+  .beer .sl-pack .up-x::after{inset:-6px}
+}
+@media (max-width:520px){
+  .pill.up-pill{padding:5px 8px;gap:4px}
+  .up-pop{position:fixed;top:calc(var(--top-h) + 6px);inset-inline:12px;width:auto;max-width:none}
+}
+.up-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.up-dlg-head h2{margin:0}
 </style>
 </head>
 <body>
@@ -931,6 +970,21 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
       <a href="#system" data-tab="system"><span data-i18n="tab_system"></span></a>
     </nav>
     <div class="top-right">
+      <div class="up-anchor" id="upAnchor" hidden>
+        <button type="button" class="pill up-pill" id="upPill" aria-haspopup="dialog" aria-expanded="false" aria-controls="upMenu">
+          <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8.5 11.5 12 8l3.5 3.5"/></svg>
+          <span class="led up-led" aria-hidden="true"></span>
+          <span class="up-lbl" data-i18n="up_pill"></span>
+          <span class="up-cnt nums" id="upCount"></span>
+        </button>
+        <div class="up-pop beer" id="upMenu" role="dialog" aria-modal="false" aria-labelledby="upPanelTitle" tabindex="-1" hidden>
+          <div class="up-pop-head">
+            <h2 id="upPanelTitle" data-i18n="up_panel_title"></h2>
+          </div>
+          <div class="up-list" id="upList"></div>
+          <div class="up-pop-foot" id="upPanelFoot"></div>
+        </div>
+      </div>
       <button type="button" class="pill" id="pillLine" data-i18n-title="pill_title" aria-live="polite"><span class="led"></span><span id="pillText">…</span></button>
       <select class="lang" id="langSel" data-i18n-aria="lang_label"></select>
       <button type="button" class="btn sm" id="themeBtn" data-i18n-aria="theme_toggle" data-i18n-title="theme_toggle"></button>
@@ -942,12 +996,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   <div class="banner bad" id="netBanner" hidden role="alert">
     <span class="grow" id="netBannerText"></span>
     <button type="button" class="btn sm" id="netRetry" data-i18n="retry"></button>
-  </div>
-  <!-- Offers the language pack of a language picked here (never shown while nothing can be downloaded) -->
-  <div class="banner info" id="lpCard" hidden role="status">
-    <span class="grow"><b id="lpCardAsk"></b> <span class="help" id="lpCardEn" lang="en" dir="ltr"></span></span>
-    <button type="button" class="btn sm" id="lpCardGet" data-i18n="ex_download"></button>
-    <button type="button" class="btn sm ghost" id="lpCardLater" data-i18n="lp_not_now"></button>
   </div>
 
   <!-- ======================= Calls ======================= -->
@@ -1273,7 +1321,8 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <div class="bfld"><label for="f-language" data-i18n="f_language"></label>
               <select id="f-language" data-k="language" data-t="text"></select>
               <div class="help" data-i18n="f_language_h"></div>
-              <details class="fold" id="langPartial" hidden><summary data-i18n="fold_info"></summary><div class="help" data-i18n="lang_partial"></div></details></div>
+              <details class="fold" id="langPartial" hidden><summary data-i18n="fold_info"></summary><div class="help" data-i18n="lang_partial"></div></details>
+              <div class="pv sl-pack" id="langPackSlot" hidden></div></div>
             <div class="bfld" id="homeCountryField"><label for="hcBoxIn" data-i18n="f_home_country"></label>
               <input type="hidden" id="f-home_country" data-k="home_country" data-t="text" />
               <input type="hidden" id="f-home_speak" data-k="home_speak" data-t="text" />
@@ -1721,6 +1770,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
               <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_manage"></button>
             </div>
           </div>
+          <details class="fold" style="margin-top:14px">
+            <summary data-i18n="more_opts"></summary>
+            <label class="bsw"><span><b data-i18n="up_auto"></b></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          </details>
         </div></div>
 
         <!-- Advanced -->
@@ -1732,7 +1785,8 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <div class="two">
               <div class="bfld"><label for="f-notify_language" data-i18n="f_notify_lang"></label>
                 <select id="f-notify_language" data-k="notify_language" data-t="text"></select>
-                <div class="help" data-i18n="f_notify_lang_h"></div></div>
+                <div class="help" data-i18n="f_notify_lang_h"></div>
+                <div class="pv sl-pack" id="notifyLangPackSlot" hidden></div></div>
               <div class="bfld"><label for="f-errand_identity" data-i18n="f_er_identity"></label>
                 <select id="f-errand_identity" data-k="errand_identity" data-t="text">
                   <option value="assistant" data-i18n="er_id_opt_assistant"></option><option value="owner" data-i18n="er_id_opt_owner"></option>
@@ -1953,13 +2007,15 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     </div>
   </form>
 </dialog>
-<dialog id="lpDlg" aria-labelledby="lpDlgAsk">
-  <form method="dialog">
-    <h2 id="lpDlgAsk"></h2>
-    <p class="help" id="lpDlgEn" lang="en" dir="ltr" hidden></p>
+<dialog id="upBkDlg" aria-labelledby="upBkTitle">
+  <form method="dialog" id="upBkForm">
+    <div class="up-dlg-head">
+      <h2 id="upBkTitle" data-i18n="up_bk_title"></h2>
+      <button type="button" class="btn sm ghost up-x" id="upBkClose" data-i18n-aria="up_close" data-i18n-title="up_close"><span aria-hidden="true">✕</span></button>
+    </div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
-      <button type="button" class="btn primary" id="lpDlgGet" data-i18n="ex_download"></button>
+      <button type="button" class="btn" id="upBkNow" data-i18n="up_bk_now"></button>
+      <button type="submit" class="btn primary" id="upBkGo" value="go" data-i18n="up_bk_go"></button>
     </div>
   </form>
 </dialog>
@@ -2713,6 +2769,7 @@ function setLang(l) {
   renderSms();
   if (view === "system") renderSystem();
   if ($("exLangDlg") && $("exLangDlg").open) exRender();
+  upRender();
 }
 function fillPageLangs() {
   const sel = $("langSel");
@@ -4807,6 +4864,7 @@ async function loadSettings() {
     if (srv) store.set("pca.srvlang", srv);
     if (!qs.get("lang") && !store.get("pca.lang") && srv && srv !== lang) await chooseLang(srv, true);
     if (!exAutoOnce) { exAutoOnce = true; exLoadQuiet(); }
+    if (!upAutoOnce) { upAutoOnce = true; upLoad(); }
     lpRender();
     if (pendingJump) jumpGroup(pendingJump);
     else if (!document.querySelector("#snav a.on")) markSnav("basics");
@@ -5281,15 +5339,10 @@ function simSyncRowPacks(row) {
   const langs = [simLangPicked(row.querySelector(".sl-main")), ...Array.from(row.querySelectorAll(".sl-more-lang")).map(simLangPicked)];
   const offers = [];
   for (const l of langs) {
-    const p = l ? exFirstPackFor(l) : null;
+    const p = l ? lpShouldOffer(l) : null;
     if (p && !offers.some((o) => o.id === p.id)) offers.push(p);
   }
-  clear(box);
-  box.hidden = !offers.length;
-  for (const p of offers) {
-    const btn = h("button", { type: "button", class: "btn sm primary", text: t("ex_download"), onclick: () => lpDownload(p, btn) });
-    box.append(h("span", { class: "pv-status", text: t("lp_ask", { name: lpName(p, lang), size: packSize(p.bytes) }) }), btn);
-  }
+  lpFillPackBox(box, offers);
 }
 function simSyncAllRows() {
   refreshSimCombos();
@@ -5870,6 +5923,7 @@ async function saveSettings() {
     if (srv) store.set("pca.srvlang", srv);
     toast(t("saved"));
     if (view === "system") renderSystem();
+    if ("language" in patch || "notify_language" in patch || "sim_languages" in patch || "update_check" in patch) upRefresh();
   } catch (e) {
     if (e.status !== 401) toast(failText("save_failed", e), true);
   } finally { $("btnSave").disabled = false; }
@@ -6422,14 +6476,15 @@ $("btnBkItems").addEventListener("click", async () => {
   }
 });
 $("f-backup_schedule").addEventListener("change", bkItemsRender);
-$("btnBkExport").addEventListener("click", async () => {
+async function bkRunExportFlow() {
   const r = await bkExportAsk();
-  if (!r || !r.items.length) return;
-  if (r.items.includes("keys") && bk && bk.can_download === false) { toast(t("bk_err_need_password"), true); return; }
+  if (!r || !r.items.length) return false;
+  if (r.items.includes("keys") && bk && bk.can_download === false) { toast(t("bk_err_need_password"), true); return false; }
   const body = { items: r.items };
   if (r.password) body.password = r.password;
-  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return; body.allow_plain = true; }
-  bkGuard(async () => {
+  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return false; body.allow_plain = true; }
+  let exported = false;
+  await bkGuard(async () => {
     let d;
     try { d = await api("/backup/export", jsonBody("POST", body)); }
     catch (e) {
@@ -6440,8 +6495,11 @@ $("btnBkExport").addEventListener("click", async () => {
       d = await api("/backup/export", jsonBody("POST", body));
     }
     bkDownload(d.ticket);
+    exported = true;
   }, "export");
-});
+  return exported;
+}
+$("btnBkExport").addEventListener("click", () => { bkRunExportFlow(); });
 $("btnBkImport").addEventListener("click", () => { if (!bkBusy) $("bkFile").click(); });
 $("bkFile").addEventListener("change", () => {
   const file = $("bkFile").files[0];
@@ -6747,43 +6805,95 @@ async function pkRun(btn, path, working) {
 }
 $("btnPkCheck").addEventListener("click", () => pkRun($("btnPkCheck"), "/packs/update", "pk_checking"));
 $("btnPkRestore").addEventListener("click", () => pkRun($("btnPkRestore"), "/packs/restore", "pk_restoring"));
-if ($("btnBgCheck")) {
-  $("btnBgCheck").addEventListener("click", async () => {
-    const verBtn = $("btnBgCheck"), verStatus = $("bgVerStatus");
-    verBtn.disabled = true;
-    verStatus.textContent = t("pk_checking");
-    try {
-      const d = await api("/packs/bageo-check", jsonBody("POST", {}));
-      const url = (d && d.url) || "https://github.com/h4lo-void/bageo-call/releases/latest";
-      if (d && d.result === "update_available") {
-        verStatus.textContent = "";
-        verStatus.append(h("a", { href: url, target: "_blank", rel: "noopener", text: "v" + d.latest }));
-        const w = window.open(url, "_blank", "noopener");
-        if (!w) location.href = url;
-      } else if (d && d.result === "up_to_date") {
-        verStatus.textContent = t("pk_r_up_to_date");
-      } else {
-        verStatus.textContent = t("pk_r_offline");
-      }
-    } catch (e) {
-      verStatus.textContent = e.message || t("pk_r_offline");
-    } finally {
-      verBtn.disabled = false;
+function upFormatInto(el, tmpl, vars) {
+  clear(el);
+  const parts = String(tmpl || "").split(/(\{\w+\})/g);
+  for (const part of parts) {
+    const m = part.match(/^\{(\w+)\}$/);
+    if (m && vars && m[1] in vars) {
+      const v = vars[m[1]];
+      el.append(v instanceof Node ? v : document.createTextNode(String(v)));
+    } else if (part) {
+      el.append(document.createTextNode(part));
     }
-  });
+  }
+}
+function upRenderHowto(el, howto) {
+  clear(el);
+  const txt = t(howto === "docker" ? "up_docker" : "up_linux");
+  if (howto === "docker") {
+    const cmd = "docker compose pull";
+    const idx = txt.indexOf(cmd);
+    if (idx >= 0) {
+      el.append(
+        document.createTextNode(txt.slice(0, idx)),
+        h("code", { dir: "ltr", text: cmd }),
+        document.createTextNode(txt.slice(idx + cmd.length))
+      );
+      return;
+    }
+  }
+  el.textContent = txt;
+}
+function upManualErrText(err) {
+  const c = String(err || "").trim().toLowerCase();
+  if (c === "signature") return t("pk_r_bad_pack");
+  const k = "pk_r_" + c;
+  return I18N.en[k] != null ? t(k) : t("pk_r_offline");
+}
+async function upRunManualCheck(verBtn, verStatus) {
+  verBtn.disabled = true;
+  verStatus.textContent = t("pk_checking");
+  try {
+    const d = await api("/updates/check", jsonBody("POST", { manual: true }));
+    if (!d || d.ok === false) {
+      verStatus.textContent = upManualErrText(d && d.error);
+      return;
+    }
+    upApplyState(d);
+    const items = Array.isArray(d.items) ? d.items : [];
+    const bageo = items.find((x) => x.kind === "bageo") || items.find((x) => x.kind === "phone");
+    const safeUrl = bageo && upSafeUrl(bageo.url);
+    if (bageo && bageo.action === "update") {
+      verStatus.textContent = "";
+      const vSpan = document.createElement("span");
+      upFormatInto(vSpan, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(bageo.version || "") }) });
+      verStatus.append(vSpan);
+      upOpenMenu();
+    } else if (safeUrl) {
+      verStatus.textContent = "";
+      verStatus.append(h("a", { href: safeUrl, target: "_blank", rel: "noopener", text: "v" + bageo.version }));
+      const w = window.open(safeUrl, "_blank", "noopener");
+      if (!w) location.href = safeUrl;
+    } else if (bageo && bageo.howto) {
+      verStatus.textContent = "";
+      const vSpan = document.createElement("span");
+      upFormatInto(vSpan, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(bageo.version || "") }) });
+      const hSpan = document.createElement("span");
+      upRenderHowto(hSpan, bageo.howto);
+      verStatus.append(vSpan, " · ", hSpan);
+    } else {
+      verStatus.textContent = t("pk_r_up_to_date");
+    }
+  } catch (e) {
+    verStatus.textContent = e.message || t("pk_r_offline");
+  } finally {
+    verBtn.disabled = false;
+  }
+}
+if ($("btnBgCheck")) {
+  $("btnBgCheck").addEventListener("click", () => upRunManualCheck($("btnBgCheck"), $("bgVerStatus")));
 }
 if ($("btnExManage")) $("btnExManage").addEventListener("click", () => exOpen(null));
+const upFmtCount = (n) => {
+  try { return new Intl.NumberFormat(loc()).format(n); } catch (_) { return String(n); }
+};
 // A download's size as people read it ("40 KB", "3 MB").
 const packSize = (b) => {
   const n = Number(b) || 0;
-  return n > 0 && n < 5e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  return n > 0 && n < 5e5 ? `${upFmtCount(Math.max(1, Math.round(n / 1024)))} KB` : `${upFmtCount(Math.max(1, Math.round(n / 1e6)))} MB`;
 };
-// ----- the card that offers the language pack of a language picked here
-// A text in one language (English when that language has none).
-function tIn(l, key, vars) {
-  let s = (I18N[l] && I18N[l][key]) ?? I18N.en[key] ?? key;
-  return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
-}
+// ----- update pill (#upAnchor / #upPill / #upMenu) & in-place language pack offers
 // A language pack's name in a language: "Italiano", "Italian".
 function lpName(p, inLang) {
   let ln = "";
@@ -6791,20 +6901,454 @@ function lpName(p, inLang) {
   if (!ln || ln === p.lang) ln = (inLang === "en" ? LANG_EN[p.lang] : LANG_NAMES[p.lang]) || p.native || p.en || p.lang;
   return ln;
 }
-// The first automatic offer and language packs already answered "Not now" or installed.
-const FIRST_PACK_PROMPT = "__first_pack_prompt__";
-let lpFirstOffer = null;
-let lpManualOffer = null;
-let lpDlgShownFor = "";
+let upState = { kind: "", items: [] };
+let upBusy = false;
+let upAutoOnce = false;
+let upMenuOpen = false;
+let upDoneTimer = 0;
 let lpBusy = false;
-async function markFirstPackPrompt(extraId) {
-  const list = [...new Set([...(S.dismissed_pack_prompts || []), FIRST_PACK_PROMPT, extraId])];
-  S.dismissed_pack_prompts = list;
+// The Bageo row whose setup started: Bageo closes and opens again.
+let upRestartId = "";
+const upManualLangs = new Set();
+const upUpdatingIds = new Set();
+const upDoneIds = new Set();
+const upRowErr = new Map();
+const upHowIds = new Set();
+
+function upLangName(code) {
+  const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
+  return lpName({ lang: code, native: row && row.native, en: row && row.en }, lang);
+}
+function upItemTitleNode(it) {
+  const span = document.createElement("span");
+  if (it.kind === "bageo") {
+    const tmpl = t("up_i_bageo");
+    upFormatInto(span, tmpl, { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    if (/^[\x20-\x7e{}]+$/.test(tmpl)) { span.dir = "ltr"; span.style.unicodeBidi = "isolate"; }
+  } else if (it.kind === "data") {
+    span.textContent = t("up_i_data");
+  } else if (it.kind === "lang") {
+    upFormatInto(span, t("up_i_lang"), { name: h("bdi", { text: upLangName(it.code) }) });
+  } else if (it.kind === "phone") {
+    upFormatInto(span, t("up_i_phone"), { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+  } else {
+    span.textContent = String(it.id || "");
+  }
+  return span;
+}
+function upItemSubNode(it) {
+  const span = document.createElement("span");
+  const stKey = it.kind === "lang" && it.action === "download" ? "up_st_dl" : "up_st_new";
+  span.append(document.createTextNode(t(stKey)));
+  if (Number(it.bytes) > 0) {
+    span.append(document.createTextNode(" · "), h("bdi", { dir: "ltr", text: packSize(it.bytes) }));
+  }
+  return span;
+}
+function upPositionMenu() {
+  const menu = $("upMenu");
+  const pill = $("upPill");
+  if (!menu || !pill || menu.hidden) return;
+  menu.style.insetInlineStart = "";
+  menu.style.insetInlineEnd = "";
+  if (window.matchMedia("(max-width:520px)").matches) return;
+  const r = menu.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  if (r.right > vw - 12 || r.left < 12) {
+    menu.style.insetInlineStart = "auto";
+    menu.style.insetInlineEnd = "0";
+  }
+}
+function upOpenMenu() {
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  if (!items.length) return;
+  const menu = $("upMenu");
+  const pill = $("upPill");
+  if (!menu || !pill) return;
+  upMenuOpen = true;
+  menu.hidden = false;
+  pill.setAttribute("aria-expanded", "true");
+  upRenderPanel();
+  upPositionMenu();
+  const first = menu.querySelector("button:not(:disabled), [href]");
+  if (first) first.focus();
+  else menu.focus();
+}
+function upCloseMenu(restoreFocus) {
+  const menu = $("upMenu");
+  const pill = $("upPill");
+  const wasOpen = upMenuOpen;
+  upMenuOpen = false;
+  if (menu) menu.hidden = true;
+  if (pill) pill.setAttribute("aria-expanded", "false");
+  if (wasOpen && restoreFocus) {
+    if ($("upAnchor") && !$("upAnchor").hidden && pill) pill.focus();
+    else if ($("pillLine") && !$("pillLine").hidden) $("pillLine").focus();
+  }
+}
+function upRenderPanel() {
+  const list = $("upList");
+  const foot = $("upPanelFoot");
+  if (!list || !foot) return;
+  const title = $("upPanelTitle");
+  if (title) title.textContent = t("up_panel_title");
+  clear(list);
+  clear(foot);
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  for (const it of items) {
+    const id = String(it.id || "");
+    const row = h("div", { class: "up-row" });
+    const main = h("div", { class: "up-row-main" });
+    const txt = h("div", { class: "up-row-txt" },
+      h("div", { class: "up-row-name" }, upItemTitleNode(it)),
+      h("div", { class: "up-row-sub" }, upItemSubNode(it)));
+    const act = h("div", { class: "up-row-act" });
+    const note = upRowErr.get(id);
+    const noteUrl = note && typeof note === "object" ? upSafeUrl(note.url) : "";
+    if (upDoneIds.has(id)) {
+      act.append(h("span", { class: "up-row-done", text: t("up_done") }));
+    } else if (upUpdatingIds.has(id) || upRestartId === id) {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "btn sm", disabled: true, "aria-label": t("up_updating") },
+        h("span", { class: "spin", attr: { "aria-hidden": "true" } }),
+        h("span", { text: btnLabel })));
+    } else if (noteUrl) {
+      act.append(h("button", { type: "button", class: "btn sm", text: t("up_phone_dl"), onclick: () => { window.open(noteUrl, "_blank", "noopener"); } }));
+    } else if (it.action === "update" || it.action === "download") {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "btn sm", disabled: upBusy || lpBusy || !!upRestartId, text: btnLabel, onclick: () => upApply([it]) }));
+    } else if (it.action === "link" && upSafeUrl(it.url)) {
+      const safeUrl = upSafeUrl(it.url);
+      act.append(h("button", { type: "button", class: "btn sm", text: t("up_phone_dl"), onclick: () => { window.open(safeUrl, "_blank", "noopener"); } }));
+    } else if (it.action === "howto" && it.howto) {
+      const expanded = upHowIds.has(id);
+      act.append(h("button", {
+        type: "button", class: "btn sm", attr: { "aria-expanded": expanded ? "true" : "false" }, text: t("up_how"),
+        onclick: () => { if (upHowIds.has(id)) upHowIds.delete(id); else upHowIds.add(id); upRenderPanel(); upPositionMenu(); },
+      }));
+    }
+    main.append(txt, act);
+    row.append(main);
+    if (upRestartId === id) {
+      row.append(h("div", { class: "up-row-detail", role: "status", text: t("up_restarting") }));
+    } else if (upRowErr.has(id)) {
+      row.append(h("div", { class: "up-row-detail err", role: "alert", text: typeof note === "object" ? note.text : note }));
+    } else if (upHowIds.has(id) && it.action === "howto" && it.howto) {
+      const dEl = h("div", { class: "up-row-detail" });
+      upRenderHowto(dEl, it.howto);
+      row.append(dEl);
+    }
+    list.append(row);
+  }
+  const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
+  if (applyItems.length >= 2) {
+    foot.append(h("button", { type: "button", class: "btn sm", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));
+  }
+  foot.append(h("button", { type: "button", class: "btn sm ghost up-skip", disabled: upBusy || !!upRestartId, text: t("up_skip"), onclick: upDismiss }));
+}
+function upRender() {
+  const anchor = $("upAnchor");
+  const pill = $("upPill");
+  if (!anchor || !pill) return;
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  if (!items.length) {
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upDoneIds.clear();
+    upUpdatingIds.clear();
+    upHowIds.clear();
+    upRowErr.clear();
+    upCloseMenu(false);
+    anchor.hidden = true;
+    return;
+  }
+  const cnt = upFmtCount(items.length);
+  $("upCount").textContent = cnt;
+  const lbl = pill.querySelector(".up-lbl");
+  if (lbl) lbl.textContent = t("up_pill");
+  const aria = t("up_pill_aria", { n: cnt });
+  pill.setAttribute("aria-label", aria);
+  pill.title = aria;
+  anchor.hidden = false;
+  if (upMenuOpen) {
+    upRenderPanel();
+    upPositionMenu();
+  }
+}
+function upApplyState(d) {
+  if (!d || d.ok === false) return;
+  const next = Array.isArray(d.items) ? d.items : [];
+  const keep = new Set(next.map((it) => String(it.id || "")));
+  for (const k of [...upHowIds]) if (!keep.has(k)) upHowIds.delete(k);
+  for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
+  upState = { kind: String(d.kind || ""), items: next };
+  upRender();
+}
+async function upRefresh() {
   try {
-    const d = await api("/settings", jsonBody("PUT", { dismissed_pack_prompts: list }));
-    if (d.settings) S.dismissed_pack_prompts = d.settings.dismissed_pack_prompts;
+    const d = await api("/updates");
+    if (d && d.ok) upApplyState(d);
   } catch (_) {}
 }
+async function upLoad() {
+  upSayDoneAfterRestart();
+  try {
+    const d = await api("/updates");
+    if (d && d.ok) {
+      upApplyState(d);
+      if (d.due) {
+        const c = await api("/updates/check", jsonBody("POST", {}));
+        if (c && c.ok) upApplyState(c);
+      }
+    }
+  } catch (_) {}
+}
+function upBkAsk() {
+  return new Promise((resolve) => {
+    const d = $("upBkDlg");
+    if (!d || typeof d.showModal !== "function") {
+      resolve(window.confirm(t("up_bk_title")));
+      return;
+    }
+    let exported = false;
+    let pausedForExport = false;
+    let settled = false;
+    const sync = () => {
+      applyI18n(d);
+      $("upBkNow").hidden = exported;
+    };
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      d.removeEventListener("close", onClose);
+      $("upBkClose").onclick = null;
+      $("upBkNow").onclick = null;
+      $("upBkForm").onsubmit = null;
+      if (d.open) d.close();
+      resolve(ok);
+    };
+    const onClose = () => {
+      if (pausedForExport) return;
+      finish(d.returnValue === "go");
+    };
+    d.addEventListener("close", onClose);
+    $("upBkClose").onclick = () => { d.returnValue = ""; finish(false); };
+    $("upBkForm").onsubmit = (e) => { e.preventDefault(); d.returnValue = "go"; finish(true); };
+    $("upBkNow").onclick = async () => {
+      pausedForExport = true;
+      d.returnValue = "";
+      if (d.open) d.close();
+      try {
+        const ok = await bkRunExportFlow();
+        if (ok) exported = true;
+      } finally {
+        pausedForExport = false;
+        if (!settled) {
+          sync();
+          d.returnValue = "";
+          try { d.showModal(); } catch (_) { finish(false); return; }
+          $("upBkGo").focus();
+        }
+      }
+    };
+    sync();
+    d.returnValue = "";
+    d.showModal();
+    $("upBkGo").focus();
+  });
+}
+// One line for an apply result that did not go through; Bageo's own come with
+// its release page to download from instead.
+const UP_REASON = {
+  busy_call: "up_busy_call", busy: "up_busy", up_to_date: "pk_r_up_to_date", no_password: "up_r_no_password",
+  unsupported: "up_r_unsupported", unsigned: "up_r_unsigned", stale: "up_r_stale", offline: "pk_r_offline", no_space: "up_r_no_space",
+  translocated: "up_r_translocated", not_writable: "up_r_not_writable",
+};
+const UP_NO_DOWNLOAD = new Set(["busy_call", "busy", "up_to_date", "translocated"]);
+function upResultNote(r) {
+  const code = String((r && r.result) || "");
+  const text = t(UP_REASON[code] || "up_failed");
+  const url = UP_NO_DOWNLOAD.has(code) ? "" : upSafeUrl(r && r.url);
+  return url ? { text, url } : text;
+}
+// After Bageo starts its setup it closes and opens again: /health every 3 s
+// for up to 10 minutes. A new version reloads the page, which then says
+// "Updated" once; back at the old one after a gap, the setup did not go through.
+const UP_RESTART_EVERY_MS = 3000;
+const UP_RESTART_MAX_MS = 10 * 60 * 1000;
+const UP_DONE_KEY = "bageo_up_done";
+const UP_RELEASES = "https://github.com/h4lo-void/bageo-call/releases/latest";
+async function upHealthVersion() {
+  try {
+    const r = await fetch(basePath.replace(/\/calls$/, "") + "/health", { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) return "";
+    const d = await r.json();
+    return String((d && d.version) || "");
+  } catch (_) {
+    return "";
+  }
+}
+async function upWaitRestart(id, target) {
+  upRestartId = id;
+  upRowErr.delete(id);
+  upRender();
+  const end = Date.now() + UP_RESTART_MAX_MS;
+  let from = "";
+  let gone = false;
+  let note = t("up_r_slow");
+  while (Date.now() < end) {
+    await new Promise((res) => setTimeout(res, UP_RESTART_EVERY_MS));
+    const v = await upHealthVersion();
+    if (!v) { gone = true; continue; }
+    if (v === target || (from && v !== from)) {
+      try { sessionStorage.setItem(UP_DONE_KEY, "1"); } catch (_) {}
+      location.reload();
+      return;
+    }
+    if (gone) { note = { text: t("up_failed"), url: UP_RELEASES }; break; }
+    from = v;
+  }
+  upRestartId = "";
+  upRowErr.set(id, note);
+  upRender();
+}
+// Once after the reload that follows a Bageo update.
+function upSayDoneAfterRestart() {
+  let done = false;
+  try { done = sessionStorage.getItem(UP_DONE_KEY) === "1"; sessionStorage.removeItem(UP_DONE_KEY); } catch (_) {}
+  if (done) toast(t("up_done"));
+}
+async function upApply(applyItems) {
+  if (upBusy || upRestartId || !applyItems.length) return;
+  if (upDoneTimer) {
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !upDoneIds.has(it.id));
+    upDoneIds.clear();
+  }
+  const ids = applyItems.map((it) => it.id).filter(Boolean);
+  if (!ids.length) return;
+  // Bageo itself: the backup reminder every time; the data: until it was seen once.
+  const hasBageo = applyItems.some((it) => it.kind === "bageo");
+  const hasData = applyItems.some((it) => it.kind !== "lang" && it.kind !== "bageo");
+  let backupAck = false;
+  if (hasBageo || (hasData && !(S && S.update_backup_hint_seen))) {
+    const go = await upBkAsk();
+    if (!go) return;
+    backupAck = true;
+  }
+  upBusy = true;
+  for (const id of ids) { upUpdatingIds.add(id); upRowErr.delete(id); }
+  upRender();
+  let updatedIds = new Set();
+  try {
+    const send = (ack) => api("/updates/apply", jsonBody("POST", ack ? { items: ids, backup_ack: true } : { items: ids }));
+    let res;
+    try {
+      res = await send(backupAck);
+    } catch (e) {
+      const errCode = e && e.data && (e.data.error || e.data.code);
+      if (e && e.status === 400 && errCode === "backup_ack_required" && !backupAck) {
+        upBusy = false;
+        for (const id of ids) upUpdatingIds.delete(id);
+        upRender();
+        const go = await upBkAsk();
+        if (!go) return;
+        upBusy = true;
+        for (const id of ids) upUpdatingIds.add(id);
+        upRender();
+        res = await send(true);
+      } else {
+        throw e;
+      }
+    }
+    const results = Array.isArray(res && res.results) ? res.results : [];
+    updatedIds = new Set(results.filter((r) => r.result === "updated").map((r) => r.id));
+    const started = results.find((r) => r.result === "started");
+    const failed = results.filter((r) => r.result && r.result !== "updated" && r.result !== "skipped" && r.result !== "started");
+    const failedIds = new Set(failed.map((r) => r.id));
+    for (const id of ids) upUpdatingIds.delete(id);
+    for (const id of updatedIds) upDoneIds.add(id);
+    for (const r of failed) upRowErr.set(r.id, upResultNote(r));
+    if (started) {
+      const it = applyItems.find((x) => x.id === started.id);
+      upWaitRestart(String(started.id), String(started.version || (it && it.version) || ""));
+    }
+    const didData = applyItems.some((it) => it.kind === "data" && updatedIds.has(it.id));
+    const didLang = applyItems.some((it) => it.kind === "lang" && updatedIds.has(it.id));
+    if (didData) {
+      if (S) S.update_backup_hint_seen = true;
+      pkLoad();
+      packAsked = false;
+      loadPackRegions();
+    }
+    if (didLang) {
+      await exLoadQuiet();
+      await exSyncMenus();
+      tsArtReset();
+    }
+    if (updatedIds.size && !failedIds.size) toast(t("up_done"));
+    if (updatedIds.size) {
+      const doneList = [...updatedIds];
+      const delay = matchMedia("(prefers-reduced-motion: reduce)").matches ? 250 : 750;
+      upDoneTimer = setTimeout(async () => {
+        upDoneTimer = 0;
+        for (const id of doneList) upDoneIds.delete(id);
+        upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !doneList.includes(it.id));
+        upRender();
+        await upRefresh();
+      }, delay);
+    }
+  } catch (e) {
+    for (const id of ids) upUpdatingIds.delete(id);
+    if (!e || e.status !== 401) {
+      for (const id of ids) upRowErr.set(id, t(e && e.status === 409 ? "up_busy" : "up_failed"));
+    }
+  } finally {
+    upBusy = false;
+    upRender();
+  }
+}
+async function upDismiss() {
+  if (upBusy) return;
+  clearTimeout(upDoneTimer);
+  upDoneTimer = 0;
+  upDoneIds.clear();
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  const ids = items.map((it) => it.id).filter(Boolean);
+  for (const it of items) {
+    if (it.kind === "lang" && it.code) {
+      upManualLangs.delete(it.code);
+      if (S) S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), it.id])];
+    }
+  }
+  upState = { ...upState, items: [] };
+  upRender();
+  lpRender();
+  if ($("pillLine") && !$("pillLine").hidden) $("pillLine").focus();
+  if (ids.length) {
+    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
+  }
+}
+// Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
+function upSafeUrl(u) {
+  u = String(u || "");
+  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119})$/.test(u) ? u : "";
+}
+$("upPill").addEventListener("click", () => (upMenuOpen ? upCloseMenu(true) : upOpenMenu()));
+document.addEventListener("pointerdown", (ev) => {
+  if (upMenuOpen && $("upAnchor") && !$("upAnchor").contains(ev.target) && !document.querySelector("dialog[open]")) upCloseMenu(false);
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && upMenuOpen && !document.querySelector("dialog[open]")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    upCloseMenu(true);
+  }
+});
+window.addEventListener("hashchange", () => { if (upMenuOpen) upCloseMenu(false); });
+window.addEventListener("resize", () => { if (upMenuOpen) upPositionMenu(); });
+
 // The language pack a language needs here; null when it has none or it is here already.
 function exFirstPackFor(raw) {
   if (!exInfo || !Array.isArray(exInfo.langs)) return null;
@@ -6815,79 +7359,54 @@ function exFirstPackFor(raw) {
   if (!row || row.downloaded) return null;
   return { id: "lang-" + row.code, lang: row.code, bytes: row.bytes || 40000, native: row.native, en: row.en };
 }
-// A language just picked: its pack is offered even if "Not now" was answered before.
+function lpShouldOffer(langCode) {
+  const p = exFirstPackFor(langCode);
+  if (!p) return null;
+  if (upManualLangs.has(p.lang)) return p;
+  const dismissed = (S && S.dismissed_pack_prompts) || [];
+  return dismissed.includes(p.id) ? null : p;
+}
 function offerPackOnPick(langCode) {
   const p = exFirstPackFor(langCode);
   if (!p) return;
-  lpManualOffer = p;
-  lpDlgShownFor = "";
+  upManualLangs.add(p.lang);
   lpRender();
 }
-function lpOffer() {
-  if (!S || !exInfo) return null;
-  if (lpManualOffer) {
-    const still = exFirstPackFor(lpManualOffer.lang);
-    if (still) { lpFirstOffer = still; return still; }
-    lpManualOffer = null;
+function lpFillPackBox(box, offers) {
+  if (!box) return;
+  clear(box);
+  box.hidden = !offers.length;
+  for (const p of offers) {
+    const status = h("span", { class: "pv-status" });
+    upFormatInto(status, t("lp_ask"), { name: h("bdi", { text: lpName(p, lang) }), size: packSize(p.bytes) });
+    const dlBtn = h("button", { type: "button", class: "btn sm", text: t("ex_download"), disabled: lpBusy || !!exBusy, onclick: () => lpDownload(p, dlBtn) });
+    const xBtn = h("button", { type: "button", class: "btn sm ghost up-x", "aria-label": t("up_close"), title: t("up_close"), disabled: lpBusy, onclick: () => lpDismiss(p) }, h("span", { attr: { "aria-hidden": "true" }, text: "✕" }));
+    box.append(status, dlBtn, xBtn);
   }
-  const dismissed = S.dismissed_pack_prompts || [];
-  const pickedLang = ($("f-language") && $("f-language").value) || S.language || lang;
-  const pickedMain = exFirstPackFor(pickedLang);
-  if (pickedMain && !dismissed.includes(pickedMain.id)) { lpFirstOffer = pickedMain; return pickedMain; }
-  const simCodes = simLangRowsNow().flatMap((e) => [e.lang, ...e.more.map((m) => m.lang)]).filter(Boolean);
-  const sp = simCodes.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id));
-  if (sp) { lpFirstOffer = sp; return sp; }
-  if (dismissed.includes(FIRST_PACK_PROMPT)) { lpFirstOffer = null; return null; }
-  const rawLangs = [pickedLang, S.language, S.notify_language, ...simCodes, ...(navigator.languages || [navigator.language])].filter(Boolean);
-  lpFirstOffer = rawLangs.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id)) || null;
-  return lpFirstOffer;
 }
 function lpRender() {
-  const offer = lpOffer();
-  $("lpCard").hidden = !offer;
-  if (offer) {
-    const pl = LANGS.includes(offer.lang) ? offer.lang : lang;
-    const vars = (l) => ({ name: lpName(offer, l), size: packSize(offer.bytes) });
-    const askText = tIn(pl, "lp_ask", vars(pl));
-    const enText = pl === "en" ? "" : tIn("en", "lp_ask", vars("en"));
-    $("lpCardAsk").textContent = askText;
-    $("lpCardAsk").lang = pl;
-    $("lpCardEn").hidden = pl === "en";
-    $("lpCardEn").textContent = enText;
-    const dlg = $("lpDlg");
-    if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
-      lpDlgShownFor = offer.id;
-      $("lpDlgAsk").textContent = askText;
-      $("lpDlgAsk").lang = pl;
-      $("lpDlgEn").hidden = pl === "en";
-      $("lpDlgEn").textContent = enText;
-      applyI18n(dlg);
-      if (!dlg.open) { try { dlg.showModal(); } catch (_) {} }
-    }
-  } else if ($("lpDlg").open) {
-    $("lpDlg").close();
-  }
+  const mainOffer = lpShouldOffer($("f-language") ? $("f-language").value : "");
+  lpFillPackBox($("langPackSlot"), mainOffer ? [mainOffer] : []);
+  const notifyOffer = lpShouldOffer($("f-notify_language") ? $("f-notify_language").value : "");
+  lpFillPackBox($("notifyLangPackSlot"), notifyOffer ? [notifyOffer] : []);
   simSyncAllRows();
-  lpButtons().forEach((b) => { b.disabled = lpBusy; });
+  upRender();
 }
-const lpButtons = () => [$("lpCardGet"), $("lpCardLater"), $("lpDlgGet"), $("lpDlgLater"), ...document.querySelectorAll("#simLangRows .sl-pack button")];
 async function lpDownload(offer, btn) {
   if (!offer || lpBusy || exBusy) return;
   lpBusy = true;
-  if (lpManualOffer && lpManualOffer.id === offer.id) lpManualOffer = null;
-  if (lpFirstOffer && lpFirstOffer.id === offer.id) lpFirstOffer = null;
-  if ($("lpDlg").open) $("lpDlg").close();
-  lpButtons().forEach((b) => { b.disabled = true; });
-  if (btn) btn.textContent = t("ex_downloading");
+  lpRender();
+  if (btn && btn.isConnected) btn.textContent = t("ex_downloading");
   try {
     const d = await api("/extras/download", jsonBody("POST", { lang: offer.lang }));
     exInfo = d;
     if (d.result === "installed") {
-      await markFirstPackPrompt(offer.id);
+      upManualLangs.delete(offer.lang);
       await exSyncMenus();
       tsArtReset();
       toast(t("lp_installed"));
       if (offeredLangs("console").some((x) => x.code === offer.lang)) await chooseLang(offer.lang, true);
+      upRefresh();
     } else {
       toast(exErrText(d.result), true);
     }
@@ -6895,29 +7414,24 @@ async function lpDownload(offer, btn) {
     if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     lpBusy = false;
-    if (btn) btn.textContent = t("ex_download");
     lpRender();
     if (btn && btn.isConnected) btn.focus();
   }
 }
-function lpAccept(btn) {
-  return lpDownload(lpFirstOffer || lpManualOffer, btn);
-}
-// "Not now": that pack is not offered again on its own.
-async function lpDismissOffer() {
-  const id = lpFirstOffer?.id;
-  if (!id || lpBusy) return;
-  lpFirstOffer = null;
-  lpManualOffer = null;
-  $("lpCard").hidden = true;
-  if ($("lpDlg").open) $("lpDlg").close();
-  await markFirstPackPrompt(id);
+async function lpDismiss(offer) {
+  if (!offer || lpBusy) return;
+  upManualLangs.delete(offer.lang);
+  if (S) {
+    S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
+  }
+  if (Array.isArray(upState.items)) {
+    upState.items = upState.items.filter((it) => it.id !== offer.id);
+  }
   lpRender();
+  try {
+    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+  } catch (_) {}
 }
-$("lpCardGet").addEventListener("click", () => lpAccept($("lpCardGet")));
-$("lpDlgGet").addEventListener("click", () => lpAccept(null));
-$("lpCardLater").addEventListener("click", lpDismissOffer);
-$("lpDlgLater").addEventListener("click", lpDismissOffer);
 $("f-language").addEventListener("change", () => {
   const allowed = countriesForLang($("f-language").value);
   const cur = $("f-home_country").value;
@@ -6931,6 +7445,7 @@ $("f-language").addEventListener("change", () => {
 });
 $("f-notify_language").addEventListener("change", () => {
   if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);
+  lpRender();
 });
 
 // ----- extra languages modal & auto-download on login
@@ -7052,6 +7567,7 @@ async function exRun(code, act) {
       await exSyncMenus();
       tsArtReset();
       toast(t(d.result === "installed" ? "lp_installed" : "lp_removed"));
+      upRefresh();
     } else {
       if (act === "get") exFailed[code] = true;
       exShowErr(exErrText(d.result));
@@ -8419,28 +8935,7 @@ function renderSystem() {
   if (health) {
     if (health.version != null && health.version !== "") {
       const verStatus = h("span", { class: "pv-status", style: "margin-inline-start:8px" });
-      const verBtn = h("button", { type: "button", class: "btn sm", style: "margin-inline-start:8px", text: t("pk_check"), onclick: async () => {
-        verBtn.disabled = true;
-        verStatus.textContent = t("pk_checking");
-        try {
-          const d = await api("/packs/bageo-check", jsonBody("POST", {}));
-          const url = (d && d.url) || "https://github.com/h4lo-void/bageo-call/releases/latest";
-          if (d && d.result === "update_available") {
-            verStatus.textContent = "";
-            verStatus.append(h("a", { href: url, target: "_blank", rel: "noopener", text: "v" + d.latest }));
-            const w = window.open(url, "_blank", "noopener");
-            if (!w) location.href = url;
-          } else if (d && d.result === "up_to_date") {
-            verStatus.textContent = t("pk_r_up_to_date");
-          } else {
-            verStatus.textContent = t("pk_r_offline");
-          }
-        } catch (e) {
-          verStatus.textContent = e.message || t("pk_r_offline");
-        } finally {
-          verBtn.disabled = false;
-        }
-      } });
+      const verBtn = h("button", { type: "button", class: "btn sm", style: "margin-inline-start:8px", text: t("pk_check"), onclick: () => upRunManualCheck(verBtn, verStatus) });
       // The build (the short commit) tells two builds of the same version apart.
       const buildId = health.build && health.build !== "unknown" ? `（${health.build}）` : "";
       kv.append(h("dt", { text: t("ab_version") }), h("dd", {}, h("span", { text: String(health.version) + buildId }), verBtn, verStatus));

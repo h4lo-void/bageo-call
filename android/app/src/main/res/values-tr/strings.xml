@@ -92,6 +92,7 @@
     <string name="route_custom">Girdiğiniz adrese bağlı.</string>
     <string name="route_usb">USB kablosuyla bağlı.</string>
     <string name="route_wifi">Wi-Fi ile bağlı.</string>
+    <string name="sa_update_channel">Güncellemeler</string>
     <string name="section_connection">Bağlantı</string>
     <string name="section_details">Ayrıntılı kontroller</string>
     <string name="section_runtime_perms">Uygulama izinleri</string>

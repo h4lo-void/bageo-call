@@ -30,11 +30,11 @@
 //!   `/calls/extras/art/` with `X-Content-Type-Options: nosniff`; serving
 //!   never triggers a download. Bageo no longer downloads drawings one by one.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query, State};
@@ -223,7 +223,7 @@ fn save_index(root: &Path, text: &str, ix: &ExtrasIndex) {
 }
 
 /// Canonical extra languages referenced anywhere in settings (`language`, `notify_language`, `sim_languages`).
-fn in_use_langs(rt: &RuntimeSettings) -> BTreeSet<Ext> {
+pub(crate) fn in_use_langs(rt: &RuntimeSettings) -> BTreeSet<Ext> {
     let mut set = BTreeSet::new();
     for code in std::iter::once(rt.language.as_str())
         .chain(std::iter::once(rt.notify_language.as_str()))
@@ -291,6 +291,17 @@ async fn fetch_index_step(client: &reqwest::Client, src: &Source, root: &Path) -
         return Err(pack_update::bad(format!("extras index {} is older than the one kept ({})", ix.version, kept.version)).into());
     }
     Ok((text, ix, hops))
+}
+
+/// The latest release's extras index, read only: signed and refused just as
+/// for a download ([fetch_index_step]), but neither kept in `root` nor
+/// followed by any language pack. Only a download keeps an index.
+pub(crate) async fn check_index(client: &reqwest::Client, src: &Source, root: &Path) -> Result<ExtrasIndex, Fail> {
+    match fetch_index_step(client, src, root).await {
+        Ok((_, ix, _)) => Ok(ix),
+        Err(Stop::Fail(f)) => Err(f),
+        Err(Stop::NotListed) => Err(Fail::UpToDate),
+    }
 }
 
 /// Downloads one language pack the index lists into a staged file: (file, version, bytes).
@@ -461,8 +472,20 @@ async fn download(State(state): State<CallsState>, headers: HeaderMap, Query(q):
         Ok(None) => return with_result(&state, Outcome::NotListed),
         Err(msg) => return api_error(StatusCode::BAD_REQUEST, "bad_request", msg),
     };
+    let out = download_now(ext).await;
+    if out == Outcome::Installed {
+        state.settings_store.snapshot().apply_globals();
+    }
+    with_result(&state, out)
+}
+
+/// Downloads and installs the language pack of `ext` from the latest release
+/// now, in a task of its own (it finishes when the console stops waiting);
+/// [Outcome::Busy] while another download or a deletion runs. The caller
+/// hands the settings to the call helpers again when it is installed.
+pub(crate) async fn download_now(ext: Ext) -> Outcome {
     let Some(running) = Running::take() else {
-        return with_result(&state, Outcome::Busy);
+        return Outcome::Busy;
     };
     let root = extras_root();
     let task = tokio::spawn(async move {
@@ -478,11 +501,7 @@ async fn download(State(state): State<CallsState>, headers: HeaderMap, Query(q):
         })
         .await
     });
-    let out = task.await.unwrap_or(Outcome::Offline);
-    if out == Outcome::Installed {
-        state.settings_store.snapshot().apply_globals();
-    }
-    with_result(&state, out)
+    task.await.unwrap_or(Outcome::Offline)
 }
 
 /// `POST /api/extras/delete {"lang": "..."}`: the language pack and the drawings it brought.
@@ -513,21 +532,6 @@ async fn delete(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
         state.settings_store.snapshot().apply_globals();
     }
     with_result(&state, out)
-}
-
-// ---- automatic background selection on console login ------------------------------------------
-
-#[derive(Default)]
-struct AutoCooldowns {
-    last_index_fetch: Option<Instant>,
-    items: HashMap<Ext, Instant>,
-}
-
-static COOLDOWNS: LazyLock<Mutex<AutoCooldowns>> = LazyLock::new(|| Mutex::new(AutoCooldowns::default()));
-
-/// Clears the 10-minute index fetch cooldown when the user explicitly clicks "Check for updates".
-pub(crate) fn clear_index_cooldown() {
-    COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner()).last_index_fetch = None;
 }
 
 // ---- public read-only static endpoints --------------------------------------------------------
@@ -603,7 +607,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::io::Write as _;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     const LATEST: &str = "/h4lo-void/bageo-packs/releases/latest/download/bageo-extras-index.json";
     const TAGGED: &str = "/h4lo-void/bageo-packs/releases/download/v9/";
@@ -1055,6 +1059,30 @@ mod tests {
         let (out, _) = get_lang(&srv, &d.0.join("packs"), &Arc::new(AtomicUsize::new(0)), "th").await;
         assert_eq!(out, Outcome::Installed);
         assert_eq!(srv.asked(&sig_path), 1);
+    }
+
+    /// Looking for updates reads the signed index and keeps nothing: no index
+    /// file, no language pack asked for. One older than the kept index is
+    /// refused as for a download.
+    #[tokio::test]
+    async fn checking_the_index_keeps_nothing() {
+        let d = tmp();
+        let root = locales_store::extras_dir(&d.0.join("packs"));
+        let trust = d.0.join(crate::update_trust::FILE);
+        let th = sample_lang_gz("th", 2026112102, true, true);
+        let langs: [(&str, u64, &[u8], &str); 3] = [("th", 2026112102, &th, "console"), ("ar", 2026112102, b"ar", "notify"), ("hi", 2026112101, b"hi", "notify")];
+        let srv = release(index_for(2026112102, &langs), vec![(lang_file_name("th"), th.clone())]);
+        let client = pack_update::client_with(TOTAL_TIMEOUT).unwrap();
+        let ix = check_index(&client, &srv.source().with_trust(trust.clone()), &root).await.unwrap();
+        assert_eq!(ix.langs.iter().map(|l| (l.code.as_str(), l.version)).collect::<Vec<_>>(), [("th", 2026112102), ("ar", 2026112102), ("hi", 2026112101)]);
+        assert_eq!(srv.asked(&lang_file_name("th")), 0);
+        assert!(!kept_index(&root));
+        assert!(std::fs::read_dir(&root).map(|d| d.count() == 0).unwrap_or(true), "nothing written");
+        // A newer index kept by a download: this one is refused.
+        let newer = index_for(2026112103, &langs);
+        save_index(&root, &newer, &parse_extras_index(&newer).unwrap().0);
+        assert!(matches!(check_index(&client, &srv.source().with_trust(trust), &root).await, Err(Fail::Bad(_))));
+        assert_eq!(known_index(&root).map(|ix| ix.version), Some(2026112103));
     }
 
     #[tokio::test]

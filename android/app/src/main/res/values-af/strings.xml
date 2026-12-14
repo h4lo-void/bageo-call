@@ -92,6 +92,7 @@
     <string name="route_custom">Gekoppel aan die adres wat jy ingevoer het.</string>
     <string name="route_usb">Gekoppel met USB-kabel.</string>
     <string name="route_wifi">Gekoppel oor Wi-Fi.</string>
+    <string name="sa_update_channel">Opdaterings</string>
     <string name="section_connection">Verbinding</string>
     <string name="section_details">Gedetailleerde kontroles</string>
     <string name="section_runtime_perms">App-toestemmings</string>
