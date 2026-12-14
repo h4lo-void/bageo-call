@@ -388,7 +388,7 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 
 /* ---------- settings ---------- */
 .set-grid{display:grid;grid-template-columns:196px minmax(0,1fr);gap:24px;align-items:start}
-.snav{position:sticky;top:calc(var(--top-h) + 20px);display:flex;flex-direction:column;gap:2px}
+.snav{position:sticky;top:calc(var(--top-h) + 20px);align-self:start;display:flex;flex-direction:column;gap:2px}
 .snav a{display:flex;align-items:center;padding:8px 12px;border-radius:var(--radius-sm);text-decoration:none;color:var(--muted);font-weight:500;font-size:.93rem}
 .snav a:hover{background:var(--surface2);color:var(--text)}
 .snav a.on{background:var(--nav-active-bg);color:var(--nav-active-fg);font-weight:600}
@@ -910,6 +910,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 #sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
 .beer .btn{border-radius:999px}
 .beer .btn.primary{border-color:transparent}
+.beer .ex-list{background:transparent;border-color:var(--outline-variant)}
 .chan-head .bsw{min-block-size:0;padding:0;margin-inline-start:auto;gap:8px}
 .chan-head .bsw span{font-size:.87rem;color:var(--muted)}
 .bk-items .bsw{min-block-size:48px;padding-block:6px}
@@ -4091,6 +4092,7 @@ function smsApplyRoute(arg) {
     sms.more = false;
     sms.pending = [];
     sms.cseq++;
+    sms.pick = {};
     $("smsText").value = "";
     $("smsTo").value = "";
     smsGrow();
@@ -4246,6 +4248,33 @@ function smsGrow() {
   // A scroll bar only once the box stops growing.
   ta.style.overflowY = want > 150 ? "auto" : "hidden";
 }
+// The line of the newest text received here: its phone, and the SIM it came on (by sub_id, else by
+// the number it was sent to, else the phone's first). A phone whose serial changed is found by its name.
+// None when that phone cannot send now (it is not among `lines`).
+function smsReceivedLine(lines) {
+  const m = [...sms.msgs].reverse().find((x) => x.dir === "in" && !x.local);
+  if (!m) return null;
+  let phone = lines.filter((l) => l.serial === m.serial);
+  if (!phone.length && m.device) {
+    const name = String(m.device).trim();
+    phone = lines.filter((l) => String(l.device || "").trim() === name || devName(l.serial) === name);
+    if (phone.length && new Set(phone.map((l) => l.serial)).size > 1) return null;
+  }
+  if (!phone.length) return null;
+  if (m.sub_id != null) {
+    const bySub = phone.find((l) => l.sub_id === m.sub_id);
+    if (bySub) return bySub;
+  }
+  const to = String(m.to || "").replace(/\D/g, "");
+  if (to.length >= 8) {
+    const byNum = phone.find((l) => {
+      const n = String(l.number || "").replace(/\D/g, "");
+      return n.length >= 8 && (n.endsWith(to.replace(/^0+/, "")) || to.endsWith(n.replace(/^0+/, "")));
+    });
+    if (byNum) return byNum;
+  }
+  return phone.find((l) => l.sub_id == null) || phone[0];
+}
 const smsPickKey = () => (sms.open && !sms.open.isNew ? (sms.convo ? sms.convo.key : sms.open.number) : "");
 function smsRenderComposer() {
   const op = sms.open;
@@ -4267,7 +4296,9 @@ function smsRenderComposer() {
   const values = lines.map(smsLineValue);
   const picked = sms.pick[smsPickKey()];
   const reply = c && c.reply ? smsLineValue(c.reply) : "";
-  const want = values.includes(picked) ? picked : values.includes(reply) ? reply : values[0] || "";
+  const got = smsReceivedLine(lines);
+  const gotValue = got ? smsLineValue(got) : "";
+  const want = values.includes(picked) ? picked : values.includes(gotValue) ? gotValue : values.includes(reply) ? reply : values[0] || "";
   const labels = lines.map((l) => smsLineLabel(l.serial, l.sub_id, l.number, l.device));
   const same = sel.options.length === lines.length && [...sel.options].every((o, i) => o.value === values[i] && o.textContent === labels[i]);
   if (!same) {
@@ -5123,7 +5154,7 @@ function vsRender() {
   for (const v of hits.slice(0, 60)) {
     list.append(h("div", { class: "ex-row" },
       h("div", { class: "grow" }, h("b", { dir: "auto", text: v.title }), h("small", { dir: "auto", text: v.sub })),
-      h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn sm primary", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
+      h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn sm", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
   }
 }
 function vsOpen(sel) {
@@ -7461,6 +7492,21 @@ async function lpDownload(offer, btn) {
 }
 async function lpDismiss(offer) {
   if (!offer || lpBusy) return;
+  lpBusy = true;
+  lpRender();
+  let saved = false;
+  try {
+    const r = await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+    saved = !(r && r.ok === false);
+  } catch (e) {
+    if (e && e.status === 401) saved = null;
+  }
+  lpBusy = false;
+  if (!saved) {
+    lpRender();
+    if (saved === false) toast(t("up_failed"), true);
+    return;
+  }
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
@@ -7469,9 +7515,6 @@ async function lpDismiss(offer) {
     upState.items = upState.items.filter((it) => it.id !== offer.id);
   }
   lpRender();
-  try {
-    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
-  } catch (_) {}
 }
 $("f-language").addEventListener("change", () => {
   const allowed = countriesForLang($("f-language").value);
@@ -7581,10 +7624,10 @@ function exRender() {
       acts.append(h("button", { type: "button", class: "btn sm", disabled: true, text: t(exBusyAct === "del" ? "ex_deleting" : "ex_downloading") }));
     } else if (!r.downloaded) {
       const btnText = exFailed[r.code] ? t("retry") : t("ex_download");
-      acts.append(h("button", { type: "button", class: "btn sm primary", disabled: !!exBusy, text: btnText, onclick: () => exRun(r.code, "get") }));
+      acts.append(h("button", { type: "button", class: "btn sm", disabled: !!exBusy, text: btnText, onclick: () => exRun(r.code, "get") }));
     } else {
       if (exCanUseTarget(r)) {
-        acts.append(h("button", { type: "button", class: "btn sm primary", disabled: !!exBusy, text: t("ex_use"), onclick: () => exUseLang(r.code) }));
+        acts.append(h("button", { type: "button", class: "btn sm", disabled: !!exBusy, text: t("ex_use"), onclick: () => exUseLang(r.code) }));
       }
       acts.append(h("button", {
         type: "button", class: "btn sm ghost", disabled: !!exBusy || inUse,

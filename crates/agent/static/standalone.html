@@ -9450,6 +9450,21 @@ async function lpDownload(offer, btn) {
 }
 async function lpDismiss(offer) {
   if (!offer || lpBusy) return;
+  lpBusy = true;
+  lpRender();
+  let saved = false;
+  try {
+    const r = await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+    saved = !(r && r.ok === false);
+  } catch (e) {
+    if (e && e.status === 401) saved = null;
+  }
+  lpBusy = false;
+  if (!saved) {
+    lpRender();
+    if (saved === false) toast(t("up_failed"), true);
+    return;
+  }
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
@@ -9459,9 +9474,6 @@ async function lpDismiss(offer) {
   }
   lpRender();
   upSyncAndroidNotice(upState.items);
-  try {
-    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
-  } catch (_) {}
 }
 
 // Extra Languages Modal
