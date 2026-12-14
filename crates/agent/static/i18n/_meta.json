@@ -9004,5 +9004,20 @@
     "where": "one line under the Bageo row when Bageo has not come back after its update for a long time; the owner reloads the page later. English: Bageo hasn't restarted yet. Reload the page later.",
     "who": "the owner",
     "placeholders": []
+  },
+  "d_report": {
+    "where": "a button in the \"Technical details\" fold of a call's details, on the computer console and on the phone page, next to \"Download raw record\". It downloads a file about this one call for the developers (version, phone model, times, event codes, how the call was judged, what failed) with phone numbers, names, device ids and the summary left out, so the owner can send it in when something went wrong. English: Export report data",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_report_dlg": {
+    "where": "a switch right after the \"Export report data\" button (both consoles). Off whenever a call is opened; on: the exported file also carries the call's conversation lines, with phone numbers, long ids (serials, IMEI) and known names masked as well as possible (the owner checks the rest, such as addresses and e-mail). English: Include the conversation",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_report_h": {
+    "where": "one short grey line under the \"Export report data\" button (both consoles), and shown again as a short notice once the file is saved: who the file is for, that most personal details are taken out, and that the owner should look the file over before sending it. English: For developers to fix problems. Most personal details are removed; check the file before you send it.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

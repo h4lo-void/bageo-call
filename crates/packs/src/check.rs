@@ -824,10 +824,34 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
         if p.get("region").and_then(serde_json::Value::as_str).is_none_or(str::is_empty) {
             push(&mut out, hf, &format!("place_habits[{i}].region"), rule::REQUIRED, "missing region");
         }
+        // Optional one-line directions for an AI errand there, in English.
+        for key in PLACE_TIPS {
+            match p.get(key) {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::String(s)) => {
+                    if s.chars().count() > PLACE_TIP_MAX_CHARS {
+                        push(&mut out, hf, &format!("place_habits[{i}].{key}"), rule::LENGTH, format!("{} characters, the limit is {PLACE_TIP_MAX_CHARS}", s.chars().count()));
+                    }
+                    if s.chars().any(char::is_control) {
+                        push(&mut out, hf, &format!("place_habits[{i}].{key}"), rule::CHARSET, "contains control characters");
+                    }
+                }
+                Some(_) => push(&mut out, hf, &format!("place_habits[{i}].{key}"), rule::FORMAT, "must be text"),
+            }
+        }
     }
 
     out
 }
+
+/// The optional region tips of places/<region>.json for an AI errand there:
+/// how an address is said, how places confirm or message, deposit and
+/// cancellation habits, which ID or insurance numbers may be asked for.
+pub const PLACE_TIPS: [&str; 4] = ["address_tip", "messaging_tip", "payment_tip", "id_tip"];
+
+/// The most characters of one of [PLACE_TIPS]. Bageo puts at most the first
+/// 140 of them in an errand's script, so the main point goes first.
+pub const PLACE_TIP_MAX_CHARS: usize = 320;
 
 /// Every rule on a bundle, with today's date from the system clock.
 pub fn check_bundle(b: &Bundle) -> Vec<Issue> {

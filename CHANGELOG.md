@@ -1,3 +1,52 @@
+# Bageo v2.7.0
+
+## Updates · 更新 · 更新
+
+- **Bageo tells you what can be updated.** When you open the console, Bageo checks GitHub for new releases at most once a day (an hour later after a failed check). An Updates button at the top lists new Bageo versions, the phone module, call data and language packs; data and language packs install in one tap, with an offer to back up first. You can turn the check off under Update → More options. Nothing runs in the background.
+- **Bageo 會告訴你有哪些可以更新。** 打開控制台時，Bageo 一天最多到 GitHub 查一次新版本（查不到就一小時後再試）。上方的「更新」按鈕會列出 Bageo 新版本、手機模組、通話資料和語言包；資料和語言包按一下就裝好，裝之前會問要不要先備份。可以在「更新 → 更多選項」關掉自動檢查。不會在背景偷偷執行。
+- **Bageo 会告诉你有哪些可以更新。** 打开控制台时，Bageo 一天最多到 GitHub 查一次新版本（查不到就一小时后再试）。上方的“更新”按钮会列出 Bageo 新版本、手机模块、通话数据和语言包；数据和语言包点一下就装好，装之前会问要不要先备份。可以在“更新 → 更多选项”关掉自动检查。不会在后台偷偷运行。
+- **One-tap Bageo updates on Windows and Mac.** Bageo installs only a newer release whose checksum file carries a valid signature, only when the console has a password, and never during a call or right before a scheduled errand. On Windows the new version is prepared beside the running one and swapped in after calls end; if any step fails, every file is put back. Docker and Linux show the steps to update by hand.
+- **Windows 和 Mac 一鍵更新 Bageo。** 只裝比現在新、而且校驗檔有正確簽章的正式版；控制台要有密碼才會更新，通話中或代打快要開始時不更新。Windows 會先把新版準備在旁邊，等通話結束才換上；任何一步失敗，所有檔案都會換回原本的。Docker 和 Linux 會顯示手動更新的步驟。
+- **Windows 和 Mac 一键更新 Bageo。** 只装比现在新、而且校验文件有正确签名的正式版；控制台要有密码才会更新，通话中或代打快要开始时不更新。Windows 会先把新版准备在旁边，等通话结束才换上；任何一步失败，所有文件都会换回原来的。Docker 和 Linux 会显示手动更新的步骤。
+
+## Calls · 通話 · 通话
+
+- **Your live note reaches the caller sooner.** A note you type on the live call screen ("Tell the AI") is passed on at the next pause, in the AI's own words, instead of waiting until the caller speaks again.
+- **通話中打給 AI 的話更快轉達。** 在即時通話畫面「告訴 AI」打的話，AI 會在下一個空檔用自己的話轉達，不用等對方再開口。
+- **通话中打给 AI 的话更快转达。** 在实时通话画面“告诉 AI”打的话，AI 会在下一个空档用自己的话转达，不用等对方再开口。
+- **Long sales and scam calls end in different ways.** Bageo picks one everyday reason per call to wrap up, avoiding the last few it used, instead of almost always saying someone is at the door.
+- **推銷和詐騙電話收尾不再千篇一律。** Bageo 每通挑一個日常理由收尾，避開最近用過的，不會幾乎每次都說有人按門鈴。
+- **推销和诈骗电话收尾不再千篇一律。** Bageo 每通挑一个日常理由收尾，避开最近用过的，不会几乎每次都说有人按门铃。
+- **European Portuguese for Portugal.** Calls in Portugal use pt-PT for speech recognition, voice lines and the preview; Brazil and other Portuguese-speaking regions keep pt-BR.
+- **葡萄牙改用歐洲葡語。** 葡萄牙的通話在語音辨識、語音和試聽都用 pt-PT；巴西和其他葡語地區照舊用 pt-BR。
+- **葡萄牙改用欧洲葡语。** 葡萄牙的通话在语音识别、语音和试听都用 pt-PT；巴西和其他葡语地区照旧用 pt-BR。
+- **AI errands say dates in the other side's own day.** A US or Canadian number uses the time zone of its area code, so a call that is still yesterday there is not called "today". When the time zone is unknown, the AI says the weekday and the date.
+- **AI 代打照對方當地的日子講日期。** 美國、加拿大的號碼照區碼的時區算，對方那邊還是前一天就不會說成「今天」。查不到時區時，AI 會講星期幾和日期。
+- **AI 代打按对方当地的日子讲日期。** 美国、加拿大的号码按区号的时区算，对方那边还是前一天就不会说成“今天”。查不到时区时，AI 会讲星期几和日期。
+
+- **AI errands ask you instead of guessing.** When the other side asks for something you didn't give (a birthday, an allergy, an ID number), the AI asks you and waits; it says it is asking only when the question really reached you, says so once, and never makes up your details. It opens with a short line, gives your name only when asked, leaves a short voicemail in the voicemail's language, and the result says plainly what is still up to you.
+- **AI 代打不知道就問你，不亂猜。** 對方問到你沒交代的事（生日、過敏、證件號碼），AI 會問你並等你回答；只有問題真的送到你那裡才會說在問，而且只說一次，絕不編造你的資料。開場一句就說明來意，被問才報你的名字；語音信箱用對方的語言簡短留言；結果會寫清楚還要你決定什麼。
+- **AI 代打不知道就问你，不乱猜。** 对方问到你没交代的事（生日、过敏、证件号码），AI 会问你并等你回答；只有问题真的送到你那里才会说在问，而且只说一次，绝不编造你的资料。开场一句就说明来意，被问才报你的名字；语音信箱用对方的语言简短留言；结果会写清楚还要你决定什么。
+- **Texts are not forwarded twice.** A text that arrived while a phone stayed locked after a restart, and that Bageo had already forwarded, is no longer sent again when the phone is unlocked. Two texts count as the same only when the phone, the full sender number, the text and the carrier's sent time all match.
+- **簡訊不會再重寄。** 手機重開後一直鎖著期間收到、Bageo 已經轉過的簡訊，解鎖後不會再被寄一次。只有手機、完整寄件號碼、內容和電信寫的寄出時間全部相同，才算同一則。
+- **短信不会再重发。** 手机重启后一直锁着期间收到、Bageo 已经转过的短信，解锁后不会再被发一次。只有手机、完整发件号码、内容和运营商写的发送时间全部相同，才算同一条。
+
+## Phones and console · 手機與控制台 · 手机与控制台
+
+- **Export report data.** A call's technical details have an "Export report data" button: a file for developers with the version, phone model, times, events and what failed, and phone numbers and known names taken out. The conversation is included only if you switch it on; check the file before you send it.
+- **匯出回報資料。** 通話的技術細節多了「匯出回報資料」按鈕：給開發者的檔案，有版本、手機型號、時間、事件和哪裡出錯，號碼和已知姓名已拿掉。要打開開關才會包含對話；送出前請自己再看一遍。
+- **导出回报数据。** 通话的技术细节多了“导出回报数据”按钮：给开发者的文件，有版本、手机型号、时间、事件和哪里出错，号码和已知姓名已去掉。要打开开关才会包含对话；发送前请自己再看一遍。
+
+- **Cleaner look for the phone app and the console.** Settings pages that showed up blank are fixed, the phone page follows dark mode, and switches, sheets and dialogs look the same everywhere. The app gets a one-colour Bageo status bar icon and predictive back.
+- **手機 App 和控制台換上更清爽的樣式。** 修好會變空白的設定頁，手機頁面跟著深色模式，開關、面板和對話框到處都一樣。App 的狀態列換成單色 Bageo 圖示，支援預測式返回。
+- **手机 App 和控制台换上更清爽的样式。** 修好会变空白的设置页，手机页面跟着深色模式，开关、面板和对话框到处都一样。App 的状态栏换成单色 Bageo 图标，支持预测式返回。
+- **More languages in the phone app.** Setup, call controls and the live call overlay of the phone-only edition, and the notices about pausing AI answering after an emergency call, now come in 63 more languages.
+- **手機 App 多了更多語言。** 手機獨立版的設定步驟、通話按鈕、即時通話畫面，以及撥過緊急電話後暫停 AI 接聽的通知，多了 63 種語言。
+- **手机 App 多了更多语言。** 手机独立版的设置步骤、通话按钮、实时通话画面，以及拨过紧急电话后暂停 AI 接听的通知，多了 63 种语言。
+- **Drawings for every region and a few tidy-ups.** Four region drawings are redrawn and six uninhabited territories get their own. Notices say Whitelist like the console, and text limits for messages and contact names count visible letters.
+- **每個地區都有插圖，以及一些整理。** 重畫四張地區插圖，六個無人島也有了自己的插圖。通知改用跟控制台一樣的「白名單」，簡訊和聯絡人名字的字數上限改算看得到的字。
+- **每个地区都有插图，以及一些整理。** 重画四张地区插图，六个无人岛也有了自己的插图。通知改用跟控制台一样的“白名单”，短信和联系人名字的字数上限改算看得到的字。
+
 # Bageo v2.6.2
 
 ## Phones · 手機 · 手机

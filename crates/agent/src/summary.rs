@@ -662,10 +662,54 @@ fn first_caller_line(transcript: &str) -> Option<&str> {
 /// Traditional characters ([`locale::for_owner_in`]); other languages as written.
 fn polish_summary(lang: Lang, text: &str, transcript: &str) -> String {
     if lang.is_zh() {
-        locale::for_owner_in(lang, &overlay_summary_matter(text.trim(), transcript))
+        locale::for_owner_in(lang, &todo_when_owed(&overlay_summary_matter(text.trim(), transcript)))
     } else {
         text.trim().to_string()
     }
+}
+
+/// A Chinese summary whose 「要處理」 says 「不用」 while its 「AI 回覆」 has the
+/// AI saying the owner (or it) will get back to them, confirm later, call
+/// back or think it over: the caller waits for an answer (a friend's dinner
+/// invitation, 「說今天晚上不行，確認行程後再聯絡」, came out 「要處理：不用」). The
+/// line names the reply, with the matter.
+fn todo_when_owed(summary: &str) -> String {
+    const NONE: &[&str] = &["不用", "不需要", "無", "无", "沒有", "没有", "不必"];
+    const OWED: &[&str] = &[
+        "再聯絡", "再聯繫", "再回覆", "再回你", "再回您", "回電", "再告訴", "再通知", "確認後", "再確認", "晚點", "考慮", "想一下",
+        "再跟你說", "再跟您說", "再答覆", "再決定", "回覆你", "回覆您",
+    ];
+    let field = |prefixes: &[&str]| -> Option<String> {
+        summary.lines().find_map(|l| {
+            let l = l.trim();
+            prefixes.iter().find_map(|p| l.strip_prefix(p)).map(|v| v.trim().to_string())
+        })
+    };
+    let Some(todo) = field(&["要處理：", "要处理："]) else {
+        return summary.to_string();
+    };
+    if !NONE.contains(&todo.trim_end_matches(['。', '.', '！']).trim()) {
+        return summary.to_string();
+    }
+    let reply = crate::zh_tw::to_tw_whole_in(Lang::ZhTw, &field(&["AI 回覆：", "AI回覆：", "AI 回复：", "AI回复："]).unwrap_or_default());
+    if !OWED.iter().any(|w| reply.contains(w)) {
+        return summary.to_string();
+    }
+    let matter = field(&["事情：", "事由："]).map(|m| clip_chars(m.trim_end_matches('。'), 24)).unwrap_or_default();
+    let owed = if matter.is_empty() { "回覆對方".to_string() } else { format!("回覆對方（{matter}）") };
+    summary
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            match t.strip_prefix("要處理：").map(|_| ("要處理：", owed.clone())).or_else(|| {
+                t.strip_prefix("要处理：").map(|_| ("要处理：", crate::zh_convert::to_cn(&owed)))
+            }) {
+                Some((label, value)) => format!("{label}{value}"),
+                None => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 use crate::core_pack::words::summary::{
@@ -1645,6 +1689,26 @@ pub async fn translate_texts(http: &Client, settings: &Settings, texts: &[String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 「要處理：不用」 while the AI told the caller it would get back to them:
+    /// the line names the reply with the matter, in Traditional and Simplified.
+    /// A plain 「不用」, or a promise in a line that needs something else, stays.
+    #[test]
+    fn a_caller_waiting_for_an_answer_is_never_nothing_to_do() {
+        let owed = "對方：지훈（朋友）\n事情：約今天晚上八點公司附近吃飯聊天\nAI 回覆：說今天晚上不行，確認行程後再聯絡\n要處理：不用";
+        let out = polish_summary(Lang::ZhTw, owed, "");
+        assert!(out.ends_with("要處理：回覆對方（約今天晚上八點公司附近吃飯聊天）"), "{out}");
+        assert!(out.starts_with("對方：지훈（朋友）\n事情：約今天晚上八點公司附近吃飯聊天\nAI 回覆："), "{out}");
+        let cn = polish_summary(Lang::ZhCn, "对方：朋友\n事情：约明天中午吃饭\nAI 回复：说晚点再回复\n要处理：不用。", "");
+        assert!(cn.contains("要处理：回复对方（约明天中午吃饭）"), "{cn}");
+        for kept in [
+            "對方：沒說是誰\n事情：明天送貨，問有沒有人在家\nAI 回覆：說放管理室\n要處理：不用",
+            "對方：保險業務\n事情：推銷電話：醫療險\nAI 回覆：陪他繞了約 2 分鐘\n要處理：不用",
+            "對方：小明（朋友）\n事情：約明天中午\nAI 回覆：說晚點再聯絡\n要處理：回電給小明確認明天中午",
+        ] {
+            assert_eq!(todo_when_owed(kept), kept);
+        }
+    }
 
     /// A trusted caller's summary loses a sales / scam label in every language and
     /// keeps the matter; ordinary summaries are left as written.

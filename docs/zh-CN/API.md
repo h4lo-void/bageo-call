@@ -243,6 +243,39 @@ curl -s -H "Authorization: Bearer 你的密码" \
 
 通话中 AI 可以问主人（`ask_owner`）。你开着这笔代打的即时画面（最近 6 秒内有读取），问题才出现在控制台；开了可下指令的聊天室，也会送到那里。有一边问到了才等，最多 40 秒，一通最多 5 次。两边都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
 
+### 用脚本测试代打
+
+`tools/errand_test/errand_test.py` 会建一笔代打、等它结束、打印摘要，不用点屏幕。只要 Python 3，不用另外安装。代打会真的拨出去：只用测试号码。
+
+电脑上的 Bageo 走上面的 API，所以要先设好控制台密码：没设密码时 API 每个请求都会拒绝（在那台电脑上回 `set_password`，从别的设备来回 `need_password`）。密码放在 `BAGEO_PASSWORD`，或用 `--password-file` 指定存放密码的文件：
+
+```bash
+python3 tools/errand_test/errand_test.py --url http://127.0.0.1:8787 \
+  run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
+```
+
+手机 App 没有控制台的端口。加上 `--adb`（接了好几部手机再加 `--device <序列号>`），脚本就用 `adb shell su -c 'content call …'` 走 App 的代打测试入口。这个入口只接受 root，所以手机要有 root，而且要在 root 管理程序（例如 KernelSU）允许 Shell 获取 root。没加 `su` 的 adb shell 会被拒绝，因为别的 App 也能用这个身份（例如 Shizuku）。另外要开着 USB 调试或无线调试，还要先 `enable`。一小时后（手机休眠的时间也算）、App 或手机重启，或执行 `disable`，就会自己关掉。其他 App 用不了。Bageo App 要开着，不然代打会得到 `no_phone`。
+
+```bash
+python3 tools/errand_test/errand_test.py --adb enable
+python3 tools/errand_test/errand_test.py --adb run --number "+1 202 555 0100" --task "Ask if they are open on Sunday"
+python3 tools/errand_test/errand_test.py --adb disable
+```
+
+| 命令 | 做什么 |
+|---|---|
+| `enable`、`disable`、`status` | 打开、关掉或查看手机 App 的入口。只有手机 App 用得到。 |
+| `run` | 建代打、等它结束（`--timeout`，默认 900 秒）、打印摘要。时间到了会取消这笔代打，加 `--keep` 就不取消。 |
+| `create` | 建代打并打印响应。选项和 `run` 一样：`--number`、`--task`、`--name`、`--phone`、`--sub-id`、`--identity`、`--at`、`--redial`、`--abroad-ok`。 |
+| `list`、`show <id>` | 全部代打的 JSON，或一笔的摘要。 |
+| `live <id>` | 通话内容和正在等的问题。读它算是在看，所以 `ask_owner` 的问题会送过来；`run` 和 `list` 不算。 |
+| `say <id> <文字>` | 通话中告诉 AI 一件事。加 `--question <id>` 就是回答那个问题。 |
+| `cancel <id>` | 取消这笔代打。 |
+
+退出码：0 代打结束了（结果看摘要）、1 Bageo 拒绝（会打印代码）、2 时间到了、3 连不上 Bageo。
+
+不用脚本：`adb shell su -c 'content call --uri content://com.pixelcallai.streamer.errand-test --method <命令> [--arg <参数>]'`。`create` 的参数是 `POST /calls/api/errands` 的 JSON 内容（或 `b64:` 加上 base64 编码的 JSON）。`live`、`cancel`、`say` 的参数是代打 id，或带 `id` 的 JSON。响应是 `Result: Bundle[{json={"status":200,"body":{…}}}]`，`body` 就是上面 API 的响应。拒绝的代码：`caller_not_allowed`（不是 root）、`debugging_off`、`test_entry_off`（先执行 `enable`）、`unknown_action`、`bad_id`。
+
 ## 联系人
 
 `kind`：`""`（普通联系人）、`whitelist`（白名单）、`blacklist`（黑名单）、`stall`（拖延名单）。

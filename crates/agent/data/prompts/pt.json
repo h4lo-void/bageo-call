@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "pt",
-  "locked": ["short_text_hold", "short_text_not_human", "errands_check_assistant", "errands_example_question", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_check_assistant", "errands_client", "errands_example_question", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
   "texts": {
     "short_text_language": "Fale em português coloquial, como se fala ao telefone.",
     "short_text_hold": "Dinheiro, transferências, contratos, senhas, códigos, dados pessoais, encontros, horários ou ir: não aceite nada; desvie com leveza.",
@@ -39,9 +39,10 @@
       "[Picking up] Cumprimente brevemente e deixe a outra pessoa falar."
     ],
     "errands_check_assistant": "Vou perguntar para {owner}, um momento por favor",
+    "errands_client": "meu cliente",
     "errands_example_question": "Não há mesa às 7; às 7:30 tudo bem?",
     "errands_readback": "Então fica para hoje às 16:30, certo?",
-    "errands_intro_assistant": "Olá, falo em nome de {owner}",
+    "errands_intro_assistant": "Olá, falo em nome de um cliente",
     "errands_intro_owner": "Olá, aqui é {owner}",
     "appointments_read_back_example": "\"Então fica para {weekday}, {day} de {month}, às {hour}:{minute}, certo?\"",
     "scenario_cue_mark": "[Nota] ",

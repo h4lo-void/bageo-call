@@ -102,6 +102,16 @@ pub struct Region {
     pub politeness: String,
     pub name_tip: String,
     pub phone_tip: String,
+    /// How an address is said there on the phone (order, postcode, floor, landmarks). Optional.
+    pub address_tip: String,
+    /// How places there confirm or reach a customer (texts, messaging apps) and
+    /// whether they want a local mobile number. Optional.
+    pub messaging_tip: String,
+    /// Deposit, prepayment and cancellation-fee habits there (the AI never gives a card number). Optional.
+    pub payment_tip: String,
+    /// The ID or insurance numbers places there may ask for (only the owner
+    /// gives one, each time, through ask_owner). Optional.
+    pub id_tip: String,
     pub time_tip: String,
     pub number_tip: String,
     /// The busy hours not to call in.
@@ -500,7 +510,7 @@ pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
     let menu = plain(&r.voice_menu, TIP_MAX_CHARS);
     const LANGUAGE: &str = "Language there (the fixed language rule below still decides)";
     const MENU: &str = "Voice menus there; you cannot press keys, so say nothing to a menu and wait for a person";
-    const EXTRA: &str = "They may also ask about these; if the matter says nothing on one, say there is no special request, or use ask_owner if it matters";
+    const EXTRA: &str = "They may also ask about these; one the matter does not answer is not known to you (never say there is none): ask_owner, or leave it open";
     let extra: Vec<String> = place
         .map(|p| {
             p.nice_to_have
@@ -545,6 +555,17 @@ pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
     for (lead, tip) in [
         ("Names there", &r.name_tip),
         ("Phone numbers", &r.phone_tip),
+        ("Addresses", &r.address_tip),
+        (
+            if as_owner {
+                "ID or insurance numbers they may ask for (only the real you gives one, each time, through ask_owner)"
+            } else {
+                "ID or insurance numbers they may ask for (only the person you call for gives one, each time, through ask_owner)"
+            },
+            &r.id_tip,
+        ),
+        ("Payments (never give a card number)", &r.payment_tip),
+        ("Messages and confirmations", &r.messaging_tip),
         ("Times", &r.time_tip),
         ("Numbers", &r.number_tip),
         ("Manner", &r.politeness),
@@ -718,6 +739,13 @@ mod tests {
         assert!(nice_to_have(None, "restaurant").is_empty());
     }
 
+    /// Look-alikes that do read as a party, and why.
+    const PARTY_LOOK_ALIKES: [&str; 1] = [
+        // Four pastizzi to take away, written like "a table for 4": the look
+        // cannot tell the two apart.
+        "pastizzi for 4",
+    ];
+
     #[test]
     fn every_way_owners_write_a_party_there_reads_as_a_party_and_look_alikes_do_not() {
         let mut seen = 0;
@@ -733,7 +761,7 @@ mod tests {
                 }
                 for f in w["false_friends"].as_array().unwrap() {
                     let f = example(f.as_str().unwrap());
-                    if crate::preflight::names_party(&f) {
+                    if crate::preflight::names_party(&f) && !PARTY_LOOK_ALIKES.contains(&f.as_str()) {
                         wrong.push(format!("{} {lang}: look-alike {f}", r["region"]));
                     }
                 }
@@ -744,7 +772,7 @@ mod tests {
     }
 
     /// Times the look cannot read, and why.
-    const WHEN_EXCEPTIONS: [&str; 10] = [
+    const WHEN_EXCEPTIONS: [&str; 13] = [
         // A part of the day, no hour: the time is still to ask.
         "por la tarde",
         "ao fim da tarde",
@@ -759,11 +787,18 @@ mod tests {
         "saa mbili",
         // A dotted time without am or pm reads as a price ("12.30").
         "lunch time 12.30",
+        "7.30 in the evening",
+        // A range, not one time to book.
+        "between 7 and 7.30",
+        // From now, not a time of day.
+        "in half an hour",
         // South African "in a while", no time.
         "just now",
     ];
     /// Dates the look cannot read, and why.
-    const DATE_EXCEPTIONS: [&str; 4] = [
+    const DATE_EXCEPTIONS: [&str; 5] = [
+        // A day of the month with no month: which month is still to ask.
+        "on the 15th",
         // "Sat" alone is also the past of "sit": read only next to a word of the week.
         "Sat",
         // "tom" is a name too.
@@ -773,7 +808,7 @@ mod tests {
         "le jour de l'Aïd",
     ];
     /// Look-alikes that do read as a time, and why.
-    const LOOK_ALIKE_TIMES: [&str; 4] = [
+    const LOOK_ALIKE_TIMES: [&str; 5] = [
         // It is a time (12:15), listed for how to read its minutes, not as a non-time.
         "12點3",
         // In French "3 h" is three o'clock as often as three hours ("à 3 h").
@@ -781,6 +816,8 @@ mod tests {
         "tresses 4 h",
         // A Malaysian street is written like a date (4 May).
         "Jalan 4/5",
+        // A Maltese village feast falls on a weekend, so "weekend" is still a day.
+        "festa weekend",
     ];
 
     #[test]
@@ -1058,10 +1095,26 @@ mod tests {
         }
         let us = call_block(&for_country("us").unwrap(), "restaurant");
         assert!(us.contains("the United States; this is a restaurant call"), "{us}");
-        assert!(us.contains("- Do not give these"), "{us}");
+        // What only the owner may give is asked each time, never given or made up.
+        assert!(us.contains("- Only the person you call for decides these, each time: ask_owner"), "{us}");
         let us_mine = call_block_for(&for_country("us").unwrap(), "restaurant", true);
-        assert!(us_mine.contains("- Do not give these now; say you will provide them yourself later") && !us_mine.contains("person you call for"), "{us_mine}");
+        assert!(us_mine.contains("- Only the real you decides these, each time: ask_owner") && !us_mine.contains("person you call for"), "{us_mine}");
         assert!(us.contains("- They may also ask about these") && us.contains("allergies"), "{us}");
+        // An allergy or other need the matter does not answer is not "none".
+        assert!(us.contains("is not known to you (never say there is none): ask_owner, or leave it open"), "{us}");
+        // The optional region tips (address, ID, payment, messages) go in as directions.
+        let mut tipped = (*for_country("jp").unwrap()).clone();
+        tipped.address_tip = "Postcode first, then prefecture, city, block and building; floor and room last".into();
+        tipped.id_tip = "Clinics may ask for the health insurance card number".into();
+        tipped.payment_tip = "Large parties may need a card to hold the table".into();
+        tipped.messaging_tip = "Confirmations come by SMS or LINE".into();
+        for as_owner in [false, true] {
+            let b = call_block_for(&tipped, "", as_owner);
+            assert!(b.contains("- Addresses: Postcode first") && b.contains("health insurance card number"), "{b}");
+            assert!(b.contains("each time, through ask_owner)") && b.contains("- Payments (never give a card number): Large parties"), "{b}");
+            assert!(b.contains("- Messages and confirmations: Confirmations come by SMS or LINE") && b.chars().count() <= CALL_BLOCK_MAX, "{b}");
+            assert_eq!(b.contains("person you call for"), !as_owner, "{b}");
+        }
         assert!(us.find("- Language there").unwrap() < us.find("- They may also ask").unwrap(), "{us}");
         assert!(us.len() > 900, "{us}");
         let jp = call_block(&for_country("jp").unwrap(), "clinic");

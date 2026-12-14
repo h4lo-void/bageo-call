@@ -304,6 +304,12 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .seg.full button[aria-selected=true]{background:var(--accent-c);color:var(--on-accent-c)}
 .chips{display:flex;flex-wrap:wrap;gap:4px 12px}
 .actions{display:flex;gap:10px;flex-wrap:wrap}
+.rep-row{min-inline-size:0;max-inline-size:100%}
+.rep-row>.btn{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.rep-row>.trsw{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal}
+.rep-row>.trsw>span{min-inline-size:0;overflow-wrap:anywhere}
+.rep-row>.trsw>input:disabled,.rep-row>.trsw>input:disabled+span{opacity:.45;cursor:default}
+.rep-help{max-inline-size:100%;overflow-wrap:anywhere}
 .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .btn-grid>.btn{width:100%;min-width:0;white-space:normal}
 .btn-grid>:nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])){grid-column:1/-1}
@@ -1143,7 +1149,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="d_tech"></span></summary>
           <dl class="kv" id="dKv"></dl>
           <div class="chips" id="dEvents" style="margin-top:8px"></div>
-          <button type="button" class="btn sm" id="btnJson" style="margin-top:10px" data-i18n="d_json"></button>
+          <div class="actions rep-row" style="margin-top:10px;align-items:center">
+            <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
+            <button type="button" class="btn sm" id="btnReport" data-i18n="d_report"></button>
+            <label class="trsw" style="min-height:40px"><input type="checkbox" class="ck" id="reportDlg" /><span data-i18n="d_report_dlg"></span></label>
+          </div>
+          <div class="help rep-help" data-i18n="d_report_h"></div>
         </details>
       </div>
     </div>
@@ -2645,14 +2656,21 @@ function fmtEventWhen(ev) {
   return b && b > a && f.formatRange ? f.formatRange(a, b) : f.format(a);
 }
 
-let toastTimer = 0;
-function toast(msg, isErr) {
+let toastTimer = 0, toastSeq = 0;
+function toast(msg, isErr, ms) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.toggle("err", !!isErr);
   el.classList.add("active");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 4200 : 2300);
+  toastTimer = setTimeout(() => el.classList.remove("active"), ms || (isErr ? 4200 : 2300));
+  return ++toastSeq;
+}
+// Takes a toast away while it is still the one showing (an error the next try put right).
+function toastOff(seq) {
+  if (!seq || seq !== toastSeq) return;
+  clearTimeout(toastTimer);
+  $("toast").classList.remove("active");
 }
 
 // A Beer CSS switch round a checkbox: the track, the handle, and the tick shown while on.
@@ -3624,7 +3642,14 @@ function renderLive() {
   if (!show) return;
   if (c) {
     const who = contactOf(c);
-    $("liveWho").textContent = who ? `${who.name} · ${c.caller_id}` : (c.caller_id || t("hidden_number"));
+    const whoEl = clear($("liveWho"));
+    const num = c.caller_id ? h("bdi", { dir: "ltr", text: c.caller_id }) : null;
+    if (who) {
+      whoEl.append(h("bdi", { text: who.name }));
+      if (num) whoEl.append(" · ", num);
+    } else {
+      whoEl.append(num || t("hidden_number"));
+    }
     $("liveState").textContent = t(c.status === "ringing" ? "k_ringing" : "live_active");
   } else {
     $("liveWho").textContent = t("live_active");
@@ -4075,7 +4100,14 @@ const detail = { id: null, call: null, notes: undefined, calLinks: null, scamNam
 let showTr = store.get("pca.show_tr") !== "0";
 const endedRecently = (c) => !!c.ended_at && Date.now() - new Date(c.ended_at).getTime() < 3 * 60 * 1000;
 
+// The settings last read for the export's names to mask (the page may not have loaded them yet).
+let reportSet = null;
 async function openCallById(id) {
+  // "Include the conversation" is asked anew for each call opened.
+  $("reportDlg").checked = false;
+  const set = reportNamesKnown(S) ? S : reportSet;
+  if (set) reportSwitch(set);
+  else reportSettings();
   if (detail.id === id && detail.call) { showDetailView(); return; }
   const known = calls.find((c) => c.id === id) || live.calls.find((c) => c.id === id);
   detail.id = id;
@@ -4144,6 +4176,7 @@ function closeDetail() {
   detail.audioFor = "";
   detail.track = "";
   follow.id = "";
+  $("reportDlg").checked = false;
   $("detailView").hidden = true;
   $("callsHome").hidden = false;
   renderHeader();
@@ -4844,6 +4877,178 @@ $("btnJson").addEventListener("click", async () => {
     const blob = new Blob([JSON.stringify({ call: d.call, notes: d.notes || null }, null, 2)], { type: "application/json" });
     if (saveBlobViaAndroid(blob, `call-${detail.id}.json`)) return;
   } catch (e) { toast(t("err_load", { msg: e.message }), true); }
+});
+// "Export report data": what a developer needs to look into this call. Each field is
+// picked on its own and kept only when it is a code, a number, a yes/no or a version;
+// anything else is left out: no summary, notes, numbers, names, addresses, serials, device
+// names, SIM details or free text (end_hint, error words). The conversation only when asked.
+// As in the debug box, no AI service or model names on the phone.
+const REPORT_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const REPORT_EVENT_RE = /^([a-z][a-z0-9_]{0,63})(?::([a-z][a-z0-9_]{0,40}))?$/;
+const REPORT_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,39}$/;
+const REPORT_VER_RE = /^v?\d{1,4}(?:\.\d{1,6}){0,3}(?:[-+][0-9A-Za-z.]{1,24})?$/;
+// No run of 4 digits (a number or id written into a code), no 9 digits in all.
+const reportDigitsOk = (s) => !/\d{4}/.test(s) && (s.match(/\d/g) || []).length < 9;
+const reportCode = (x) => (typeof x === "string" && REPORT_CODE_RE.test(x) && reportDigitsOk(x) ? x : "");
+const reportPick = (x, list) => (x == null || x === "" ? "" : list.includes(x) ? x : "other");
+const reportNum = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const reportBool = (x) => (typeof x === "boolean" ? x : null);
+const reportVer = (x) => (typeof x === "string" && REPORT_VER_RE.test(x.trim()) ? x.trim() : "");
+const reportBuild = (x) => (typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x : reportCode(x));
+const reportLang = (x) => (typeof x === "string" && /^[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,2}$/.test(x) ? x : "");
+const reportId = (x) => (typeof x === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x) ? x.toLowerCase() : "");
+// To the hour (UTC): enough to line it up with a version, too coarse to pick the call out of a phone bill.
+function reportHour(x) {
+  const d = new Date(typeof x === "string" ? x : NaN);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 13) + ":00Z";
+}
+// An event the agent wrote is a code, or a code and a reason code ("x:no_answer"); anything else is dropped whole.
+function reportEvent(e) {
+  const m = REPORT_EVENT_RE.exec(typeof e === "string" ? e : "");
+  return m && reportDigitsOk(m[1]) && (!m[2] || reportDigitsOk(m[2])) ? e : "";
+}
+// The phone's model as it reported it (Pixel 7a), never the owner's name for it or its id.
+function reportModel(x, serial, label) {
+  const s = typeof x === "string" ? x.trim() : "";
+  if (!REPORT_MODEL_RE.test(s) || (s.match(/\d/g) || []).length >= 9) return "";
+  if (s.split(/\s+/).some((w) => w.length >= 12 && /\d/.test(w))) return "";
+  const low = s.toLowerCase();
+  return [serial, label].some((v) => v && String(v).trim().toLowerCase() === low) ? "" : s;
+}
+const REPORT_FAIL_RE = /fail|error|timeout|zero|reconnect|reject|declined/;
+// With "Include the conversation" the lines (and their translations) are masked as far as
+// text rules reach: phone numbers however written, long ids (serials, IMEI) and the names
+// Bageo knows. The rest the owner checks before sending.
+const REPORT_ZW = "\\u200b-\\u200d\\u2060\\ufeff\\u00ad";
+const REPORT_DIGIT = "\\p{Nd}〇零一二三四五六七八九两兩幺壹贰貳叁參参肆伍陆陸柒捌玖";
+const REPORT_NUM_RE = new RegExp(`[+＋]?[${REPORT_DIGIT}](?:[\\s${REPORT_ZW}().\\-‐‑‒–—―・·/（）－．，,、／]{0,3}[${REPORT_DIGIT}])*`, "gu");
+const REPORT_ONE_DIGIT_RE = new RegExp(`[${REPORT_DIGIT}]`, "gu");
+const REPORT_AN = "A-Za-z0-9Ａ-Ｚａ-ｚ０-９";
+// Serials, IMEI with letters, SIM and device ids: a run of 8 or more letters and digits with 2 or more digits.
+const REPORT_ID_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?=[${REPORT_AN}\\-]*[0-9０-９][${REPORT_AN}\\-]*[0-9０-９])(?=[${REPORT_AN}\\-]*[A-Za-zＡ-Ｚａ-ｚ])[${REPORT_AN}](?:[${REPORT_AN}]|-(?=[${REPORT_AN}])){7,}(?![\\p{L}\\p{N}])`, "gu");
+function reportNameRe(name) {
+  const chars = Array.from(name.replace(/\s+/g, " "));
+  const body = chars.map((ch) => (ch === " " ? `[\\s${REPORT_ZW}]+` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join(`[\\s${REPORT_ZW}·・.]?`);
+  // A name in a spaced script only as a whole word ("Li" not inside "like").
+  const word = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);
+  return new RegExp(word ? `(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])` : body, "giu");
+}
+function reportMask(text, names) {
+  let s = String(text == null ? "" : text);
+  s = s.replace(REPORT_ID_RE, "[id]");
+  s = s.replace(REPORT_NUM_RE, (m) => {
+    const n = (m.match(REPORT_ONE_DIGIT_RE) || []).length;
+    return n >= 6 || (/^[+＋]/.test(m) && n >= 2) ? "[number]" : m;
+  });
+  for (const name of names) s = s.replace(reportNameRe(name), "[name]");
+  return s;
+}
+// Names the conversation may say: the contact's, the owner's, the owner's other names and the phones' names.
+function reportNames(contact, set) {
+  const out = [contact && contact.name, set && set.owner_name];
+  const al = set && set.owner_aliases;
+  out.push(...(Array.isArray(al) ? al : String(al || "").split(/[\n,，、]/)));
+  const dl = set && set.device_labels;
+  if (dl && typeof dl === "object") out.push(...Object.values(dl));
+  return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
+}
+// The owner's names come from the settings. Without them (not readable) the conversation
+// stays out: the switch is turned off and cannot be turned on.
+function reportNamesKnown(set) {
+  return !!set && typeof set === "object" && "owner_name" in set;
+}
+function reportSwitch(set) {
+  const sw = $("reportDlg");
+  sw.disabled = !reportNamesKnown(set);
+  if (sw.disabled) sw.checked = false;
+}
+async function reportSettings() {
+  const got = await api("/settings").then((x) => x.settings, () => null);
+  if (reportNamesKnown(got)) reportSet = got;
+  const set = reportNamesKnown(got) ? got : reportNamesKnown(S) ? S : reportSet;
+  reportSwitch(set);
+  return reportNamesKnown(set) ? set : null;
+}
+async function callReport(id, withDialogue) {
+  const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates" + upAppQuery())]);
+  if (rec.status !== "fulfilled") throw rec.reason;
+  const set = withDialogue ? await reportSettings() : null;
+  const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
+  const hh = (hl.status === "fulfilled" && hl.value) || health || {};
+  const sj = c.scam || null;
+  const events = (Array.isArray(c.events) ? c.events : []).map(reportEvent).filter(Boolean);
+  const out = {
+    report: "bageo-call-report",
+    schema: 2,
+    made_at: reportHour(new Date().toISOString()),
+    bageo: { version: reportVer(hh.version), build: reportBuild(hh.build) },
+    platform: reportCode((up.status === "fulfilled" && up.value && up.value.kind) || ""),
+    page: "phone",
+    phone: { model: reportModel(c.phone_model, c.serial, native.serial), app_version: reportVer(upAppVer()) },
+    language: { console: reportLang(lang), call: reportLang(hh.language), notify: reportLang(hh.notify_language) },
+    call: {
+      id: reportId(c.id || id),
+      status: reportCode(c.status),
+      kind: reportCode(callKind(c).label),
+      started_hour: reportHour(c.started_at),
+      duration_ms: reportNum(c.duration_ms),
+      sim_country: typeof c.sim_country === "string" && /^[a-z]{2}$/i.test(c.sim_country) ? c.sim_country.toLowerCase() : "",
+      events,
+      recorded: !!(c.audio_path || c.remote_audio_path || c.ai_audio_path),
+      voicemail_ms: reportNum(c.vm_duration_ms),
+      echo_free: reportBool(c.echo_free),
+      contact_kind: reportCode(d.contact && d.contact.kind),
+      had_appointment: !!(c.appointment || (n && n.appointment)),
+    },
+    judgement: {
+      result: sj && !sj.released ? reportPick(sj.kind, ["scam", "sales"]) : "normal",
+      typology: reportCode(sj && sj.typology),
+      confidence: reportPick(sj && sj.confidence, ["high", "medium", "low"]),
+      source: reportPick(sj && sj.source, ["review", "hard_words", "keywords"]),
+      released: !!(sj && sj.released),
+      owner_feedback: reportPick(c.scam_feedback, ["scam", "sales", "safe", "not_scam", "normal"]),
+    },
+    problem: {
+      end: reportCode(endKey(c)),
+      ended_by: reportPick(c.ended_by, ["remote", "bageo", "unknown"]),
+      ended_why: reportPick(c.ended_why, END_WHY),
+      summary_source: reportPick(n && n.source, ["model", "fallback", "quota", "no_key", "ai_fail", "none"]),
+      fail_events: events.filter((e) => REPORT_FAIL_RE.test(e)),
+      setup_missing: (Array.isArray(hh.setup_missing) ? hh.setup_missing : []).map((m) => (m === "gemini_key" ? "voice_ai_key" : m)).map(reportCode).filter(Boolean),
+    },
+    // Bageo-wide, not only this call.
+    reply_latency_ms: { last: reportNum(hh.ai_reply_latency_last_ms), avg: reportNum(hh.ai_reply_latency_avg_ms), count: reportNum(hh.ai_reply_latency_count) },
+  };
+  if (withDialogue && set) {
+    const names = reportNames(d.contact, set);
+    const mask = (x) => reportMask(x, names);
+    const lines = String((n && n.dialogue) || "").split("\n");
+    const tr = (n && n.dialogue_translations) || [];
+    out.dialogue = lines.map((l, i) => (tr[i] ? { line: mask(l), translation: mask(tr[i]) } : { line: mask(l) })).filter((x) => x.line.trim());
+  }
+  return out;
+}
+$("btnReport").addEventListener("click", async () => {
+  const id = detail.id;
+  if (!id) return;
+  const btn = $("btnReport");
+  btn.disabled = true;
+  try {
+    const rep = await callReport(id, $("reportDlg").checked);
+    const name = `bageo-report-${(rep.call.id || "call").slice(0, 8)}.json`;
+    const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
+    if (!saveBlobViaAndroid(blob, name)) {
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+    // Once more where it is seen: look the file over before sending it.
+    toast(t("d_report_h"), false, 6000);
+  } catch (e) { toast(t("err_load", { msg: e.message }), true); }
+  finally { btn.disabled = false; }
 });
 $("btnBlock").addEventListener("click", async () => {
   const c = detail.call;
@@ -5822,10 +6027,15 @@ function erLiveBox(e) {
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph") });
   const sayBtn = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
+  // Each edit counts: the box is emptied after sending only when nothing was typed
+  // meanwhile (the same words typed again are a new message, kept).
+  let edits = 0;
+  sayIn.addEventListener("input", () => { edits++; });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
+    const at = edits;
     const text = sayIn.value.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
+    if (text && (await erSay(e.id, text, "", sayBtn)) && edits === at) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
@@ -6393,6 +6603,24 @@ function makeCombo(box, opts) {
   input.addEventListener("click", () => { if (list.hidden) open(false); });
   input.addEventListener("input", () => open(true));
   input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) { open(false); return; }
+      if (!shownList.length) return;
+      active = e.key === "ArrowDown" ? Math.min(shownList.length - 1, active + 1) : Math.max(0, active - 1);
+      paint();
+      const on = list.querySelector("li.on");
+      if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && !list.hidden) {
+      e.preventDefault();
+      if (shownList[active]) pick(shownList[active]);
+    } else if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      close();
+    }
+  });
   return {
     input,
     setOptions(o) { all = o; if (list.hidden) input.value = labelOf(value); else open(true); },
@@ -8450,7 +8678,7 @@ const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands"
 const BK_EXPORT_ON = new Set(["settings"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
-let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
+let bk = null, bkBusy = false, bkPhase = "", bkAll = false, bkFail = "";
 const bkHas = (key) => (I18N[lang] && I18N[lang][key]) != null || I18N.en[key] != null;
 const bkName = (id) => bkHas("bk_item_" + id) ? t("bk_item_" + id) : id;
 function bkSize(n) {
@@ -8469,6 +8697,7 @@ function bkRender() {
   else if (bkPhase === "apply") st.textContent = t("bk_st_restoring");
   else if (d && d.last) st.textContent = d.last.ok ? t("bk_st_ok", { time: fmtFull(d.last.at) }) : t("bk_st_fail", { time: fmtFull(d.last.at), why: "" });
   else st.textContent = d ? t("bk_st_none") : "";
+  if (bkFail) st.append(h("div", { class: "bad", role: "alert", text: bkFail }));
 
   const list = d && Array.isArray(d.backups) ? d.backups : [];
   $("bkCount").textContent = list.length ? `(${list.length})` : "";
@@ -8606,10 +8835,17 @@ async function bkFinish(p) {
   const notes = (Array.isArray(d.notices) ? d.notices : []).map(String).filter(hasText).map((k) => t(k));
   if (notes.length) await ask({ title: t("bk_done_apply", { name: d.before_import || "" }), body: notes.join("\n\n"), ok: t("ok"), info: true });
 }
+function bkErr(e) {
+  const d = (e && e.data) || {};
+  const code = String(d.code || d.error || (e && e.detail) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (code === "dir_unwritable" && hasText("err_backup_dir_unwritable")) return t("err_backup_dir_unwritable");
+  if (code === "wrong_password" && hasText("token_wrong")) return t("token_wrong");
+  return code && hasText("bk_err_" + code) ? t("bk_err_" + code) : (e && e.message) || t("err_try_again");
+}
 async function bkGuard(work, phase) {
   if (bkBusy) return;
-  bkBusy = true; bkPhase = phase || ""; bkRender();
-  try { await work(); } catch (e) { if (e.status !== 401) toast(e.message, true); }
+  bkBusy = true; bkPhase = phase || ""; bkFail = ""; bkRender();
+  try { await work(); } catch (e) { if (e.status !== 401) { bkFail = bkErr(e); toast(bkFail, true); } }
   finally { bkBusy = false; bkPhase = ""; await bkLoad(); }
 }
 $("btnBkRun").addEventListener("click", () => bkGuard(async () => {
@@ -8677,7 +8913,8 @@ $("bkFile").addEventListener("change", () => {
   const file = $("bkFile").files[0];
   $("bkFile").value = "";
   if (!file) return;
-  if (file.size > BK_MAX_IMPORT) { toast(t("bk_err_too_large"), true); return; }
+  bkFail = "";
+  if (file.size > BK_MAX_IMPORT) { bkFail = t("bk_err_too_large"); toast(bkFail, true); bkRender(); return; }
   bkGuard(async () => {
     const p = await api("/backup/import", { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name || "backup") }, body: file });
     await bkFinish(p);
@@ -8881,6 +9118,7 @@ let upBusy = false;
 let upAutoOnce = false;
 let upDoneTimer = 0;
 let lpBusy = false;
+let skipErrToast = 0; // the "did not work" toast of a skip, taken away once a retry works
 // The Bageo row whose setup started: Bageo closes and opens again.
 let upRestartId = "";
 const upManualLangs = new Set();
@@ -9288,6 +9526,8 @@ async function upApply(applyItems) {
         upRender();
         await upRefresh();
       }, delay);
+    } else if (results.some((r) => r && r.result === "skipped")) {
+      await upRefresh();
     }
   } catch (e) {
     for (const id of ids) upUpdatingIds.delete(id);
@@ -9306,6 +9546,25 @@ async function upDismiss() {
   upDoneIds.clear();
   const items = Array.isArray(upState.items) ? upState.items : [];
   const ids = items.map((it) => it.id).filter(Boolean);
+  if (ids.length) {
+    upBusy = true;
+    upRender(true);
+    let ok = false;
+    try {
+      const d = await api("/updates/dismiss", jsonBody("POST", { ids }));
+      ok = !(d && d.ok === false);
+    } catch (e) {
+      if (e && e.status === 401) { upBusy = false; upRender(true); return; }
+    }
+    upBusy = false;
+    if (!ok) {
+      for (const id of ids) upRowErr.set(id, t("up_failed"));
+      skipErrToast = toast(t("up_failed"), true);
+      upRender(true);
+      return;
+    }
+  }
+  toastOff(skipErrToast);
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -9316,9 +9575,6 @@ async function upDismiss() {
   upRender();
   lpRender();
   if ($("hdrRefresh") && !$("hdrRefresh").hidden) $("hdrRefresh").focus();
-  if (ids.length) {
-    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
-  }
 }
 $("upPill").addEventListener("click", () => { haptic("tap"); upOpenSheet(); });
 $("upPanelClose").addEventListener("click", upCloseSheet);
@@ -9398,6 +9654,22 @@ async function lpDownload(offer, btn) {
 }
 async function lpDismiss(offer) {
   if (!offer || lpBusy) return;
+  lpBusy = true;
+  lpRender();
+  let saved = false;
+  try {
+    const r = await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+    saved = !(r && r.ok === false);
+  } catch (e) {
+    if (e && e.status === 401) saved = null;
+  }
+  lpBusy = false;
+  if (!saved) {
+    lpRender();
+    if (saved === false) skipErrToast = toast(t("up_failed"), true);
+    return;
+  }
+  toastOff(skipErrToast);
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
@@ -9407,9 +9679,6 @@ async function lpDismiss(offer) {
   }
   lpRender();
   upSyncAndroidNotice(upState.items);
-  try {
-    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
-  } catch (_) {}
 }
 
 // Extra Languages Modal
@@ -10236,6 +10505,14 @@ window.__bageoHandleBack = function () {
     }
   }
 
+  function clearNoteDraft() {
+    const inp = $("liveOvNoteIn");
+    if (!inp) return;
+    inp.value = "";
+    delete inp.dataset.call;
+    $("liveOvNoteErr").hidden = true;
+  }
+
   function renderLivePreview() {
     const s = liveState;
     const ov = $("liveOv");
@@ -10256,7 +10533,9 @@ window.__bageoHandleBack = function () {
       lineEls.clear();
       feedPinned = true;
       actsSig = "";
+      clearNoteDraft();
     }
+    if (!s || s.phase !== "ai_answering") clearNoteDraft();
 
     if (s && s.phase === "ended" && s.record_id && endedRefreshedCall !== s.call) {
       endedRefreshedCall = s.call;
@@ -10349,14 +10628,24 @@ window.__bageoHandleBack = function () {
     callBridgeAct("set_translate", { on: !!liveState.translate_dismissed });
   });
 
+  $("liveOvNoteIn").addEventListener("input", (e) => {
+    const inp = e.currentTarget;
+    if (!inp.value) delete inp.dataset.call;
+    else if (!inp.dataset.call && liveState) inp.dataset.call = liveState.call || "";
+  });
+
   $("liveOvAsk").addEventListener("submit", (e) => {
     e.preventDefault();
     const inp = $("liveOvNoteIn");
     const txt = inp.value.trim();
     if (!txt) return;
-    if (callBridgeAct("send_note", { text: txt })) {
-      inp.value = "";
-      $("liveOvNoteErr").hidden = true;
+    const draftCall = inp.dataset.call || (liveState && liveState.call) || "";
+    if (liveState && draftCall && draftCall !== liveState.call) {
+      clearNoteDraft();
+      return;
+    }
+    if (callBridgeAct("send_note", { text: txt, call: draftCall })) {
+      clearNoteDraft();
       toast(t("m_live_note_told"));
     } else {
       $("liveOvNoteErr").textContent = t("m_live_note_send_failed");

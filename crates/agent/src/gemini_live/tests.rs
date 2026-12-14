@@ -2,6 +2,55 @@
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
+    /// While the owner's answer is out: once the AI has told them it is asking,
+    /// a turn that says so again or runs on is cut, once; not before it told
+    /// them, not a word or two, and not its goodbye when they cannot wait.
+    #[test]
+    fn a_waiting_turn_that_says_it_again_is_cut_once() {
+        assert!(waiting_turn_cut_due(true, false, "아직 확인 중이에요. 잠시만요"));
+        assert!(waiting_turn_cut_due(true, false, "알레르기는 특별히 없다고 하셨고 창가 자리로 부탁드립니다"));
+        assert!(!waiting_turn_cut_due(false, false, "林先生に確認しますので、少々お待ちください"), "the turn that tells them");
+        assert!(!waiting_turn_cut_due(true, true, "還在確認中，請稍等"), "this turn was cut already");
+        assert!(!waiting_turn_cut_due(true, false, "好的"));
+        assert!(!waiting_turn_cut_due(true, false, "Okay, sure."));
+        assert!(!waiting_turn_cut_due(true, false, "No problem, Mr. Lin will get back to you about it later today. Thank you, goodbye."));
+    }
+
+
+    /// An errand's other side picked up and spoke and the model stays quiet:
+    /// its cue goes once, a moment after they stop, not while they talk, and
+    /// not when the model already spoke or a cue already went.
+    #[test]
+    fn an_errand_cue_goes_once_soon_after_they_pick_up() {
+        let soon = ERRAND_PICKUP_KICK_AFTER;
+        assert!(!errand_pickup_kick_due(soon - Duration::from_millis(1), 0, false, false));
+        assert!(errand_pickup_kick_due(soon, 0, false, false));
+        assert!(!errand_pickup_kick_due(soon * 4, 0, true, false), "they are talking");
+        assert!(!errand_pickup_kick_due(soon * 4, 640, false, false), "the model spoke");
+        assert!(!errand_pickup_kick_due(soon * 4, 0, false, true), "once");
+        // Well before the first-audio wait would kick.
+        assert!(soon < FIRST_DELIVERY_RETRY_AFTER);
+    }
+
+    /// Their voice, not a ringing tone, says they picked up when no words of
+    /// theirs were transcribed.
+    #[test]
+    fn an_errands_callee_is_heard_by_voice_alone() {
+        let mut c = CalleeHeard { voice_only: true, ..Default::default() };
+        for _ in 0..40 {
+            c.frame(true, 20);
+        }
+        for _ in 0..40 {
+            c.frame(false, 20);
+        }
+        assert!(c.picked_up());
+        let mut quiet = CalleeHeard { voice_only: true, ..Default::default() };
+        for _ in 0..80 {
+            quiet.frame(false, 20);
+        }
+        assert!(!quiet.picked_up());
+    }
+
     /// The reminder to keep it short comes after two long AI turns in a row,
     /// once per call.
     #[test]
@@ -6689,13 +6738,17 @@
             bageo_packs::Text { en: "only two local excuses".into(), zh: "只有兩條的地區理由".into() },
         ];
 
-        // 0 items in built-in region -> falls back to generic list.
-        let tw = crate::country_profile::Region::of_code("tw");
-        let mut recent = RecentWrapUpReasons::default();
-        let mut rng = seeded_rng(0x9E37_79B9_7F4A_7C15);
-        let generic_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
-        assert!(!generic_msg.contains("{reason}") && !generic_msg.contains('{') && !generic_msg.contains('}'));
-        assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| generic_msg.contains(r)), "{generic_msg}");
+        // 0 items in the region -> falls back to generic list.
+        let mut snap_none = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap_none.regions = crate::packs_store::table_with_region_wrap_up("tw", Vec::new());
+        crate::call_snap::sync_scope(Arc::new(snap_none), || {
+            let tw = crate::country_profile::Region::of_code("tw");
+            let mut recent = RecentWrapUpReasons::default();
+            let mut rng = seeded_rng(0x9E37_79B9_7F4A_7C15);
+            let generic_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
+            assert!(!generic_msg.contains("{reason}") && !generic_msg.contains('{') && !generic_msg.contains('}'));
+            assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| generic_msg.contains(r)), "{generic_msg}");
+        });
 
         // < 3 items (2 items) -> falls back to generic list.
         let mut snap_short = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());

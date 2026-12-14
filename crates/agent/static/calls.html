@@ -85,7 +85,7 @@ h1,h2,h3,p{margin:0}
 .nowrap{white-space:nowrap}
 
 /* ---------- top bar + navigation ---------- */
-.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top{position:sticky;top:0;z-index:30;container:topbar/inline-size;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .top-in{max-width:1180px;margin:0 auto;padding:0 20px;height:var(--top-h);display:flex;align-items:center;gap:12px}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:1.08rem;color:var(--text);text-decoration:none;letter-spacing:-.015em;white-space:nowrap}
 .brand .logo{width:30px;height:30px;flex:0 0 auto;display:block}
@@ -248,7 +248,7 @@ pre.block.prose{font:inherit;font-size:.9rem}
 #view-sms .th-empty{padding:28px 14px;text-align:center;color:var(--muted);font-size:.88rem}
 #view-sms .th-empty b{display:block;color:var(--text);font-weight:600;margin-bottom:4px}
 #view-sms .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface2);color:var(--muted);font-weight:600;font-size:.9rem;flex:0 0 auto}
-#view-sms .av svg{width:18px;height:18px;display:block}
+#view-sms .av svg{width:18px;height:18px;display:block;fill:none}
 #view-sms .chat-list-foot{padding:6px 10px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;min-height:40px}
 #view-sms .convo{display:flex;flex-direction:column;min-width:0;min-height:0}
 #view-sms .chat-pick{flex:1 1 auto;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted);font-size:.92rem}
@@ -385,13 +385,20 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .kv dd{margin:0;word-break:break-word}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
+.rep-row{min-inline-size:0;max-inline-size:100%}
+.rep-row>.btn{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.rep-row>.trsw{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal}
+.rep-row>.trsw>span{min-inline-size:0;overflow-wrap:anywhere}
+.rep-row>.trsw>input:disabled,.rep-row>.trsw>input:disabled+span{opacity:.45;cursor:default}
+.rep-help{max-inline-size:100%;overflow-wrap:anywhere}
 
 /* ---------- settings ---------- */
 .set-grid{display:grid;grid-template-columns:196px minmax(0,1fr);gap:24px;align-items:start}
-.snav{position:sticky;top:calc(var(--top-h) + 20px);display:flex;flex-direction:column;gap:2px}
+.snav{position:sticky;top:calc(var(--top-h) + 20px);align-self:start;display:flex;flex-direction:column;gap:2px;max-height:calc(100vh - var(--top-h) - 40px);max-height:calc(100dvh - var(--top-h) - 40px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .snav a{display:flex;align-items:center;padding:8px 12px;border-radius:var(--radius-sm);text-decoration:none;color:var(--muted);font-weight:500;font-size:.93rem}
 .snav a:hover{background:var(--surface2);color:var(--text)}
 .snav a.on{background:var(--nav-active-bg);color:var(--nav-active-fg);font-weight:600}
+.snav a:focus-visible{outline-offset:-2px}
 .group{margin-bottom:16px}
 .group>.pad>h2{font-size:1.06rem;font-weight:650;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .group>.pad>p.desc{color:var(--muted);margin:4px 0 8px;font-size:.92rem}
@@ -651,7 +658,7 @@ dialog .terms li+li{margin-top:8px}
 }
 @media (max-width:900px){
   .set-grid{grid-template-columns:minmax(0,1fr);gap:12px}
-  .snav{position:sticky;top:var(--top-h);z-index:20;flex-direction:row;overflow-x:auto;background:var(--bg);margin:-8px -20px 0;padding:8px 20px;scrollbar-width:none;border-bottom:1px solid var(--line)}
+  .snav{position:sticky;top:var(--top-h);z-index:20;flex-direction:row;max-height:none;overflow-x:auto;overflow-y:hidden;background:var(--bg);margin:-8px -20px 0;padding:8px 20px;scrollbar-width:none;border-bottom:1px solid var(--line)}
   .snav::-webkit-scrollbar{display:none}
   .snav a{white-space:nowrap;padding:6px 13px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface)}
   .snav a.on{box-shadow:none;border-color:var(--line-strong);background:var(--nav-active-bg);color:var(--nav-active-fg)}
@@ -905,10 +912,12 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .beer .bsw{min-block-size:56px;padding-block:10px;font-size:inherit}
 .beer .bsw b{font-weight:600;font-size:inherit}
 .beer .bsw small{font-size:.87rem}
+#sheets dialog{min-inline-size:0;max-inline-size:calc(100vw - 24px);max-inline-size:calc(100dvw - 24px)}
 #sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end}
 #sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
 .beer .btn{border-radius:999px}
 .beer .btn.primary{border-color:transparent}
+.beer .ex-list{background:transparent;border-color:var(--outline-variant)}
 .chan-head .bsw{min-block-size:0;padding:0;margin-inline-start:auto;gap:8px}
 .chan-head .bsw span{font-size:.87rem;color:var(--muted)}
 .bk-items .bsw{min-block-size:48px;padding-block:6px}
@@ -939,17 +948,35 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .beer .sl-pack .btn{position:relative}
 .beer .up-x{min-width:32px;min-height:32px;padding:4px 8px;line-height:1}
 @media (max-width:720px){
-  .pill.up-pill{padding:5px 9px}
-  .pill.up-pill .up-lbl,.pill.up-pill .up-led{display:none}
   .beer .sl-pack .btn::after{content:"";position:absolute;inset:-6px -4px}
   .beer .sl-pack .up-x::after{inset:-6px}
 }
-@media (max-width:520px){
+/* The top bar goes compact by its own width measured in text size (720px and 520px
+   at normal size), so larger text switches earlier and nothing is pushed off the edge. */
+@container topbar (max-width:48rem){
+  .pill.up-pill{padding:5px 9px}
+  .pill.up-pill .up-lbl,.pill.up-pill .up-led{display:none}
+}
+@container topbar (max-width:34.7rem){
   .pill.up-pill{padding:5px 8px;gap:4px}
   .up-pop{position:fixed;top:calc(var(--top-h) + 6px);inset-inline:12px;width:auto;max-width:none}
 }
 .up-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.up-dlg-head h2{margin:0}
+.up-dlg-head h2{margin:0;min-inline-size:0;overflow-wrap:anywhere}
+.up-dlg-head .up-x{flex:0 0 auto}
+#themeBtn .th-ic{display:none;width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.9}
+@container topbar (max-width:34.7rem){
+  .top-in{gap:6px}
+  .brand .word{display:none}
+  .top-right{flex:1 1 0;justify-content:flex-end;gap:6px}
+  .cb-short{flex:1 1 4.5rem;width:auto;max-width:9.5rem;min-inline-size:0}
+  .cb-short .cb-input{padding-inline:8px 24px;min-inline-size:0}
+  .cb-short::after{inset-inline-end:9px}
+  .cb-short .cb-list{position:fixed;inset-inline:12px;top:calc(var(--top-h) + 6px);width:auto;max-width:none}
+  #themeBtn{padding-inline:10px;min-inline-size:40px;display:inline-flex;align-items:center;justify-content:center}
+  #themeBtn .th-tx{display:none}
+  #themeBtn .th-ic{display:block}
+}
 </style>
 </head>
 <body>
@@ -987,7 +1014,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
       </div>
       <button type="button" class="pill" id="pillLine" data-i18n-title="pill_title" aria-live="polite"><span class="led"></span><span id="pillText">…</span></button>
       <select class="lang" id="langSel" data-i18n-aria="lang_label"></select>
-      <button type="button" class="btn sm" id="themeBtn" data-i18n-aria="theme_toggle" data-i18n-title="theme_toggle"></button>
+      <button type="button" class="btn sm" id="themeBtn" data-i18n-aria="theme_toggle" data-i18n-title="theme_toggle"><svg class="th-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg><span class="th-tx"></span></button>
     </div>
   </div>
 </header>
@@ -1125,9 +1152,12 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
               <summary data-i18n="d_tech"></summary>
               <dl class="kv" id="dKv"></dl>
               <div class="chips" id="dEvents" style="margin-top:10px"></div>
-              <div class="actions" style="margin-top:10px">
+              <div class="actions rep-row" style="margin-top:10px;align-items:center">
                 <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
+                <button type="button" class="btn sm" id="btnReport" data-i18n="d_report"></button>
+                <label class="trsw"><input type="checkbox" id="reportDlg" /><span data-i18n="d_report_dlg"></span></label>
               </div>
+              <div class="help rep-help" data-i18n="d_report_h"></div>
             </details>
           </div>
         </div>
@@ -2334,6 +2364,13 @@ function textLen(s) {
   for (const _ of graphemes.segment(s)) n++;
   return n;
 }
+function firstGrapheme(s) {
+  s = String(s || "").trim();
+  if (graphemes === null) graphemes = typeof Intl === "object" && Intl.Segmenter ? new Intl.Segmenter() : false;
+  if (!graphemes) return Array.from(s)[0];
+  for (const g of graphemes.segment(s)) return g.segment;
+  return undefined;
+}
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
 const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["smsText", 500], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
@@ -2435,14 +2472,21 @@ function bswitch(input) {
   sw.append(input, knob);
   return sw;
 }
-let toastTimer = 0;
-function toast(msg, isErr) {
+let toastTimer = 0, toastSeq = 0;
+function toast(msg, isErr, ms) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.toggle("err", !!isErr);
   el.classList.add("active");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 5000 : 2600);
+  toastTimer = setTimeout(() => el.classList.remove("active"), ms || (isErr ? 5000 : 2600));
+  return ++toastSeq;
+}
+// Takes a toast away while it is still the one showing (an error the next try put right).
+function toastOff(seq) {
+  if (!seq || seq !== toastSeq) return;
+  clearTimeout(toastTimer);
+  $("toast").classList.remove("active");
 }
 // navigator.clipboard only exists on https / localhost; most consoles run on plain http in a LAN.
 async function copyText(text) {
@@ -2730,7 +2774,7 @@ $("netRetry").addEventListener("click", () => {
 // ---------------------------------------------------------------- theme + language switchers
 function renderThemeBtn() {
   const dark = document.documentElement.dataset.theme === "dark";
-  $("themeBtn").textContent = t(dark ? "theme_light" : "theme_dark");
+  $("themeBtn").querySelector(".th-tx").textContent = t(dark ? "theme_light" : "theme_dark");
 }
 $("themeBtn").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -2925,6 +2969,10 @@ function markSnav(name) {
       // scrollLeft counts from the right edge and runs negative in a right-to-left row
       const rtl = getComputedStyle(nav).direction === "rtl";
       nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 - (rtl ? nav.scrollWidth - nav.clientWidth : 0);
+    } else if (on && nav.scrollHeight > nav.clientHeight) {
+      // A short window with large text: the column scrolls on its own; keep the current one in it.
+      if (a.offsetTop < nav.scrollTop) nav.scrollTop = a.offsetTop;
+      else if (a.offsetTop + a.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = a.offsetTop + a.offsetHeight - nav.clientHeight;
     }
   });
 }
@@ -3385,7 +3433,14 @@ const detail = { id: null, call: null, notes: undefined, calLinks: null, track: 
 let showTr = store.get("pca.show_tr") !== "0";
 const endedRecently = (c) => !!c.ended_at && Date.now() - new Date(c.ended_at).getTime() < 3 * 60 * 1000;
 
+// The settings last read for the export's names to mask (the page may not have loaded them yet).
+let reportSet = null;
 async function openCallById(id) {
+  // "Include the conversation" is asked anew for each call opened.
+  $("reportDlg").checked = false;
+  const set = reportNamesKnown(S) ? S : reportSet;
+  if (set) reportSwitch(set);
+  else reportSettings();
   if (detail.id === id && detail.call) { showDetail(); revealDetail(); return; }
   const known = calls.find((c) => c.id === id) || live.calls.find((c) => c.id === id);
   detail.id = id;
@@ -3453,6 +3508,7 @@ function closeDetail() {
   detail.audioFor = "";
   detail.track = "";
   follow.id = "";
+  $("reportDlg").checked = false;
   $("detail").hidden = true;
   $("callsGrid").classList.remove("has-detail");
   document.body.classList.remove("detail-open");
@@ -3887,6 +3943,185 @@ $("btnJson").addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (e) { toast(failText("err_load", e), true); }
 });
+// "Export report data": what a developer needs to look into this call. Each field is
+// picked on its own and kept only when it is a code, a number, a yes/no or a version;
+// anything else is left out: no summary, notes, numbers, names, addresses, serials, device
+// names, SIM details or free text (end_hint, error words). The conversation only when asked.
+const REPORT_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const REPORT_EVENT_RE = /^([a-z][a-z0-9_]{0,63})(?::([a-z][a-z0-9_]{0,40}))?$/;
+const REPORT_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REPORT_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,39}$/;
+const REPORT_VER_RE = /^v?\d{1,4}(?:\.\d{1,6}){0,3}(?:[-+][0-9A-Za-z.]{1,24})?$/;
+// No run of 4 digits (a number or id written into a code), no 9 digits in all.
+const reportDigitsOk = (s) => !/\d{4}/.test(s) && (s.match(/\d/g) || []).length < 9;
+const reportCode = (x) => (typeof x === "string" && REPORT_CODE_RE.test(x) && reportDigitsOk(x) ? x : "");
+const reportPick = (x, list) => (x == null || x === "" ? "" : list.includes(x) ? x : "other");
+const reportNum = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const reportBool = (x) => (typeof x === "boolean" ? x : null);
+const reportToken = (x) => (typeof x === "string" && REPORT_TOKEN_RE.test(x) && !/\d{5}/.test(x) ? x : "");
+const reportVer = (x) => (typeof x === "string" && REPORT_VER_RE.test(x.trim()) ? x.trim() : "");
+const reportBuild = (x) => (typeof x === "string" && /^[0-9a-f]{7,40}$/i.test(x) ? x : reportCode(x));
+const reportLang = (x) => (typeof x === "string" && /^[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,2}$/.test(x) ? x : "");
+const reportId = (x) => (typeof x === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x) ? x.toLowerCase() : "");
+// To the hour (UTC): enough to line it up with a version, too coarse to pick the call out of a phone bill.
+function reportHour(x) {
+  const d = new Date(typeof x === "string" ? x : NaN);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 13) + ":00Z";
+}
+// An event the agent wrote is a code, or a code and a reason code ("x:no_answer"); anything else is dropped whole.
+function reportEvent(e) {
+  const m = REPORT_EVENT_RE.exec(typeof e === "string" ? e : "");
+  return m && reportDigitsOk(m[1]) && (!m[2] || reportDigitsOk(m[2])) ? e : "";
+}
+// The phone's model as it reported it (Pixel 7a), never the owner's name for it or its id.
+function reportModel(x, serial, label) {
+  const s = typeof x === "string" ? x.trim() : "";
+  if (!REPORT_MODEL_RE.test(s) || (s.match(/\d/g) || []).length >= 9) return "";
+  if (s.split(/\s+/).some((w) => w.length >= 12 && /\d/.test(w))) return "";
+  const low = s.toLowerCase();
+  return [serial, label].some((v) => v && String(v).trim().toLowerCase() === low) ? "" : s;
+}
+const REPORT_FAIL_RE = /fail|error|timeout|zero|reconnect|reject|declined/;
+// With "Include the conversation" the lines (and their translations) are masked as far as
+// text rules reach: phone numbers however written, long ids (serials, IMEI) and the names
+// Bageo knows. The rest the owner checks before sending.
+const REPORT_ZW = "\\u200b-\\u200d\\u2060\\ufeff\\u00ad";
+const REPORT_DIGIT = "\\p{Nd}〇零一二三四五六七八九两兩幺壹贰貳叁參参肆伍陆陸柒捌玖";
+const REPORT_NUM_RE = new RegExp(`[+＋]?[${REPORT_DIGIT}](?:[\\s${REPORT_ZW}().\\-‐‑‒–—―・·/（）－．，,、／]{0,3}[${REPORT_DIGIT}])*`, "gu");
+const REPORT_ONE_DIGIT_RE = new RegExp(`[${REPORT_DIGIT}]`, "gu");
+const REPORT_AN = "A-Za-z0-9Ａ-Ｚａ-ｚ０-９";
+// Serials, IMEI with letters, SIM and device ids: a run of 8 or more letters and digits with 2 or more digits.
+const REPORT_ID_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?=[${REPORT_AN}\\-]*[0-9０-９][${REPORT_AN}\\-]*[0-9０-９])(?=[${REPORT_AN}\\-]*[A-Za-zＡ-Ｚａ-ｚ])[${REPORT_AN}](?:[${REPORT_AN}]|-(?=[${REPORT_AN}])){7,}(?![\\p{L}\\p{N}])`, "gu");
+function reportNameRe(name) {
+  const chars = Array.from(name.replace(/\s+/g, " "));
+  const body = chars.map((ch) => (ch === " " ? `[\\s${REPORT_ZW}]+` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join(`[\\s${REPORT_ZW}·・.]?`);
+  // A name in a spaced script only as a whole word ("Li" not inside "like").
+  const word = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);
+  return new RegExp(word ? `(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])` : body, "giu");
+}
+function reportMask(text, names) {
+  let s = String(text == null ? "" : text);
+  s = s.replace(REPORT_ID_RE, "[id]");
+  s = s.replace(REPORT_NUM_RE, (m) => {
+    const n = (m.match(REPORT_ONE_DIGIT_RE) || []).length;
+    return n >= 6 || (/^[+＋]/.test(m) && n >= 2) ? "[number]" : m;
+  });
+  for (const name of names) s = s.replace(reportNameRe(name), "[name]");
+  return s;
+}
+// Names the conversation may say: the contact's, the owner's, the owner's other names and the phones' names.
+function reportNames(contact, set) {
+  const out = [contact && contact.name, set && set.owner_name];
+  const al = set && set.owner_aliases;
+  out.push(...(Array.isArray(al) ? al : String(al || "").split(/[\n,，、]/)));
+  const dl = set && set.device_labels;
+  if (dl && typeof dl === "object") out.push(...Object.values(dl));
+  return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
+}
+// The owner's names come from the settings. Without them (not readable) the conversation
+// stays out: the switch is turned off and cannot be turned on.
+function reportNamesKnown(set) {
+  return !!set && typeof set === "object" && "owner_name" in set;
+}
+function reportSwitch(set) {
+  const sw = $("reportDlg");
+  sw.disabled = !reportNamesKnown(set);
+  if (sw.disabled) sw.checked = false;
+}
+async function reportSettings() {
+  const got = await api("/settings").then((x) => x.settings, () => null);
+  if (reportNamesKnown(got)) reportSet = got;
+  const set = reportNamesKnown(got) ? got : reportNamesKnown(S) ? S : reportSet;
+  reportSwitch(set);
+  return reportNamesKnown(set) ? set : null;
+}
+async function callReport(id, withDialogue) {
+  const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates")]);
+  if (rec.status !== "fulfilled") throw rec.reason;
+  const set = withDialogue ? await reportSettings() : null;
+  const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
+  const hh = (hl.status === "fulfilled" && hl.value) || health || {};
+  const ph = ((devices && devices.phones) || []).find((p) => p.serial === c.serial);
+  const sj = c.scam || null;
+  const events = (Array.isArray(c.events) ? c.events : []).map(reportEvent).filter(Boolean);
+  const label = labels[c.serial];
+  const out = {
+    report: "bageo-call-report",
+    schema: 2,
+    made_at: reportHour(new Date().toISOString()),
+    bageo: { version: reportVer(hh.version), build: reportBuild(hh.build) },
+    platform: reportCode((up.status === "fulfilled" && up.value && up.value.kind) || ""),
+    page: "console",
+    phone: {
+      model: reportModel(c.phone_model, c.serial, label) || reportModel(ph && ph.model, c.serial, label) || reportModel(keptModel(c.serial), c.serial, label),
+      app_version: reportVer(ph && ph.app_version),
+    },
+    language: { console: reportLang(lang), call: reportLang(hh.language), notify: reportLang(hh.notify_language) },
+    call: {
+      id: reportId(c.id || id),
+      status: reportCode(c.status),
+      kind: reportCode(callKind(c).label),
+      started_hour: reportHour(c.started_at),
+      duration_ms: reportNum(c.duration_ms),
+      sim_country: typeof c.sim_country === "string" && /^[a-z]{2}$/i.test(c.sim_country) ? c.sim_country.toLowerCase() : "",
+      events,
+      recorded: !!(c.audio_path || c.remote_audio_path || c.ai_audio_path),
+      voicemail_ms: reportNum(c.vm_duration_ms),
+      echo_free: reportBool(c.echo_free),
+      contact_kind: reportCode(d.contact && d.contact.kind),
+      had_appointment: !!(c.appointment || (n && n.appointment)),
+    },
+    judgement: {
+      result: sj && !sj.released ? reportPick(sj.kind, ["scam", "sales"]) : "normal",
+      typology: reportCode(sj && sj.typology),
+      confidence: reportPick(sj && sj.confidence, ["high", "medium", "low"]),
+      source: reportPick(sj && sj.source, ["review", "hard_words", "keywords"]),
+      released: !!(sj && sj.released),
+      owner_feedback: reportPick(c.scam_feedback, ["scam", "sales", "safe", "not_scam", "normal"]),
+    },
+    problem: {
+      end: reportCode(endKey(c)),
+      ended_by: reportPick(c.ended_by, ["remote", "bageo", "unknown"]),
+      ended_why: reportPick(c.ended_why, END_WHY),
+      summary_source: reportPick(n && n.source, ["model", "fallback", "quota", "no_key", "ai_fail", "none"]),
+      fail_events: events.filter((e) => REPORT_FAIL_RE.test(e)),
+      setup_missing: (Array.isArray(hh.setup_missing) ? hh.setup_missing : []).map(reportCode).filter(Boolean),
+    },
+    model: { live: reportToken(hh.gemini_live_model), live_last_call: reportToken(hh.gemini_live_model_effective), stall: reportToken(hh.gemini_stall_model) },
+    // Bageo-wide, not only this call.
+    reply_latency_ms: { last: reportNum(hh.ai_reply_latency_last_ms), avg: reportNum(hh.ai_reply_latency_avg_ms), count: reportNum(hh.ai_reply_latency_count) },
+  };
+  if (withDialogue && set) {
+    const names = reportNames(d.contact, set);
+    const mask = (x) => reportMask(x, names);
+    const lines = String((n && n.dialogue) || "").split("\n");
+    const tr = (n && n.dialogue_translations) || [];
+    out.dialogue = lines.map((l, i) => (tr[i] ? { line: mask(l), translation: mask(tr[i]) } : { line: mask(l) })).filter((x) => x.line.trim());
+  }
+  return out;
+}
+$("btnReport").addEventListener("click", async () => {
+  const id = detail.id;
+  if (!id) return;
+  const btn = $("btnReport");
+  btn.disabled = true;
+  try {
+    const rep = await callReport(id, $("reportDlg").checked);
+    const name = `bageo-report-${(rep.call.id || "call").slice(0, 8)}.json`;
+    const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
+    if (!saveBlobViaAndroid(blob, name)) {
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+    // Once more where it is seen: look the file over before sending it.
+    toast(t("d_report_h"), false, 6000);
+  } catch (e) { toast(failText("err_load", e), true); }
+  finally { btn.disabled = false; }
+});
 $("btnBlock").addEventListener("click", async () => {
   const c = detail.call;
   const num = String((c && c.caller_id) || "").trim();
@@ -3917,6 +4152,8 @@ const sms = {
   pending: [], // texts on their way, shown until the agent's answer replaces them
   sending: 0,
   pick: {}, // conversation key → the line picked for it (this page only)
+  hold: "", // the line the text being written goes from: kept while there is text in the box
+  holdName: { v: "", label: "" }, // the held line's name as last seen
 };
 let smsTicks = 0;
 
@@ -3997,7 +4234,7 @@ function smsPersonIcon() {
 }
 // A contact's first letter, else a person.
 function smsAvatar(name) {
-  const first = Array.from(String(name || "").trim())[0];
+  const first = firstGrapheme(name);
   const av = h("span", { class: "av", attr: { "aria-hidden": "true" } });
   if (first) av.textContent = first.toLocaleUpperCase(loc());
   else av.append(smsPersonIcon());
@@ -4069,6 +4306,8 @@ function smsApplyRoute(arg) {
     sms.more = false;
     sms.pending = [];
     sms.cseq++;
+    sms.pick = {};
+    sms.hold = "";
     $("smsText").value = "";
     $("smsTo").value = "";
     smsGrow();
@@ -4224,6 +4463,33 @@ function smsGrow() {
   // A scroll bar only once the box stops growing.
   ta.style.overflowY = want > 150 ? "auto" : "hidden";
 }
+// The line of the newest text received here: its phone, and the SIM it came on (by sub_id, else by
+// the number it was sent to, else the phone's first). A phone whose serial changed is found by its name.
+// None when that phone cannot send now (it is not among `lines`).
+function smsReceivedLine(lines) {
+  const m = [...sms.msgs].reverse().find((x) => x.dir === "in" && !x.local);
+  if (!m) return null;
+  let phone = lines.filter((l) => l.serial === m.serial);
+  if (!phone.length && m.device) {
+    const name = String(m.device).trim();
+    phone = lines.filter((l) => String(l.device || "").trim() === name || devName(l.serial) === name);
+    if (phone.length && new Set(phone.map((l) => l.serial)).size > 1) return null;
+  }
+  if (!phone.length) return null;
+  if (m.sub_id != null) {
+    const bySub = phone.find((l) => l.sub_id === m.sub_id);
+    if (bySub) return bySub;
+  }
+  const to = String(m.to || "").replace(/\D/g, "");
+  if (to.length >= 8) {
+    const byNum = phone.find((l) => {
+      const n = String(l.number || "").replace(/\D/g, "");
+      return n.length >= 8 && (n.endsWith(to.replace(/^0+/, "")) || to.endsWith(n.replace(/^0+/, "")));
+    });
+    if (byNum) return byNum;
+  }
+  return phone.find((l) => l.sub_id == null) || phone[0];
+}
 const smsPickKey = () => (sms.open && !sms.open.isNew ? (sms.convo ? sms.convo.key : sms.open.number) : "");
 function smsRenderComposer() {
   const op = sms.open;
@@ -4243,28 +4509,46 @@ function smsRenderComposer() {
   const lines = smsSendLines();
   const sel = $("smsFrom");
   const values = lines.map(smsLineValue);
+  const labels = lines.map((l) => smsLineLabel(l.serial, l.sub_id, l.number, l.device));
+  // With text in the box the line stays the one it was written for: a phone going
+  // offline or another phone receiving a text does not move it. That line, when it
+  // cannot send now, stays chosen (greyed) and sending waits.
+  const held = smsDraft() ? sms.hold : "";
+  const gone = !!held && !values.includes(held);
+  if (gone) {
+    const [serial, sub] = held.split("|");
+    values.push(held);
+    labels.push(sms.holdName.v === held ? sms.holdName.label : smsLineLabel(serial, sub === "" ? null : Number(sub), "", ""));
+  }
   const picked = sms.pick[smsPickKey()];
   const reply = c && c.reply ? smsLineValue(c.reply) : "";
-  const want = values.includes(picked) ? picked : values.includes(reply) ? reply : values[0] || "";
-  const labels = lines.map((l) => smsLineLabel(l.serial, l.sub_id, l.number, l.device));
-  const same = sel.options.length === lines.length && [...sel.options].every((o, i) => o.value === values[i] && o.textContent === labels[i]);
+  const got = smsReceivedLine(lines);
+  const gotValue = got ? smsLineValue(got) : "";
+  const want = held || (values.includes(picked) ? picked : values.includes(gotValue) ? gotValue : values.includes(reply) ? reply : values[0] || "");
+  const same = sel.options.length === values.length && [...sel.options].every((o, i) => o.value === values[i] && o.textContent === labels[i] && o.disabled === (gone && i === values.length - 1));
   if (!same) {
     clear(sel);
-    lines.forEach((l, i) => sel.append(h("option", { value: values[i], text: labels[i] })));
+    values.forEach((v, i) => sel.append(h("option", { value: v, text: labels[i], disabled: gone && i === values.length - 1 })));
   }
   if (sel.value !== want) sel.value = want;
-  sel.disabled = !lines.length;
-  note.textContent = lines.length ? "" : t("sms_no_line");
-  note.hidden = !!lines.length;
+  if (!held && want && smsDraft() && (op.isNew || c)) sms.hold = want;
+  // Its name as last seen, for when it goes (a phone that left takes its SIM's number along).
+  if (sms.hold && !gone && values.includes(sms.hold)) sms.holdName = { v: sms.hold, label: labels[values.indexOf(sms.hold)] };
+  sel.disabled = !lines.length && !gone;
+  const why = !gone ? "" : lines.some((l) => l.serial === held.split("|")[0]) ? "sms_err_sim_not_found" : "sms_err_offline";
+  note.textContent = why ? t(why) : lines.length ? "" : t("sms_no_line");
+  note.hidden = !why && !!lines.length;
   smsUpdateSend();
 }
+function smsDraft() { return !!$("smsText").value.trim(); }
 function smsUpdateSend() {
   const op = sms.open;
   const n = textLen($("smsText").value);
   $("smsCount").textContent = n + "/500";
   $("smsCount").hidden = n <= 400;
   const noTo = !!(op && op.isNew) && !$("smsTo").value.trim();
-  $("smsSend").disabled = sms.sending > 0 || !smsSendLines().length || noTo;
+  const from = $("smsFrom").value;
+  $("smsSend").disabled = sms.sending > 0 || !smsSendLines().some((l) => smsLineValue(l) === from) || noTo;
 }
 async function smsSubmit() {
   const op = sms.open;
@@ -4280,6 +4564,7 @@ async function smsSubmit() {
   sms.pending.push(temp);
   sms.sending++;
   $("smsText").value = "";
+  sms.hold = "";
   smsGrow();
   smsRenderConvo(true, "bottom");
   try {
@@ -4297,7 +4582,7 @@ async function smsSubmit() {
     loadSmsThreads();
   } catch (e) {
     sms.pending = sms.pending.filter((p) => p !== temp);
-    if (sms.open === op && !$("smsText").value) { $("smsText").value = text; smsGrow(); }
+    if (sms.open === op && !$("smsText").value) { $("smsText").value = text; sms.hold = smsLineValue(line); smsGrow(); }
     if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : failText("err_try_again", e), true);
     if (sms.open === op) smsRenderConvo(true);
   } finally {
@@ -4395,9 +4680,20 @@ $("smsText").addEventListener("keydown", (e) => {
   e.preventDefault();
   smsSubmit();
 });
-$("smsText").addEventListener("input", () => { smsGrow(); smsUpdateSend(); });
+$("smsText").addEventListener("input", () => {
+  smsGrow();
+  // The first letters fix the line the text goes from; an empty box follows the conversation again.
+  const had = !!sms.hold;
+  if (!smsDraft()) sms.hold = "";
+  if (had !== smsDraft()) smsRenderComposer();
+  else smsUpdateSend();
+});
 $("smsTo").addEventListener("input", smsUpdateSend);
-$("smsFrom").addEventListener("change", () => { sms.pick[smsPickKey()] = $("smsFrom").value; });
+$("smsFrom").addEventListener("change", () => {
+  sms.pick[smsPickKey()] = $("smsFrom").value;
+  if (smsDraft()) sms.hold = $("smsFrom").value;
+  smsRenderComposer();
+});
 
 // ---------------------------------------------------------------- contacts
 // Caller ID → {id, name} for the calls on the list (the agent matches a number
@@ -4448,7 +4744,7 @@ function ctKindBadge(k) {
   return null;
 }
 function contactRow(c) {
-  const first = Array.from(String(c.name || "").trim())[0] || "?";
+  const first = firstGrapheme(c.name) || "?";
   const badge = ctKindBadge(c.kind || "");
   const row = h("button", { type: "button", class: "ct-row", dataset: { id: c.id } },
     h("span", { class: "ct-av", "aria-hidden": "true", text: first.toLocaleUpperCase(loc()) }),
@@ -5101,7 +5397,7 @@ function vsRender() {
   for (const v of hits.slice(0, 60)) {
     list.append(h("div", { class: "ex-row" },
       h("div", { class: "grow" }, h("b", { dir: "auto", text: v.title }), h("small", { dir: "auto", text: v.sub })),
-      h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn sm primary", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
+      h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn sm", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
   }
 }
 function vsOpen(sel) {
@@ -6907,6 +7203,7 @@ let upAutoOnce = false;
 let upMenuOpen = false;
 let upDoneTimer = 0;
 let lpBusy = false;
+let skipErrToast = 0; // the "did not work" toast of a skip, taken away once a retry works
 // The Bageo row whose setup started: Bageo closes and opens again.
 let upRestartId = "";
 const upManualLangs = new Set();
@@ -6914,6 +7211,7 @@ const upUpdatingIds = new Set();
 const upDoneIds = new Set();
 const upRowErr = new Map();
 const upHowIds = new Set();
+let upSkipErr = false;
 
 function upLangName(code) {
   const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
@@ -6951,7 +7249,8 @@ function upPositionMenu() {
   if (!menu || !pill || menu.hidden) return;
   menu.style.insetInlineStart = "";
   menu.style.insetInlineEnd = "";
-  if (window.matchMedia("(max-width:520px)").matches) return;
+  // The compact top bar pins it across the window (the style decides, by the bar's width).
+  if (getComputedStyle(menu).position === "fixed") return;
   const r = menu.getBoundingClientRect();
   const vw = document.documentElement.clientWidth;
   if (r.right > vw - 12 || r.left < 12) {
@@ -7040,6 +7339,7 @@ function upRenderPanel() {
     }
     list.append(row);
   }
+  if (upSkipErr) list.append(h("div", { class: "up-row-detail err", role: "alert", text: t("up_failed") }));
   const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
   if (applyItems.length >= 2) {
     foot.append(h("button", { type: "button", class: "btn sm", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));
@@ -7058,6 +7358,7 @@ function upRender() {
     upUpdatingIds.clear();
     upHowIds.clear();
     upRowErr.clear();
+    upSkipErr = false;
     upCloseMenu(false);
     anchor.hidden = true;
     return;
@@ -7228,6 +7529,7 @@ async function upApply(applyItems) {
   }
   const ids = applyItems.map((it) => it.id).filter(Boolean);
   if (!ids.length) return;
+  upSkipErr = false;
   // Bageo itself: the backup reminder every time; the data: until it was seen once.
   const hasBageo = applyItems.some((it) => it.kind === "bageo");
   const hasData = applyItems.some((it) => it.kind !== "lang" && it.kind !== "bageo");
@@ -7287,6 +7589,7 @@ async function upApply(applyItems) {
       await exSyncMenus();
       tsArtReset();
     }
+    if (!updatedIds.size && results.some((r) => r.result === "skipped")) await upRefresh();
     if (updatedIds.size && !failedIds.size) toast(t("up_done"));
     if (updatedIds.size) {
       const doneList = [...updatedIds];
@@ -7316,6 +7619,24 @@ async function upDismiss() {
   upDoneIds.clear();
   const items = Array.isArray(upState.items) ? upState.items : [];
   const ids = items.map((it) => it.id).filter(Boolean);
+  if (ids.length) {
+    upSkipErr = false;
+    upBusy = true;
+    upRender();
+    let saved = false;
+    try {
+      const r = await api("/updates/dismiss", jsonBody("POST", { ids }));
+      saved = !(r && r.ok === false);
+    } catch (_) {}
+    upBusy = false;
+    if (!saved) {
+      upSkipErr = true;
+      upRender();
+      return;
+    }
+  }
+  upSkipErr = false;
+  toastOff(skipErrToast);
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -7326,9 +7647,6 @@ async function upDismiss() {
   upRender();
   lpRender();
   if ($("pillLine") && !$("pillLine").hidden) $("pillLine").focus();
-  if (ids.length) {
-    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
-  }
 }
 // Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
 function upSafeUrl(u) {
@@ -7420,6 +7738,22 @@ async function lpDownload(offer, btn) {
 }
 async function lpDismiss(offer) {
   if (!offer || lpBusy) return;
+  lpBusy = true;
+  lpRender();
+  let saved = false;
+  try {
+    const r = await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
+    saved = !(r && r.ok === false);
+  } catch (e) {
+    if (e && e.status === 401) saved = null;
+  }
+  lpBusy = false;
+  if (!saved) {
+    lpRender();
+    if (saved === false) skipErrToast = toast(t("up_failed"), true);
+    return;
+  }
+  toastOff(skipErrToast);
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
@@ -7428,9 +7762,6 @@ async function lpDismiss(offer) {
     upState.items = upState.items.filter((it) => it.id !== offer.id);
   }
   lpRender();
-  try {
-    await api("/updates/dismiss", jsonBody("POST", { ids: [offer.id] }));
-  } catch (_) {}
 }
 $("f-language").addEventListener("change", () => {
   const allowed = countriesForLang($("f-language").value);
@@ -7540,10 +7871,10 @@ function exRender() {
       acts.append(h("button", { type: "button", class: "btn sm", disabled: true, text: t(exBusyAct === "del" ? "ex_deleting" : "ex_downloading") }));
     } else if (!r.downloaded) {
       const btnText = exFailed[r.code] ? t("retry") : t("ex_download");
-      acts.append(h("button", { type: "button", class: "btn sm primary", disabled: !!exBusy, text: btnText, onclick: () => exRun(r.code, "get") }));
+      acts.append(h("button", { type: "button", class: "btn sm", disabled: !!exBusy, text: btnText, onclick: () => exRun(r.code, "get") }));
     } else {
       if (exCanUseTarget(r)) {
-        acts.append(h("button", { type: "button", class: "btn sm primary", disabled: !!exBusy, text: t("ex_use"), onclick: () => exUseLang(r.code) }));
+        acts.append(h("button", { type: "button", class: "btn sm", disabled: !!exBusy, text: t("ex_use"), onclick: () => exUseLang(r.code) }));
       }
       acts.append(h("button", {
         type: "button", class: "btn sm ghost", disabled: !!exBusy || inUse,
@@ -10403,10 +10734,15 @@ function erLiveBox(e) {
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph"), "aria-label": t("er_tell") });
   const sayBtn = h("button", { type: "submit", class: "btn", text: t("er_send") });
+  // Each edit counts: the box is emptied after sending only when nothing was typed
+  // meanwhile (the same words typed again are a new message, kept).
+  let edits = 0;
+  sayIn.addEventListener("input", () => { edits++; });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
+    const at = edits;
     const text = sayIn.value.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
+    if (text && (await erSay(e.id, text, "", sayBtn)) && edits === at) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";

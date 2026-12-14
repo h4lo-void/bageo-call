@@ -383,6 +383,27 @@ fn a_regions_prompt_texts_with_its_longest_talk_style_cell_have_a_limit() {
     expect(&jp_with(n_en - fixed, 191, None, false), rule::LENGTH, ".total.en");
 }
 
+/// The optional errand tips of a places file (address, messaging, payment,
+/// ID) are one line of text each, within the tip limit; left out is fine.
+#[test]
+fn a_places_files_errand_tips_are_optional_short_text() {
+    let mut b = built();
+    b.place_habits = vec![serde_json::json!({ "region": "jp" })];
+    assert!(!has(&check_bundle_at(&b, util::now_days()), rule::LENGTH, "_tip"));
+    let ok = "Say the postcode first, then prefecture, city, block and building; give the floor and room last.";
+    for key in check::PLACE_TIPS {
+        b.place_habits = vec![serde_json::json!({ "region": "jp", key: ok })];
+        let i = check_bundle_at(&b, util::now_days());
+        assert!(!i.iter().any(|x| x.to_string().contains(key)), "{key}: {i:?}");
+        b.place_habits = vec![serde_json::json!({ "region": "jp", key: "x".repeat(check::PLACE_TIP_MAX_CHARS + 1) })];
+        expect(&check_bundle_at(&b, util::now_days()), rule::LENGTH, key);
+        b.place_habits = vec![serde_json::json!({ "region": "jp", key: 3 })];
+        expect(&check_bundle_at(&b, util::now_days()), rule::FORMAT, key);
+        b.place_habits = vec![serde_json::json!({ "region": "jp", key: "line\nbreak" })];
+        expect(&check_bundle_at(&b, util::now_days()), rule::CHARSET, key);
+    }
+}
+
 #[test]
 fn the_stalling_texts_together_have_a_limit_too() {
     let (m_en, _) = check::STALL_SUM_MAX;

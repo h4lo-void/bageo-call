@@ -1,21 +1,23 @@
-# Bageo v2.6.2
+# Bageo v2.7.0
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- Phone-only edition: follow a call as it happens. An optional full-screen preview while it rings, a floating capsule or the phone's top display while the AI talks, and you can tell the AI something or take over.
-- New notification settings on the phone, a new app layout and icon, and recordings that play to the end.
-- AI errands know today's date and weekday, and stay on your side of the call.
-- Shorter text in the console, notifications, chat replies and apps; setup guides fold away.
-- Each country has its own mascot drawing, and screen changes in the console and phone app are smoother.
+- Bageo tells you about new versions and new data: an Updates button lists what's new. It checks at most once a day when you open the console, and you can turn it off.
+- Update Bageo on Windows and Mac with one tap. Only signed releases, never during a call, and a failed update puts the old version back.
+- A note you type to the AI during a call is passed on at the next pause, without waiting to be asked.
+- Long sales and scam calls end with a different everyday reason each time. Calls in Portugal use European Portuguese.
+- AI errands ask you when the other side wants something you didn't give, never make up your details, leave short voicemails in the other side's language, and say dates in the other side's own day.
+- Cleaner look for the phone app and console with dark mode; texts held while a phone was locked are no longer sent twice; a call's details can export a report for developers with most personal details removed.
 
 ## 繁體中文
 
-- 手機獨立版可以即時看通話：響鈴時可開全螢幕預覽，AI 講話時有懸浮膠囊或手機的頂部顯示，能告訴 AI 狀況或自己接手。
-- 手機新增通知設定，App 換新版面和圖示，錄音能播到最後。
-- AI 代打知道今天的日期和星期幾，也會一直站在你這邊。
-- 控制台、通知、聊天室回覆和 App 的文字都變短，設定步驟收起來。
-- 每個國家都有自己的小鳥插圖，控制台和手機 App 換畫面更順。
+- Bageo 會告訴你有新版本或新資料：「更新」按鈕列出有哪些。打開控制台時一天最多查一次，可以關掉。
+- Windows 和 Mac 一鍵更新 Bageo。只裝有簽章的正式版，通話中不更新，更新失敗會換回原本的版本。
+- 通話中打字告訴 AI 的話，AI 會在下一個空檔主動轉達，不用等對方問。
+- 推銷和詐騙電話陪聊很久要收尾時，每次用不同的日常理由。葡萄牙的通話改用歐洲葡語。
+- AI 代打遇到你沒交代的事會先問你、不會編造你的資料，語音信箱用對方的語言簡短留言，日期照對方當地的日子講。
+- 手機 App 和控制台換上更清爽的樣式並支援深色模式；手機鎖著時收到的簡訊不會再被重寄；通話詳情可以匯出給開發者的回報資料，大部分個資已拿掉。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.6.2/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.0/CHANGELOG.md)

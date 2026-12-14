@@ -985,8 +985,10 @@ mod tests {
 
     #[test]
     fn wrap_up_reasons_pick_and_convert_language() {
-        // Regions in the built-in pack without wrap_up return an empty list.
-        assert!(wrap_up_reasons(r("tw"), Lang::ZhTw).is_empty());
+        // A region without wrap_up returns an empty list.
+        let mut none = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        none.regions = crate::packs_store::table_with_region_wrap_up("tw", Vec::new());
+        crate::call_snap::sync_scope(std::sync::Arc::new(none), || assert!(wrap_up_reasons(r("tw"), Lang::ZhTw).is_empty()));
 
         let items = vec![
             bageo_packs::Text { en: "someone is at the door".into(), zh: "有人按門鈴".into() },

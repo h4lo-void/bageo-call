@@ -39,6 +39,7 @@ pub mod guard;
 pub mod locales;
 pub mod model;
 pub mod prompts;
+pub mod scam_rules;
 pub mod scams;
 pub mod signing;
 pub mod source;

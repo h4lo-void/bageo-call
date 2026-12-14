@@ -2057,6 +2057,12 @@ pub struct NotifySendBody {
     /// Only for a text message: the SIM (Android subscription id) that received it.
     #[serde(default, deserialize_with = "lenient_i64")]
     pub sub_id: Option<i64>,
+    /// Only for a text message: the sender's time of it (Unix milliseconds).
+    /// A ref that starts with `hook:` or `inbox:` names the reader on the phone;
+    /// the same phone, sender, text and sent time from the other reader is a
+    /// copy, taken once (one copy for each message).
+    #[serde(default, deserialize_with = "lenient_u64")]
+    pub sent_ms: u64,
 }
 
 /// A whole number given as a number or as text; anything else counts as 0
@@ -2110,9 +2116,8 @@ async fn notify_send(
         info!("text message dropped: receiving texts is off");
         return Json(json!({"ok": true, "skipped": "sms_receive_off"})).into_response();
     }
-    let repeated = is_sms
-        && (!body.from.trim().is_empty() || !body.text.trim().is_empty())
-        && state.sms.push(
+    let pushed = (is_sms && (!body.from.trim().is_empty() || !body.text.trim().is_empty())).then(|| {
+        state.sms.push(
             crate::sms_store::now_ms(),
             rt.retention_days,
             crate::sms_store::NewSms {
@@ -2124,8 +2129,17 @@ async fn notify_send(
                 device: &body.device,
                 reference: &body.reference,
                 sub_id: body.sub_id,
+                sent_ms: body.sent_ms,
             },
-        ) == crate::sms_store::Pushed::Duplicate;
+        )
+    });
+    // A message taken before under another ref (a copy Android delivered again, e.g. at
+    // the first unlock after a restart): taken, not kept or sent on a second time.
+    if pushed == Some(crate::sms_store::Pushed::Replayed) {
+        info!("text message skipped: a copy of one taken before (the other reader, same sender, text and sent time)");
+        return Json(json!({"ok": true, "skipped": "duplicate"})).into_response();
+    }
+    let repeated = pushed == Some(crate::sms_store::Pushed::Duplicate);
     // Remember it for the desktop status app whether or not a channel works.
     if !repeated {
         crate::recent_notices::record(&body.kind, title, &body.from, &body.text, &body.body);
@@ -6067,6 +6081,44 @@ pub(crate) mod tests {
         assert_eq!(recent_json(sms_get(&state, None, "", None, None).await).await["retention_days"], 40);
     }
 
+    /// A phone left locked for days after a restart: the hook forwarded the text when it came;
+    /// at the unlock Android wrote it to the inbox with that day's date, and the forwarder sent
+    /// it again under its inbox ref. The same phone, sender, text and sent time from the other
+    /// reader is taken once; two texts from one reader are two, even alike to the second.
+    #[tokio::test]
+    async fn sms_held_until_the_unlock_and_sent_again_is_taken_once() {
+        let state = recent_state("sms-held");
+        let start = recent_json(recent_get(&state, None, None).await).await["last_id"].as_u64().unwrap();
+        let marker = recent_marker("sms-held");
+        let sent = crate::sms_store::now_ms() / 1000 * 1000 - 3 * 86_400_000;
+        let sms = |r: &str, sent_ms: u64| {
+            json!({
+                "body": format!("From: +15555550123\nMessage: {marker}"), "kind": "sms",
+                "from": "+15555550123", "text": marker, "serial": "TESTSERIAL01",
+                "received_ms": sent + 4_000, "sent_ms": sent_ms, "ref": format!("{r}-{marker}"),
+            })
+        };
+        assert_eq!(recent_send(&state, None, sms("hook:a", sent)).await.status(), StatusCode::OK);
+        let res = recent_send(&state, None, sms("inbox:1", sent)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let v = recent_json(res).await;
+        assert_eq!((v["ok"].as_bool(), v["skipped"].as_str()), (Some(true), Some("duplicate")));
+        let list = recent_json(sms_get(&state, None, "", None, None).await).await;
+        assert_eq!(list["total"], 1);
+        let recent = recent_json(recent_get(&state, None, Some(&start.to_string())).await).await;
+        let heard = recent["events"].as_array().unwrap().iter().filter(|e| e["text"].as_str().is_some_and(|t| t.contains(&marker))).count();
+        assert_eq!(heard, 1, "the desktop program hears of it once");
+        // The hook's message stood for one copy: another inbox row is another text.
+        assert_eq!(recent_json(recent_send(&state, None, sms("inbox:2", sent)).await).await["skipped"], Value::Null);
+        // Its hook file is its copy; one more hook file is one more text, even with the same
+        // words in the same second.
+        assert_eq!(recent_json(recent_send(&state, None, sms("hook:b", sent)).await).await["skipped"], "duplicate");
+        assert_eq!(recent_json(recent_send(&state, None, sms("hook:c", sent)).await).await["skipped"], Value::Null);
+        // Another sent time is another message, even with the same words.
+        assert_eq!(recent_json(recent_send(&state, None, sms("inbox:3", sent + 3_000)).await).await["skipped"], Value::Null);
+        assert_eq!(recent_json(sms_get(&state, None, "", None, None).await).await["total"], 4);
+    }
+
     #[tokio::test]
     async fn sms_route_searches_pages_and_names_senders() {
         let state = recent_state("sms-list");
@@ -6455,6 +6507,9 @@ pub(crate) mod tests {
             status: String::new(),
             error: String::new(),
             unread: false,
+            sent_ms: 0,
+            copy_ref: String::new(),
+            match_key: String::new(),
         };
         let region = |_: &SmsMessage| Some("tw".to_string());
         let pick = |msgs: &[SmsMessage], lines: &[SmsLine]| sms_reply_line(msgs, lines, &region).map(|l| (l.serial.clone(), l.sub_id));

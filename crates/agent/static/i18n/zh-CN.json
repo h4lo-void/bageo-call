@@ -1714,7 +1714,7 @@
     "up_done": "已更新",
     "up_failed": "更新未成功，已保留原来的版本",
     "up_docker": "要使用新版：重新拉取镜像并重启（docker compose pull）",
-    "up_linux": "要使用新版：下载后覆盖原文件夹，数据文件夹不动",
+    "up_linux": "下载新版后，替换程序文件夹，保留原有数据。",
     "up_phone_dl": "下载",
     "up_phone_how": "下载后，在 KernelSU 中选择此文件安装",
     "up_restarting": "正在更新，Bageo 会自动重新打开",
@@ -1727,6 +1727,9 @@
     "up_r_no_space": "磁盘空间不足",
     "up_r_translocated": "请先把 Bageo 拖到“应用程序”",
     "up_r_not_writable": "Bageo 所在的位置无法自动更新，请下载新版",
-    "up_r_slow": "Bageo 还没重新打开，请稍后刷新页面"
+    "up_r_slow": "Bageo 还没重新打开，请稍后刷新页面",
+    "d_report": "导出反馈数据",
+    "d_report_dlg": "包含对话内容",
+    "d_report_h": "给开发者排查问题用。大部分个人信息已去掉，发送前请自己再检查。"
   }
 }

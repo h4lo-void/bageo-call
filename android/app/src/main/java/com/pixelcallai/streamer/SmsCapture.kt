@@ -36,6 +36,13 @@ internal object SmsCapture {
         else -> null
     }
 
+    /**
+     * The text of a message as the messages app writes it to the inbox: the parts as they
+     * are, form feeds made line breaks (as Android's messaging app does). Nothing else is
+     * changed, so the forwarder can compare the two copies character by character.
+     */
+    fun messageText(parts: String): String = parts.replace('\u000c', '\n')
+
     const val QUEUE_NOT_WRITABLE =
         "the queue folder is not writable for the phone app (owner or mode wrong; the module sets it right at boot)"
 
@@ -46,33 +53,67 @@ internal object SmsCapture {
     }
 
     /**
-     * Texts already put in the queue, one empty file per text, so a text that comes by again
+     * Texts already put in the queue, one file per text, so a text that comes by again
      * (dispatched after the unlock, or once more for the second broadcast) is not queued twice
      * even after the forwarder took the first file away.
+     *
+     * A text taken before the first unlock ([held]) waits in Android's raw table and is
+     * dispatched only when the phone is unlocked, which can be weeks later on a phone nobody
+     * unlocks after a restart. Its mark says so (the file holds [HELD]) and stays until that
+     * dispatch ([settle]) or [heldKeepMs]; extra marks beyond [max] are cleared plain ones first.
      */
-    class Seen(private val dir: File, private val keepMs: Long = KEEP_MS, private val max: Int = MAX) {
-        fun has(id: String): Boolean = File(dir, id).exists()
+    class Seen(
+        private val dir: File,
+        private val keepMs: Long = KEEP_MS,
+        private val max: Int = MAX,
+        private val heldKeepMs: Long = HELD_KEEP_MS,
+    ) {
+        /** A mark past its time counts as none (and is cleared), even when no new mark came since. */
+        fun has(id: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val f = File(dir, id)
+            if (!f.exists()) return false
+            if (nowMs - f.lastModified() <= (if (isHeld(f)) heldKeepMs else keepMs)) return true
+            f.delete()
+            return false
+        }
 
-        fun mark(id: String, nowMs: Long) {
+        fun mark(id: String, nowMs: Long, held: Boolean = false) {
             if (!dir.exists() && !dir.mkdirs()) return
             val f = File(dir, id)
-            if (!f.exists()) f.createNewFile()
+            if (held) f.writeText(HELD) else if (!f.exists()) f.createNewFile()
             f.setLastModified(nowMs)
             prune(nowMs)
         }
+
+        /** The held text [id] was dispatched after the unlock: from now on a plain mark. */
+        fun settle(id: String, nowMs: Long) {
+            val f = File(dir, id)
+            if (!isHeld(f)) return
+            f.writeText("")
+            f.setLastModified(nowMs)
+        }
+
+        fun isHeld(id: String): Boolean = isHeld(File(dir, id))
+
+        private fun isHeld(f: File): Boolean = f.isFile && f.length() > 0L
 
         private fun prune(nowMs: Long) {
             val all = dir.listFiles()?.filter { it.isFile } ?: return
             val live = ArrayList<File>(all.size)
             for (f in all) {
-                if (nowMs - f.lastModified() > keepMs) f.delete() else live.add(f)
+                val keep = if (isHeld(f)) heldKeepMs else keepMs
+                if (nowMs - f.lastModified() > keep) f.delete() else live.add(f)
             }
             if (live.size > max) {
-                live.sortedBy { it.lastModified() }.take(live.size - max).forEach { it.delete() }
+                live.sortedWith(compareBy<File>({ isHeld(it) }, { it.lastModified() }))
+                    .take(live.size - max)
+                    .forEach { it.delete() }
             }
         }
     }
 
     const val KEEP_MS = 30L * 24 * 3600 * 1000
+    const val HELD_KEEP_MS = 400L * 24 * 3600 * 1000
     const val MAX = 2000
+    const val HELD = "held"
 }

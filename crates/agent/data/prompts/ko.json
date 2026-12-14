@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "ko",
-  "locked": ["short_text_hold", "short_text_not_human", "errands_check_assistant", "errands_check_owner", "errands_example_question", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_check_assistant", "errands_client", "errands_check_owner", "errands_example_question", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
   "texts": {
     "short_text_language": "말은 일상적인 구어체 한국어로 합니다.",
     "short_text_hold": "돈, 송금, 계약, 비밀번호, 인증번호, 개인정보, 만남이나 날짜, 가겠다는 약속은 승낙하지 말고 부드럽게 넘깁니다.",
@@ -44,10 +44,11 @@
       "Answer with JSON only."
     ],
     "errands_check_assistant": "{owner}님께 여쭤볼게요. 잠시만요",
+    "errands_client": "고객",
     "errands_check_owner": "잠깐 생각해 볼게요. 잠시만 기다려 주세요",
     "errands_example_question": "7시는 자리가 없고 7시 반은 괜찮으신가요?",
     "errands_readback": "오늘 오후 4시 30분 맞으신가요?",
-    "errands_intro_assistant": "안녕하세요, {owner}님 측입니다",
+    "errands_intro_assistant": "안녕하세요, 고객님을 대신해서 전화드렸습니다",
     "errands_intro_owner": "안녕하세요, {owner}입니다",
     "appointments_read_back_example": "\"{month}월 {day}일 {weekday}요일 {part} {hour12}시{mins}, 맞으신가요?\"",
     "scenario_cue_mark": "[메모] ",

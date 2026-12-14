@@ -585,7 +585,7 @@ internal class LiveHubEngine(val core: LiveHubCore, var host: LiveHubHost, priva
                 if (core.replay || host.takeOver()) core.localTakeOver() else false
             }
             LiveAction.Minimize -> s.phase != LivePhase.ENDED
-            is LiveAction.SendNote -> sendNote(s, a.text)
+            is LiveAction.SendNote -> sendNote(s, a.text, a.call)
             is LiveAction.SetTranslate -> {
                 core.setTranslateDismissed(!a.on)
                 true
@@ -594,8 +594,9 @@ internal class LiveHubEngine(val core: LiveHubCore, var host: LiveHubHost, priva
         }
     }
 
-    private fun sendNote(s: LiveState, text: String): Boolean {
+    private fun sendNote(s: LiveState, text: String, draftCall: String?): Boolean {
         if (s.phase != LivePhase.AI_ANSWERING) return false
+        if (draftCall != null && draftCall != s.call) return false
         val clean = LiveFrames.sanitizeOwnerNote(text) ?: return false
         val nid = newNid()
         val json = LiveFrames.ownerNoteJson(s.call, nid, clean, clock()) ?: return false

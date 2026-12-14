@@ -1714,7 +1714,7 @@
     "up_done": "Mis à jour",
     "up_failed": "La mise à jour a échoué. Rien n’a été modifié.",
     "up_docker": "Pour l’obtenir : récupérez la nouvelle image et redémarrez (docker compose pull)",
-    "up_linux": "Pour l’obtenir : téléchargez et remplacez le dossier du programme ; gardez le dossier des données",
+    "up_linux": "Pour l’obtenir : téléchargez-la, remplacez le dossier du programme et conservez vos données existantes",
     "up_phone_dl": "Télécharger",
     "up_phone_how": "Une fois téléchargé, installez ce fichier dans KernelSU",
     "up_restarting": "Mise à jour en cours. Bageo va redémarrer automatiquement.",
@@ -1727,6 +1727,9 @@
     "up_r_no_space": "Espace disque insuffisant.",
     "up_r_translocated": "Déplacez d’abord Bageo dans « Applications ».",
     "up_r_not_writable": "Bageo ne peut pas se mettre à jour là où il se trouve. Téléchargez la nouvelle version.",
-    "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard."
+    "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard.",
+    "d_report": "Exporter les données de rapport",
+    "d_report_dlg": "Inclure la conversation",
+    "d_report_h": "Pour aider les développeurs à corriger un problème. La plupart des données personnelles sont retirées ; vérifiez le fichier avant de l’envoyer."
   }
 }

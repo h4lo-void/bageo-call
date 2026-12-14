@@ -180,7 +180,7 @@ class SmsRilHook : IXposedHookLoadPackage {
                     }
                 }
             }
-            drop(text, SmsCapture.pduKey(kept.pdus), sub)
+            drop(text, SmsCapture.pduKey(kept.pdus), sub, held = true)
         } catch (t: Throwable) {
             XposedBridge.log("SmsRil: locked fail ${t.javaClass.simpleName}")
         }
@@ -212,7 +212,7 @@ class SmsRilHook : IXposedHookLoadPackage {
             } ?: return
             val text = decode(got.first, got.second) ?: return
             if (checkBlocked && blockedNumber(currentApp(), text.addr) == true) return
-            drop(text, SmsCapture.pduKey(got.first), got.third)
+            drop(text, SmsCapture.pduKey(got.first), got.third, held = false)
         } catch (t: Throwable) {
             XposedBridge.log("SmsRil: capture fail ${t.javaClass.simpleName}")
         }
@@ -255,13 +255,20 @@ class SmsRilHook : IXposedHookLoadPackage {
             if (addr.isNullOrBlank()) addr = msg.displayOriginatingAddress
             val part = msg.displayMessageBody ?: msg.messageBody
             if (!part.isNullOrEmpty()) body.append(part)
-            if (msg.timestampMillis > ts) ts = msg.timestampMillis
+            // The sent time as the messages app writes it (date_sent): the first part's stamp.
+            if (ts <= 0L) ts = msg.timestampMillis
         }
         if (addr.isNullOrBlank() || body.isEmpty()) return null
-        return Text(addr, body.toString(), if (ts > 0L) ts else System.currentTimeMillis())
+        // The messages app turns form feeds into line breaks; the text must read the same here.
+        return Text(addr, SmsCapture.messageText(body.toString()), ts.coerceAtLeast(0L))
     }
 
-    private fun drop(text: Text, pduKey: String, sub: Int) {
+    /**
+     * Queue one text unless it was queued before. [held]: taken before the first unlock, so
+     * Android dispatches it once more when the phone is unlocked (maybe weeks later); that
+     * dispatch finds the mark and settles it instead of queueing the text a second time.
+     */
+    private fun drop(text: Text, pduKey: String, sub: Int, held: Boolean) {
         try {
             val cache = cacheDir()
             val dir = File(cache, SmsCapture.QUEUE_NAME)
@@ -275,14 +282,23 @@ class SmsRilHook : IXposedHookLoadPackage {
             }
             val id = SmsCapture.queueId(pduKey)
             val seen = SmsCapture.Seen(File(cache, SmsCapture.SEEN_NAME))
-            if (seen.has(id)) return
+            if (seen.has(id)) {
+                if (!held) {
+                    try {
+                        seen.settle(id, System.currentTimeMillis())
+                    } catch (_: Throwable) {
+                    }
+                }
+                return
+            }
             val out = File(dir, "$id.json")
             if (out.exists()) return
             val json = JSONObject()
                 .put("v", 1)
                 .put("addr", text.addr)
                 .put("body", text.body)
-                .put("ts", text.ts)
+            // Without the stamp the forwarder matches this text to no other copy.
+            if (text.ts > 0L) json.put("ts", text.ts)
             if (sub >= 0) json.put("sub", sub)
             val raw = json.toString()
             val tmp = File(dir, "$id.json.tmp")
@@ -292,7 +308,7 @@ class SmsRilHook : IXposedHookLoadPackage {
                 tmp.delete()
             }
             try {
-                seen.mark(id, System.currentTimeMillis())
+                seen.mark(id, System.currentTimeMillis(), held)
             } catch (_: Throwable) {
             }
             XposedBridge.log("SmsRil: drop len=${text.body.length}")
