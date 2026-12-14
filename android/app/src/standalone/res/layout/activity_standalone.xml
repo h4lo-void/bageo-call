@@ -57,6 +57,7 @@
             android:layout_height="28dp"
             android:layout_marginTop="20dp"
             android:indeterminate="true"
-            android:indeterminateTint="@color/sa_accent" />
+            android:indeterminateDrawable="@drawable/sa_starting_spinner"
+            android:indeterminateDuration="2400" />
     </LinearLayout>
 </FrameLayout>

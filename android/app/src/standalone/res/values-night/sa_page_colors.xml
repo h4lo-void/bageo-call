@@ -7,4 +7,5 @@
     <color name="sa_text">#F5F5F7</color>
     <color name="sa_muted">#98989F</color>
     <color name="sa_accent">#7D95FF</color>
+    <color name="sa_accent_fade">#807D95FF</color>
 </resources>
