@@ -306,6 +306,8 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .actions{display:flex;gap:10px;flex-wrap:wrap}
 .rep-row{min-inline-size:0;max-inline-size:100%}
 .rep-row>.btn{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.rep-row>.trsw{flex:0 1 auto;min-inline-size:0;max-inline-size:100%;white-space:normal}
+.rep-row>.trsw>span{min-inline-size:0;overflow-wrap:anywhere}
 .rep-help{max-inline-size:100%;overflow-wrap:anywhere}
 .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .btn-grid>.btn{width:100%;min-width:0;white-space:normal}
@@ -1149,6 +1151,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="actions rep-row" style="margin-top:10px;align-items:center">
             <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
             <button type="button" class="btn sm" id="btnReport" data-i18n="d_report"></button>
+            <label class="trsw" style="min-height:40px"><input type="checkbox" class="ck" id="reportDlg" /><span data-i18n="d_report_dlg"></span></label>
           </div>
           <div class="help rep-help" data-i18n="d_report_h"></div>
         </details>
@@ -4097,6 +4100,8 @@ let showTr = store.get("pca.show_tr") !== "0";
 const endedRecently = (c) => !!c.ended_at && Date.now() - new Date(c.ended_at).getTime() < 3 * 60 * 1000;
 
 async function openCallById(id) {
+  // "Include the conversation" is asked anew for each call opened.
+  $("reportDlg").checked = false;
   if (detail.id === id && detail.call) { showDetailView(); return; }
   const known = calls.find((c) => c.id === id) || live.calls.find((c) => c.id === id);
   detail.id = id;
@@ -4165,6 +4170,7 @@ function closeDetail() {
   detail.audioFor = "";
   detail.track = "";
   follow.id = "";
+  $("reportDlg").checked = false;
   $("detailView").hidden = true;
   $("callsHome").hidden = false;
   renderHeader();
@@ -4868,8 +4874,8 @@ $("btnJson").addEventListener("click", async () => {
 });
 // "Export report data": what a developer needs to look into this call. Each field is
 // picked on its own and kept only when it is a code, a number, a yes/no or a version;
-// anything else is left out. Never the conversation, summary, notes, numbers, names,
-// addresses, serials, device names, SIM details or free text (end_hint, error words).
+// anything else is left out: no summary, notes, numbers, names, addresses, serials, device
+// names, SIM details or free text (end_hint, error words). The conversation only when asked.
 // As in the debug box, no AI service or model names on the phone.
 const REPORT_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const REPORT_EVENT_RE = /^([a-z][a-z0-9_]{0,63})(?::([a-z][a-z0-9_]{0,40}))?$/;
@@ -4904,14 +4910,52 @@ function reportModel(x, serial, label) {
   return [serial, label].some((v) => v && String(v).trim().toLowerCase() === low) ? "" : s;
 }
 const REPORT_FAIL_RE = /fail|error|timeout|zero|reconnect|reject|declined/;
-async function callReport(id) {
+// With "Include the conversation" the lines (and their translations) are masked as far as
+// text rules reach: phone numbers however written, long ids (serials, IMEI) and the names
+// Bageo knows. The rest the owner checks before sending.
+const REPORT_ZW = "\\u200b-\\u200d\\u2060\\ufeff\\u00ad";
+const REPORT_DIGIT = "\\p{Nd}〇零一二三四五六七八九两兩幺壹贰貳叁參参肆伍陆陸柒捌玖";
+const REPORT_NUM_RE = new RegExp(`[+＋]?[${REPORT_DIGIT}](?:[\\s${REPORT_ZW}().\\-‐‑‒–—―・·/（）－．，,、／]{0,3}[${REPORT_DIGIT}])*`, "gu");
+const REPORT_ONE_DIGIT_RE = new RegExp(`[${REPORT_DIGIT}]`, "gu");
+const REPORT_AN = "A-Za-z0-9Ａ-Ｚａ-ｚ０-９";
+// Serials, IMEI with letters, SIM and device ids: a run of 8 or more letters and digits with 2 or more digits.
+const REPORT_ID_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?=[${REPORT_AN}\\-]*[0-9０-９][${REPORT_AN}\\-]*[0-9０-９])(?=[${REPORT_AN}\\-]*[A-Za-zＡ-Ｚａ-ｚ])[${REPORT_AN}](?:[${REPORT_AN}]|-(?=[${REPORT_AN}])){7,}(?![\\p{L}\\p{N}])`, "gu");
+function reportNameRe(name) {
+  const chars = Array.from(name.replace(/\s+/g, " "));
+  const body = chars.map((ch) => (ch === " " ? `[\\s${REPORT_ZW}]+` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join(`[\\s${REPORT_ZW}·・.]?`);
+  // A name in a spaced script only as a whole word ("Li" not inside "like").
+  const word = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);
+  return new RegExp(word ? `(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])` : body, "giu");
+}
+function reportMask(text, names) {
+  let s = String(text == null ? "" : text);
+  s = s.replace(REPORT_ID_RE, "[id]");
+  s = s.replace(REPORT_NUM_RE, (m) => {
+    const n = (m.match(REPORT_ONE_DIGIT_RE) || []).length;
+    return n >= 6 || (/^[+＋]/.test(m) && n >= 2) ? "[number]" : m;
+  });
+  for (const name of names) s = s.replace(reportNameRe(name), "[name]");
+  return s;
+}
+// Names the conversation may say: the contact's, the owner's, the owner's other names and the phones' names.
+function reportNames(contact, set) {
+  const out = [contact && contact.name, set && set.owner_name];
+  const al = set && set.owner_aliases;
+  out.push(...(Array.isArray(al) ? al : String(al || "").split(/[\n,，、]/)));
+  const dl = set && set.device_labels;
+  if (dl && typeof dl === "object") out.push(...Object.values(dl));
+  return [...new Set(out.map((x) => String(x || "").trim()).filter((x) => [...x].length >= 2))].sort((a, b) => b.length - a.length);
+}
+async function callReport(id, withDialogue) {
   const [rec, hl, up] = await Promise.allSettled([api("/call/" + encodeURIComponent(id)), api("/health"), api("/updates" + upAppQuery())]);
   if (rec.status !== "fulfilled") throw rec.reason;
+  // The names to mask come from the settings, which the page has only once Settings was opened.
+  const set = withDialogue ? await api("/settings").then((x) => x.settings || S, () => S) : S;
   const d = rec.value || {}, c = d.call || {}, n = d.notes || null;
   const hh = (hl.status === "fulfilled" && hl.value) || health || {};
   const sj = c.scam || null;
   const events = (Array.isArray(c.events) ? c.events : []).map(reportEvent).filter(Boolean);
-  return {
+  const out = {
     report: "bageo-call-report",
     schema: 2,
     made_at: reportHour(new Date().toISOString()),
@@ -4953,6 +4997,14 @@ async function callReport(id) {
     // Bageo-wide, not only this call.
     reply_latency_ms: { last: reportNum(hh.ai_reply_latency_last_ms), avg: reportNum(hh.ai_reply_latency_avg_ms), count: reportNum(hh.ai_reply_latency_count) },
   };
+  if (withDialogue) {
+    const names = reportNames(d.contact, set);
+    const mask = (x) => reportMask(x, names);
+    const lines = String((n && n.dialogue) || "").split("\n");
+    const tr = (n && n.dialogue_translations) || [];
+    out.dialogue = lines.map((l, i) => (tr[i] ? { line: mask(l), translation: mask(tr[i]) } : { line: mask(l) })).filter((x) => x.line.trim());
+  }
+  return out;
 }
 $("btnReport").addEventListener("click", async () => {
   const id = detail.id;
@@ -4960,16 +5012,19 @@ $("btnReport").addEventListener("click", async () => {
   const btn = $("btnReport");
   btn.disabled = true;
   try {
-    const rep = await callReport(id);
+    const rep = await callReport(id, $("reportDlg").checked);
     const name = `bageo-report-${(rep.call.id || "call").slice(0, 8)}.json`;
     const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
-    if (saveBlobViaAndroid(blob, name)) return;
-    const url = URL.createObjectURL(blob);
-    const a = h("a", { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (!saveBlobViaAndroid(blob, name)) {
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+    // Once more where it is seen: look the file over before sending it.
+    toast(t("d_report_h"));
   } catch (e) { toast(t("err_load", { msg: e.message }), true); }
   finally { btn.disabled = false; }
 });
