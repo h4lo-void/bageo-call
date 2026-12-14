@@ -24,7 +24,18 @@
 - **AI 代打照對方當地的日子講日期。** 美國、加拿大的號碼照區碼的時區算，對方那邊還是前一天就不會說成「今天」。查不到時區時，AI 會講星期幾和日期。
 - **AI 代打按对方当地的日子讲日期。** 美国、加拿大的号码按区号的时区算，对方那边还是前一天就不会说成“今天”。查不到时区时，AI 会讲星期几和日期。
 
+- **AI errands ask you instead of guessing.** When the other side asks for something you didn't give (a birthday, an allergy, an ID number), the AI asks you and waits; it says it is asking only when the question really reached you, says so once, and never makes up your details. It opens with a short line, gives your name only when asked, leaves a short voicemail in the voicemail's language, and the result says plainly what is still up to you.
+- **AI 代打不知道就問你，不亂猜。** 對方問到你沒交代的事（生日、過敏、證件號碼），AI 會問你並等你回答；只有問題真的送到你那裡才會說在問，而且只說一次，絕不編造你的資料。開場一句就說明來意，被問才報你的名字；語音信箱用對方的語言簡短留言；結果會寫清楚還要你決定什麼。
+- **AI 代打不知道就问你，不乱猜。** 对方问到你没交代的事（生日、过敏、证件号码），AI 会问你并等你回答；只有问题真的送到你那里才会说在问，而且只说一次，绝不编造你的资料。开场一句就说明来意，被问才报你的名字；语音信箱用对方的语言简短留言；结果会写清楚还要你决定什么。
+- **Texts are not forwarded twice.** A text that arrived while a phone stayed locked after a restart, and that Bageo had already forwarded, is no longer sent again when the phone is unlocked. Two texts count as the same only when the phone, the full sender number, the text and the carrier's sent time all match.
+- **簡訊不會再重寄。** 手機重開後一直鎖著期間收到、Bageo 已經轉過的簡訊，解鎖後不會再被寄一次。只有手機、完整寄件號碼、內容和電信寫的寄出時間全部相同，才算同一則。
+- **短信不会再重发。** 手机重启后一直锁着期间收到、Bageo 已经转过的短信，解锁后不会再被发一次。只有手机、完整发件号码、内容和运营商写的发送时间全部相同，才算同一条。
+
 ## Phones and console · 手機與控制台 · 手机与控制台
+
+- **Export report data.** A call's technical details have an "Export report data" button: a file for developers with the version, phone model, times, events and what failed, and phone numbers and known names taken out. The conversation is included only if you switch it on; check the file before you send it.
+- **匯出回報資料。** 通話的技術細節多了「匯出回報資料」按鈕：給開發者的檔案，有版本、手機型號、時間、事件和哪裡出錯，號碼和已知姓名已拿掉。要打開開關才會包含對話；送出前請自己再看一遍。
+- **导出回报数据。** 通话的技术细节多了“导出回报数据”按钮：给开发者的文件，有版本、手机型号、时间、事件和哪里出错，号码和已知姓名已去掉。要打开开关才会包含对话；发送前请自己再看一遍。
 
 - **Cleaner look for the phone app and the console.** Settings pages that showed up blank are fixed, the phone page follows dark mode, and switches, sheets and dialogs look the same everywhere. The app gets a one-colour Bageo status bar icon and predictive back.
 - **手機 App 和控制台換上更清爽的樣式。** 修好會變空白的設定頁，手機頁面跟著深色模式，開關、面板和對話框到處都一樣。App 的狀態列換成單色 Bageo 圖示，支援預測式返回。

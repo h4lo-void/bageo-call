@@ -8,8 +8,8 @@
 - Update Bageo on Windows and Mac with one tap. Only signed releases, never during a call, and a failed update puts the old version back.
 - A note you type to the AI during a call is passed on at the next pause, without waiting to be asked.
 - Long sales and scam calls end with a different everyday reason each time. Calls in Portugal use European Portuguese.
-- AI errands say dates in the other side's own day, for example across US time zones.
-- Cleaner look for the phone app and console, with dark mode and fixed blank settings pages; the phone-only edition's screens now come in 63 more languages.
+- AI errands ask you when the other side wants something you didn't give, never make up your details, leave short voicemails in the other side's language, and say dates in the other side's own day.
+- Cleaner look for the phone app and console with dark mode; texts held while a phone was locked are no longer sent twice; a call's details can export a report for developers with most personal details removed.
 
 ## 繁體中文
 
@@ -17,7 +17,7 @@
 - Windows 和 Mac 一鍵更新 Bageo。只裝有簽章的正式版，通話中不更新，更新失敗會換回原本的版本。
 - 通話中打字告訴 AI 的話，AI 會在下一個空檔主動轉達，不用等對方問。
 - 推銷和詐騙電話陪聊很久要收尾時，每次用不同的日常理由。葡萄牙的通話改用歐洲葡語。
-- AI 代打講日期時照對方當地的日子，例如美國不同時區。
-- 手機 App 和控制台換上更清爽的樣式，支援深色模式，修好空白的設定頁；手機獨立版的畫面多了 63 種語言。
+- AI 代打遇到你沒交代的事會先問你、不會編造你的資料，語音信箱用對方的語言簡短留言，日期照對方當地的日子講。
+- 手機 App 和控制台換上更清爽的樣式並支援深色模式；手機鎖著時收到的簡訊不會再被重寄；通話詳情可以匯出給開發者的回報資料，大部分個資已拿掉。
 
 [Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.0/CHANGELOG.md)
