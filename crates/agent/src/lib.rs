@@ -1255,6 +1255,7 @@ pub async fn cli_main() -> Result<()> {
     spawn_phone_wifi(state.clone(), addr);
 
     let auto = settings.host_auto;
+    let calls_at_exit = calls_state.clone();
     // Every mode is behind the password check for other devices (lan::guard).
     let app = build_app(state, calls_state, remote, auto);
     // Automatic: every address.
@@ -1280,7 +1281,8 @@ pub async fn cli_main() -> Result<()> {
     if update_program::closing() {
         // What Bageo keeps is written as it changes; nothing is left to save.
         // Ending here does not wait for background work the setup would only
-        // wait for in turn.
+        // wait for in turn. A call that slipped in is logged, not hidden.
+        update_program::call_at_exit(&calls_at_exit).await;
         info!("closed for the update of Bageo itself");
         std::process::exit(0);
     }

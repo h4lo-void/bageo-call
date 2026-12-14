@@ -15,12 +15,18 @@
 //!   its `Bageo.app` is copied with `ditto` beside the app (`.Bageo.app.new`:
 //!   the same disk, so the swap is a rename), the image is closed again and
 //!   the copy checked with `codesign`.
-//! - `pending.json` as on Windows, then [SWAP_SCRIPT] on its own: it stops
-//!   Bageo and the status app that started it, renames the app to
-//!   `Bageo.app.old` (one kept), the copy to `Bageo.app`, checks it with
-//!   `codesign` (else the old one goes back) and opens it again. The status
-//!   app checks the version and offers to put `Bageo.app.old` back
-//!   (desktop/src/update.rs). The data folder is outside the app.
+//! - `pending.json` as on Windows, then [SWAP_SCRIPT] on its own, then
+//!   `closing.json`: Bageo closes itself as on Windows, only after a last
+//!   look for calls ([super::close_or_stay]), and so does the status app
+//!   that started it. The script stops nothing: it waits for both to end,
+//!   renames the app to `Bageo.app.old` (one kept), the copy to `Bageo.app`,
+//!   checks it with `codesign` (else the old one goes back) and opens it
+//!   again. A call that keeps Bageo removes `pending.json` and the copy,
+//!   which calls the swap off. The status app checks the version and offers
+//!   to put `Bageo.app.old` back (desktop/src/update.rs). The data folder is
+//!   outside the app.
+//! - What is in the way of the copy beside the app goes first, a link or a
+//!   file as itself ([clear_path]); when it cannot, nothing is copied.
 //! - Every program is started by its full path, its arguments passed as
 //!   arguments, never as a line of shell.
 //! - At start-up ([clear_at_start]) a copy or an open image an update left
@@ -33,8 +39,8 @@ use std::process::{Command, Stdio};
 use bageo_packs::signing;
 
 use super::{
-    download, fetch_signed_with, parse_sums, pending_fresh, stop, write_pending, Answer, Outcome, Pending, Place, Running, Stop, BAGEO_VERSION, DOWNLOAD_TIMEOUT, MAX_SETUP_BYTES,
-    PENDING_FILE, SUMS_TIMEOUT, UPDATES_DIR,
+    download, fetch_signed_with, parse_sums, pending_fresh, stop, write_closing, write_pending, Answer, Outcome, Pending, Place, Running, Stop, BAGEO_VERSION, CLOSING_FILE,
+    DOWNLOAD_TIMEOUT, MAX_SETUP_BYTES, PENDING_FILE, SUMS_TIMEOUT, UPDATES_DIR,
 };
 use crate::calls_http::CallsState;
 use crate::pack_update::{self, Source};
@@ -52,63 +58,81 @@ const HDIUTIL: &str = "/usr/bin/hdiutil";
 const DITTO: &str = "/usr/bin/ditto";
 const CODESIGN: &str = "/usr/bin/codesign";
 #[cfg(unix)]
-const PS: &str = "/bin/ps";
-#[cfg(unix)]
 const SH: &str = "/bin/sh";
 
 /// Run by [SH] on its own with the arguments of [Swap::args].
 pub(super) const SWAP_SCRIPT: &str = r#"#!/bin/sh
-# Bageo's update on a Mac (crates/agent/src/update_program_mac.rs): once Bageo
-# has ended, puts the new Bageo.app in place of the old one and opens it.
+# Bageo's update on a Mac (crates/agent/src/update_program_mac.rs): waits for
+# Bageo and the status app that started it to end on their own (Bageo ends
+# only after a last look for calls), then puts the new Bageo.app in place of
+# the old one and opens it. Nothing is stopped here. When the update's
+# pending.json goes while they still run (a call keeps Bageo), or they do not
+# end in time, the new copy goes and the app stays as it is.
 # Arguments: Bageo's process, the status app's (0: none), the app, the new
 # copy beside it, where the old one is kept, what to open again (app: the
 # app, as the status app started Bageo; bageo: Bageo itself), Bageo inside
-# the app, its working folder, the update's pending.json.
+# the app, its working folder, the update's pending.json, Bageo's note that
+# it closes.
 set -u
-pid=$1 status=$2 app=$3 new=$4 old=$5 how=$6 exe=$7 cwd=$8 pending=$9
+pid=$1 status=$2 app=$3 new=$4 old=$5 how=$6 exe=$7 cwd=$8 pending=$9 closing=${10}
+wait_for=120
 
 say() { echo "$(/bin/date '+%Y-%m-%d %H:%M:%S') $*"; }
-gone() { ! /bin/kill -0 "$1" 2>/dev/null; }
-wait_gone() {
-  n=0
-  while ! gone "$1"; do
-    [ "$n" -ge "$2" ] && return 1
-    /bin/sleep 1
-    n=$((n + 1))
-  done
-  return 0
-}
-end() {
-  [ "$1" -gt 0 ] || return 0
-  /bin/kill -TERM "$1" 2>/dev/null
-  wait_gone "$1" 30 && return 0
-  /bin/kill -KILL "$1" 2>/dev/null
-  wait_gone "$1" 10
+gone() { [ "$1" -le 0 ] || ! /bin/kill -0 "$1" 2>/dev/null; }
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+folder() { [ -d "$1" ] && ! [ -L "$1" ]; }
+start_bageo() {
+  cd "$cwd" && "$app/$exe" </dev/null &
 }
 reopen() {
   if [ "$how" = app ]; then
     /usr/bin/open "$app" --args --after-update
   else
-    cd "$cwd" && "$app/$exe" </dev/null &
+    start_bageo
   fi
+}
+# rm -rf removes a link itself, never what it points to.
+drop_new() { /bin/rm -rf "$new"; }
+called_off() {
+  say "$1; nothing was replaced"
+  drop_new
+  exit 1
 }
 give_up() {
   say "$1; the version from before stays"
-  /bin/rm -f "$pending"
-  /bin/rm -rf "$new"
+  /bin/rm -f "$pending" "$closing"
+  drop_new
   reopen
   exit 1
 }
 
-/bin/sleep 3
-end "$status" || give_up "the status app did not end"
-end "$pid" || give_up "Bageo did not end"
-if [ -e "$old" ] || [ -L "$old" ]; then
+n=0
+until gone "$pid" && gone "$status"; do
+  there "$pending" || called_off "the update was called off (a call keeps Bageo)"
+  if [ "$n" -ge "$wait_for" ]; then
+    /bin/rm -f "$pending" "$closing"
+    gone "$pid" || called_off "Bageo did not end; it keeps running"
+    drop_new
+    say "the status app did not end; nothing was replaced, Bageo is started again"
+    start_bageo
+    exit 1
+  fi
+  /bin/sleep 1
+  n=$((n + 1))
+done
+there "$pending" || called_off "the update was called off"
+/bin/rm -f "$closing"
+# Each rename goes to a name where nothing is, not even a link (one to a
+# folder would take the app inside it).
+folder "$app" || give_up "the app is not a folder"
+folder "$new" || give_up "the new copy is not a folder"
+if there "$old"; then
   /bin/rm -rf "$old" || give_up "cannot remove the app kept from before"
 fi
+there "$old" && give_up "the app kept from before is still there"
 /bin/mv "$app" "$old" || give_up "cannot move the app aside"
-if ! /bin/mv "$new" "$app"; then
-  /bin/mv "$old" "$app"
+if there "$app" || ! /bin/mv "$new" "$app"; then
+  there "$app" || /bin/mv "$old" "$app"
   give_up "cannot move the new app in place"
 fi
 if ! /usr/bin/codesign --verify --deep --strict "$app"; then
@@ -192,9 +216,35 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
-/// `comm` of the process that started Bageo is the status app of `app`.
-fn is_status_app(comm: &str, app: &Path) -> bool {
-    Path::new(comm.trim()) == app.join("Contents").join("MacOS").join(STATUS_EXE)
+/// `exe`, the program file a process runs, is the status app of `app`.
+fn is_status_app(exe: &Path, app: &Path) -> bool {
+    let want = app.join("Contents").join("MacOS").join(STATUS_EXE);
+    exe == want || matches!((std::fs::canonicalize(exe), std::fs::canonicalize(&want)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// The program file process `pid` runs, as the system knows it: never its
+/// name or `argv[0]`, which a program may set to anything.
+#[cfg(target_os = "macos")]
+fn exe_of(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut buf = vec![0u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
+    let size = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` is `size` bytes long; proc_pidpath writes at most that
+    // many and returns how many it wrote (0 or less when it failed).
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), size) };
+    buf.truncate(usize::try_from(n).ok().filter(|&n| n > 0)?);
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf)))
+}
+
+#[cfg(target_os = "linux")]
+fn exe_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+fn exe_of(_pid: u32) -> Option<PathBuf> {
+    None
 }
 
 /// The status app of `app` when it started this Bageo: its process.
@@ -204,8 +254,7 @@ fn parent_status(app: &Path) -> Option<u32> {
     if ppid <= 1 {
         return None;
     }
-    let out = Command::new(PS).args(["-o", "comm=", "-p"]).arg(ppid.to_string()).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    is_status_app(&String::from_utf8_lossy(&out.stdout), app).then_some(ppid)
+    exe_of(ppid).is_some_and(|exe| is_status_app(&exe, app)).then_some(ppid)
 }
 
 #[cfg(not(unix))]
@@ -216,10 +265,10 @@ fn parent_status(_app: &Path) -> Option<u32> {
 /// What the swap is given ([SWAP_SCRIPT]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Swap {
-    /// This Bageo's process.
+    /// This Bageo's process, waited for (never stopped).
     pub(super) pid: u32,
-    /// The status app that started it: stopped too, and the app is opened
-    /// again; without one Bageo itself is started again.
+    /// The status app that started it: waited for too, and the app is
+    /// opened again; without one Bageo itself is started again.
     pub(super) status_pid: Option<u32>,
     pub(super) app: PathBuf,
     pub(super) new: PathBuf,
@@ -228,7 +277,10 @@ pub(super) struct Swap {
     pub(super) exe: PathBuf,
     /// Bageo's working folder.
     pub(super) cwd: PathBuf,
+    /// Its going calls the swap off.
     pub(super) pending: PathBuf,
+    /// Bageo's note that it closes; removed once it has.
+    pub(super) closing: PathBuf,
     pub(super) script: PathBuf,
     pub(super) log: PathBuf,
 }
@@ -246,6 +298,7 @@ impl Swap {
             self.exe.clone().into(),
             self.cwd.clone().into(),
             self.pending.clone().into(),
+            self.closing.clone().into(),
         ]
     }
 }
@@ -298,7 +351,9 @@ impl System for Mac {
 }
 
 /// Writes [SWAP_SCRIPT] (only its owner may read or run it) and starts it in
-/// a process group of its own, so it outlives Bageo; its output goes to the log.
+/// a process group of its own, so it outlives Bageo; its output goes to the
+/// log. Kept as the update's helper: one that ended before Bageo closed
+/// keeps Bageo ([super::close_or_stay]).
 #[cfg(unix)]
 fn start_swap(s: &Swap) -> io::Result<()> {
     use std::io::Write;
@@ -310,7 +365,7 @@ fn start_swap(s: &Swap) -> io::Result<()> {
     f.sync_all()?;
     drop(f);
     let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&s.log)?;
-    Command::new(SH)
+    let child = Command::new(SH)
         .arg(&s.script)
         .args(s.args())
         .stdin(Stdio::null())
@@ -318,8 +373,9 @@ fn start_swap(s: &Swap) -> io::Result<()> {
         .stderr(log)
         .current_dir("/")
         .process_group(0)
-        .spawn()
-        .map(|_| ())
+        .spawn()?;
+    *super::SETUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -339,17 +395,53 @@ pub(super) struct Here {
     pub(super) cwd: PathBuf,
 }
 
-/// Copies the image's app to `to`: a real folder, never a link.
+/// Copies the image's app to `to`: a real folder, never a link, to a name
+/// where nothing is (a link there would take the copy elsewhere).
 fn copy_app(sys: &impl System, from: &Path, to: &Path) -> io::Result<()> {
     if !std::fs::symlink_metadata(from).is_ok_and(|m| m.is_dir()) {
         return Err(io::Error::other(format!("the disk image has no {APP_NAME}")));
     }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(io::Error::other(format!("{} is in the way", to.display())));
+    }
     sys.copy(from, to)
+}
+
+/// Removes what is at `path`: a link or a file as itself (never what a link
+/// points to), a folder with all in it. Ok only once nothing is there.
+pub(super) fn clear_path(path: &Path) -> io::Result<()> {
+    let gone = |r: io::Result<std::fs::Metadata>| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+        Ok(_) => Ok(false),
+    };
+    let meta = std::fs::symlink_metadata(path);
+    let is_dir = meta.as_ref().is_ok_and(|m| m.is_dir());
+    if gone(meta)? {
+        return Ok(());
+    }
+    if is_dir {
+        std::fs::remove_dir_all(path)?;
+    } else {
+        std::fs::remove_file(path)?;
+    }
+    if gone(std::fs::symlink_metadata(path))? {
+        Ok(())
+    } else {
+        Err(io::Error::other("still there"))
+    }
+}
+
+/// The new copy beside the app this Bageo runs from ([new_copy]).
+pub(super) fn copy_of_this_app() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    new_copy(&app_of(exe.parent()?)?)
 }
 
 /// One press on a Mac, start to end: the checks, the signed list, the disk
 /// image, the copy beside the app, `pending.json`, then the swap. `busy` is
-/// asked before anything and again once the image is in.
+/// asked before anything and again once the image is in; [super::start]
+/// asks once more right before Bageo closes.
 pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src: &Source, place: &Place, now: i64, busy: impl Fn() -> B, sys: &impl System) -> Answer {
     let Some(app) = app_of(&place.app_dir) else { return Answer::of(Outcome::Unsupported) };
     let Some(arch) = dmg_arch(here.arch) else { return Answer::of(Outcome::Unsupported) };
@@ -388,7 +480,7 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
         let fail_after = |s: Stop| {
             let _ = std::fs::remove_file(&dmg);
             let _ = std::fs::remove_file(updates.join(PENDING_FILE));
-            let _ = std::fs::remove_dir_all(&new);
+            let _ = clear_path(&new);
             s
         };
         if busy().await {
@@ -398,7 +490,7 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
         if crate::backup::free_space(parent).is_some_and(|free| free < size.saturating_mul(3)) {
             return Err(fail_after(stop(Outcome::NoSpace, format!("{} bytes free needed beside the app", size.saturating_mul(3)))));
         }
-        let _ = std::fs::remove_dir_all(&new);
+        clear_path(&new).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot remove {}: {e}", new.display()))))?;
         let mount = updates.join(format!("{MOUNT_PREFIX}{version}"));
         std::fs::create_dir_all(&mount).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot make {}: {e}", mount.display()))))?;
         if let Err(e) = sys.attach(&dmg, &mount) {
@@ -431,10 +523,16 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
             exe: here.exe.clone(),
             cwd: here.cwd.clone(),
             pending: updates.join(PENDING_FILE),
+            closing: updates.join(CLOSING_FILE),
             script: updates.join(SWAP_FILE),
             log: updates.join(format!("swap-{version}.log")),
         };
         sys.swap(&swap).map_err(|e| fail_after(stop(Outcome::Failed, format!("the swap did not start: {e}"))))?;
+        // As on Windows: from here Bageo closes itself (after a last look for
+        // calls) and the status app too; the swap waits for both.
+        if let Err(e) = write_closing(&updates, &version, chrono::Utc::now().timestamp()) {
+            tracing::warn!("program update: cannot write {CLOSING_FILE}: {e}");
+        }
         Ok::<String, Stop>(version)
     }
     .await;
@@ -507,7 +605,7 @@ fn is_mount(_dir: &Path) -> bool {
 
 fn clear_leftovers(updates: &Path, app: Option<&Path>, detach: &dyn Fn(&Path)) {
     if let Some(new) = app.and_then(new_copy) {
-        let _ = std::fs::remove_dir_all(new);
+        let _ = clear_path(&new);
     }
     let _ = std::fs::remove_file(updates.join(SWAP_FILE));
     let Ok(rd) = std::fs::read_dir(updates) else { return };
@@ -744,7 +842,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(t.app.join("Contents/MacOS/agent")).unwrap(), "old agent", "the app itself waits for the swap");
             let mut left: Vec<String> = std::fs::read_dir(t.place.updates()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             left.sort();
-            assert_eq!(left, [PENDING_FILE], "{arch}: the image and where it was opened are gone");
+            assert_eq!(left, [CLOSING_FILE, PENDING_FILE], "{arch}: the image and where it was opened are gone; Bageo is to close itself");
             let p = super::super::read_pending(&t.place.updates()).unwrap();
             assert_eq!((p.from.as_str(), p.to.as_str(), p.sha256.as_str(), p.file.as_str()), (BAGEO_VERSION, NEW, sha(body).as_str(), dmg_name(NEW, name).as_str()));
             let swap = sys.swaps.lock().unwrap()[0].clone();
@@ -759,12 +857,15 @@ mod tests {
                     exe: Path::new("Contents").join("MacOS").join("agent"),
                     cwd: PathBuf::from("/tmp"),
                     pending: t.place.updates().join(PENDING_FILE),
+                    closing: t.place.updates().join(CLOSING_FILE),
                     script: t.place.updates().join(SWAP_FILE),
                     log: t.place.updates().join(format!("swap-{NEW}.log")),
                 }
             );
             let args = swap.args();
+            assert_eq!(args.len(), 10);
             assert!(args[0] == "4242" && args[1] == "4241" && args[2] == t.app.as_os_str() && args[8] == t.place.updates().join(PENDING_FILE).as_os_str());
+            assert!(args[9] == t.place.updates().join(CLOSING_FILE).as_os_str());
             assert!(args[5] == "app", "the status app started Bageo: the app is opened again");
             let alone = Swap { status_pid: None, ..swap }.args();
             assert!(alone[1] == "0" && alone[5] == "bageo", "Bageo alone: it is started again");
@@ -884,9 +985,9 @@ mod tests {
         }
         assert!(translocated(Path::new("/private/var/folders/ab/T/AppTranslocation/1234-AB/d/Bageo.app")));
         assert!(!translocated(Path::new("/Applications/Bageo.app")) && !translocated(Path::new("/Users/someone/AppTranslocationX/Bageo.app")));
-        assert!(is_status_app("/Applications/Bageo.app/Contents/MacOS/bageo-status\n", app));
-        for comm in ["", "-zsh", "/Applications/Bageo Status.app/Contents/MacOS/bageo-status", "/Applications/Other.app/Contents/MacOS/bageo-status", "/sbin/launchd"] {
-            assert!(!is_status_app(comm, app), "{comm}");
+        assert!(is_status_app(Path::new("/Applications/Bageo.app/Contents/MacOS/bageo-status"), app));
+        for exe in ["", "-zsh", "/Applications/Bageo Status.app/Contents/MacOS/bageo-status", "/Applications/Other.app/Contents/MacOS/bageo-status", "/sbin/launchd"] {
+            assert!(!is_status_app(Path::new(exe), app), "{exe}");
         }
         assert_eq!(old_copy(app).unwrap(), Path::new("/Applications/Bageo.app.old"));
         assert_eq!(new_copy(app).unwrap(), Path::new("/Applications/.Bageo.app.new"));
@@ -927,8 +1028,90 @@ mod tests {
         assert!(std::fs::read_to_string(t.app.join("Contents/MacOS/agent")).is_ok(), "the app itself stays");
     }
 
+    /// A call that begins right before Bageo closes (after the swap started):
+    /// Bageo stays, and `pending.json` (which calls the swap off), its note
+    /// and the new copy go; the app is as it was. With no call it closes and
+    /// the swap's files stay.
+    #[tokio::test]
+    async fn a_call_right_before_closing_calls_the_swap_off_and_clears_it() {
+        let k = key();
+        let s = good(&k);
+        let t = setup();
+        let sys = Fake::default();
+        assert_eq!(press(&here("aarch64"), &src(&s, &k, &t.trust), &t.place, false, &sys).await.outcome, Outcome::Started);
+        let (updates, new) = (t.place.updates(), new_copy(&t.app).unwrap());
+        assert!(super::super::close_or_stay(false, false, &updates, Some(&new)));
+        assert!(updates.join(PENDING_FILE).exists() && updates.join(CLOSING_FILE).exists() && new.join("Contents/MacOS/agent").exists());
+        assert!(!super::super::close_or_stay(true, false, &updates, Some(&new)));
+        for f in [PENDING_FILE, CLOSING_FILE] {
+            assert!(!updates.join(f).exists(), "{f}");
+        }
+        assert!(std::fs::symlink_metadata(&new).is_err(), "the new copy is gone");
+        assert_eq!(std::fs::read_to_string(t.app.join("Contents/MacOS/agent")).unwrap(), "old agent");
+        // The swap that ended before Bageo closed keeps Bageo the same way.
+        assert_eq!(press(&here("aarch64"), &src(&good(&k), &k, &tmp().0.join("trust")), &t.place, false, &Fake::default()).await.outcome, Outcome::Started);
+        assert!(!super::super::close_or_stay(false, true, &updates, Some(&new)));
+        assert!(!updates.join(PENDING_FILE).exists() && std::fs::symlink_metadata(&new).is_err());
+    }
+
+    /// What is in the way of the copy beside the app goes as itself: a link
+    /// (what it points to is never written), a file. A folder that cannot be
+    /// removed stops the update before the image is opened: nothing copied.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_is_in_the_way_of_the_copy_goes_as_itself_or_nothing_is_copied() {
+        use std::os::unix::fs::PermissionsExt;
+        let k = key();
+        // A link to a folder elsewhere.
+        let t = setup();
+        let new = new_copy(&t.app).unwrap();
+        let outside = t.d.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "mine").unwrap();
+        std::os::unix::fs::symlink(&outside, &new).unwrap();
+        let sys = Fake::default();
+        assert_eq!(press(&here("aarch64"), &src(&good(&k), &k, &t.trust), &t.place, false, &sys).await.outcome, Outcome::Started);
+        let mut there: Vec<String> = std::fs::read_dir(&outside).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        assert_eq!(there, ["keep"], "nothing written through the link");
+        assert!(std::fs::symlink_metadata(&new).unwrap().is_dir(), "a real folder now");
+        assert_eq!(std::fs::read_to_string(new.join("Contents/MacOS/agent")).unwrap(), "new agent");
+        // A file.
+        let t = setup();
+        let new = new_copy(&t.app).unwrap();
+        std::fs::write(&new, "a file").unwrap();
+        assert_eq!(press(&here("aarch64"), &src(&good(&k), &k, &t.trust), &t.place, false, &Fake::default()).await.outcome, Outcome::Started);
+        assert!(new.join("Contents/MacOS/agent").is_file());
+        // A folder that cannot be removed.
+        let t = setup();
+        let new = new_copy(&t.app).unwrap();
+        let locked = new.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("stuck"), "stuck").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let sys = Fake::default();
+        let a = press(&here("aarch64"), &src(&good(&k), &k, &t.trust), &t.place, false, &sys).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(a.outcome, Outcome::Failed);
+        assert!(sys.calls.lock().unwrap().is_empty(), "the image was not even opened");
+        assert!(!new.join("Contents").exists(), "nothing copied into it");
+        let left: Vec<String> = std::fs::read_dir(t.place.updates()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(left.is_empty(), "{left:?}");
+        // clear_path: a link goes as itself, nothing there is fine.
+        let d = tmp();
+        let (target, link) = (d.0.join("target"), d.0.join("link"));
+        std::fs::create_dir_all(target.join("in")).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        clear_path(&link).unwrap();
+        assert!(target.join("in").is_dir() && std::fs::symlink_metadata(&link).is_err());
+        clear_path(&link).unwrap();
+        // The copy itself refuses a name already taken.
+        std::fs::write(&link, "x").unwrap();
+        assert!(copy_app(&Fake::default(), &target, &link).is_err());
+    }
+
     /// Each program the script starts is named by its full path; nothing is
-    /// run from a string.
+    /// run from a string; it stops no process (it only waits for them).
     #[test]
     fn the_swap_script_names_its_programs_by_their_full_path() {
         for tool in ["/usr/bin/codesign", "/usr/bin/open", "/bin/mv", "/bin/rm", "/bin/kill", "/bin/sleep", "/bin/date"] {
@@ -939,15 +1122,20 @@ mod tests {
             for word in line.split(|c: char| c.is_whitespace() || matches!(c, ';' | '(' | ')' | '|' | '&' | '`' | '"' | '{' | '}')) {
                 assert!(!bare.contains(&word), "{word:?} in {line:?}");
             }
+            if line.contains("/bin/kill") {
+                assert!(line.contains("/bin/kill -0 "), "only asks whether a process is there: {line:?}");
+            }
+        }
+        for signal in ["-TERM", "-KILL", "-9", "-15"] {
+            assert!(!SWAP_SCRIPT.contains(signal), "{signal}");
         }
     }
 
-    /// The script itself, on a fake app it cannot check the signature of: it
-    /// waits for Bageo to end, swaps, finds the signature bad, puts the old
-    /// app back, removes the copy and `pending.json`, starts the old Bageo.
+    /// A fake app to run [SWAP_SCRIPT] on (Bageo `pid`): its Bageo writes
+    /// `started` when started again; the new copy beside it, `pending.json`
+    /// and the note that Bageo closes.
     #[cfg(unix)]
-    #[test]
-    fn the_swap_script_puts_the_old_app_back_when_the_new_one_does_not_check_out() {
+    fn script_case(pid: u32) -> (Setup, Swap, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let t = setup();
         let updates = t.place.updates();
@@ -959,38 +1147,155 @@ mod tests {
         let new = new_copy(&t.app).unwrap();
         std::fs::create_dir_all(new.join("Contents").join("MacOS")).unwrap();
         std::fs::write(new.join("Contents").join("MacOS").join("agent"), "new agent").unwrap();
-        let old = old_copy(&t.app).unwrap();
-        std::fs::create_dir_all(&old).unwrap();
         std::fs::write(updates.join(PENDING_FILE), "{}").unwrap();
-        let mut bageo = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        let pid = bageo.id();
-        let reaper = std::thread::spawn(move || bageo.wait());
+        std::fs::write(updates.join(CLOSING_FILE), "{}").unwrap();
         let s = Swap {
             pid,
             status_pid: None,
             app: t.app.clone(),
-            new: new.clone(),
-            old: old.clone(),
+            new,
+            old: old_copy(&t.app).unwrap(),
             exe: Path::new("Contents").join("MacOS").join("agent"),
             cwd: t.d.0.clone(),
             pending: updates.join(PENDING_FILE),
+            closing: updates.join(CLOSING_FILE),
             script: updates.join(SWAP_FILE),
             log: updates.join("swap.log"),
         };
         std::fs::write(&s.script, SWAP_SCRIPT).unwrap();
+        (t, s, marker)
+    }
+
+    /// A process that plays Bageo for `secs` seconds, reaped when it ends
+    /// (the script asks whether it is still there).
+    #[cfg(unix)]
+    fn bageo_for(secs: &str) -> (u32, std::thread::JoinHandle<io::Result<std::process::ExitStatus>>) {
+        let mut bageo = Command::new("/bin/sleep").arg(secs).spawn().unwrap();
+        let pid = bageo.id();
+        (pid, std::thread::spawn(move || bageo.wait()))
+    }
+
+    #[cfg(unix)]
+    fn appears(p: &Path) -> bool {
+        for _ in 0..50 {
+            if p.exists() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    }
+
+    /// The script itself, on a fake app it cannot check the signature of: it
+    /// waits for Bageo to end on its own (nothing stops it), swaps, finds the
+    /// signature bad, puts the old app back, removes the copy, `pending.json`
+    /// and the note, and starts the old Bageo.
+    #[cfg(unix)]
+    #[test]
+    fn the_swap_script_puts_the_old_app_back_when_the_new_one_does_not_check_out() {
+        let (pid, reaper) = bageo_for("2");
+        let (_t, s, marker) = script_case(pid);
+        std::fs::create_dir_all(&s.old).unwrap();
         let out = Command::new(SH).arg(&s.script).args(s.args()).output().unwrap();
         assert!(!out.status.success());
-        reaper.join().unwrap().unwrap();
+        let ended = reaper.join().unwrap().unwrap();
+        assert!(ended.success(), "Bageo ended on its own, not by a signal: {ended:?}");
         let log = String::from_utf8_lossy(&out.stdout);
         assert!(log.contains("the new app's signature does not check out; the version from before stays"), "{log}");
-        assert!(std::fs::read_to_string(&exe).unwrap().contains("echo old"), "the old app is back");
-        assert!(!new.exists() && !old.exists() && !s.pending.exists());
-        for _ in 0..50 {
-            if marker.exists() {
+        assert!(std::fs::read_to_string(s.app.join(&s.exe)).unwrap().contains("echo old"), "the old app is back");
+        assert!(!s.new.exists() && !s.old.exists() && !s.pending.exists() && !s.closing.exists());
+        assert!(appears(&marker));
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "old", "the old Bageo was started again");
+    }
+
+    /// Bageo stays for a call after the swap started: it removes
+    /// `pending.json` and the copy ([super::super::close_or_stay]); the script
+    /// gives up at once, leaves Bageo running (never stopped), swaps nothing
+    /// and starts nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_swap_script_is_called_off_when_bageo_stays_for_a_call() {
+        let mut bageo = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let (_t, s, marker) = script_case(bageo.id());
+        let mut script = Command::new(SH).arg(&s.script).args(s.args()).stdout(Stdio::piped()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let updates = s.pending.parent().unwrap().to_path_buf();
+        assert!(!super::super::close_or_stay(true, false, &updates, Some(&s.new)));
+        let mut status = None;
+        for _ in 0..100 {
+            status = script.try_wait().unwrap();
+            if status.is_some() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "old", "the old Bageo was started again");
+        let still = bageo.try_wait().unwrap().is_none();
+        let _ = bageo.kill();
+        let _ = bageo.wait();
+        let Some(status) = status else {
+            let _ = script.kill();
+            panic!("the script did not give up");
+        };
+        assert!(!status.success());
+        let mut log = String::new();
+        std::io::Read::read_to_string(&mut script.stdout.take().unwrap(), &mut log).unwrap();
+        assert!(log.contains("the update was called off"), "{log}");
+        assert!(still, "Bageo was left running");
+        assert!(std::fs::read_to_string(s.app.join(&s.exe)).unwrap().contains("echo old"), "the app is as it was");
+        assert!(std::fs::symlink_metadata(&s.new).is_err() && !s.old.exists());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!marker.exists(), "nothing started again");
+    }
+
+    /// A link where the script renames to or from is never followed: a link
+    /// as the app kept from before goes as itself, a link as the new copy is
+    /// not swapped in; the folders they point to stay as they were.
+    #[cfg(unix)]
+    #[test]
+    fn the_swap_script_follows_no_link() {
+        for what in ["old", "new"] {
+            let (pid, reaper) = bageo_for("0");
+            reaper.join().unwrap().unwrap();
+            let (t, s, marker) = script_case(pid);
+            let outside = t.d.0.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("keep"), "mine").unwrap();
+            let link = if what == "old" { &s.old } else { &s.new };
+            let _ = std::fs::remove_dir_all(link);
+            std::os::unix::fs::symlink(&outside, link).unwrap();
+            let out = Command::new(SH).arg(&s.script).args(s.args()).output().unwrap();
+            assert!(!out.status.success(), "{what}");
+            let log = String::from_utf8_lossy(&out.stdout);
+            if what == "new" {
+                assert!(log.contains("the new copy is not a folder"), "{log}");
+            }
+            let there: Vec<String> = std::fs::read_dir(&outside).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            assert_eq!(there, ["keep"], "{what}: nothing moved into the folder the link points to");
+            assert_eq!(std::fs::read_to_string(outside.join("keep")).unwrap(), "mine");
+            assert!(std::fs::symlink_metadata(&s.app).unwrap().is_dir(), "{what}");
+            assert!(std::fs::read_to_string(s.app.join(&s.exe)).unwrap().contains("echo old"), "{what}: the app is as it was");
+            assert!(std::fs::symlink_metadata(&s.new).is_err() && std::fs::symlink_metadata(&s.old).is_err(), "{what}");
+            assert!(appears(&marker), "{what}: the old Bageo was started again");
+        }
+    }
+
+    /// Who started Bageo is told by the program file it runs, as the system
+    /// knows it, not by the name it gives itself.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn who_started_bageo_is_told_by_its_program_file_not_its_name() {
+        use std::os::unix::process::CommandExt;
+        let me = exe_of(std::process::id()).unwrap();
+        assert_eq!(std::fs::canonicalize(me).unwrap(), std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
+        let t = setup();
+        let status = t.app.join("Contents").join("MacOS").join(STATUS_EXE);
+        assert!(is_status_app(&status, &t.app));
+        let mut posing = Command::new("/bin/sleep").arg0(&status).arg("10").spawn().unwrap();
+        let exe = exe_of(posing.id());
+        let _ = posing.kill();
+        let _ = posing.wait();
+        let exe = exe.unwrap();
+        assert!(!is_status_app(&exe, &t.app), "{}", exe.display());
+        assert_eq!(exe_of(u32::MAX), None);
     }
 }
