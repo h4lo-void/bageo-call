@@ -85,7 +85,7 @@ h1,h2,h3,p{margin:0}
 .nowrap{white-space:nowrap}
 
 /* ---------- top bar + navigation ---------- */
-.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top{position:sticky;top:0;z-index:30;container:topbar/inline-size;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .top-in{max-width:1180px;margin:0 auto;padding:0 20px;height:var(--top-h);display:flex;align-items:center;gap:12px}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:1.08rem;color:var(--text);text-decoration:none;letter-spacing:-.015em;white-space:nowrap}
 .brand .logo{width:30px;height:30px;flex:0 0 auto;display:block}
@@ -388,10 +388,11 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 
 /* ---------- settings ---------- */
 .set-grid{display:grid;grid-template-columns:196px minmax(0,1fr);gap:24px;align-items:start}
-.snav{position:sticky;top:calc(var(--top-h) + 20px);align-self:start;display:flex;flex-direction:column;gap:2px}
+.snav{position:sticky;top:calc(var(--top-h) + 20px);align-self:start;display:flex;flex-direction:column;gap:2px;max-height:calc(100vh - var(--top-h) - 40px);max-height:calc(100dvh - var(--top-h) - 40px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .snav a{display:flex;align-items:center;padding:8px 12px;border-radius:var(--radius-sm);text-decoration:none;color:var(--muted);font-weight:500;font-size:.93rem}
 .snav a:hover{background:var(--surface2);color:var(--text)}
 .snav a.on{background:var(--nav-active-bg);color:var(--nav-active-fg);font-weight:600}
+.snav a:focus-visible{outline-offset:-2px}
 .group{margin-bottom:16px}
 .group>.pad>h2{font-size:1.06rem;font-weight:650;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .group>.pad>p.desc{color:var(--muted);margin:4px 0 8px;font-size:.92rem}
@@ -651,7 +652,7 @@ dialog .terms li+li{margin-top:8px}
 }
 @media (max-width:900px){
   .set-grid{grid-template-columns:minmax(0,1fr);gap:12px}
-  .snav{position:sticky;top:var(--top-h);z-index:20;flex-direction:row;overflow-x:auto;background:var(--bg);margin:-8px -20px 0;padding:8px 20px;scrollbar-width:none;border-bottom:1px solid var(--line)}
+  .snav{position:sticky;top:var(--top-h);z-index:20;flex-direction:row;max-height:none;overflow-x:auto;overflow-y:hidden;background:var(--bg);margin:-8px -20px 0;padding:8px 20px;scrollbar-width:none;border-bottom:1px solid var(--line)}
   .snav::-webkit-scrollbar{display:none}
   .snav a{white-space:nowrap;padding:6px 13px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface)}
   .snav a.on{box-shadow:none;border-color:var(--line-strong);background:var(--nav-active-bg);color:var(--nav-active-fg)}
@@ -941,12 +942,16 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .beer .sl-pack .btn{position:relative}
 .beer .up-x{min-width:32px;min-height:32px;padding:4px 8px;line-height:1}
 @media (max-width:720px){
-  .pill.up-pill{padding:5px 9px}
-  .pill.up-pill .up-lbl,.pill.up-pill .up-led{display:none}
   .beer .sl-pack .btn::after{content:"";position:absolute;inset:-6px -4px}
   .beer .sl-pack .up-x::after{inset:-6px}
 }
-@media (max-width:520px){
+/* The top bar goes compact by its own width measured in text size (720px and 520px
+   at normal size), so larger text switches earlier and nothing is pushed off the edge. */
+@container topbar (max-width:48rem){
+  .pill.up-pill{padding:5px 9px}
+  .pill.up-pill .up-lbl,.pill.up-pill .up-led{display:none}
+}
+@container topbar (max-width:34.7rem){
   .pill.up-pill{padding:5px 8px;gap:4px}
   .up-pop{position:fixed;top:calc(var(--top-h) + 6px);inset-inline:12px;width:auto;max-width:none}
 }
@@ -954,7 +959,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .up-dlg-head h2{margin:0;min-inline-size:0;overflow-wrap:anywhere}
 .up-dlg-head .up-x{flex:0 0 auto}
 #themeBtn .th-ic{display:none;width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.9}
-@media (max-width:520px){
+@container topbar (max-width:34.7rem){
   .top-in{gap:6px}
   .brand .word{display:none}
   .top-right{flex:1 1 0;justify-content:flex-end;gap:6px}
@@ -2461,7 +2466,7 @@ function bswitch(input) {
   sw.append(input, knob);
   return sw;
 }
-let toastTimer = 0;
+let toastTimer = 0, toastSeq = 0;
 function toast(msg, isErr) {
   const el = $("toast");
   el.textContent = msg;
@@ -2469,6 +2474,13 @@ function toast(msg, isErr) {
   el.classList.add("active");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 5000 : 2600);
+  return ++toastSeq;
+}
+// Takes a toast away while it is still the one showing (an error the next try put right).
+function toastOff(seq) {
+  if (!seq || seq !== toastSeq) return;
+  clearTimeout(toastTimer);
+  $("toast").classList.remove("active");
 }
 // navigator.clipboard only exists on https / localhost; most consoles run on plain http in a LAN.
 async function copyText(text) {
@@ -2951,6 +2963,10 @@ function markSnav(name) {
       // scrollLeft counts from the right edge and runs negative in a right-to-left row
       const rtl = getComputedStyle(nav).direction === "rtl";
       nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 - (rtl ? nav.scrollWidth - nav.clientWidth : 0);
+    } else if (on && nav.scrollHeight > nav.clientHeight) {
+      // A short window with large text: the column scrolls on its own; keep the current one in it.
+      if (a.offsetTop < nav.scrollTop) nav.scrollTop = a.offsetTop;
+      else if (a.offsetTop + a.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = a.offsetTop + a.offsetHeight - nav.clientHeight;
     }
   });
 }
@@ -4050,6 +4066,8 @@ const sms = {
   pending: [], // texts on their way, shown until the agent's answer replaces them
   sending: 0,
   pick: {}, // conversation key → the line picked for it (this page only)
+  hold: "", // the line the text being written goes from: kept while there is text in the box
+  holdName: { v: "", label: "" }, // the held line's name as last seen
 };
 let smsTicks = 0;
 
@@ -4203,6 +4221,7 @@ function smsApplyRoute(arg) {
     sms.pending = [];
     sms.cseq++;
     sms.pick = {};
+    sms.hold = "";
     $("smsText").value = "";
     $("smsTo").value = "";
     smsGrow();
@@ -4404,30 +4423,46 @@ function smsRenderComposer() {
   const lines = smsSendLines();
   const sel = $("smsFrom");
   const values = lines.map(smsLineValue);
+  const labels = lines.map((l) => smsLineLabel(l.serial, l.sub_id, l.number, l.device));
+  // With text in the box the line stays the one it was written for: a phone going
+  // offline or another phone receiving a text does not move it. That line, when it
+  // cannot send now, stays chosen (greyed) and sending waits.
+  const held = smsDraft() ? sms.hold : "";
+  const gone = !!held && !values.includes(held);
+  if (gone) {
+    const [serial, sub] = held.split("|");
+    values.push(held);
+    labels.push(sms.holdName.v === held ? sms.holdName.label : smsLineLabel(serial, sub === "" ? null : Number(sub), "", ""));
+  }
   const picked = sms.pick[smsPickKey()];
   const reply = c && c.reply ? smsLineValue(c.reply) : "";
   const got = smsReceivedLine(lines);
   const gotValue = got ? smsLineValue(got) : "";
-  const want = values.includes(picked) ? picked : values.includes(gotValue) ? gotValue : values.includes(reply) ? reply : values[0] || "";
-  const labels = lines.map((l) => smsLineLabel(l.serial, l.sub_id, l.number, l.device));
-  const same = sel.options.length === lines.length && [...sel.options].every((o, i) => o.value === values[i] && o.textContent === labels[i]);
+  const want = held || (values.includes(picked) ? picked : values.includes(gotValue) ? gotValue : values.includes(reply) ? reply : values[0] || "");
+  const same = sel.options.length === values.length && [...sel.options].every((o, i) => o.value === values[i] && o.textContent === labels[i] && o.disabled === (gone && i === values.length - 1));
   if (!same) {
     clear(sel);
-    lines.forEach((l, i) => sel.append(h("option", { value: values[i], text: labels[i] })));
+    values.forEach((v, i) => sel.append(h("option", { value: v, text: labels[i], disabled: gone && i === values.length - 1 })));
   }
   if (sel.value !== want) sel.value = want;
-  sel.disabled = !lines.length;
-  note.textContent = lines.length ? "" : t("sms_no_line");
-  note.hidden = !!lines.length;
+  if (!held && want && smsDraft() && (op.isNew || c)) sms.hold = want;
+  // Its name as last seen, for when it goes (a phone that left takes its SIM's number along).
+  if (sms.hold && !gone && values.includes(sms.hold)) sms.holdName = { v: sms.hold, label: labels[values.indexOf(sms.hold)] };
+  sel.disabled = !lines.length && !gone;
+  const why = !gone ? "" : lines.some((l) => l.serial === held.split("|")[0]) ? "sms_err_sim_not_found" : "sms_err_offline";
+  note.textContent = why ? t(why) : lines.length ? "" : t("sms_no_line");
+  note.hidden = !why && !!lines.length;
   smsUpdateSend();
 }
+function smsDraft() { return !!$("smsText").value.trim(); }
 function smsUpdateSend() {
   const op = sms.open;
   const n = textLen($("smsText").value);
   $("smsCount").textContent = n + "/500";
   $("smsCount").hidden = n <= 400;
   const noTo = !!(op && op.isNew) && !$("smsTo").value.trim();
-  $("smsSend").disabled = sms.sending > 0 || !smsSendLines().length || noTo;
+  const from = $("smsFrom").value;
+  $("smsSend").disabled = sms.sending > 0 || !smsSendLines().some((l) => smsLineValue(l) === from) || noTo;
 }
 async function smsSubmit() {
   const op = sms.open;
@@ -4443,6 +4478,7 @@ async function smsSubmit() {
   sms.pending.push(temp);
   sms.sending++;
   $("smsText").value = "";
+  sms.hold = "";
   smsGrow();
   smsRenderConvo(true, "bottom");
   try {
@@ -4460,7 +4496,7 @@ async function smsSubmit() {
     loadSmsThreads();
   } catch (e) {
     sms.pending = sms.pending.filter((p) => p !== temp);
-    if (sms.open === op && !$("smsText").value) { $("smsText").value = text; smsGrow(); }
+    if (sms.open === op && !$("smsText").value) { $("smsText").value = text; sms.hold = smsLineValue(line); smsGrow(); }
     if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : failText("err_try_again", e), true);
     if (sms.open === op) smsRenderConvo(true);
   } finally {
@@ -4558,9 +4594,20 @@ $("smsText").addEventListener("keydown", (e) => {
   e.preventDefault();
   smsSubmit();
 });
-$("smsText").addEventListener("input", () => { smsGrow(); smsUpdateSend(); });
+$("smsText").addEventListener("input", () => {
+  smsGrow();
+  // The first letters fix the line the text goes from; an empty box follows the conversation again.
+  const had = !!sms.hold;
+  if (!smsDraft()) sms.hold = "";
+  if (had !== smsDraft()) smsRenderComposer();
+  else smsUpdateSend();
+});
 $("smsTo").addEventListener("input", smsUpdateSend);
-$("smsFrom").addEventListener("change", () => { sms.pick[smsPickKey()] = $("smsFrom").value; });
+$("smsFrom").addEventListener("change", () => {
+  sms.pick[smsPickKey()] = $("smsFrom").value;
+  if (smsDraft()) sms.hold = $("smsFrom").value;
+  smsRenderComposer();
+});
 
 // ---------------------------------------------------------------- contacts
 // Caller ID → {id, name} for the calls on the list (the agent matches a number
@@ -7070,6 +7117,7 @@ let upAutoOnce = false;
 let upMenuOpen = false;
 let upDoneTimer = 0;
 let lpBusy = false;
+let skipErrToast = 0; // the "did not work" toast of a skip, taken away once a retry works
 // The Bageo row whose setup started: Bageo closes and opens again.
 let upRestartId = "";
 const upManualLangs = new Set();
@@ -7115,7 +7163,8 @@ function upPositionMenu() {
   if (!menu || !pill || menu.hidden) return;
   menu.style.insetInlineStart = "";
   menu.style.insetInlineEnd = "";
-  if (window.matchMedia("(max-width:520px)").matches) return;
+  // The compact top bar pins it across the window (the style decides, by the bar's width).
+  if (getComputedStyle(menu).position === "fixed") return;
   const r = menu.getBoundingClientRect();
   const vw = document.documentElement.clientWidth;
   if (r.right > vw - 12 || r.left < 12) {
@@ -7501,6 +7550,7 @@ async function upDismiss() {
     }
   }
   upSkipErr = false;
+  toastOff(skipErrToast);
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -7614,9 +7664,10 @@ async function lpDismiss(offer) {
   lpBusy = false;
   if (!saved) {
     lpRender();
-    if (saved === false) toast(t("up_failed"), true);
+    if (saved === false) skipErrToast = toast(t("up_failed"), true);
     return;
   }
+  toastOff(skipErrToast);
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
@@ -10597,11 +10648,15 @@ function erLiveBox(e) {
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph"), "aria-label": t("er_tell") });
   const sayBtn = h("button", { type: "submit", class: "btn", text: t("er_send") });
+  // Each edit counts: the box is emptied after sending only when nothing was typed
+  // meanwhile (the same words typed again are a new message, kept).
+  let edits = 0;
+  sayIn.addEventListener("input", () => { edits++; });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
-    const sent = sayIn.value;
-    const text = sent.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn)) && sayIn.value === sent) sayIn.value = "";
+    const at = edits;
+    const text = sayIn.value.trim();
+    if (text && (await erSay(e.id, text, "", sayBtn)) && edits === at) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";

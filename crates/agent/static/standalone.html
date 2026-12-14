@@ -2650,7 +2650,7 @@ function fmtEventWhen(ev) {
   return b && b > a && f.formatRange ? f.formatRange(a, b) : f.format(a);
 }
 
-let toastTimer = 0;
+let toastTimer = 0, toastSeq = 0;
 function toast(msg, isErr) {
   const el = $("toast");
   el.textContent = msg;
@@ -2658,6 +2658,13 @@ function toast(msg, isErr) {
   el.classList.add("active");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 4200 : 2300);
+  return ++toastSeq;
+}
+// Takes a toast away while it is still the one showing (an error the next try put right).
+function toastOff(seq) {
+  if (!seq || seq !== toastSeq) return;
+  clearTimeout(toastTimer);
+  $("toast").classList.remove("active");
 }
 
 // A Beer CSS switch round a checkbox: the track, the handle, and the tick shown while on.
@@ -5940,11 +5947,15 @@ function erLiveBox(e) {
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph") });
   const sayBtn = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
+  // Each edit counts: the box is emptied after sending only when nothing was typed
+  // meanwhile (the same words typed again are a new message, kept).
+  let edits = 0;
+  sayIn.addEventListener("input", () => { edits++; });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
-    const sentRaw = sayIn.value;
-    const text = sentRaw.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn)) && sayIn.value === sentRaw) sayIn.value = "";
+    const at = edits;
+    const text = sayIn.value.trim();
+    if (text && (await erSay(e.id, text, "", sayBtn)) && edits === at) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
@@ -9027,6 +9038,7 @@ let upBusy = false;
 let upAutoOnce = false;
 let upDoneTimer = 0;
 let lpBusy = false;
+let skipErrToast = 0; // the "did not work" toast of a skip, taken away once a retry works
 // The Bageo row whose setup started: Bageo closes and opens again.
 let upRestartId = "";
 const upManualLangs = new Set();
@@ -9467,11 +9479,12 @@ async function upDismiss() {
     upBusy = false;
     if (!ok) {
       for (const id of ids) upRowErr.set(id, t("up_failed"));
-      toast(t("up_failed"), true);
+      skipErrToast = toast(t("up_failed"), true);
       upRender(true);
       return;
     }
   }
+  toastOff(skipErrToast);
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -9573,9 +9586,10 @@ async function lpDismiss(offer) {
   lpBusy = false;
   if (!saved) {
     lpRender();
-    if (saved === false) toast(t("up_failed"), true);
+    if (saved === false) skipErrToast = toast(t("up_failed"), true);
     return;
   }
+  toastOff(skipErrToast);
   upManualLangs.delete(offer.lang);
   if (S) {
     S.dismissed_pack_prompts = [...new Set([...(S.dismissed_pack_prompts || []), offer.id])];
