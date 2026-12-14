@@ -905,6 +905,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .beer .bsw{min-block-size:56px;padding-block:10px;font-size:inherit}
 .beer .bsw b{font-weight:600;font-size:inherit}
 .beer .bsw small{font-size:.87rem}
+#sheets dialog{min-inline-size:0;max-inline-size:calc(100vw - 24px);max-inline-size:calc(100dvw - 24px)}
 #sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end}
 #sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
 .beer .btn{border-radius:999px}
@@ -949,7 +950,21 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   .up-pop{position:fixed;top:calc(var(--top-h) + 6px);inset-inline:12px;width:auto;max-width:none}
 }
 .up-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.up-dlg-head h2{margin:0}
+.up-dlg-head h2{margin:0;min-inline-size:0;overflow-wrap:anywhere}
+.up-dlg-head .up-x{flex:0 0 auto}
+#themeBtn .th-ic{display:none;width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.9}
+@media (max-width:520px){
+  .top-in{gap:6px}
+  .brand .word{display:none}
+  .top-right{flex:1 1 0;justify-content:flex-end;gap:6px}
+  .cb-short{flex:1 1 4.5rem;width:auto;max-width:9.5rem;min-inline-size:0}
+  .cb-short .cb-input{padding-inline:8px 24px;min-inline-size:0}
+  .cb-short::after{inset-inline-end:9px}
+  .cb-short .cb-list{position:fixed;inset-inline:12px;top:calc(var(--top-h) + 6px);width:auto;max-width:none}
+  #themeBtn{padding-inline:10px;min-inline-size:40px;display:inline-flex;align-items:center;justify-content:center}
+  #themeBtn .th-tx{display:none}
+  #themeBtn .th-ic{display:block}
+}
 </style>
 </head>
 <body>
@@ -987,7 +1002,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
       </div>
       <button type="button" class="pill" id="pillLine" data-i18n-title="pill_title" aria-live="polite"><span class="led"></span><span id="pillText">…</span></button>
       <select class="lang" id="langSel" data-i18n-aria="lang_label"></select>
-      <button type="button" class="btn sm" id="themeBtn" data-i18n-aria="theme_toggle" data-i18n-title="theme_toggle"></button>
+      <button type="button" class="btn sm" id="themeBtn" data-i18n-aria="theme_toggle" data-i18n-title="theme_toggle"><svg class="th-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg><span class="th-tx"></span></button>
     </div>
   </div>
 </header>
@@ -2737,7 +2752,7 @@ $("netRetry").addEventListener("click", () => {
 // ---------------------------------------------------------------- theme + language switchers
 function renderThemeBtn() {
   const dark = document.documentElement.dataset.theme === "dark";
-  $("themeBtn").textContent = t(dark ? "theme_light" : "theme_dark");
+  $("themeBtn").querySelector(".th-tx").textContent = t(dark ? "theme_light" : "theme_dark");
 }
 $("themeBtn").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -6921,6 +6936,7 @@ const upUpdatingIds = new Set();
 const upDoneIds = new Set();
 const upRowErr = new Map();
 const upHowIds = new Set();
+let upSkipErr = false;
 
 function upLangName(code) {
   const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
@@ -7047,6 +7063,7 @@ function upRenderPanel() {
     }
     list.append(row);
   }
+  if (upSkipErr) list.append(h("div", { class: "up-row-detail err", role: "alert", text: t("up_skip_failed") }));
   const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
   if (applyItems.length >= 2) {
     foot.append(h("button", { type: "button", class: "btn sm", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));
@@ -7065,6 +7082,7 @@ function upRender() {
     upUpdatingIds.clear();
     upHowIds.clear();
     upRowErr.clear();
+    upSkipErr = false;
     upCloseMenu(false);
     anchor.hidden = true;
     return;
@@ -7235,6 +7253,7 @@ async function upApply(applyItems) {
   }
   const ids = applyItems.map((it) => it.id).filter(Boolean);
   if (!ids.length) return;
+  upSkipErr = false;
   // Bageo itself: the backup reminder every time; the data: until it was seen once.
   const hasBageo = applyItems.some((it) => it.kind === "bageo");
   const hasData = applyItems.some((it) => it.kind !== "lang" && it.kind !== "bageo");
@@ -7294,6 +7313,7 @@ async function upApply(applyItems) {
       await exSyncMenus();
       tsArtReset();
     }
+    if (!updatedIds.size && results.some((r) => r.result === "skipped")) await upRefresh();
     if (updatedIds.size && !failedIds.size) toast(t("up_done"));
     if (updatedIds.size) {
       const doneList = [...updatedIds];
@@ -7323,6 +7343,23 @@ async function upDismiss() {
   upDoneIds.clear();
   const items = Array.isArray(upState.items) ? upState.items : [];
   const ids = items.map((it) => it.id).filter(Boolean);
+  if (ids.length) {
+    upSkipErr = false;
+    upBusy = true;
+    upRender();
+    let saved = false;
+    try {
+      const r = await api("/updates/dismiss", jsonBody("POST", { ids }));
+      saved = !(r && r.ok === false);
+    } catch (_) {}
+    upBusy = false;
+    if (!saved) {
+      upSkipErr = true;
+      upRender();
+      return;
+    }
+  }
+  upSkipErr = false;
   for (const it of items) {
     if (it.kind === "lang" && it.code) {
       upManualLangs.delete(it.code);
@@ -7333,9 +7370,6 @@ async function upDismiss() {
   upRender();
   lpRender();
   if ($("pillLine") && !$("pillLine").hidden) $("pillLine").focus();
-  if (ids.length) {
-    try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
-  }
 }
 // Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
 function upSafeUrl(u) {
@@ -10412,8 +10446,9 @@ function erLiveBox(e) {
   const sayBtn = h("button", { type: "submit", class: "btn", text: t("er_send") });
   const say = h("form", { class: "er-say", onsubmit: async (ev) => {
     ev.preventDefault();
-    const text = sayIn.value.trim();
-    if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
+    const sent = sayIn.value;
+    const text = sent.trim();
+    if (text && (await erSay(e.id, text, "", sayBtn)) && sayIn.value === sent) sayIn.value = "";
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
