@@ -1732,6 +1732,76 @@ pub(crate) fn forget(id: &str) {
     if let Ok(mut m) = remembered().lock() {
         m.remove(id);
     }
+    if let Ok(mut c) = closed().lock() {
+        c.remove(id);
+    }
+}
+
+/// Closed tag of each call still going on. A softer label stays closed; scam
+/// shows once more. Forgotten with the call.
+fn closed() -> &'static Mutex<HashMap<String, String>> {
+    static MAP: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// True when [tag] should still be on screen after [dismissed] was closed.
+/// Same rule as the phone's `VerdictBanner.showAfterDismiss`.
+pub fn show_after_dismiss(dismissed: Option<&str>, tag: &str) -> bool {
+    if tag.is_empty() {
+        return false;
+    }
+    match dismissed {
+        None | Some("") => true,
+        Some(TAG_SCAM) => false,
+        Some(_) => tag == TAG_SCAM,
+    }
+}
+
+/// Close [tag] for this call only. False when this call has no label, or [tag]
+/// is not one of the three.
+pub fn dismiss(id: &str, closed_tag: &str) -> bool {
+    if id.is_empty() || !matches!(closed_tag, TAG_SCAM | TAG_SALES | TAG_STALL) {
+        return false;
+    }
+    let Ok(mem) = remembered().lock() else {
+        return false;
+    };
+    if !mem.contains_key(id) {
+        return false;
+    }
+    drop(mem);
+    let Ok(mut c) = closed().lock() else {
+        return false;
+    };
+    c.insert(id.to_string(), closed_tag.to_string());
+    true
+}
+
+/// The short label to show for [j] on call [id], after a close. Empty when
+/// there is none, or it stays closed. This is the code (`scam` / `sales` /
+/// `stall_list`), not the long headline: every screen maps it to `vb_*`.
+pub fn label_of(id: &str, j: &ScamJudgement) -> &'static str {
+    let Some(code) = tag(j) else {
+        return "";
+    };
+    let hid = closed().lock().ok().and_then(|c| c.get(id).cloned());
+    if show_after_dismiss(hid.as_deref(), code) {
+        code
+    } else {
+        ""
+    }
+}
+
+/// The label to show for `id`, or empty when there is none or it was closed.
+pub fn shown_tag(id: &str) -> &'static str {
+    let Ok(mem) = remembered().lock() else {
+        return "";
+    };
+    let Some(j) = mem.get(id).cloned() else {
+        return "";
+    };
+    drop(mem);
+    label_of(id, &j)
 }
 
 /// The label to show for `id`, or empty when there is none.
@@ -1747,12 +1817,15 @@ pub fn judgement(id: &str) -> Option<ScamJudgement> {
     remembered().lock().ok()?.get(id).cloned()
 }
 
-/// Control-channel notice. `tag` is empty when the call was let go again.
+/// Control-channel notice. `tag` is the judgement (empty when let go again).
+/// `label` is what to show now: empty when that tag was closed, `scam` again
+/// after a softer close. Older apps ignore `label`.
 pub fn notice(id: &str, j: &ScamJudgement) -> Value {
     json!({
         "type": "call_verdict",
         "call_id": id,
         "tag": tag(j).unwrap_or(""),
+        "label": label_of(id, j),
         "kind": j.kind,
         "source": j.source,
         "typology": j.typology,

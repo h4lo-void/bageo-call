@@ -649,12 +649,23 @@ async fn live(
             c.scam = Some(j);
         }
     }
+    // `label` is the short tag to show now (empty when closed). Not a stored field.
+    let calls_json: Vec<Value> = calls
+        .iter()
+        .map(|c| {
+            let mut v = serde_json::to_value(c).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("label".into(), json!(crate::live_feed::shown_tag(&c.id)));
+            }
+            v
+        })
+        .collect();
     let contacts_by_number = crate::contacts::names_for(&state.contacts, &calls);
     let control_serials = state.control.connected_serials().await;
     Json(json!({
         "ok": true,
         "count": calls.len(),
-        "calls": calls,
+        "calls": calls_json,
         "contacts_by_number": contacts_by_number,
         "control_idle_clients": control_serials.len(),
         "control_idle_serials": control_serials,
@@ -858,8 +869,62 @@ async fn call_live(
         "dialogue": dialogue,
         "lang": crate::locale::notify_lang().code(),
         "tag": crate::live_feed::tag_code(&rec.id),
+        "label": crate::live_feed::shown_tag(&rec.id),
     }))
     .into_response()
+}
+
+/// Body of `POST /api/call/{id}/label-dismiss`: `{"tag":"scam"|"sales"|"stall_list"}`.
+fn parse_label_dismiss(body: &[u8]) -> Result<&'static str, &'static str> {
+    let v: Value = serde_json::from_slice(body).map_err(|_| "bad_request")?;
+    match v.get("tag").and_then(Value::as_str) {
+        Some("scam") => Ok("scam"),
+        Some("sales") => Ok("sales"),
+        Some("stall_list") => Ok("stall_list"),
+        _ => Err("invalid_tag"),
+    }
+}
+
+/// `POST /api/call/{id}/label-dismiss`: close this call's short label. Scam
+/// shows once more if a softer label was closed. The phone is told at once.
+async fn call_label_dismiss(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if !task_id_safe(&id) {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid call id");
+    }
+    let tag = match parse_label_dismiss(&body) {
+        Ok(t) => t,
+        Err(code) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                code,
+                "the body must be {\"tag\": \"scam\" | \"sales\" | \"stall_list\"}",
+            );
+        }
+    };
+    if !crate::live_feed::dismiss(&id, tag) {
+        return api_error(StatusCode::NOT_FOUND, "not_live", "this call has no label now");
+    }
+    if let Some(j) = crate::live_feed::judgement(&id) {
+        if let Some(rec) = state.store.get(&id).await {
+            if !rec.serial.is_empty() {
+                let n = crate::live_feed::notice(&id, &j);
+                let _ = crate::call_flow::run_end::send_call_verdict(&state.control, &rec.serial, &n).await;
+            }
+        }
+    }
+    Json(json!({ "ok": true, "label": crate::live_feed::shown_tag(&id) })).into_response()
 }
 
 
@@ -8045,6 +8110,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/calls/clear", post(calls_clear))
         .route("/api/call/{id}/event.ics", get(call_event_ics))
         .route("/api/call/{id}/scam-feedback", post(call_scam_feedback))
+        .route("/api/call/{id}/label-dismiss", post(call_label_dismiss))
         .route("/api/call/{id}/translate", get(call_translate_get).post(call_translate))
         .route("/api/call/{id}/live", get(call_live))
         .route("/api/call/{id}/live/translate", post(call_live_translate))

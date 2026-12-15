@@ -16,13 +16,16 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.text.BidiFormatter
+import com.pixelcallai.streamer.CallAudioService
 import com.pixelcallai.streamer.R
+import com.pixelcallai.streamer.VerdictBanner
 
 /**
  * The expanded call card: conversation, translation, the AI's verdict, the
@@ -38,13 +41,16 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         fun sendNote(text: String): Boolean
         fun setTranslate(on: Boolean)
         fun wantFocus()
+        fun labelClosed()
     }
 
     private val dp = resources.displayMetrics.density
     private val who: TextView
     private val state: TextView
     private val translate: TextView
+    private val verdictRow: LinearLayout
     private val verdict: TextView
+    private val verdictClose: Button
     private val feedScroll: ScrollView
     private val feed: LinearLayout
     private val notice: TextView
@@ -63,7 +69,15 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         who = findViewById(R.id.ov_who)
         state = findViewById(R.id.ov_state)
         translate = findViewById(R.id.ov_translate)
+        verdictRow = findViewById(R.id.ov_verdict_row)
         verdict = findViewById(R.id.ov_verdict)
+        verdictClose = findViewById(R.id.ov_verdict_close)
+        verdictClose.setOnClickListener {
+            val id = LiveCallHub.state()?.recordId ?: return@setOnClickListener
+            val snap = VerdictBanner.visible(id) ?: return@setOnClickListener
+            CallAudioService.dismissLabel(snap.callId, snap.tag)
+            actions.labelClosed()
+        }
         feedScroll = findViewById(R.id.ov_feed_scroll)
         feed = findViewById(R.id.ov_feed)
         notice = findViewById(R.id.ov_notice)
@@ -124,19 +138,23 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         who.text = bidi.unicodeWrap(name)
         state.text = l(if (s.aiSpeaking) "ai_speaking" else "ai_listening")
 
-        val v = s.verdict
-        if (v != null && v.headline.isNotBlank()) {
-            verdict.visibility = VISIBLE
-            verdict.text = listOfNotNull(v.headline, v.advice?.takeIf { it.isNotBlank() }).joinToString(" · ")
-            verdict.setTextColor(
-                when (tint) {
-                    CapsuleTint.SCAM -> 0xFFFFB4A8.toInt()
-                    CapsuleTint.URGENT -> 0xFFFFD08A.toInt()
-                    CapsuleTint.NORMAL -> 0xCCFFFFFF.toInt()
-                },
-            )
+        val mode = VerdictBanner.callScreen(s.recordId, s.verdict?.kind)
+        if (mode == null) {
+            verdictRow.visibility = GONE
+        } else if (mode == VerdictBanner.SCENARIO) {
+            val v = s.verdict
+            val line = listOfNotNull(v?.headline?.takeIf { it.isNotBlank() }, v?.advice?.takeIf { it.isNotBlank() }).joinToString(" · ")
+            verdictRow.visibility = if (line.isBlank()) GONE else VISIBLE
+            verdictClose.visibility = GONE
+            verdict.text = line
+            verdict.setTextColor(if (tint == CapsuleTint.URGENT) 0xFFFFD08A.toInt() else 0xCCFFFFFF.toInt())
         } else {
-            verdict.visibility = GONE
+            verdictRow.visibility = VISIBLE
+            verdictClose.visibility = VISIBLE
+            verdict.text = VerdictBanner.words(context, mode)
+            val ink = if (mode == VerdictBanner.SCAM) 0xFFFFB4A8.toInt() else 0xFFFFD08A.toInt()
+            verdict.setTextColor(ink)
+            verdictClose.setTextColor(ink)
         }
 
         translateOn = !s.translateDismissed

@@ -815,6 +815,10 @@ object FloatSurface : LiveSurface {
         override fun wantFocus() {
             takeFocus()
         }
+
+        override fun labelClosed() {
+            app?.let { render(it, LiveCallHub.state()) }
+        }
     }
 
     /** Catches the back key and touches outside the card, which fold it back. */
