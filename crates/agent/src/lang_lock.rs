@@ -9,8 +9,12 @@
 //! ([CallLanguage::with_base]). The call moves between them on one clear turn of
 //! the caller's ([crate::urgency::read_language]). The caller's first turn that
 //! has content, when it is one whole clear sentence in a single other language,
-//! moves the call there at once; after that, any other language only when it is
-//! certain the caller speaks it: two turns in a row of whole, clear sentences
+//! moves the call there at once. The model reads the same rule in the call's
+//! prompt (`auto_language_note` in every session that follows the caller:
+//! answered, stalled, rotated, dialed): it answers that sentence in the
+//! caller's language itself, since a note can only reach its next reply.
+//! After that, any other language only when it is certain the caller speaks
+//! it: two turns in a row of whole, clear sentences
 //! in it, or a plain request ("Can you speak English?", 「可以講中文嗎」,
 //! [asks_for_language]). One or two words (a "Sí", an "Oi", 「喂」), a greeting,
 //! a few foreign words, a name, a line not read clearly, a turn in two languages

@@ -2341,9 +2341,9 @@ mod tests {
         assert!(zh.contains("不給個資") && zh.contains("銀行核對刷卡") && zh.contains("自己翻成那種語言講"), "{zh}");
         let en_held = pack(Lang::En);
         let en = en_held.auto_language_note.as_str();
-        assert!(en.contains("[Caller speaks another language]") && en.contains("a hello or stray word is no switch"), "{en}");
-        assert!(en.contains("never switch on your own or mix languages"), "{en}");
-        assert!(en.contains("when asked for a language (any number)") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
+        assert!(en.contains("[Caller speaks another language]") && en.contains("not for a hello or stray word"), "{en}");
+        assert!(en.contains("never mix"), "{en}");
+        assert!(en.contains("switch only on a system note or when asked (any number)"), "{en}");
         assert!(en.contains("a bank checking a card charge"), "{en}");
         // An opening in another language keeps to it; the owner's language, said
         // clearly, takes the call back. Every language names its own.
@@ -2361,6 +2361,115 @@ mod tests {
         assert!(language_switch_note(Lang::En, None, false, None).contains("another language"));
         assert!(has_caller_language_note(&format!("x{}", pack(Lang::Ko).auto_language_note)));
         assert!(!has_caller_language_note("x"));
+    }
+
+    /// A line in which the speaker says they cannot speak or follow a language
+    /// (or that one is easier): Chinese, English, Japanese, Korean, Spanish,
+    /// French, German and Portuguese ways of saying it, with a word for a
+    /// language or a language's name in the same sentence.
+    fn declines_a_language(text: &str) -> bool {
+        const CANNOT: &[&str] = &[
+            "聽不懂", "听不懂", "不會講", "不会讲", "不太會", "不太会", "講不好", "讲不好", "不太通", "不懂", "比較方便", "比较方便",
+            "can't speak", "cannot speak", "can't understand", "cannot understand", "can't follow", "cannot follow", "don't speak",
+            "do not speak", "don't understand", "do not understand", "not good at",
+            "話せません", "わかりません", "分かりません", "苦手", "못해요", "못 해요", "몰라요", "잘 못",
+            "no hablo", "no entiendo", "ne parle pas", "ne comprends pas", "spreche kein", "verstehe kein", "não falo", "não entendo",
+        ];
+        const LANGUAGE: &[&str] = &[
+            "語", "语", "外文", "中文", "英文", "日文", "韓文", "韩文", "法文", "德文", "language", "english", "spanish", "chinese",
+            "언어", "어", "idioma", "español", "chino", "langue", "chinois", "anglais", "sprache", "spanisch", "chinesisch",
+            "língua", "espanhol", "chinês",
+        ];
+        text.split(|c: char| matches!(c, '。' | '！' | '？' | '；' | '.' | '!' | '?' | ';' | '\n'))
+            .map(str::to_lowercase)
+            .any(|s| CANNOT.iter().any(|w| s.contains(w)) && LANGUAGE.iter().any(|w| s.contains(w)))
+    }
+
+    #[test]
+    fn a_line_that_declines_a_language_is_told_in_every_language() {
+        for line in [
+            "喂，你好。不好意思，我對西班牙語實在是不太通耶，我們還是講中文比較方便喔。",
+            "我不太會講英文，你可以講中文嗎？",
+            "Sorry, I don't speak Spanish very well, can we talk in English?",
+            "すみません、スペイン語はあまり話せません。",
+            "죄송해요, 스페인어는 잘 못해요.",
+            "Lo siento, no hablo bien chino.",
+            "Désolé, je ne parle pas bien chinois.",
+            "Entschuldigung, ich spreche kein Spanisch.",
+            "Desculpe, não falo espanhol.",
+            "ขอโทษค่ะ I cannot speak Thai language well.",
+        ] {
+            assert!(declines_a_language(line), "{line}");
+        }
+        for line in [
+            "我聽不懂你剛剛說的地址，可以再說一次嗎？",
+            "Sí, claro, puede dejarlo en la portería y lo recojo después.",
+            "Okay, which charge are you talking about, and how much was it?",
+            "I don't understand which payment you mean.",
+            "はい、午前中は家にいます。よろしくお願いします。",
+            "네, 오전에는 집에 있을 거예요. 감사합니다.",
+            "ได้ค่ะ ฝากไว้ที่นิติบุคคลได้เลยค่ะ ขอบคุณค่ะ",
+        ] {
+            assert!(!declines_a_language(line), "{line}");
+        }
+    }
+
+    /// One rule tells the model how a call's language goes, in every prompt a
+    /// call can get (as the owner or the assistant, before and after it is
+    /// judged sales / scam and in the slimmed stall session, a call-back, an
+    /// errand), in each language the instructions are written in: the opening
+    /// is a guess, the caller's first whole sentence decides at once, and no
+    /// language the caller speaks is declined. Nothing else in those prompts
+    /// says a caller's language may go unanswered. An opening in another
+    /// language leaves the rest to that rule instead of saying it again.
+    #[test]
+    fn the_call_language_rule_lets_the_first_sentence_decide_and_declines_no_language() {
+        let first_turn = |lang: Lang| -> String {
+            if zh_ins(lang) {
+                zh_text(lang, "你這一句就直接用他的語言回，不用等系統提示".to_string())
+            } else {
+                "Answer the caller's first sentence in its language at once".to_string()
+            }
+        };
+        let none_declined = |lang: Lang| -> String {
+            if zh_ins(lang) {
+                zh_text(lang, "不要說自己不會講、講不好或聽不懂那種語言".to_string())
+            } else {
+                "Never say you can't speak it".to_string()
+            }
+        };
+        for lang in locale::ALL {
+            let rule = pack(lang).auto_language_note.trim().to_string();
+            assert!(rule.contains(&first_turn(lang)) && rule.contains(&none_declined(lang)), "{lang:?}: {rule}");
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let mut c = ctx(lang, assistant, stall);
+                    c.auto_language = true;
+                    let p = build(&c);
+                    assert!(p.contains(&rule), "{lang:?} {assistant} {stall:?}: {p}");
+                    let rest = p.replace(&rule, "");
+                    assert!(!declines_a_language(&rest), "{lang:?} {assistant} {stall:?}: {rest}");
+                    if stall == StallPrompt::Full {
+                        for typology in ["fake_bank_installment", "telecom_energy_sales", "investment_group", ""] {
+                            let (slim, _) = crate::stall_script::slim_stall_prompt(&p, typology);
+                            assert!(slim.contains(&rule), "{lang:?} {assistant} {typology}: {slim}");
+                            assert!(!declines_a_language(&slim.replace(&rule, "")), "{lang:?} {assistant} {typology}: {slim}");
+                        }
+                    }
+                }
+                for other in locale::ALL.iter().copied().filter(|o| *o != lang && !(o.is_zh() && lang.is_zh())) {
+                    let k = kick_open(lang, assistant, Some(other));
+                    let header = if zh_ins(lang) { zh_text(lang, "【對方講別的語言】".to_string()) } else { "[Caller speaks another language]".to_string() };
+                    assert!(k.contains(&header), "{lang:?} -> {other:?} {assistant}: {k}");
+                    assert!(!declines_a_language(&k), "{lang:?} -> {other:?} {assistant}: {k}");
+                }
+            }
+        }
+        let en_rule = pack(Lang::En).auto_language_note.trim().to_string();
+        for dialed in [with_caller_language_note("x", Lang::En), with_errand_language_note("x", Lang::En)] {
+            assert!(dialed.contains(&first_turn(Lang::En)) && dialed.contains(&none_declined(Lang::En)), "{dialed}");
+            assert!(dialed.contains(&en_rule), "{dialed}");
+        }
     }
 
     fn ctx(lang: Lang, assistant: bool, stall: StallPrompt) -> Ctx<'static> {
@@ -3021,6 +3130,14 @@ mod tests {
         "\nWhen the caller asks you to do something hands-on, you want to go along but keep not quite managing it; never say \"please wait\" or \"let me check\".",
     ];
 
+    /// The stalling blocks' exception for a caller in a language the AI would
+    /// not follow, as it is now and as it was: it went (every supported
+    /// language is followed, none is declined).
+    const STALL_LANGUAGE_EXCEPTION: [(&str, &str); 2] = [
+        ("（一直自己講、叫你按鍵），不用追問", "（一直自己講、叫你按鍵）或講外語聽不懂的，不用追問"),
+        ("tells you to press keys) needs no questions", "tells you to press keys) or is in a language you cannot follow needs no questions"),
+    ];
+
     /// With the setting at its default the prompts are main's to the byte, in
     /// all nine languages, built-in prompt and own: answering as the owner on
     /// a normal and a stalled call (the stalled one still never admits being an
@@ -3042,6 +3159,9 @@ mod tests {
                 let mut p = build(c).replacen(pack(c.lang).off_topic_guard.as_str(), "", 1);
                 for s in STALL_HANDS_ON {
                     p = p.replacen(s, "", 1).replacen(&to_cn(s), "", 1);
+                }
+                for (now, was) in STALL_LANGUAGE_EXCEPTION {
+                    p = p.replacen(now, was, 1).replacen(&to_cn(now), &to_cn(was), 1);
                 }
                 format!("{:x}", Sha256::digest(p.as_bytes()))
             };
@@ -3987,7 +4107,7 @@ mod tests {
         assert!(note_cn.contains("粤语算别的语言") || note_cn.contains("粤语"), "{note_cn}");
         for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::De] {
             let note = pack(lang).auto_language_note.clone();
-            assert!(note.contains("Hokkien/Hakka→Mandarin; Cantonese in whole sentences→follow."), "{lang:?} {note}");
+            assert!(note.contains("Hokkien/Hakka→Mandarin; Cantonese sentences→follow."), "{lang:?} {note}");
         }
         assert!(!dialect_note(r("my"), Lang::En).is_empty());
         for r in [r("us"), r("jp"), r("de"), r("ch"), r("pt"), r("ca")] {
@@ -4056,7 +4176,7 @@ mod tests {
         }
         let us_held = pack(Lang::En);
         let us = us_held.auto_language_note.as_str();
-        assert!(us.contains("when asked for a language (any number)"), "{us}");
+        assert!(us.contains("when asked (any number)"), "{us}");
         let tw_held = pack(Lang::ZhTw);
         let tw = tw_held.auto_language_note.as_str();
         assert!(tw.contains("請你改講") && tw.contains("不管本地號碼、隱藏號碼或國外號碼"), "{tw}");

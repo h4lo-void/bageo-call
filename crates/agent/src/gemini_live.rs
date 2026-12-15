@@ -4050,6 +4050,9 @@ fn history_turns_with_note(
     let note = if stall { &p.history_note_stall } else { &p.history_note };
     let note = match call {
         Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect, cantonese, region).trim_start()),
+        // The stalling note says nothing of the language by itself: a call held in
+        // a language without a setting is named the way every mid-call note does.
+        None if stall => format!("{note}{}", crate::prompts::other_call_language_note(pack_lang).trim_start()),
         None => note.clone(),
     };
     // Kept apart from the caller's first line by a space (Latin notes run into it otherwise).
@@ -13274,7 +13277,7 @@ mod kick_golden_tests {
 
     fn zh_local(lang: &str, hello: &str, again: &str) -> String {
         format!(
-            "【系統指令·不是對方說的話】電話剛接起來：開場這一句改用{lang}，不照【接起來】寫的開頭。像平常接電話一樣只說一句很短的開頭，例如「{hello}」，說完就停，等對方開口。對方只回喂或聽起來不確定，就用{lang}再說一次，例如「{again}」。之後就用{lang}講；對方整句清楚地講中文，就改用中文；其他語言要等系統提示說對方換了、或對方請你改講才換，只回一兩個字、打招呼或聽不清楚都不算。不要自我介紹，不要問有什麼事，不要說再見。"
+            "【系統指令·不是對方說的話】電話剛接起來：開場這一句改用{lang}，不照【接起來】寫的開頭。像平常接電話一樣只說一句很短的開頭，例如「{hello}」，說完就停，等對方開口。對方只回喂或聽起來不確定，就用{lang}再說一次，例如「{again}」。之後就用{lang}講；對方整句清楚地講中文，就改用中文；其他語言照【對方講別的語言】那段和系統提示換，只回一兩個字、打招呼或聽不清楚都不算。不要自我介紹，不要問有什麼事，不要說再見。"
         )
     }
 
