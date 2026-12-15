@@ -339,7 +339,7 @@ pub(crate) async fn run_gemini_session_to_end(
                 if let Some((id, j)) = published {
                     crate::live_feed::remember(&id, &j);
                     let _ = state.calls.set_live_scam(&id, &j).await;
-                    let _ = state.control.broadcast_control_json(&crate::live_feed::notice(&id, &j)).await;
+                    send_call_verdict(&state.control, &serial, &crate::live_feed::notice(&id, &j)).await;
                 }
                 if force_hangup.load(Ordering::Relaxed)
                     && !urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup())
@@ -959,5 +959,57 @@ pub(crate) async fn send_hangup_with_retries(
         if i < attempts {
             tokio::time::sleep(Duration::from_millis(280)).await;
         }
+    }
+}
+
+/// A call's label goes to that call's phone only (its control connection, by
+/// the call's serial or the app it belongs to), and never to a connection that
+/// did not prove itself. False: that phone is not there.
+pub(crate) async fn send_call_verdict(control: &ControlRegistry, serial: &str, notice: &Value) -> bool {
+    if control.send_control_json_to(serial, notice).await {
+        return true;
+    }
+    let own = canonical_device_serial(serial);
+    own != serial && control.send_control_json_to(&own, notice).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::callback::test_socket;
+
+    #[tokio::test]
+    async fn a_call_verdict_goes_to_its_own_checked_phone_only() {
+        let reg = ControlRegistry::default();
+        let (mine, mut my_phone) = test_socket::phone_socket().await;
+        let (other, mut other_phone) = test_socket::phone_socket().await;
+        let (unchecked, mut unchecked_phone) = test_socket::phone_socket().await;
+        reg.register_phone("pixel-verdict-a".into(), mine, true).await;
+        reg.register_phone("pixel-verdict-b".into(), other, true).await;
+        reg.register_phone("pixel-verdict-c".into(), unchecked, false).await;
+        let j = calls::ScamJudgement { kind: "scam".into(), ..Default::default() };
+        let notice = crate::live_feed::notice("call-1", &j);
+        assert!(send_call_verdict(&reg, "pixel-verdict-a", &notice).await);
+        let got = test_socket::next_json(&mut my_phone, Duration::from_secs(2)).await.expect("its verdict");
+        assert_eq!(got["type"], "call_verdict");
+        assert_eq!(got["call_id"], "call-1");
+        assert!(test_socket::next_json(&mut other_phone, Duration::from_millis(80)).await.is_none());
+        assert!(test_socket::next_json(&mut unchecked_phone, Duration::from_millis(80)).await.is_none());
+        assert!(!send_call_verdict(&reg, "pixel-verdict-c", &notice).await);
+        assert!(test_socket::next_json(&mut unchecked_phone, Duration::from_millis(80)).await.is_none());
+        assert!(test_socket::next_json(&mut other_phone, Duration::from_millis(80)).await.is_none());
+        assert!(!send_call_verdict(&reg, "pixel-not-here", &notice).await);
+    }
+
+    /// The screening side of a phone (`pixel-10…`) reaches the app's own connection.
+    #[tokio::test]
+    async fn a_call_verdict_from_the_screening_side_reaches_its_app() {
+        let reg = ControlRegistry::default();
+        let (app, mut app_phone) = test_socket::phone_socket().await;
+        reg.register_phone("pixel-10254".into(), app, true).await;
+        let notice = crate::live_feed::notice("call-2", &calls::ScamJudgement { kind: "sales".into(), ..Default::default() });
+        assert!(send_call_verdict(&reg, "pixel-1010254", &notice).await);
+        let got = test_socket::next_json(&mut app_phone, Duration::from_secs(2)).await.expect("verdict");
+        assert_eq!(got["call_id"], "call-2");
     }
 }
