@@ -938,8 +938,60 @@ fn the_notice_adds_a_tag_and_keeps_the_judgement() {
     assert_eq!(n["type"], "call_verdict");
     assert_eq!(n["call_id"], "call-1");
     assert_eq!(n["tag"], "scam");
+    assert_eq!(n["label"], "scam");
     assert_eq!(n["kind"], "scam");
     assert_eq!(n["source"], "hard_words");
     assert_eq!(n["released"], false);
     assert_eq!(notice("call-1", &badge_judgement("sales", "stall_list", true))["tag"], "");
+    assert_eq!(notice("call-1", &badge_judgement("sales", "stall_list", true))["label"], "");
+}
+
+/// The long headline ("可能是推銷電話") and the short label ("疑似推銷") were
+/// two wordings of one judgement. Screens share the label code and map it to
+/// `vb_*`. Closing it hides that code everywhere; scam shows once more.
+/// Half the languages here are not Chinese: English, Spanish, Japanese, and
+/// Korean (a non-Latin script).
+#[test]
+fn closing_one_label_hides_it_everywhere_until_scam() {
+    let id = "badge-close-1";
+    forget(id);
+    let sales = badge_judgement("sales", "review", false);
+    let scam = badge_judgement("scam", "review", false);
+    for lang in [Lang::En, Lang::Es, Lang::Ja, Lang::Ko] {
+        let headline = scam_verdict(lang, &sales).unwrap()["headline"].as_str().unwrap().to_string();
+        assert!(!headline.is_empty(), "{}", lang.code());
+        // The shared label is the code, not this sentence.
+        assert_ne!(headline, "sales");
+        assert_ne!(headline, "scam");
+    }
+    let en = scam_verdict(Lang::En, &sales).unwrap()["headline"].as_str().unwrap().to_string();
+    let es = scam_verdict(Lang::Es, &sales).unwrap()["headline"].as_str().unwrap().to_string();
+    let ja = scam_verdict(Lang::Ja, &sales).unwrap()["headline"].as_str().unwrap().to_string();
+    let ko = scam_verdict(Lang::Ko, &sales).unwrap()["headline"].as_str().unwrap().to_string();
+    assert_ne!(en, es);
+    assert_ne!(en, ja);
+    assert_ne!(ja, ko);
+
+    assert!(show_after_dismiss(None, "sales"));
+    assert!(!show_after_dismiss(Some("sales"), "sales"));
+    assert!(show_after_dismiss(Some("sales"), "scam"));
+    assert!(!show_after_dismiss(Some("scam"), "scam"));
+
+    remember(id, &sales);
+    assert_eq!(shown_tag(id), "sales");
+    assert_eq!(notice(id, &sales)["label"], "sales");
+    assert!(dismiss(id, "sales"));
+    assert_eq!(shown_tag(id), "");
+    assert_eq!(notice(id, &sales)["tag"], "sales");
+    assert_eq!(notice(id, &sales)["label"], "");
+    // A later scam shows once more. The closed sales label does not.
+    remember(id, &scam);
+    assert_eq!(shown_tag(id), "scam");
+    assert_eq!(notice(id, &scam)["label"], "scam");
+    assert!(dismiss(id, "scam"));
+    assert_eq!(shown_tag(id), "");
+    assert!(!dismiss(id, "nope"));
+    forget(id);
+    assert_eq!(shown_tag(id), "");
+    assert!(!dismiss(id, "sales"));
 }

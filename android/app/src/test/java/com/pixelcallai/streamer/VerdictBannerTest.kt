@@ -33,6 +33,28 @@ class VerdictBannerTest {
     }
 
     @Test
+    fun the_call_screen_uses_the_same_label_and_hides_when_it_is_closed() {
+        VerdictBanner.begin()
+        // Ordinary call: the sentence stays, and it is not a banner tag.
+        assertEquals("scenario", VerdictBanner.callScreen("rec-en", "scenario"))
+        assertEquals("scenario", VerdictBanner.callScreen("rec-es", "scenario"))
+        assertEquals("scenario", VerdictBanner.callScreen("rec-ja", "scenario"))
+        assertEquals("scenario", VerdictBanner.callScreen("rec-ko", "scenario"))
+        // A sales judgement with no banner yet does not keep the long headline.
+        assertNull(VerdictBanner.callScreen("rec-en", "sales"))
+        assertTrue(VerdictBanner.offer("rec-en", "sales", true, "rec-en"))
+        assertEquals("sales", VerdictBanner.callScreen("rec-en", "sales"))
+        VerdictBanner.dismiss("rec-en", "sales")
+        assertNull(VerdictBanner.callScreen("rec-en", "sales"))
+        // Scam shows once more, in every script the screens share one code for.
+        assertTrue(VerdictBanner.offer("rec-en", "scam", true, "rec-en"))
+        assertEquals("scam", VerdictBanner.callScreen("rec-en", "scam"))
+        VerdictBanner.dismiss("rec-en", "scam")
+        assertNull(VerdictBanner.callScreen("rec-en", "scam"))
+        VerdictBanner.begin()
+    }
+
+    @Test
     fun a_label_shows_on_its_own_call_only() {
         VerdictBanner.begin()
         assertFalse(VerdictBanner.offer("rec-1", "scam", false, null))

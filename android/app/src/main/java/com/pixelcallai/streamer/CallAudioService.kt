@@ -2391,6 +2391,12 @@ class CallAudioService : Service() {
                 }
                 if (!VerdictBanner.offer(id, tag, callActive, LiveCallHub.state()?.recordId)) {
                     Log.i(TAG, "call_verdict for another call dropped")
+                } else if (obj.has("label")) {
+                    val label = obj.optString("label")
+                    // Closed on another screen: hide here too. A later scam still shows once more.
+                    if (label.isEmpty() && tag.isNotEmpty()) VerdictBanner.dismiss(id, tag)
+                    emitLabel(id, label)
+                    LiveCallHub.refresh()
                 }
             }
             "agent_info" -> {
@@ -4595,6 +4601,35 @@ class CallAudioService : Service() {
             if (!svc.answerScheduled || svc.callActive) return false
             svc.answerNowSignal.complete(Unit)
             return true
+        }
+
+        private var onLabel: ((String, String) -> Unit)? = null
+
+        /** The open page paints the same label without waiting for the next poll. */
+        fun setOnLabel(listener: ((String, String) -> Unit)?) {
+            onLabel = listener
+        }
+
+        fun emitLabel(id: String, label: String) {
+            if (id.isEmpty()) return
+            onLabel?.invoke(id, label)
+        }
+
+        /**
+         * Close this call's short label here and tell the agent, so the web
+         * page and the other phone screens hide it too. Scam shows once more.
+         */
+        fun dismissLabel(callId: String, tag: String) {
+            if (callId.isEmpty() || tag.isEmpty()) return
+            VerdictBanner.dismiss(callId, tag)
+            emitLabel(callId, "")
+            LiveCallHub.refresh()
+            val json = org.json.JSONObject()
+                .put("type", "label_dismiss")
+                .put("call_id", callId)
+                .put("tag", tag)
+                .toString()
+            sendLiveControl(json)
         }
 
         /** A live message for the agent (`owner_note`) on the control connection. False when it is not open. */

@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import com.pixelcallai.streamer.CallAudioService
 import org.json.JSONObject
 
 /**
@@ -61,6 +62,7 @@ class LiveJsBridge(
             attached = true
         }
         LiveCallHub.addListener(hubListener)
+        CallAudioService.setOnLabel { id, label -> pushLabel(id, label) }
     }
 
     fun onHostStart() {
@@ -84,6 +86,7 @@ class LiveJsBridge(
         }
         mainHandler.removeCallbacks(flushRunnable)
         LiveCallHub.removeListener(hubListener)
+        CallAudioService.setOnLabel(null)
         LiveCallHub.surfaceShown(SurfaceKind.WEB, false)
     }
 
@@ -110,6 +113,16 @@ class LiveJsBridge(
             mainHandler.post(flushRunnable)
         } else {
             mainHandler.postDelayed(flushRunnable, delayMs)
+        }
+    }
+
+    private fun pushLabel(id: String, label: String) {
+        if (activity.isDestroyed || activity.isFinishing) return
+        val wv = webViewProvider() ?: return
+        val js = "if(window.__setVerdictLabel)window.__setVerdictLabel(" +
+            JSONObject.quote(id) + "," + JSONObject.quote(label) + ");"
+        activity.runOnUiThread {
+            if (!activity.isDestroyed && !activity.isFinishing) wv.evaluateJavascript(js, null)
         }
     }
 

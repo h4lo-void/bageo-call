@@ -93,6 +93,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | GET | `/calls/api/export.csv` | 匯出 CSV。查詢同 `list`。 |
 | GET | `/calls/api/call/{id}/event.ics` | 這一筆的行事曆檔。沒有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再帶 `typology`。錯的回 `invalid_verdict` 或 `invalid_typology`。 |
+| POST | `/calls/api/call/{id}/label-dismiss` | 關掉這一通的短標籤。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。較輕的關掉就保持關掉；後來判成詐騙再出現一次。現在沒有標籤回 `not_live`。 |
 | GET、POST | `/calls/api/call/{id}/translate` | 讀或產生逐字稿翻譯。 |
 | GET | `/calls/api/call/{id}/live` | 這一筆的即時內容。 |
 | POST | `/calls/api/call/{id}/live/translate` | 即時翻譯。 |

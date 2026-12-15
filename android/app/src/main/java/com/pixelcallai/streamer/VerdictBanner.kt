@@ -13,6 +13,9 @@ object VerdictBanner {
     const val SALES = "sales"
     const val STALL = "stall_list"
 
+    /** An ordinary-call line (not this label). The call screen keeps that sentence. */
+    const val SCENARIO = "scenario"
+
     data class Snap(val callId: String, val tag: String)
 
     private val lock = Any()
@@ -70,6 +73,28 @@ object VerdictBanner {
             current = null
         }
     }
+
+    /**
+     * What the call screen shows for [recordId].
+     * A banner tag: the short `vb_*` label, with a close button.
+     * [SCENARIO]: the ordinary-call sentence, no close.
+     * null: nothing. A scam or sales sentence stays hidden once that label was closed,
+     * so the long headline and the short label cannot both be on screen.
+     */
+    fun callScreen(recordId: String?, verdictKind: String?): String? {
+        visible(recordId)?.let { return it.tag }
+        if (verdictKind == SCENARIO) return SCENARIO
+        return null
+    }
+
+    /** The short `vb_*` words for [tag]. Sales is the fallback for an unknown tag. */
+    fun words(ctx: android.content.Context, tag: String): String = ctx.getString(
+        when (tag) {
+            SCAM -> R.string.vb_scam
+            STALL -> R.string.vb_stall
+            else -> R.string.vb_sales
+        },
+    )
 
     /** The label to show on call record [currentId]; none for any other call. */
     fun visible(currentId: String?): Snap? {
