@@ -17,6 +17,9 @@
 - **See a scam or sales call while it happens.** During a call, the console and the phone app show a small label: Possible scam, Possible sales, or Stall list. Close it with one tap; it comes back once if a call turns out to be a scam.
 - **通話中就看得到詐騙或推銷。** 通話時控制台和手機 App 會顯示小標籤：疑似詐騙、疑似推銷、拖延名單。按一下就關掉；後來判斷是詐騙時會再出現一次。
 - **通话中就看得到诈骗或推销。** 通话时控制台和手机 App 会显示小标签：疑似诈骗、疑似推销、拖延名单。点一下就关掉；后来判断是诈骗时会再出现一次。
+- **Clearer chat replies.** A reply typed in Telegram or another chat when no AI call is waiting for you now says so, instead of saying a call has ended. An answer typed in the chat also reaches a question the AI asked on the console or the phone.
+- **聊天室回覆更清楚。** 沒有 AI 代打在等你回覆時，在 Telegram 等聊天室打的話會照實告訴你，不會再說「這通電話已不在線上」。AI 在控制台或手機上問你的問題，也可以直接在聊天室回答。
+- **聊天室回复更清楚。** 没有 AI 代打在等你回复时，在 Telegram 等聊天室打的话会如实告诉你，不会再说“这通电话已不在线上”。AI 在控制台或手机上问你的问题，也可以直接在聊天室回答。
 
 # Bageo v2.7.0
 

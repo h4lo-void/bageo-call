@@ -1158,6 +1158,11 @@ impl Controller {
                     let card = errands::open_question_id(&self.state.errands, &id);
                     (id, card)
                 }
+                // No AI call is on the line at all: say so, rather than that
+                // some call has ended.
+                Err(_) if !self.state.errands.list().iter().any(|e| e.status == errands::ON_CALL) => {
+                    return Outcome::Failed { code: "nothing_to_answer".to_string() };
+                }
                 Err(o) => return o,
             },
         };
@@ -1818,6 +1823,40 @@ mod p1_11_tests {
         let res = ask.await.unwrap();
         assert_eq!(res["answer"].as_str(), Some("yes"), "{res}");
         assert!(errands::open_question_id(&rig.state.errands, &created.id).is_none());
+    }
+
+    /// A reply typed when no AI call is on the line and nothing was asked:
+    /// the chat says nothing is waiting, not that some call has ended.
+    #[tokio::test]
+    async fn an_answer_with_no_ai_call_on_the_line_says_nothing_is_waiting() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let now = errands::now_of(&rig.state).await;
+        let out = c
+            .perform(&now.rt, &chat_key, Action::Answer { text: "確認".into() })
+            .await;
+        match &out {
+            Outcome::Failed { code } => assert_eq!(code, "nothing_to_answer"),
+            other => panic!("{other:?}"),
+        }
+        for lang in [
+            crate::locale::Lang::En,
+            crate::locale::Lang::ZhTw,
+            crate::locale::Lang::ZhCn,
+            crate::locale::Lang::Ja,
+            crate::locale::Lang::Ko,
+            crate::locale::Lang::Es,
+            crate::locale::Lang::Fr,
+            crate::locale::Lang::De,
+            crate::locale::Lang::Pt,
+        ] {
+            let w = super::words::words(lang);
+            let text = super::words::render(&out, w);
+            assert_eq!(text, w.e_nothing_to_answer, "{lang:?}");
+            assert_ne!(text, w.e_not_on_call, "{lang:?}");
+            assert!(text.contains("/help"), "{lang:?}: {text}");
+        }
     }
 
     #[tokio::test]
