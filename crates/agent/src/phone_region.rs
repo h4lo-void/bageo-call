@@ -205,6 +205,31 @@ pub fn countries() -> impl Iterator<Item = &'static str> {
     COUNTRIES.iter().map(|&(iso, _)| iso)
 }
 
+/// Synthetic routing fixture. Shared codes may place it in the main country.
+#[cfg(test)]
+pub(crate) fn routing_example(iso: &str) -> String {
+    let code = calling_code(iso).unwrap();
+    let local = match iso {
+        "ax" => "1810000", "va" => "066980000", "gg" => "1481200000",
+        "im" => "1624500000", "je" => "1534400000", "sj" => "79000000",
+        "yt" => "269000000", "ta" => "8000", "bq" => "7150000",
+        "cx" => "891640000", "cc" => "891620000", "mf" => "590000000",
+        "bl" => "590270000", "eh" => "528800000",
+        _ => "",
+    };
+    if !local.is_empty() {
+        return format!("+{code}{local}");
+    }
+    match code {
+        "1" => {
+            let area = NANP_AREAS.iter().find(|(cc, _)| *cc == iso).map_or("312", |(_, areas)| areas[0]);
+            format!("+1{area}5550100")
+        }
+        "7" if iso == "kz" => "+77000000000".into(),
+        _ => format!("+{code}4000000000"),
+    }
+}
+
 /// The calling code of a country (ISO 3166 alpha-2, any case): `tw` → `886`.
 pub fn calling_code(iso: &str) -> Option<&'static str> {
     let iso = iso.trim();
@@ -442,6 +467,37 @@ pub fn normalize(caller_id: &str, region: Option<&str>) -> Option<CallerNumber> 
     })
 }
 
+/// Destination for an errand's conversation, clock and business customs only.
+/// Keep SIM selection, international confirmation and number validation on
+/// normalize(). Geographic hints must never grant permission to dial.
+pub(crate) fn errand_destination(raw: &str, region: Option<&str>) -> Option<CallerNumber> {
+    let mut n = normalize(raw, region)?;
+    let code = calling_code(n.country)?;
+    let local = n.e164.strip_prefix('+')?.strip_prefix(code)?;
+    // Distinct ranges checked against Google's libphonenumber metadata.
+    // Do not decide by SIM or by a shared mobile range. In particular +212
+    // 5288/9 overlaps MA/EH and +590 59027 overlaps BL/MF.
+    n.country = match (code, local.len()) {
+        ("358", 6..=9) if local.starts_with("18") && matches!(local.as_bytes()[2], b'1'..=b'8') => "ax",
+        ("39", 6..=11) if local.starts_with("06698") => "va",
+        ("44", 10) if local.starts_with("1481") => "gg",
+        ("44", 10) if local.starts_with("1534") => "je",
+        ("44", 10) if local.starts_with("1624") || local.starts_with("7624")
+            || local.starts_with("7524") || local.starts_with("74576") => "im",
+        ("47", 8) if local.starts_with("79") => "sj",
+        ("262", 9) if local.starts_with("269") || local.starts_with("2689") || local.starts_with("639")
+            || matches!(&local[..5], "70935" | "70936" | "70937") => "yt",
+        ("290", 4) if local.starts_with('8') => "ta",
+        ("599", 7) if matches!(local.as_bytes()[0], b'3' | b'4' | b'7') => "bq",
+        ("61", 9) if local.starts_with("89164") => "cx",
+        ("61", 9) if local.starts_with("89162") => "cc",
+        ("590", 9) if matches!(&local[..5], "59000" | "59007" | "59009" | "59013" | "59030"
+            | "59043" | "59050" | "59056" | "59077" | "59079") => "mf",
+        _ => n.country,
+    };
+    Some(n)
+}
+
 /// What kind of line a caller's number is, for the call screens: `mobile`,
 /// `toll_free`, `premium`, `hidden` or `unknown`, read with the rules this
 /// program already has (the mobile prefixes of the countries whose mobiles
@@ -558,6 +614,25 @@ mod tests {
         assert_eq!(e164("020 7946 0018", Some("gb")).as_deref(), Some("+442079460018"));
         assert_eq!(e164("06 1234 5678", Some("it")).as_deref(), Some("+390612345678"));
         assert_eq!(e164("8 912 345-67-89", Some("ru")).as_deref(), Some("+79123456789"));
+    }
+
+    #[test]
+    fn errand_area_hints_do_not_change_dialing_or_guess_shared_mobile_ranges() {
+        for cc in ["ax", "va", "gg", "im", "je", "sj", "yt", "ta", "bq", "cx", "cc", "mf"] {
+            let raw = routing_example(cc);
+            let dial = normalize(&raw, None).unwrap();
+            assert_eq!(dial.country, country_of_code(calling_code(cc).unwrap()).unwrap());
+            for number in [raw.clone(), raw.replacen('+', "00", 1)] {
+                let target = errand_destination(&number, Some("tw")).unwrap();
+                assert_eq!(target.e164, dial.e164);
+                assert_eq!(target.country, cc);
+            }
+        }
+        for (n, sim, main) in [("+61400000000", "cx", "au"), ("+590690000000", "bl", "gp"),
+            ("+358400000000", "ax", "fi"), ("+447700900000", "je", "gb"), ("+212528800000", "eh", "ma")] {
+            assert_eq!(errand_destination(n, Some(sim)).unwrap().country, main);
+        }
+        assert_eq!(errand_destination("01481200000", Some("gb")).unwrap().country, "gg");
     }
 
     #[test]

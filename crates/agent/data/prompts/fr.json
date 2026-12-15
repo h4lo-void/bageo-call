@@ -38,7 +38,7 @@
     "errands_check_assistant": "Je pose la question à {owner}, un instant s'il vous plaît",
     "errands_client": "mon client",
     "errands_readback": "C'est donc bien aujourd'hui à 16 h 30 ?",
-    "errands_intro_assistant": "Bonjour, j'appelle de la part d'un client",
+    "errands_intro_assistant": "Bonjour, j’appelle pour la personne que j’assiste",
     "errands_intro_owner": "Bonjour, je suis {owner}",
     "appointments_read_back_example": "\"C'est bien {weekday} {day} {month} à {hour} h {minute}, c'est ça ?\"",
     "scenario_cue_mark": "[Note] ",

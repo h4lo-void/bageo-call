@@ -49,7 +49,7 @@ pub fn client_content(text: &str, lang: Lang, assistant: bool) -> String {
 pub struct Pause {
     /// Answering as a person (the persona call).
     pub persona: bool,
-    /// An errand: its notes go another way, at once.
+    /// An errand: its notes (the web console's too) go by [`errand_may_send`].
     pub errand: bool,
     /// A function call still owes its answer.
     pub tool_pending: bool,
@@ -91,6 +91,15 @@ pub fn may_send(p: Pause) -> bool {
         && !p.goodbye_pending
         && !p.ivr
         && !p.held
+}
+
+/// An errand's note (typed on the web console or the phone) may go now: the
+/// same pause as on a call that came in. The session folds the errand's own
+/// holds into `p`: the phone still ringing (`held`), a voice menu or a queue
+/// playing (`ivr`), a question waiting for the owner (`tool_pending`). On
+/// voicemail the session drops the notes instead.
+pub fn errand_may_send(p: Pause) -> bool {
+    p.errand && may_send(Pause { persona: true, errand: false, ..p })
 }
 
 /// The caller talks now or did within [`CALLER_QUIET`] (`since_voice`: since

@@ -25,12 +25,16 @@ fn is_foreign_number(caller_id: &str, home: &str) -> bool {
 /// Country of a `+` number that is not the owner's, when the phone did not
 /// report its SIM. Local numbers, hidden numbers and a `00` prefix are not:
 /// those stay on the setting. `home_code` is the owner's calling code (digits).
-fn no_sim_foreign_country(caller_id: &str, home_code: &str) -> Option<&'static str> {
+fn no_sim_foreign_country(
+    caller_id: &str,
+    home_code: &str,
+    number: Option<&crate::phone_region::CallerNumber>,
+) -> Option<&'static str> {
     if !caller_id.trim().starts_with('+') {
         return None;
     }
     let home_iso = crate::phone_region::country_of_code(home_code)?;
-    let number = crate::phone_region::normalize(caller_id, Some(home_iso))?;
+    let number = number?;
     (number.country != home_iso).then_some(number.country)
 }
 
@@ -41,13 +45,13 @@ fn no_sim_foreign_country(caller_id: &str, home_code: &str) -> Option<&'static s
 /// is not a language here ([`call_lang_plan_chosen`] sets `local_hello`).
 /// Local, hidden and `00` numbers: `None`. Traditional and Simplified Chinese
 /// do not switch for each other (both answer 「喂？」).
+#[cfg(test)]
 pub(super) fn opening_lang_for(
     caller_id: &str,
     home: &str,
     lang: crate::locale::Lang,
 ) -> Option<crate::locale::Lang> {
-    let country = no_sim_foreign_country(caller_id, home)?;
-    crate::locale::country_lang(country).filter(|l| *l != lang && !(l.is_zh() && lang.is_zh()))
+    call_lang_plan_chosen(caller_id, None, lang, home, &Default::default(), &Default::default()).opening
 }
 
 /// How a call's languages are set up ([`call_lang_plan`]): the opening line and
@@ -258,6 +262,22 @@ pub fn call_lang_plan_chosen(
     sim_langs: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
     choice: &Cantonese,
 ) -> CallLangPlan {
+    let home = crate::phone_region::country_of_code(home_code);
+    let number = crate::phone_region::normalize(caller_id, sim.map(str::trim).filter(|s| !s.is_empty()).or(home));
+    plan_for_number(caller_id, sim, lang, home_code, sim_langs, choice, number.as_ref())
+}
+
+/// Use one reading of the destination for the SIM's explicit choices, the
+/// opening and all the speech hints, including when no SIM is reported.
+pub(crate) fn plan_for_number(
+    caller_id: &str,
+    sim: Option<&str>,
+    lang: crate::locale::Lang,
+    home_code: &str,
+    sim_langs: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
+    choice: &Cantonese,
+    number: Option<&crate::phone_region::CallerNumber>,
+) -> CallLangPlan {
     use crate::locale::{country_lang, Lang};
     let at_call = |code: &str| crate::locales_store::lang_at(code, crate::locales_store::Stage::Call);
     let sim = sim
@@ -265,7 +285,7 @@ pub fn call_lang_plan_chosen(
         .filter(|s| !s.is_empty());
     let sim = sim.as_deref();
     let home = crate::phone_region::country_of_code(home_code);
-    let number = crate::phone_region::normalize(caller_id, sim.or(home));
+    let foreign = || no_sim_foreign_country(caller_id, home_code, number);
     let sim_set = sim.and_then(|s| sim_langs.get(s));
     // The main language the owner set for this SIM's country.
     let sim_lang = sim_set.and_then(|s| s.lang()).map(at_call);
@@ -279,7 +299,7 @@ pub fn call_lang_plan_chosen(
     let sim_main = sim_lang.or_else(|| sim.and_then(country_lang));
     // A number from abroad whose country is the region of one of the SIM's
     // languages (a second language's, or the main one's): that language.
-    let set_for_number = match (sim, number.as_ref()) {
+    let set_for_number = match (sim, number) {
         (Some(sim), Some(n)) if n.country != sim => sim_more
             .iter()
             .find(|(_, r)| *r == n.country)
@@ -291,7 +311,7 @@ pub fn call_lang_plan_chosen(
     // Vietnamese number on a French SIM): it opens that way, as a Japanese number
     // opens in Japanese on any SIM. The SIM's language would be neither the
     // caller's nor, often, the owner's.
-    let caller_hello = match (sim, number.as_ref()) {
+    let caller_hello = match (sim, number) {
         (Some(sim), Some(n)) if n.country != sim && set_for_number.is_none() && country_lang(n.country).is_none() => {
             crate::prompts::local_hello(n.country)
         }
@@ -302,11 +322,11 @@ pub fn call_lang_plan_chosen(
         Some(sim) => {
             let main = sim_main.filter(|l| !(l.is_zh() && lang.is_zh())).unwrap_or(lang);
             let caller = set_for_number
-                .or_else(|| number.as_ref().filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
+                .or_else(|| number.filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
                 .filter(|l| !(l.is_zh() && main.is_zh()));
             Some(caller.unwrap_or(main)).filter(|l| *l != lang)
         }
-        None => opening_lang_for(caller_id, home_code, lang),
+        None => foreign().and_then(country_lang).filter(|l| *l != lang && !(l.is_zh() && lang.is_zh())),
     };
     // The languages the call moves between on one clear sentence of the
     // caller's, besides its opening's and its prompt's: the SIM's main language
@@ -315,8 +335,8 @@ pub fn call_lang_plan_chosen(
     // Live supports them and the translations reach the call stage (Malay on a
     // Malaysian number, Hindi on an Indian SIM). The opening itself is unchanged.
     let mut base_langs: Vec<Lang> = sim_main.into_iter().chain(sim_more.iter().map(|(l, _)| *l)).collect();
-    base_langs.extend(number.as_ref().and_then(|n| country_lang(n.country)));
-    for country in sim.iter().copied().chain(number.as_ref().map(|n| n.country)) {
+    base_langs.extend(number.and_then(|n| country_lang(n.country)));
+    for country in sim.iter().copied().chain(number.map(|n| n.country)) {
         for l in spoken_in(country) {
             if !base_langs.contains(&l) {
                 base_langs.push(l);
@@ -330,7 +350,7 @@ pub fn call_lang_plan_chosen(
     let local_hello = match sim {
         Some(_) if caller_hello.is_some() => caller_hello,
         Some(sim) if opening.is_none() => {
-            match number.as_ref().map(|n| n.country).filter(|c| *c != sim) {
+            match number.map(|n| n.country).filter(|c| *c != sim) {
                 Some(c) if country_lang(c).is_some() => None,
                 Some(c) => crate::prompts::local_hello(c),
                 None if sim_main.is_none() => crate::prompts::local_hello(sim),
@@ -340,7 +360,7 @@ pub fn call_lang_plan_chosen(
         // SIM unknown: a + number of another country, with no language of the
         // AI's, opens the local way — the same as when the SIM is the owner's
         // country. Local, hidden and `00` numbers do not.
-        None if opening.is_none() => no_sim_foreign_country(caller_id, home_code)
+        None if opening.is_none() => foreign()
             .filter(|c| country_lang(c).is_none())
             .and_then(crate::prompts::local_hello),
         _ => None,
@@ -352,11 +372,11 @@ pub fn call_lang_plan_chosen(
     let cantonese = local_hello.is_none() && opening.unwrap_or(lang).is_zh() && cantonese_chosen(sim_set, lang, choice);
     // What the caller most likely speaks: the SIM's main language for a number of
     // the SIM's own country, else the language of the number's country.
-    let caller_lang = number.as_ref().and_then(|n| match sim_lang {
+    let caller_lang = number.and_then(|n| match sim_lang {
         Some(l) if sim == Some(n.country) => Some(l),
         _ => set_for_number.or_else(|| country_lang(n.country)),
     });
-    let abroad = match (number.as_ref(), home.or(sim)) {
+    let abroad = match (number, home.or(sim)) {
         (Some(n), Some(own)) => n.country != own,
         _ => false,
     };
@@ -398,13 +418,12 @@ pub fn call_lang_plan_chosen(
         Some(l) if l == lang || (l.is_zh() && lang.is_zh()) => Some(usual()),
         _ => None,
     };
-    let sim_local = match (sim, number.as_ref()) {
+    let sim_local = match (sim, number) {
         (Some(s), Some(n)) => Some(n.country == s),
         _ => None,
     };
     let prompt_lang = sim_lang.filter(|l| sim_local == Some(true) && *l != lang);
     let caller_other_stt = number
-        .as_ref()
         .filter(|n| country_lang(n.country).is_none())
         .and_then(|n| other_lang_stt_of_country(n.country));
     // The spoken variety of where the caller is (the number's country, else the
@@ -418,7 +437,6 @@ pub fn call_lang_plan_chosen(
     };
     let home_country = crate::locale::active().home_country.clone();
     let dialect = number
-        .as_ref()
         .map(|n| n.country)
         .or(sim)
         .or(home_country.as_deref())
@@ -469,8 +487,8 @@ impl CallLangPlan {
 
 /// Speech-to-text codes of languages the AI has no setting for but answers a
 /// caller in, written in a script of their own: Thai, Russian, Arabic, Hindi,
-/// Bengali, Tamil, Telugu.
-const OTHER_LANG_STT: [&str; 7] = ["th-TH", "ru-RU", "ar-EG", "hi-IN", "bn-BD", "ta-IN", "te-IN"];
+/// Bengali, Tamil, Telugu, Hebrew (Gemini Live lists it as `he`).
+const OTHER_LANG_STT: [&str; 8] = ["th-TH", "ru-RU", "ar-EG", "hi-IN", "bn-BD", "ta-IN", "te-IN", "he"];
 
 fn has_ukrainian_letters(text: &str) -> bool {
     text.chars()
@@ -509,11 +527,11 @@ pub fn other_lang_stt_of_country(iso: &str) -> Option<&'static str> {
 
 /// Which non-Latin script language `text` is written in, by its letters:
 /// Thai, Cyrillic (Ukrainian or Russian), Arabic, Devanagari (Hindi), Bengali,
-/// Tamil, or Telugu — the one with the most letters and at least
+/// Tamil, Telugu or Hebrew — the one with the most letters and at least
 /// [`OTHER_SCRIPT_MIN_LETTERS`] of them (one stray word of a speech-to-text slip,
 /// 「सात」 for 「七」, is not enough). None for anything else.
 pub fn other_script_lang(text: &str) -> Option<&'static str> {
-    let mut counts = [0usize; 7];
+    let mut counts = [0usize; 8];
     for c in text.chars().filter(|c| c.is_alphabetic()) {
         let i = match c {
             '\u{0E00}'..='\u{0E7F}' => 0,
@@ -523,6 +541,7 @@ pub fn other_script_lang(text: &str) -> Option<&'static str> {
             '\u{0980}'..='\u{09FF}' => 4,
             '\u{0B80}'..='\u{0BFF}' => 5,
             '\u{0C00}'..='\u{0C7F}' => 6,
+            '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}' => 7,
             _ => continue,
         };
         counts[i] += 1;

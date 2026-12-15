@@ -42,7 +42,7 @@
     "errands_check_owner": "少し考えさせてください。少々お待ちください",
     "errands_example_question": "7時は満席ですが、7時半でもよろしいですか？",
     "errands_readback": "今日の午後4時30分でお間違いないですか？",
-    "errands_intro_assistant": "お客様の代理でお電話しております",
+    "errands_intro_assistant": "こんにちは、本人に代わってお電話しました",
     "errands_intro_owner": "{owner}と申します",
     "appointments_read_back_example": "「{month}月{day}日（{weekday}）{part}{hour12}時{mins}でよろしいですか？」",
     "scenario_cue_mark": "[メモ] ",

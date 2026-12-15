@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::live_feed::Hub;
-use crate::owner_note::{caller_talking, client_content, may_send, Pause, CALLER_QUIET};
+use crate::owner_note::{caller_talking, client_content, errand_may_send, may_send, Pause, CALLER_QUIET};
 
 const PHONE: &str = "pixel-owner-note";
 
@@ -38,6 +38,57 @@ fn a_note_goes_in_the_first_pause() {
     assert!(!may_send(Pause { held: true, ..pause() }), "the caller asked to hold, the carrier's recording…");
     assert!(!may_send(Pause { errand: true, ..pause() }), "an errand passes notes on its own way");
     assert!(!may_send(Pause { persona: false, ..pause() }));
+}
+
+/// An errand's notes (the web console's and the phone's) wait for the same
+/// pause: not while it rings, a voice menu or queue plays, the other side or
+/// the AI talks, the owner is asked something or the call is closing.
+#[test]
+fn an_errand_note_waits_for_a_pause_too() {
+    let errand = Pause { errand: true, ..Pause::default() };
+    assert!(errand_may_send(errand), "a quiet line on an errand, whether or not it runs as a persona");
+    assert!(errand_may_send(Pause { persona: true, ..errand }));
+    assert!(!errand_may_send(Pause { held: true, ..errand }), "still ringing");
+    assert!(!errand_may_send(Pause { ivr: true, ..errand }), "a voice menu or a queue");
+    assert!(!errand_may_send(Pause { tool_pending: true, ..errand }), "an ask_owner question waits");
+    assert!(!errand_may_send(Pause { caller_talking: true, ..errand }), "the other side talks");
+    assert!(!errand_may_send(Pause { ai_turn_open: true, ..errand }), "the AI talks");
+    assert!(!errand_may_send(Pause { ai_turn_settling: true, ..errand }), "the AI's words still play");
+    assert!(!errand_may_send(Pause { model_turn_pending: true, ..errand }), "the AI owes an answer");
+    assert!(!errand_may_send(Pause { goodbye_pending: true, ..errand }), "the call is closing");
+    assert!(!errand_may_send(Pause { before_caller: true, ..errand }), "nobody on the line yet");
+    assert!(!errand_may_send(pause()), "a call that came in goes by may_send");
+    assert!(!may_send(errand), "and an errand never by may_send");
+}
+
+/// An errand that reached voicemail: the notes still waiting are dropped,
+/// and the phone hears they were not passed on.
+#[test]
+fn notes_waiting_on_voicemail_are_dropped() {
+    let hub = Hub::new();
+    let t0 = Instant::now();
+    let call = open(&hub, t0);
+    for (i, text) in ["如果週五滿了就改週六", "إذا كان الجمعة ممتلئاً فخذ السبت", "אם יום שישי מלא, קח שבת"].iter().enumerate() {
+        hub.owner_note(PHONE, &note(&call, &format!("v{i}"), text), t0);
+    }
+    assert_eq!(hub.drop_notes(PHONE, "not_live"), 3);
+    assert_eq!(hub.next_note(PHONE, t0 + Duration::from_secs(1)), None);
+    assert_eq!(hub.drop_notes(PHONE, "not_live"), 0, "nothing left");
+    let mut dropped = Vec::new();
+    for s in 0..10 {
+        let (out, _) = hub.poll(t0 + Duration::from_secs(2 + s));
+        dropped.extend(
+            out.iter()
+                .map(|(_, e)| e)
+                .filter(|e| e["t"] == "owner_note_ack" && e["status"] == "dropped")
+                .map(|e| (e["nid"].as_str().unwrap_or("").to_string(), e["why"].as_str().unwrap_or("").to_string())),
+        );
+    }
+    assert_eq!(
+        dropped,
+        [("v0", "not_live"), ("v1", "not_live"), ("v2", "not_live")].map(|(n, w)| (n.to_string(), w.to_string())),
+        "the phone shows each one not passed on"
+    );
 }
 
 /// A breath between the caller's sentences is no pause: their voice a moment

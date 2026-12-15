@@ -331,7 +331,7 @@
     "errands_example_question_cn": "店家说 7 点没位子，7 点半可以吗？",
     "errands_readback": "是今天下午四點三十分，對嗎？",
     "errands_readback_cn": "是今天下午四点三十分，对吗？",
-    "errands_intro_assistant": "您好，我是代客戶打來的助理",
+    "errands_intro_assistant": "您好，我是助理，想幫忙問一下",
     "errands_intro_owner": "您好，我是{owner}",
     "contacts_caller_note_part": "和下面 {open} 到 {close} 之間的備註",
     "contacts_caller_block_self": [

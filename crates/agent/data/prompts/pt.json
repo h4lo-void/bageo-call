@@ -42,7 +42,7 @@
     "errands_client": "meu cliente",
     "errands_example_question": "Não há mesa às 7; às 7:30 tudo bem?",
     "errands_readback": "Então fica para hoje às 16:30, certo?",
-    "errands_intro_assistant": "Olá, falo em nome de um cliente",
+    "errands_intro_assistant": "Olá, sou assistente pessoal e estou ligando em nome de outra pessoa",
     "errands_intro_owner": "Olá, aqui é {owner}",
     "appointments_read_back_example": "\"Então fica para {weekday}, {day} de {month}, às {hour}:{minute}, certo?\"",
     "scenario_cue_mark": "[Nota] ",
