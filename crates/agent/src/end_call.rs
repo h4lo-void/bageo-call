@@ -305,7 +305,7 @@ pub fn caller_done(closing: &crate::closing::ClosingMachine, spoke_after_accept:
 /// One look at the line for the cold-gap nudge.
 #[derive(Debug, Clone, Copy)]
 pub struct ColdView {
-    /// An answered persona call (not an errand, not a call-back).
+    /// An answered persona call or an errand with a reply due.
     pub on: bool,
     pub stalling: bool,
     /// Anything else owns the next turn or the line: the caller talking, the AI
@@ -1031,7 +1031,7 @@ mod a6rev_tests {
         }
     }
 
-    /// No cold-gap nudge once end_call is accepted (busy), while stalling, or for an errand/call-back (on=false).
+    /// No cold-gap nudge once end_call is accepted (busy), while stalling, or for a one-way call-back.
     #[test]
     fn the_cold_nudge_stays_out_of_a_closing_or_stalled_call() {
         let v = ColdView { on: true, stalling: false, busy: false, eou_n: 2, since_eou: Some(COLD_GAP), ai_spoke_since_eou: false, model_done_since_eou: true };

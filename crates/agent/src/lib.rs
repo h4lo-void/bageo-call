@@ -7268,7 +7268,9 @@ fn start_gemini_connect_at_answer(
     let setup_ready = gemini_setup_ready.clone();
     let connect_failed = gemini_connect_failed.clone();
     let media_call_guard = media_call_guard.clone();
-    let persona = rt.persona_flow_active();
+    let persona = rt.persona_flow_active()
+        || fulfill::voicemail_callback_pending(&serial)
+        || appointments::callback_pending_on(&serial);
     let caller_id = caller_id.to_string();
 
     info!(
@@ -7375,6 +7377,7 @@ async fn spawn_gemini_session_tasks(
         },
     };
     let mut errand = None;
+    let persona = persona || callback.is_some();
     if let Some(cb) = &callback {
         info!("appointment call-back session serial={serial} task_id={} errand={}", cb.task_id, cb.errand);
         let mut record_id = String::new();
@@ -7957,7 +7960,9 @@ fn start_gemini_live_after_choice(
     let gemini_uplink_tx = gemini_uplink_tx.clone();
     let gemini_transcript = gemini_transcript.clone();
     let wait_text = state.settings.ivr_dtmf1_wait_text.clone();
-    let persona = rt.persona_flow_active();
+    let persona = rt.persona_flow_active()
+        || fulfill::voicemail_callback_pending(&serial)
+        || appointments::callback_pending_on(&serial);
     // Persona mode never plays the "please hold" connect-wait clip.
     let play_connect_wait = play_connect_wait && !persona;
     let audio_open = gemini_audio_open.clone();
@@ -8135,7 +8140,7 @@ fn start_voicemail_intro_for_gemini(
         if !media_call_guard.is_current() {
             return;
         }
-        if persona {
+        if persona || outbound_skips_fail_announcement(&active_call).await {
             persona_ai_unavailable_hangup(&sink, &state, &serial, &phase, &active_call, &media_call_guard)
                 .await;
             return;
@@ -8309,6 +8314,11 @@ async fn persona_ai_unavailable_hangup(
             Some(media_call_guard),
         )
     };
+    if outbound_skips_fail_announcement(active_call).await {
+        info!("AI unavailable on outbound call serial={serial} — hang up without incoming announcement");
+        ai_fail_then_hang_up(serial, phase, active_call, media_call_guard, hang_up).await;
+        return;
+    }
     let rt = state.settings_store.snapshot();
     let voice = voice_preview::reject_voice(&rt).to_string();
     let clip = state
@@ -8341,6 +8351,14 @@ async fn persona_ai_unavailable_hangup(
         .await;
     };
     ai_fail_announce_then_hang_up(serial, phase, active_call, media_call_guard, play, hang_up).await;
+}
+
+async fn outbound_skips_fail_announcement(active_call: &ActiveCallSlot) -> bool {
+    active_call
+        .lock()
+        .await
+        .as_ref()
+        .is_some_and(|c| c.has_event(appointments::AI_CALLBACK_EVENT) || c.has_event(errands::ERRAND_EVENT))
 }
 
 /// The part of an AI-fail hangup that changes the call's phase and record, under
@@ -9522,14 +9540,11 @@ fn ai_talk_tg_summary_now(
         let owner_notes = live_feed::take_owner_notes(&call_id);
         let have_any = !live.is_empty() || !whisper.is_empty() || !remote_tx.is_empty();
         let transcript = if have_any {
-            let input = summary::build_summary_input(
-                &caller,
-                duration_ms,
-                &end_hint,
-                &live,
-                &whisper,
-                &remote_tx,
-            );
+            let input = if errand_call {
+                summary::build_errand_summary_input(duration_ms, &live, &whisper, &remote_tx)
+            } else {
+                summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
+            };
             summary::add_owner_notes(&input, &owner_notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>())
         } else {
             String::new()
@@ -12932,6 +12947,18 @@ mod ai_fail_announce_tests {
         assert_eq!(*phase.lock().unwrap(), IvrPhase::Done);
         assert!(has(&slot, "persona_ai_fail_hangup").await);
         assert!(!has(&slot, "ai_fail_announced").await);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn outbound_errand_or_callback_skips_incoming_fail_announcement() {
+        let (slot, dir) = call_slot().await;
+        assert!(!outbound_skips_fail_announcement(&slot).await);
+        if let Some(c) = slot.lock().await.as_mut() {
+            c.push_event(appointments::AI_CALLBACK_EVENT);
+            c.push_event(errands::ERRAND_EVENT);
+        }
+        assert!(outbound_skips_fail_announcement(&slot).await);
         let _ = std::fs::remove_dir_all(dir);
     }
 

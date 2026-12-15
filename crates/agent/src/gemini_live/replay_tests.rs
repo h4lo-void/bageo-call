@@ -51,16 +51,16 @@ impl Drop for ReviewsGuard {
 
 /// Reply-latency lines the live loop measured, for a replay that checks pairing.
 /// Cleared by the test that reads it. One replay at a time.
-pub(super) static MEASURED: StdMutex<Vec<(u64, &'static str)>> = StdMutex::new(Vec::new());
+pub(super) static MEASURED: StdMutex<Vec<(u64, &'static str, u64)>> = StdMutex::new(Vec::new());
 
 /// The live loop notes one measured reply. No-op for the numbers; tests read [`MEASURED`].
-pub(super) fn note_measured(reply_ms: u64, end: &'static str) {
+pub(super) fn note_measured(reply_ms: u64, end: &'static str, wait_ms: u64) {
     if let Ok(mut v) = MEASURED.lock() {
-        v.push((reply_ms, end));
+        v.push((reply_ms, end, wait_ms));
     }
 }
 
-fn take_measured() -> Vec<(u64, &'static str)> {
+fn take_measured() -> Vec<(u64, &'static str, u64)> {
     MEASURED.lock().unwrap().drain(..).collect()
 }
 
@@ -1878,6 +1878,479 @@ fn redial_errand(id: &str) -> (std::path::PathBuf, Arc<crate::errands::ErrandSto
     (root, store)
 }
 
+// Production errands wait for pickup. Check the actual setup on both sides.
+#[tokio::test]
+async fn replay_errand_every_routable_destination_reaches_both_transcribers() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = saved_errand("abroad", false);
+    let mut count = 0;
+    for cc in crate::phone_region::countries() {
+        let number = crate::phone_region::routing_example(cc);
+        if crate::phone_region::errand_destination(&number, Some("tw")).unwrap().country != cc {
+            continue;
+        }
+        let script = crate::errands::replay_script(&store, &number, "tw").await;
+        let opts = errand_opts(&store, "abroad");
+        let lang = opts.errand.as_ref().unwrap().script_lang();
+        let expected = crate::country_profile::stt_in(crate::country_profile::Region::of_country(cc), lang);
+        let setup = setup_for(Opts {
+            callback: true, server_vad: true, system: Some(script),
+            ..opts
+        }).await;
+        assert!(sent_prompt(&setup).contains(&format!("open once in {}", crate::locale::phrases(lang).name_en)), "{cc}");
+        for side in ["inputAudioTranscription", "outputAudioTranscription"] {
+            let stt = &setup["setup"][side];
+            assert_eq!(stt["languageCodes"][0], expected, "{cc} {side}");
+            assert!(stt.get("customVocabulary").is_none(), "{cc} {side}");
+        }
+        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 500, "{cc}");
+        count += 1;
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(count, crate::phone_region::countries().count() - 2);
+    eprintln!("SETUP_CHECKS|{count}");
+}
+
+#[tokio::test]
+async fn replay_errand_local_farewell_after_a_reservation() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (cc, greeting, request, answer, bye) in [
+        ("tw", "您好。", "請問七點還有位子嗎？", "還有兩位。", "好，謝謝，再見。"),
+        ("jp", "はい、もしもし。", "七時に二名で予約できますか？", "空いています。", "ありがとうございました。失礼いたします。"),
+        ("kr", "여보세요.", "일곱 시에 두 명 예약할 수 있나요?", "네, 가능합니다.", "네, 감사합니다. 안녕히 계세요."),
+        ("us", "Hello.", "Any tables at seven?", "Yes, we have room.", "Thank you. Goodbye!"),
+        ("es", "Hola.", "¿Hay mesa para dos a las siete?", "Sí, hay sitio.", "Muchas gracias. Adiós."),
+        ("de", "Hallo.", "Ist um sieben noch ein Tisch frei?", "Ja, für zwei.", "Danke. Auf Wiederhören."),
+        ("fr", "Allô.", "Avez-vous une table à dix-neuf heures ?", "Oui, pour deux.", "Merci. Au revoir."),
+        ("br", "Alô.", "Tem mesa para duas pessoas às sete?", "Sim, temos.", "Obrigado. Tchau!"),
+        ("it", "Pronto.", "C'è posto per due alle sette?", "Sì, c'è posto.", "Grazie. Arrivederci!"),
+        ("ru", "Алло.", "Есть столик на двоих в семь?", "Да, есть.", "Спасибо. До свидания!"),
+        ("eg", "ألو.", "في ترابيزة لاتنين الساعة سبعة؟", "أيوه، موجودة.", "شكرًا. مع السلامة."),
+        ("pl", "Słucham.", "Czy jest wolny stolik na siódmą?", "Tak, jest.", "Dziękuję. Do widzenia."),
+        ("nl", "Hallo.", "Is er om zeven uur een tafel vrij?", "Ja, voor twee.", "Bedankt. Tot ziens!"),
+        ("il", "הלו.", "יש מקום לשניים בשבע?", "כן, יש.", "תודה. להתראות."),
+        ("vn", "A lô.", "Bảy giờ còn bàn cho hai người không ạ?", "Dạ còn.", "Cảm ơn. Tạm biệt."),
+        ("th", "สวัสดีครับ", "หนึ่งทุ่มมีโต๊ะสำหรับสองคนไหมครับ", "มีครับ", "ขอบคุณครับ ลาก่อนครับ"),
+        ("tr", "Alo.", "Saat yedide iki kişilik masa var mı?", "Evet, var.", "Teşekkürler. Hoşça kalın."),
+    ] {
+        let (root, store) = saved_errand("abroad", false);
+        let script = crate::errands::replay_script(&store, &crate::phone_region::routing_example(cc), "tw").await;
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()), Step::Send(in_text(greeting)),
+            Step::Send(model_audio(300)), Step::Send(out_text(request)), Step::Send(turn_complete()),
+            Step::Send(in_text(answer)), Step::Send(model_audio(300)), Step::Send(out_text(bye)),
+            Step::Send(turn_complete()),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, system: Some(script), ..errand_opts(&store, "abroad") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await, "{cc}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let closed = call.task.is_finished();
+        tokio::time::resume();
+        let (result, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(closed && force && matches!(result, Ok(SessionEndReason::Goodbye)), "{cc}: {result:?}");
+        assert_eq!(fake.count(0, "clientContent"), 0, "{cc}");
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_setup_keeps_destination_when_media_omits_number() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (number, expected, variety) in [
+        ("+351210000000", "pt-PT", ""),
+        ("+551100000000", "pt-BR", ""),
+        ("+6621234567", "th-TH", ""),
+        ("+81312305550", "ja-JP", ""),
+        ("+20225550143", "ar-EG", "[Egypt]"),
+        ("+41440000000", "de-DE", "[Swiss German]"),
+        ("+62210000000", "id-ID", "[Javanese]"),
+    ] {
+        let (root, store) = saved_errand("abroad", false);
+        let script = crate::errands::replay_script(&store, number, "tw").await;
+        let setup = setup_for(Opts {
+            callback: true, system: Some(script), lang_plan: CallLangPlan::default(),
+            ..errand_opts(&store, "abroad")
+        }).await;
+        let _ = std::fs::remove_dir_all(&root);
+        for side in ["inputAudioTranscription", "outputAudioTranscription"] {
+            assert_eq!(setup["setup"][side]["languageCodes"][0], expected, "{side}");
+        }
+        assert!(sent_prompt(&setup).contains(variety), "{expected}");
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_speed_against_incoming() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    // Same PCM, same 120 ms fake service. The live reply clock includes the
+    // trailing silence in the PCM, even though we feed frames without pacing.
+    for (voice, words, finished, resumed) in [
+        (600, "At seven.", true, false),
+        (240, "Hello?", true, false),
+        (240, "Seven", false, false),
+        (240, "Hello?", true, true),
+    ] {
+        for outbound in [false, true] {
+            let (root, store) = redial_errand("timing");
+            let (sent, read) = tokio::sync::oneshot::channel();
+            let mut steps = opened();
+            if outbound {
+                // A real outbound session has no unsolicited greeting.
+                steps[2] = Step::Send(in_text("Good morning."));
+            }
+            steps.extend([
+                Step::Await("realtimeInput.activityStart", 1),
+                Step::Send(json!({"serverContent": {"inputTranscription": {"text": words, "finished": finished}}})),
+                Step::Sync(sent),
+                Step::Await("realtimeInput.activityEnd", 1),
+                Step::Pause(120),
+                Step::Send(model_audio(200)),
+                Step::Send(turn_complete()),
+                Step::Pause(300),
+            ]);
+            let fake = Fake::start(vec![steps]).await;
+            let call = Call::start(if outbound {
+                Opts { callback: true, ..errand_opts(&store, "timing") }
+            } else {
+                Opts { persona: true, ..Opts::default() }
+            });
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+            let opening = call.downlink.load(Ordering::Relaxed);
+            let _ = take_measured();
+            let mut frames = caller_turn(voice);
+            let quiet = frames.split_off(frames.len() - 50);
+            call.say(frames);
+            tokio::time::timeout(WAIT, read).await.unwrap().unwrap();
+            if resumed {
+                // The speaker continues after a 200 ms pause. A final STT
+                // marker for the greeting cannot end the next fragment.
+                call.say(caller_turn(100).into_iter().take(15).collect());
+            }
+            call.say(quiet);
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await);
+            let measured = take_measured();
+            let _ = call.hang_up().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(fake.count(0, "realtimeInput.activityEnd"), 1);
+            assert_eq!(measured.len(), 1);
+            let pause = if resumed || !finished { 1000 } else if outbound { 500 } else if voice < 450 { 1000 } else { 700 };
+            assert_eq!(measured[0].2, pause, "outbound={outbound} voice={voice} finished={finished}");
+            eprintln!("SPEED|{outbound}|{voice}|{finished}|{resumed}|{}", measured[0].0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_pickup_one_opening_then_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("pickup-once");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Send(in_text("Hello!")),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("Hello, are you open today?")),
+        Step::Send(turn_complete()),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("Hello, are you open today?")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("Yes.")),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("Thank you.")),
+        Step::Send(turn_complete()),
+        Step::Pause(500),
+        Step::Close,
+    ]]).await;
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let call = Call::start(Opts {
+        callback: true, server_vad: true, transcript: Some(transcript.clone()),
+        ..errand_opts(&store, "pickup-once")
+    });
+    let audio = call.downlink.clone();
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(fake.count(0, "clientContent"), 1);
+    let text = transcript.lock().unwrap();
+    assert_eq!(text.matches("open today").count(), 1, "{text}");
+    assert!(text.contains("Thank you"), "{text}");
+    assert_eq!(audio.load(Ordering::Relaxed), 2 * 300 * 32);
+    let setup = &fake.of(0, "setup")[0];
+    assert_eq!(setup.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"), Some(&json!(500)));
+}
+
+#[tokio::test]
+async fn replay_errand_pickup_no_cue_over_pending_audio_or_menu() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (id, heard, pending) in [
+        ("early-output", "Hola", true),
+        ("voice-menu", "For English, press 1. For Spanish, press 2.", false),
+    ] {
+        let (root, store) = redial_errand(id);
+        let mut steps = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Send(in_text(heard))];
+        if pending {
+            steps.push(Step::Send(out_text("Hola, ¿hay sitio?")));
+        }
+        steps.extend([Step::Pause(1200), Step::Send(model_audio(300)), Step::Send(turn_complete()), Step::Close]);
+        let fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+        let (result, _) = call.end().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fake.count(0, "clientContent"), 0, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_shop_answers_before_opening_turn_complete() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("quick-answer");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Is there a table available?")),
+        Step::Send(in_text("Yes, for what time?")), Step::Send(turn_complete()),
+        Step::Send(model_audio(300)), Step::Send(out_text("For seven please.")),
+        Step::Send(turn_complete()), Step::Pause(500), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "quick-answer") });
+    let audio = call.downlink.clone();
+    let (result, _) = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(fake.count(0, "clientContent"), 1);
+    assert_eq!(audio.load(Ordering::Relaxed), 600 * 32);
+}
+
+#[tokio::test]
+async fn replay_errand_soft_conversation_is_not_a_silent_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = saved_errand("soft-speaking", true);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Send(model_audio(300)),
+        Step::Send(out_text("Is there a table available?")), Step::Send(turn_complete()),
+        Step::Send(in_text("Would Friday work?")),
+        Step::Send(model_audio(300)), Step::Send(out_text("Let me check.")), Step::Send(turn_complete()),
+    ]]).await;
+    let opts = errand_opts(&store, "soft-speaking");
+    let hooks = opts.errand.clone().unwrap();
+    let call = Call::start(Opts { callback: true, server_vad: true, ..opts });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await);
+    let _ticket = hooks.ask_send(&json!({"question": "Friday?"}), Duration::from_secs(40)).unwrap();
+    assert!(hooks.question_open());
+    fast_clock();
+    tokio::time::sleep(Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS + 1)).await;
+    assert!(!call.task.is_finished());
+    let (result, forced) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(result.unwrap(), SessionEndReason::Cancelled);
+    assert!(!forced);
+    assert_eq!(fake.count(0, "clientContent"), 0);
+}
+
+#[tokio::test]
+async fn replay_errand_a_menu_does_not_return_after_a_person_answers() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("menu-transfer");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("For English, press 1. For Spanish, press 2.")),
+        Step::Pause(1100), Step::Send(in_text("Hello, how may I help you?")),
+        Step::Send(model_audio(300)), Step::Send(out_text("Do you have tables available?")),
+        Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("How many guests?")), Step::Send(turn_complete()),
+        Step::Pause(4800), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "menu-transfer") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    assert_eq!(fake.count(0, "clientContent"), 0);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call.say(caller_turn(600));
+    let (result, _) = call.end_within(Duration::from_secs(9)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(result.is_ok(), "{result:?}");
+    let sent = fake.of(0, "clientContent");
+    assert_eq!(sent.len(), 1);
+    assert!(cc_text(&sent[0]).contains("Continue the request without another greeting"));
+}
+
+#[tokio::test]
+async fn replay_errand_ai_goodbye_after_a_soft_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for follow_up in [false, true] {
+        reset_refused_flags();
+        let (root, store) = redial_errand("soft-goodbye");
+        // Transcripts without any local activityStart/End. The previous
+        // question is answered, but a new one still needs the line.
+        let mut steps = vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("Hello.")), Step::Send(model_audio(300)),
+            Step::Send(out_text("Are there any tables?")), Step::Send(turn_complete()),
+            Step::Pause(650), Step::Send(in_text("No, we are fully booked.")),
+            Step::Send(model_audio(400)), Step::Send(out_text("Okay, goodbye!")),
+        ];
+        if follow_up {
+            steps.push(Step::Send(out_text(" Oh wait, which day suits you best?")));
+        }
+        steps.extend([Step::Send(turn_complete()), Step::Pause(6500)]);
+        let fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "soft-goodbye") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 700 * 32).await);
+        if follow_up {
+            tokio::time::sleep(Duration::from_millis(3400)).await;
+            assert!(!call.task.is_finished());
+            let (_, force) = call.hang_up().await;
+            assert!(!force);
+        } else {
+            let (result, force) = call.end_within(Duration::from_secs(4)).await;
+            assert_eq!(result.unwrap(), SessionEndReason::Goodbye);
+            assert!(force);
+        }
+        assert_eq!(fake.count(0, "clientContent"), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_callee_goodbye_does_not_stack_two_waits() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("shop-bye");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Send(model_audio(300)),
+        Step::Send(out_text("Do you have a table?")), Step::Send(turn_complete()),
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("No, goodbye.")), Step::Pause(6000),
+    ]]).await;
+    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "shop-bye") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") > 0).await);
+    let (result, force) = call.end_within(Duration::from_millis(2800)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(result.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+#[tokio::test]
+async fn replay_errand_unanswered_soft_question_resumes_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("soft-question");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Bonjour.")), Step::Send(model_audio(300)),
+        Step::Send(out_text("Bonjour, vous avez une table ?")), Step::Send(turn_complete()),
+        Step::Send(json!({"serverContent": {"inputTranscription": {"text": "Pour combien de personnes ?", "finished": true}}})),
+        Step::Send(turn_complete()), Step::Pause(5800), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "soft-question") });
+    let (result, _) = call.end_within(Duration::from_secs(10)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(result.is_ok(), "{result:?}");
+    let sent = fake.of(0, "clientContent");
+    assert_eq!(sent.len(), 1);
+    assert!(cc_text(&sent[0]).contains("Continue the request without another greeting"));
+}
+
+#[tokio::test]
+async fn replay_errand_unanswered_turn_resumes_once_without_opening_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (root, store) = redial_errand("missed-turn");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Bonjour.")), Step::Send(model_audio(300)),
+        Step::Send(out_text("Bonjour, vous avez une table ?")), Step::Send(turn_complete()),
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("Pour combien de personnes ?")), Step::Send(turn_complete()),
+        Step::Await("clientContent", 1), Step::Pause(3000), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "missed-turn") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call.say(caller_turn(600));
+    let (result, _) = call.end_within(Duration::from_secs(10)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(result.is_ok(), "{result:?}");
+    let sent = fake.of(0, "clientContent");
+    assert_eq!(sent.len(), 1);
+    assert!(cc_text(&sent[0]).contains("Continue the request without another greeting"));
+}
+
+#[tokio::test]
+async fn replay_errand_soft_question_after_ai_goodbye_cancels_hangup() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for during_closing in [false, true] {
+        reset_refused_flags();
+        let (root, store) = redial_errand("soft-post-arm");
+        let mut steps = vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("Hello.")), Step::Send(model_audio(300)),
+            Step::Send(out_text("Table for two at seven please.")), Step::Send(turn_complete()),
+            Step::Send(in_text("Seven for two is reserved.")),
+            Step::Send(model_audio(300)), Step::Send(out_text("Thank you, goodbye!")),
+        ];
+        if during_closing {
+            steps.extend([
+                Step::Send(in_text("Wait, could I get your phone number?")),
+                Step::Send(turn_complete()),
+            ]);
+        } else {
+            steps.extend([
+                Step::Send(turn_complete()),
+                Step::Pause(80),
+                Step::Send(in_text("Wait, could I get your phone number?")),
+            ]);
+        }
+        steps.extend([
+            Step::Pause(450),
+            Step::Send(model_audio(300)), Step::Send(out_text("Sure, it is 0912-345-678.")),
+            Step::Send(turn_complete()),
+            Step::Pause(6500),
+        ]);
+        let fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "soft-post-arm") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 900 * 32).await, "during={during_closing}");
+        tokio::time::sleep(Duration::from_millis(2400)).await;
+        assert!(!call.task.is_finished(), "during={during_closing}: a soft follow-up question after our closing must keep the call");
+        let (_, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!force);
+        assert_eq!(fake.count(0, "clientContent"), 0);
+    }
+}
+
+#[tokio::test]
+async fn replay_errand_mid_call_switch_to_unlisted_language_still_closes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("switch-other-bye", false);
+    let script = crate::errands::replay_script(&store, "+14165550100", "tw").await;
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("שלום, מדברים מהמסעדה, במה אפשר לעזור היום?")),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("שלום, אפשר להזמין שולחן לשניים בשבע?")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("כן, רשמתי את ההזמנה שלכם לשעה שבע בערב.")),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("תודה. להתראות.")),
+        Step::Send(turn_complete()),
+        Step::Pause(6000),
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, system: Some(script), ..errand_opts(&store, "switch-other-bye") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await);
+    let (result, force) = call.end_within(Duration::from_secs(4)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(result.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+    assert_eq!(fake.count(0, "clientContent"), 0);
+}
+
 fn errand_opts(store: &Arc<crate::errands::ErrandStore>, id: &str) -> Opts {
     // Not a call-back here: a call-back sends no opening, and these exits do not
     // read that flag. Production errands are call-backs; the branches under test are the same.
@@ -3468,11 +3941,11 @@ async fn replay_e24_reply_latency_pairs_server_vad_and_barge_in() {
         "each finished sentence pairs, including the one after the barge-in: {measured:?}"
     );
     assert!(
-        measured.iter().any(|(_ms, end)| *end == "server" || *end == "local"),
+        measured.iter().any(|(_ms, end, _)| *end == "server" || *end == "local"),
         "a paired reply is measured, not dropped: {measured:?}"
     );
     assert!(
-        measured.iter().all(|(ms, end)| !(*end == "server_est" && *ms == 700)),
+        measured.iter().all(|(ms, end, _)| !(*end == "server_est" && *ms == 700)),
         "a turn the local count saw is not the fixed 700 estimate: {measured:?}"
     );
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);

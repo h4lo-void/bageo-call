@@ -228,6 +228,10 @@ impl CallLanguage {
                 if let Some(l) = r.lang {
                     return Some(Spoken::Lang(self.as_region_language(l)));
                 }
+            } else if let Spoken::Lang(Lang::Ext(now)) = self.now {
+                if ext_script_of(said) == Some(now.script()) {
+                    return Some(self.now);
+                }
             }
             return Some(Spoken::Other);
         }
@@ -546,6 +550,70 @@ impl CallLanguage {
 
 /// Hellos and one-word answers, in Chinese, Japanese and Korean letters…
 use crate::core_pack::words::lang_lock::CJK_GREETINGS;
+
+/// Dominant script of `said` when over half its letters belong to one official
+/// script, so an extended-language call without its own word-list scorer (such
+/// as Hebrew, Greek, Georgian, Armenian, Lao, Burmese, Indic scripts, or plain
+/// Latin in Norwegian / Swahili) holds its language instead of dropping to
+/// [`Spoken::Other`] on the first full sentence.
+fn ext_script_of(said: &str) -> Option<bageo_packs::data::Script> {
+    use bageo_packs::data::Script;
+    const SCRIPTS: [Script; 21] = [
+        Script::Latin,
+        Script::Greek,
+        Script::Cyrillic,
+        Script::Armenian,
+        Script::Hebrew,
+        Script::Arabic,
+        Script::Devanagari,
+        Script::Bengali,
+        Script::Gurmukhi,
+        Script::Gujarati,
+        Script::Odia,
+        Script::Tamil,
+        Script::Telugu,
+        Script::Kannada,
+        Script::Malayalam,
+        Script::Sinhala,
+        Script::Thai,
+        Script::Lao,
+        Script::Myanmar,
+        Script::Georgian,
+        Script::Ethiopic,
+    ];
+    let mut counts = [0usize; 21];
+    let mut total = 0usize;
+    for c in said.chars().filter(|c| c.is_alphabetic()) {
+        total += 1;
+        let idx = match c as u32 {
+            0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x1E00..=0x1EFF => 0,
+            0x0370..=0x03FF | 0x1F00..=0x1FFF => 1,
+            0x0400..=0x052F => 2,
+            0x0530..=0x058F => 3,
+            0x0590..=0x05FF => 4,
+            0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => 5,
+            0x0900..=0x097F => 6,
+            0x0980..=0x09FF => 7,
+            0x0A00..=0x0A7F => 8,
+            0x0A80..=0x0AFF => 9,
+            0x0B00..=0x0B7F => 10,
+            0x0B80..=0x0BFF => 11,
+            0x0C00..=0x0C7F => 12,
+            0x0C80..=0x0CFF => 13,
+            0x0D00..=0x0D7F => 14,
+            0x0D80..=0x0DFF => 15,
+            0x0E00..=0x0E7F => 16,
+            0x0E80..=0x0EFF => 17,
+            0x1000..=0x109F => 18,
+            0x10A0..=0x10FF | 0x1C90..=0x1CBF | 0x2D00..=0x2D2F => 19,
+            0x1200..=0x137F => 20,
+            _ => continue,
+        };
+        counts[idx] += 1;
+    }
+    let (idx, best) = counts.iter().copied().enumerate().max_by_key(|&(_, n)| n)?;
+    (total > 0 && best * 2 > total).then_some(SCRIPTS[idx])
+}
 /// …and in Latin letters.
 use crate::core_pack::words::lang_lock::LATIN_GREETINGS;
 
@@ -2662,5 +2730,44 @@ mod first_content_turn {
         assert_eq!(c.caller_turn(ja), Some(Spoken::Lang(Lang::Ja)));
         // Back to a base language: one clear line, as before.
         assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), Some(Spoken::Lang(Lang::ZhTw)));
+    }
+
+    #[test]
+    fn extended_script_calls_hold_their_language_across_full_sentences() {
+        crate::locales_store::testing::use_builtin();
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        for (code, said) in [
+            ("he", "שלום, כן, יש לנו שולחן פנוי בשעה שבע בערב."),
+            ("el", "Καλησπέρα σας, ναι, έχουμε ελεύθερο τραπέζι στις επτά."),
+            ("ka", "გამარჯობა, დიახ, შვიდ საათზე თავისუფალი მაგიდა გვაქვს."),
+            ("hy", "Բարև ձեզ, այո, ժամը յոթին ազատ սեղան ունենք։"),
+            ("am", "ሰላም፣ አዎ በሰባት ሰዓት ክፍት ጠረጴዛ አለን።"),
+            ("my", "မင်္ဂလာပါ ညခုနစ်နာရီအတွက် စားပွဲအလွတ်ရှိပါတယ်။"),
+            ("lo", "ສະບາຍດີ ຕອນເຈັດໂມງແລງພວກເຮົາມີໂຕະວ່າງຢູ່."),
+            ("gu", "નમસ્તે, હા સાંજે સાત વાગ્યે બે લોકો માટે ટેબલ ખાલી છે."),
+            ("pa", "ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਹਾਂ ਸ਼ਾਮ ਸੱਤ ਵਜੇ ਮੇਜ਼ ਖਾਲੀ ਹੈ।"),
+            ("kn", "ನಮಸ್ಕಾರ, ಹೌದು ಸಂಜೆ ಏಳು ಗಂಟೆಗೆ ಟೇಬಲ್ ಖಾಲಿ ಇದೆ."),
+            ("ml", "നമസ്കാരം, വൈകുന്നേരം ഏഴ് മണിക്ക് ടേബിൾ ഒഴിവുണ്ട്."),
+            ("or", "ନମସ୍କାର, ହଁ ସନ୍ଧ୍ୟା ସାତଟାରେ ଟେବୁଲ୍ ଖାଲି ଅଛି।"),
+            ("si", "ආයුබෝවන්, ඔව් සවස හතට මේසයක් වෙන් කළ හැකියි."),
+            ("nb", "Hei, ja vi har et ledig bord klokken sju i kveld."),
+            ("sw", "Habari za jioni, ndiyo tuna meza wazi saa moja usiku."),
+        ] {
+            let lang = ext(code);
+            let mut c = CallLanguage::new(lang, Lang::ZhTw);
+            assert_eq!(c.caller_turn(said), None, "{code}: {said}");
+            assert_eq!(c.lang(), Some(lang), "{code}");
+        }
+        // Another script or a clear English turn still moves the call.
+        let mut he = CallLanguage::new(ext("he"), Lang::ZhTw);
+        assert_eq!(
+            he.caller_turn("Καλησπέρα σας, ναι, έχουμε ελεύθερο τραπέζι στις επτά."),
+            Some(Spoken::Other)
+        );
+        let mut el = CallLanguage::new(ext("el"), Lang::ZhTw);
+        assert_eq!(
+            el.caller_turn("Sorry, we speak English here, how many guests are coming?"),
+            Some(Spoken::Lang(Lang::En))
+        );
     }
 }

@@ -72,6 +72,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_TOOL_DECLARATIONS_3 = "en/errands_tool_declarations_3";
     EN_ERRANDS_ASK_WITHIN = "en/errands_ask_within";
     EN_ERRANDS_KICK_CLIENT_CONTENT = "en/errands_kick_client_content";
+    EN_ERRANDS_RESUME = "en/errands_resume";
     EN_ERRANDS_RESULT_INPUT_1 = "en/errands_result_input_1";
     EN_ERRANDS_RESULT_INPUT_2 = "en/errands_result_input_2";
     EN_ERRANDS_ANSWER_PASSED_ON = "en/errands_answer_passed_on";
@@ -272,6 +273,9 @@ const ASK_NOTIFY_WAIT: Duration = Duration::from_secs(3);
 /// How long the translation of a question to the owner may take; later (or
 /// none), the owner reads it as the AI wrote it.
 const TRANSLATE_WAIT: Duration = Duration::from_secs(10);
+/// Unlike a question translated in the background, a typed reply holds
+/// the line. Live can take the original words if translation is slow.
+const REPLY_TRANSLATE_WAIT: Duration = Duration::from_secs(2);
 /// Most questions the AI asks the owner on one errand call; more: `unavailable`.
 pub const ASKS_PER_CALL_MAX: u32 = 5;
 /// Waiting for a phone longer than this: failed (`phone_busy`).
@@ -1947,7 +1951,9 @@ struct Live {
     cancel: bool,
     callee_spoke: bool,
     cause: Option<EndCause>,
-    asks: u32,
+    asks: u64,
+    // The destination is known when dialing. A media hello may omit it.
+    script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What its script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
     /// The language the script is written in ([`ScriptLang::lang`]), so mid-call
@@ -2221,7 +2227,7 @@ impl ErrandStore {
 
     /// The owner's typed words in the language of the call (`call`: the script
     /// language). Already in that language, or no translation within
-    /// [`TRANSLATE_WAIT`]: the words as typed. A picked choice does not come
+    /// [`REPLY_TRANSLATE_WAIT`]: the words as typed. A picked choice does not come
     /// here — that path keeps the choice the AI wrote.
     fn to_call_language(&self, text: &str, call: Lang) -> String {
         let trimmed = text.trim();
@@ -2660,11 +2666,16 @@ impl ErrandStore {
     /// script); `record_id` is its call record. The hooks for its Live session.
     pub fn attach_call(self: &Arc<Self>, id: &str, record_id: &str) -> Arc<CallHooks> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let (spoken, script_lang) = {
+        let line = tx.downgrade();
+        // Retry recreates Live, but the earlier question buttons still exist.
+        // Keep the q<number> format and reserve a separate range per attempt.
+        let prior = self.get(id).map_or(0, |e| e.attempts.saturating_sub(1));
+        let (spoken, script_lang, script_plan) = {
             let mut all = self.live();
             let l = all.entry(id.to_string()).or_default();
+            l.asks = l.asks.max(u64::from(prior) * u64::from(ASKS_PER_CALL_MAX));
             l.say = Some(tx);
-            (l.spoken, l.script_lang)
+            (l.spoken, l.script_lang, l.script_plan.clone())
         };
         if !record_id.is_empty() {
             self.update(id, |e| e.record_id = record_id.to_string());
@@ -2673,8 +2684,10 @@ impl ErrandStore {
         Arc::new(CallHooks {
             store: self.clone(),
             errand_id: id.to_string(),
+            line,
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
+            script_plan,
             spoken,
             script_lang,
         })
@@ -2754,9 +2767,11 @@ pub type Translation = std::pin::Pin<Box<dyn std::future::Future<Output = Option
 pub struct CallHooks {
     store: Arc<ErrandStore>,
     pub errand_id: String,
+    line: mpsc::WeakUnboundedSender<String>,
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
     asked: std::sync::atomic::AtomicU32,
+    pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
     /// The language the script is written in ([`Live::script_lang`]).
@@ -2948,7 +2963,11 @@ impl CallHooks {
         let hook = self.store.question_hook();
         let (owner_question, rx, notification, background) = {
             let mut all = self.store.live();
-            let l = all.entry(self.errand_id.clone()).or_default();
+            let Some(l) = all.get_mut(&self.errand_id).filter(|l| !l.cancel
+                && l.say.as_ref().is_some_and(|tx| self.line.upgrade().is_some_and(|s| tx.same_channel(&s))))
+            else {
+                return Err(json!({"error": "unavailable"}));
+            };
             if let Some(mut prev) = l.pending.take() {
                 if let Some(tx) = prev.answer.take() {
                     let _ = tx.send(Reply::Superseded);
@@ -3022,7 +3041,7 @@ impl CallHooks {
         }
         let delivery = notification.map(|(notify, cancelled)| {
             let (sent, delivery) = oneshot::channel();
-            tokio::spawn(async move {
+            crate::call_snap::spawn_in_scope(async move {
                 let id = owner_question.errand_id.clone();
                 let qid = owner_question.question_id.clone();
                 // Nothing waits on a send in the background: it has the question's time.
@@ -3068,7 +3087,7 @@ impl CallHooks {
         let (id, qid, who) = (self.errand_id.clone(), qid.to_string(), who.to_string());
         let asked: Vec<String> = std::iter::once(question.to_string()).chain(options.iter().cloned()).collect();
         let started = Instant::now();
-        tokio::spawn(async move {
+        crate::call_snap::spawn_in_scope(async move {
             match tokio::time::timeout(TRANSLATE_WAIT, translate(asked.clone(), owner)).await {
                 Ok(Some(found)) => {
                     if !store.translated(&id, &qid, &who, &asked, &found, wait.saturating_sub(started.elapsed())) {
@@ -3452,7 +3471,7 @@ fn mostly_script(text: &str, script: Writing) -> bool {
 }
 
 /// What the translator gives back for `asked` into `call`, or None when it
-/// fails, returns nothing, or takes longer than [`TRANSLATE_WAIT`]. The reply
+/// fails, returns nothing, or takes longer than [`REPLY_TRANSLATE_WAIT`]. The reply
 /// itself is not logged.
 ///
 /// Waiting blocks the caller for up to that limit. That is safe only on a
@@ -3470,7 +3489,7 @@ fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Op
         return None;
     }
     let fut = async move {
-        match tokio::time::timeout(TRANSLATE_WAIT, translate(asked, call)).await {
+        match tokio::time::timeout(REPLY_TRANSLATE_WAIT, translate(asked, call)).await {
             Ok(Some(found)) => {
                 let raw = found.into_iter().next().flatten().unwrap_or_default();
                 let line = one_line(&raw, usize::MAX);
@@ -3594,6 +3613,12 @@ pub fn kick_client_content() -> String {
     crate::prompts::client_turn(
         &EN_ERRANDS_KICK_CLIENT_CONTENT.get(),
     )
+}
+
+/// The shop finished speaking and no answer came. Never use the incoming
+/// call's invitation to ask whether the caller needs anything else.
+pub fn resume_client_content() -> String {
+    crate::prompts::client_turn(&EN_ERRANDS_RESUME.get())
 }
 
 /// A question to the owner is still out: the AI settles nothing about it and
@@ -4166,7 +4191,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>, clock: Optio
     // How the AI says who calls: always the owner, never a name from the matter.
     let intro_direction = |assistant: bool| {
         if assistant {
-            format!("Greet and introduce yourself naturally in {language} (never in English) as calling on behalf of a client of yours, without {owner}'s name — never invent another caller name from the task.")
+            format!("Greet them briefly in {language} (never in English) as an assistant calling for someone, without {owner}'s name — never invent another caller name from the task.")
         } else {
             format!("Greet and introduce yourself naturally in {language} (never in English) as {owner} — never invent another caller name from the task.")
         }
@@ -4296,13 +4321,18 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>, clock: Optio
 
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
-    let speaks = script_lang_chosen(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
+    let (speaks, plan) = script_plan(
+        &e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(),
+        &env.rt.sim_languages, &env.rt.cantonese_choice(),
+    );
+    let dialect = plan.dialect;
     // For its call's session ([`CallHooks::spoken`], [`CallHooks::script_lang`]).
     {
         let mut live = env.store.live();
         let l = live.entry(e.id.clone()).or_default();
         l.spoken = speaks.spoken;
         l.script_lang = Some(speaks.lang);
+        l.script_plan = Some(plan);
     }
     let lang = speaks.lang;
     let note = if e.contact_id.is_empty() {
@@ -4320,6 +4350,9 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let owned = home_region(env.rt);
     let habits = if dialing.is_empty() { owned.as_str() } else { dialing };
     let mut local = local_ways(e, habits);
+    if let Some(dialect) = dialect {
+        local.push_str(&crate::prompts::dialect_direction(dialect, Lang::En));
+    }
     if e.redial && !e.scheduled_at.is_empty() {
         local = format!("{local}\n{}", EN_ERRANDS_OPENING_TIME.get()).trim().to_string();
     }
@@ -4381,6 +4414,7 @@ fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, 
 /// and the call would otherwise speak Chinese (Cantonese takes the place of
 /// Chinese only, [`crate::gemini_live::call_lang_plan_chosen`]): the script is
 /// written in Chinese and says to speak Cantonese ([`CANTONESE`]).
+#[cfg(test)]
 fn script_lang_chosen(
     number: &str,
     sim: Option<&str>,
@@ -4389,23 +4423,72 @@ fn script_lang_chosen(
     sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
     choice: &crate::gemini_live::Cantonese,
 ) -> ScriptLang {
+    script_plan(number, sim, setting, home_code, sims, choice).0
+}
+
+/// Use the dialled destination for both the outbound script and Live. This
+/// does not change how incoming numbers or a SIM's dialing rules are read.
+fn script_plan(
+    number: &str,
+    sim: Option<&str>,
+    setting: Lang,
+    home_code: &str,
+    sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
+    choice: &crate::gemini_live::Cantonese,
+) -> (ScriptLang, crate::gemini_live::CallLangPlan) {
     let sim = sim.map(str::trim).filter(|s| !s.is_empty());
-    let plan = crate::gemini_live::call_lang_plan_chosen(number, sim, setting, home_code, sims, choice);
-    if plan.cantonese {
-        return ScriptLang { lang: plan.opening.unwrap_or(setting), spoken: Some(CANTONESE) };
-    }
-    let as_setting = ScriptLang { lang: setting, spoken: None };
     let home = crate::phone_region::country_of_code(home_code);
-    let Some(country) = crate::phone_region::normalize(number, sim.or(home)).map(|n| n.country) else {
-        return as_setting;
-    };
-    let local = crate::prompts::local_hello(country)
+    let destination = crate::phone_region::errand_destination(number, sim.or(home));
+    let international = destination.as_ref().map_or(number, |n| n.e164.as_str());
+    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref());
+    let country = destination.as_ref().map(|n| n.country);
+    let explicit = plan.sim_country.as_deref().and_then(|cc| sims.get(cc)).is_some_and(|row| {
+        country.is_some_and(|cc| {
+            if plan.sim_local == Some(true) {
+                row.lang().is_some()
+            } else {
+                row.more.iter().any(|m| m.region == cc) || (row.lang().is_some() && row.region() == Some(cc))
+            }
+        })
+    });
+    let local = country.and_then(crate::prompts::local_hello)
         .and_then(|h| Lang::parse_any(&h.code))
-        .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
-    if locale::country_lang(country).is_none() && local.is_none() {
-        return as_setting;
-    }
-    ScriptLang { lang: plan.opening.or(local).unwrap_or(setting), spoken: None }
+        .filter(|l| crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
+    // None in the incoming plan can mean an explicit choice equal to
+    // the setting. Do not replace that choice with the local greeting.
+    let unprofiled = country.filter(|cc| !explicit && local.is_none() && locale::country_lang(cc).is_none())
+        .and_then(errand_language_without_profile);
+    let lang = if let Some(lang) = unprofiled {
+        // A Cantonese voice applies to a Mandarin conversation only.
+        plan.cantonese = false;
+        plan.caller_stt = None;
+        if !plan.base_langs.contains(&lang) {
+            plan.base_langs.push(lang);
+        }
+        lang
+    } else if plan.cantonese || explicit || country.and_then(locale::country_lang).is_some() {
+        plan.opening.unwrap_or(setting)
+    } else {
+        local.unwrap_or(setting)
+    };
+    plan.opening = Some(lang);
+    plan.region = country.and_then(crate::country_profile::Region::of_country);
+    plan.dialect = country.and_then(|cc| crate::prompts::Dialect::of(cc, lang.code()));
+    plan.local_hello = None;
+    (ScriptLang { lang, spoken: plan.cantonese.then_some(CANTONESE) }, plan)
+}
+
+/// Some telephone territories have no local greeting or business profile.
+/// Use only a known call language. In particular, region SR means Suriname,
+/// not the language code for Serbian. Never borrow another country's customs.
+fn errand_language_without_profile(cc: &str) -> Option<Lang> {
+    let code = match cc {
+        "ac" | "ta" => "en",
+        "kp" => "ko",
+        "sr" => "nl",
+        _ => return None,
+    };
+    Lang::parse_any(code).filter(|l| crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call)
 }
 
 /// What an errand's script says it speaks when the owner chose Cantonese.
@@ -4446,8 +4529,7 @@ pub struct CallClock {
     pub owner: chrono::DateTime<chrono::FixedOffset>,
     /// Their local time and the zone it is of ("Asia/Tokyo").
     pub theirs: Option<(chrono::DateTime<chrono::FixedOffset>, String)>,
-    /// The number's country keeps more than one clock and this number did not
-    /// pick one. The day marks are not the owner's "today".
+    /// Without a reliable destination clock the owner's date is not necessarily today there.
     pub day_unknown: bool,
 }
 
@@ -4476,7 +4558,6 @@ impl CallClock {
         match hit {
             zones::Hit::Known(off, name) => Self::at(owner, Some((off, name))),
             zones::Hit::Unknown => Self { owner, theirs: None, day_unknown: true },
-            zones::Hit::Unset => Self::at(owner, None),
         }
     }
 }
@@ -4496,7 +4577,7 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
     let speak = clock.theirs.as_ref().map(|(t, _)| t.date_naive()).unwrap_or_else(|| now.date_naive());
     let mut days = Vec::new();
     // Unknown: include the day before as well, so a weekday and date can be named either way.
-    let mut d = if clock.day_unknown { now.date_naive() - chrono::Duration::days(1) } else { now.date_naive().min(speak) };
+    let mut d = if clock.day_unknown { now.date_naive() - chrono::Duration::days(2) } else { now.date_naive().min(speak) };
     let end = now.date_naive() + chrono::Duration::days(CLOCK_DAYS);
     // Their date is not the owner's: each day says whose today or tomorrow it
     // is. With only their marks, the owner's "tomorrow" was booked on the day
@@ -4517,6 +4598,7 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
                 1 => "to them: tomorrow",
                 2 => "to them: the day after tomorrow",
                 -1 => "to them: yesterday",
+                -2 => "to them: the day before yesterday",
                 _ => "",
             };
             match (mine.is_empty(), there.is_empty()) {
@@ -4548,11 +4630,7 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
     if let Some((t, zone)) = &clock.theirs {
         let owner_day = format!("{} {}", now.format("%A"), now.format("%Y-%m-%d"));
         // What the owner's today is called there: the model called it "heute" in Berlin, where it was still the day before.
-        let there = match (now.date_naive() - t.date_naive()).num_days() {
-            d if d > 0 => "tomorrow",
-            d if d < 0 => "yesterday",
-            _ => "today as well",
-        };
+        let there = owner_today_there(day_shift(Some(clock)));
         let [weekday, date, time, offset] = clock_parts(t);
         s.push(' ');
         s.push_str(&EN_ERRANDS_CLOCK_THEIRS.fill(&[
@@ -4571,6 +4649,7 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
             // still booked on their tomorrow (New Zealand or Taiwan to the US).
             let day = |d: chrono::NaiveDate| format!("{} {}", d.format("%A"), d.format("%Y-%m-%d"));
             let there = |d: chrono::NaiveDate| match (d - t.date_naive()).num_days() {
+                -2 => "the day before yesterday".to_string(),
                 -1 => "yesterday".to_string(),
                 0 => "today".to_string(),
                 1 => "tomorrow".to_string(),
@@ -4598,13 +4677,23 @@ fn day_shift(clock: Option<&CallClock>) -> i64 {
     (clock.owner.date_naive() - t.date_naive()).num_days()
 }
 
+fn owner_today_there(shift: i64) -> &'static str {
+    match shift {
+        2 => "the day after tomorrow",
+        1 => "tomorrow",
+        -1 => "yesterday",
+        -2 => "the day before yesterday",
+        _ => "today as well",
+    }
+}
+
 /// The confirmation example, with its day word as it is there. The example is
 /// copied; a hardcoded "today" made the model call the owner's today today.
 fn readback_for_clock(readback: &str, lang: Lang, clock: Option<&CallClock>) -> String {
     let Some(clock) = clock else {
         return readback.to_string();
     };
-    if clock.day_unknown {
+    if clock.day_unknown || day_shift(Some(clock)).abs() > 1 {
         return swap_day_word(readback, lang, false, Some(clock.owner.date_naive()));
     }
     readback_as_there(readback, lang, day_shift(Some(clock)))
@@ -4711,7 +4800,7 @@ fn report_day_note(clock: &CallClock) -> String {
     if shift == 0 {
         return String::new();
     }
-    let there = if shift > 0 { "tomorrow" } else { "yesterday" };
+    let there = owner_today_there(shift);
     let their_day = format!("{} {}", t.format("%A"), t.format("%Y-%m-%d"));
     EN_ERRANDS_REPORT_DAY.fill(&[("owner_day", &owner_day), ("their_day", &their_day), ("there", &there)])
 }
@@ -4752,10 +4841,8 @@ mod zones {
     pub(super) enum Hit {
         /// An offset east of UTC, and the zone name.
         Known(FixedOffset, String),
-        /// More than one clock, and this number did not pick one.
+        /// No reliable clock, including an unplaceable number.
         Unknown,
-        /// No country to place, or the same as not knowing the number.
-        Unset,
     }
 
     /// The clock of `number` (read as `home` reads a number without a country
@@ -4763,7 +4850,7 @@ mod zones {
     /// the built-in rules, so it does not need system zoneinfo. A country of
     /// one clock uses the system files when they exist, else the built-in rule.
     pub(super) fn hit_for_number(number: &str, home: &str, t: i64) -> Hit {
-        let parsed = crate::phone_region::normalize(number, Some(home));
+        let parsed = crate::phone_region::errand_destination(number, Some(home));
         let e164 = parsed.as_ref().map(|n| n.e164.as_str()).unwrap_or("");
         if let Some(placed) = crate::tz_rules::prefix_rule(e164) {
             match placed {
@@ -4774,7 +4861,7 @@ mod zones {
             }
         }
         let Some(country) = parsed.as_ref().map(|n| n.country) else {
-            return Hit::Unset;
+            return Hit::Unknown;
         };
         if let Some(found) = country_offset(country, t) {
             return Hit::Known(found.0, found.1);
@@ -6423,45 +6510,30 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     }
     let question_id = question_id.map(str::trim).filter(|q| !q.is_empty());
     let mut all = store.live();
-    let l = all.entry(id.to_string()).or_default();
-    if let Some(qid) = question_id {
-        let open = l.pending.as_mut().filter(|p| p.id == qid).and_then(|p| p.answer.take());
-        let Some(tx) = open else {
-            return Err("question_closed");
-        };
-        if tx.send(Reply::Owner(text.clone())).is_err() {
-            return Err("question_closed");
-        }
+    let l = all.get_mut(id).filter(|l| !l.cancel).ok_or("not_on_call")?;
+    if question_id.is_some() || l.pending.is_some() {
+        let tx = l.pending.as_mut().filter(|p| question_id.map_or(true, |qid| p.id == qid))
+            .and_then(|p| p.answer.take()).ok_or("question_closed")?;
+        let sent = tx.send(Reply::Owner(text.clone()));
         l.pending = None;
+        sent.map_err(|_| "question_closed")?;
         l.line("owner", &text);
         return Ok(());
     }
-    if let Some(tx) = l.pending.as_mut().and_then(|p| p.answer.take()) {
-        if tx.send(Reply::Owner(text.clone())).is_ok() {
-            l.pending = None;
-            l.line("owner", &text);
-            return Ok(());
-        }
-    }
-    // No question open: translate, then send. The lock is not held across the
-    // wait. A question that opens meanwhile takes the words as typed; its
-    // answer is translated when it is read.
+    // This was an instruction, not an answer to a question that did not
+    // exist yet. Bind it to this call before releasing the lock to translate.
+    let line = l.say.clone().ok_or("not_on_call")?;
     let call = l.script_lang.unwrap_or_else(locale::current);
     drop(all);
     let spoken = store.to_call_language(&text, call);
     let mut all = store.live();
-    let l = all.entry(id.to_string()).or_default();
-    if let Some(tx) = l.pending.as_mut().and_then(|p| p.answer.take()) {
-        if tx.send(Reply::Owner(text.clone())).is_ok() {
-            l.pending = None;
-            l.line("owner", &text);
-            return Ok(());
-        }
+    let l = all.get_mut(id)
+        .filter(|l| !l.cancel && l.say.as_ref().is_some_and(|s| s.same_channel(&line)))
+        .ok_or("not_on_call")?;
+    if l.pending.is_some() {
+        return Err("question_closed");
     }
-    let sent = l.say.as_ref().is_some_and(|s| s.send(spoken).is_ok());
-    if !sent {
-        return Err("not_on_call");
-    }
+    line.send(spoken).map_err(|_| "not_on_call")?;
     l.line("owner", &text);
     Ok(())
 }
@@ -7040,6 +7112,9 @@ pub fn router() -> Router<CallsState> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::replay_script;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::callback::test_socket::{next_json, phone_socket};
@@ -7157,6 +7232,19 @@ mod tests {
             hooks.picked_up();
             hooks
         }
+    }
+
+    pub(crate) async fn replay_script(store: &Arc<ErrandStore>, number: &str, sim: &str) -> String {
+        let mut rig = Rig::new();
+        rig.rt.language = "zh-TW".into();
+        rig.rt.sim_languages.clear();
+        let e = Errand {
+            id: "abroad".into(), number: number.into(), task: "Table for two".into(),
+            identity: "assistant".into(), place_type: "restaurant".into(), ..Default::default()
+        };
+        let mut env = rig.env(vec![]);
+        env.store = store;
+        build_script(&env, &e, sim).await
     }
 
     impl Drop for Rig {
@@ -7717,6 +7805,53 @@ mod tests {
         let again = retry_with(&rig.env(vec![busy.clone()]), &e.id, true).await.unwrap();
         assert!(again.abroad_ok);
         assert_eq!(again.attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn an_old_question_button_and_translation_cannot_cross_a_retry() {
+        let rig = Rig::new();
+        let id = "retry-question";
+        let old = rig.on_call(id);
+        rig.store.live_view(id, 0).unwrap();
+        let wait = Duration::from_secs(5);
+        let first = old.ask_send(&json!({"question": "Window seat?"}), wait).unwrap();
+        let prior = rig.store.live_view(id, 0).unwrap()["question"]["id"].as_str().unwrap().to_owned();
+        cancel(&rig.env(vec![]), id).await.unwrap();
+        assert_eq!(say(&rig.store, id, "Yes", Some(&prior)), Err("not_on_call"));
+        assert!(old.ask_send(&json!({"question": "Still there?"}), wait).is_err());
+        let mut busy = phone("retry-test", &[(1, "tw")]);
+        busy.busy = true;
+        let next = retry(&rig.env(vec![busy]), id).await.unwrap();
+        assert_eq!(next.attempts, 2);
+        rig.store.update(id, |e| e.status = DIALING.into());
+        let new = rig.store.attach_call(id, "second");
+        new.picked_up();
+        rig.store.live_view(id, 0).unwrap();
+        let current = new.ask_send(&json!({"question": "Deposit required?"}), wait).unwrap();
+        assert!(old.ask_send(&json!({"question": "Still there?"}), wait).is_err());
+        assert_eq!(say(&rig.store, id, "Yes", Some(&prior)), Err("question_closed"));
+        let _ = old.ask_wait(first).await;
+        rig.store.translated(id, &prior, "", &["Window seat?".into()], &[Some("靠窗嗎？".into())], wait);
+        let question = &rig.store.live_view(id, 0).unwrap()["question"];
+        assert_eq!(question["text"], "Deposit required?");
+        let qid = question["id"].as_str().unwrap();
+        assert_ne!(qid, prior);
+        assert_eq!(say(&rig.store, id, "No", Some(qid)), Ok(()));
+        assert_eq!(new.ask_wait(current).await["answer"], "No");
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_dropped_question_is_not_an_instruction() {
+        let rig = Rig::new();
+        let id = "expired-answer";
+        let hooks = rig.on_call(id);
+        let mut notes = hooks.take_says().unwrap();
+        rig.store.live_view(id, 0).unwrap();
+        let ticket = hooks.ask_send(&json!({"question": "Confirm?"}), Duration::from_secs(5)).unwrap();
+        drop(ticket);
+        assert_eq!(say(&rig.store, id, "Yes", None), Err("question_closed"));
+        assert!(!hooks.question_open());
+        assert!(notes.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -8833,6 +8968,48 @@ mod tests {
         chrono::FixedOffset::east_opt(h * 3600 + m * 60).unwrap()
     }
 
+    #[test]
+    fn errand_area_clocks_follow_seasons_and_leave_uncertain_numbers_open() {
+        for (winter, when) in [(true, "2026-01-15T00:30:00+00:00"), (false, "2026-07-15T00:30:00+00:00")] {
+            let at = clock_at(when);
+            for (prefix, len, jan, jul) in [
+                ("3491", 11, 1, 2), ("34828", 11, 0, 1), ("34922", 11, 0, 1),
+                ("35121", 12, 0, 1), ("351291", 12, 0, 1), ("351296", 12, -1, 0),
+                ("7495", 11, 3, 3), ("7423", 11, 10, 10), ("8621", 12, 8, 8),
+                ("86755", 13, 8, 8), ("649", 11, 13, 12), ("6221", 12, 7, 7),
+                ("62361", 11, 8, 8), ("5255", 12, -6, -6), ("5511", 12, -3, -3),
+                ("5932", 11, -5, -5), ("97611", 11, 8, 8), ("383", 11, 1, 2),
+                ("247", 8, 0, 0), ("2908", 7, 0, 0),
+            ] {
+                let number = format!("+{prefix}{}", "0".repeat(len - prefix.len()));
+                let clock = CallClock::for_number_at(at, &number, "tw");
+                assert!(!clock.day_unknown, "{prefix} {when}");
+                let time = clock.theirs.map_or(at, |(t, _)| t);
+                assert_eq!(time.offset().local_minus_utc(), (if winter { jan } else { jul }) * 3600, "{prefix} {when}");
+            }
+            for n in ["+99900000000", "+34600000000", "+351910000000", "+61400000000", "+8613800000000"] {
+                let clock = CallClock::for_number_at(at, n, "tw");
+                assert!(clock.day_unknown, "{n}");
+                assert!(!clock_block(&clock, "Alex").contains("(today)"));
+            }
+        }
+    }
+
+    #[test]
+    fn errand_dates_across_the_date_line_can_be_two_days_apart() {
+        for (owner, offset, there, weekday) in [
+            ("2027-01-01T00:30:00+14:00", -11, "the day after tomorrow", "Friday the 1st"),
+            ("2026-12-30T23:30:00-11:00", 14, "the day before yesterday", "Wednesday the 30th"),
+        ] {
+            let clock = CallClock::at(clock_at(owner), Some((east(offset, 0), "test".into())));
+            assert_eq!(day_shift(Some(&clock)).abs(), 2);
+            assert!(clock_block(&clock, "Alex").contains(&format!("is {there} there")));
+            assert!(report_day_note(&clock).contains(&format!("is {there} there")));
+            assert_eq!(readback_for_clock("today", Lang::En, Some(&clock)), weekday);
+            assert!(!readback_for_clock("今天", Lang::ZhTw, Some(&clock)).contains('天'));
+        }
+    }
+
     /// A call at 03:43 on a Saturday in Taipei is 19:43 on Friday in UTC: the
     /// script names the owner's Saturday as today, and the weekdays of the days
     /// ahead, so the AI never works one out.
@@ -9069,7 +9246,7 @@ mod tests {
         assert!(clock.day_unknown, "{clock:?}");
         let block = clock_block(&clock, "王小明");
         assert!(!day_marked(&block, "(today)") && !day_marked(&block, "(tomorrow)"), "{block}");
-        assert!(block.contains("did not pick one") && block.contains("Do not say today, tonight or tomorrow"), "{block}");
+        assert!(block.contains("does not establish a local clock") && block.contains("Do not say today, tonight or tomorrow"), "{block}");
         assert!(block.contains("Friday 2026-12-11") && block.contains("Saturday 2026-12-12"), "{block}");
         let task = "Book a table for two tonight";
         let es = prompt_at(Lang::Es, task, &clock);
@@ -9341,6 +9518,148 @@ mod tests {
     /// shop's own country's SIM or from home; the nine settings languages and
     /// a local number keep what they had.
     #[test]
+    fn errand_destination_matrix() {
+        use crate::{country_profile, phone_region, place_habits, region_voices};
+        let choices = Default::default();
+        let sims = Default::default();
+        let voices = region_voices::settings_json();
+        let at = clock_at("2026-12-15T00:30:00+08:00");
+        let mut checks = 0;
+        for cc in phone_region::countries() {
+            let number = phone_region::routing_example(cc);
+            let code = phone_region::calling_code(cc).unwrap();
+            let routed = phone_region::errand_destination(&number, Some("tw")).unwrap().country;
+            if routed != cc {
+                assert!(matches!(cc, "eh" | "bl"), "unexpected routing fallback for {cc}");
+                assert_eq!(phone_region::country_of_code(code), Some(routed), "{cc}");
+                eprintln!("ROUTE|{cc}|{code}|{routed}");
+                continue;
+            }
+            let region = country_profile::Region::of_country(cc);
+            let main = locale::country_lang(cc).or_else(|| crate::prompts::local_hello(cc)
+                .and_then(|h| Lang::parse_any(&h.code))
+                .filter(|l| crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call))
+                .or_else(|| errand_language_without_profile(cc));
+            let mut sample = None;
+            for owner in locale::ALL {
+                let expected = main.filter(|l| !(owner.is_zh() && l.is_zh())).unwrap_or(owner);
+                for sim in [Some("tw"), Some(cc), None] {
+                    let (script, plan) = script_plan(&number, sim, owner, "886", &sims, &choices);
+                    assert_eq!(plan.region, region, "{cc} {sim:?}");
+                    assert_eq!(plan.opening, Some(script.lang), "{cc} {owner:?} {sim:?}");
+                    assert_eq!(script.spoken, None, "{cc}");
+                    // A Mandarin-speaking SIM keeps its script across
+                    // Chinese regions. A home number without a SIM uses
+                    // the owner's language, as on incoming calls.
+                    let want = match sim {
+                        None if cc == "tw" => owner,
+                        Some("tw") if expected.is_zh() && !owner.is_zh() => Lang::ZhTw,
+                        _ => expected,
+                    };
+                    assert_eq!(script.lang, want, "{cc} {owner:?} {sim:?}");
+                    if owner == Lang::ZhTw && sim == Some("tw") {
+                        sample = Some(script.lang);
+                    }
+                    checks += 1;
+                }
+            }
+            let lang = sample.unwrap();
+            let stt = country_profile::stt_in(region, lang);
+            assert!(!stt.is_empty(), "{cc}");
+            let places = place_habits::builtin_for_number(&number, "tw");
+            let kinds = places.as_ref().map_or(0, |p| p.types.len());
+            if let Some(p) = places.as_ref() {
+                assert!(p.countries.iter().any(|c| c == cc), "{cc}");
+                for kind in place_habits::TYPES {
+                    assert!(p.types.contains_key(kind), "{cc} {kind}");
+                    for as_owner in [false, true] {
+                        let note = place_habits::call_block_for(p, kind, as_owner);
+                        assert!(note.contains(&p.region_name) && !note.trim().is_empty(), "{cc} {kind}");
+                    }
+                }
+            }
+            let clock = CallClock::for_number_at(at, &number, "tw");
+            let block = clock_block(&clock, "Alex");
+            if clock.day_unknown {
+                assert!(!block.contains("(today)") && !block.contains("to them: today)"), "{cc}");
+            } else {
+                assert_eq!(block.matches("(today)").count() + block.matches("to them: today)").count(), 1, "{cc}");
+            }
+            let day = if clock.day_unknown { "unknown".into() } else {
+                clock.theirs.as_ref().map_or(at, |(t, _)| *t).format("%Y-%m-%d %H:%M %:z").to_string()
+            };
+            let voice = region_voices::for_country(cc);
+            assert!(!voice.is_empty() && voice.iter().all(|v| region_voices::is_listed(v)), "{cc}");
+            let group = if voices["countries"].get(cc).is_some() { "local" } else { "general" };
+            let ways = places.as_ref().map_or("-", |p| p.region.as_str());
+            let area = region.as_ref().map_or("-", |r| r.code());
+            let origin = if main.is_some() { "destination" } else { "setting" };
+            eprintln!("ROUTE|{cc}|{code}|{routed}|{area}|{origin}|{}|{stt}|{ways}|{kinds}|{group}|{day}", lang.code());
+        }
+        assert_eq!(checks, (phone_region::countries().count() - 2) * locale::ALL.len() * 3);
+        eprintln!("ROUTE_CHECKS|{checks}");
+    }
+
+    #[test]
+    fn errand_all_available_call_languages_keep_their_script() {
+        let mut languages = locale::ALL.to_vec();
+        for info in bageo_packs::data::OFFICIAL_LANG_INFO {
+            if let Some(lang) = Lang::parse_any(info.code) {
+                if !languages.contains(&lang) && crate::locales_store::stage(lang) >= crate::locales_store::Stage::Call {
+                    languages.push(lang);
+                }
+            }
+        }
+        for lang in languages {
+            let sims = [("ca".into(), crate::settings_store::SimLang::main(lang.code()))].into();
+            let number = crate::phone_region::routing_example("ca");
+            let (s, plan) = script_plan(&number, Some("ca"), Lang::En, "1", &sims, &Default::default());
+            assert_eq!(plan.opening, Some(lang), "{}", lang.code());
+            assert_eq!(s.lang, lang);
+            let clock = CallClock::for_number_at(clock_at("2026-12-15T00:30:00+08:00"), &number, "ca");
+            let body = prompt_at(s.lang, "Table for two, 19:30", &clock);
+            assert!(body.contains(&format!("open once in {}", locale::phrases(lang).name_en)), "{}", lang.code());
+            assert!(body.contains("19:30") && body.contains("ask_owner"), "{}", lang.code());
+            eprintln!("LANGUAGE|{}|{}|{}|{}", lang.code(), lang.name_en(), lang.rtl(), crate::country_profile::stt_in(plan.region, lang));
+        }
+    }
+
+    #[test]
+    fn errand_explicit_language_and_international_prefix_are_respected() {
+        use crate::settings_store::SimLang;
+        let explicit = [("it".to_string(), SimLang::main("en"))].into();
+        // A main language equal to the owner's is still an explicit setting.
+        assert_eq!(script_lang("+390612345560", Some("it"), Lang::En, "1", &explicit).lang, Lang::En);
+        let mut row = SimLang::main("zh-TW");
+        row.more.push(crate::settings_store::SimLangMore { lang: "fr".into(), region: "ca".into() });
+        let sims = [("tw".into(), row)].into();
+        assert_eq!(script_lang("+14165550100", Some("tw"), Lang::En, "886", &sims).lang, Lang::Fr);
+        assert_eq!(script_lang("+13125550100", Some("tw"), Lang::En, "886", &sims).lang, Lang::En);
+        // A second language equal to the setting is just as deliberate.
+        let mut row = SimLang::main("ja");
+        row.more.push(crate::settings_store::SimLangMore { lang: "en".into(), region: "it".into() });
+        let sims = [("jp".into(), row)].into();
+        assert_eq!(script_lang("+390612345560", Some("jp"), Lang::En, "81", &sims).lang, Lang::En);
+        for (number, lang) in [("0081312305550", Lang::Ja), ("0034912345560", Lang::Es)] {
+            assert_eq!(script_lang(number, None, Lang::ZhTw, "886", &Default::default()).lang, lang);
+        }
+    }
+
+    #[test]
+    fn errand_missing_profiles_keep_manual_choices_and_do_not_imply_cantonese() {
+        let yue = crate::gemini_live::Cantonese { voice: "yue-hk-concierge-1".into(), home: true };
+        for (cc, want) in [("ac", "en"), ("ta", "en"), ("kp", "ko"), ("sr", "nl")] {
+            let n = crate::phone_region::routing_example(cc);
+            let (lang, plan) = script_plan(&n, None, Lang::ZhTw, "886", &Default::default(), &yue);
+            assert_eq!(lang.lang.code(), want);
+            assert!(lang.spoken.is_none() && !plan.cantonese);
+            assert!(plan.base_langs.contains(&lang.lang));
+            let sims = [(cc.to_string(), crate::settings_store::SimLang::main("ja"))].into();
+            assert_eq!(script_lang(&n, Some(cc), Lang::ZhTw, "886", &sims).lang, Lang::Ja);
+        }
+    }
+
+    #[test]
     fn an_errand_speaks_the_language_of_the_place_it_calls() {
         let none = std::collections::BTreeMap::new();
         let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
@@ -9432,7 +9751,7 @@ mod tests {
             assert!(tw.contains(line.as_str()) && !hk.contains(line.as_str()), "{line}");
         }
         for direction in [
-            "Greet and introduce yourself naturally in Cantonese (Hong Kong)",
+            "Greet them briefly in Cantonese (Hong Kong)",
             "say briefly in natural Cantonese (Hong Kong) (never in English) that you are asking",
             "back in natural Cantonese (Hong Kong) as a yes/no question",
         ] {
@@ -9549,7 +9868,7 @@ mod tests {
         assert!(!s.contains("switch to theirs"), "{s}");
         assert!(s.contains("Numbers too (a phone number, a time, a price, how many people): say them in the language you are speaking"), "{s}");
         // Who calls is the owner; names in the matter are only details.
-        assert!(s.contains("say that you call for a client of yours (for example \"您好，我是代客戶打來的助理\"), without 王小明's name") && s.contains("not who you are or work for"), "{s}");
+        assert!(s.contains("as an assistant calling for someone (for example \"您好，我是助理，想幫忙問一下\"), without 王小明's name") && s.contains("not who you are or work for"), "{s}");
         // Nothing about the owner is made up: an unknown is asked or left open, never "none".
         assert!(s.contains("- Make up nothing about 王小明 or the matter") && s.contains("so it is not \"none\" or \"no\" either"), "{s}");
         assert!(s.contains("never ask and say goodbye in the same turn"), "{s}");
@@ -10879,7 +11198,7 @@ mod tests {
         assert!(asked.lock().unwrap().len() > before, "a failed translation was still asked for");
     }
 
-    /// The translation takes longer than [`TRANSLATE_WAIT`], or fails: the
+    /// The translation takes longer than [`REPLY_TRANSLATE_WAIT`], or fails: the
     /// words go out as typed. The wait is the helper's, on both paths.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn typed_reply_falls_back_on_timeout() {
@@ -10901,7 +11220,7 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(say(&rig.store, "e-slow", zh, Some("q1")), Ok(()));
         let r = waiting.await.unwrap();
-        assert!(started.elapsed() < TRANSLATE_WAIT + Duration::from_secs(15), "{:?}", started.elapsed());
+        assert!(started.elapsed() < REPLY_TRANSLATE_WAIT + Duration::from_secs(3), "{:?}", started.elapsed());
         assert_eq!(r["answer"].as_str(), Some(zh), "{r}");
         assert_eq!(rig.store.get("e-slow").unwrap().questions[0].answer.as_deref(), Some(zh));
         assert!(asked.lock().unwrap().iter().any(|(texts, lang)| texts == &vec![zh.to_string()] && *lang == Lang::Ja));
@@ -10911,7 +11230,7 @@ mod tests {
         let mut says = hooks.take_says().unwrap();
         let started = std::time::Instant::now();
         assert_eq!(say(&rig.store, "e-slow-say", ar, None), Ok(()));
-        assert!(started.elapsed() < TRANSLATE_WAIT + Duration::from_secs(15), "{:?}", started.elapsed());
+        assert!(started.elapsed() < REPLY_TRANSLATE_WAIT + Duration::from_secs(3), "{:?}", started.elapsed());
         assert_eq!(says.try_recv().unwrap(), ar);
         let owner = rig.store.live_view("e-slow-say", 0).unwrap()["lines"]
             .as_array()
@@ -10921,6 +11240,45 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(owner["text"].as_str(), Some(ar));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn errand_translation_cannot_answer_a_later_question_or_reach_a_redial() {
+        for redial in [false, true] {
+            let rig = Rig::new();
+            let id = "delayed-message";
+            let hooks = call_in(&rig, id, Lang::Ja);
+            rig.store.live_view(id, 0).unwrap();
+            let release = Arc::new(tokio::sync::Notify::new());
+            let gate = release.clone();
+            let (started, mut ready) = mpsc::unbounded_channel();
+            rig.store.set_translator(Arc::new(move |_, _| {
+                let wait = gate.clone();
+                let _ = started.send(());
+                Box::pin(async move {
+                    wait.notified().await;
+                    Some(vec![Some("もう一度聞いてください".into())])
+                })
+            }));
+            let store = rig.store.clone();
+            let reply = tokio::spawn(async move { say(&store, id, "請再問清楚時間和日期", None) });
+            tokio::time::timeout(Duration::from_secs(3), ready.recv()).await.unwrap().unwrap();
+            if redial {
+                rig.store.end_live(id);
+                let next = rig.store.attach_call(id, "");
+                let mut says = next.take_says().unwrap();
+                release.notify_one();
+                assert_eq!(reply.await.unwrap(), Err("not_on_call"));
+                assert!(says.try_recv().is_err());
+            } else {
+                let t = hooks.ask_send(&json!({"question": "需要包廂嗎？"}), Duration::from_secs(5)).unwrap();
+                release.notify_one();
+                assert_eq!(reply.await.unwrap(), Err("question_closed"));
+                assert!(hooks.question_open());
+                assert_eq!(say(&rig.store, id, "いいえ", Some("q1")), Ok(()));
+                assert_eq!(hooks.ask_wait(t).await["answer"], "いいえ");
+            }
+        }
     }
 
     /// A picked choice still reaches the AI as it wrote it, in any script, and
@@ -11088,7 +11446,7 @@ mod tests {
         // A Greek call opened in Japanese saying it could not make calls: it placed the
         // call, it is connected, and it opens in the language the script names.
         let el = errand_prompt(&Script { owner: "王小明", lang: Lang::Ext(crate::locale::Ext::from_code("el").unwrap()), owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "+302101234560", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
-        assert!(el.contains("- You placed this call and it goes through. When a person answers, greet them in Greek in one short sentence of a few words"), "{el}");
+        assert!(el.contains("open once in Greek with one short sentence"), "{el}");
         assert!(kick_client_content().contains("You placed this call and it is connected") && kick_client_content().contains("greet them in the language your instructions name"));
         // Once it has gone out, the one sentence that it is asking is all: not the question, its choices or their offer.
         let s = errand_prompt(&Script { owner: "王小明", lang: Lang::Ja, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
@@ -11399,7 +11757,10 @@ mod tests {
             assert!(mine.contains("Who is who: 王小明 is you yourself; when you say who is calling") && !mine.contains("making a phone call for") && !mine.contains("the one you call for"), "{lang:?}: {mine}");
             let theirs = script(lang, "assistant");
             assert!(theirs.starts_with("You are making a phone call for 王小明. You are 王小明's assistant"), "{lang:?}: {theirs}");
-            assert!(theirs.contains("Who is who: 王小明 is the one you call for (whose assistant you are); when you say who is calling"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("Who is who: 王小明 is the one you call for (whose assistant you are); introduce yourself briefly as an assistant"), "{lang:?}: {theirs}");
+            for prompt in [&mine, &theirs] {
+                assert!(prompt.contains("Never turn the question back on them") && prompt.contains("open once in"), "{lang:?}");
+            }
         }
         let mine = tool_declarations(true, true).to_string();
         assert!(mine.contains("Ask the owner, the real person you speak as (they read it; on the call you are them) anything") && !mine.contains("person you are calling for"), "{mine}");

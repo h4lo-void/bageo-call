@@ -38,7 +38,7 @@
     "errands_errand_prompt_with_2": "¿Entonces hoy a las 4:30 de la tarde, verdad?",
     "errands_check_assistant": "Se lo pregunto a {owner}, un momento por favor",
     "errands_client": "mi cliente",
-    "errands_intro_assistant": "Hola, llamo de parte de un cliente",
+    "errands_intro_assistant": "Hola, soy asistente personal y llamo en su nombre",
     "errands_intro_owner": "Hola, soy {owner}",
     "appointments_read_back_example": "\"¿Entonces el {weekday} {day} de {month} a las {hour12}:{minute} {part}, verdad?\"",
     "scenario_cue_mark": "[Nota] ",

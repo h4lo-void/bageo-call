@@ -200,7 +200,7 @@ pub fn for_country(iso: &str) -> Option<std::sync::Arc<Region>> {
 /// number written without its country code.
 pub fn for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
     let home = Some(home.trim()).filter(|h| !h.is_empty());
-    for_country(crate::phone_region::normalize(number, home)?.country)
+    for_country(crate::phone_region::errand_destination(number, home)?.country)
 }
 
 /// As [`for_number`], from the data built into this Bageo only: what an AI
@@ -208,7 +208,7 @@ pub fn for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
 /// may change that, not a downloaded pack.
 pub fn builtin_for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
     let home = Some(home.trim()).filter(|h| !h.is_empty());
-    let iso = crate::phone_region::normalize(number, home)?.country;
+    let iso = crate::phone_region::errand_destination(number, home)?.country;
     crate::packs_store::builtin()
         .place_habits
         .iter()

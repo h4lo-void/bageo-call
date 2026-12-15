@@ -1037,7 +1037,20 @@ pub(crate) fn judge(code: &str, c: &bageo_packs::locales::Closing, said: &str) -
 /// ("อย่าเพิ่งลาก่อนนะ", don't say goodbye yet).
 pub(crate) fn ai_says_translated_farewell(text: &str) -> bool {
     let table = crate::locales_store::current();
-    let lex = table.ai_farewells();
+    matches_ai_farewell(text, table.ai_farewells())
+}
+
+/// Starting an outbound hangup is more consequential than checking an
+/// already armed one. Match the AI's own language only, never a similar
+/// word borrowed from an unrelated language or a caller's transcript.
+pub(crate) fn ai_says_farewell_in(text: &str, lang: crate::locale::Lang) -> bool {
+    let crate::locale::Lang::Ext(ext) = lang else { return false };
+    let table = crate::locales_store::current();
+    table.ai_farewells().iter().find(|(code, _)| *code == ext.code())
+        .is_some_and(|entry| matches_ai_farewell(text, std::slice::from_ref(entry)))
+}
+
+fn matches_ai_farewell(text: &str, lex: &[(&'static str, Vec<String>)]) -> bool {
     if lex.is_empty() || ends_as_question(text) {
         return false;
     }

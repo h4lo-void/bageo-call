@@ -106,12 +106,40 @@ pub(crate) fn prefix_rule(e164: &str) -> Option<Option<ZoneRule>> {
             None => None,
         });
     }
-    None
+    // Only selected geographic ranges. An unlisted area or a mobile number
+    // cannot be placed by the country's largest city. Length includes the code.
+    let in_area = |areas: &str| areas.split_ascii_whitespace().any(|p| digits.starts_with(p));
+    let (name, rule) = match digits.len() {
+        11 if in_area("34822 34828 34922 34928") => ("Atlantic/Canary", "WET0WEST,M3.5.0/1,M10.5.0"),
+        11 if in_area("3491 3493 34815") => ("Europe/Madrid", "CET-1CEST,M3.5.0,M10.5.0/3"),
+        12 if in_area("351292 351295 351296") => ("Atlantic/Azores", "<-01>1<+00>,M3.5.0/0,M10.5.0/1"),
+        12 if in_area("35121 35122") => ("Europe/Lisbon", "WET0WEST,M3.5.0/1,M10.5.0"),
+        12 if in_area("351291") => ("Atlantic/Madeira", "WET0WEST,M3.5.0/1,M10.5.0"),
+        11 if in_area("7495 7499 7812") => ("Europe/Moscow", "MSK-3"),
+        11 if in_area("7423") => ("Asia/Vladivostok", "<+10>-10"),
+        12 if in_area("8610 8620 8621 8622 8623 8624 8625 8627 8628 8629") => ("Asia/Shanghai", "CST-8"),
+        13 if in_area("86755") => ("Asia/Shanghai", "CST-8"),
+        11 if in_area("644 646 647 649") => ("Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"),
+        11..=13 if in_area("6221 6231") => ("Asia/Jakarta", "WIB-7"),
+        11..=12 if in_area("62361") => ("Asia/Makassar", "WITA-8"),
+        12 if in_area("5255 5233 5281") => ("America/Mexico_City", "CST6"),
+        12 if in_area("5511 5521 5561") => ("America/Sao_Paulo", "<-03>3"),
+        11 if in_area("5932 5933 5934 5936 5937") => ("America/Guayaquil", "<-05>5"),
+        11 if in_area("97611 97621") => ("Asia/Ulaanbaatar", "<+08>-8"),
+        _ => return None,
+    };
+    Some(Some(ZoneRule { name, rule }))
 }
 
 /// The one clock of a country, from the built-in table. None when the country
 /// has more than one, or is not in the table.
 pub(crate) fn single_rule(iso: &str) -> Option<ZoneRule> {
+    // Telephone regions without their own entry in zone.tab.
+    let iso = match iso {
+        "ac" | "ta" => "sh",
+        "xk" => "rs",
+        _ => iso,
+    };
     single::SINGLE
         .iter()
         .find(|&&(cc, _, _)| cc.eq_ignore_ascii_case(iso))
