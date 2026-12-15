@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Helistaja ei kuule AI-d</string>
     <string name="wifi_not_ready">Wi-Fi varu pole seatud (ühenda USB üks kord).</string>
     <string name="wifi_ready">Wi-Fi varuvalmis.</string>
+    <string name="vb_scam">Võimalik pettus</string>
+    <string name="vb_sales">Võimalik müük</string>
+    <string name="vb_stall">Viivituste nimekiri</string>
+    <string name="vb_close">Sulge</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Klicatelj ne sliši AI-ja</string>
     <string name="wifi_not_ready">Rezervni Wi-Fi ni nastavljen (priključite USB enkrat).</string>
     <string name="wifi_ready">Rezervni Wi-Fi pripravljen.</string>
+    <string name="vb_scam">Možna prevara</string>
+    <string name="vb_sales">Možna prodaja</string>
+    <string name="vb_stall">Seznam zavlačevanja</string>
+    <string name="vb_close">Zapri</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">A hívó nem hallja az AI-t</string>
     <string name="wifi_not_ready">Wi-Fi-tartalék nincs beállítva (dugja be az USB-t egyszer).</string>
     <string name="wifi_ready">Wi-Fi-tartalék kész.</string>
+    <string name="vb_scam">Lehetséges átverés</string>
+    <string name="vb_sales">Lehetséges értékesítés</string>
+    <string name="vb_stall">Húzólista</string>
+    <string name="vb_close">Bezárás</string>
 </resources>

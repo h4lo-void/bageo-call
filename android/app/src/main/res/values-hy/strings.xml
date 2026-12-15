@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Զանգահարողը չի լսում AI-ին</string>
     <string name="wifi_not_ready">Wi-Fi պահուստը կարգավորված չէ (միացրեք USB-ն մեկ անգամ)։</string>
     <string name="wifi_ready">Wi-Fi պահուստը պատրաստ է։</string>
+    <string name="vb_scam">Հնարավոր խարդախություն</string>
+    <string name="vb_sales">Հնարավոր վաճառք</string>
+    <string name="vb_stall">Ձգձգման ցանկ</string>
+    <string name="vb_close">Փակել</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">De beller hoort de AI niet</string>
     <string name="wifi_not_ready">Wifi-reserve niet ingesteld (sluit één keer USB aan).</string>
     <string name="wifi_ready">Wifi-reserve gereed.</string>
+    <string name="vb_scam">Mogelijk oplichting</string>
+    <string name="vb_sales">Mogelijk verkoop</string>
+    <string name="vb_stall">Aan de praat houden</string>
+    <string name="vb_close">Sluiten</string>
 </resources>

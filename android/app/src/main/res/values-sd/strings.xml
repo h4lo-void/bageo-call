@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ڪال ڪندڙ کي AI جو آواز نٿو ٻڌڻ ۾ اچي</string>
     <string name="wifi_not_ready">Wi-Fi بيڪ اپ سيٽ ناهي (USB هڪ ڀيرو لڳايو)۔</string>
     <string name="wifi_ready">Wi-Fi بيڪ اپ تيار۔</string>
+    <string name="vb_scam">ممڪن ٺڳي</string>
+    <string name="vb_sales">ممڪن وڪرو</string>
+    <string name="vb_stall">دير واري فهرست</string>
+    <string name="vb_close">بند ڪريو</string>
 </resources>

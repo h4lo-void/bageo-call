@@ -94,6 +94,40 @@
                     android:textSize="14sp" />
 
                 <LinearLayout
+                    android:id="@+id/ocVerdict"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="4dp"
+                    android:paddingBottom="4dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/ocVerdictText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="15sp" />
+
+                    <Button
+                        android:id="@+id/ocVerdictClose"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="@string/vb_close"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:text="×"
+                        android:textAllCaps="false"
+                        android:textSize="22sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/ocReasonCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

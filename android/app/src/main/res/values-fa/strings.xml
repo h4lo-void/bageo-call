@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">تماس‌گیرنده صدای AI را نمی‌شنود</string>
     <string name="wifi_not_ready">پشتیبان Wi-Fi تنظیم نشده (یک بار USB را وصل کنید).</string>
     <string name="wifi_ready">پشتیبان Wi-Fi آماده است.</string>
+    <string name="vb_scam">کلاهبرداری احتمالی</string>
+    <string name="vb_sales">فروش احتمالی</string>
+    <string name="vb_stall">فهرست وقت‌کشی</string>
+    <string name="vb_close">بستن</string>
 </resources>

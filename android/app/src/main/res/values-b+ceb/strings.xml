@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Dili madungog sa nanawag ang AI</string>
     <string name="wifi_not_ready">Wala pa ma-set ang backup nga Wi-Fi (isaksak ang USB kausa).</string>
     <string name="wifi_ready">Andam na ang backup nga Wi-Fi.</string>
+    <string name="vb_scam">Posibleng scam</string>
+    <string name="vb_sales">Posibleng baligya</string>
+    <string name="vb_stall">Listahan sa paglangan</string>
+    <string name="vb_close">Sirado</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Qui truca no pot sentir l\'AI</string>
     <string name="wifi_not_ready">Reserva Wi-Fi no configurada (connecta l\'USB un cop).</string>
     <string name="wifi_ready">Reserva Wi-Fi a punt.</string>
+    <string name="vb_scam">Possible estafa</string>
+    <string name="vb_sales">Possible venda</string>
+    <string name="vb_stall">Llista d\'entreteniment</string>
+    <string name="vb_close">Tanca</string>
 </resources>

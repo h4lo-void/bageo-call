@@ -2861,6 +2861,22 @@ impl CallStore {
         idx.calls.iter().find(|c| c.id == id).cloned()
     }
 
+    /// The judgement so far, on a call that is still ringing or active. Memory
+    /// only: the finished record is written when the call ends, and this must
+    /// not stall the call on disk. False when that live record is not in the index yet.
+    pub async fn set_live_scam(&self, id: &str, judged: &ScamJudgement) -> bool {
+        let mut idx = self.index.lock().await;
+        let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let st = rec.status.as_str();
+        if st != "ringing" && st != "active" {
+            return false;
+        }
+        rec.scam = Some(judged.clone());
+        true
+    }
+
     /// The owner's mark for a call (`scam` / `sales` / `safe`): the record after
     /// it, or None when the call is unknown.
     pub async fn set_scam_feedback(&self, id: &str, verdict: &str) -> Option<CallRecord> {

@@ -1732,6 +1732,9 @@
     "up_r_slow": "Bageo aún no se ha reiniciado. Recarga la página más tarde.",
     "d_report": "Exportar datos para reportar",
     "d_report_dlg": "Incluir la conversación",
-    "d_report_h": "Para que los desarrolladores arreglen problemas. Se quitan casi todos los datos personales; revisa el archivo antes de enviarlo."
+    "d_report_h": "Para que los desarrolladores arreglen problemas. Se quitan casi todos los datos personales; revisa el archivo antes de enviarlo.",
+    "vb_scam": "Posible estafa",
+    "vb_sales": "Posible venta",
+    "vb_stall": "Entretener"
   }
 }

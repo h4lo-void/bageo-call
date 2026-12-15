@@ -165,4 +165,8 @@
     <string name="fit_unsupported">このスマホは AI 通話の音声出力に対応していません</string>
     <string name="fit_retest">音声設定を切り替えました。このスマホにもう一度かけて確認してください。</string>
     <string name="fit_noted">通話音声の問題を記録しました</string>
+    <string name="vb_scam">詐欺の疑い</string>
+    <string name="vb_sales">勧誘の疑い</string>
+    <string name="vb_stall">引き延ばしリスト</string>
+    <string name="vb_close">閉じる</string>
 </resources>

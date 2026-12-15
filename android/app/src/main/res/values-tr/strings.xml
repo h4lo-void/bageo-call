@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Arayan yapay zekâyı duyamıyor</string>
     <string name="wifi_not_ready">Wi-Fi yedeği ayarlı değil (USB\'yi bir kez takın).</string>
     <string name="wifi_ready">Wi-Fi yedeği hazır.</string>
+    <string name="vb_scam">Olası dolandırıcılık</string>
+    <string name="vb_sales">Olası satış</string>
+    <string name="vb_stall">Oyalama listesi</string>
+    <string name="vb_close">Kapat</string>
 </resources>

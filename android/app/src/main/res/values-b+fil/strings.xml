@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Hindi marinig ng tumawag ang AI</string>
     <string name="wifi_not_ready">Hindi naka-set ang backup na Wi-Fi (isaksak ang USB nang isang beses).</string>
     <string name="wifi_ready">Handa na ang backup na Wi-Fi.</string>
+    <string name="vb_scam">Posibleng scam</string>
+    <string name="vb_sales">Posibleng benta</string>
+    <string name="vb_stall">Listahan ng pag-antala</string>
+    <string name="vb_close">Isara</string>
 </resources>

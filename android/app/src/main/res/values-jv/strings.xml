@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Sing nelpon ora krungu swara AI</string>
     <string name="wifi_not_ready">Cadangan Wi-Fi durung disetel (colokake USB sapisan).</string>
     <string name="wifi_ready">Cadangan Wi-Fi siap.</string>
+    <string name="vb_scam">Bisa apus-apus</string>
+    <string name="vb_sales">Bisa dodolan</string>
+    <string name="vb_stall">Daftar ngundur</string>
+    <string name="vb_close">Tutup</string>
 </resources>

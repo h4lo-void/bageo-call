@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Người gọi không nghe thấy AI</string>
     <string name="wifi_not_ready">Chưa đặt Wi-Fi dự phòng (cắm USB một lần).</string>
     <string name="wifi_ready">Wi-Fi dự phòng đã sẵn sàng.</string>
+    <string name="vb_scam">Nghi lừa đảo</string>
+    <string name="vb_sales">Nghi bán hàng</string>
+    <string name="vb_stall">Danh sách kéo dài</string>
+    <string name="vb_close">Đóng</string>
 </resources>

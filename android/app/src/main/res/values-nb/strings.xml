@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Innringeren hører ikke AI-en</string>
     <string name="wifi_not_ready">Wi-Fi-reserve ikke satt (koble til USB én gang).</string>
     <string name="wifi_ready">Wi-Fi-reserve klar.</string>
+    <string name="vb_scam">Mulig svindel</string>
+    <string name="vb_sales">Mulig salg</string>
+    <string name="vb_stall">Dra ut tiden</string>
+    <string name="vb_close">Lukk</string>
 </resources>

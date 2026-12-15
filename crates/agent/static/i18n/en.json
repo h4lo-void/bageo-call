@@ -1732,6 +1732,9 @@
     "up_r_slow": "Bageo hasn't restarted yet. Reload the page later.",
     "d_report": "Export report data",
     "d_report_dlg": "Include the conversation",
-    "d_report_h": "For developers to fix problems. Most personal details are removed; check the file before you send it."
+    "d_report_h": "For developers to fix problems. Most personal details are removed; check the file before you send it.",
+    "vb_scam": "Possible scam",
+    "vb_sales": "Possible sales",
+    "vb_stall": "Stall list"
   }
 }

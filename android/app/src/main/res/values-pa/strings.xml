@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ਕਾਲਰ ਨੂੰ AI ਦੀ ਅਵਾਜ਼ ਨਹੀਂ ਸੁਣਾਈ ਦਿੰਦੀ</string>
     <string name="wifi_not_ready">Wi-Fi ਬੈਕਅੱਪ ਸੈੱਟ ਨਹੀਂ (USB ਇੱਕ ਵਾਰ ਲਗਾਓ)।</string>
     <string name="wifi_ready">Wi-Fi ਬੈਕਅੱਪ ਤਿਆਰ।</string>
+    <string name="vb_scam">ਸੰਭਾਵਿਤ ਠੱਗੀ</string>
+    <string name="vb_sales">ਸੰਭਾਵਿਤ ਵਿਕਰੀ</string>
+    <string name="vb_stall">ਟਾਲਣ ਸੂਚੀ</string>
+    <string name="vb_close">ਬੰਦ ਕਰੋ</string>
 </resources>

@@ -892,3 +892,54 @@ fn the_agents_events_have_the_golden_files_format() {
     assert_eq!(seen, all, "every kind of event was made");
     assert_eq!(seen.iter().filter(|t| !golden.contains_key(t.as_str())).count(), 0);
 }
+
+fn badge_judgement(kind: &str, source: &str, released: bool) -> ScamJudgement {
+    ScamJudgement {
+        kind: kind.into(),
+        typology: if source == "stall_list" { "contact_stall_list".into() } else { String::new() },
+        confidence: "high".into(),
+        source: source.into(),
+        released,
+    }
+}
+
+#[test]
+fn stall_list_sales_and_scam_are_three_labels() {
+    assert_eq!(tag(&badge_judgement("sales", "stall_list", false)), Some("stall_list"));
+    assert_eq!(tag(&badge_judgement("sales", "review", false)), Some("sales"));
+    assert_eq!(tag(&badge_judgement("scam", "review", false)), Some("scam"));
+    // Scam wins even when the number is also on the Stall list.
+    assert_eq!(tag(&badge_judgement("scam", "stall_list", false)), Some("scam"));
+    assert_eq!(tag(&badge_judgement("sales", "stall_list", true)), None);
+    assert_eq!(tag(&badge_judgement("other", "review", false)), None);
+}
+
+#[test]
+fn the_label_follows_the_call_until_it_ends() {
+    let id = "badge-call-1";
+    assert_eq!(tag_code(id), "");
+    remember(id, &badge_judgement("sales", "review", false));
+    assert_eq!(tag_code(id), "sales");
+    assert!(judgement(id).is_some());
+    remember(id, &badge_judgement("scam", "hard_words", false));
+    assert_eq!(tag_code(id), "scam");
+    remember(id, &badge_judgement("scam", "hard_words", true));
+    assert_eq!(tag_code(id), "");
+    remember(id, &badge_judgement("sales", "stall_list", false));
+    assert_eq!(tag_code(id), "stall_list");
+    forget(id);
+    assert_eq!(tag_code(id), "");
+    assert!(judgement(id).is_none());
+}
+
+#[test]
+fn the_notice_adds_a_tag_and_keeps_the_judgement() {
+    let n = notice("call-1", &badge_judgement("scam", "hard_words", false));
+    assert_eq!(n["type"], "call_verdict");
+    assert_eq!(n["call_id"], "call-1");
+    assert_eq!(n["tag"], "scam");
+    assert_eq!(n["kind"], "scam");
+    assert_eq!(n["source"], "hard_words");
+    assert_eq!(n["released"], false);
+    assert_eq!(notice("call-1", &badge_judgement("sales", "stall_list", true))["tag"], "");
+}

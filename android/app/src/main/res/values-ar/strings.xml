@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">المتصل لا يستطيع سماع الذكاء الاصطناعي</string>
     <string name="wifi_not_ready">نسخة Wi-Fi الاحتياطية غير مضبوطة (صلوا USB مرة واحدة).</string>
     <string name="wifi_ready">نسخة Wi-Fi الاحتياطية جاهزة.</string>
+    <string name="vb_scam">احتيال محتمل</string>
+    <string name="vb_sales">بيع محتمل</string>
+    <string name="vb_stall">قائمة المماطلة</string>
+    <string name="vb_close">إغلاق</string>
 </resources>

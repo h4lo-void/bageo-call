@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Den som ringer hör inte AI:n</string>
     <string name="wifi_not_ready">Wi-Fi-reserv inte inställd (anslut USB en gång).</string>
     <string name="wifi_ready">Wi-Fi-reserv redo.</string>
+    <string name="vb_scam">Möjlig bluff</string>
+    <string name="vb_sales">Möjlig försäljning</string>
+    <string name="vb_stall">Dra ut på samtalet</string>
+    <string name="vb_close">Stäng</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">அழைத்தவருக்கு AI குரல் கேட்கவில்லை</string>
     <string name="wifi_not_ready">Wi-Fi காப்பு அமைக்கப்படவில்லை (USB-ஐ ஒருமுறை செருகுங்கள்).</string>
     <string name="wifi_ready">Wi-Fi காப்பு தயார்.</string>
+    <string name="vb_scam">சந்தேக மோசடி</string>
+    <string name="vb_sales">சந்தேக விற்பனை</string>
+    <string name="vb_stall">தாமதப் பட்டியல்</string>
+    <string name="vb_close">மூடு</string>
 </resources>

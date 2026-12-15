@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Penelepon tidak bisa mendengar AI</string>
     <string name="wifi_not_ready">Cadangan Wi-Fi belum diatur (colokkan USB sekali).</string>
     <string name="wifi_ready">Cadangan Wi-Fi siap.</string>
+    <string name="vb_scam">Kemungkinan penipuan</string>
+    <string name="vb_sales">Kemungkinan penjualan</string>
+    <string name="vb_stall">Daftar menunda</string>
+    <string name="vb_close">Tutup</string>
 </resources>

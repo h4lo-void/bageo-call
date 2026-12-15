@@ -165,4 +165,8 @@
     <string name="fit_unsupported">KI-Anrufaudioausgabe auf diesem Telefon nicht unterstützt</string>
     <string name="fit_retest">Audioeinstellungen gewechselt; ruf dieses Telefon erneut an, um zu testen.</string>
     <string name="fit_noted">Anrufaudio-Problem notiert</string>
+    <string name="vb_scam">Möglicher Betrug</string>
+    <string name="vb_sales">Möglicher Verkauf</string>
+    <string name="vb_stall">Hinhalteliste</string>
+    <string name="vb_close">Schließen</string>
 </resources>

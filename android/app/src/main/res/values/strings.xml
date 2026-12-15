@@ -164,4 +164,8 @@
     <string name="fit_unsupported">AI call audio output not supported on this phone</string>
     <string name="fit_retest">Audio settings switched; call this phone again to test.</string>
     <string name="fit_noted">Call audio issue noted</string>
+    <string name="vb_scam">Possible scam</string>
+    <string name="vb_sales">Possible sales</string>
+    <string name="vb_stall">Stall list</string>
+    <string name="vb_close">Close</string>
 </resources>

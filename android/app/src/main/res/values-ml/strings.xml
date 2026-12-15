@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">വിളിച്ചയാൾക്ക് AI യുടെ ശബ്ദം കേൾക്കാനാകുന്നില്ല</string>
     <string name="wifi_not_ready">Wi-Fi ബാക്കപ്പ് സജ്ജമല്ല (USB ഒരിക്കൽ ഘടിപ്പിക്കുക).</string>
     <string name="wifi_ready">Wi-Fi ബാക്കപ്പ് തയ്യാർ.</string>
+    <string name="vb_scam">സംശയാസ്പദ തട്ടിപ്പ്</string>
+    <string name="vb_sales">സംശയാസ്പദ വിൽപ്പന</string>
+    <string name="vb_stall">വൈകിപ്പിക്കൽ പട്ടിക</string>
+    <string name="vb_close">അടയ്ക്കുക</string>
 </resources>

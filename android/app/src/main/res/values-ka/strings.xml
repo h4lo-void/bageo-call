@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">დამრეკავს AI-ს ხმა არ ესმის</string>
     <string name="wifi_not_ready">Wi-Fi სარეზერვო არ არის დაყენებული (შეაერთეთ USB ერთხელ).</string>
     <string name="wifi_ready">Wi-Fi სარეზერვო მზადაა.</string>
+    <string name="vb_scam">შესაძლო თაღლითობა</string>
+    <string name="vb_sales">შესაძლო გაყიდვა</string>
+    <string name="vb_stall">გაჭიანურების სია</string>
+    <string name="vb_close">დახურვა</string>
 </resources>

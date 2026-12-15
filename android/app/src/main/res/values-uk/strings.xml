@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Абонент не чує ШІ</string>
     <string name="wifi_not_ready">Резерв Wi-Fi не задано (підключіть USB один раз).</string>
     <string name="wifi_ready">Резерв Wi-Fi готовий.</string>
+    <string name="vb_scam">Можливе шахрайство</string>
+    <string name="vb_sales">Можливий продаж</string>
+    <string name="vb_stall">Список затягування</string>
+    <string name="vb_close">Закрити</string>
 </resources>

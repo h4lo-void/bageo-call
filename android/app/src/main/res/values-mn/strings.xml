@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Залгагчид AI сонсогдохгүй байна</string>
     <string name="wifi_not_ready">Wi-Fi нөөц тохируулаагүй (USB-г нэг удаа залгана уу).</string>
     <string name="wifi_ready">Wi-Fi нөөц бэлэн.</string>
+    <string name="vb_scam">Болзошгүй луйвар</string>
+    <string name="vb_sales">Болзошгүй борлуулалт</string>
+    <string name="vb_stall">Хойшлуулах жагсаалт</string>
+    <string name="vb_close">Хаах</string>
 </resources>
