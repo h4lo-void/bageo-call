@@ -2074,6 +2074,54 @@ async fn replay_errand_speed_against_incoming() {
     }
 }
 
+/// An errand: the callee's short "Hello?" gets no reply yet, they talk again,
+/// and only then the empty `finished` of that first turn comes in. The early
+/// end of a short answer goes by the turn under way's own words, so their new
+/// sentence is not cut at the short answer's pause.
+#[tokio::test]
+async fn replay_errand_a_late_finished_of_the_turn_before_does_not_end_the_next_early() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = redial_errand("late-finished");
+    let (said, heard_words) = tokio::sync::oneshot::channel();
+    let (late, heard_late) = tokio::sync::oneshot::channel();
+    let mut steps = opened();
+    steps[2] = Step::Send(in_text("Good morning."));
+    steps.extend([
+        Step::Await("realtimeInput.activityStart", 1),
+        Step::Send(json!({"serverContent": {"inputTranscription": {"text": "Hello?"}}})),
+        Step::Sync(said),
+        Step::Await("realtimeInput.activityStart", 2),
+        Step::Send(json!({"serverContent": {"inputTranscription": {"finished": true}}})),
+        Step::Sync(late),
+        Step::Pause(5_000),
+    ]);
+    let fake = Fake::start(vec![steps]).await;
+    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "late-finished") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let mut one = caller_turn(240);
+    let quiet_one = one.split_off(one.len() - 50);
+    call.say(one);
+    tokio::time::timeout(WAIT, heard_words).await.unwrap().unwrap();
+    call.say(quiet_one);
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the first turn ends");
+    let mut two = caller_turn(240);
+    let mut quiet_two = two.split_off(two.len() - 50);
+    call.say(two);
+    tokio::time::timeout(WAIT, heard_late).await.unwrap().unwrap();
+    // 600 ms of quiet: past a short answer's pause, short of a short turn's.
+    let rest = quiet_two.split_off(30);
+    call.say(quiet_two);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let early = fake.count(0, "realtimeInput.activityEnd");
+    call.say(rest);
+    let ended = wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 2).await;
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(early, 1, "not ended at the short answer's pause by the turn before's marker");
+    assert!(ended, "the second turn still ends after a short turn's pause");
+}
+
 #[tokio::test]
 async fn replay_errand_pickup_one_opening_then_answer() {
     let _one = ONE_AT_A_TIME.lock().await;

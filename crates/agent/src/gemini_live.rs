@@ -6625,6 +6625,8 @@ pub async fn run_session(
     let mut silence_ms: u32 = 0;
     let mut activity_open = false;
     let mut errand_short_finished = false;
+    // The other side's words since their turn under way opened (an errand's short answer).
+    let mut caller_words_this_turn = String::new();
     // Audio is only streamed inside an activity; before that the newest
     // LOCAL_PREROLL_MS is held and flushed right after activityStart.
     let preroll_cap = (16_000usize * LOCAL_PREROLL_MS as usize / 1000) * 2;
@@ -9700,6 +9702,7 @@ pub async fn run_session(
                                             words
                                         }
                                     };
+                                    push_tx_window(&mut caller_words_this_turn, if first_words.is_empty() { s_raw } else { &first_words }, 400);
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
                                     store_turn_text.push_str(s);
                                     // The caller speaks a language the AI's own
@@ -10070,7 +10073,11 @@ pub async fn run_session(
                                 }
                                 if errand.is_some() && (!in_tx.is_empty() || got_input_finished) {
                                     if activity_open && !server_vad {
-                                        errand_short_finished = caller_tx_finished && errand_short_reply(&caller_turn_text);
+                                        // This turn's own words only: a late, empty `finished` of
+                                        // the turn before does not end the one under way.
+                                        errand_short_finished = caller_tx_finished
+                                            && !caller_words_this_turn.trim().is_empty()
+                                            && errand_short_reply(&caller_words_this_turn);
                                     } else if server_vad && !activity_open && !ai_turn_open && audio_chunks_out > 0
                                         && audio_chunks_out > chunks_at_last_caller_eou
                                     {
@@ -11600,6 +11607,7 @@ pub async fn run_session(
                                     activity_open = true;
                                     errand_soft_question = None;
                                     caller_tx_finished = false;
+                                    caller_words_this_turn.clear();
                                     activity_ms = 0;
                                     turn_raw_max = 0.0;
                                     // Where the caller's words start in the recording.
