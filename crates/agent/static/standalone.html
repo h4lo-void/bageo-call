@@ -371,6 +371,9 @@ html.kb-tight{scroll-padding-block:calc(8px + var(--inset-top)) 8px}
 .live-card{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--fill);font-size:14px;animation:drop .45s var(--ease)}
 .vchip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:fit-content;max-width:100%;margin:0 0 10px;padding-block:4px;padding-inline:12px 4px;border-radius:999px;border:1px solid var(--line);background:var(--fill);color:var(--text);font-weight:600;font-size:16px;line-height:1.35}
 .vchip.scam{background:color-mix(in srgb,var(--red) 14%,var(--fill));color:var(--red);border-color:color-mix(in srgb,var(--red) 30%,transparent)}
+/* Possible sales and the Stall list: amber, the colours of the app's own call screen. */
+.vchip.soft{background:#ffecc9;color:#8a5100;border-color:color-mix(in srgb,#8a5100 28%,transparent)}
+:root[data-theme=dark] .vchip.soft{background:#3d2c0d;color:#f2c06a;border-color:color-mix(in srgb,#f2c06a 28%,transparent)}
 .vchip .vchip-t{min-width:0;overflow-wrap:anywhere}
 .vchip .vchip-x{flex:0 0 auto;min-width:44px;min-height:44px;margin:0;padding:0 8px;border:0;background:transparent;color:inherit;font:inherit;font-size:22px;line-height:1;cursor:pointer;border-radius:8px}
 .vchip .vchip-x:hover,.vchip .vchip-x:focus-visible{background:var(--press)}

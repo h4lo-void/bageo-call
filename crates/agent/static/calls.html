@@ -1863,7 +1863,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 </select>
                 <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_think_h"></div></details></div>
             </div>
-            <div class="field"><label for="f-gemini_api_keys_backup"><span data-i18n="f_key_backup"></span><span class="tag" data-flag="gemini_api_keys_backup"></span></label>
+            <div class="bfld"><label for="f-gemini_api_keys_backup"><span data-i18n="f_key_backup"></span><span class="tag" data-flag="gemini_api_keys_backup"></span></label>
               <div data-secret="gemini_api_keys_backup" data-secret-lines></div>
               <div class="help" data-i18n="f_key_backup_h"></div></div>
             <div class="hr"></div>
@@ -3109,24 +3109,17 @@ function renderPill() {
 $("pillLine").addEventListener("click", () => setHash("system"));
 // A short label on this call. Closed for this call only; scam shows again after a softer label was closed.
 const verdictHide = new Map();
-const verdictExtra = new Map();
 function verdictTagOf(c) {
   if (!c) return "";
   const s = c.scam;
-  if (s && s.released) return "";
-  let tag = "";
-  if (s) {
-    const kind = String(s.kind || "");
-    const source = String(s.source || "");
-    const typology = String(s.typology || "");
-    if (kind === "scam") tag = "scam";
-    else if (source === "stall_list" || typology === "contact_stall_list") tag = "stall_list";
-    else if (kind === "sales") tag = "sales";
-  }
-  const extra = verdictExtra.get(c.id) || "";
-  if (!tag) tag = extra;
-  else if (extra === "scam") tag = "scam";
-  return tag;
+  if (!s || s.released) return "";
+  const kind = String(s.kind || "");
+  const source = String(s.source || "");
+  const typology = String(s.typology || "");
+  if (kind === "scam") return "scam";
+  if (source === "stall_list" || typology === "contact_stall_list") return "stall_list";
+  if (kind === "sales") return "sales";
+  return "";
 }
 function verdictShown(c) {
   const tag = verdictTagOf(c);
