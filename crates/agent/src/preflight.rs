@@ -1896,13 +1896,10 @@ pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
 // first to go when the block is full).
 use crate::core_pack::words::preflight::DETAIL_LABELS;
 
-fn assemble(ladder: &[String], details: &[String], lang: Lang) -> String {
+fn assemble(ladder: &[String], lang: Lang) -> String {
     let mut lines: Vec<String> = Vec::new();
     if ladder.len() >= 2 {
         lines.push(format!("[NEGOTIATION LADDER] {} (best first; only a time past the last needs ask_owner; none free: end politely)", ladder.join(" > ")));
-    }
-    if !details.is_empty() {
-        lines.push(format!("[AUTHORIZED DETAILS] you may say: {}", details.join("; ")));
     }
     let local = if lang == Lang::Ja { " (no もしもし)" } else { "" };
     lines.push(format!("[BUSINESS OPENING] greet, {} or similar, then say briefly why you call{local}", opening(lang)));
@@ -1911,8 +1908,10 @@ fn assemble(ladder: &[String], details: &[String], lang: Lang) -> String {
 }
 
 /// The block the script carries (at most [BLOCK_MAX_CHARS] characters): the
-/// order the owner gives way in, what the AI may say about the owner, and the
-/// opening. answers: already clean ([sanitize_answers]).
+/// order the owner gives way in and the opening. The owner's answers are the
+/// script's list of the owner's details ([crate::errands]), with the ones not
+/// given; here only `backup` counts, as more times for the ladder. answers:
+/// already clean ([sanitize_answers]).
 pub fn prompt_block(task: &str, answers: &[(String, String)], lang: Lang) -> String {
     let own = |key: &str| answers.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
     let source = match own("backup") {
@@ -1922,27 +1921,19 @@ pub fn prompt_block(task: &str, answers: &[(String, String)], lang: Lang) -> Str
     let low = source.to_lowercase();
     let kind = classify(&low, &low.chars().collect::<Vec<char>>());
     let ladder = ladder_of(&source, kind);
-    let details_with = |limit: usize| -> Vec<String> {
-        DETAIL_LABELS
-            .iter()
-            .filter_map(|(key, label)| own(key).map(|v| format!("{label} {}", v.chars().take(limit).collect::<String>())))
-            .collect()
-    };
-    for limit in [ANSWER_MAX_CHARS, 40, 24, 12] {
-        let b = assemble(&ladder, &details_with(limit), lang);
-        if b.chars().count() <= BLOCK_MAX_CHARS {
-            return b;
-        }
-    }
-    let mut details = details_with(12);
-    while !details.is_empty() {
-        details.pop();
-        let b = assemble(&ladder, &details, lang);
-        if b.chars().count() <= BLOCK_MAX_CHARS {
-            return b;
-        }
-    }
-    assemble(&ladder, &[], lang).chars().take(BLOCK_MAX_CHARS).collect()
+    assemble(&ladder, lang).chars().take(BLOCK_MAX_CHARS).collect()
+}
+
+/// The answers in the order of their weight ([sanitize_answers] keys), each
+/// with the words it goes by: those the script lists first.
+pub fn detail_labels() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DETAIL_LABELS.iter().map(|(k, l)| (*k, *l))
+}
+
+/// The owner's words give a phone number (the quick look's reading).
+pub fn task_gives_phone(task: &str) -> bool {
+    let c: Vec<char> = fold(task).chars().collect();
+    phone_in(&c, false)
 }
 
 #[cfg(test)]
@@ -2241,7 +2232,8 @@ mod tests {
         let answers = vec![("phone".to_string(), "0912345678".to_string()), ("name".to_string(), "Alex".to_string())];
         let b = prompt_block("訂餐廳 7 點半，不行就 8 點半", &answers, Lang::ZhTw);
         assert!(b.contains("[NEGOTIATION LADDER] 19:30 > 20:30"), "{b}");
-        assert!(b.contains("[AUTHORIZED DETAILS] you may say: phone 0912345678; booking name Alex"), "{b}");
+        // The owner's details are the script's own list (errands), not this block.
+        assert!(!b.contains("[AUTHORIZED") && !b.contains("0912345678"), "{b}");
         assert!(b.contains("[BUSINESS OPENING] greet, 您好，不好意思打擾一下"), "{b}");
         // Nothing to say beyond the opening when nothing was added.
         assert_eq!(prompt_block("幫我打給媽媽說晚點回家", &[], Lang::En).lines().count(), 1);
@@ -2369,17 +2361,15 @@ mod tests {
 
     #[test]
     fn the_script_block_carries_when_and_note_and_all_twelve_answers_are_kept() {
-        let answers = vec![("time".to_string(), "tomorrow 7".to_string()), ("note".to_string(), "window seat".to_string())];
-        let b = prompt_block("Book a table", &answers, Lang::En);
-        assert!(b.contains("when tomorrow 7") && b.contains("note window seat"), "{b}");
         let all: serde_json::Map<String, Value> = KEYS.iter().chain(&["note"]).map(|k| (k.to_string(), json!("v"))).collect();
         assert_eq!(sanitize_answers(Some(&Value::Object(all))).len(), KEYS.len() + 1);
-        // The details added though nothing asked for them are kept too, and go into the script.
+        // The details added though nothing asked for them are kept too, each with
+        // the words the script's list of the owner's details names it by.
         let extra = sanitize_answers(Some(&json!({"name_kana": "ヤマダ", "allergy": "sin gluten", "vehicle_plate": "ABC-1234", "evil": "x"})));
         assert_eq!(extra.len(), 3);
-        let answers: Vec<(String, String)> = extra.into_iter().collect();
-        let b = prompt_block("予約したい", &answers, Lang::Ja);
-        assert!(b.contains("name in kana ヤマダ") && b.contains("allergies sin gluten") && b.contains("licence plate ABC-1234"), "{b}");
+        for key in KEYS.iter().chain(&OPTIONAL_KEYS).chain(&["note"]) {
+            assert!(detail_labels().any(|(k, l)| k == *key && !l.is_empty()), "{key}");
+        }
     }
 
     /// The owner's own request: a table for seven adults with a number to

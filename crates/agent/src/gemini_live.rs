@@ -3970,6 +3970,21 @@ fn history_turns_with_note(
     cantonese: bool,
     region: Option<crate::country_profile::Region>,
 ) -> Vec<(&'static str, String)> {
+    let p = crate::prompts::pack(pack_lang);
+    let note = if stall { &p.history_note_stall } else { &p.history_note };
+    let note = match call {
+        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect, cantonese, region).trim_start()),
+        // The stalling note says nothing of the language by itself: a call held in
+        // a language without a setting is named the way every mid-call note does.
+        None if stall => format!("{note}{}", crate::prompts::other_call_language_note(pack_lang).trim_start()),
+        None => note.clone(),
+    };
+    history_turns_noted(transcript, max_chars, note)
+}
+
+/// [`history_turns_with_note`] with the note `note` in front: an errand's own
+/// ([`crate::errands::history_note`]), which never calls the other side the caller.
+fn history_turns_noted(transcript: &str, max_chars: usize, note: String) -> Vec<(&'static str, String)> {
     let transcript = merge_dialogue_fragments(transcript);
     let mut turns: Vec<(&'static str, String)> = Vec::new();
     for line in transcript.lines() {
@@ -4046,15 +4061,6 @@ fn history_turns_with_note(
         }
         kept = joined;
     }
-    let p = crate::prompts::pack(pack_lang);
-    let note = if stall { &p.history_note_stall } else { &p.history_note };
-    let note = match call {
-        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect, cantonese, region).trim_start()),
-        // The stalling note says nothing of the language by itself: a call held in
-        // a language without a setting is named the way every mid-call note does.
-        None if stall => format!("{note}{}", crate::prompts::other_call_language_note(pack_lang).trim_start()),
-        None => note.clone(),
-    };
     // Kept apart from the caller's first line by a space (Latin notes run into it otherwise).
     let note = if note.ends_with('】') || note.ends_with('）') { note } else { format!("{note} ") };
     match kept.first_mut() {
@@ -7517,7 +7523,11 @@ pub async fn run_session(
                 play_head.set_generating(false);
                 match send_text_before_deadline(
                     &mut sink,
-                    persona_ivr_in(kick_lang),
+                    if errand.is_some() {
+                        crate::errands::note_client_content(crate::errands::Note::Recording)
+                    } else {
+                        persona_ivr_in(kick_lang)
+                    },
                     now + KICK_SEND_TIMEOUT,
                     "gemini persona ivr send",
                 )
@@ -7579,7 +7589,13 @@ pub async fn run_session(
                 let history = transcript_out
                     .as_ref()
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
-                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none()), note_lang, cantonese, lang_plan.region))
+                    .map(|t| {
+                        if errand.is_some() {
+                            history_turns_noted(&t, LIVE_HISTORY_MAX_CHARS, crate::errands::history_note())
+                        } else {
+                            history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect, note_lang, cantonese, lang_plan.region)
+                        }
+                    })
                     // What the owner told the AI so far still holds on the new socket.
                     .map(|h| with_owner_notes(h, &owner_said))
                     .unwrap_or_default();
@@ -8692,12 +8708,14 @@ pub async fn run_session(
             // The nudge asks for a turn: it is no repeat.
             repeat_guard.clear();
             stall_tx.clear();
-            let nudge = if stall_quiet {
+            let nudge = if errand.is_some() {
+                crate::errands::note_client_content(crate::errands::Note::Idle)
+            } else if stall_quiet {
                 stall_nudge_chunks = Some(audio_chunks_out);
                 stall_nudge_at = Some(tokio::time::Instant::now());
-                in_spoken_language(persona_stall_idle_in(kick_lang), errand.is_none().then(|| call_language.spoken()))
+                in_spoken_language(persona_stall_idle_in(kick_lang), Some(call_language.spoken()))
             } else {
-                in_spoken_language(persona_idle_in(kick_lang), errand.is_none().then(|| call_language.spoken()))
+                in_spoken_language(persona_idle_in(kick_lang), Some(call_language.spoken()))
             };
             match send_text_before_deadline(
                 &mut sink,
@@ -12194,10 +12212,11 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
                 let preview: String = ctx.turn_out_text.chars().take(60).collect();
                 match send_text_before_deadline(
                     ctx.sink,
-                    in_spoken(
-                        persona_repeat_in(ctx.kick_lang),
-                        ctx.errand.is_none().then(|| ctx.call_language.spoken()),
-                    ),
+                    if ctx.errand.is_some() {
+                        crate::errands::note_client_content(crate::errands::Note::Repeat)
+                    } else {
+                        in_spoken(persona_repeat_in(ctx.kick_lang), Some(ctx.call_language.spoken()))
+                    },
                     tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                     "gemini post-rotate re-kick send",
                 )

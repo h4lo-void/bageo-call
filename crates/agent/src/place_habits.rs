@@ -80,8 +80,8 @@ const TIP_MAX_CHARS: usize = 140;
 const ENGLISH_MAX_CHARS: usize = 90;
 /// The most characters of a kind's note before dialing, for the pre-dial model.
 const BEFORE_MAX_CHARS: usize = 200;
-/// The most things they usually ask, in the block.
-const ASKED_MAX: usize = 5;
+/// The lead of the block's line on how phone numbers go there.
+const PHONE_TIPS: &str = "Phone numbers";
 /// The most situations of one way of handling them, in the block.
 const HANDLED_MAX: usize = 3;
 
@@ -510,22 +510,13 @@ pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
     let menu = plain(&r.voice_menu, TIP_MAX_CHARS);
     const LANGUAGE: &str = "Language there (the fixed language rule below still decides)";
     const MENU: &str = "Voice menus there; you cannot press keys, so say nothing to a menu and wait for a person";
-    const EXTRA: &str = "They may also ask about these; one the matter does not answer is not known to you (never say there is none): ask_owner, or leave it open";
-    let extra: Vec<String> = place
-        .map(|p| {
-            p.nice_to_have
-                .iter()
-                .filter(|c| c.as_str() != "question" && !p.must_have.contains(c))
-                .map(|c| code_words(c).to_string())
-                .filter(|w| !w.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
     let line = |lead: &str, tip: &str| if tip.is_empty() { 0 } else { lead.chars().count() + tip.chars().count() + 6 };
-    let room = CALL_BLOCK_MAX - line(LANGUAGE, &language) - line(MENU, &menu) - line(EXTRA, &extra.iter().take(2).cloned().collect::<Vec<_>>().join("; "));
+    let room = CALL_BLOCK_MAX - line(LANGUAGE, &language) - line(MENU, &menu);
+    // What they usually ask is not listed here: those are the owner's
+    // details, each on the script's own list as given or not given
+    // ([asked_codes]). Listed as "they usually ask about", the AI took them
+    // for questions of its own and asked the restaurant for the booking name.
     if let Some(p) = place {
-        let asked: Vec<String> = p.usually_asked.iter().map(|a| plain(a, ITEM_MAX_CHARS)).filter(|a| !a.is_empty()).take(ASKED_MAX).collect();
-        push_within(&mut out, "They usually ask about", &asked, room);
         let handled = |h: &str| -> Vec<String> {
             p.sensitive_asked
                 .iter()
@@ -548,13 +539,12 @@ pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
     if !menu.is_empty() {
         push_list(&mut out, MENU, &[menu]);
     }
-    push_list(&mut out, EXTRA, &extra);
     if !english.is_empty() {
         push_list(&mut out, "English there", &[english]);
     }
     for (lead, tip) in [
         ("Names there", &r.name_tip),
-        ("Phone numbers", &r.phone_tip),
+        (PHONE_TIPS, &r.phone_tip),
         ("Addresses", &r.address_tip),
         (
             if as_owner {
@@ -572,9 +562,52 @@ pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
         ("Bookings", &r.booking_channels),
         ("Confirmations", &r.callback_habits),
     ] {
-        let tip = plain(tip, TIP_MAX_CHARS);
+        let mut tip = plain(tip, TIP_MAX_CHARS);
+        // The way numbers are grouped there, with no number in it the AI could
+        // say as the owner's: each run of three digits or more is #s
+        // ("0912-345-678" is "####-###-###"; "02", "digit 1" stay).
+        if lead == PHONE_TIPS {
+            tip = without_number_runs(&tip);
+        }
         if !tip.is_empty() {
             push_list(&mut out, lead, &[tip]);
+        }
+    }
+    out
+}
+
+/// `text` with every run of three digits or more written as as many `#`.
+fn without_number_runs(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let run = chars[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if run >= 3 {
+            out.extend(std::iter::repeat_n('#', run));
+            i += run;
+        } else if run > 0 {
+            out.extend(&chars[i..i + run]);
+            i += run;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The owner's details a call of kind `kind` there may be asked for ([CODES]):
+/// what it needs, then what they may also ask about. Each goes on the script's
+/// list of the owner's details, given or not given.
+pub fn asked_codes(r: &Region, kind: &str) -> Vec<&'static str> {
+    let Some(p) = r.types.get(kind) else {
+        return Vec::new();
+    };
+    let mut out: Vec<&'static str> = Vec::new();
+    for c in p.must_have.iter().chain(&p.nice_to_have) {
+        if let Some(c) = code(c).filter(|c| *c != "question" && !out.contains(c)) {
+            out.push(c);
         }
     }
     out
@@ -1079,8 +1112,11 @@ mod tests {
                 }
                 assert!(!b.contains('（') && !b[1..].contains('['), "{b}");
                 // The most important parts come first and always fit.
+                // What they ask for is the owner's details: the script's own list
+                // (asked_codes), never a list of questions in this block.
+                assert!(!b.contains("- They usually ask about") && !b.contains("- They may also ask about"), "{} {kind}: {b}", r.region);
+                assert!(asked_codes(&r, kind).iter().all(|c| !code_words(c).is_empty() && *c != "question"), "{} {kind}", r.region);
                 if TYPES.contains(&kind) {
-                assert!(b.contains("- They usually ask about: "), "{} {kind}: {b}", r.region);
                     assert!(b.contains("- Language there"), "{} {kind}: {b}", r.region);
                     assert!(b.contains("you cannot press keys"), "{} {kind}: {b}", r.region);
                 }
@@ -1099,9 +1135,17 @@ mod tests {
         assert!(us.contains("- Only the person you call for decides these, each time: ask_owner"), "{us}");
         let us_mine = call_block_for(&for_country("us").unwrap(), "restaurant", true);
         assert!(us_mine.contains("- Only the real you decides these, each time: ask_owner") && !us_mine.contains("person you call for"), "{us_mine}");
-        assert!(us.contains("- They may also ask about these") && us.contains("allergies"), "{us}");
-        // An allergy or other need the matter does not answer is not "none".
-        assert!(us.contains("is not known to you (never say there is none): ask_owner, or leave it open"), "{us}");
+        // What it needs first, then what they may also ask about (an allergy).
+        let us_asked = asked_codes(&for_country("us").unwrap(), "restaurant");
+        assert_eq!(&us_asked[..4], &["time", "party", "name", "phone"], "{us_asked:?}");
+        assert!(us_asked.contains(&"allergy"), "{us_asked:?}");
+        // How numbers go there, with no number the AI could say as the owner's.
+        for r in regions() {
+            let b = call_block(&r, "restaurant");
+            if let Some(l) = b.lines().find(|l| l.starts_with("- Phone numbers")) {
+                assert_eq!(without_number_runs(l), l, "{}", r.region);
+            }
+        }
         // The optional region tips (address, ID, payment, messages) go in as directions.
         let mut tipped = (*for_country("jp").unwrap()).clone();
         tipped.address_tip = "Postcode first, then prefecture, city, block and building; floor and room last".into();
@@ -1115,10 +1159,9 @@ mod tests {
             assert!(b.contains("- Messages and confirmations: Confirmations come by SMS or LINE") && b.chars().count() <= CALL_BLOCK_MAX, "{b}");
             assert_eq!(b.contains("person you call for"), !as_owner, "{b}");
         }
-        assert!(us.find("- Language there").unwrap() < us.find("- They may also ask").unwrap(), "{us}");
-        assert!(us.len() > 900, "{us}");
-        let jp = call_block(&for_country("jp").unwrap(), "clinic");
-        assert!(jp.contains("how the name reads in kana"), "{jp}");
+        assert!(us.len() > 600, "{us}");
+        assert_eq!(without_number_runs("Mobile 0912-345-678, landline 02-2345-6789; digit 1"), "Mobile ####-###-###, landline 02-####-####; digit 1");
+        assert!(asked_codes(&for_country("jp").unwrap(), "clinic").contains(&"name_kana"));
     }
 
     #[test]

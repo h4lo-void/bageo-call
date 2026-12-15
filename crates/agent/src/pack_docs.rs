@@ -382,6 +382,7 @@ mod tests {
                             answers: &[],
                             earlier: None,
                             local: &block,
+                            asks: &[],
                         };
                         put(format!("errand {iso} {} {identity}", lang.code()), &crate::errands::errand_prompt(&script));
                     }
