@@ -1944,6 +1944,7 @@ class CallAudioService : Service() {
             val next = sessionGeneration.incrementAndGet()
             mediaCallInstance.set(callInstanceId)
             callActive = true
+            VerdictBanner.begin()
             localWaitPlayedThisCall = false
             dropAgentPcm = false
             next
@@ -2388,7 +2389,9 @@ class CallAudioService : Service() {
                         obj.optBoolean("released"),
                     )
                 }
-                VerdictBanner.offer(id, tag)
+                if (!VerdictBanner.offer(id, tag, callActive, LiveCallHub.state()?.recordId)) {
+                    Log.i(TAG, "call_verdict for another call dropped")
+                }
             }
             "agent_info" -> {
                 Prefs.setConsoleUrl(this, obj.optString("console_url"))

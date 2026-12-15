@@ -119,7 +119,7 @@ class OwnerCallActivity : Activity() {
         verdictRow = findViewById(R.id.ocVerdict)
         verdictText = findViewById(R.id.ocVerdictText)
         findViewById<Button>(R.id.ocVerdictClose).setOnClickListener {
-            VerdictBanner.visible()?.let { snap -> VerdictBanner.dismiss(snap.callId, snap.tag) }
+            VerdictBanner.visible(liveRecordId())?.let { snap -> VerdictBanner.dismiss(snap.callId, snap.tag) }
             paintVerdict()
         }
         reasonCard = findViewById(R.id.ocReasonCard)
@@ -740,9 +740,12 @@ class OwnerCallActivity : Activity() {
         paintVerdict()
     }
 
+    /** The record of the call Bageo is on now; the label shows for that call only. */
+    private fun liveRecordId(): String? = com.pixelcallai.streamer.live.LiveCallHub.state()?.recordId
+
     /** A short label above the controls. Closing it does not block the buttons or the keypad. */
     private fun paintVerdict() {
-        val snap = if (currentMode == MODE_DIALER) null else VerdictBanner.visible()
+        val snap = if (currentMode == MODE_DIALER) null else VerdictBanner.visible(liveRecordId())
         if (snap == null) {
             verdictRow.visibility = View.GONE
             return

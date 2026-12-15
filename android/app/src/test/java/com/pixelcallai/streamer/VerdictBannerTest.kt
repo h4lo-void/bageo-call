@@ -5,6 +5,7 @@ package com.pixelcallai.streamer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,5 +30,36 @@ class VerdictBannerTest {
         assertTrue(VerdictBanner.showAfterDismiss("stall_list", "scam"))
         assertFalse(VerdictBanner.showAfterDismiss("scam", "scam"))
         assertFalse(VerdictBanner.showAfterDismiss("sales", ""))
+    }
+
+    @Test
+    fun a_label_shows_on_its_own_call_only() {
+        VerdictBanner.begin()
+        assertFalse(VerdictBanner.offer("rec-1", "scam", false, null))
+        assertNull(VerdictBanner.visible("rec-1"))
+        assertTrue(VerdictBanner.offer("rec-1", "scam", true, "rec-1"))
+        assertEquals(VerdictBanner.Snap("rec-1", "scam"), VerdictBanner.visible("rec-1"))
+        assertNull(VerdictBanner.visible("rec-2"))
+        assertNull(VerdictBanner.visible(null))
+        // A late label of the call before is dropped and does not replace this one.
+        assertFalse(VerdictBanner.offer("rec-0", "sales", true, "rec-1"))
+        assertEquals(VerdictBanner.Snap("rec-1", "scam"), VerdictBanner.visible("rec-1"))
+        VerdictBanner.clear()
+        assertNull(VerdictBanner.visible("rec-1"))
+    }
+
+    @Test
+    fun a_new_call_starts_clear() {
+        VerdictBanner.begin()
+        assertTrue(VerdictBanner.offer("rec-1", "sales", true, "rec-1"))
+        VerdictBanner.dismiss("rec-1", "sales")
+        assertNull(VerdictBanner.visible("rec-1"))
+        // The call ended without the usual clean-up; the next one starts.
+        VerdictBanner.begin()
+        assertNull(VerdictBanner.visible("rec-1"))
+        // Its record id is not known yet: kept, but shown only once it is that call.
+        assertTrue(VerdictBanner.offer("rec-2", "sales", true, null))
+        assertNull(VerdictBanner.visible("rec-1"))
+        assertEquals(VerdictBanner.Snap("rec-2", "sales"), VerdictBanner.visible("rec-2"))
     }
 }

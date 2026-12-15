@@ -36,10 +36,25 @@ object VerdictBanner {
         return tag == SCAM
     }
 
-    fun offer(callId: String, tag: String) {
-        if (callId.isEmpty()) return
+    /**
+     * A label for call [callId]. Taken only while a call is on ([active]) and,
+     * once the phone knows which record that call is ([currentId]), only for it:
+     * a late label of an earlier call is dropped. False when it was dropped.
+     */
+    fun offer(callId: String, tag: String, active: Boolean, currentId: String?): Boolean {
+        if (callId.isEmpty() || !active) return false
+        if (!currentId.isNullOrEmpty() && currentId != callId) return false
         synchronized(lock) {
             current = if (tag.isEmpty()) null else Snap(callId, tag)
+        }
+        return true
+    }
+
+    /** A new call starts: nothing of an earlier call stays. */
+    fun begin() {
+        synchronized(lock) {
+            current = null
+            dismissed.clear()
         }
     }
 
@@ -56,9 +71,12 @@ object VerdictBanner {
         }
     }
 
-    fun visible(): Snap? {
+    /** The label to show on call record [currentId]; none for any other call. */
+    fun visible(currentId: String?): Snap? {
+        if (currentId.isNullOrEmpty()) return null
         synchronized(lock) {
             val snap = current ?: return null
+            if (snap.callId != currentId) return null
             val hid = dismissed[snap.callId]
             return if (showAfterDismiss(hid, snap.tag)) snap else null
         }
