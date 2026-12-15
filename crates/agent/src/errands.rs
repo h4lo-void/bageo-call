@@ -5816,8 +5816,10 @@ pub struct Claims {
     /// number to give, their confirmation to come).
     pub pending: Vec<String>,
     /// The other side's own words that settle the matter, as the model copied
-    /// them; empty when they never said so.
-    pub confirmed: String,
+    /// them; empty when they never said so; `None` when the answer has no such
+    /// field at all (an older or terser summary model): then only the steps
+    /// left and the details not confirmed can lower a "done".
+    pub confirmed: Option<String>,
 }
 
 /// [`parse_result`] with the [`Claims`] of the answer.
@@ -5888,7 +5890,8 @@ fn parse_report(reply: &str) -> Option<(Outcome, Claims)> {
         Some(Value::String(s)) => Some(choice_text(s)).filter(|o| !o.is_empty()).into_iter().collect(),
         _ => Vec::new(),
     };
-    let claims = Claims { pending, confirmed: text("confirmed", 300) };
+    let confirmed = v.get("confirmed").map(|_| text("confirmed", 300));
+    let claims = Claims { pending, confirmed };
     Some((
         Outcome {
             outcome,
@@ -5907,7 +5910,12 @@ fn parse_report(reply: &str) -> Option<(Outcome, Claims)> {
 /// and in any case, in their lines `theirs` (a quote cut with "…" by its
 /// parts). Empty: they did not.
 fn said_by_them(quote: &str, theirs: &str) -> bool {
-    let fold = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    // Full-width Latin letters and digits (４：３０, ＯＫ) read as their ASCII forms.
+    let narrow = |c: char| match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
+    };
+    let fold = |s: &str| s.chars().map(narrow).filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let theirs = fold(theirs);
     let parts: Vec<String> = quote.split(['…', '⋯']).flat_map(|p| p.split("...")).map(fold).filter(|p| !p.is_empty()).collect();
     !parts.is_empty() && parts.iter().all(|p| theirs.contains(p.as_str()))
@@ -5924,7 +5932,8 @@ fn settle_claims(r: &mut Outcome, claims: &Claims, dialogue: &str, w: &Words) {
     if r.outcome != "done" {
         return;
     }
-    if !said_by_them(&claims.confirmed, &side_text(dialogue, "對方：")) {
+    let unheard = claims.confirmed.as_deref().is_some_and(|q| !said_by_them(q, &side_text(dialogue, "對方：")));
+    if unheard {
         r.outcome = "need_owner".to_string();
         r.event = None;
         r.summary = if r.summary.trim().is_empty() {

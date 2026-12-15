@@ -358,3 +358,35 @@ async fn result_a_booking_still_waiting_on_a_call_back_is_not_done() {
         assert!(r.follow_up.contains(l.left), "{}: {r:?}", l.lang);
     }
 }
+
+/// An answer with no `confirmed` field at all (an older or terser summary
+/// model): a booking it calls done stays done, and only a step still left
+/// lowers it to partly done. A field that is there but empty still means the
+/// other side never said so.
+#[tokio::test]
+async fn result_without_the_confirmed_field_keeps_a_done_unless_a_step_is_left() {
+    for l in &LINES {
+        let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.yes)]);
+        let mut reply = done_reply(l.yes, "", &[], "");
+        reply.as_object_mut().unwrap().remove("confirmed");
+        let r = result_of(l.cc, l.lang, &said, reply).await;
+        assert_eq!(r.outcome, "done", "{}: no field: {r:?}", l.lang);
+        let mut reply = done_reply(l.held, "", &[l.left], "");
+        reply.as_object_mut().unwrap().remove("confirmed");
+        let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.held)]);
+        let r = result_of(l.cc, l.lang, &said, reply).await;
+        assert_eq!(r.outcome, "partial", "{}: no field, a step left: {r:?}", l.lang);
+        let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.yes)]);
+        let r = result_of(l.cc, l.lang, &said, done_reply(l.yes, "", &[], "")).await;
+        assert_eq!(r.outcome, "need_owner", "{}: an empty field: {r:?}", l.lang);
+    }
+}
+
+/// Their words in full-width figures (７時, ＯＫ) match the model's quote in
+/// ordinary ones, and the other way round.
+#[test]
+fn a_quote_matches_their_words_in_full_or_half_width() {
+    assert!(super::said_by_them("7時でOK", "はい、７時でＯＫです。"));
+    assert!(super::said_by_them("７：３０", "4人、7:30で大丈夫です"));
+    assert!(!super::said_by_them("8:30", "7:30で大丈夫です"));
+}
