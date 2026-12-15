@@ -385,6 +385,8 @@
     "style_persona_d": "以你的口吻接聽，不代作承諾。",
     "f_key": "Gemini API 金鑰",
     "f_key_link": "到 Google AI Studio 取得金鑰",
+    "f_key_backup": "備用 Gemini 金鑰",
+    "f_key_backup_h": "主金鑰額度滿或出錯時自動切換，一行一把。",
     "f_model": "Live 模型",
     "f_voice": "聲音",
     "v_male": "男聲",

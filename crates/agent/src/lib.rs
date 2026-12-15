@@ -7790,6 +7790,8 @@ fn start_gemini_session_core(
             urgent_prompt,
         )
         .system;
+        // The call's key first, then the backup keys it switches to at once.
+        let api_keys = rt.gemini_key_pool(&api_key);
         let force_hangup = force_hangup.clone();
         let delivered_bytes = delivered_bytes.clone();
         let play_head = play_head.clone();
@@ -7801,7 +7803,7 @@ fn start_gemini_session_core(
         // caller's `call_snap::scope` / `sync_scope`) to its end.
         call_snap::spawn_in_scope(async move {
             gemini_live::run_session(
-                &api_key,
+                &api_keys,
                 &model,
                 &system,
                 sample_rate,

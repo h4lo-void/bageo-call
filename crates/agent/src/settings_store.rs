@@ -112,6 +112,11 @@ pub struct RuntimeSettings {
     // Google Gemini Live (DTMF-1 realtime voice) — fill key in /calls/ settings UI
     pub gemini_live_enabled: bool,
     pub gemini_api_key: String,
+    /// More Gemini keys, in order, that a call switches to at once when the
+    /// key in use reaches its limit or fails ([`Self::gemini_key_pool`]).
+    /// Never shown whole: the settings page gets them masked.
+    #[serde(default)]
+    pub gemini_api_keys_backup: Vec<String>,
     pub gemini_live_model: String,
     pub gemini_system_prompt: String,
     /// Gemini Live prebuilt voice name (Aoede, Kore, Puck, Charon, Fenrir, Zephyr, …).
@@ -1238,7 +1243,7 @@ fn write_overrides(path: &Path, ov: &Overrides) -> Result<()> {
 /// The credentials among the settings: one half of the backup item `keys`
 /// ([`crate::backup`]). Every field the settings page masks ([`SECRET_FIELDS`])
 /// and the old name of the summary key.
-pub const CREDENTIAL_FIELDS: [&str; 15] = [
+pub const CREDENTIAL_FIELDS: [&str; 16] = [
     "openrouter_api_key",
     "telegram_bot_token",
     "gmail_app_password",
@@ -1251,6 +1256,7 @@ pub const CREDENTIAL_FIELDS: [&str; 15] = [
     "trtc_llm_config",
     "trtc_tts_config",
     "gemini_api_key",
+    "gemini_api_keys_backup",
     "summary_api_key",
     "deepseek_api_key",
     "backup_password",
@@ -1258,7 +1264,7 @@ pub const CREDENTIAL_FIELDS: [&str; 15] = [
 
 /// The settings kept sealed in `settings.json` ([`crate::secret_seal`]): the
 /// credentials, and the notification gateway address, which can carry a token.
-const SEALED_FIELDS: [&str; 16] = [
+const SEALED_FIELDS: [&str; 17] = [
     "openrouter_api_key",
     "telegram_bot_token",
     "gmail_app_password",
@@ -1271,6 +1277,7 @@ const SEALED_FIELDS: [&str; 16] = [
     "trtc_llm_config",
     "trtc_tts_config",
     "gemini_api_key",
+    "gemini_api_keys_backup",
     "summary_api_key",
     "deepseek_api_key",
     "backup_password",
@@ -1382,9 +1389,17 @@ pub fn keys_part(v: &Value) -> Value {
     Value::Object(m)
 }
 
+/// A value that says something (not null, not empty), respecting key-list fields.
+fn field_filled(field: &str, v: &Value) -> bool {
+    if field == "gemini_api_keys_backup" {
+        return key_list_text(v).is_some_and(|k| !k.is_empty());
+    }
+    filled(v)
+}
+
 /// The settings file holds something of the item `keys` that is set.
 pub fn has_keys(v: &Value) -> bool {
-    key_fields().any(|f| v.get(f).is_some_and(filled))
+    key_fields().any(|f| v.get(f).is_some_and(|x| field_filled(f, x)))
 }
 
 /// The settings file holds a setting outside the item `keys`.
@@ -1409,7 +1424,7 @@ pub fn combine_settings(cur: &Value, inc: &Value, settings: bool, keys: bool, wh
             let pick = match (keys, whole_keys) {
                 (false, _) => cur.get(f),
                 (true, true) => inc.get(f),
-                (true, false) => inc.get(f).filter(|v| filled(v)).or_else(|| cur.get(f)),
+                (true, false) => inc.get(f).filter(|v| field_filled(f, v)).or_else(|| cur.get(f)),
             };
             if let Some(x) = pick {
                 m.insert(f.to_string(), x.clone());
@@ -1617,6 +1632,7 @@ impl RuntimeSettings {
             trtc_bridge_url: base.trtc_bridge_url.clone(),
             gemini_live_enabled: env_bool("GEMINI_LIVE_ENABLED", true),
             gemini_api_key: env_or("GEMINI_API_KEY", ""),
+            gemini_api_keys_backup: Vec::new(),
             gemini_live_model: env_or("GEMINI_LIVE_MODEL", crate::gemini_live::default_model()),
             gemini_system_prompt: env_or(
                 "GEMINI_SYSTEM_PROMPT",
@@ -2129,6 +2145,20 @@ impl RuntimeSettings {
         )
     }
 
+    /// The Gemini keys a call may use, in the order it tries them: `main`
+    /// (the key the call starts with, usually [`Self::gemini_api_key`]), then
+    /// the backup keys; each once, none empty.
+    pub fn gemini_key_pool(&self, main: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::with_capacity(1 + self.gemini_api_keys_backup.len());
+        for k in std::iter::once(main).chain(self.gemini_api_keys_backup.iter().map(String::as_str)) {
+            let k = k.trim();
+            if !k.is_empty() && !out.iter().any(|o| o == k) {
+                out.push(k.to_string());
+            }
+        }
+        out
+    }
+
     fn apply(&mut self, ov: &Overrides) {
         let base_live = self.gemini_live_model.clone();
         let base_stall = self.gemini_stall_model.clone();
@@ -2224,6 +2254,9 @@ impl RuntimeSettings {
             forward_when,
             ui_password,
         );
+        if let Some(v) = &ov.gemini_api_keys_backup {
+            self.gemini_api_keys_backup = key_list(v);
+        }
         // A model name from a file that is none (a path, an address, too long)
         // counts as not saved.
         for (saved, slot, unsaved, name) in [
@@ -2718,6 +2751,10 @@ struct Overrides {
     gemini_live_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gemini_api_key: Option<String>,
+    /// The backup keys, one per line ([`key_list`]): one text, so it is sealed
+    /// at rest like the main key. A list in the file is read too.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_key_list")]
+    gemini_api_keys_backup: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gemini_live_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3565,6 +3602,14 @@ fn masked(rt: &RuntimeSettings) -> Value {
         m.insert(key.to_string(), json!(mask_secret(&raw)));
         m.insert(format!("{key}_set"), json!(!raw.trim().is_empty()));
     }
+    // The backup keys: each masked like a secret, and how many there are.
+    let backups = &rt.gemini_api_keys_backup;
+    m.insert(
+        "gemini_api_keys_backup".into(),
+        json!(backups.iter().map(|k| mask_secret(k)).collect::<Vec<_>>().join(", ")),
+    );
+    m.insert("gemini_api_keys_backup_set".into(), json!(!backups.is_empty()));
+    m.insert("gemini_api_keys_backup_count".into(), json!(backups.len()));
     m.insert(
         "mcp_token_short".into(),
         json!(!rt.mcp_token.trim().is_empty() && mcp_token_too_short(&rt.mcp_token)),
@@ -3875,6 +3920,40 @@ fn read_dismissed_updates<'de, D: serde::Deserializer<'de>>(d: D) -> std::result
     Ok(Option::<Vec<String>>::deserialize(d)?.map(dismissed_updates))
 }
 
+/// The keys of a list as typed or sent: split at line breaks, spaces, commas
+/// and semicolons (a key has none of them), each once, in order.
+const MAX_BACKUP_KEYS: usize = 16;
+const MAX_KEY_LEN: usize = 256;
+
+fn key_list(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for k in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        if !k.is_empty() && k.len() <= MAX_KEY_LEN && seen.insert(k) {
+            out.push(k.to_string());
+            if out.len() >= MAX_BACKUP_KEYS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// A list of keys sent as a text or as an array of texts, one per line
+/// ([`key_list`]); `None` for anything else.
+fn key_list_text(v: &Value) -> Option<String> {
+    let keys = match v {
+        Value::String(s) => key_list(s),
+        Value::Array(a) => key_list(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")),
+        _ => return None,
+    };
+    Some(keys.join("\n"))
+}
+
+fn read_key_list<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<String>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.as_ref().and_then(key_list_text))
+}
+
 fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     fn p_string(patch: &Value, key: &str, slot: &mut Option<String>) {
         if let Some(v) = patch.get(key).and_then(|v| v.as_str()) {
@@ -4011,6 +4090,13 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_string(patch, "trtc_bridge_url", &mut ov.trtc_bridge_url);
     p_bool(patch, "gemini_live_enabled", &mut ov.gemini_live_enabled);
     p_secret(patch, "gemini_api_key", &mut ov.gemini_api_key);
+    // Like a secret: an empty list keeps the saved keys, `_clear` removes them;
+    // a list replaces them whole.
+    if patch.get("gemini_api_keys_backup_clear").and_then(Value::as_bool) == Some(true) {
+        ov.gemini_api_keys_backup = Some(String::new());
+    } else if let Some(keys) = patch.get("gemini_api_keys_backup").and_then(key_list_text).filter(|k| !k.is_empty()) {
+        ov.gemini_api_keys_backup = Some(keys);
+    }
     p_string(patch, "gemini_live_model", &mut ov.gemini_live_model);
     if let Some(v) = ov.gemini_live_model.take() {
         ov.gemini_live_model = Some(clean_model_name(&v).unwrap_or_default());
@@ -4626,6 +4712,66 @@ mod tests {
         for f in CONNECTION_FIELDS {
             assert!(names.iter().any(|n| n.as_str() == f), "{f} is no setting");
         }
+    }
+
+    #[test]
+    fn backup_gemini_keys_are_kept_like_the_main_key() {
+        const MAIN: &str = "test-fake-main-key-0001";
+        const B2: &str = "test-fake-backup-key-0002";
+        const B3: &str = "test-fake-backup-key-0003";
+        const B4: &str = "test-fake-backup-key-0004";
+        let dir = std::env::temp_dir().join(format!("bageo-backup-keys-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        assert!(store.snapshot().gemini_api_keys_backup.is_empty(), "none by default");
+        assert_eq!(store.masked_json()["gemini_api_keys_backup_set"], json!(false));
+
+        // A text (lines, spaces, commas, repeats) or a list: trimmed, each once, in order.
+        let rt = store
+            .apply_patch(&json!({"gemini_api_key": MAIN, "gemini_api_keys_backup": format!(" {B2} \n\n {B3},{B2} ")}))
+            .unwrap();
+        assert_eq!(rt.gemini_api_keys_backup, [B2, B3]);
+        assert_eq!(rt.gemini_key_pool(&rt.gemini_api_key), [MAIN, B2, B3], "the main key first");
+        let rt = store.apply_patch(&json!({"gemini_api_keys_backup": [B4, " ", MAIN]})).unwrap();
+        assert_eq!(rt.gemini_api_keys_backup, [B4, MAIN], "a list replaces the saved keys");
+        assert_eq!(rt.gemini_key_pool(MAIN), [MAIN, B4], "the main key only once");
+
+        // Empty keeps them, like a secret; the clear flag removes them.
+        for keep in [json!(""), json!([]), json!("  \n ")] {
+            let rt = store.apply_patch(&json!({ "gemini_api_keys_backup": keep })).unwrap();
+            assert_eq!(rt.gemini_api_keys_backup, [B4, MAIN], "{keep}");
+        }
+
+        // Never shown whole, never in plain text on disk, back after a restart.
+        let page = store.masked_json();
+        assert!(!page.to_string().contains(B4), "settings page shows a backup key");
+        assert_eq!((page["gemini_api_keys_backup_set"].clone(), page["gemini_api_keys_backup_count"].clone()), (json!(true), json!(2)));
+        let file = dir.join("config").join("settings.json");
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert!(!on_disk.contains(B4) && !on_disk.contains(MAIN), "plaintext on disk");
+        let disk_json: Value = serde_json::from_str(&on_disk).unwrap();
+        assert!(disk_json["gemini_api_keys_backup"].as_str().unwrap().starts_with(crate::secret_seal::PREFIX));
+        assert_eq!(SettingsStore::load(base.clone()).snapshot().gemini_api_keys_backup, [B4, MAIN]);
+
+        // They go with the backup item `keys`, need the console password to change,
+        // and a backup without them (or with them empty) leaves them here.
+        assert!(is_key_field("gemini_api_keys_backup") && CREDENTIAL_FIELDS.contains(&"gemini_api_keys_backup"));
+        assert!(String::from_utf8(store.overrides_json()).unwrap().contains(B4), "a backup keeps them");
+        for older in [json!({"owner_name": "There"}), json!({"owner_name": "There", "gemini_api_keys_backup": ""})] {
+            let rt = store.replace_from_backup(&older.to_string(), true, true, false).unwrap();
+            assert_eq!(rt.gemini_api_keys_backup, [B4, MAIN], "{older}");
+        }
+        let rt = store.replace_from_backup(&json!({"gemini_api_keys_backup": [B3]}).to_string(), false, true, false).unwrap();
+        assert_eq!(rt.gemini_api_keys_backup, [B3], "a backup that has them brings them");
+        let rt = store.replace_from_backup(&json!({"gemini_api_keys_backup": B2}).to_string(), true, false, false).unwrap();
+        assert_eq!(rt.gemini_api_keys_backup, [B3], "settings only: the keys stay");
+
+        let rt = store.apply_patch(&json!({"gemini_api_keys_backup_clear": true})).unwrap();
+        assert!(rt.gemini_api_keys_backup.is_empty());
+        assert_eq!(store.masked_json()["gemini_api_keys_backup_set"], json!(false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

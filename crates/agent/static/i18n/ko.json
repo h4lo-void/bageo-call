@@ -359,6 +359,8 @@
     "style_persona_d": "당신 말투로 받고, 약속은 하지 않습니다.",
     "f_key": "Gemini API 키",
     "f_key_link": "Google AI Studio에서 키 받기",
+    "f_key_backup": "예비 Gemini 키",
+    "f_key_backup_h": "기본 키가 한도에 도달하거나 오류가 나면 자동으로 전환합니다. 한 줄에 하나씩 입력하세요.",
     "f_model": "Live 모델",
     "f_voice": "목소리",
     "v_male": "남성 목소리",
