@@ -3157,12 +3157,9 @@ function taggedLive() {
 function callForErrand(e) {
   if (!e) return null;
   const id = e.record_id || e.call_id || "";
-  const byId = id && (live.calls || []).find((c) => c.id === id);
-  if (byId) return byId;
-  const num = String(e.number || "").replace(/\D/g, "");
-  if (num.length < 5) return null;
-  const tail = num.slice(-8);
-  return (live.calls || []).find((c) => String(c.caller_id || "").replace(/\D/g, "").endsWith(tail)) || null;
+  // By the call's own record only: another phone's call to or from the same
+  // number is not this errand's.
+  return (id && (live.calls || []).find((c) => c.id === id)) || null;
 }
 function fillVerdict(el, c) {
   if (!el) return;
