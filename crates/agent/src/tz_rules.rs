@@ -119,7 +119,8 @@ pub(crate) fn prefix_rule(e164: &str) -> Option<Option<ZoneRule>> {
         11 if in_area("7423") => ("Asia/Vladivostok", "<+10>-10"),
         12 if in_area("8610 8620 8621 8622 8623 8624 8625 8627 8628 8629") => ("Asia/Shanghai", "CST-8"),
         13 if in_area("86755") => ("Asia/Shanghai", "CST-8"),
-        11 if in_area("644 646 647 649") => ("Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"),
+        // +64, a one-digit area and seven digits (the North Island's land lines).
+        10 if in_area("644 646 647 649") => ("Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"),
         11..=13 if in_area("6221 6231") => ("Asia/Jakarta", "WIB-7"),
         11..=12 if in_area("62361") => ("Asia/Makassar", "WITA-8"),
         12 if in_area("5255 5233 5281") => ("America/Mexico_City", "CST6"),
