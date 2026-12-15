@@ -37,6 +37,7 @@ crate::prompt_book::prompt_texts! {
     /// The same job for every language without its own prompt: English
     /// instructions, the four labels in the language the owner reads.
     SUMMARY_SYSTEM_PROMPT_EN = "en/summary_summary_system_prompt_en";
+    ERRAND_SUMMARY = "en/errands_call_summary";
     /// What the model translating a call transcript is told (`{name}`: the language, in English).
     EN_TRANSLATE_SYSTEM_PROMPT = "en/summary_translate_system_prompt";
     /// Added to it with the owner's name (`{owner}`): the owner's name is
@@ -551,7 +552,8 @@ async fn summarize_inner(
     let active = locale::active();
     let lang = active.notify_lang;
     let trimmed = transcript.trim().to_string();
-    let prompt = if trusted && !trimmed.is_empty() { format!("{trimmed}{TRUSTED_CALLER_NOTE}") } else { trimmed.clone() };
+    let errand = trimmed.starts_with(ERRAND_HEADER);
+    let prompt = if trusted && !errand && !trimmed.is_empty() { format!("{trimmed}{TRUSTED_CALLER_NOTE}") } else { trimmed.clone() };
     let caller = caller_id.trim();
     let stand_in = |text: String| Summary { text, answered: false, quota_back: None };
     if trimmed.is_empty() {
@@ -560,7 +562,11 @@ async fn summarize_inner(
     let Some(endpoint) = summary_endpoint(settings) else {
         return stand_in(fallback_summary_in(lang, caller, &trimmed));
     };
-    let system = summary_system_prompt(lang, &active.owner, &active.owner_aliases);
+    let system = if errand {
+        errand_summary_prompt(lang, &active.owner, &active.owner_aliases)
+    } else {
+        summary_system_prompt(lang, &active.owner, &active.owner_aliases)
+    };
     let mut refusals: Vec<Refusal> = Vec::new();
     // A busy service (503 on every model) gets one more round a few seconds later.
     for round in 0..2 {
@@ -649,7 +655,7 @@ fn first_caller_line(transcript: &str) -> Option<&str> {
     transcript
         .lines()
         .map(str::trim)
-        .filter_map(|l| l.strip_prefix("Caller:").or_else(|| l.strip_prefix("對方：")))
+        .filter_map(|l| l.strip_prefix("Caller:").or_else(|| l.strip_prefix("對方：")).or_else(|| l.strip_prefix("Other side:")))
         .map(str::trim)
         .find(|t| {
             t.chars().filter(|c| c.is_alphanumeric()).count() >= 3
@@ -951,7 +957,7 @@ fn fallback_summary_led(transcript: &str, lead: &str) -> String {
     // First real caller sentence: not the carrier's international-call warning,
     // not 1–2 char STT noise — at least three letters/digits in any script.
     let first_caller = first_caller_line(transcript);
-    let has_dialogue = transcript.lines().any(|l| {
+    let has_dialogue = transcript.starts_with(ERRAND_HEADER) || transcript.lines().any(|l| {
         let t = l.trim_start();
         t.starts_with("對方：")
             || t.starts_with("接聽：")
@@ -1180,22 +1186,47 @@ fn build_summary_input_in(
 /// `input` ([`build_summary_input`]) with what the owner typed to the AI
 /// during the call ("Tell the AI", in order), in a section of its own before
 /// the call facts: the owner's words, never the caller's. No notes: `input`
-/// as it is.
+/// as it is. Every note is treated as delivered; a caller that knows a note
+/// expired before it reached the AI uses [`add_owner_notes_with_delivery`].
 pub fn add_owner_notes(input: &str, notes: &[&str]) -> String {
     add_owner_notes_in(locale::notify_lang(), input, notes)
 }
 
+/// [`add_owner_notes`] where each note says whether it reached the AI.
+/// `delivered` false: it expired before it was passed on, and the line is marked.
+pub fn add_owner_notes_with_delivery(input: &str, notes: &[(&str, bool)]) -> String {
+    add_owner_notes_delivery(locale::notify_lang(), input, notes)
+}
+
 fn add_owner_notes_in(lang: Lang, input: &str, notes: &[&str]) -> String {
-    let lines: Vec<String> = notes
-        .iter()
-        .map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|n| !n.is_empty())
-        .map(|n| format!("- {n}\n"))
-        .collect();
+    let marked: Vec<(&str, bool)> = notes.iter().map(|n| (*n, true)).collect();
+    add_owner_notes_delivery(lang, input, &marked)
+}
+
+fn owner_note_line(zh: bool, text: &str, delivered: bool) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(if delivered {
+        format!("- {text}\n")
+    } else if zh {
+        format!("- {text}（未送達，已過期）\n")
+    } else {
+        format!("- {text} (not delivered; expired)\n")
+    })
+}
+
+fn add_owner_notes_delivery(lang: Lang, input: &str, notes: &[(&str, bool)]) -> String {
+    let errand = input.starts_with(ERRAND_HEADER);
+    let zh = lang.is_zh() && !errand;
+    let lines: Vec<String> = notes.iter().filter_map(|(n, delivered)| owner_note_line(zh, n, *delivered)).collect();
     if lines.is_empty() {
         return input.to_string();
     }
-    let (head, facts) = if lang.is_zh() {
+    let (head, facts) = if errand {
+        ("[Owner's notes] (private instructions to the AI, not spoken on the line)\n", "[Call facts]\n")
+    } else if lang.is_zh() {
         ("【主人補充】（主人通話中打字告訴 AI 的話，是主人自己說的，不是對方說的）\n", "【通話資訊】\n")
     } else {
         ("[Owner's notes] (what the owner typed to the AI during the call: the owner's own words, not the caller's)\n", "[Call facts]\n")
@@ -1209,12 +1240,16 @@ fn add_owner_notes_in(lang: Lang, input: &str, notes: &[&str]) -> String {
 
 /// The transcript's stored speaker labels (`對方：` / `接聽：`) as `Caller:` / `AI:`.
 pub fn relabel_dialogue_en(dialogue: &str) -> String {
+    relabel_dialogue(dialogue, "Caller")
+}
+
+fn relabel_dialogue(dialogue: &str, remote: &str) -> String {
     dialogue
         .lines()
         .map(|l| {
             let t = l.trim_start();
             if let Some(rest) = t.strip_prefix("對方：") {
-                format!("Caller: {}", rest.trim_start())
+                format!("{remote}: {}", rest.trim_start())
             } else if let Some(rest) = t.strip_prefix("接聽：") {
                 format!("AI: {}", rest.trim_start())
             } else {
@@ -1223,6 +1258,47 @@ pub fn relabel_dialogue_en(dialogue: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+// Only the builder writes the first line, before any quoted speech. The
+// retry queue stores this input intact, so a retry keeps the same direction.
+const ERRAND_HEADER: &str = "[Outgoing errand]\n";
+
+fn errand_summary_prompt(lang: Lang, owner: &str, aliases: &[String]) -> String {
+    let w = locale::words(lang);
+    ERRAND_SUMMARY.fill(&[
+        ("owner", &crate::prompts::owner_label(lang, owner)),
+        ("aliases", &crate::prompts::alias_list(lang, owner, aliases)),
+        ("language", &lang.name_en()),
+        ("s_caller", &w.s_caller), ("s_matter", &w.s_matter),
+        ("s_reply", &w.s_reply), ("s_todo", &w.s_todo), ("sep", &w.sep),
+    ])
+}
+
+pub fn build_errand_summary_input(
+    duration_ms: u64,
+    dialogue: &str,
+    whisper_ai_segment: &str,
+    whisper_remote: &str,
+) -> String {
+    let mut input = String::from(ERRAND_HEADER);
+    if !dialogue.trim().is_empty() {
+        input.push_str("[Dialogue]\n");
+        input.push_str(&relabel_dialogue(dialogue.trim(), "Other side"));
+        input.push('\n');
+    }
+    let (segment, remote) = (whisper_ai_segment.trim(), whisper_remote.trim());
+    if !segment.is_empty() || !remote.is_empty() {
+        input.push_str("[Recording transcript]\n");
+        if !segment.is_empty() && segment != remote {
+            input.push_str(&format!("Call segment: {segment}\n"));
+        }
+        if !remote.is_empty() {
+            input.push_str(&format!("Other side recording: {remote}\n"));
+        }
+    }
+    input.push_str(&format!("[Call facts]\nLength: about {} seconds\n", (duration_ms + 500) / 1000));
+    input
 }
 
 fn build_summary_input_en(
@@ -1930,6 +2006,40 @@ mod tests {
         assert_eq!(add_owner_notes_in(Lang::En, &input, &[" \u{3000} "]), input);
     }
 
+    /// A note that expired before it reached the AI is marked. One that was
+    /// delivered is not, and the old text-only call stays unmarked. Covers
+    /// Traditional Chinese, English, Japanese, Spanish, Arabic, Hebrew,
+    /// Persian and Hindi.
+    #[test]
+    fn undelivered_owner_notes_are_marked_and_delivered_ones_are_not() {
+        let notes = [
+            ("zh", Lang::ZhTw, "改寄到星辰科技", "（未送達，已過期）"),
+            ("en", Lang::En, "Ship to Acme Corp, floor 12", "(not delivered; expired)"),
+            ("ja", Lang::Ja, "星辰科技の12階へ", "(not delivered; expired)"),
+            ("es", Lang::Es, "Enviar a Acme Corp, piso 12", "(not delivered; expired)"),
+            ("ar", Lang::parse_any("ar").unwrap(), "إلى شركة النجم\u{200f} 12", "(not delivered; expired)"),
+            ("he", Lang::parse_any("he").unwrap(), "אל חברה\u{200e} 12", "(not delivered; expired)"),
+            ("fa", Lang::parse_any("fa").unwrap(), "به شرکت ستاره\u{200c}ی 12", "(not delivered; expired)"),
+            ("hi", Lang::parse_any("hi").unwrap(), "कंपनी 12 मंजिल", "(not delivered; expired)"),
+        ];
+        let dialogue = "接聽：Hello?\n對方：Is anyone home?";
+        for (name, lang, text, mark) in notes {
+            let input = build_summary_input_in(lang, "", 30_000, "", dialogue, "", "");
+            let with = add_owner_notes_delivery(lang, &input, &[(text, true), (text, false), ("  ", false)]);
+            assert!(with.contains(&format!("\n- {text}\n")), "{name}: delivered unmarked: {with}");
+            let marked_line = if mark.starts_with('（') { format!("\n- {text}{mark}\n") } else { format!("\n- {text} {mark}\n") };
+            assert!(with.contains(&marked_line), "{name}: {with}");
+            assert!(!caller_side(&with).contains(text), "{name}");
+            // The old interface treats every note as delivered.
+            assert_eq!(add_owner_notes_in(lang, &input, &[text]), add_owner_notes_delivery(lang, &input, &[(text, true)]));
+            assert!(!add_owner_notes_in(lang, &input, &[text]).contains(mark), "{name}");
+        }
+        let errand = build_errand_summary_input(9000, dialogue, "", "");
+        let with = add_owner_notes_delivery(Lang::ZhTw, &errand, &[("改寄到星辰科技", false)]);
+        assert!(with.contains("- 改寄到星辰科技 (not delivered; expired)\n"), "{with}");
+        assert!(with.starts_with(ERRAND_HEADER));
+    }
+
     #[test]
     fn summary_prompt_follows_the_language_and_owner() {
         let tw = summary_system_prompt(Lang::ZhTw, "王小明", &[]);
@@ -1956,6 +2066,29 @@ mod tests {
         for l in locale::ALL {
             assert_eq!(summary_system_prompt(l, "Alex", &["ALEX".to_string()]), summary_system_prompt(l, "Alex", &[]));
             assert!(!summary_system_prompt(l, "Alex", &[]).contains("{aliases}"));
+        }
+    }
+
+    #[test]
+    fn errand_summary_keeps_the_direction_and_private_notes_in_every_language() {
+        let dialogue = "接聽：Any tables?\n對方：No tables.\n接聽：Thanks.";
+        let s = build_errand_summary_input(9000, dialogue, "", "No tables.");
+        assert!(s.contains("AI: Any tables?\nOther side: No tables.\nAI: Thanks."));
+        assert_eq!(first_caller_line(&s), Some("No tables."));
+        assert!(!s.contains("Caller:"));
+        for lang in locale::ALL.into_iter().chain(["ar", "th", "ru", "hi", "it"].map(|code| Lang::parse_any(code).unwrap())) {
+            let with = add_owner_notes_in(lang, &s, &["明日", "غدًا 18:30", "कि", "ที่นั่ง", "e\u{301} 👩‍💻"]);
+            assert!(with.starts_with(ERRAND_HEADER));
+            assert!(with.contains("غدًا 18:30\n- कि\n- ที่นั่ง\n- e\u{301} 👩‍💻\n\n[Call facts]"), "{with}");
+            let prompt = errand_summary_prompt(lang, "Alex", &["Lex".into()]);
+            assert!(prompt.contains("AI placed this call for Alex") && prompt.contains("Lex"), "{lang:?}: {prompt}");
+            assert!(prompt.contains(lang.name_en()) && !prompt.contains('{'), "{lang:?}: {prompt}");
+            let w = locale::words(lang);
+            for label in [&w.s_caller, &w.s_matter, &w.s_reply, &w.s_todo] {
+                assert!(prompt.contains(&format!("\n{label}{}", w.sep)), "{lang:?}: {prompt}");
+            }
+            let incoming = build_summary_input_in(lang, "", 9000, "", ERRAND_HEADER, "", "");
+            assert!(!incoming.starts_with(ERRAND_HEADER));
         }
     }
 

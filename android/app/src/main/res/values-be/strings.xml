@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Абанент не чуе голас AI</string>
     <string name="wifi_not_ready">Рэзерв Wi-Fi не зададзены (падключыце USB адзін раз).</string>
     <string name="wifi_ready">Рэзерв Wi-Fi гатовы.</string>
+    <string name="vb_scam">Магчымае махлярства</string>
+    <string name="vb_sales">Магчымы продаж</string>
+    <string name="vb_stall">Спіс зацягвання</string>
+    <string name="vb_close">Закрыць</string>
 </resources>

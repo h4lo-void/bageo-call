@@ -3731,6 +3731,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_key_backup": {
+    "where": "label of the box for more Gemini API keys, in Advanced on both console pages. English: Backup Gemini keys",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_key_backup_h": {
+    "where": "help under the backup Gemini keys box: a call moves to the next key at once when the main key's limit is reached or it fails; one key per line. Do not suggest getting around a free limit. English: Used automatically when the main key hits its limit or fails. One per line.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_knowledge": {
     "where": "a label or sentence in the console. English: Notes the AI may answer from",
     "who": "the owner",
@@ -9017,6 +9027,21 @@
   },
   "d_report_h": {
     "where": "one short grey line under the \"Export report data\" button (both consoles), and shown again as a short notice once the file is saved: who the file is for, that most personal details are taken out, and that the owner should look the file over before sending it. English: For developers to fix problems. Most personal details are removed; check the file before you send it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vb_scam": {
+    "where": "A short chip above live captions or the text box during a call, when the call looks like a scam. The owner can close it. English: Possible scam",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vb_sales": {
+    "where": "A short chip above live captions or the text box during a call, when the call looks like a sales call. Softer than the scam chip. English: Possible sales",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vb_stall": {
+    "where": "A short chip above live captions or the text box during a call, when the number is on the Stall list (same name as the Stall list tab). English: Stall list",
     "who": "the owner",
     "placeholders": []
   }

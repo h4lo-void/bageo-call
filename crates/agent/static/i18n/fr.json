@@ -359,6 +359,8 @@
     "style_persona_d": "Parle comme vous et ne promet rien.",
     "f_key": "Clé API Gemini",
     "f_key_link": "Obtenir une clé sur Google AI Studio",
+    "f_key_backup": "Clés Gemini de secours",
+    "f_key_backup_h": "Utilisées automatiquement si la clé principale atteint sa limite ou échoue. Une par ligne.",
     "f_model": "Modèle Live",
     "f_voice": "Voix",
     "v_male": "Voix masculines",
@@ -1730,6 +1732,9 @@
     "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard.",
     "d_report": "Exporter les données de rapport",
     "d_report_dlg": "Inclure la conversation",
-    "d_report_h": "Pour aider les développeurs à corriger un problème. La plupart des données personnelles sont retirées ; vérifiez le fichier avant de l’envoyer."
+    "d_report_h": "Pour aider les développeurs à corriger un problème. La plupart des données personnelles sont retirées ; vérifiez le fichier avant de l’envoyer.",
+    "vb_scam": "Fraude possible",
+    "vb_sales": "Démarchage possible",
+    "vb_stall": "Les faire parler"
   }
 }

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Mpigaji hasikii AI</string>
     <string name="wifi_not_ready">Hifadhi ya Wi-Fi haijawekwa (chomeka USB mara moja).</string>
     <string name="wifi_ready">Hifadhi ya Wi-Fi iko tayari.</string>
+    <string name="vb_scam">Ulaghai unaowezekana</string>
+    <string name="vb_sales">Mauzo yanayowezekana</string>
+    <string name="vb_stall">Orodha ya kuchelewesha</string>
+    <string name="vb_close">Funga</string>
 </resources>

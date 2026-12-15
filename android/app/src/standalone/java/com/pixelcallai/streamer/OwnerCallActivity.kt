@@ -26,6 +26,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.graphics.drawable.GradientDrawable
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
@@ -50,6 +51,8 @@ class OwnerCallActivity : Activity() {
     private lateinit var avatarText: TextView
     private lateinit var titleText: TextView
     private lateinit var subtitleText: TextView
+    private lateinit var verdictRow: LinearLayout
+    private lateinit var verdictText: TextView
     private lateinit var reasonCard: View
     private lateinit var reasonText: TextView
 
@@ -113,6 +116,12 @@ class OwnerCallActivity : Activity() {
         avatarText = findViewById(R.id.ocAvatarText)
         titleText = findViewById(R.id.ocTitle)
         subtitleText = findViewById(R.id.ocSubtitle)
+        verdictRow = findViewById(R.id.ocVerdict)
+        verdictText = findViewById(R.id.ocVerdictText)
+        findViewById<Button>(R.id.ocVerdictClose).setOnClickListener {
+            VerdictBanner.visible(liveRecordId())?.let { snap -> VerdictBanner.dismiss(snap.callId, snap.tag) }
+            paintVerdict()
+        }
         reasonCard = findViewById(R.id.ocReasonCard)
         reasonText = findViewById(R.id.ocReasonText)
 
@@ -662,7 +671,10 @@ class OwnerCallActivity : Activity() {
     }
 
     private fun updateLiveState() {
-        if (currentMode == MODE_DIALER) return
+        if (currentMode == MODE_DIALER) {
+            paintVerdict()
+            return
+        }
         val (seen, snap) = SilentInCallService.ownerCallLookup(shownCall)
         // This screen's own call ended: close. Not seeing it for a moment (the in-call
         // service not bound yet) changes nothing.
@@ -725,6 +737,36 @@ class OwnerCallActivity : Activity() {
             )
             styleToggleButton(btnMute, snap.micMuted)
         }
+        paintVerdict()
+    }
+
+    /** The record of the call Bageo is on now; the label shows for that call only. */
+    private fun liveRecordId(): String? = com.pixelcallai.streamer.live.LiveCallHub.state()?.recordId
+
+    /** A short label above the controls. Closing it does not block the buttons or the keypad. */
+    private fun paintVerdict() {
+        val snap = if (currentMode == MODE_DIALER) null else VerdictBanner.visible(liveRecordId())
+        if (snap == null) {
+            verdictRow.visibility = View.GONE
+            return
+        }
+        val scam = snap.tag == VerdictBanner.SCAM
+        verdictText.text = getString(
+            when (snap.tag) {
+                VerdictBanner.SCAM -> R.string.vb_scam
+                VerdictBanner.STALL -> R.string.vb_stall
+                else -> R.string.vb_sales
+            },
+        )
+        val ink = getColor(if (scam) R.color.bg_bad else R.color.bg_warn)
+        val fill = getColor(if (scam) R.color.bg_bad_soft else R.color.bg_warn_soft)
+        verdictText.setTextColor(ink)
+        findViewById<Button>(R.id.ocVerdictClose).setTextColor(ink)
+        verdictRow.background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(fill)
+        }
+        verdictRow.visibility = View.VISIBLE
     }
 
     private fun formatDuration(connectTimeMs: Long): String {

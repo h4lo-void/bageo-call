@@ -165,4 +165,8 @@
     <string name="fit_unsupported">Sortie audio des appels IA non prise en charge sur ce téléphone</string>
     <string name="fit_retest">Réglages audio changés ; rappelez ce téléphone pour tester.</string>
     <string name="fit_noted">Problème audio d\'appel noté</string>
+    <string name="vb_scam">Fraude possible</string>
+    <string name="vb_sales">Démarchage possible</string>
+    <string name="vb_stall">Les faire parler</string>
+    <string name="vb_close">Fermer</string>
 </resources>

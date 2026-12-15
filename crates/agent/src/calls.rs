@@ -2671,6 +2671,9 @@ impl CallStore {
     }
 
     pub async fn finalize(&self, mut call: ActiveCall, final_status: &str) -> CallRecord {
+        // The call's live label is for a call still going on (every kind of
+        // Bageo, and every way a call ends, passes here).
+        crate::live_feed::forget(&call.id);
         call.push_event(final_status);
         call.status = final_status.to_string();
         if let Some((n, gated, p50, p90)) = call.echo_probe_summary() {
@@ -2859,6 +2862,22 @@ impl CallStore {
     pub async fn get(&self, id: &str) -> Option<CallRecord> {
         let idx = self.index.lock().await;
         idx.calls.iter().find(|c| c.id == id).cloned()
+    }
+
+    /// The judgement so far, on a call that is still ringing or active. Memory
+    /// only: the finished record is written when the call ends, and this must
+    /// not stall the call on disk. False when that live record is not in the index yet.
+    pub async fn set_live_scam(&self, id: &str, judged: &ScamJudgement) -> bool {
+        let mut idx = self.index.lock().await;
+        let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let st = rec.status.as_str();
+        if st != "ringing" && st != "active" {
+            return false;
+        }
+        rec.scam = Some(judged.clone());
+        true
     }
 
     /// The owner's mark for a call (`scam` / `sales` / `safe`): the record after
@@ -4343,6 +4362,31 @@ mod tests {
             None
         ));
         assert!(store.save_notes("no-such-call", &notes).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A call's live label (sales / scam) goes when its record is closed, on a
+    /// computer or Docker Bageo too (no phone screens there to end it).
+    #[tokio::test]
+    async fn a_closed_call_forgets_its_live_label() {
+        let dir = std::env::temp_dir().join(format!("bageo-calls-label-{}", Uuid::new_v4()));
+        let store = CallStore::new(dir.clone(), true, false);
+        let call = store
+            .start("pixel-1", "0911111111", 16000, "active")
+            .await
+            .unwrap();
+        let id = call.id.clone();
+        crate::live_feed::remember(
+            &id,
+            &ScamJudgement {
+                kind: "scam".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(crate::live_feed::tag_code(&id), "scam");
+        store.finalize(call, "ended").await;
+        assert_eq!(crate::live_feed::tag_code(&id), "");
+        assert!(crate::live_feed::judgement(&id).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

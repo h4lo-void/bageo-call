@@ -359,6 +359,8 @@
     "style_persona_d": "以你的口吻接听，不代作承诺。",
     "f_key": "Gemini API 密钥",
     "f_key_link": "到 Google AI Studio 获取密钥",
+    "f_key_backup": "备用 Gemini 密钥",
+    "f_key_backup_h": "主密钥额度满或出错时自动切换，一行一把。",
     "f_model": "Live 模型",
     "f_voice": "声音",
     "v_male": "男声",
@@ -1730,6 +1732,9 @@
     "up_r_slow": "Bageo 还没重新打开，请稍后刷新页面",
     "d_report": "导出反馈数据",
     "d_report_dlg": "包含对话内容",
-    "d_report_h": "给开发者排查问题用。大部分个人信息已去掉，发送前请自己再检查。"
+    "d_report_h": "给开发者排查问题用。大部分个人信息已去掉，发送前请自己再检查。",
+    "vb_scam": "疑似诈骗",
+    "vb_sales": "疑似推销",
+    "vb_stall": "拖延名单"
   }
 }

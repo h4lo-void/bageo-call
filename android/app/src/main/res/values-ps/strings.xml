@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">زنګ وهونکی د AI غږ نه اوري</string>
     <string name="wifi_not_ready">د Wi-Fi ذخیره نه ده ټاکل شوې (USB یو ځل ونښلوئ).</string>
     <string name="wifi_ready">د Wi-Fi ذخیره چمتو ده.</string>
+    <string name="vb_scam">ممکنه درغلي</string>
+    <string name="vb_sales">ممکنه پلور</string>
+    <string name="vb_stall">ځنډ لیست</string>
+    <string name="vb_close">تړل</string>
 </resources>

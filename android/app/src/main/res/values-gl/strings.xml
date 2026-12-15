@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Quen chama non pode escoitar a AI</string>
     <string name="wifi_not_ready">Reserva Wi-Fi sen configurar (conecte o USB unha vez).</string>
     <string name="wifi_ready">Reserva Wi-Fi lista.</string>
+    <string name="vb_scam">Posible estafa</string>
+    <string name="vb_sales">Posible venda</string>
+    <string name="vb_stall">Lista de demora</string>
+    <string name="vb_close">Pechar</string>
 </resources>

@@ -1145,14 +1145,24 @@ impl Controller {
         })
     }
 
-    /// The owner's answer to the AI's question (q: the one open in the chat),
-    /// or to the AI on the line when none is open: the same as answering on
-    /// the web console (errands::say); whichever comes first counts.
+    /// The owner's answer to the AI's question (q: the one open in the chat;
+    /// else the card open on the call, asked on the console or the phone), or
+    /// to the AI on the line when none is open: the same as answering on the
+    /// web console (errands::say); whichever comes first counts. Without the
+    /// card's id the words would wait as an instruction until it closes.
     fn answer_with(&self, chat: &str, q: Option<OpenQuestion>, text: &str) -> Outcome {
         let (errand, qid) = match q.or_else(|| self.open_question(chat)) {
             Some(q) => (q.errand, Some(q.id)),
             None => match self.errand_ref(chat, "", |e| e.status == errands::ON_CALL) {
-                Ok(id) => (id, None),
+                Ok(id) => {
+                    let card = errands::open_question_id(&self.state.errands, &id);
+                    (id, card)
+                }
+                // No AI call is on the line at all: say so, rather than that
+                // some call has ended.
+                Err(_) if !self.state.errands.list().iter().any(|e| e.status == errands::ON_CALL) => {
+                    return Outcome::Failed { code: "nothing_to_answer".to_string() };
+                }
                 Err(o) => return o,
             },
         };
@@ -1435,6 +1445,7 @@ impl Controller {
             // The key phones use over Wi-Fi (crate::phone_wifi), when one was made.
             crate::phone_wifi::pairing().peek().unwrap_or_default(),
         ];
+        secrets.extend(rt.gemini_api_keys_backup.iter().cloned());
         for c in &rt.notify_channels {
             secrets.push(c.token.clone());
             secrets.push(c.url.clone());
@@ -1456,6 +1467,7 @@ impl Controller {
         // scrubbing pure 4-5 digit strings like years ("2026") from summaries.
         for pw in [
             rt.ui_password.as_str(),
+            rt.backup_password.as_str(),
             self.state.settings.calls_ui_token.as_str(),
             &crate::settings_store::active_ui_token(&self.state.settings.calls_ui_token),
         ] {
@@ -1746,6 +1758,107 @@ mod p1_11_tests {
         }
     }
 
+    /// The AI asked on the console or the phone (not in this chat): an answer
+    /// typed in the chat answers that open card, instead of waiting behind it
+    /// as an instruction while the chat says it went.
+    #[tokio::test]
+    async fn a_chat_answer_answers_the_card_open_on_the_call() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let (sink, mut ph) = crate::callback::test_socket::phone_socket().await;
+        rig.state
+            .control
+            .register_client("pixel-ctrl-card".into(), sink)
+            .await;
+        let now = errands::now_of(&rig.state).await;
+        let mut rt = (*now.rt).clone();
+        rt.gemini_live_enabled = true;
+        rt.gemini_api_key = "test-key".into();
+        let env = errands::Env {
+            phones: vec![errands::PhoneView {
+                serial: "pixel-ctrl-card".into(),
+                normal: false,
+                busy: false,
+                sims: vec![(1, "tw".into())],
+            }],
+            rt: &rt,
+            ..errands::env_of(&rig.state, &now)
+        };
+        let created = errands::create(&env, &json!({"number": "0223459207", "task": "訂位"}))
+            .await
+            .unwrap();
+        let _ = crate::callback::test_socket::next_json(&mut ph, Duration::from_secs(2))
+            .await
+            .unwrap();
+        let hooks = rig.state.errands.attach_call(&created.id, "rec-ctrl-card");
+        hooks.picked_up();
+        // The owner watches the call on the console: the AI's question opens a card there.
+        rig.state.errands.live_view(&created.id, 0).unwrap();
+        let h = hooks.clone();
+        let ask = tokio::spawn(async move {
+            h.ask_within(
+                &json!({"question": "Window seat?", "options": ["yes", "no"]}),
+                Duration::from_secs(3),
+            )
+            .await
+        });
+        let mut open = None;
+        for _ in 0..100 {
+            open = errands::open_question_id(&rig.state.errands, &created.id);
+            if open.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(open.is_some(), "the card is open");
+        assert!(
+            c.open_question(&chat_key).is_none(),
+            "never shown in this chat"
+        );
+        let out = c
+            .perform(&rt, &chat_key, Action::Answer { text: "yes".into() })
+            .await;
+        assert!(matches!(out, Outcome::Answered), "{out:?}");
+        let res = ask.await.unwrap();
+        assert_eq!(res["answer"].as_str(), Some("yes"), "{res}");
+        assert!(errands::open_question_id(&rig.state.errands, &created.id).is_none());
+    }
+
+    /// A reply typed when no AI call is on the line and nothing was asked:
+    /// the chat says nothing is waiting, not that some call has ended.
+    #[tokio::test]
+    async fn an_answer_with_no_ai_call_on_the_line_says_nothing_is_waiting() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let now = errands::now_of(&rig.state).await;
+        let out = c
+            .perform(&now.rt, &chat_key, Action::Answer { text: "確認".into() })
+            .await;
+        match &out {
+            Outcome::Failed { code } => assert_eq!(code, "nothing_to_answer"),
+            other => panic!("{other:?}"),
+        }
+        for lang in [
+            crate::locale::Lang::En,
+            crate::locale::Lang::ZhTw,
+            crate::locale::Lang::ZhCn,
+            crate::locale::Lang::Ja,
+            crate::locale::Lang::Ko,
+            crate::locale::Lang::Es,
+            crate::locale::Lang::Fr,
+            crate::locale::Lang::De,
+            crate::locale::Lang::Pt,
+        ] {
+            let w = super::words::words(lang);
+            let text = super::words::render(&out, w);
+            assert_eq!(text, w.e_nothing_to_answer, "{lang:?}");
+            assert_ne!(text, w.e_not_on_call, "{lang:?}");
+            assert!(text.contains("/help"), "{lang:?}: {text}");
+        }
+    }
+
     #[tokio::test]
     async fn open_question_reply_beats_confirm_yes_no_and_gapped_cancel_shortcuts() {
         let rig = LocalRig::new();
@@ -1926,6 +2039,50 @@ mod p1_11_tests {
             &Outcome::Failed { code: "err_runtime-ui-secret-99".into() },
         );
         assert!(!json_out.to_string().contains("runtime-ui-secret-99"), "{json_out}");
+    }
+
+    /// Every backup Gemini key and the backup password are cut out too, as
+    /// written and as a URL carries them.
+    #[test]
+    fn secrets_and_scrub_redact_backup_keys_and_the_backup_password() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let mut rt = (*c.settings()).clone();
+        rt.gemini_api_keys_backup =
+            vec!["test-backup-key-one".into(), "test-backup-key-two".into()];
+        rt.backup_password = "bk pw/ü!".into();
+        let secrets = c.secrets(&rt);
+        for s in ["test-backup-key-one", "test-backup-key-two", "bk pw/ü!"] {
+            assert!(secrets.iter().any(|x| x == s), "{s}");
+        }
+        let text = "keys test-backup-key-one, ?key=test-backup-key-two and pw=bk%20pw%2F%C3%BC%21 or bk pw/ü!";
+        let scrubbed = c.scrub(
+            &rt,
+            Outbound {
+                text: text.into(),
+                buttons: vec![],
+                edit: None,
+            },
+        );
+        for s in [
+            "test-backup-key-one",
+            "test-backup-key-two",
+            "bk%20pw%2F%C3%BC%21",
+            "bk pw/ü!",
+        ] {
+            assert!(!scrubbed.text.contains(s), "{s}: {}", scrubbed.text);
+        }
+        let json_out = c.outcome_json(
+            &rt,
+            &Outcome::Failed {
+                code: "err test-backup-key-two bk pw/ü!".into(),
+            },
+        );
+        assert!(
+            !json_out.to_string().contains("test-backup-key-two")
+                && !json_out.to_string().contains("bk pw/ü!"),
+            "{json_out}"
+        );
     }
 }
 

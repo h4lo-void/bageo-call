@@ -11,7 +11,8 @@
 //!
 //! The other way: what the owner types to tell the AI ("Tell the AI",
 //! `owner_note`) waits here, per phone, until a pause in the call
-//! ([`next_note`], [`note_sent`]); an errand passes it on at once.
+//! ([`next_note`], [`note_sent`]), an errand's call too; one on voicemail
+//! drops them ([`drop_notes`]).
 //!
 //! Every function called from a call is quick and never waits: it changes the
 //! state under a short lock and wakes the one task that sends ([`bind`]). That
@@ -1273,7 +1274,23 @@ impl Hub {
         self.kick();
     }
 
-    /// `serial`'s AI session hears of each note at once (an errand passes them on then).
+    /// The notes still waiting on `serial`'s call are dropped (`why`): the call
+    /// can no longer take them (an errand reached voicemail). How many.
+    pub(crate) fn drop_notes(&self, serial: &str, why: &str) -> usize {
+        let mut g = self.lock();
+        let Some(f) = g.current(serial) else { return 0 };
+        let n = f.notes.len();
+        if n == 0 {
+            return 0;
+        }
+        f.drop_notes(why);
+        drop(g);
+        info!("owner_note serial={serial} dropped n={n} why={why}");
+        self.kick();
+        n
+    }
+
+    /// `serial`'s AI session hears of each note at once (an errand's loop wakes for it).
     pub(crate) fn attach(&self, serial: &str) -> mpsc::UnboundedReceiver<()> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut g = self.lock();
@@ -1547,6 +1564,7 @@ pub fn took_over(serial: &str) {
 
 /// The call on `serial` ended ([`end_reason`]).
 pub fn end(serial: &str, record_id: &str, reason: &str, duration_ms: u64) {
+    forget(record_id);
     if let Some(hub) = hub() {
         hub.end(serial, record_id, reason, duration_ms, Instant::now());
     }
@@ -1568,6 +1586,13 @@ pub fn next_note(serial: &str) -> Option<(String, String)> {
 pub fn note_sent(serial: &str, nid: &str) {
     if let Some(hub) = hub() {
         hub.note_sent(serial, nid, Instant::now());
+    }
+}
+
+/// The notes still waiting on `serial`'s call are dropped (`why`).
+pub fn drop_notes(serial: &str, why: &str) {
+    if let Some(hub) = hub() {
+        hub.drop_notes(serial, why);
     }
 }
 
@@ -1654,6 +1679,85 @@ pub(crate) fn scam_verdict(lang: Lang, j: &ScamJudgement) -> Option<Map<String, 
         headline = format!("{headline} · {name}");
     }
     Some(verdict_body(&j.kind, "", &j.typology, &j.confidence, headline, label(lang, "advice_careful")))
+}
+
+// ---------------------------------------------------------------------------
+// The short label on a call that is still going on
+// ---------------------------------------------------------------------------
+
+const TAG_SCAM: &str = "scam";
+const TAG_SALES: &str = "sales";
+const TAG_STALL: &str = "stall_list";
+
+/// The latest judgement of each call still going on, by record id. The web
+/// consoles and the phone read one label from it (`scam`, `sales`,
+/// `stall_list`): `/api/live`, `/api/call/{id}` and `/api/call/{id}/live` carry
+/// it, and the phone gets `{"type":"call_verdict"}` on the control channel
+/// (an older app ignores that type).
+fn remembered() -> &'static Mutex<HashMap<String, ScamJudgement>> {
+    static MAP: OnceLock<Mutex<HashMap<String, ScamJudgement>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The label for a judgement that still stands. Scam wins over the Stall list.
+/// None: let go again, or not one of these.
+pub fn tag(j: &ScamJudgement) -> Option<&'static str> {
+    if !j.stands() {
+        return None;
+    }
+    if j.kind == TAG_SCAM {
+        return Some(TAG_SCAM);
+    }
+    if j.source == TAG_STALL || j.typology == "contact_stall_list" {
+        return Some(TAG_STALL);
+    }
+    if j.kind == TAG_SALES {
+        return Some(TAG_SALES);
+    }
+    None
+}
+
+/// Remember the latest judgement for a call still going on.
+pub fn remember(id: &str, j: &ScamJudgement) {
+    if id.is_empty() {
+        return;
+    }
+    if let Ok(mut m) = remembered().lock() {
+        m.insert(id.to_string(), j.clone());
+    }
+}
+
+/// The call is over: its label is not needed any more.
+pub(crate) fn forget(id: &str) {
+    if let Ok(mut m) = remembered().lock() {
+        m.remove(id);
+    }
+}
+
+/// The label to show for `id`, or empty when there is none.
+pub fn tag_code(id: &str) -> &'static str {
+    let Ok(m) = remembered().lock() else {
+        return "";
+    };
+    m.get(id).and_then(tag).unwrap_or("")
+}
+
+/// The judgement to put on a live record, when this call has one.
+pub fn judgement(id: &str) -> Option<ScamJudgement> {
+    remembered().lock().ok()?.get(id).cloned()
+}
+
+/// Control-channel notice. `tag` is empty when the call was let go again.
+pub fn notice(id: &str, j: &ScamJudgement) -> Value {
+    json!({
+        "type": "call_verdict",
+        "call_id": id,
+        "tag": tag(j).unwrap_or(""),
+        "kind": j.kind,
+        "source": j.source,
+        "typology": j.typology,
+        "released": j.released,
+    })
 }
 
 #[cfg(test)]

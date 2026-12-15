@@ -359,6 +359,8 @@
     "style_persona_d": "Habla como tú y no promete nada.",
     "f_key": "Clave de API de Gemini",
     "f_key_link": "Consigue una clave en Google AI Studio",
+    "f_key_backup": "Claves de Gemini de reserva",
+    "f_key_backup_h": "Se usan solas si la clave principal llega a su límite o falla. Una por línea.",
     "f_model": "Modelo Live",
     "f_voice": "Voz",
     "v_male": "Voces masculinas",
@@ -1730,6 +1732,9 @@
     "up_r_slow": "Bageo aún no se ha reiniciado. Recarga la página más tarde.",
     "d_report": "Exportar datos para reportar",
     "d_report_dlg": "Incluir la conversación",
-    "d_report_h": "Para que los desarrolladores arreglen problemas. Se quitan casi todos los datos personales; revisa el archivo antes de enviarlo."
+    "d_report_h": "Para que los desarrolladores arreglen problemas. Se quitan casi todos los datos personales; revisa el archivo antes de enviarlo.",
+    "vb_scam": "Posible estafa",
+    "vb_sales": "Posible venta",
+    "vb_stall": "Entretener"
   }
 }

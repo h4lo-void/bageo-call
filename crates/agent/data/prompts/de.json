@@ -39,7 +39,7 @@
     "errands_check_assistant": "Ich frage kurz bei {owner} nach, einen Moment bitte",
     "errands_client": "meinem Kunden",
     "errands_check_owner": "Ich überlege kurz, einen Moment bitte",
-    "errands_intro_assistant": "Guten Tag, ich rufe im Auftrag eines Kunden an",
+    "errands_intro_assistant": "Guten Tag, ich rufe als persönliche Assistenz an",
     "errands_intro_owner": "Guten Tag, hier spricht {owner}",
     "appointments_read_back_example": "\"Also {weekday}, der {day}. {month} um {hour}:{minute} Uhr, stimmt das?\"",
     "scenario_cue_mark": "[Note] ",

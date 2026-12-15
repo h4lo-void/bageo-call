@@ -165,4 +165,8 @@
     <string name="fit_unsupported">Saída de áudio de chamadas da IA não suportada neste telefone</string>
     <string name="fit_retest">Configurações de áudio alteradas; ligue de novo para este telefone para testar.</string>
     <string name="fit_noted">Problema de áudio da chamada anotado</string>
+    <string name="vb_scam">Possível fraude</string>
+    <string name="vb_sales">Possível venda</string>
+    <string name="vb_stall">Manter falando</string>
+    <string name="vb_close">Fechar</string>
 </resources>

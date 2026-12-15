@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">કૉલરને AI નો અવાજ સંભળાતો નથી</string>
     <string name="wifi_not_ready">Wi-Fi બૅકઅપ સેટ નથી (USB એક વાર લગાવો).</string>
     <string name="wifi_ready">Wi-Fi બૅકઅપ તૈયાર.</string>
+    <string name="vb_scam">શંકાસ્પદ છેતરપિંડી</string>
+    <string name="vb_sales">શંકાસ્પદ વેચાણ</string>
+    <string name="vb_stall">ટાળવાની યાદી</string>
+    <string name="vb_close">બંધ કરો</string>
 </resources>

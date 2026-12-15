@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Telefonuesi nuk e dëgjon AI-në</string>
     <string name="wifi_not_ready">Rezerva Wi-Fi nuk është caktuar (lidhni USB një herë).</string>
     <string name="wifi_ready">Rezerva Wi-Fi gati.</string>
+    <string name="vb_scam">Mashtrim i mundshëm</string>
+    <string name="vb_sales">Shitje e mundshme</string>
+    <string name="vb_stall">Lista e vonesës</string>
+    <string name="vb_close">Mbyll</string>
 </resources>

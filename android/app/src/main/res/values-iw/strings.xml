@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">המתקשר לא שומע את ה-AI</string>
     <string name="wifi_not_ready">גיבוי Wi-Fi לא הוגדר (חברו USB פעם אחת).</string>
     <string name="wifi_ready">גיבוי Wi-Fi מוכן.</string>
+    <string name="vb_scam">חשד להונאה</string>
+    <string name="vb_sales">חשד למכירה</string>
+    <string name="vb_stall">רשימת השהיה</string>
+    <string name="vb_close">סגירה</string>
 </resources>

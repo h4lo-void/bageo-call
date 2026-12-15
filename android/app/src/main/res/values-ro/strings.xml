@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Apelantul nu îl aude pe AI</string>
     <string name="wifi_not_ready">Rezervă Wi-Fi nesetată (conectează USB o dată).</string>
     <string name="wifi_ready">Rezervă Wi-Fi gata.</string>
+    <string name="vb_scam">Posibilă înșelăciune</string>
+    <string name="vb_sales">Posibilă vânzare</string>
+    <string name="vb_stall">Listă de amânare</string>
+    <string name="vb_close">Închide</string>
 </resources>

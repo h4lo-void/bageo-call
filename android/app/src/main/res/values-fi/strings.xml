@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Soittaja ei kuule tekoälyä</string>
     <string name="wifi_not_ready">Wi-Fi-varaa ei ole asetettu (kytke USB kerran).</string>
     <string name="wifi_ready">Wi-Fi-vara valmis.</string>
+    <string name="vb_scam">Mahdollinen huijaus</string>
+    <string name="vb_sales">Mahdollinen myynti</string>
+    <string name="vb_stall">Viivytyslista</string>
+    <string name="vb_close">Sulje</string>
 </resources>

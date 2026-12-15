@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ደዋዩ የAIን ድምፅ አይሰማም</string>
     <string name="wifi_not_ready">የWi-Fi መጠባበቂያ አልተዘጋጀም (USBን አንድ ጊዜ ይሰኩ)።</string>
     <string name="wifi_ready">የWi-Fi መጠባበቂያ ዝግጁ ነው።</string>
+    <string name="vb_scam">ሊሆን የሚችል ማጭበርበር</string>
+    <string name="vb_sales">ሊሆን የሚችል ሽያጭ</string>
+    <string name="vb_stall">የማዘግየት ዝርዝር</string>
+    <string name="vb_close">ዝጋ</string>
 </resources>

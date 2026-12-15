@@ -17,9 +17,35 @@
     }
 
 
-    /// An errand's other side picked up and spoke and the model stays quiet:
-    /// its cue goes once, a moment after they stop, not while they talk, and
-    /// not when the model already spoke or a cue already went.
+    #[test]
+    fn errand_pause_keeps_short_words_and_ignores_noise() {
+        for server in [true, false] {
+            for (voice, pause) in [(600, 500), (240, if server { 700 } else { 1000 })] {
+                assert!(!Outbound::Errand.turn_complete(server, voice, pause - 1, false));
+                assert!(Outbound::Errand.turn_complete(server, voice, pause, false));
+            }
+            assert!(!Outbound::Errand.turn_complete(server, 120, 2000, true));
+            assert!(!Outbound::Errand.turn_complete(server, 240, 499, true));
+            assert!(Outbound::Errand.turn_complete(server, 240, 500, true));
+            for kind in [Outbound::Incoming, Outbound::CallBack] {
+                assert!(!kind.turn_complete(server, 600, 500, true));
+                assert!(kind.turn_complete(server, 600, 700, false));
+                assert!(!kind.turn_complete(server, 240, 700, true));
+            }
+        }
+    }
+
+    #[test]
+    fn errand_short_words_do_not_swallow_numbers_or_pauses() {
+        for short in ["Hello?", "喂？", "もしもし", "여보세요", "Hola", "Bonjour", "Guten Tag"] {
+            assert!(errand_short_reply(short), "{short}");
+        }
+        for fragment in ["", "…", "7", "Hello 7", "네 ３", "٣", "Seven", "At", "明天", "もしもし、予約の"] {
+            assert!(!errand_short_reply(fragment), "{fragment}");
+        }
+    }
+
+    /// The cue goes once, a moment after they stop, if the model is quiet.
     #[test]
     fn an_errand_cue_goes_once_soon_after_they_pick_up() {
         let soon = ERRAND_PICKUP_KICK_AFTER;
@@ -712,14 +738,13 @@
         // the quiet hang-up) is the appointment call-back's alone.
         assert!(call_back.answers_once());
         assert!(!errand.answers_once() && !Outbound::Incoming.answers_once());
-        // Speech-to-text: a call-back's callee and a caller get no vocabulary; an
-        // errand's other side gets the call's languages and the owner's name.
+        // All three listen without vocabulary. The language hints differ.
         let me = Active { owner: "王先生".into(), lang: Lang::ZhTw, ..Default::default() };
         let langs = stt_codes(&[Lang::ZhTw, Lang::En]);
         assert_eq!(call_back.other_side_stt(Some(&langs), None, &me), stt_callee_config(Some(&langs)));
         let errand_stt = errand.other_side_stt(Some(&langs), None, &me);
         assert_eq!(errand_stt, stt_errand_config(None, &me));
-        assert!(errand_stt.to_string().contains("王先生"), "{errand_stt}");
+        assert!(errand_stt.get("customVocabulary").is_none(), "{errand_stt}");
         let incoming = Outbound::Incoming.other_side_stt(Some(&langs), None, &me);
         assert_eq!(incoming, stt_caller_config_for(Some(&langs), &me));
         assert_ne!(incoming, errand_stt);
@@ -729,11 +754,11 @@
     fn an_errand_s_other_side_is_heard_without_carrier_words() {
         use crate::locale::{Active, Lang};
         // An errand opened in English by a Chinese-reading owner: both languages
-        // as hints, the owner's name as vocabulary, never the carrier's warning.
+        // as hints, without biasing a short answer toward the owner's name.
         let me = Active { owner: "王先生".into(), lang: Lang::ZhTw, notify_lang: Lang::ZhTw, ..Default::default() };
         let cfg = Outbound::Errand.other_side_stt(None, Some(Lang::En), &me);
         assert_eq!(cfg["languageCodes"], json!(stt_codes(&[Lang::En, Lang::ZhTw])));
-        assert_eq!(cfg["customVocabulary"], json!(["王先生"]));
+        assert!(cfg.get("customVocabulary").is_none());
         assert!(!cfg.to_string().contains("國際電話"), "{cfg}");
         // The same hints on every errand, whatever the call-back plan says.
         let langs = stt_codes(&[Lang::ZhTw]);
@@ -744,7 +769,8 @@
         let cfg = Outbound::Errand.other_side_stt(None, None, &en_owner);
         assert_eq!(cfg["languageCodes"], json!(stt_codes(&[Lang::ZhTw, Lang::En])));
         assert!(!cfg.to_string().contains("國際電話"), "{cfg}");
-        // The owner's name only goes in when the hints include the owner's language.
+        assert!(cfg.get("customVocabulary").is_none());
+        // Neither language hint is the owner's setting.
         let en_only = Active { owner: "王先生".into(), lang: Lang::ZhTw, notify_lang: Lang::En, ..Default::default() };
         let cfg = Outbound::Errand.other_side_stt(None, Some(Lang::En), &en_only);
         assert_eq!(cfg["languageCodes"], json!(stt_codes(&[Lang::En])));
@@ -2844,13 +2870,13 @@
 
     #[test]
     fn server_vad_hands_turn_detection_to_gemini() {
-        let s = realtime_input_config(true);
+        let s = realtime_input_config(true, SERVER_VAD_SILENCE_MS);
         assert_eq!(s["automaticActivityDetection"]["disabled"], json!(false));
         assert_eq!(
             s["automaticActivityDetection"]["silenceDurationMs"],
             json!(SERVER_VAD_SILENCE_MS)
         );
-        let m = realtime_input_config(false);
+        let m = realtime_input_config(false, SERVER_VAD_SILENCE_MS);
         assert_eq!(m["automaticActivityDetection"], json!({ "disabled": true }));
         for c in [&s, &m] {
             assert_eq!(c["activityHandling"], json!("START_OF_ACTIVITY_INTERRUPTS"));
@@ -2930,6 +2956,33 @@
         assert!(!looks_like_persona_closing("喂？"));
         assert!(!looks_like_persona_closing("好，我知道了，我晚點處理。"));
         assert!(!looks_like_persona_closing("嗯，你說"));
+    }
+
+    #[test]
+    fn errand_spoken_goodbyes_reach_the_hangup_clock_in_every_call_language() {
+        let table = crate::locales_store::current();
+        let mut missed = Vec::new();
+        for (code, words) in table.ai_farewells() {
+            let lang = crate::locale::Lang::parse_any(code).unwrap();
+            let found = words.iter().any(|word| {
+                crate::closing::ai_says_farewell_in(word, lang)
+                    && errand_closing_in(word, true, Some(lang))
+                    && turn_ends_with_closing(word)
+                    && !crate::errands::asks_before_bye(word)
+            });
+            if !found {
+                missed.push(*code);
+            }
+        }
+        assert!(!table.ai_farewells().is_empty());
+        assert!(missed.is_empty(), "missing {}: {missed:?}", missed.len());
+        let he = crate::locale::Lang::parse_any("he").unwrap();
+        assert!(!crate::closing::ai_says_farewell_in("להתראות?", he));
+        assert!(!crate::closing::ai_says_farewell_in("להתראות.", crate::locale::Lang::En));
+        assert!(!crate::closing::ai_says_farewell_in("להתראות.", crate::locale::Lang::parse_any("th").unwrap()));
+        assert!(!errand_closing_in("להתראות.", false, Some(he)));
+        assert!(errand_closing_in("להתראות.", true, None));
+        assert!(!errand_closing_in("להתראות?", true, None));
     }
 
     #[test]
@@ -5428,9 +5481,9 @@
     fn stall_server_vad_trades_short_reply_wait_for_fewer_mid_turn_endings() {
         let detection_path = "/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs";
         let wait_ms = |setup: &Value| setup.pointer(detection_path).unwrap().as_u64().unwrap();
-        let setup = json!({"setup": { "realtimeInputConfig": realtime_input_config(true) }});
+        let setup = json!({"setup": { "realtimeInputConfig": realtime_input_config(true, SERVER_VAD_SILENCE_MS) }});
         let stall = stall_session_setup(&setup, "", "", "");
-        let manual = json!({"setup": { "realtimeInputConfig": realtime_input_config(false) }});
+        let manual = json!({"setup": { "realtimeInputConfig": realtime_input_config(false, SERVER_VAD_SILENCE_MS) }});
         assert_eq!(stall_session_setup(&manual, "", "", ""), manual);
 
         // Each gap is followed by more speech, so closing during it would interrupt.
@@ -6853,4 +6906,138 @@
         let cn_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhCn, None, &mut recent, |_| 0));
         assert!(cn_reasons.iter().any(|r| cn_msg.contains(r)), "{cn_msg}");
         assert!(cn_msg.contains("拜拜") && cn_msg.contains("改天再打"), "{cn_msg}");
+    }
+
+    /// An errand: the AI's words in a script the other side speaks (Hebrew,
+    /// Arabic, Thai, Russian…) are the call's, kept in the captions and the
+    /// record; a slip in a script nobody on the line speaks still goes.
+    #[test]
+    fn an_errand_keeps_the_ai_words_in_a_script_the_other_side_speaks() {
+        for (callee, ai, slip) in [
+            ("שלום, מדברים מהמסעדה, במה אפשר לעזור?", "שלום, אפשר להזמין שולחן לשניים בשבע?", "שבע सात"),
+            ("مرحبا، مطعم النيل، تفضل؟", "مرحبا، أريد حجز طاولة لشخصين الساعة السابعة.", "السابعة सात"),
+            ("สวัสดีครับ ร้านอาหารครับ", "สวัสดีครับ ขอจองโต๊ะสองที่ตอนหนึ่งทุ่มครับ", "หนึ่งทุ่ม सात"),
+            ("Алло, ресторан, слушаю вас.", "Здравствуйте, можно столик на двоих в семь?", "семь सात"),
+        ] {
+            let mut heard = Vec::new();
+            assert!(has_unheard_script(ai, &heard), "{ai}: nobody spoke it yet");
+            note_other_scripts(callee, &mut heard);
+            assert!(!has_unheard_script(ai, &heard), "{ai}");
+            assert_eq!(without_unheard_scripts(ai, &heard).as_deref(), Some(ai));
+            // A Devanagari slip in the same words still goes; the call's script stays.
+            assert!(has_unheard_script(slip, &heard), "{slip}");
+            let kept = without_unheard_scripts(slip, &heard).unwrap();
+            assert!(!kept.contains("सात") && kept.chars().any(other_script), "{kept}");
+        }
+        // Hebrew heard does not let Arabic through, nor the other way round.
+        let mut hebrew = Vec::new();
+        note_other_scripts("שלום", &mut hebrew);
+        assert!(has_unheard_script("مرحبا", &hebrew));
+        // Arabic presentation forms and Hebrew ligatures are their scripts.
+        assert_eq!(script_block('ﻻ'), script_block('ل'));
+        assert_eq!(script_block('ﬠ'), script_block('ע'));
+        // The nine languages' own scripts are never noted.
+        let mut none = Vec::new();
+        note_other_scripts("七點半, Café, 네, はい, ¿Mesa?", &mut none);
+        assert!(none.is_empty(), "{none:?}");
+        assert_eq!(without_other_script("我們訂सात點").as_deref(), Some("我們訂點"));
+    }
+
+    /// Hebrew is told by its letters like Thai, Arabic or Hindi, and its code
+    /// is one Gemini Live takes.
+    #[test]
+    fn hebrew_is_told_by_its_letters() {
+        assert_eq!(other_script_lang("שלום, אני רוצה להזמין שולחן לשניים"), Some("he"));
+        assert!(bageo_packs::data::is_official_lang("he"));
+        assert_eq!(other_script_lang("מה"), None, "a stray word is not enough");
+        let tx = "對方：שלום, אפשר להזמין שולחן לשניים בשבע?\n接聽：כן, בשמחה. על איזה שם?";
+        assert!(dialogue_in_other_language(tx, crate::locale::Lang::ZhTw));
+        // Arabic letters still read as Arabic, not Hebrew.
+        assert_eq!(other_script_lang("مرحبا، أريد حجز موعد"), Some("ar-EG"));
+    }
+
+    /// An errand: a recording that ends the call (voicemail, a busy or
+    /// not-in-service message) is still heard after the AI's first words —
+    /// until the AI has answered the other side twice.
+    #[test]
+    fn an_errand_hears_a_recording_until_a_person_talks_with_the_ai() {
+        assert!(errand_recording_may_end(0), "before the AI spoke");
+        assert!(errand_recording_may_end(1), "the AI answered a hello: a greeting may follow");
+        assert!(!errand_recording_may_end(ERRAND_PERSON_REPLIES), "a person talks with the AI");
+        assert!(!errand_recording_may_end(u32::MAX));
+        // What the session compares a recording heard mid-turn against.
+        assert!(AFTER_THIS_TURN > 1_000_000);
+    }
+
+    /// Put through to a queue after talking: context only (no reply into the
+    /// queue's recording), and it asks for the matter again, not the opening.
+    #[test]
+    fn the_queue_restate_note_asks_for_the_matter_not_the_opening() {
+        let v: Value = serde_json::from_str(&errand_queue_restate_note()).unwrap();
+        assert_eq!(v["clientContent"]["turnComplete"], false, "{v}");
+        let text = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+        assert_eq!(v["clientContent"]["turns"][0]["role"], "user");
+        assert!(text.starts_with('[') && text.ends_with(']'), "a note: {text}");
+        assert!(text.contains("do not say your opening again") && text.contains("what you are calling about"), "{text}");
+        assert!(text.contains("language of the call"), "{text}");
+    }
+
+    /// A long call's fresh session keeps what the owner told the AI, marked as
+    /// the owner's (not the other side's), in order, in any language and
+    /// script; the dialogue's turns stay as they were.
+    #[test]
+    fn a_rotated_session_keeps_the_owners_earlier_words() {
+        let tx = "對方：Hello, Sunny Dental.\n接聽：Hi, I'd like to book a cleaning.\n對方：Friday is full.";
+        let history = history_turns_with_note(tx, 2_500, false, None, None, crate::locale::current(), false, None);
+        let notes: Vec<String> = [
+            "如果週五滿了就改週六",
+            "إذا كان الجمعة ممتلئاً فخذ السبت",
+            "אם יום שישי מלא, קח שבת",
+            "土曜日の午前でもいいです",
+            "say «yes»\nto Saturday",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let with = with_owner_notes(history.clone(), &notes);
+        assert_eq!(with.len(), history.len(), "no turn added before the dialogue");
+        assert_eq!(with.iter().map(|t| t.0).collect::<Vec<_>>(), history.iter().map(|t| t.0).collect::<Vec<_>>());
+        assert_eq!(with[0].0, "user");
+        let first = &with[0].1;
+        assert!(first.starts_with("[Earlier in this call the owner told you"), "{first}");
+        assert!(first.contains("not words of the other side"), "{first}");
+        assert!(first.ends_with(&history[0].1), "the note and the first line follow: {first}");
+        let mut at = 0;
+        for n in &notes[..4] {
+            let i = first[at..].find(&format!("«{n}»")).unwrap_or_else(|| panic!("{n} in order: {first}"));
+            at += i;
+        }
+        assert!(first.contains("«say \"yes\" to Saturday»"), "{first}");
+        assert_eq!(with[1..], history[1..]);
+        // Only the newest are kept.
+        let many: Vec<String> = (0..12).map(|i| format!("note {i}")).collect();
+        let kept = with_owner_notes(history.clone(), &many);
+        assert!(!kept[0].1.contains("«note 3»") && kept[0].1.contains("«note 4»") && kept[0].1.contains("«note 11»"));
+        // Nothing said: unchanged.
+        assert_eq!(with_owner_notes(history.clone(), &[]), history);
+        // No dialogue yet: the owner's words still lead.
+        let alone = with_owner_notes(Vec::new(), &notes[..1]);
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].0, "user");
+    }
+
+    /// A connection's error is logged and passed on without the key, as
+    /// written and as the address carries it.
+    #[test]
+    fn a_connection_error_never_carries_the_key() {
+        for key in ["test-fake-key-0001", "test fake/key+0002"] {
+            let url = ws_url(key);
+            let in_url = url.split_once("key=").unwrap().1;
+            let e = format!("HTTP error: 400 Bad Request at {url} (key {key})");
+            for out in [without_key(&e, key), without_key(&without_key(&e, in_url), key)] {
+                assert!(!out.contains(key) && !out.contains(in_url), "{out}");
+                assert!(out.contains("HTTP error: 400"), "{out}");
+            }
+        }
+        assert_eq!(without_key("ws closed", ""), "ws closed");
     }

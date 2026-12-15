@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Viðmælandinn heyrir ekki í AI</string>
     <string name="wifi_not_ready">Wi-Fi-vara ekki stillt (stingdu USB í einu sinni).</string>
     <string name="wifi_ready">Wi-Fi-vara tilbúin.</string>
+    <string name="vb_scam">Möguleg svik</string>
+    <string name="vb_sales">Möguleg sala</string>
+    <string name="vb_stall">Töfnalisti</string>
+    <string name="vb_close">Loka</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">কলার AI-এর কথা শুনতে পাচ্ছেন না</string>
     <string name="wifi_not_ready">Wi-Fi ব্যাকআপ সেট নয় (একবার USB লাগান)।</string>
     <string name="wifi_ready">Wi-Fi ব্যাকআপ প্রস্তুত।</string>
+    <string name="vb_scam">সম্ভাব্য প্রতারণা</string>
+    <string name="vb_sales">সম্ভাব্য বিক্রি</string>
+    <string name="vb_stall">দেরি করার তালিকা</string>
+    <string name="vb_close">বন্ধ</string>
 </resources>

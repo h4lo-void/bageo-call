@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Volající neslyší AI</string>
     <string name="wifi_not_ready">Záložní Wi-Fi není nastaveno (připojte USB jednou).</string>
     <string name="wifi_ready">Záložní Wi-Fi připraveno.</string>
+    <string name="vb_scam">Možný podvod</string>
+    <string name="vb_sales">Možný prodej</string>
+    <string name="vb_stall">Zdržovací seznam</string>
+    <string name="vb_close">Zavřít</string>
 </resources>

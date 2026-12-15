@@ -359,6 +359,8 @@
     "style_persona_d": "Speaks as you, and agrees to nothing.",
     "f_key": "Gemini API key",
     "f_key_link": "Get a key at Google AI Studio",
+    "f_key_backup": "Backup Gemini keys",
+    "f_key_backup_h": "Used automatically when the main key hits its limit or fails. One per line.",
     "f_model": "Live model",
     "f_voice": "Voice",
     "v_male": "Male voices",
@@ -1730,6 +1732,9 @@
     "up_r_slow": "Bageo hasn't restarted yet. Reload the page later.",
     "d_report": "Export report data",
     "d_report_dlg": "Include the conversation",
-    "d_report_h": "For developers to fix problems. Most personal details are removed; check the file before you send it."
+    "d_report_h": "For developers to fix problems. Most personal details are removed; check the file before you send it.",
+    "vb_scam": "Possible scam",
+    "vb_sales": "Possible sales",
+    "vb_stall": "Stall list"
   }
 }
