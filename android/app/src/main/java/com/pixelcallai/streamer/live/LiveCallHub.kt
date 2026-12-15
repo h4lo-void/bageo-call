@@ -104,6 +104,11 @@ object LiveCallHub {
 
     fun state(): LiveState? = synchronized(lock) { core.state }
 
+    /** Paint again. A label closed on another screen does not change the transcript. */
+    fun refresh() {
+        publish()
+    }
+
     /** The state on screen comes from the replay file (no call behind it). */
     fun isReplay(): Boolean = synchronized(lock) { core.replay }
 

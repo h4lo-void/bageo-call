@@ -100,17 +100,41 @@
             android:textDirection="firstStrong"
             android:textSize="14sp" />
 
-        <TextView
-            android:id="@+id/lpVerdict"
+        <LinearLayout
+            android:id="@+id/lpVerdictRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:gravity="center"
-            android:maxLines="2"
-            android:ellipsize="end"
-            android:textColor="@color/bg_accent"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/lpVerdict"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:textColor="@color/bg_accent"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/lpVerdictClose"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/vb_close"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:text="×"
+                android:textAllCaps="false"
+                android:textSize="22sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <ScrollView
             android:id="@+id/lpFeedScroll"

@@ -27,6 +27,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -34,7 +35,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.pixelcallai.streamer.CallAudioService
 import com.pixelcallai.streamer.R
+import com.pixelcallai.streamer.VerdictBanner
 
 /**
  * The ring preview and, once the AI has answered, the live preview of the same call (plan 6.3).
@@ -50,7 +53,9 @@ class CallPreviewActivity : Activity() {
     private lateinit var name: TextView
     private lateinit var sub: TextView
     private lateinit var last: TextView
+    private lateinit var verdictRow: View
     private lateinit var verdict: TextView
+    private lateinit var verdictClose: Button
     private lateinit var feedScroll: ScrollView
     private lateinit var feed: LinearLayout
     private lateinit var wave: LiveWaveView
@@ -113,7 +118,15 @@ class CallPreviewActivity : Activity() {
         name = findViewById(R.id.lpName)
         sub = findViewById(R.id.lpSub)
         last = findViewById(R.id.lpLast)
+        verdictRow = findViewById(R.id.lpVerdictRow)
         verdict = findViewById(R.id.lpVerdict)
+        verdictClose = findViewById(R.id.lpVerdictClose)
+        verdictClose.setOnClickListener {
+            val id = LiveCallHub.state()?.recordId ?: return@setOnClickListener
+            val snap = VerdictBanner.visible(id) ?: return@setOnClickListener
+            CallAudioService.dismissLabel(snap.callId, snap.tag)
+            render(LiveCallHub.state())
+        }
         feedScroll = findViewById(R.id.lpFeedScroll)
         feed = findViewById(R.id.lpFeed)
         wave = findViewById(R.id.lpWave)
@@ -221,7 +234,7 @@ class CallPreviewActivity : Activity() {
         status.text = ""
         dot.visibility = View.GONE
         translate.visibility = View.GONE
-        verdict.visibility = View.GONE
+        verdictRow.visibility = View.GONE
         feedScroll.visibility = View.INVISIBLE
         wave.setOn(false)
         // Only the app's own words here ("could not decline"), never the call's: shown on a locked phone too.
@@ -247,19 +260,25 @@ class CallPreviewActivity : Activity() {
         val doing = LiveCallHub.label(this, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
         status.text = "$doing · $elapsed"
         last.visibility = View.GONE
-        // The verdict (headline, advice) tells what the caller said: hidden with the lines.
-        val v = if (hidden) "" else LiveText.verdictLine(s.verdict)
-        verdict.visibility = if (v.isBlank()) View.GONE else View.VISIBLE
-        verdict.text = v
-        verdict.setTextColor(
-            color(
-                when {
-                    s.verdict?.kind == "scam" -> R.color.bg_bad
-                    s.verdict?.urgent == true || s.verdict?.kind == "sales" -> R.color.bg_warn
-                    else -> R.color.bg_accent
-                },
-            ),
-        )
+        // Scam / sales / stall: the same short label as the home card, with a close.
+        // An ordinary-call sentence stays. Closing one screen hides the others.
+        val mode = if (hidden) null else VerdictBanner.callScreen(s.recordId, s.verdict?.kind)
+        if (mode == null) {
+            verdictRow.visibility = View.GONE
+        } else if (mode == VerdictBanner.SCENARIO) {
+            val v = LiveText.verdictLine(s.verdict)
+            verdictRow.visibility = if (v.isBlank()) View.GONE else View.VISIBLE
+            verdictClose.visibility = View.GONE
+            verdict.text = v
+            verdict.setTextColor(color(if (s.verdict?.urgent == true) R.color.bg_warn else R.color.bg_accent))
+        } else {
+            verdictRow.visibility = View.VISIBLE
+            verdictClose.visibility = View.VISIBLE
+            verdict.text = VerdictBanner.words(this, mode)
+            val ink = color(if (mode == VerdictBanner.SCAM) R.color.bg_bad else R.color.bg_warn)
+            verdict.setTextColor(ink)
+            verdictClose.setTextColor(ink)
+        }
         val trOn = s.translateActive && !s.translateDismissed
         translate.visibility = if (s.translateActive && !hidden) View.VISIBLE else View.GONE
         translate.text = LiveCallHub.label(this, "translate")

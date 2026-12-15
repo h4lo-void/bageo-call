@@ -119,7 +119,9 @@ class OwnerCallActivity : Activity() {
         verdictRow = findViewById(R.id.ocVerdict)
         verdictText = findViewById(R.id.ocVerdictText)
         findViewById<Button>(R.id.ocVerdictClose).setOnClickListener {
-            VerdictBanner.visible(liveRecordId())?.let { snap -> VerdictBanner.dismiss(snap.callId, snap.tag) }
+            VerdictBanner.visible(liveRecordId())?.let { snap ->
+                CallAudioService.dismissLabel(snap.callId, snap.tag)
+            }
             paintVerdict()
         }
         reasonCard = findViewById(R.id.ocReasonCard)
@@ -751,13 +753,7 @@ class OwnerCallActivity : Activity() {
             return
         }
         val scam = snap.tag == VerdictBanner.SCAM
-        verdictText.text = getString(
-            when (snap.tag) {
-                VerdictBanner.SCAM -> R.string.vb_scam
-                VerdictBanner.STALL -> R.string.vb_stall
-                else -> R.string.vb_sales
-            },
-        )
+        verdictText.text = VerdictBanner.words(this, snap.tag)
         val ink = getColor(if (scam) R.color.bg_bad else R.color.bg_warn)
         val fill = getColor(if (scam) R.color.bg_bad_soft else R.color.bg_warn_soft)
         verdictText.setTextColor(ink)

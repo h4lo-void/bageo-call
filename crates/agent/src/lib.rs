@@ -3696,6 +3696,15 @@ async fn handle_control_idle_ws(
                     "owner_note" => {
                         live_feed::owner_note(&serial, &parsed);
                     }
+                    // The phone closed this call's short label. The web reads it
+                    // on the next live poll; scam still shows once more.
+                    "label_dismiss" => {
+                        let id = parsed.get("call_id").and_then(Value::as_str).unwrap_or("");
+                        let tag = parsed.get("tag").and_then(Value::as_str).unwrap_or("");
+                        if live_feed::dismiss(id, tag) {
+                            info!("label_dismiss serial={serial} tag={tag}");
+                        }
+                    }
                     other => {
                         info!("control_idle text serial={serial} type={other}");
                     }

@@ -3638,6 +3638,7 @@ async function pollLiveOnce() {
   try {
     const d = await api("/live");
     live = { ok: true, count: Number(d.count || 0), calls: d.calls || [] };
+    for (const c of live.calls) if (c && c.id && typeof c.label === "string") serverLabel.set(c.id, c.label);
     if (d.contacts_by_number) contactsByNumber = { ...contactsByNumber, ...d.contacts_by_number };
     if (!tokenDeclined) $("netBanner").hidden = true;
     const sig = live.calls.map((c) => c.id + c.status).join(",");
@@ -3653,11 +3654,44 @@ async function pollLiveOnce() {
   }
   $("stLive").textContent = String(live.count);
   renderLive();
+  if (typeof window.__repaintLiveOv === "function") window.__repaintLiveOv();
 }
 
 // A short label on this call. Closed for this call only; scam shows again after a softer label was closed.
+// The phone call screen, this card, and the other page share one label (`label` from the agent).
 const verdictHide = new Map();
 const verdictExtra = new Map();
+const serverLabel = new Map();
+const labelForcedOff = new Set();
+window.__setVerdictLabel = (id, label) => {
+  if (!id) return;
+  const next = String(label || "");
+  const prev = serverLabel.get(id) || "";
+  if (!next) {
+    if (prev) verdictHide.set(id, prev);
+    else labelForcedOff.add(id);
+  } else if (next === "scam") {
+    labelForcedOff.delete(id);
+    if (verdictHide.get(id) && verdictHide.get(id) !== "scam") verdictHide.delete(id);
+  }
+  serverLabel.set(id, next);
+  paintVerdicts();
+  if (typeof window.__repaintLiveOv === "function") window.__repaintLiveOv();
+};
+function notedLabel(c) {
+  if (!c || !c.id) return null;
+  if (serverLabel.has(c.id)) return serverLabel.get(c.id);
+  if (typeof c.label === "string") return c.label;
+  return null;
+}
+function dismissVerdict(id, tag) {
+  if (!id || !tag) return;
+  verdictHide.set(id, tag);
+  serverLabel.set(id, "");
+  paintVerdicts();
+  if (typeof window.__repaintLiveOv === "function") window.__repaintLiveOv();
+  api("/call/" + encodeURIComponent(id) + "/label-dismiss", jsonBody("POST", { tag })).catch(() => {});
+}
 function verdictTagOf(c) {
   if (!c) return "";
   const s = c.scam;
@@ -3677,8 +3711,12 @@ function verdictTagOf(c) {
   return tag;
 }
 function verdictShown(c) {
-  const tag = verdictTagOf(c);
-  if (!tag || !c || !c.id) return "";
+  if (!c || !c.id) return "";
+  const fromAgent = notedLabel(c);
+  let tag = fromAgent !== null ? fromAgent : verdictTagOf(c);
+  if (labelForcedOff.has(c.id) && tag !== "scam") tag = "";
+  if (tag === "scam") labelForcedOff.delete(c.id);
+  if (!tag) return "";
   const hid = verdictHide.get(c.id) || "";
   if (!hid) return tag;
   if (hid === "scam") return "";
@@ -3737,8 +3775,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   e.stopPropagation();
   const chip = b.closest(".vchip");
-  if (chip && chip.dataset.call && chip.dataset.tag) verdictHide.set(chip.dataset.call, chip.dataset.tag);
-  paintVerdicts();
+  if (chip && chip.dataset.call && chip.dataset.tag) dismissVerdict(chip.dataset.call, chip.dataset.tag);
 });
 function renderLive() {
   const card = $("liveCard");
@@ -4924,6 +4961,7 @@ async function pollLiveTx(id) {
     liveTx.lang = d.lang || lang;
     if (d.tag) verdictExtra.set(id, d.tag);
     else verdictExtra.delete(id);
+    if (typeof d.label === "string") serverLabel.set(id, d.label);
     if ((d.dialogue || "") !== liveTx.dialogue || $("dDlgSec").hidden) {
       liveTx.dialogue = d.dialogue || "";
       renderDialogue();
@@ -10701,10 +10739,28 @@ window.__bageoHandleBack = function () {
     $("liveOvHist").hidden = !showHist;
     if (showHist) formatLastCallEl(s.last);
 
-    // Verdict
+    // Scam / sales: the same short label as the home card, with a close. An ordinary
+    // call keeps its sentence. Closing either place hides both for this call.
     const jEl = clear($("liveOvJudge"));
-    if (s.phase === "ai_answering" && s.verdict && s.verdict.headline) {
-      jEl.className = "live-ov-judge" + (s.verdict.kind === "scam" ? " scam" : s.verdict.urgent ? " urgent" : "");
+    const kind = s.verdict && s.verdict.kind;
+    if (s.phase === "ai_answering" && (kind === "scam" || kind === "sales")) {
+      const id = s.record_id || "";
+      const liveCall = (live.calls || []).find((c) => c.id === id);
+      const src = liveCall || { id, label: serverLabel.has(id) ? serverLabel.get(id) : kind, scam: { kind, released: false, source: "", typology: "" } };
+      const tag = verdictShown(callNow(src));
+      jEl.className = "live-ov-judge";
+      if (tag) {
+        const chip = h("div", { class: "vchip" + (tag === "scam" ? " scam" : " soft"), role: "status" });
+        chip.dataset.call = id;
+        chip.dataset.tag = tag;
+        chip.append(h("span", { class: "vchip-t", text: verdictLabel(tag) }));
+        const x = h("button", { type: "button", class: "vchip-x", text: "×" });
+        x.setAttribute("aria-label", t("close"));
+        chip.append(x);
+        jEl.append(chip);
+      }
+    } else if (s.phase === "ai_answering" && s.verdict && s.verdict.headline) {
+      jEl.className = "live-ov-judge" + (s.verdict.urgent ? " urgent" : "");
       jEl.append(s.verdict.headline);
       if (s.verdict.advice) jEl.append(h("small", { text: " · " + s.verdict.advice }));
     } else {
@@ -10744,6 +10800,7 @@ window.__bageoHandleBack = function () {
     renderOvActions(s.phase);
     tickOvClock();
   }
+  window.__repaintLiveOv = renderLivePreview;
 
   $("liveOvTr").addEventListener("click", () => {
     if (!liveState) return;
