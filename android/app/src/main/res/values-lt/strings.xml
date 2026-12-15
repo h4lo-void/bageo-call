@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Skambintojas negirdi AI</string>
     <string name="wifi_not_ready">Wi-Fi atsarga nenustatyta (prijunkite USB vieną kartą).</string>
     <string name="wifi_ready">Wi-Fi atsarga paruošta.</string>
+    <string name="vb_scam">Galimas sukčiavimas</string>
+    <string name="vb_sales">Galimas pardavimas</string>
+    <string name="vb_stall">Vilkinimo sąrašas</string>
+    <string name="vb_close">Uždaryti</string>
 </resources>

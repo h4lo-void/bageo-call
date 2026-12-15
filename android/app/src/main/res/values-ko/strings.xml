@@ -165,4 +165,8 @@
     <string name="fit_unsupported">이 휴대전화는 AI 통화 음성 출력을 지원하지 않습니다</string>
     <string name="fit_retest">음성 설정을 바꿨습니다. 이 휴대전화로 다시 걸어 확인하세요.</string>
     <string name="fit_noted">통화 음성 문제를 기록함</string>
+    <string name="vb_scam">사기 의심</string>
+    <string name="vb_sales">영업 의심</string>
+    <string name="vb_stall">시간 끌기 목록</string>
+    <string name="vb_close">닫기</string>
 </resources>

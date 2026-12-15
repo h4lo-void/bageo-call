@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">କଲରଙ୍କୁ AI ର ଭଏସ ଶୁଣାଯାଉ ନାହିଁ</string>
     <string name="wifi_not_ready">Wi-Fi ବ୍ୟାକଅପ୍ ସେଟ୍ ନୁହେଁ (USB ଥରେ ଲଗାନ୍ତୁ)।</string>
     <string name="wifi_ready">Wi-Fi ବ୍ୟାକଅପ୍ ପ୍ରସ୍ତୁତ।</string>
+    <string name="vb_scam">ସନ୍ଦେହଜନକ ଠକେଇ</string>
+    <string name="vb_sales">ସନ୍ଦେହଜନକ ବିକ୍ରି</string>
+    <string name="vb_stall">ବିଳମ୍ବ ତାଲିକା</string>
+    <string name="vb_close">ବନ୍ଦ କରନ୍ତୁ</string>
 </resources>

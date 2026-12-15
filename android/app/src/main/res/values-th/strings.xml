@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ผู้โทรไม่ได้ยินเอไอ</string>
     <string name="wifi_not_ready">ยังไม่ตั้ง Wi-Fi สำรอง (เสียบ USB ครั้งหนึ่ง)</string>
     <string name="wifi_ready">Wi-Fi สำรองพร้อม</string>
+    <string name="vb_scam">สงสัยหลอกลวง</string>
+    <string name="vb_sales">สงสัยขายของ</string>
+    <string name="vb_stall">รายชื่อถ่วงเวลา</string>
+    <string name="vb_close">ปิด</string>
 </resources>

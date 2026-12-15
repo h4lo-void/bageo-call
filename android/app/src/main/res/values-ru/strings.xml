@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Звонящий не слышит ИИ</string>
     <string name="wifi_not_ready">Резерв Wi-Fi не задан (подключите USB один раз).</string>
     <string name="wifi_ready">Резерв Wi-Fi готов.</string>
+    <string name="vb_scam">Возможное мошенничество</string>
+    <string name="vb_sales">Возможная продажа</string>
+    <string name="vb_stall">Список затягивания</string>
+    <string name="vb_close">Закрыть</string>
 </resources>

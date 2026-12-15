@@ -368,6 +368,12 @@ html.kb-tight{scroll-padding-block:calc(8px + var(--inset-top)) 8px}
 .hero-note span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ndot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:0 0 auto}
 .live-card{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--fill);font-size:14px;animation:drop .45s var(--ease)}
+.vchip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:fit-content;max-width:100%;margin:0 0 10px;padding-block:4px;padding-inline:12px 4px;border-radius:999px;border:1px solid var(--line);background:var(--fill);color:var(--text);font-weight:600;font-size:16px;line-height:1.35}
+.vchip.scam{background:color-mix(in srgb,var(--red) 14%,var(--fill));color:var(--red);border-color:color-mix(in srgb,var(--red) 30%,transparent)}
+.vchip .vchip-t{min-width:0;overflow-wrap:anywhere}
+.vchip .vchip-x{flex:0 0 auto;min-width:44px;min-height:44px;margin:0;padding:0 8px;border:0;background:transparent;color:inherit;font:inherit;font-size:22px;line-height:1;cursor:pointer;border-radius:8px}
+.vchip .vchip-x:hover,.vchip .vchip-x:focus-visible{background:var(--press)}
+@media (max-width:420px){.vchip{width:100%;border-radius:12px}}
 .live-card .live-main{flex:1 1 auto;min-width:0;cursor:pointer}
 .live-card .live-who{font-weight:500;overflow-wrap:anywhere}
 .live-card .live-sub{display:flex;gap:8px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
@@ -1025,6 +1031,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
         <button type="button" class="link" id="liveTakeoverBtn" data-i18n="m_takeover"></button>
       </div>
+      <div class="vchip" id="liveVerdict" hidden role="status">
+        <span class="vchip-t"></span>
+        <button type="button" class="vchip-x" data-i18n-aria="close">×</button>
+      </div>
 
       <div class="links">
         <button type="button" class="link" id="heroDialBtn"><span id="heroDialLabel"></span></button>
@@ -1112,6 +1122,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       </div>
 
       <div class="d-sec" id="dDlgSec" hidden>
+        <div class="vchip" id="dVerdict" hidden role="status">
+          <span class="vchip-t"></span>
+          <button type="button" class="vchip-x" data-i18n-aria="close">×</button>
+        </div>
         <h3>
           <span class="row" style="gap:8px"><span class="pulse" id="dLivePulse" hidden></span><span id="dDlgTitle" data-i18n="d_dialogue"></span></span>
           <span class="row" style="gap:16px">
@@ -3634,12 +3648,100 @@ async function pollLiveOnce() {
   renderLive();
 }
 
+// A short label on this call. Closed for this call only; scam shows again after a softer label was closed.
+const verdictHide = new Map();
+const verdictExtra = new Map();
+function verdictTagOf(c) {
+  if (!c) return "";
+  const s = c.scam;
+  if (s && s.released) return "";
+  let tag = "";
+  if (s) {
+    const kind = String(s.kind || "");
+    const source = String(s.source || "");
+    const typology = String(s.typology || "");
+    if (kind === "scam") tag = "scam";
+    else if (source === "stall_list" || typology === "contact_stall_list") tag = "stall_list";
+    else if (kind === "sales") tag = "sales";
+  }
+  const extra = verdictExtra.get(c.id) || "";
+  if (!tag) tag = extra;
+  else if (extra === "scam") tag = "scam";
+  return tag;
+}
+function verdictShown(c) {
+  const tag = verdictTagOf(c);
+  if (!tag || !c || !c.id) return "";
+  const hid = verdictHide.get(c.id) || "";
+  if (!hid) return tag;
+  if (hid === "scam") return "";
+  return tag === "scam" ? tag : "";
+}
+function verdictLabel(tag) {
+  return t(tag === "scam" ? "vb_scam" : tag === "stall_list" ? "vb_stall" : "vb_sales");
+}
+function callNow(c) {
+  if (!c) return null;
+  const liveOne = (live.calls || []).find((x) => x.id === c.id);
+  return liveOne && liveOne.scam ? liveOne : c;
+}
+function taggedLive() {
+  const rank = { scam: 0, stall_list: 1, sales: 2 };
+  let best = null, bestI = 9;
+  for (const c of live.calls || []) {
+    const tag = verdictShown(callNow(c));
+    const i = rank[tag];
+    if (i !== undefined && i < bestI) { best = c; bestI = i; }
+  }
+  return best;
+}
+function callForErrand(e) {
+  if (!e) return null;
+  const id = e.record_id || e.call_id || "";
+  const byId = id && (live.calls || []).find((c) => c.id === id);
+  if (byId) return byId;
+  const num = String(e.number || "").replace(/\D/g, "");
+  if (num.length < 5) return null;
+  const tail = num.slice(-8);
+  return (live.calls || []).find((c) => String(c.caller_id || "").replace(/\D/g, "").endsWith(tail)) || null;
+}
+function fillVerdict(el, c) {
+  if (!el) return;
+  const tag = c ? verdictShown(callNow(c)) : "";
+  el.hidden = !tag;
+  el.classList.toggle("scam", tag === "scam");
+  el.classList.toggle("soft", !!tag && tag !== "scam");
+  const text = el.querySelector(".vchip-t");
+  if (text) text.textContent = tag ? verdictLabel(tag) : "";
+  if (c && c.id) el.dataset.call = c.id;
+  else delete el.dataset.call;
+  el.dataset.tag = tag;
+}
+function paintVerdicts() {
+  const open = detail.call && isLive(detail.call) ? detail.call : null;
+  const bannerCall = taggedLive();
+  fillVerdict($("liveVerdict"), bannerCall && open && bannerCall.id === open.id ? null : bannerCall);
+  fillVerdict($("dVerdict"), open);
+  document.querySelectorAll(".vchip[data-errand]").forEach((el) => {
+    const e = (er.list || []).find((x) => x.id === el.dataset.errand);
+    fillVerdict(el, e ? callForErrand(e) : null);
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".vchip-x");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const chip = b.closest(".vchip");
+  if (chip && chip.dataset.call && chip.dataset.tag) verdictHide.set(chip.dataset.call, chip.dataset.tag);
+  paintVerdicts();
+});
 function renderLive() {
   const card = $("liveCard");
   const c = live.calls[0] || null;
   const show = live.count > 0 || !!native.live_ai_call;
   card.hidden = !show;
-  if (!show) return;
+  if (!show) { paintVerdicts(); return; }
   if (c) {
     const who = contactOf(c);
     const whoEl = clear($("liveWho"));
@@ -3657,6 +3759,7 @@ function renderLive() {
   }
   $("liveTakeoverBtn").hidden = !native.live_ai_call && (!c || c.status !== "active");
   tickLiveClock();
+  paintVerdicts();
 }
 function tickLiveClock() {
   const c = live.calls[0];
@@ -4607,6 +4710,7 @@ function renderDetail() {
   row(t("d_id"), c.id, true);
   const evs = clear($("dEvents"));
   for (const e of eventTags(c.events)) evs.append(h("span", { class: "tag", text: e.text }));
+  paintVerdicts();
 }
 
 function wavFileName(c, trackId) {
@@ -4814,10 +4918,13 @@ async function pollLiveTx(id) {
     if (detail.id !== id) return;
     if (liveTx.id !== id) Object.assign(liveTx, { id, dialogue: "", tr: new Map(), asked: new Set(), need: [] });
     liveTx.lang = d.lang || lang;
+    if (d.tag) verdictExtra.set(id, d.tag);
+    else verdictExtra.delete(id);
     if ((d.dialogue || "") !== liveTx.dialogue || $("dDlgSec").hidden) {
       liveTx.dialogue = d.dialogue || "";
       renderDialogue();
     }
+    paintVerdicts();
   } catch (e) {
     if (e.status === 404) { liveTx.polling = ""; if (detail.id === id) loadDetail(id); return; }
   }
@@ -6039,7 +6146,11 @@ function erLiveBox(e) {
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
+  const vchip = h("div", { class: "vchip", hidden: true, dataset: { errand: e.id }, attr: { role: "status" } },
+    h("span", { class: "vchip-t" }),
+    h("button", { type: "button", class: "vchip-x", attr: { "aria-label": t("close") }, text: "×" }));
   st.box = h("div", { class: "er-sec" },
+    vchip,
     h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") })),
     lines, q, h("span", { class: "er-tell-l", text: t("er_tell") }), say);
   for (const l of st.lines) lines.append(erLineEl(l));
@@ -9940,6 +10051,7 @@ setInterval(() => {
   if (ticks % 30 === 0 && view === "calls") loadAppts();
   if (view === "errands") {
     erTicks++;
+    paintVerdicts();
     for (const e of er.list) if (ER_ACTIVE.includes(e.status) && erLive.has(e.id)) erPoll(e.id);
     for (const st of erLive.values()) erTickQ(st);
     if (erTicks % 5 === 0 && er.list.some(erOpen)) loadErrands();

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ඇමතූ අයට AI ඇසෙන්නේ නැත</string>
     <string name="wifi_not_ready">Wi-Fi උපස්ථය සකසා නැත (USB එක වරක් සම්බන්ධ කරන්න).</string>
     <string name="wifi_ready">Wi-Fi උපස්ථය සූදානම්.</string>
+    <string name="vb_scam">සැක සහිත වංචාව</string>
+    <string name="vb_sales">සැක සහිත විකිණීම</string>
+    <string name="vb_stall">ප්‍රමාද ලැයිස්තුව</string>
+    <string name="vb_close">වසන්න</string>
 </resources>

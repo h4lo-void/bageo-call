@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Ο καλών δεν ακούει το AI</string>
     <string name="wifi_not_ready">Το εφεδρικό Wi-Fi δεν έχει οριστεί (συνδέστε USB μία φορά).</string>
     <string name="wifi_ready">Εφεδρικό Wi-Fi έτοιμο.</string>
+    <string name="vb_scam">Πιθανή απάτη</string>
+    <string name="vb_sales">Πιθανή πώληση</string>
+    <string name="vb_stall">Λίστα καθυστέρησης</string>
+    <string name="vb_close">Κλείσιμο</string>
 </resources>

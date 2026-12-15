@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ခေါ်ဆိုသူက AI အသံကို မကြားရပါ</string>
     <string name="wifi_not_ready">Wi-Fi အရန် မသတ်မှတ်ရသေး (USB ကို တစ်ကြိမ်တပ်ပါ)။</string>
     <string name="wifi_ready">Wi-Fi အရန် အသင့်ဖြစ်သည်။</string>
+    <string name="vb_scam">လိမ်လည်မှုသံသယ</string>
+    <string name="vb_sales">အရောင်းသံသယ</string>
+    <string name="vb_stall">အချိန်ဆွဲစာရင်း</string>
+    <string name="vb_close">ပိတ်ရန်</string>
 </resources>

@@ -1547,6 +1547,7 @@ pub fn took_over(serial: &str) {
 
 /// The call on `serial` ended ([`end_reason`]).
 pub fn end(serial: &str, record_id: &str, reason: &str, duration_ms: u64) {
+    forget(record_id);
     if let Some(hub) = hub() {
         hub.end(serial, record_id, reason, duration_ms, Instant::now());
     }
@@ -1654,6 +1655,85 @@ pub(crate) fn scam_verdict(lang: Lang, j: &ScamJudgement) -> Option<Map<String, 
         headline = format!("{headline} · {name}");
     }
     Some(verdict_body(&j.kind, "", &j.typology, &j.confidence, headline, label(lang, "advice_careful")))
+}
+
+// ---------------------------------------------------------------------------
+// The short label on a call that is still going on
+// ---------------------------------------------------------------------------
+
+const TAG_SCAM: &str = "scam";
+const TAG_SALES: &str = "sales";
+const TAG_STALL: &str = "stall_list";
+
+/// The latest judgement of each call still going on, by record id. The web
+/// consoles and the phone read one label from it (`scam`, `sales`,
+/// `stall_list`): `/api/live`, `/api/call/{id}` and `/api/call/{id}/live` carry
+/// it, and the phone gets `{"type":"call_verdict"}` on the control channel
+/// (an older app ignores that type).
+fn remembered() -> &'static Mutex<HashMap<String, ScamJudgement>> {
+    static MAP: OnceLock<Mutex<HashMap<String, ScamJudgement>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The label for a judgement that still stands. Scam wins over the Stall list.
+/// None: let go again, or not one of these.
+pub fn tag(j: &ScamJudgement) -> Option<&'static str> {
+    if !j.stands() {
+        return None;
+    }
+    if j.kind == TAG_SCAM {
+        return Some(TAG_SCAM);
+    }
+    if j.source == TAG_STALL || j.typology == "contact_stall_list" {
+        return Some(TAG_STALL);
+    }
+    if j.kind == TAG_SALES {
+        return Some(TAG_SALES);
+    }
+    None
+}
+
+/// Remember the latest judgement for a call still going on.
+pub fn remember(id: &str, j: &ScamJudgement) {
+    if id.is_empty() {
+        return;
+    }
+    if let Ok(mut m) = remembered().lock() {
+        m.insert(id.to_string(), j.clone());
+    }
+}
+
+/// The call is over: its label is not needed any more.
+fn forget(id: &str) {
+    if let Ok(mut m) = remembered().lock() {
+        m.remove(id);
+    }
+}
+
+/// The label to show for `id`, or empty when there is none.
+pub fn tag_code(id: &str) -> &'static str {
+    let Ok(m) = remembered().lock() else {
+        return "";
+    };
+    m.get(id).and_then(tag).unwrap_or("")
+}
+
+/// The judgement to put on a live record, when this call has one.
+pub fn judgement(id: &str) -> Option<ScamJudgement> {
+    remembered().lock().ok()?.get(id).cloned()
+}
+
+/// Control-channel notice. `tag` is empty when the call was let go again.
+pub fn notice(id: &str, j: &ScamJudgement) -> Value {
+    json!({
+        "type": "call_verdict",
+        "call_id": id,
+        "tag": tag(j).unwrap_or(""),
+        "kind": j.kind,
+        "source": j.source,
+        "typology": j.typology,
+        "released": j.released,
+    })
 }
 
 #[cfg(test)]

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Dzwoniący nie słyszy AI</string>
     <string name="wifi_not_ready">Zapasowe Wi-Fi nieustawione (podłącz USB raz).</string>
     <string name="wifi_ready">Zapasowe Wi-Fi gotowe.</string>
+    <string name="vb_scam">Możliwe oszustwo</string>
+    <string name="vb_sales">Możliwa sprzedaż</string>
+    <string name="vb_stall">Lista przeciągania</string>
+    <string name="vb_close">Zamknij</string>
 </resources>

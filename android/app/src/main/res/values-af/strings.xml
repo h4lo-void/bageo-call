@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Die beller kan nie die AI hoor nie</string>
     <string name="wifi_not_ready">Wi-Fi-rugsteun nie gestel nie (prop USB een keer in).</string>
     <string name="wifi_ready">Wi-Fi-rugsteun gereed.</string>
+    <string name="vb_scam">Moontlike bedrog</string>
+    <string name="vb_sales">Moontlike verkope</string>
+    <string name="vb_stall">Vertraginglys</string>
+    <string name="vb_close">Maak toe</string>
 </resources>

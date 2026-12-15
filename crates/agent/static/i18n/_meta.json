@@ -9019,5 +9019,20 @@
     "where": "one short grey line under the \"Export report data\" button (both consoles), and shown again as a short notice once the file is saved: who the file is for, that most personal details are taken out, and that the owner should look the file over before sending it. English: For developers to fix problems. Most personal details are removed; check the file before you send it.",
     "who": "the owner",
     "placeholders": []
+  },
+  "vb_scam": {
+    "where": "A short chip above live captions or the text box during a call, when the call looks like a scam. The owner can close it. English: Possible scam",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vb_sales": {
+    "where": "A short chip above live captions or the text box during a call, when the call looks like a sales call. Softer than the scam chip. English: Possible sales",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vb_stall": {
+    "where": "A short chip above live captions or the text box during a call, when the number is on the Stall list (same name as the Stall list tab). English: Stall list",
+    "who": "the owner",
+    "placeholders": []
   }
 }

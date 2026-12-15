@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">కాలర్‌కు AI వాయిస్ వినిపించదు</string>
     <string name="wifi_not_ready">Wi-Fi బ్యాకప్ సెట్ కాలేదు (USBను ఒకసారి పెట్టండి).</string>
     <string name="wifi_ready">Wi-Fi బ్యాకప్ సిద్ధం.</string>
+    <string name="vb_scam">అనుమానిత మోసం</string>
+    <string name="vb_sales">అనుమానిత అమ్మకం</string>
+    <string name="vb_stall">ఆలస్య జాబితా</string>
+    <string name="vb_close">మూసివేయి</string>
 </resources>

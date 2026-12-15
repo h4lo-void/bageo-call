@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">कल गर्नेले AI को आवाज सुन्दैन</string>
     <string name="wifi_not_ready">Wi-Fi ब्याकअप सेट छैन (USB एक पटक जोड्नुहोस्)।</string>
     <string name="wifi_ready">Wi-Fi ब्याकअप तयार।</string>
+    <string name="vb_scam">शंकास्पद ठगी</string>
+    <string name="vb_sales">शंकास्पद बिक्री</string>
+    <string name="vb_stall">ढिलाइ सूची</string>
+    <string name="vb_close">बन्द गर्नुहोस्</string>
 </resources>

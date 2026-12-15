@@ -317,6 +317,7 @@ pub(crate) async fn run_gemini_session_to_end(
                 // How it was judged (kind of call, let go again), and judged with
                 // stalling off: the record says so too.
                 let judged_now = stall_judgement.lock().ok().and_then(|g| g.clone());
+                let mut published: Option<(String, calls::ScamJudgement)> = None;
                 if judged_now != judged_seen {
                     if let Some(j) = judged_now.clone() {
                         if let Some(_lease) = media_call_guard.lease_current().await {
@@ -328,11 +329,17 @@ pub(crate) async fn run_gemini_session_to_end(
                                 if j.released && !c.has_event("persona_stall_released") {
                                     c.push_event("persona_stall_released");
                                 }
-                                c.set_scam(j);
+                                c.set_scam(j.clone());
+                                published = Some((c.id.clone(), j));
                             }
                         }
                     }
                     judged_seen = judged_now;
+                }
+                if let Some((id, j)) = published {
+                    crate::live_feed::remember(&id, &j);
+                    let _ = state.calls.set_live_scam(&id, &j).await;
+                    let _ = state.control.broadcast_control_json(&crate::live_feed::notice(&id, &j)).await;
                 }
                 if force_hangup.load(Ordering::Relaxed)
                     && !urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup())

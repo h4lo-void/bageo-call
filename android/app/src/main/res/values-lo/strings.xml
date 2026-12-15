@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ຜູ້ໂທບໍ່ໄດ້ຍິນສຽງ AI</string>
     <string name="wifi_not_ready">ຍັງບໍ່ຕັ້ງ Wi-Fi ສຳຮອງ (ສຽບ USB ຄັ້ງໜຶ່ງ).</string>
     <string name="wifi_ready">Wi-Fi ສຳຮອງພ້ອມແລ້ວ.</string>
+    <string name="vb_scam">ສົງໄສຫຼອກລວງ</string>
+    <string name="vb_sales">ສົງໄສຂາຍ</string>
+    <string name="vb_stall">ລາຍຊື່ຖ່ວງເວລາ</string>
+    <string name="vb_close">ປິດ</string>
 </resources>

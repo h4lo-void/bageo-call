@@ -172,6 +172,13 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .banner.bad{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 22%,transparent)}
 .banner.info{background:var(--surface);color:var(--text)}
 .banner.live{background:var(--accent-soft);color:var(--accent-ink);border-color:color-mix(in srgb,var(--accent) 25%,transparent);cursor:pointer;width:100%;text-align:start;font-weight:600}
+.vchip{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:fit-content;max-width:100%;margin:0 0 10px;padding-block:4px;padding-inline:12px 4px;border-radius:999px;border:1px solid transparent;font-weight:650;font-size:1rem;line-height:1.35}
+.vchip.scam{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 28%,transparent)}
+.vchip.soft{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
+.vchip .vchip-t{min-width:0;overflow-wrap:anywhere}
+.vchip .vchip-x{flex:0 0 auto;min-width:44px;min-height:44px;margin:0;padding:0 8px;border:0;background:transparent;color:inherit;font:inherit;font-size:1.35rem;line-height:1;cursor:pointer;border-radius:8px}
+.vchip .vchip-x:hover,.vchip .vchip-x:focus-visible{background:color-mix(in srgb,currentColor 12%,transparent)}
+@media (max-width:420px){.vchip{width:100%;border-radius:12px}}
 .banner .btn{flex:0 0 auto}
 .pulse{width:8px;height:8px;border-radius:50%;background:currentColor;flex:0 0 auto;animation:pulse 1.5s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.28;transform:scale(.85)}}
@@ -1050,6 +1057,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     <button type="button" class="banner live" id="liveBanner" hidden>
       <span class="pulse"></span><span class="grow" id="liveText"></span><span class="nowrap mono" id="liveClock"></span>
     </button>
+    <div class="vchip" id="liveVerdict" hidden role="status">
+      <span class="vchip-t"></span>
+      <button type="button" class="vchip-x" data-i18n-aria="close">×</button>
+    </div>
 
     <div class="banner info" id="noteBanner" hidden>
       <span class="grow"><b data-i18n="note_on"></b> <span id="noteText"></span></span>
@@ -1096,6 +1107,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <label class="trsw" id="dTrSw" hidden><input type="checkbox" id="dTrToggle" /><span data-i18n="d_show_tr"></span></label>
             <button type="button" class="btn sm" id="btnCopyNum" data-i18n="d_copy_number"></button>
             <button type="button" class="btn sm closex" id="btnCloseDetail" data-i18n="close"></button>
+          </div>
+          <div class="vchip" id="dVerdict" hidden role="status">
+            <span class="vchip-t"></span>
+            <button type="button" class="vchip-x" data-i18n-aria="close">×</button>
           </div>
           <div class="d-sec"><div class="d-meta" id="dMeta"></div></div>
           <div class="d-sec" id="dSumSec">
@@ -3088,21 +3103,111 @@ function renderPill() {
   $("pillText").textContent = text;
 }
 $("pillLine").addEventListener("click", () => setHash("system"));
+// A short label on this call. Closed for this call only; scam shows again after a softer label was closed.
+const verdictHide = new Map();
+const verdictExtra = new Map();
+function verdictTagOf(c) {
+  if (!c) return "";
+  const s = c.scam;
+  if (s && s.released) return "";
+  let tag = "";
+  if (s) {
+    const kind = String(s.kind || "");
+    const source = String(s.source || "");
+    const typology = String(s.typology || "");
+    if (kind === "scam") tag = "scam";
+    else if (source === "stall_list" || typology === "contact_stall_list") tag = "stall_list";
+    else if (kind === "sales") tag = "sales";
+  }
+  const extra = verdictExtra.get(c.id) || "";
+  if (!tag) tag = extra;
+  else if (extra === "scam") tag = "scam";
+  return tag;
+}
+function verdictShown(c) {
+  const tag = verdictTagOf(c);
+  if (!tag || !c || !c.id) return "";
+  const hid = verdictHide.get(c.id) || "";
+  if (!hid) return tag;
+  if (hid === "scam") return "";
+  return tag === "scam" ? tag : "";
+}
+function verdictLabel(tag) {
+  return t(tag === "scam" ? "vb_scam" : tag === "stall_list" ? "vb_stall" : "vb_sales");
+}
+function callNow(c) {
+  if (!c) return null;
+  const liveOne = (live.calls || []).find((x) => x.id === c.id);
+  return liveOne && liveOne.scam ? liveOne : c;
+}
+function taggedLive() {
+  const rank = { scam: 0, stall_list: 1, sales: 2 };
+  let best = null, bestI = 9;
+  for (const c of live.calls || []) {
+    const tag = verdictShown(callNow(c));
+    const i = rank[tag];
+    if (i !== undefined && i < bestI) { best = c; bestI = i; }
+  }
+  return best;
+}
+function callForErrand(e) {
+  if (!e) return null;
+  const id = e.record_id || e.call_id || "";
+  const byId = id && (live.calls || []).find((c) => c.id === id);
+  if (byId) return byId;
+  const num = String(e.number || "").replace(/\D/g, "");
+  if (num.length < 5) return null;
+  const tail = num.slice(-8);
+  return (live.calls || []).find((c) => String(c.caller_id || "").replace(/\D/g, "").endsWith(tail)) || null;
+}
+function fillVerdict(el, c) {
+  if (!el) return;
+  const tag = c ? verdictShown(callNow(c)) : "";
+  el.hidden = !tag;
+  el.classList.toggle("scam", tag === "scam");
+  el.classList.toggle("soft", !!tag && tag !== "scam");
+  const text = el.querySelector(".vchip-t");
+  if (text) text.textContent = tag ? verdictLabel(tag) : "";
+  if (c && c.id) el.dataset.call = c.id;
+  else delete el.dataset.call;
+  el.dataset.tag = tag;
+}
+function paintVerdicts() {
+  const open = detail.call && isLive(detail.call) ? detail.call : null;
+  const bannerCall = taggedLive();
+  fillVerdict($("liveVerdict"), bannerCall && open && bannerCall.id === open.id ? null : bannerCall);
+  fillVerdict($("dVerdict"), open);
+  document.querySelectorAll(".vchip[data-errand]").forEach((el) => {
+    const e = (er.list || []).find((x) => x.id === el.dataset.errand);
+    fillVerdict(el, e ? callForErrand(e) : null);
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".vchip-x");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const chip = b.closest(".vchip");
+  if (chip && chip.dataset.call && chip.dataset.tag) verdictHide.set(chip.dataset.call, chip.dataset.tag);
+  paintVerdicts();
+});
 function renderLive() {
   const b = $("liveBanner");
   b.hidden = !live.count;
-  if (!live.count) return;
-  const c = live.calls[0];
-  if (live.count > 1) $("liveText").textContent = t("live_n", { n: live.count });
-  else {
-    const who = contactOf(c);
-    const caller = who ? `${who.name}（${c.caller_id}）` : (c.caller_id || t("hidden_number"));
-    const parts = [t(c.status === "ringing" ? "k_ringing" : "live_active"), caller];
-    const line = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model);
-    if (line) parts.push(t("live_to", { line }));
-    $("liveText").textContent = parts.join(" · ");
+  if (live.count) {
+    const c = live.calls[0];
+    if (live.count > 1) $("liveText").textContent = t("live_n", { n: live.count });
+    else {
+      const who = contactOf(c);
+      const caller = who ? `${who.name}（${c.caller_id}）` : (c.caller_id || t("hidden_number"));
+      const parts = [t(c.status === "ringing" ? "k_ringing" : "live_active"), caller];
+      const line = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model);
+      if (line) parts.push(t("live_to", { line }));
+      $("liveText").textContent = parts.join(" · ");
+    }
+    tickLiveClock();
   }
-  tickLiveClock();
+  paintVerdicts();
 }
 function tickLiveClock() {
   const c = live.calls[0];
@@ -3896,6 +4001,7 @@ function renderDetail() {
   row(t("d_id"), c.id, true);
   const evs = clear($("dEvents"));
   for (const e of eventTags(c.events)) evs.append(h("span", { class: "tag", title: e.code, text: e.text }));
+  paintVerdicts();
 }
 $("btnCopyNum").addEventListener("click", () => { if (detail.call) copyWithToast(detail.call.caller_id || ""); });
 $("btnDlRec").addEventListener("click", () => {
@@ -10746,7 +10852,11 @@ function erLiveBox(e) {
   } }, sayIn, sayBtn);
   st.els = { lines, q, qLeft: null };
   st.qShown = "";
+  const vchip = h("div", { class: "vchip", hidden: true, dataset: { errand: e.id }, attr: { role: "status" } },
+    h("span", { class: "vchip-t" }),
+    h("button", { type: "button", class: "vchip-x", attr: { "aria-label": t("close") }, text: "×" }));
   st.box = h("div", { class: "er-sec er-live" },
+    vchip,
     h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") })),
     lines, q, h("span", { class: "er-tell-l", text: t("er_tell") }), say);
   for (const l of st.lines) lines.append(erLineEl(l));
@@ -10848,6 +10958,7 @@ async function erPoll(id) {
 // Every second while the Errands view is in front (the page timer skips hidden tabs).
 function errandTick() {
   erTicks++;
+  paintVerdicts();
   for (const e of er.list) if (ER_ACTIVE.includes(e.status) && erLive.has(e.id)) erPoll(e.id);
   for (const st of erLive.values()) erTickQ(st);
   for (const el of document.querySelectorAll("#erList .er-countdown")) el.textContent = erSchLine(el.dataset.at);

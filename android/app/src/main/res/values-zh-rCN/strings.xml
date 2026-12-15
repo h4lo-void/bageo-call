@@ -164,4 +164,8 @@
     <string name="fit_unsupported">此手机不支持 AI 通话语音输出</string>
     <string name="fit_retest">已切换音频设置，请再打给这部手机测试。</string>
     <string name="fit_noted">已记录通话声音异常</string>
+    <string name="vb_scam">疑似诈骗</string>
+    <string name="vb_sales">疑似推销</string>
+    <string name="vb_stall">拖延名单</string>
+    <string name="vb_close">关闭</string>
 </resources>

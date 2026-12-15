@@ -1730,6 +1730,9 @@
     "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard.",
     "d_report": "Exporter les données de rapport",
     "d_report_dlg": "Inclure la conversation",
-    "d_report_h": "Pour aider les développeurs à corriger un problème. La plupart des données personnelles sont retirées ; vérifiez le fichier avant de l’envoyer."
+    "d_report_h": "Pour aider les développeurs à corriger un problème. La plupart des données personnelles sont retirées ; vérifiez le fichier avant de l’envoyer.",
+    "vb_scam": "Fraude possible",
+    "vb_sales": "Démarchage possible",
+    "vb_stall": "Les faire parler"
   }
 }

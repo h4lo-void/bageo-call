@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Zvanītājs nedzird AI</string>
     <string name="wifi_not_ready">Wi-Fi rezerve nav iestatīta (pievienojiet USB vienreiz).</string>
     <string name="wifi_ready">Wi-Fi rezerve gatava.</string>
+    <string name="vb_scam">Iespējama krāpšana</string>
+    <string name="vb_sales">Iespējama pārdošana</string>
+    <string name="vb_stall">Vilcināšanas saraksts</string>
+    <string name="vb_close">Aizvērt</string>
 </resources>

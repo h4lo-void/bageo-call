@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Deitzaileak ezin du AIa entzun</string>
     <string name="wifi_not_ready">Wi-Fi erreserba ezarri gabe (konektatu USB behin).</string>
     <string name="wifi_ready">Wi-Fi erreserba prest.</string>
+    <string name="vb_scam">Balizko iruzurra</string>
+    <string name="vb_sales">Balizko salmenta</string>
+    <string name="vb_stall">Atzerapen-zerrenda</string>
+    <string name="vb_close">Itxi</string>
 </resources>

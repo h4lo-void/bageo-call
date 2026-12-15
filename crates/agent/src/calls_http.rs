@@ -642,7 +642,13 @@ async fn live(
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
     }
-    let calls = state.store.live_calls().await;
+    let mut calls = state.store.live_calls().await;
+    // A judgement made during the call (the index copy can lag the first moment).
+    for c in &mut calls {
+        if let Some(j) = crate::live_feed::judgement(&c.id) {
+            c.scam = Some(j);
+        }
+    }
     let contacts_by_number = crate::contacts::names_for(&state.contacts, &calls);
     let control_serials = state.control.connected_serials().await;
     Json(json!({
@@ -672,9 +678,14 @@ async fn call_get(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid call id");
     }
-    let Some(rec) = state.store.get(&id).await else {
+    let Some(mut rec) = state.store.get(&id).await else {
         return api_error(StatusCode::NOT_FOUND, "not_found", "not found");
     };
+    if rec.status == "ringing" || rec.status == "active" {
+        if let Some(j) = crate::live_feed::judgement(&rec.id) {
+            rec.scam = Some(j);
+        }
+    }
     // Post-call summary + full dialogue (null until the summary task wrote it).
     let notes = state.store.load_notes(&id).await;
     // The filled-in Google Calendar form for the call's calendar suggestion
@@ -840,7 +851,15 @@ async fn call_live(
         return api_error(StatusCode::NOT_FOUND, "not_live", "this call is not going on now");
     };
     let dialogue = crate::live_text::words(&rec.serial, &rec.started_at).unwrap_or_default();
-    Json(json!({ "live": true, "status": rec.status, "dialogue": dialogue, "lang": crate::locale::notify_lang().code() })).into_response()
+    // `tag` is extra: empty, or scam / sales / stall_list. Older pages ignore it.
+    Json(json!({
+        "live": true,
+        "status": rec.status,
+        "dialogue": dialogue,
+        "lang": crate::locale::notify_lang().code(),
+        "tag": crate::live_feed::tag_code(&rec.id),
+    }))
+    .into_response()
 }
 
 

@@ -2378,6 +2378,18 @@ class CallAudioService : Service() {
             "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
             "send_sms" -> smsSender?.handle(obj)
             "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
+            "call_verdict" -> {
+                val id = obj.optString("call_id")
+                val tag = obj.optString("tag").ifEmpty {
+                    VerdictBanner.tagOf(
+                        obj.optString("kind"),
+                        obj.optString("source"),
+                        obj.optString("typology"),
+                        obj.optBoolean("released"),
+                    )
+                }
+                VerdictBanner.offer(id, tag)
+            }
             "agent_info" -> {
                 Prefs.setConsoleUrl(this, obj.optString("console_url"))
                 Prefs.setAgentVersion(this, obj.optString("agent_version"))
@@ -3169,6 +3181,7 @@ class CallAudioService : Service() {
                 captureJob == null && sessionJob == null && pendingOutboundCallId == null
             rangUnanswered = answerScheduled && !callActive
             callActive = false
+            VerdictBanner.clear()
             answerScheduled = false
             localMenuPlaying = false
             localWaitPlaying = false

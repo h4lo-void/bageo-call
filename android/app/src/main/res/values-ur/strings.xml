@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">کالر کو AI کی آواز نہیں آ رہی</string>
     <string name="wifi_not_ready">Wi-Fi بیک اپ سیٹ نہیں (USB ایک بار لگائیں)۔</string>
     <string name="wifi_ready">Wi-Fi بیک اپ تیار۔</string>
+    <string name="vb_scam">ممکنہ فراڈ</string>
+    <string name="vb_sales">ممکنہ فروخت</string>
+    <string name="vb_stall">ٹال مٹول فہرست</string>
+    <string name="vb_close">بند کریں</string>
 </resources>

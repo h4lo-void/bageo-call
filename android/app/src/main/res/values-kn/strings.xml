@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">ಕರೆ ಮಾಡಿದವರಿಗೆ AI ಧ್ವನಿ ಕೇಳಿಸುತ್ತಿಲ್ಲ</string>
     <string name="wifi_not_ready">Wi-Fi ಬ್ಯಾಕಪ್ ಹೊಂದಿಸಿಲ್ಲ (USB ಅನ್ನು ಒಮ್ಮೆ ಸೇರಿಸಿ).</string>
     <string name="wifi_ready">Wi-Fi ಬ್ಯಾಕಪ್ ಸಿದ್ಧ.</string>
+    <string name="vb_scam">ಸಂಶಯಾಸ್ಪದ ವಂಚನೆ</string>
+    <string name="vb_sales">ಸಂಶಯಾಸ್ಪದ ಮಾರಾಟ</string>
+    <string name="vb_stall">ವಿಳಂಬ ಪಟ್ಟಿ</string>
+    <string name="vb_close">ಮುಚ್ಚಿ</string>
 </resources>

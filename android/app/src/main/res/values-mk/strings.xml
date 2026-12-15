@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Повикувачот не го слуша AI</string>
     <string name="wifi_not_ready">Резервниот Wi-Fi не е поставен (поврзете USB еднаш).</string>
     <string name="wifi_ready">Резервниот Wi-Fi е подготвен.</string>
+    <string name="vb_scam">Можна измама</string>
+    <string name="vb_sales">Можна продажба</string>
+    <string name="vb_stall">Листа за одолжување</string>
+    <string name="vb_close">Затвори</string>
 </resources>

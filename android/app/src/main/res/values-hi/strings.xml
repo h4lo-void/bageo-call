@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">कॉलर को AI सुनाई नहीं दे रहा</string>
     <string name="wifi_not_ready">Wi-Fi बैकअप सेट नहीं (USB एक बार लगाएँ)।</string>
     <string name="wifi_ready">Wi-Fi बैकअप तैयार।</string>
+    <string name="vb_scam">संदिग्ध ठगी</string>
+    <string name="vb_sales">संदिग्ध बिक्री</string>
+    <string name="vb_stall">टालने की सूची</string>
+    <string name="vb_close">बंद करें</string>
 </resources>

@@ -146,4 +146,8 @@
     <string name="uplink_missing_title">Zəng edən AI-ni eşitmir</string>
     <string name="wifi_not_ready">Wi-Fi ehtiyatı qurulmayıb (USB-ni bir dəfə taxın).</string>
     <string name="wifi_ready">Wi-Fi ehtiyatı hazırdır.</string>
+    <string name="vb_scam">Mümkün fırıldaq</string>
+    <string name="vb_sales">Mümkün satış</string>
+    <string name="vb_stall">Yubatma siyahısı</string>
+    <string name="vb_close">Bağla</string>
 </resources>
