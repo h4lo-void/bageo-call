@@ -3731,6 +3731,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_key_backup": {
+    "where": "label of the box for more Gemini API keys, in Advanced on both console pages. English: Backup Gemini keys",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_key_backup_h": {
+    "where": "help under the backup Gemini keys box: a call moves to the next key at once when the main key's limit is reached or it fails; one key per line. Do not suggest getting around a free limit. English: Used automatically when the main key hits its limit or fails. One per line.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_knowledge": {
     "where": "a label or sentence in the console. English: Notes the AI may answer from",
     "who": "the owner",

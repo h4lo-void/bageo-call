@@ -288,8 +288,9 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .inline{display:flex;gap:10px;align-items:center}
 .inline input[type=number]{width:6.8rem;flex:0 0 auto}
 .with-btn{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
-.with-btn>input,.with-btn>.field{flex:1 1 9rem;min-width:0}
+.with-btn>input,.with-btn>textarea,.with-btn>.field{flex:1 1 9rem;min-width:0}
 .with-btn>.btn{flex:0 0 auto;min-height:56px}
+.with-btn>textarea.sec-hidden{-webkit-text-security:disc}
 .subbox{margin-top:14px}
 .pv{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .pv-status{font-size:14px;color:var(--muted);flex:1 1 10rem;min-width:0}
@@ -1938,6 +1939,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               <div class="field border suffix"><select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
                 <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
               </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div></div>
+            <div class="bfld"><label for="f-gemini_api_keys_backup"><span data-i18n="f_key_backup"></span><span class="tag" data-flag="gemini_api_keys_backup"></span></label>
+              <div data-secret="gemini_api_keys_backup" data-secret-lines></div>
+              <div class="help" data-i18n="f_key_backup_h"></div></div>
             <label class="bsw"><span><b data-i18n="f_prewarm"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw"><span><b data-i18n="f_barge"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_barge_h"></div></details>
@@ -6220,7 +6224,7 @@ function refillFields(keys) {
 function applyOptimisticPatch(patch) {
   if (!S || !patch || !Object.keys(patch).length) return;
   for (const [k, v] of Object.entries(patch)) {
-    if (k === "gemini_api_key" || k === "summary_api_key" || k === "backup_password") {
+    if (k === "gemini_api_key" || k === "gemini_api_keys_backup" || k === "summary_api_key" || k === "backup_password") {
       S[k + "_set"] = true;
     } else if (k.endsWith("_clear") && v === true) {
       const base = k.slice(0, -6);
@@ -6285,6 +6289,7 @@ async function savePatch(patch, quietToast) {
           $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready_phone");
         }
         if ("gemini_api_key" in send || "gemini_api_key_clear" in send) refreshSecret("gemini_api_key");
+        if ("gemini_api_keys_backup" in send || "gemini_api_keys_backup_clear" in send) refreshSecret("gemini_api_keys_backup");
         if ("summary_api_key" in send || "summary_api_key_clear" in send) refreshSecret("summary_api_key");
         if ("backup_password" in send || "backup_password_clear" in send) refreshSecret("backup_password");
         if ("language" in send || "notify_language" in send || "sim_languages" in send || "update_check" in send) upRefresh();
@@ -6491,10 +6496,15 @@ function flushAutoSave() {
 function buildSecrets() {
   document.querySelectorAll("[data-secret]").forEach((box) => {
     const key = box.dataset.secret;
-    const input = h("input", { type: "password", id: "f-" + key, autocomplete: "new-password", attr: { spellcheck: "false" } });
+    // A list of keys, one per line: a text box whose characters are hidden.
+    const lines = box.hasAttribute("data-secret-lines");
+    const input = lines
+      ? h("textarea", { id: "f-" + key, rows: 3, class: "sec-hidden", autocomplete: "off", attr: { spellcheck: "false" } })
+      : h("input", { type: "password", id: "f-" + key, autocomplete: "new-password", attr: { spellcheck: "false" } });
     const eye = h("button", { type: "button", class: "btn sm", dataset: { i18n: "show" }, onclick: () => {
-      const showing = input.type === "text";
-      input.type = showing ? "password" : "text";
+      const showing = lines ? !input.classList.contains("sec-hidden") : input.type === "text";
+      if (lines) input.classList.toggle("sec-hidden", showing);
+      else input.type = showing ? "password" : "text";
       eye.dataset.i18n = showing ? "show" : "hide";
       eye.textContent = t(eye.dataset.i18n);
     } });
@@ -8259,7 +8269,7 @@ function populate() {
     renderChannels();
     rejectTextCount();
     refreshRejectWords();
-    for (const sec of ["gemini_api_key", "summary_api_key", "backup_password"]) refreshSecret(sec);
+    for (const sec of ["gemini_api_key", "gemini_api_keys_backup", "summary_api_key", "backup_password"]) refreshSecret(sec);
     promptDraft = { assistant: String(S.gemini_assistant_prompt || ""), persona: String(S.gemini_persona_prompt || "") };
     promptStyleShown = pickedStyle();
     $("f-gemini_persona_prompt").value = promptDraft[promptStyleShown];

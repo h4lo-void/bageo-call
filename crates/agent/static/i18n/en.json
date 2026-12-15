@@ -359,6 +359,8 @@
     "style_persona_d": "Speaks as you, and agrees to nothing.",
     "f_key": "Gemini API key",
     "f_key_link": "Get a key at Google AI Studio",
+    "f_key_backup": "Backup Gemini keys",
+    "f_key_backup_h": "Used automatically when the main key hits its limit or fails. One per line.",
     "f_model": "Live model",
     "f_voice": "Voice",
     "v_male": "Male voices",

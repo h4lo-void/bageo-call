@@ -359,6 +359,8 @@
     "style_persona_d": "Fala como você e não promete nada.",
     "f_key": "Chave de API do Gemini",
     "f_key_link": "Obter uma chave no Google AI Studio",
+    "f_key_backup": "Chaves do Gemini de reserva",
+    "f_key_backup_h": "Usadas automaticamente quando a chave principal atinge o limite ou falha. Uma por linha.",
     "f_model": "Modelo Live",
     "f_voice": "Voz",
     "v_male": "Vozes masculinas",

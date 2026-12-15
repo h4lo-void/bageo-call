@@ -415,8 +415,9 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .inline{display:flex;gap:8px;align-items:center}
 .inline input[type=number]{width:7.5rem;flex:0 0 auto}
 .with-btn{display:flex;gap:8px;align-items:stretch}
-.with-btn>input,.with-btn>select{flex:1 1 auto;min-width:0}
+.with-btn>input,.with-btn>select,.with-btn>textarea{flex:1 1 auto;min-width:0}
 .with-btn>.btn{flex:0 0 auto;min-height:40px}
+.with-btn>textarea.sec-hidden{-webkit-text-security:disc}
 .choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .choice label{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer;background:var(--surface);transition:border-color .14s,background .14s}
 .choice label:hover{border-color:var(--line-strong)}
@@ -1847,6 +1848,9 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 </select>
                 <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_think_h"></div></details></div>
             </div>
+            <div class="field"><label for="f-gemini_api_keys_backup"><span data-i18n="f_key_backup"></span><span class="tag" data-flag="gemini_api_keys_backup"></span></label>
+              <div data-secret="gemini_api_keys_backup" data-secret-lines></div>
+              <div class="help" data-i18n="f_key_backup_h"></div></div>
             <div class="hr"></div>
             <label class="bsw"><span><b data-i18n="f_prewarm"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw"><span><b data-i18n="f_barge"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
@@ -5178,10 +5182,15 @@ $("setRetry").addEventListener("click", loadSettings);
 function buildSecrets() {
   document.querySelectorAll("[data-secret]").forEach((box) => {
     const key = box.dataset.secret;
-    const input = h("input", { type: "password", id: "f-" + key, autocomplete: "new-password", attr: { spellcheck: "false" }, dataset: { k: key, t: "secret" } });
+    // A list of keys, one per line: a text box whose characters are hidden.
+    const lines = box.hasAttribute("data-secret-lines");
+    const input = lines
+      ? h("textarea", { id: "f-" + key, rows: 3, class: "sec-hidden", autocomplete: "off", attr: { spellcheck: "false" }, dataset: { k: key, t: "secret" } })
+      : h("input", { type: "password", id: "f-" + key, autocomplete: "new-password", attr: { spellcheck: "false" }, dataset: { k: key, t: "secret" } });
     const eye = h("button", { type: "button", class: "btn sm", dataset: { i18n: "show" }, onclick: () => {
-      const showing = input.type === "text";
-      input.type = showing ? "password" : "text";
+      const showing = lines ? !input.classList.contains("sec-hidden") : input.type === "text";
+      if (lines) input.classList.toggle("sec-hidden", showing);
+      else input.type = showing ? "password" : "text";
       eye.dataset.i18n = showing ? "show" : "hide";
       eye.textContent = t(eye.dataset.i18n);
     } });

@@ -359,6 +359,8 @@
     "style_persona_d": "Spricht wie du und verspricht nichts.",
     "f_key": "Gemini-API-Schlüssel",
     "f_key_link": "Schlüssel bei Google AI Studio holen",
+    "f_key_backup": "Gemini-Ersatzschlüssel",
+    "f_key_backup_h": "Springen automatisch ein, wenn der Hauptschlüssel sein Limit erreicht oder ausfällt. Einer pro Zeile.",
     "f_model": "Live-Modell",
     "f_voice": "Stimme",
     "v_male": "Männliche Stimmen",

@@ -359,6 +359,8 @@
     "style_persona_d": "あなたの口調で出て、約束はしません。",
     "f_key": "Gemini API キー",
     "f_key_link": "Google AI Studio でキーを取得",
+    "f_key_backup": "予備の Gemini キー",
+    "f_key_backup_h": "メインのキーが上限に達したりエラーになったりすると自動で切り替えます。1 行に 1 つ。",
     "f_model": "Live モデル",
     "f_voice": "声",
     "v_male": "男性の声",

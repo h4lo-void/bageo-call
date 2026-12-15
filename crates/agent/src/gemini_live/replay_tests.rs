@@ -269,6 +269,8 @@ struct Fake {
     /// Server messages actually written, so a test can wait until a goAway left.
     sent: Arc<AtomicU64>,
     conns: Arc<StdMutex<Vec<JoinHandle<()>>>>,
+    /// The key each connection came with (`?key=`), in order.
+    keys: Arc<StdMutex<Vec<String>>>,
     server: JoinHandle<()>,
 }
 
@@ -283,6 +285,8 @@ impl Fake {
         let accepted_at: Arc<StdMutex<Vec<tokio::time::Instant>>> = Arc::default();
         let sent = Arc::new(AtomicU64::new(0));
         let conns: Arc<StdMutex<Vec<JoinHandle<()>>>> = Arc::default();
+        let keys: Arc<StdMutex<Vec<String>>> = Arc::default();
+        let keys_c = keys.clone();
         let (g, a, at, sent_c, cs) = (got.clone(), accepted.clone(), accepted_at.clone(), sent.clone(), conns.clone());
         let server = tokio::spawn(async move {
             let total = scripts.len();
@@ -303,7 +307,18 @@ impl Fake {
                     return;
                 }
                 let Ok(sock) = tokio::net::TcpStream::from_std(std_sock) else { return };
-                let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                let keys_c = keys_c.clone();
+                let note_key = move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                                     resp: tokio_tungstenite::tungstenite::handshake::server::Response|
+                      -> Result<
+                    tokio_tungstenite::tungstenite::handshake::server::Response,
+                    tokio_tungstenite::tungstenite::handshake::server::ErrorResponse,
+                > {
+                    let key = req.uri().query().unwrap_or("").split('&').find_map(|p| p.strip_prefix("key=")).unwrap_or("");
+                    keys_c.lock().unwrap().push(key.to_string());
+                    Ok(resp)
+                };
+                let Ok(ws) = tokio_tungstenite::accept_hdr_async(sock, note_key).await else { return };
                 at.lock().unwrap().push(tokio::time::Instant::now());
                 a.fetch_add(1, Ordering::Relaxed);
                 let g = g.clone();
@@ -382,7 +397,12 @@ impl Fake {
                 }));
             }
         });
-        Fake { got, accepted, accepted_at, sent, conns, server }
+        Fake { got, accepted, accepted_at, sent, conns, keys, server }
+    }
+
+    /// The key each connection came with, in order.
+    fn keys(&self) -> Vec<String> {
+        self.keys.lock().unwrap().clone()
     }
 
     fn got(&self) -> Vec<Got> {
@@ -499,11 +519,14 @@ struct Opts {
     lang_plan: CallLangPlan,
     /// System prompt. Default [`SYS`]. A language test puts the follow-note in it.
     system: Option<String>,
+    /// The keys, main first. Default: one key.
+    keys: Option<Vec<String>>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
         Opts {
+            keys: None,
             persona: false,
             audio_open: true,
             callback: false,
@@ -557,9 +580,10 @@ impl Call {
             let play_head = play_head.clone();
             let system = o.system.clone().unwrap_or_else(|| SYS.to_string());
             let lang_plan = o.lang_plan.clone();
+            let keys = o.keys.clone().unwrap_or_else(|| vec!["replay-key".to_string()]);
             tokio::spawn(async move {
                 run_session(
-                    "replay-key",
+                    &keys,
                     "",
                     &system,
                     16_000,
@@ -5047,4 +5071,93 @@ async fn replay_owner_note_on_a_call_back_goes_once_the_callee_picked_up() {
     assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "{}", turns[0]);
     assert_eq!(owner_notes_passed_on(), ["cb1"]);
     assert!(heard, "the reply it asks for is on the line, not held for the callee's words");
+}
+
+// ------------------------------------------------------------ backup keys
+
+/// Keys of one replay, its own: another replay's resting keys never count here.
+fn test_keys(n: usize) -> Vec<String> {
+    let id = uuid::Uuid::new_v4();
+    (0..n).map(|i| format!("replay-key-{i}-{id}")).collect()
+}
+
+fn limit_reached() -> Value {
+    server_error(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota, please check your plan and billing details.")
+}
+
+/// The main key's limit is reached at setup: the next key is tried at once and
+/// the call opens on it; the next call starts on that key while the main one rests.
+#[tokio::test]
+async fn replay_keys_a_limit_at_setup_goes_on_the_next_key_at_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let keys = test_keys(3);
+    let fake = Fake::start(vec![vec![Step::Await("setup", 1), Step::Send(limit_reached())], opened()]).await;
+    let call = Call::start(Opts { keys: Some(keys.clone()), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") == 1).await, "opened on the next key");
+    let gap = fake.connected_after(1);
+    let (r, force) = call.hang_up().await;
+    report("keys_setup_limit", &fake, &r, force);
+    eprintln!("REPLAY keys_setup_limit gap={gap:?}");
+    assert_eq!(fake.keys(), vec![keys[0].clone(), keys[1].clone()]);
+    assert!(gap < Duration::from_secs(1), "no wait before the next key: {gap:?}");
+    assert_eq!(fake.kinds(0), kinds(&["setup"]));
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+    drop(fake);
+
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(Opts { keys: Some(keys.clone()), ..Opts::default() });
+    assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+    let (r, _) = call.hang_up().await;
+    assert_eq!(fake.keys(), vec![keys[1].clone()], "the limited main key rests");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// A limit reached mid-call: the call goes on at once on a fresh session with
+/// the next key, carrying what was said so far; the phone line stays up.
+#[tokio::test]
+async fn replay_keys_a_limit_mid_call_carries_the_call_to_the_next_key() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let keys = test_keys(2);
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let mut first = opened();
+    first.push(Step::Send(in_text("Hello, what are your hours?")));
+    first.push(Step::Send(out_text("We open at nine.")));
+    first.push(Step::Pause(300));
+    first.push(Step::Send(limit_reached()));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)]]).await;
+    let call = Call::start(Opts { persona: true, transcript: Some(transcript), keys: Some(keys.clone()), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") >= 1).await, "carried over");
+    let history = cc_text(&fake.of(1, "clientContent").remove(0));
+    assert!(!call.task.is_finished(), "the call goes on");
+    let (r, force) = call.hang_up().await;
+    report("keys_mid_call_limit", &fake, &r, force);
+    eprintln!("REPLAY keys_mid_call_limit history={history}");
+    assert_eq!(fake.keys(), vec![keys[0].clone(), keys[1].clone()]);
+    assert!(history.contains("hours") || history.contains("nine"), "the call so far is in the history: {history}");
+    let setup = &fake.of(1, "setup")[0];
+    assert_eq!(sent_prompt(setup), sent_prompt(&fake.of(0, "setup")[0]), "the same prompt and language");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Every key has reached its limit: the call ends as it did with one key.
+#[tokio::test]
+async fn replay_keys_the_call_ends_only_when_every_key_is_limited() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let keys = test_keys(2);
+    let mut first = opened();
+    first.push(Step::Pause(200));
+    first.push(Step::Send(limit_reached()));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(limit_reached())]]).await;
+    let call = Call::start(Opts { persona: true, keys: Some(keys.clone()), ..Opts::default() });
+    let (r, force) = call.end().await;
+    report("keys_all_limited", &fake, &r, force);
+    assert_eq!(fake.keys(), vec![keys[0].clone(), keys[1].clone()], "each key once, then no more");
+    assert_eq!(fake.connections(), 2);
+    assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
+    assert!(!force);
 }

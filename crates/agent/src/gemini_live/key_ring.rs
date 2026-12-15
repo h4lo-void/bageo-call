@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! The Gemini keys a call may use (the main key, then the backup keys) and
+//! which of them are resting after a reached limit or a failure. A key that
+//! fails is set aside for a while and the call goes on at once on the next
+//! one; the resting times are shared by every call of this Bageo.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use super::model::{model_gone, non_blocking_refused};
+
+/// How long a key rests after its limit was reached or its line failed.
+pub(super) const LIMIT_REST: Duration = Duration::from_secs(60);
+/// How long a key the service refused (not valid, no permission) rests.
+pub(super) const KEY_REST: Duration = Duration::from_secs(600);
+
+/// What went wrong with a key, told from the error (never the key itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyTrouble {
+    /// Quota, rate or spending limit (429, `RESOURCE_EXHAUSTED`).
+    Limit,
+    /// The key is not valid, expired or has no permission.
+    Key,
+    /// The connection failed, timed out or closed before the session was up.
+    Line,
+}
+
+impl KeyTrouble {
+    /// The trouble an error of a Live connection tells, or `None` when another
+    /// key would fail the same way (a model that is gone, a refused declaration).
+    pub(super) fn of(why: &str) -> Option<Self> {
+        if model_gone(why) {
+            return None;
+        }
+        match crate::voice_preview::ai_fail_kind(why) {
+            crate::voice_preview::AiFailKind::Quota => return Some(KeyTrouble::Limit),
+            crate::voice_preview::AiFailKind::Key => return Some(KeyTrouble::Key),
+            crate::voice_preview::AiFailKind::Other => {}
+        }
+        if non_blocking_refused(why) {
+            return None;
+        }
+        let w = why.to_ascii_lowercase();
+        ["ws connect", "connect timeout", "timed out", "timeout", "ws closed", "ws error", "connection reset", "connection refused", "broken pipe"]
+            .iter()
+            .any(|k| w.contains(k))
+            .then_some(KeyTrouble::Line)
+    }
+
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            KeyTrouble::Limit => "limit",
+            KeyTrouble::Key => "key",
+            KeyTrouble::Line => "line",
+        }
+    }
+
+    fn rest(self) -> Duration {
+        match self {
+            KeyTrouble::Limit | KeyTrouble::Line => LIMIT_REST,
+            KeyTrouble::Key => KEY_REST,
+        }
+    }
+}
+
+/// Until when each key rests, by a hash of the key (the key is not kept here).
+type RestTable = Arc<Mutex<HashMap<u64, Instant>>>;
+
+fn shared_table() -> RestTable {
+    static TABLE: OnceLock<RestTable> = OnceLock::new();
+    TABLE.get_or_init(Default::default).clone()
+}
+
+fn fingerprint(key: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    h.finish()
+}
+
+/// The keys of one call, in the order they are tried, and the one in use.
+pub(super) struct KeyRing {
+    keys: Vec<String>,
+    at: usize,
+    table: RestTable,
+}
+
+impl KeyRing {
+    /// `keys`: the main key first, then the backup keys (trimmed, each once,
+    /// none empty). Resting times are those of every call.
+    pub(super) fn new(keys: &[String]) -> Self {
+        Self::with_table(keys, shared_table())
+    }
+
+    fn with_table(keys: &[String], table: RestTable) -> Self {
+        const MAX_RING_KEYS: usize = 17;
+        let mut out: Vec<String> = Vec::with_capacity(keys.len().min(MAX_RING_KEYS));
+        let mut seen = std::collections::HashSet::new();
+        for k in keys {
+            let k = k.trim();
+            if !k.is_empty() && seen.insert(k) {
+                out.push(k.to_string());
+                if out.len() >= MAX_RING_KEYS {
+                    break;
+                }
+            }
+        }
+        KeyRing { keys: out, at: 0, table }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub(super) fn key(&self, i: usize) -> &str {
+        &self.keys[i]
+    }
+
+    /// The key the call is on now.
+    pub(super) fn current(&self) -> usize {
+        self.at
+    }
+
+    pub(super) fn resting(&self, i: usize, now: Instant) -> bool {
+        let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.get(&fingerprint(&self.keys[i])).is_some_and(|until| now < *until)
+    }
+
+    /// The first key in order (the main key first) that is not resting.
+    pub(super) fn first_ready(&self, now: Instant) -> Option<usize> {
+        let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        (0..self.keys.len()).find(|&i| {
+            !table.get(&fingerprint(&self.keys[i])).is_some_and(|until| now < *until)
+        })
+    }
+
+    /// The key a call starts on: the first ready one; when all rest, the main
+    /// key, as without backup keys.
+    pub(super) fn start_at(&self, now: Instant) -> usize {
+        self.first_ready(now).unwrap_or(0)
+    }
+
+    /// The key a fresh session of the call goes on: the first ready one;
+    /// when all rest, the one in use, as without backup keys.
+    pub(super) fn rotate_to(&self, now: Instant) -> usize {
+        self.first_ready(now).unwrap_or(self.at)
+    }
+
+    /// Key `i` opened a session: the call is on it, and it rests no more.
+    pub(super) fn settle(&mut self, i: usize) {
+        self.at = i;
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.remove(&fingerprint(&self.keys[i]));
+    }
+
+    /// Key `i` rests for what `trouble` asks (a longer rest already set stays).
+    pub(super) fn rest(&self, i: usize, trouble: KeyTrouble, now: Instant) {
+        let until = now + trouble.rest();
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.retain(|_, t| now < *t);
+        let slot = table.entry(fingerprint(&self.keys[i])).or_insert(until);
+        if *slot < until {
+            *slot = until;
+        }
+    }
+
+    /// Key `at` failed with `why`: when the failure is the key's
+    /// ([`KeyTrouble::of`]) it rests, and the next key that was not tried on
+    /// this attempt (`tried`) and is not resting is given at once, with the
+    /// trouble. `None`: the failure is not the key's, or no key is left.
+    pub(super) fn fail_over(&self, at: usize, why: &str, tried: &mut Vec<usize>, now: Instant) -> Option<(usize, KeyTrouble)> {
+        let trouble = KeyTrouble::of(why)?;
+        self.rest(at, trouble, now);
+        if !tried.contains(&at) {
+            tried.push(at);
+        }
+        let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        let next = (0..self.keys.len()).find(|i| {
+            !tried.contains(i)
+                && !table.get(&fingerprint(&self.keys[*i])).is_some_and(|until| now < *until)
+        })?;
+        Some((next, trouble))
+    }
+
+    /// `n/len` for the log (never the key).
+    pub(super) fn label(&self, i: usize) -> String {
+        format!("{}/{}", i + 1, self.keys.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUOTA: &str = "gemini setup error: {\"code\":429,\"message\":\"Resource has been exhausted (e.g. check quota).\",\"status\":\"RESOURCE_EXHAUSTED\"}";
+
+    fn ring(keys: &[&str]) -> KeyRing {
+        KeyRing::with_table(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>(), RestTable::default())
+    }
+
+    #[test]
+    fn the_main_key_comes_first_and_each_key_once() {
+        let r = ring(&[" test-key-a ", "", "test-key-b", "test-key-a", "test-key-c"]);
+        assert_eq!(r.len(), 3);
+        assert_eq!((r.key(0), r.key(1), r.key(2)), ("test-key-a", "test-key-b", "test-key-c"));
+        assert_eq!(r.label(1), "2/3");
+        assert!(ring(&["", "  "]).is_empty());
+    }
+
+    #[test]
+    fn a_reached_limit_goes_to_the_next_key_at_once() {
+        let r = ring(&["test-key-a", "test-key-b", "test-key-c"]);
+        let now = Instant::now();
+        let mut tried = Vec::new();
+        assert_eq!(r.fail_over(0, QUOTA, &mut tried, now), Some((1, KeyTrouble::Limit)));
+        assert!(r.resting(0, now) && !r.resting(1, now));
+        // No wait: the same instant gives the next key, and it is ready.
+        assert_eq!(r.first_ready(now), Some(1));
+        assert_eq!(r.fail_over(1, "gemini live ws connect: IO error: Connection refused (os error 111)", &mut tried, now), Some((2, KeyTrouble::Line)));
+        assert_eq!(r.fail_over(2, "gemini setup error: {\"code\":403,\"status\":\"PERMISSION_DENIED\"}", &mut tried, now), None, "no key left");
+        assert_eq!(r.first_ready(now), None);
+    }
+
+    #[test]
+    fn a_rested_key_is_back_once_its_rest_is_over() {
+        let mut r = ring(&["test-key-a", "test-key-b"]);
+        let t0 = Instant::now();
+        r.rest(0, KeyTrouble::Limit, t0);
+        assert_eq!(r.start_at(t0), 1, "the main key rests: the backup first");
+        assert_eq!(r.rotate_to(t0 + LIMIT_REST - Duration::from_secs(1)), 1);
+        assert_eq!(r.rotate_to(t0 + LIMIT_REST), 0, "back on the main key once it rested");
+        r.rest(1, KeyTrouble::Key, t0);
+        assert!(r.resting(1, t0 + LIMIT_REST), "a refused key rests longer");
+        assert!(!r.resting(1, t0 + KEY_REST));
+        // A key that opened a session rests no more.
+        r.rest(0, KeyTrouble::Limit, t0);
+        r.settle(0);
+        assert!(!r.resting(0, t0));
+        assert_eq!(r.current(), 0);
+    }
+
+    #[test]
+    fn with_every_key_resting_the_call_goes_on_as_before() {
+        let mut r = ring(&["test-key-a", "test-key-b"]);
+        let now = Instant::now();
+        r.rest(0, KeyTrouble::Limit, now);
+        r.rest(1, KeyTrouble::Limit, now);
+        assert_eq!(r.first_ready(now), None);
+        assert_eq!(r.start_at(now), 0, "a new call tries the main key, as without backups");
+        r.settle(1);
+        r.rest(1, KeyTrouble::Limit, now);
+        assert_eq!(r.rotate_to(now), 1, "a fresh session tries the key in use");
+        assert_eq!(r.fail_over(1, QUOTA, &mut Vec::new(), now), None, "and the call ends as before when it fails");
+    }
+
+    #[test]
+    fn rest_times_are_shared_by_every_call() {
+        let table = RestTable::default();
+        let keys = vec!["test-key-a".to_string(), "test-key-b".to_string()];
+        let one = KeyRing::with_table(&keys, table.clone());
+        let now = Instant::now();
+        one.fail_over(0, QUOTA, &mut Vec::new(), now);
+        let next_call = KeyRing::with_table(&keys, table);
+        assert_eq!(next_call.start_at(now), 1);
+    }
+
+    #[test]
+    fn only_a_failure_of_the_key_moves_to_another() {
+        for why in [
+            QUOTA,
+            "gemini server error: {\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\"}",
+            "gemini ws closed before setup: Some(CloseFrame { code: Error, reason: \"You exceeded your current quota\" })",
+            "gemini setup error: {\"code\":429,\"message\":\"invalid argument: quota exceeded\"}",
+        ] {
+            assert_eq!(KeyTrouble::of(why), Some(KeyTrouble::Limit), "{why}");
+        }
+        assert_eq!(KeyTrouble::of("gemini setup error: {\"code\":400,\"message\":\"API key not valid.\"}"), Some(KeyTrouble::Key));
+        for why in [
+            "gemini live ws connect timeout after 12s",
+            "gemini rotate connect: IO error: Connection reset by peer",
+            "gemini rotate timed out after 10s",
+            "gemini ws closed (none) before setup",
+        ] {
+            assert_eq!(KeyTrouble::of(why), Some(KeyTrouble::Line), "{why}");
+        }
+        for why in [
+            "gemini ws closed before setup: models/gemini-x is not found for API version v1beta, or is not supported for bidiGenerateContent",
+            "gemini setup error: {\"code\":400,\"message\":\"Invalid JSON payload received. Unknown name \\\"behavior\\\"\"}",
+        ] {
+            assert_eq!(KeyTrouble::of(why), None, "{why}");
+        }
+    }
+}
