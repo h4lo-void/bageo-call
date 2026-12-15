@@ -7025,3 +7025,19 @@
         assert_eq!(alone.len(), 1);
         assert_eq!(alone[0].0, "user");
     }
+
+    /// A connection's error is logged and passed on without the key, as
+    /// written and as the address carries it.
+    #[test]
+    fn a_connection_error_never_carries_the_key() {
+        for key in ["test-fake-key-0001", "test fake/key+0002"] {
+            let url = ws_url(key);
+            let in_url = url.split_once("key=").unwrap().1;
+            let e = format!("HTTP error: 400 Bad Request at {url} (key {key})");
+            for out in [without_key(&e, key), without_key(&without_key(&e, in_url), key)] {
+                assert!(!out.contains(key) && !out.contains(in_url), "{out}");
+                assert!(out.contains("HTTP error: 400"), "{out}");
+            }
+        }
+        assert_eq!(without_key("ws closed", ""), "ws closed");
+    }

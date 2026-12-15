@@ -477,7 +477,10 @@ pub async fn speak_lines_coded(
                 connected = Some(ws);
                 break;
             }
-            Ok(Err(e)) if attempt == 1 => bail!("cannot reach Gemini: {e:#}"),
+            Ok(Err(e)) if attempt == 1 => bail!(
+                "cannot reach Gemini: {}",
+                without_key(&format!("{e:#}"), key)
+            ),
             Err(_) if attempt == 1 => bail!("connecting to Gemini timed out"),
             _ => tokio::time::sleep(Duration::from_millis(500)).await,
         }
@@ -4196,7 +4199,8 @@ async fn open_live_with_history(
     }
     let (ws, _) = match tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url)).await {
         Ok(Ok(x)) => x,
-        Ok(Err(e)) => bail!("gemini rotate connect: {e:#}"),
+        // The address carries the key (`key=`, as encoded there).
+        Ok(Err(e)) => bail!("gemini rotate connect: {}", without_key(&format!("{e:#}"), url.split_once("key=").map_or("", |(_, k)| k))),
         Err(_) => bail!("gemini rotate connect timeout"),
     };
     let (mut sink, mut stream) = ws.split();
@@ -5791,6 +5795,21 @@ fn ws_url(api_key: &str) -> String {
     format!("{WS_BASE}?key={}", urlencoding_key(api_key.trim()))
 }
 
+/// `text` (the error of a connection on `key`) with the key cut out, as
+/// written and as the address carries it, before it is logged or passed on.
+fn without_key(text: &str, key: &str) -> String {
+    let key = key.trim();
+    if key.is_empty() {
+        return text.to_string();
+    }
+    let mut out = text.replace(key, "***");
+    let in_url = urlencoding_key(key);
+    if in_url != key {
+        out = out.replace(&in_url, "***");
+    }
+    out
+}
+
 fn urlencoding_key(k: &str) -> String {
     k.chars()
         .map(|c| match c {
@@ -6202,16 +6221,35 @@ pub async fn run_session(
         let (ws, resp) = match tokio::time::timeout(connect_limit, connect_fut).await {
             Ok(Ok(x)) => x,
             Ok(Err(e)) => {
-                let why = format!("gemini live ws connect: {e:#}");
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "connect") {
+                let why = without_key(&format!("gemini live ws connect: {e:#}"), keys.key(key_at));
+                if let Some(next) = switch_key(
+                    &keys,
+                    key_at,
+                    &why,
+                    &mut keys_tried,
+                    open_by,
+                    serial,
+                    "connect",
+                ) {
                     key_at = next;
                     continue 'connect;
                 }
                 bail!("{why}")
             }
             Err(_) => {
-                let why = format!("gemini live ws connect timeout after {}s", connect_limit.as_secs());
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "connect") {
+                let why = format!(
+                    "gemini live ws connect timeout after {}s",
+                    connect_limit.as_secs()
+                );
+                if let Some(next) = switch_key(
+                    &keys,
+                    key_at,
+                    &why,
+                    &mut keys_tried,
+                    open_by,
+                    serial,
+                    "connect",
+                ) {
                     key_at = next;
                     continue 'connect;
                 }
