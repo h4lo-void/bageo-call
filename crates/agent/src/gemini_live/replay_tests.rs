@@ -1942,6 +1942,82 @@ async fn replay_errand_every_routable_destination_reaches_both_transcribers() {
     eprintln!("SETUP_CHECKS|{count}");
 }
 
+/// What the model is given on an errand keeps the owner's side whatever the
+/// language: the owner's details are the owner's to give (the name set; a
+/// phone number not given, for ask_owner), and no list of what the other side
+/// asks (2.7.1: the AI asked the restaurant for the booking name).
+#[tokio::test]
+async fn replay_errand_setup_keeps_the_owners_side_in_six_languages() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("abroad", false);
+    for cc in ["tw", "us", "es", "jp", "kr", "eg"] {
+        let script = crate::errands::replay_script(&store, &crate::phone_region::routing_example(cc), cc).await;
+        let opts = errand_opts(&store, "abroad");
+        let lang = opts.errand.as_ref().unwrap().script_lang();
+        let prompt = sent_prompt(&setup_for(Opts { callback: true, server_vad: true, system: Some(script), ..opts }).await);
+        let line = |code: &str| {
+            let words = crate::place_habits::code_words(code);
+            prompt.lines().find(|l| l.trim_start().starts_with("- ") && l.contains(words)).map(str::to_string)
+        };
+        eprintln!("REPLAY errand_owner_side cc={cc} lang={} name={:?} phone={:?}", lang.code(), line("name"), line("phone"));
+        assert!(line("name").is_some_and(|l| l.contains("王小明")), "{cc}:\n{prompt}");
+        assert!(line("phone").is_some_and(|l| l.contains("not given")), "{cc}:\n{prompt}");
+        assert!(!prompt.contains("They usually ask about"), "{cc}:\n{prompt}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The text of every clientContent turn sent on connection `conn`.
+fn client_texts(fake: &Fake, conn: usize) -> Vec<String> {
+    fake.of(conn, "clientContent")
+        .iter()
+        .map(|v| {
+            v.pointer("/clientContent/turns")
+                .and_then(Value::as_array)
+                .map(|turns| {
+                    turns
+                        .iter()
+                        .flat_map(|t| t["parts"].as_array().cloned().unwrap_or_default())
+                        .filter_map(|p| p["text"].as_str().map(str::to_string))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// An errand where the other side goes quiet: the nudge it gets is the
+/// errand's own, never one written for a call that came in ("The caller has
+/// been quiet…", in any language): the AI placed this call and must not be
+/// told the other side called it.
+#[tokio::test]
+async fn replay_errand_quiet_line_gets_the_errands_own_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(errand_opts(&store, "replay-errand"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    fast_clock();
+    let (r, force) = call.end_within(Duration::from_secs(120)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("errand_quiet_note", &fake, &r, force);
+    let texts = client_texts(&fake, 0);
+    eprintln!("REPLAY errand_quiet_note texts={texts:?}");
+    assert!(texts.len() >= 2, "the opening and a nudge: {texts:?}");
+    for lang in crate::locale::ALL {
+        let p = crate::prompts::pack(lang);
+        for answering in [&p.kick_idle, &p.kick_stall_idle, &p.kick_repeat, &p.kick_cold, &p.kick_ivr, &p.kick_resume] {
+            let core = answering.trim();
+            assert!(texts.iter().all(|t| !t.contains(core)), "{lang:?} answering note on an errand: {core}");
+        }
+    }
+    assert!(texts.iter().all(|t| !t.to_lowercase().contains("the caller")), "{texts:?}");
+}
+
 #[tokio::test]
 async fn replay_errand_local_farewell_after_a_reservation() {
     let _one = ONE_AT_A_TIME.lock().await;
