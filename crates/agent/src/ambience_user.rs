@@ -1156,14 +1156,18 @@ mod tests {
     /// (16-bit WAV here; IMA ADPCM packs four times as much in the same size).
     #[test]
     fn decoding_stops_past_ten_minutes() {
+        // The length limit alone: a busy test machine can take longer than the
+        // upload's decode time ([`DECODE_LIMIT`], tested on its own above), so
+        // these decodes get an hour.
+        let roomy = || Limits { until: std::time::Instant::now() + std::time::Duration::from_secs(3600), packets: MAX_PACKETS };
         let long = room(MAX_SECS + 5.0, 8_000, 1, 5);
-        assert_eq!(make_bed(wav(&long, 8_000, 1)), Err(Refused::TooLong));
+        assert_eq!(bed_within(wav(&long, 8_000, 1), roomy()), Err(Refused::TooLong));
         let pcm: Vec<u8> = long.iter().flat_map(|s| s.to_le_bytes()).collect();
         let packed = crate::adpcm::encode_wav(&pcm, 8_000);
         assert!(packed.len() * 3 < pcm.len());
-        assert_eq!(make_bed(Bytes::from(packed)), Err(Refused::TooLong));
+        assert_eq!(bed_within(Bytes::from(packed), roomy()), Err(Refused::TooLong));
         let ten_min = room(MAX_SECS, 8_000, 1, 6);
-        assert!(make_bed(wav(&ten_min, 8_000, 1)).is_ok());
+        assert!(bed_within(wav(&ten_min, 8_000, 1), roomy()).is_ok());
     }
 
     #[test]
