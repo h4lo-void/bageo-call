@@ -87,7 +87,7 @@
     ],
     "auto_language_note": [
       "",
-      "[Caller speaks another language] Answer the caller's first sentence in its language at once, then keep it; switch only on a system note or when asked (any number), not for a hello or stray word; never mix. Never say you can't speak it. Hokkien/Hakka→Mandarin; Cantonese sentences→follow. All rules hold in it, a bank checking a card charge too; it beats language rules above."
+      "[Caller speaks another language] Answer the caller's first whole sentence in its language at once; switch only on a system note or when asked (any number), not for a hello or stray word; never mix. Never say you can't speak it. Hokkien/Hakka→Mandarin; Cantonese sentences→follow. All rules hold in it, a bank checking a card charge too; it beats language rules above."
     ],
     "cantonese_call_note": [
       "",

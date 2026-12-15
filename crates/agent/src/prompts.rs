@@ -2418,7 +2418,8 @@ mod tests {
     /// call can get (as the owner or the assistant, before and after it is
     /// judged sales / scam and in the slimmed stall session, a call-back, an
     /// errand), in each language the instructions are written in: the opening
-    /// is a guess, the caller's first whole sentence decides at once, and no
+    /// is a guess, the caller's first whole clear sentence decides at once (a
+    /// hello, "OK" or a few words before it do not, as in lang_lock), and no
     /// language the caller speaks is declined. Nothing else in those prompts
     /// says a caller's language may go unanswered. An opening in another
     /// language leaves the rest to that rule instead of saying it again.
@@ -2426,9 +2427,9 @@ mod tests {
     fn the_call_language_rule_lets_the_first_sentence_decide_and_declines_no_language() {
         let first_turn = |lang: Lang| -> String {
             if zh_ins(lang) {
-                zh_text(lang, "你這一句就直接用他的語言回，不用等系統提示".to_string())
+                zh_text(lang, "一整句清楚的別種語言，你這一句就直接用他的語言回，不用等系統提示".to_string())
             } else {
-                "Answer the caller's first sentence in its language at once".to_string()
+                "Answer the caller's first whole sentence in its language at once".to_string()
             }
         };
         let none_declined = |lang: Lang| -> String {
@@ -2438,9 +2439,16 @@ mod tests {
                 "Never say you can't speak it".to_string()
             }
         };
+        let hello_keeps = |lang: Lang| -> String {
+            if zh_ins(lang) {
+                zh_text(lang, "在那之前他只打招呼（喂、Hello、OK 這類，哪種語言的都一樣）、回幾個字或在句子裡夾外文詞，都照開場的語言講".to_string())
+            } else {
+                "not for a hello or stray word".to_string()
+            }
+        };
         for lang in locale::ALL {
             let rule = pack(lang).auto_language_note.trim().to_string();
-            assert!(rule.contains(&first_turn(lang)) && rule.contains(&none_declined(lang)), "{lang:?}: {rule}");
+            assert!(rule.contains(&first_turn(lang)) && rule.contains(&none_declined(lang)) && rule.contains(&hello_keeps(lang)), "{lang:?}: {rule}");
             for assistant in [false, true] {
                 for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
                     let mut c = ctx(lang, assistant, stall);

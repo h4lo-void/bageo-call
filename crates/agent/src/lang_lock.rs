@@ -7,12 +7,14 @@
 //! the main language of the SIM that took it, a local way of answering's, and
 //! the languages people of the SIM's country or the number's country speak
 //! ([CallLanguage::with_base]). The call moves between them on one clear turn of
-//! the caller's ([crate::urgency::read_language]). The caller's first turn that
-//! has content, when it is one whole clear sentence in a single other language,
-//! moves the call there at once. The model reads the same rule in the call's
-//! prompt (`auto_language_note` in every session that follows the caller:
-//! answered, stalled, rotated, dialed): it answers that sentence in the
-//! caller's language itself, since a note can only reach its next reply.
+//! the caller's ([crate::urgency::read_language]). The caller's first whole
+//! sentence read clearly, when it is in a single other language, moves the
+//! call there at once; a greeting, a few words or a line not read clearly
+//! before it do not use that up. The model reads the same rule in the call's
+//! prompt (`auto_language_note`) and answers that sentence in the caller's
+//! language itself. Before it, the AI answering a few words of the caller's
+//! in their language ("Is Alex there?") is not reminded back
+//! ([CallLanguage::follows_caller]); a greeting or a word or two still is.
 //! After that, any other language only when it is certain the caller speaks
 //! it: two turns in a row of whole, clear sentences
 //! in it, or a plain request ("Can you speak English?", 「可以講中文嗎」,
@@ -98,9 +100,12 @@ pub struct CallLanguage {
     /// The first caller turn was transcribed as a whole line in the opening's
     /// language. The next caller turn can excuse a matching reply once.
     opening_heard_at: Option<u32>,
-    /// A caller turn has passed the short-word and greeting filters. Only the
-    /// first such turn may move the call on one sentence outside the base.
+    /// A caller turn was a whole sentence read clearly. Only the first such
+    /// turn may move the call on one sentence outside the base.
     content_seen: bool,
+    /// The caller's last turn came before [Self::content_seen] and moved
+    /// nothing, but its words ("Is Alex there?") read as this language.
+    unsure_first: Option<Spoken>,
     /// Chinese is held in this variant (the prompt's when it is Chinese).
     zh: Lang,
     ai_turns: u32,
@@ -131,6 +136,7 @@ impl CallLanguage {
             settled: false,
             opening_heard_at: None,
             content_seen: false,
+            unsure_first: None,
             zh,
             ai_turns: 0,
             drift_notes: 0,
@@ -270,16 +276,17 @@ impl CallLanguage {
     /// changed. A plain request for a language takes the call there at once; a
     /// turn in two scripts is read part by part, in order.
     ///
-    /// The first turn that has content (it passed the short-word and greeting
-    /// filters) moves the call at once when it is one whole clear sentence in a
-    /// single language, the call is still the opening's guess, and following
-    /// others is on. Five things do not: a later turn (two in a row, as before);
+    /// The first turn that has content (a whole sentence read clearly, not a
+    /// greeting or a few words) moves the call at once when it is in a single
+    /// language, the call is still the opening's guess, and following others
+    /// is on. Five things do not: a later turn (two in a row, as before);
     /// two languages in one turn ([script_parts]); a turn that is only the
     /// carrier's warning (never passed here: [crate::gemini_live] keeps those
     /// out); a greeting or a word or two; the setting `reply_in_caller_language`
     /// off. A language this cannot read (Taiwanese, Hakka) is not switched to.
     pub fn caller_turn(&mut self, said: &str) -> Option<Spoken> {
         self.turns += 1;
+        self.unsure_first = None;
         let before = self.now;
         let asked = asks_for_language(said).map(|l| self.requested(l)).filter(|s| self.may_take(*s));
         self.asked = asked;
@@ -302,7 +309,6 @@ impl CallLanguage {
             return None;
         }
         let opening_guess = !self.content_seen && !self.settled;
-        self.content_seen = true;
         // Whole clear sentences outside the base, in this turn: two different
         // languages in one turn are no evidence for either.
         let mut outside: Option<Spoken> = None;
@@ -336,6 +342,13 @@ impl CallLanguage {
                 self.pending_turn = self.turns;
             }
             None => {}
+        }
+        // Only a whole sentence read clearly is the first turn with content: a few
+        // words or a line not read clearly before it leave the opening a guess.
+        if whole_sentence(said) && (outside.is_some() || mixed || self.settled) {
+            self.content_seen = true;
+        } else if opening_guess && self.follow_others && !self.settled && self.now == before {
+            self.unsure_first = self.unsure_line(said);
         }
         if opening_guess && self.follow_others && self.now == before && self.heard_caller(said) == Some(before) {
             self.opening_heard_at = Some(self.turns);
@@ -523,14 +536,27 @@ impl CallLanguage {
 
     /// The AI answers in `to`, the language of the caller's whole clear
     /// sentence that waits for a second one (in their last turn, or in their
-    /// late words), while the call is still in the opening's guess: the caller
-    /// has not spoken its language yet. Once they have, one line of another
+    /// late words), or of the few words they said before their first whole one
+    /// ([Self::unsure_line]), while the call is still in the opening's guess:
+    /// the caller has not spoken its language yet. Once they have, one line of another
     /// language may be misheard, and the AI is told until a second one comes.
     fn follows_caller(&self, late: &str, to: Spoken) -> bool {
         if !self.follow_others || self.settled {
             return false;
         }
-        self.pending == Some(to) || self.late_pending(late) == Some(to)
+        self.pending == Some(to) || self.unsure_first == Some(to) || self.late_pending(late) == Some(to)
+    }
+
+    /// The language of a caller line that came before their first whole clear
+    /// sentence and moved nothing ("Is Alex there?", 「田中さんは？」): one
+    /// script, three words or letters at least besides greetings and "yes",
+    /// none of it in the call's language.
+    fn unsure_line(&self, said: &str) -> Option<Spoken> {
+        if script_parts(said).len() != 1 || content_words(said) < SHORT_TURN_WORDS {
+            return None;
+        }
+        let heard = Spoken::Lang(self.same_variant(crate::urgency::read_language(said)?.lang));
+        (heard != self.now && self.may_take(heard)).then_some(heard)
     }
 
     /// The language the caller's late words would move the call to, or leave
@@ -927,6 +953,19 @@ fn latin_words(said: &str) -> usize {
 /// Latin words plus Chinese, Japanese and Korean letters in `said`.
 fn words_or_letters(said: &str) -> usize {
     cjk_letters(said) + latin_words(said)
+}
+
+/// [words_or_letters] besides hellos and one-word answers ([greeting_only]).
+fn content_words(said: &str) -> usize {
+    let mut rest = said.to_lowercase();
+    for g in *CJK_GREETINGS {
+        rest = rest.replace(g, " ");
+    }
+    let latin = rest
+        .split(|c: char| !c.is_alphabetic() && c != '\'')
+        .filter(|w| !w.is_empty() && !LATIN_GREETINGS.contains(w) && latin_words(w) == 1)
+        .count();
+    cjk_letters(&rest) + latin
 }
 
 /// Chinese characters (Japanese kanji too) in said.
@@ -2773,5 +2812,119 @@ mod first_content_turn {
             el.caller_turn("Sorry, we speak English here, how many guests are coming?"),
             Some(Spoken::Lang(Lang::En))
         );
+    }
+}
+
+/// Most calls are local: the caller speaks the owner's language, with a hello
+/// of any kind, "OK", a word or two or a foreign word in a sentence. None of it
+/// moves the call or lets the AI leave its language; only a whole sentence
+/// read clearly, the same one the prompt tells the model to follow, decides.
+#[cfg(test)]
+mod local_calls {
+    use super::*;
+
+    const EN_REPLY: &str = "Okay, just leave it at the front desk, thank you so much.";
+
+    /// A Taiwan owner (Traditional Chinese), a Japan owner and a Mexico owner
+    /// (Spanish): what local callers say first or in passing, and the AI's
+    /// reply in the call's language.
+    fn local() -> [(Lang, &'static [&'static str], &'static str); 3] {
+        [
+            (
+                Lang::ZhTw,
+                &["Hello?", "Hello 你好", "OK", "喂？hello", "我要訂 table", "那個 order 好了沒", "好", "對對", "OK，thank you", "Hi，請問是 Alex 嗎？"],
+                "好啊，你說，我在聽。",
+            ),
+            (
+                Lang::Ja,
+                &["もしもし", "もしもし、Hello?", "OK", "はい", "このorder、まだですか？", "予約のcancelをお願いしたいんですが"],
+                "はい、分かりました。どういったご用件でしょうか。",
+            ),
+            (
+                Lang::Es,
+                &["¿Bueno?", "OK", "Bueno, sí", "Hola, ¿qué tal?", "Ok, gracias", "Sí, OK, quiero hacer una reserva para el sábado."],
+                "Claro, dígame, ¿para cuántas personas sería la reserva?",
+            ),
+        ]
+    }
+
+    #[test]
+    fn local_callers_keep_the_call_and_the_ai_in_its_language() {
+        crate::locales_store::testing::use_builtin();
+        for (lang, lines, reply) in local() {
+            // Each line as the caller's first, and all of them in one call.
+            for said in lines {
+                let mut c = CallLanguage::new(lang, lang);
+                assert_eq!(c.caller_turn(said), None, "{lang:?}: {said}");
+                assert_eq!(c.lang(), Some(lang), "{lang:?}: {said}");
+                assert_eq!(c.ai_turn(reply, true), None, "{lang:?}: {said} -> {reply}");
+                // The AI leaving for English on them is still told, back to the call's language.
+                let mut c = CallLanguage::new(lang, lang);
+                c.caller_turn(said);
+                let d = c.ai_turn(EN_REPLY, true).map(|d| (d.ai, d.call));
+                assert_eq!(d, Some((Lang::En, lang)), "{lang:?}: {said} -> English");
+                let mut c = CallLanguage::new(lang, lang);
+                let d = c.ai_turn_after(EN_REPLY, said, true).map(|d| (d.ai, d.call));
+                assert_eq!(d, Some((Lang::En, lang)), "{lang:?}: late {said} -> English");
+            }
+            let mut c = CallLanguage::new(lang, lang);
+            for said in lines {
+                assert_eq!(c.caller_turn(said), None, "{lang:?}: {said}");
+                assert_eq!(c.ai_turn(reply, true), None, "{lang:?}: {said} -> {reply}");
+            }
+            assert_eq!(c.lang(), Some(lang), "{lang:?}");
+        }
+    }
+
+    /// A few words of another language before the caller's first whole
+    /// sentence ("Is Alex there?"): the call stays a guess. The AI answering
+    /// them in their language is not told back; the whole sentence after them
+    /// still moves the call at once. English, Spanish, Japanese, Korean.
+    #[test]
+    fn a_few_words_in_another_language_first_bring_no_reminder_back() {
+        crate::locales_store::testing::use_builtin();
+        let cases = [
+            ("Is Alex there?", EN_REPLY, "I'm calling about the package for your office today.", Lang::En),
+            (
+                "¿Está Alex ahí?",
+                "Sí, claro, puede dejar el paquete en la portería, muchas gracias.",
+                "Le llamo de la empresa de mensajería por un paquete para el señor.",
+                Lang::Es,
+            ),
+            (
+                "田中さんは？",
+                "はい、どちら様でしょうか。お荷物の件ですか？",
+                "すみません、宅配便です。今ご自宅にいらっしゃいますか？",
+                Lang::Ja,
+            ),
+            (
+                "사장님요?",
+                "네, 지금 집에 없어서요. 경비실에 맡겨 주세요.",
+                "택배 기사입니다. 집에 계시면 문 앞에 놓아 드릴까요?",
+                Lang::Ko,
+            ),
+        ];
+        for (short, reply, whole, lang) in cases {
+            let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw);
+            assert_eq!(c.caller_turn(short), None, "{short}");
+            assert_eq!(c.lang(), Some(Lang::ZhTw), "{short}");
+            assert_eq!(c.ai_turn(reply, true), None, "{short} -> {reply}");
+            assert_eq!(c.caller_turn(whole), Some(Spoken::Lang(lang)), "{short} then {whole}");
+            assert_eq!(c.ai_turn(reply, true), None, "{whole} -> {reply}");
+            // A third language is still a drift.
+            let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw);
+            c.caller_turn(short);
+            let other = if lang == Lang::En { "Sí, claro, puede dejar el paquete en la portería, muchas gracias." } else { EN_REPLY };
+            assert!(c.ai_turn(other, true).is_some(), "{short} -> {other}");
+            // Once the caller spoke the call's language, the same words carry nothing.
+            let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw);
+            c.caller_turn("你好，我是快遞，你的包裹要放哪裡？");
+            c.caller_turn(short);
+            assert!(c.ai_turn(reply, true).is_some(), "settled: {short} -> {reply}");
+            // With `reply_in_caller_language` off, nothing is followed.
+            let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw).following_others(false);
+            c.caller_turn(short);
+            assert!(c.ai_turn(reply, true).is_some(), "off: {short} -> {reply}");
+        }
     }
 }
