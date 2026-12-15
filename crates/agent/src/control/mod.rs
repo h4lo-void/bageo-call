@@ -1145,14 +1145,19 @@ impl Controller {
         })
     }
 
-    /// The owner's answer to the AI's question (q: the one open in the chat),
-    /// or to the AI on the line when none is open: the same as answering on
-    /// the web console (errands::say); whichever comes first counts.
+    /// The owner's answer to the AI's question (q: the one open in the chat;
+    /// else the card open on the call, asked on the console or the phone), or
+    /// to the AI on the line when none is open: the same as answering on the
+    /// web console (errands::say); whichever comes first counts. Without the
+    /// card's id the words would wait as an instruction until it closes.
     fn answer_with(&self, chat: &str, q: Option<OpenQuestion>, text: &str) -> Outcome {
         let (errand, qid) = match q.or_else(|| self.open_question(chat)) {
             Some(q) => (q.errand, Some(q.id)),
             None => match self.errand_ref(chat, "", |e| e.status == errands::ON_CALL) {
-                Ok(id) => (id, None),
+                Ok(id) => {
+                    let card = errands::open_question_id(&self.state.errands, &id);
+                    (id, card)
+                }
                 Err(o) => return o,
             },
         };
@@ -1744,6 +1749,73 @@ mod p1_11_tests {
             reply_to_bot: true,
             direct: false,
         }
+    }
+
+    /// The AI asked on the console or the phone (not in this chat): an answer
+    /// typed in the chat answers that open card, instead of waiting behind it
+    /// as an instruction while the chat says it went.
+    #[tokio::test]
+    async fn a_chat_answer_answers_the_card_open_on_the_call() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let (sink, mut ph) = crate::callback::test_socket::phone_socket().await;
+        rig.state
+            .control
+            .register_client("pixel-ctrl-card".into(), sink)
+            .await;
+        let now = errands::now_of(&rig.state).await;
+        let mut rt = (*now.rt).clone();
+        rt.gemini_live_enabled = true;
+        rt.gemini_api_key = "test-key".into();
+        let env = errands::Env {
+            phones: vec![errands::PhoneView {
+                serial: "pixel-ctrl-card".into(),
+                normal: false,
+                busy: false,
+                sims: vec![(1, "tw".into())],
+            }],
+            rt: &rt,
+            ..errands::env_of(&rig.state, &now)
+        };
+        let created = errands::create(&env, &json!({"number": "0223459207", "task": "訂位"}))
+            .await
+            .unwrap();
+        let _ = crate::callback::test_socket::next_json(&mut ph, Duration::from_secs(2))
+            .await
+            .unwrap();
+        let hooks = rig.state.errands.attach_call(&created.id, "rec-ctrl-card");
+        hooks.picked_up();
+        // The owner watches the call on the console: the AI's question opens a card there.
+        rig.state.errands.live_view(&created.id, 0).unwrap();
+        let h = hooks.clone();
+        let ask = tokio::spawn(async move {
+            h.ask_within(
+                &json!({"question": "Window seat?", "options": ["yes", "no"]}),
+                Duration::from_secs(3),
+            )
+            .await
+        });
+        let mut open = None;
+        for _ in 0..100 {
+            open = errands::open_question_id(&rig.state.errands, &created.id);
+            if open.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(open.is_some(), "the card is open");
+        assert!(
+            c.open_question(&chat_key).is_none(),
+            "never shown in this chat"
+        );
+        let out = c
+            .perform(&rt, &chat_key, Action::Answer { text: "yes".into() })
+            .await;
+        assert!(matches!(out, Outcome::Answered), "{out:?}");
+        let res = ask.await.unwrap();
+        assert_eq!(res["answer"].as_str(), Some("yes"), "{res}");
+        assert!(errands::open_question_id(&rig.state.errands, &created.id).is_none());
     }
 
     #[tokio::test]

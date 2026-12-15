@@ -6786,6 +6786,11 @@ pub async fn delete(env: &Env<'_>, id: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The id of the question card open on errand `id`'s call, while one is.
+pub fn open_question_id(store: &ErrandStore, id: &str) -> Option<String> {
+    store.live().get(id)?.pending.as_ref().map(|p| p.id.clone())
+}
+
 /// `POST …/{id}/say`: the owner's words to the AI on the call. With a
 /// `question_id`, the answer to that waiting question. Without one, an
 /// instruction, even while a question card is open — the card stays open.
