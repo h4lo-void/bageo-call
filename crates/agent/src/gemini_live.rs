@@ -6267,7 +6267,7 @@ pub async fn run_session(
         if let Err(e) = send_text_before_deadline(
             &mut sink,
             setup.to_string(),
-            tokio::time::Instant::now() + SETUP_SEND_TIMEOUT,
+            tokio::time::Instant::now() + key_try_limit(open_by, SETUP_SEND_TIMEOUT),
             "gemini setup send",
         )
         .await
