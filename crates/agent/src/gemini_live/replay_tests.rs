@@ -5036,6 +5036,377 @@ async fn replay_e24_drift_reminder_stops_at_three() {
     assert!(!force);
 }
 
+// ------------------------------------------------------------ the caller's language from the first reply
+
+/// A caller from abroad and the AI's first answer, in the caller's language:
+/// what they say first (one whole sentence), the AI's reply, a second line of
+/// each, and how the Chinese notes name the language.
+struct ForeignCaller {
+    first: &'static str,
+    reply: &'static str,
+    second: &'static str,
+    reply_2: &'static str,
+    zh_name: &'static str,
+}
+
+/// English, Spanish, Japanese, Korean, French, German and Thai callers.
+const FOREIGN_CALLERS: [ForeignCaller; 7] = [
+    ForeignCaller {
+        first: "Hello, this is the bank calling about a charge on your credit card today.",
+        reply: "Okay, which charge are you talking about, and how much was it?",
+        second: "It was a payment of two hundred dollars at an online store this morning.",
+        reply_2: "I see, and what would you like me to do about that payment?",
+        zh_name: "英文",
+    },
+    ForeignCaller { first: ES_1, reply: "Sí, claro, puede dejarlo en la portería y lo recojo después.", second: ES_2, reply_2: "Perfecto, muchas gracias por avisarme, lo recojo esta tarde.", zh_name: "西班牙文" },
+    ForeignCaller {
+        first: JA_SENTENCE,
+        reply: JA_AI,
+        second: "では、管理人室に預けておきますので、よろしくお願いします。",
+        reply_2: "はい、分かりました。後で取りに行きますので、よろしくお願いします。",
+        zh_name: "日文",
+    },
+    ForeignCaller {
+        first: "택배 기사입니다. 내일 오전에 집에 계세요?",
+        reply: "네, 오전에는 집에 있을 거예요. 감사합니다.",
+        second: "그럼 내일 오전에 다시 가져다 드리겠습니다.",
+        reply_2: "좋습니다. 내일 오전에 뵙겠습니다.",
+        zh_name: "韓文",
+    },
+    ForeignCaller {
+        first: "Bonjour, j'ai un colis pour monsieur, je peux le laisser au gardien ?",
+        reply: "D'accord, vous pouvez le laisser au gardien, je le récupère ce soir.",
+        second: "Très bien, je le dépose chez le gardien dans cinq minutes.",
+        reply_2: "Merci beaucoup, je passerai le chercher ce soir.",
+        zh_name: "法文",
+    },
+    ForeignCaller {
+        first: "Guten Tag, ich habe ein Paket für Sie und stehe gerade vor der Tür.",
+        reply: "Gut, legen Sie es bitte beim Nachbarn ab, ich hole es heute Abend.",
+        second: "Alles klar, dann gebe ich das Paket beim Nachbarn im ersten Stock ab.",
+        reply_2: "Vielen Dank, ich hole es heute Abend dort ab.",
+        zh_name: "德文",
+    },
+    ForeignCaller {
+        first: "สวัสดีครับผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ",
+        reply: "ได้ค่ะ ฝากไว้ที่นิติบุคคลได้เลยค่ะ ขอบคุณค่ะ",
+        second: "ครับ ผมจะฝากพัสดุไว้ที่นิติบุคคลนะครับ",
+        reply_2: "ได้ค่ะ เดี๋ยวจะลงไปรับพัสดุนะคะ ขอบคุณค่ะ",
+        zh_name: "泰",
+    },
+];
+
+const ZH_SWITCH_MARK: &str = "對方現在改講";
+const ZH_DRIFT_MARK: &str = "你剛剛那句換成別的語言了";
+
+/// The prompt an owner who speaks Traditional Chinese gets, answering as the
+/// owner, with the setting `reply_in_caller_language` at its default (on).
+fn owner_zh_prompt(stall: StallPrompt) -> String {
+    crate::prompts::build(&owner_ctx(stall))
+}
+
+/// A number of the SIM's own country, the SIM set to Traditional Chinese, its
+/// country speaking English and Spanish (a US number on a US SIM): the call
+/// opens in Chinese.
+fn owner_zh_plan() -> CallLangPlan {
+    use crate::locale::Lang;
+    CallLangPlan {
+        prompt_lang: Some(Lang::ZhTw),
+        sim_lang: Some(Lang::ZhTw),
+        base_langs: vec![Lang::ZhTw, Lang::En, Lang::Es],
+        ..CallLangPlan::default()
+    }
+}
+
+/// The session tells the model, before its first reply, to answer the
+/// caller's first whole sentence in the caller's language (not to wait for a
+/// note), and never to say it cannot speak or understand a language.
+fn assert_first_reply_follows(prompt: &str, label: &str) {
+    assert!(prompt.contains("你這一句就直接用他的語言回，不用等系統提示"), "{label}: the first sentence decides: {prompt}");
+    assert!(prompt.contains("不要說自己不會講、講不好或聽不懂那種語言"), "{label}: no language is declined: {prompt}");
+    let rest = prompt.replace(crate::prompts::pack(crate::locale::Lang::ZhTw).auto_language_note.trim(), "");
+    assert!(!rest.contains("外語聽不懂") && !rest.contains("聽不懂外語"), "{label}: nothing says a foreign caller may not be understood: {rest}");
+}
+
+fn notes_on(fake: &Fake, conn: usize, mark: &str) -> Vec<String> {
+    fake.of(conn, "clientContent").iter().map(cc_text).filter(|t| t.contains(mark)).collect()
+}
+
+/// One caller turn in the transcript, the AI's answer in `reply`, so both
+/// language checks run on this connection's `n`th turn.
+fn said_and_answered(script: &mut Vec<Step>, n: usize, said: &str, reply: &str) {
+    script.push(Step::Await("realtimeInput.activityEnd", n));
+    script.push(Step::Send(in_text(said)));
+    script.push(Step::Send(model_audio(200)));
+    script.push(Step::Send(out_text(reply)));
+    script.push(Step::Send(turn_complete()));
+}
+
+/// An answered call opened in Chinese: the caller's first whole sentence is in
+/// their language, and so is the AI's first reply. The call moves at once, no
+/// reminder pulls the AI back to Chinese, and the prompt it answered from let it
+/// follow that sentence.
+#[tokio::test]
+async fn replay_first_reply_is_in_the_callers_language() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    for c in &FOREIGN_CALLERS {
+        reset_refused_flags();
+        let mut s = opened();
+        said_and_answered(&mut s, 1, c.first, c.reply);
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts {
+            persona: true,
+            system: Some(owner_zh_prompt(StallPrompt::ListenFirst)),
+            lang_plan: owner_zh_plan(),
+            ..Opts::default()
+        });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{}: opening plays", c.zh_name);
+        call.say(caller_turn(600));
+        let switched = wait_until(|| !notes_on(&fake, 0, ZH_SWITCH_MARK).is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (r, force) = call.hang_up().await;
+        report("first_reply_language", &fake, &r, force);
+        let switches = notes_on(&fake, 0, ZH_SWITCH_MARK);
+        assert!(switched && switches.len() == 1 && switches[0].contains(c.zh_name), "{}: the first sentence moves the call: {switches:?}", c.zh_name);
+        let drift = notes_on(&fake, 0, ZH_DRIFT_MARK);
+        assert!(drift.is_empty(), "{}: a first reply in the caller's language is no drift: {drift:?}", c.zh_name);
+        assert_first_reply_follows(&sent_prompt(&fake.of(0, "setup")[0]), c.zh_name);
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// The same when the call is kept talking as a sales or scam call: the stall
+/// session (its own prompt, the stalling block) answers the caller's first
+/// sentence in their language, and its prompt has no line that lets a caller's
+/// language go unanswered.
+#[tokio::test]
+async fn replay_first_reply_is_in_the_callers_language_while_stalling() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    for c in &FOREIGN_CALLERS {
+        reset_refused_flags();
+        let mut stall_conn = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        said_and_answered(&mut stall_conn, 1, c.first, c.reply);
+        stall_conn.push(Step::Pause(400));
+        let fake = Fake::start(vec![opened(), stall_conn]).await;
+        let stall = StallCfg { system_prompt: owner_zh_prompt(StallPrompt::Full), ..stall_cfg(None, true) };
+        let call = Call::start(Opts {
+            persona: true,
+            stall: Some(stall),
+            system: Some(owner_zh_prompt(StallPrompt::ListenFirst)),
+            lang_plan: owner_zh_plan(),
+            ..Opts::default()
+        });
+        assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "{}: switched to the stall session", c.zh_name);
+        call.say(caller_turn(600));
+        let switched = wait_until(|| !notes_on(&fake, 1, ZH_SWITCH_MARK).is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (r, force) = call.hang_up().await;
+        report("first_reply_language_stall", &fake, &r, force);
+        let switches = notes_on(&fake, 1, ZH_SWITCH_MARK);
+        assert!(switched && switches.len() == 1 && switches[0].contains(c.zh_name), "{}: the first sentence moves the call: {switches:?}", c.zh_name);
+        let drift = notes_on(&fake, 1, ZH_DRIFT_MARK);
+        assert!(drift.is_empty(), "{}: a first reply in the caller's language is no drift: {drift:?}", c.zh_name);
+        let stall_prompt = sent_prompt(&fake.of(1, "setup")[0]);
+        assert!(stall_prompt.contains("陪他繞"), "{}: the stall session: {stall_prompt}", c.zh_name);
+        assert_first_reply_follows(&stall_prompt, c.zh_name);
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// After the line switches over (goAway, a fresh session with the history), the
+/// call stays in the caller's language: the fresh session's history names it,
+/// its prompt lets the AI follow the caller, and its next reply in that language
+/// is no drift.
+#[tokio::test]
+async fn replay_callers_language_holds_after_the_line_switches() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    for c in &FOREIGN_CALLERS {
+        reset_refused_flags();
+        let mut first = opened();
+        said_and_answered(&mut first, 1, c.first, c.reply);
+        first.push(Step::Pause(300));
+        first.push(Step::Send(go_away("1s")));
+        let mut second = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+        said_and_answered(&mut second, 1, c.second, c.reply_2);
+        second.push(Step::Pause(400));
+        let fake = Fake::start(vec![first, second]).await;
+        let transcript = Arc::new(StdMutex::new(String::new()));
+        let call = Call::start(Opts {
+            persona: true,
+            system: Some(owner_zh_prompt(StallPrompt::ListenFirst)),
+            lang_plan: owner_zh_plan(),
+            transcript: Some(transcript),
+            ..Opts::default()
+        });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{}: opening plays", c.zh_name);
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") >= 1).await, "{}: rotated", c.zh_name);
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(1, "realtimeInput.activityEnd") >= 1).await, "{}: the caller spoke on the fresh session", c.zh_name);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let (r, force) = call.hang_up().await;
+        report("callers_language_after_rotation", &fake, &r, force);
+        let history = cc_text(&fake.of(1, "clientContent")[0]);
+        assert!(history.contains(&format!("這通電話對方講{}", c.zh_name)), "{}: the history names the language: {history}", c.zh_name);
+        assert_first_reply_follows(&sent_prompt(&fake.of(1, "setup")[0]), c.zh_name);
+        let drift: Vec<String> = (0..2).flat_map(|n| notes_on(&fake, n, ZH_DRIFT_MARK)).collect();
+        assert!(drift.is_empty(), "{}: every reply followed the caller: {drift:?}", c.zh_name);
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// The prompt an owner gets in `lang`, answering as the owner.
+fn owner_prompt(lang: crate::locale::Lang) -> String {
+    crate::prompts::build(&crate::prompts::Ctx { lang, ..owner_ctx(StallPrompt::ListenFirst) })
+}
+
+fn owner_ctx(stall: StallPrompt) -> crate::prompts::Ctx<'static> {
+    crate::prompts::Ctx {
+        lang: crate::locale::Lang::ZhTw,
+        assistant: false,
+        owner_admits_ai: false,
+        owner: "Alex",
+        aliases: &[],
+        custom: "",
+        status: "",
+        stall,
+        knowledge: "",
+        about: None,
+        carrier_note: true,
+        auto_language: true,
+    }
+}
+
+/// A local number on a SIM of the owner's country and language: the call
+/// opens in it and it is the only base language.
+fn local_plan(lang: crate::locale::Lang) -> CallLangPlan {
+    CallLangPlan { prompt_lang: Some(lang), sim_lang: Some(lang), base_langs: vec![lang], ..CallLangPlan::default() }
+}
+
+const LANGUAGE_MARKS: [&str; 4] = [ZH_SWITCH_MARK, ZH_DRIFT_MARK, SWITCH_MARK, DRIFT_MARK];
+
+/// A call's caller lines and the AI's replies, one turn after the other; the
+/// language notes (switch or drift) it got.
+async fn local_call(lang: crate::locale::Lang, turns: &[(&str, &str)], label: &str) -> (Vec<String>, String) {
+    reset_refused_flags();
+    let mut s = opened();
+    let mut reads = Vec::new();
+    for (n, (said, reply)) in turns.iter().enumerate() {
+        said_and_answered(&mut s, n + 1, said, reply);
+        let (done, read) = tokio::sync::oneshot::channel();
+        s.push(Step::Sync(done));
+        reads.push(read);
+    }
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, system: Some(owner_prompt(lang)), lang_plan: local_plan(lang), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{label}: opening plays");
+    for read in reads {
+        call.say(caller_turn(600));
+        tokio::time::timeout(WAIT, read).await.expect("reply timed out").expect("reply was not processed");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (r, force) = call.hang_up().await;
+    report(label, &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+    let notes = LANGUAGE_MARKS.iter().flat_map(|m| notes_on(&fake, 0, m)).collect();
+    (notes, sent_prompt(&fake.of(0, "setup")[0]))
+}
+
+/// Most calls are local. A Taiwan owner's caller says "Hello?", "Hello 你好",
+/// "OK", 「喂？hello」 or Chinese with an English word in it; a Japan owner's
+/// 「もしもし」 or Japanese with an English word; a Mexico owner's "¿Bueno?" or
+/// "OK". The AI answers in the owner's language all along, and no note tells
+/// it to switch or to come back. The prompt tells it the same: a hello, "OK"
+/// or a few words never move the call. Answering a hello in English is still
+/// told, back to the call's language.
+#[tokio::test]
+async fn replay_local_callers_hellos_and_mixed_words_keep_the_call_in_its_language() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let calls: [(Lang, &[(&str, &str)], &str); 3] = [
+        (
+            Lang::ZhTw,
+            &[
+                ("Hello?", "喂，你好，請問哪位？"),
+                ("Hello 你好", "你好你好，請說。"),
+                ("OK", "嗯，你說。"),
+                ("喂？hello", "喂，我在，你說。"),
+                ("我要訂 table", "好啊，你們幾位？"),
+                ("那個 order 好了沒", "應該快好了，我等一下跟你說。"),
+            ],
+            "一整句清楚的別種語言",
+        ),
+        (
+            Lang::Ja,
+            &[
+                ("もしもし", "はい、もしもし。どちら様でしょうか。"),
+                ("もしもし、Hello?", "はい、聞こえていますよ。どうぞ。"),
+                ("OK", "はい。"),
+                ("このorder、まだですか？", "もうすぐ届くと思います。すみません。"),
+            ],
+            "not for a hello or stray word",
+        ),
+        (
+            Lang::Es,
+            &[
+                ("¿Bueno?", "Bueno, sí, dígame."),
+                ("OK", "Sí, claro."),
+                ("Ok, gracias", "De nada, ¿algo más?"),
+                ("Sí, OK, quiero hacer una reserva para el sábado.", "Claro, ¿para cuántas personas sería?"),
+            ],
+            "not for a hello or stray word",
+        ),
+    ];
+    for (lang, turns, rule) in calls {
+        let label = format!("local_caller_{}", lang.code());
+        let (notes, prompt) = local_call(lang, turns, &label).await;
+        assert!(notes.is_empty(), "{lang:?}: no language note on a local call: {notes:?}");
+        assert!(prompt.contains(rule), "{lang:?}: the prompt keeps the call on a hello: {prompt}");
+        // The AI answering their hello in English is told back.
+        let (notes, _) = local_call(lang, &[(turns[0].0, "Hi, yes, this is Alex speaking, who is calling please?")], &label).await;
+        assert!(notes.iter().any(|n| n.contains(ZH_DRIFT_MARK) || n.contains(DRIFT_MARK)), "{lang:?}: English on a hello is told: {notes:?}");
+    }
+}
+
+/// A caller of another language whose first words are only a few ("Is Alex
+/// there?", "¿Está Alex ahí?"): the call stays the opening's guess, and the AI
+/// answering them in their language gets no note back to Chinese; their whole
+/// sentence after it moves the call at once.
+#[tokio::test]
+async fn replay_a_few_words_first_bring_no_reminder_back() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let cases = [
+        (
+            "Is Alex there?",
+            "Yes, this is Alex speaking, who is calling please?",
+            "I'm calling about the package for your office today.",
+            "Okay, you can leave it at the front desk, thank you so much.",
+            "英文",
+        ),
+        ("¿Está Alex ahí?", "Sí, soy yo, ¿quién habla, por favor?", ES_1, "Sí, claro, puede dejarlo en la portería y lo recojo después.", "西班牙文"),
+    ];
+    for (short, reply, whole, reply_2, zh_name) in cases {
+        let (notes, _) = local_call(Lang::ZhTw, &[(short, reply), (whole, reply_2)], "few_words_first").await;
+        let drift: Vec<&String> = notes.iter().filter(|n| n.contains(ZH_DRIFT_MARK)).collect();
+        assert!(drift.is_empty(), "{short}: no note back to Chinese: {drift:?}");
+        let switches: Vec<&String> = notes.iter().filter(|n| n.contains(ZH_SWITCH_MARK)).collect();
+        assert!(switches.len() == 1 && switches[0].contains(zh_name), "{short}: the whole sentence moves the call: {switches:?}");
+    }
+}
+
 /// E25: not persona, the wall-clock cap is 120 seconds. The caller has spoken
 /// and the phone still holds audio, so the idle and no-voice ends do not win.
 #[tokio::test]

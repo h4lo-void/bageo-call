@@ -3192,6 +3192,27 @@
         assert!(!transcript_history_turns(tx, 2_500)[0].1.contains("陪他繞"));
     }
 
+    /// The stall session's history always says which language to go on in: the
+    /// call's when it has a setting (Spanish, Japanese, Arabic as Bageo holds
+    /// them), else the one the caller is speaking (a language without one).
+    #[test]
+    fn the_stalling_history_names_the_callers_language() {
+        use crate::locale::Lang;
+        let tx = "接聽：喂？\n對方：Hola, le llamo por una oferta de paneles solares para su casa.\n接聽：¿Paneles solares? Cuénteme más.";
+        for pack_lang in [Lang::ZhTw, Lang::ZhCn, Lang::En] {
+            for call in [Some(Lang::Es), Some(Lang::Ja), Lang::parse_any("ar"), None] {
+                let history = history_turns_with_note(tx, 2_500, true, call, None, pack_lang, false, None);
+                let note = &history[0].1;
+                let named = match call {
+                    Some(l) => crate::prompts::call_language_note(pack_lang, l, false),
+                    None => crate::prompts::other_call_language_note(pack_lang),
+                };
+                assert!(note.contains(named.trim()), "{pack_lang:?} {call:?}: {note}");
+                assert!(note.contains(crate::prompts::pack(pack_lang).history_note_stall.trim()), "{pack_lang:?} {call:?}: {note}");
+            }
+        }
+    }
+
     /// A rotated session's history keeps what people said, not the carrier's
     /// recorded warning of any country (it is no "user" turn of the new session).
     #[test]
