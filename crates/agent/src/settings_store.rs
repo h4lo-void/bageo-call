@@ -1180,6 +1180,15 @@ fn read_overrides_from(path: Option<&Path>, text: &str) -> serde_json::Result<(O
                 m.insert("summary_api_key".into(), old);
             }
         }
+        // Backup keys written as a JSON list (by hand): read as the text the
+        // setting keeps, so a list in plaintext is sealed like any other key.
+        if let Some(list) = m
+            .get("gemini_api_keys_backup")
+            .filter(|l| l.is_array())
+            .and_then(key_list_text)
+        {
+            m.insert("gemini_api_keys_backup".into(), Value::String(list));
+        }
     }
     let unsealed = crate::secret_seal::unseal_overrides_json(path, &mut v, &SEALED_FIELDS);
     let overrides = match serde_json::from_value::<Overrides>(v.clone()) {
@@ -4771,6 +4780,45 @@ mod tests {
         let rt = store.apply_patch(&json!({"gemini_api_keys_backup_clear": true})).unwrap();
         assert!(rt.gemini_api_keys_backup.is_empty());
         assert_eq!(store.masked_json()["gemini_api_keys_backup_set"], json!(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backup keys written into settings.json by hand as a JSON list: read, and
+    /// sealed on disk at once like a key left in plain text.
+    #[test]
+    fn backup_gemini_keys_written_as_a_list_are_sealed_on_load() {
+        const B2: &str = "test-fake-backup-key-0002";
+        const B3: &str = "test-fake-backup-key-0003";
+        let dir = std::env::temp_dir().join(format!("bageo-backup-list-{}", uuid::Uuid::new_v4()));
+        let file = dir.join("config").join("settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            json!({"owner_name": "There", "gemini_api_keys_backup": [B2, " ", B3, B2]}).to_string(),
+        )
+        .unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        assert_eq!(store.snapshot().gemini_api_keys_backup, [B2, B3]);
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !on_disk.contains(B2) && !on_disk.contains(B3),
+            "plaintext left on disk: {on_disk}"
+        );
+        let disk_json: Value = serde_json::from_str(&on_disk).unwrap();
+        assert!(
+            disk_json["gemini_api_keys_backup"]
+                .as_str()
+                .unwrap()
+                .starts_with(crate::secret_seal::PREFIX),
+            "{on_disk}"
+        );
+        assert_eq!(disk_json["owner_name"], "There");
+        assert_eq!(
+            SettingsStore::load(base).snapshot().gemini_api_keys_backup,
+            [B2, B3]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
