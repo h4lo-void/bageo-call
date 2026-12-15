@@ -123,7 +123,9 @@ const SETUP_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const API_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// Opening a call's session, every key tried included, takes no longer than
 /// one key could: connect, send the setup, wait for it.
-const OPEN_KEYS_BUDGET: Duration = CONNECT_TIMEOUT.saturating_add(SETUP_SEND_TIMEOUT).saturating_add(SETUP_TIMEOUT);
+const OPEN_KEYS_BUDGET: Duration = CONNECT_TIMEOUT
+    .saturating_add(SETUP_SEND_TIMEOUT)
+    .saturating_add(SETUP_TIMEOUT);
 /// A fresh session mid-call (the sound waits meanwhile), every key tried included.
 const ROTATE_KEYS_BUDGET: Duration = Duration::from_secs(10);
 /// Less time than this left: no other key is tried.
@@ -5731,7 +5733,15 @@ fn push_tx_window(window: &mut String, piece: &str, cap: usize) {
 /// none is left, or less than [`KEY_TRY_MIN`] is left until `by` (the whole
 /// attempt's limit; the failed key still rests). The log names the keys by
 /// their place, never the key.
-fn switch_key(keys: &KeyRing, at: usize, why: &str, tried: &mut Tried, by: tokio::time::Instant, serial: &str, phase: &str) -> Option<usize> {
+fn switch_key(
+    keys: &KeyRing,
+    at: usize,
+    why: &str,
+    tried: &mut Tried,
+    by: tokio::time::Instant,
+    serial: &str,
+    phase: &str,
+) -> Option<usize> {
     let now = tokio::time::Instant::now();
     let (next, trouble) = keys.fail_over(at, why, tried, now)?;
     if by.saturating_duration_since(now) < KEY_TRY_MIN {
@@ -5754,7 +5764,9 @@ fn switch_key(keys: &KeyRing, at: usize, why: &str, tried: &mut Tried, by: tokio
 /// How long one try may take: `per`, cut to what is left until `by` (the whole
 /// attempt's limit), never under [`KEY_TRY_MIN`].
 fn key_try_limit(by: tokio::time::Instant, per: Duration) -> Duration {
-    by.saturating_duration_since(tokio::time::Instant::now()).max(KEY_TRY_MIN).min(per)
+    by.saturating_duration_since(tokio::time::Instant::now())
+        .max(KEY_TRY_MIN)
+        .min(per)
 }
 
 /// The session in use closed or sent an error saying `why`: when that is the
@@ -6224,7 +6236,15 @@ pub async fn run_session(
         {
             // The line, not the key: one more key may still carry the call.
             let why = format!("gemini live ws error on setup send: {e:#}");
-            if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "setup_send") {
+            if let Some(next) = switch_key(
+                &keys,
+                key_at,
+                &why,
+                &mut keys_tried,
+                open_by,
+                serial,
+                "setup_send",
+            ) {
                 key_at = next;
                 continue 'connect;
             }
@@ -6299,7 +6319,15 @@ pub async fn run_session(
             // them; a limit, a bad key or a dropped line would fail the same way
             // on this key, so the next ready key is tried at once.
             if !setup_retry_without_declarations(&why) {
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "setup") {
+                if let Some(next) = switch_key(
+                    &keys,
+                    key_at,
+                    &why,
+                    &mut keys_tried,
+                    open_by,
+                    serial,
+                    "setup",
+                ) {
                     key_at = next;
                     continue 'connect;
                 }
@@ -7566,7 +7594,15 @@ pub async fn run_session(
                     };
                     match attempt {
                         Err(e) if !rotate_aborted => {
-                            match switch_key(&keys, key_try, &format!("{e:#}"), &mut keys_tried, rotate_by, serial, "rotate") {
+                            match switch_key(
+                                &keys,
+                                key_try,
+                                &format!("{e:#}"),
+                                &mut keys_tried,
+                                rotate_by,
+                                serial,
+                                "rotate",
+                            ) {
                                 Some(next) => key_try = next,
                                 None => break Err(e),
                             }

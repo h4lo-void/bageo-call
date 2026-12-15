@@ -2097,18 +2097,30 @@ async fn replay_errand_a_late_finished_of_the_turn_before_does_not_end_the_next_
         Step::Pause(5_000),
     ]);
     let fake = Fake::start(vec![steps]).await;
-    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "late-finished") });
+    let call = Call::start(Opts {
+        callback: true,
+        ..errand_opts(&store, "late-finished")
+    });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
     let mut one = caller_turn(240);
     let quiet_one = one.split_off(one.len() - 50);
     call.say(one);
-    tokio::time::timeout(WAIT, heard_words).await.unwrap().unwrap();
+    tokio::time::timeout(WAIT, heard_words)
+        .await
+        .unwrap()
+        .unwrap();
     call.say(quiet_one);
-    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the first turn ends");
+    assert!(
+        wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await,
+        "the first turn ends"
+    );
     let mut two = caller_turn(240);
     let mut quiet_two = two.split_off(two.len() - 50);
     call.say(two);
-    tokio::time::timeout(WAIT, heard_late).await.unwrap().unwrap();
+    tokio::time::timeout(WAIT, heard_late)
+        .await
+        .unwrap()
+        .unwrap();
     // 600 ms of quiet: past a short answer's pause, short of a short turn's.
     let rest = quiet_two.split_off(30);
     call.say(quiet_two);
@@ -2118,8 +2130,14 @@ async fn replay_errand_a_late_finished_of_the_turn_before_does_not_end_the_next_
     let ended = wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 2).await;
     let _ = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
-    assert_eq!(early, 1, "not ended at the short answer's pause by the turn before's marker");
-    assert!(ended, "the second turn still ends after a short turn's pause");
+    assert_eq!(
+        early, 1,
+        "not ended at the short answer's pause by the turn before's marker"
+    );
+    assert!(
+        ended,
+        "the second turn still ends after a short turn's pause"
+    );
 }
 
 #[tokio::test]
@@ -5932,12 +5950,24 @@ async fn replay_keys_the_call_ends_only_when_every_key_is_limited() {
 async fn replay_keys_a_limit_before_the_first_sound_moves_errands_and_call_backs_to_the_next_key() {
     let _one = ONE_AT_A_TIME.lock().await;
     let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
-    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let store = crate::errands::ErrandStore::open(
+        root.join("errands.json"),
+        crate::errands::SimBook::in_memory(),
+    );
     for (name, errand) in [("call_back", false), ("errand", true)] {
         reset_refused_flags();
         let keys = test_keys(2);
-        let first = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Pause(200), Step::Send(limit_reached())];
-        let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let first = vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Pause(200),
+            Step::Send(limit_reached()),
+        ];
+        let fake = Fake::start(vec![
+            first,
+            vec![Step::Await("setup", 1), Step::Send(setup_complete())],
+        ])
+        .await;
         let call = Call::start(Opts {
             persona: true,
             callback: !errand,
@@ -5945,13 +5975,24 @@ async fn replay_keys_a_limit_before_the_first_sound_moves_errands_and_call_backs
             keys: Some(keys.clone()),
             ..Opts::default()
         });
-        assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "{name}: on the next key");
+        assert!(
+            wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await,
+            "{name}: on the next key"
+        );
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!call.task.is_finished(), "{name}: the call goes on");
-        assert_eq!(call.downlink.load(Ordering::Relaxed), 0, "{name}: nothing was heard before");
+        assert_eq!(
+            call.downlink.load(Ordering::Relaxed),
+            0,
+            "{name}: nothing was heard before"
+        );
         let (r, force) = call.hang_up().await;
         report(&format!("keys_limit_before_sound_{name}"), &fake, &r, force);
-        assert_eq!(fake.keys(), vec![keys[0].clone(), keys[1].clone()], "{name}");
+        assert_eq!(
+            fake.keys(),
+            vec![keys[0].clone(), keys[1].clone()],
+            "{name}"
+        );
         assert_eq!(r.unwrap(), SessionEndReason::Cancelled, "{name}");
         assert!(!force, "{name}");
     }
@@ -5966,13 +6007,26 @@ async fn replay_keys_a_failed_setup_send_goes_on_the_next_key() {
     let keys = test_keys(2);
     fail_sends(&[("gemini setup send", 1)]);
     let fake = Fake::start(vec![vec![], opened()]).await;
-    let call = Call::start(Opts { keys: Some(keys.clone()), ..Opts::default() });
-    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") == 1).await, "opened on the next key");
+    let call = Call::start(Opts {
+        keys: Some(keys.clone()),
+        ..Opts::default()
+    });
+    assert!(
+        wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") == 1).await,
+        "opened on the next key"
+    );
     let (r, force) = call.hang_up().await;
     report("keys_setup_send_failed", &fake, &r, force);
-    assert_eq!(sends_tried("gemini setup send"), ["!gemini setup send", "gemini setup send"]);
+    assert_eq!(
+        sends_tried("gemini setup send"),
+        ["!gemini setup send", "gemini setup send"]
+    );
     assert_eq!(fake.keys(), vec![keys[0].clone(), keys[1].clone()]);
-    assert_eq!(fake.kinds(0), Vec::<String>::new(), "nothing reached the first line");
+    assert_eq!(
+        fake.kinds(0),
+        Vec::<String>::new(),
+        "nothing reached the first line"
+    );
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
@@ -5990,16 +6044,33 @@ async fn replay_keys_a_switch_mid_call_keeps_to_one_time_limit() {
     first.push(Step::Send(limit_reached()));
     let silent = || vec![Step::Await("setup", 1), Step::Pause(40_000)];
     let fake = Fake::start(vec![first, silent(), silent(), silent()]).await;
-    let call = Call::start(Opts { persona: true, keys: Some(keys.clone()), ..Opts::default() });
-    assert!(wait_until(|| fake.connections() == 2).await, "a fresh session is tried");
+    let call = Call::start(Opts {
+        persona: true,
+        keys: Some(keys.clone()),
+        ..Opts::default()
+    });
+    assert!(
+        wait_until(|| fake.connections() == 2).await,
+        "a fresh session is tried"
+    );
     let t0 = tokio::time::Instant::now();
     let (r, force) = call.end_within(Duration::from_secs(40)).await;
     let took = t0.elapsed();
     report("keys_switch_time_limit", &fake, &r, force);
-    eprintln!("REPLAY keys_switch_time_limit took={took:?} connections={}", fake.connections());
-    assert!(took < ROTATE_KEYS_BUDGET + Duration::from_secs(2), "{took:?}");
+    eprintln!(
+        "REPLAY keys_switch_time_limit took={took:?} connections={}",
+        fake.connections()
+    );
+    assert!(
+        took < ROTATE_KEYS_BUDGET + Duration::from_secs(2),
+        "{took:?}"
+    );
     // A line that does not answer moves on to one more key, not to every key.
-    assert_eq!(fake.connections(), 3, "the first key, the next one, and one more for the line");
+    assert_eq!(
+        fake.connections(),
+        3,
+        "the first key, the next one, and one more for the line"
+    );
     assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
     assert!(!force);
 }

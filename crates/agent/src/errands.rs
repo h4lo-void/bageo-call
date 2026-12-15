@@ -5377,8 +5377,14 @@ fn find_any_case(text: &str, mark: &str) -> Vec<(usize, usize)> {
     let mut k = 0;
     while n > 0 && k + n <= folded.len() {
         let (start, end) = (folded[k].1, folded[k + n - 1].2);
-        let whole = (k == 0 || folded[k - 1].1 != start) && folded.get(k + n).is_none_or(|f| f.1 >= end);
-        if whole && folded[k..k + n].iter().map(|f| f.0).eq(mark.iter().copied()) {
+        let whole =
+            (k == 0 || folded[k - 1].1 != start) && folded.get(k + n).is_none_or(|f| f.1 >= end);
+        if whole
+            && folded[k..k + n]
+                .iter()
+                .map(|f| f.0)
+                .eq(mark.iter().copied())
+        {
             out.push((start, end));
             k += n;
         } else {
@@ -5394,7 +5400,9 @@ fn marker_windows(text: &str) -> Vec<String> {
     for mark in SOURCE_MARKS {
         for (at, end) in find_any_case(text, mark) {
             let token = window_at(text, at, end - at);
-            if token.chars().count() > text[at..end].chars().count() && !out.iter().any(|t| t == &token) {
+            if token.chars().count() > text[at..end].chars().count()
+                && !out.iter().any(|t| t == &token)
+            {
                 out.push(token);
             }
         }
@@ -11651,21 +11659,62 @@ mod tests {
         for (text, token) in cases {
             let got = marker_windows(text);
             assert!(got.iter().any(|t| t == token), "{text}: {got:?}");
-            assert!(got.iter().all(|t| text.contains(t.as_str())), "{text}: {got:?}");
+            assert!(
+                got.iter().all(|t| text.contains(t.as_str())),
+                "{text}: {got:?}"
+            );
         }
-        assert_eq!(find_any_case("\u{130}NC.", "inc."), Vec::<(usize, usize)>::new());
+        assert_eq!(
+            find_any_case("\u{130}NC.", "inc."),
+            Vec::<(usize, usize)>::new()
+        );
         assert_eq!(find_any_case("x \u{130}nc. Inc.", "inc."), vec![(8, 12)]);
 
-        let e = Errand { owner_instructions: vec![format!("{tr}'ne gönder")], ..Default::default() };
-        let mut open = Outcome { outcome: "done".into(), ..Default::default() };
-        note_unconfirmed_details(&mut open, &e, &format!("對方：Tamam\n接聽：{tr}'ne gönderiyorum"));
+        let e = Errand {
+            owner_instructions: vec![format!("{tr}'ne gönder")],
+            ..Default::default()
+        };
+        let mut open = Outcome {
+            outcome: "done".into(),
+            ..Default::default()
+        };
+        note_unconfirmed_details(
+            &mut open,
+            &e,
+            &format!("對方：Tamam\n接聽：{tr}'ne gönderiyorum"),
+        );
         assert!(!open.unconfirmed.is_empty(), "{:?}", open.unconfirmed);
-        let mut confirmed = Outcome { outcome: "done".into(), ..Default::default() };
-        note_unconfirmed_details(&mut confirmed, &e, &format!("對方：Tamam, {tr}\n接聽：Teşekkürler"));
-        assert!(confirmed.unconfirmed.is_empty(), "{:?}", confirmed.unconfirmed);
-        let mut invented = Outcome { outcome: "done".into(), ..Default::default() };
-        note_unconfirmed_details(&mut invented, &Errand::default(), "對方：Ναι\n接聽：Στείλτε το στην ΗΛΙΟΣ Corp, \u{212A}ELVIN Corp");
-        assert!(invented.unconfirmed.iter().any(|u| u.contains("ΗΛΙΟΣ Corp")), "{:?}", invented.unconfirmed);
+        let mut confirmed = Outcome {
+            outcome: "done".into(),
+            ..Default::default()
+        };
+        note_unconfirmed_details(
+            &mut confirmed,
+            &e,
+            &format!("對方：Tamam, {tr}\n接聽：Teşekkürler"),
+        );
+        assert!(
+            confirmed.unconfirmed.is_empty(),
+            "{:?}",
+            confirmed.unconfirmed
+        );
+        let mut invented = Outcome {
+            outcome: "done".into(),
+            ..Default::default()
+        };
+        note_unconfirmed_details(
+            &mut invented,
+            &Errand::default(),
+            "對方：Ναι\n接聽：Στείλτε το στην ΗΛΙΟΣ Corp, \u{212A}ELVIN Corp",
+        );
+        assert!(
+            invented
+                .unconfirmed
+                .iter()
+                .any(|u| u.contains("ΗΛΙΟΣ Corp")),
+            "{:?}",
+            invented.unconfirmed
+        );
     }
 
     /// The translation takes longer than [`REPLY_TRANSLATE_WAIT`], or fails: the

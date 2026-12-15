@@ -196,7 +196,13 @@ impl KeyRing {
     /// tried on this attempt (`tried`) and is not resting is given at once, with
     /// the trouble. A failed line moves on [`LINE_MOVES`] time on an attempt
     /// and rests no key. `None`: the failure is not the key's, or no key is left.
-    pub(super) fn fail_over(&self, at: usize, why: &str, tried: &mut Tried, now: Instant) -> Option<(usize, KeyTrouble)> {
+    pub(super) fn fail_over(
+        &self,
+        at: usize,
+        why: &str,
+        tried: &mut Tried,
+        now: Instant,
+    ) -> Option<(usize, KeyTrouble)> {
         let trouble = KeyTrouble::of(why)?;
         if !tried.keys.contains(&at) {
             tried.keys.push(at);
@@ -263,14 +269,31 @@ mod tests {
         let r = ring(&["test-key-a", "test-key-b", "test-key-c", "test-key-d"]);
         let now = Instant::now();
         let mut tried = Tried::default();
-        assert_eq!(r.fail_over(0, "gemini rotate timed out after 10s", &mut tried, now), Some((1, KeyTrouble::Line)));
-        assert_eq!(r.fail_over(1, "gemini live ws connect timeout after 12s", &mut tried, now), None);
+        assert_eq!(
+            r.fail_over(0, "gemini rotate timed out after 10s", &mut tried, now),
+            Some((1, KeyTrouble::Line))
+        );
+        assert_eq!(
+            r.fail_over(
+                1,
+                "gemini live ws connect timeout after 12s",
+                &mut tried,
+                now
+            ),
+            None
+        );
         assert_eq!(r.first_ready(now), Some(0), "no key rests for the line");
         // A limit on the key after that still moves on, to a key not tried yet.
-        assert_eq!(r.fail_over(1, QUOTA, &mut tried, now), Some((2, KeyTrouble::Limit)));
+        assert_eq!(
+            r.fail_over(1, QUOTA, &mut tried, now),
+            Some((2, KeyTrouble::Limit))
+        );
         // A new attempt has its own line move.
         let mut again = Tried::default();
-        assert_eq!(r.fail_over(0, "gemini ws closed (none) before setup", &mut again, now), Some((2, KeyTrouble::Line)));
+        assert_eq!(
+            r.fail_over(0, "gemini ws closed (none) before setup", &mut again, now),
+            Some((2, KeyTrouble::Line))
+        );
     }
 
     #[test]
@@ -310,7 +333,11 @@ mod tests {
         r.settle(1);
         r.rest(1, KeyTrouble::Limit, now);
         assert_eq!(r.rotate_to(now), 1, "a fresh session tries the key in use");
-        assert_eq!(r.fail_over(1, QUOTA, &mut Tried::default(), now), None, "and the call ends as before when it fails");
+        assert_eq!(
+            r.fail_over(1, QUOTA, &mut Tried::default(), now),
+            None,
+            "and the call ends as before when it fails"
+        );
     }
 
     #[test]
