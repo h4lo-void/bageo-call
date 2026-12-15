@@ -5361,22 +5361,41 @@ fn token_char(c: char) -> bool {
     c.is_alphanumeric() || c == '-' || c == '\'' || c == '\u{200c}' || c == '\u{200d}'
 }
 
+/// Where `mark` stands in `text` regardless of case, as byte ranges of `text`.
+/// Each letter is lowercased on its own and keeps its own range: a lowercase
+/// of another length (`İ`, `ẞ`, Kelvin `K`) cannot move a position into the
+/// middle of a letter. A match that covers only part of one letter's lowercase
+/// (the `i` of `İ`) is not a match.
+fn find_any_case(text: &str, mark: &str) -> Vec<(usize, usize)> {
+    let mark: Vec<char> = mark.chars().flat_map(char::to_lowercase).collect();
+    let mut folded: Vec<(char, usize, usize)> = Vec::new();
+    for (i, c) in text.char_indices() {
+        folded.extend(c.to_lowercase().map(|l| (l, i, i + c.len_utf8())));
+    }
+    let n = mark.len();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while n > 0 && k + n <= folded.len() {
+        let (start, end) = (folded[k].1, folded[k + n - 1].2);
+        let whole = (k == 0 || folded[k - 1].1 != start) && folded.get(k + n).is_none_or(|f| f.1 >= end);
+        if whole && folded[k..k + n].iter().map(|f| f.0).eq(mark.iter().copied()) {
+            out.push((start, end));
+            k += n;
+        } else {
+            k += 1;
+        }
+    }
+    out
+}
+
 /// The mark plus a few letters before it (`星辰科技`, `12樓`, `Acme Corp`).
 fn marker_windows(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let lower = text.to_lowercase();
     for mark in SOURCE_MARKS {
-        let m = mark.to_lowercase();
-        let mut from = 0;
-        while let Some(rel) = lower[from..].find(&m) {
-            let at = from + rel;
-            let token = window_at(text, at, m.len());
-            if token.chars().count() > m.chars().count() && !out.iter().any(|t| t == &token) {
+        for (at, end) in find_any_case(text, mark) {
+            let token = window_at(text, at, end - at);
+            if token.chars().count() > text[at..end].chars().count() && !out.iter().any(|t| t == &token) {
                 out.push(token);
-            }
-            from = at + m.len();
-            if from >= lower.len() {
-                break;
             }
         }
     }
@@ -11612,6 +11631,41 @@ mod tests {
         let mut read_back = Outcome { outcome: "done".into(), ..Default::default() };
         note_unconfirmed_details(&mut read_back, &solo, "對方：好\n接聽：那就 4:30");
         assert!(read_back.unconfirmed.is_empty(), "{:?}", read_back.unconfirmed);
+    }
+
+    /// Letters whose lowercase has another length (`İ`, `ẞ`, Kelvin `K`) and
+    /// Greek final sigma: the company mark is found in the original words, and
+    /// nothing is cut in the middle of a letter.
+    #[test]
+    fn company_marks_survive_case_changes_of_other_lengths() {
+        let tr = "ÖZTÜRK İNŞAAT SANAYİ VE TİCARET LTD. ŞTİ.";
+        let cases = [
+            (tr, "TİCARET LTD"),
+            ("İİ Corp", "İİ Corp"),
+            ("\u{212A}ELVIN Corp", "\u{212A}ELVIN Corp"),
+            ("GROẞE STRAẞE GmbH", "STRAẞE GmbH"),
+            ("Große Straße GMBH", "Straße GMBH"),
+            ("ΗΛΙΟΣ Corp", "ΗΛΙΟΣ Corp"),
+            ("Ηλιος ΑΣΤΗΡ LTD", "ΑΣΤΗΡ LTD"),
+        ];
+        for (text, token) in cases {
+            let got = marker_windows(text);
+            assert!(got.iter().any(|t| t == token), "{text}: {got:?}");
+            assert!(got.iter().all(|t| text.contains(t.as_str())), "{text}: {got:?}");
+        }
+        assert_eq!(find_any_case("\u{130}NC.", "inc."), Vec::<(usize, usize)>::new());
+        assert_eq!(find_any_case("x \u{130}nc. Inc.", "inc."), vec![(8, 12)]);
+
+        let e = Errand { owner_instructions: vec![format!("{tr}'ne gönder")], ..Default::default() };
+        let mut open = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut open, &e, &format!("對方：Tamam\n接聽：{tr}'ne gönderiyorum"));
+        assert!(!open.unconfirmed.is_empty(), "{:?}", open.unconfirmed);
+        let mut confirmed = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut confirmed, &e, &format!("對方：Tamam, {tr}\n接聽：Teşekkürler"));
+        assert!(confirmed.unconfirmed.is_empty(), "{:?}", confirmed.unconfirmed);
+        let mut invented = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut invented, &Errand::default(), "對方：Ναι\n接聽：Στείλτε το στην ΗΛΙΟΣ Corp, \u{212A}ELVIN Corp");
+        assert!(invented.unconfirmed.iter().any(|u| u.contains("ΗΛΙΟΣ Corp")), "{:?}", invented.unconfirmed);
     }
 
     /// The translation takes longer than [`REPLY_TRANSLATE_WAIT`], or fails: the
