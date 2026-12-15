@@ -3528,7 +3528,10 @@ async fn replay_e16_forced_rotation_drops_a_late_tool_answer() {
 async fn replay_e16_silent_answer_does_not_owe_a_reply() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let start = "2026-12-15T10:00:00";
+    // From the clock, as every proposal here: a fixed date goes stale (in the
+    // past it is refused, and so is one more than 400 days ahead), and a refused
+    // proposal is answered WHEN_IDLE.
+    let start = local_stamp(2);
     let mut first = opened();
     first.push(Step::Await("realtimeInput.activityEnd", 1));
     first.push(Step::Send(model_audio(400)));
