@@ -1,3 +1,23 @@
+# Bageo v2.7.1
+
+## Calls · 通話 · 通话
+
+- **AI errands answer sooner.** On an errand call the AI replies after a shorter pause, answers a short, finished reply right away, and still waits when the other side is reading out a number or a date. A reply you type is passed on after at most 2 seconds, translated or not.
+- **AI 代打回得更快。** 代打時對方講完，AI 等的時間變短；對方講完一句短話就馬上回，對方在報號碼或日期時照樣等他講完。你打字回覆，最多 2 秒就轉給對方，來不及翻譯就用原文。
+- **AI 代打回得更快。** 代打时对方讲完，AI 等的时间变短；对方讲完一句短话就马上回，对方在报号码或日期时照样等他讲完。你打字回复，最多 2 秒就转给对方，来不及翻译就用原文。
+- **AI errands handle more real calls.** The AI no longer says its opening twice, answers a quiet question it missed, stays quiet through a phone menu or a queue, and does not hang up when the other side asks one more thing after goodbye. Errands to places that share a country code (such as Jersey or the Åland Islands) use the local language, time zone and date, and a goodbye in any of the 72 call languages ends the call.
+- **AI 代打更能應付真實電話。** 不會講兩次開場，對方小聲問的話漏掉了會補回，語音選單和排隊時保持安靜，道別後對方又問一句也不會掛斷。打到跟別國共用國碼的地方（例如澤西島、奧蘭群島），照當地的語言、時區和日期講，72 種通話語言講再見都會掛斷。
+- **AI 代打更能应付真实电话。** 不会讲两次开场，对方小声问的话漏掉了会补回，语音菜单和排队时保持安静，道别后对方又问一句也不会挂断。打到跟别国共用国码的地方（例如泽西岛、奥兰群岛），按当地的语言、时区和日期讲，72 种通话语言讲再见都会挂断。
+- **Backup Gemini keys.** Under Advanced you can add more Gemini API keys, one per line. When the main key reaches its limit or fails, the call moves to the next key at once and carries on. Backup keys are protected the same way as the main key.
+- **備用 Gemini 金鑰。** 在「進階」可以多填幾把 Gemini API 金鑰，一行一把。主金鑰到上限或出錯時，通話馬上換下一把繼續講。備用金鑰跟主金鑰一樣受保護。
+- **备用 Gemini 密钥。** 在“高级”可以多填几把 Gemini API 密钥，一行一把。主密钥到上限或出错时，通话马上换下一把继续讲。备用密钥跟主密钥一样受保护。
+
+## Phones and console · 手機與控制台 · 手机与控制台
+
+- **See a scam or sales call while it happens.** During a call, the console and the phone app show a small label: Possible scam, Possible sales, or Stall list. Close it with one tap; it comes back once if a call turns out to be a scam.
+- **通話中就看得到詐騙或推銷。** 通話時控制台和手機 App 會顯示小標籤：疑似詐騙、疑似推銷、拖延名單。按一下就關掉；後來判斷是詐騙時會再出現一次。
+- **通话中就看得到诈骗或推销。** 通话时控制台和手机 App 会显示小标签：疑似诈骗、疑似推销、拖延名单。点一下就关掉；后来判断是诈骗时会再出现一次。
+
 # Bageo v2.7.0
 
 ## Updates · 更新 · 更新
