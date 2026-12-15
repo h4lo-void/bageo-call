@@ -1728,7 +1728,7 @@ pub fn remember(id: &str, j: &ScamJudgement) {
 }
 
 /// The call is over: its label is not needed any more.
-fn forget(id: &str) {
+pub(crate) fn forget(id: &str) {
     if let Ok(mut m) = remembered().lock() {
         m.remove(id);
     }
