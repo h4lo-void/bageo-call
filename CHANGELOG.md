@@ -1,3 +1,23 @@
+# Bageo v2.7.2
+
+## Calls · 通話 · 通话
+
+- **The AI answers in the caller's language from the first reply.** When a call is in another language, the AI follows from the caller's first full sentence, also while stalling a sales or scam call and after the line is switched, and never says it can't speak that language. A local caller's "Hello?", "OK" or a few English words in Chinese do not switch the language.
+- **AI 第一句就用對方的語言回。** 對方講別的語言時，從對方第一整句話開始就跟著講，陪聊推銷或詐騙電話、換線之後也一樣，不會說自己不會講那種語言。本地來電講「Hello?」「OK」或中文夾幾個英文字，不會換語言。
+- **AI 第一句就用对方的语言回。** 对方讲别的语言时，从对方第一整句话开始就跟着讲，陪聊推销或诈骗电话、换线之后也一样，不会说自己不会讲那种语言。本地来电讲“Hello?”“OK”或中文夹几个英文字，不会换语言。
+- **AI errands stay on your side.** The AI no longer asks the other side for the booking name, gives only the details you gave, and asks you about any detail you did not give, such as a phone number. Its reminders on an errand call no longer treat the other side as a caller.
+- **AI 代打一直站在你這邊。** AI 不會再反問對方訂位大名，只報你給過的資料，你沒給的（例如電話）會先問你。代打時的提醒也不會再把對方當成來電者。
+- **AI 代打一直站在你这边。** AI 不会再反问对方订位大名，只报你给过的资料，你没给的（例如电话）会先问你。代打时的提醒也不会再把对方当成来电者。
+- **Honest errand results.** "Done" now needs the other side's own confirmation. A booking that still waits on a call back is "partly done" with the step left; one only the AI said is marked "not confirmed by the other side" for you to check.
+- **代打結果照實寫。** 對方親口確認才算「辦好了」。還要回電確認的寫「辦好一部分」並列出還要做的事；只有 AI 自己說的，會標「未經對方確認」給你看。
+- **代打结果如实写。** 对方亲口确认才算“办好了”。还要回电确认的写“办好一部分”并列出还要做的事；只有 AI 自己说的，会标“未经对方确认”给你看。
+
+## Phones and console · 手機與控制台 · 手机与控制台
+
+- **One scam or sales label everywhere.** The call screen, the home card, the floating card and both consoles show the same label, and closing it in one place closes it everywhere for that call.
+- **詐騙或推銷標籤各處一致。** 通話畫面、首頁卡片、浮動卡片和兩個控制台顯示同一個標籤，在一處關掉，這通電話的其他地方也一起關掉。
+- **诈骗或推销标签各处一致。** 通话画面、首页卡片、浮动卡片和两个控制台显示同一个标签，在一处关掉，这通电话的其他地方也一起关掉。
+
 # Bageo v2.7.1
 
 ## Calls · 通話 · 通话

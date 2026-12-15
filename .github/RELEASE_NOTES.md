@@ -1,21 +1,21 @@
-# Bageo v2.7.1
+# Bageo v2.7.2
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- AI errands answer sooner: a shorter pause after the other side speaks, and still waiting while they read out a number or a date.
-- AI errands handle real calls better: no double opening, a missed quiet question gets answered, quiet through phone menus and queues, and no hang-up when the other side asks one more thing after goodbye.
-- Errands to places that share a country code use the local language, time zone and date, and a goodbye in any of the 72 call languages ends the call.
-- Backup Gemini keys: when the main key reaches its limit or fails, the call moves to the next key and carries on.
-- During a call, the console and the phone app show a small label for a possible scam, a possible sales call or the Stall list.
+- The AI answers in the caller's language from the first reply, also while stalling a sales or scam call, and never says it can't speak that language.
+- A local caller's "Hello?", "OK" or a few English words do not switch the call's language.
+- AI errands stay on your side: no asking the other side for the booking name, and any detail you did not give is asked of you first.
+- Honest errand results: "done" needs the other side's own confirmation; a booking still waiting on a call back is "partly done".
+- One scam or sales label on every screen, closed everywhere with one tap.
 
 ## 繁體中文
 
-- AI 代打回得更快：對方講完等的時間變短，對方在報號碼或日期時照樣等他講完。
-- AI 代打更能應付真實電話：不會講兩次開場，小聲問的話漏掉會補回，語音選單和排隊時保持安靜，道別後對方再問一句也不會掛斷。
-- 打到跟別國共用國碼的地方，照當地的語言、時區和日期講；72 種通話語言講再見都會掛斷。
-- 備用 Gemini 金鑰：主金鑰到上限或出錯時，通話馬上換下一把繼續講。
-- 通話中，控制台和手機 App 會顯示小標籤：疑似詐騙、疑似推銷、拖延名單。
+- AI 第一句就用對方的語言回，陪聊推銷或詐騙電話時也一樣，不會說自己不會講那種語言。
+- 本地來電講「Hello?」「OK」或夾幾個英文字，不會換語言。
+- AI 代打一直站在你這邊：不會反問對方訂位大名，你沒給的資料會先問你。
+- 代打結果照實寫：對方親口確認才算辦好了，還要回電確認的寫「辦好一部分」。
+- 詐騙或推銷標籤各畫面一致，按一下就全部關掉。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.1/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.2/CHANGELOG.md)
