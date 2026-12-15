@@ -69,6 +69,18 @@ impl KeyTrouble {
     }
 }
 
+/// A failed line is seldom the key's: it moves to one more key, no further,
+/// and the key does not rest for it.
+const LINE_MOVES: u32 = 1;
+
+/// The keys tried on one attempt to open a session, and how many of them
+/// failed on the line rather than on the key.
+#[derive(Debug, Default)]
+pub(super) struct Tried {
+    keys: Vec<usize>,
+    lines: u32,
+}
+
 /// Until when each key rests, by a hash of the key (the key is not kept here).
 type RestTable = Arc<Mutex<HashMap<u64, Instant>>>;
 
@@ -130,6 +142,12 @@ impl KeyRing {
         self.at
     }
 
+    /// The key in use now: what the call's other requests (the second look at
+    /// sales / scam) go on, so they follow the call when it moves to a backup.
+    pub(super) fn in_use(&self) -> &str {
+        &self.keys[self.at]
+    }
+
     pub(super) fn resting(&self, i: usize, now: Instant) -> bool {
         let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
         table.get(&fingerprint(&self.keys[i])).is_some_and(|until| now < *until)
@@ -173,19 +191,27 @@ impl KeyRing {
         }
     }
 
-    /// Key `at` failed with `why`: when the failure is the key's
-    /// ([`KeyTrouble::of`]) it rests, and the next key that was not tried on
-    /// this attempt (`tried`) and is not resting is given at once, with the
-    /// trouble. `None`: the failure is not the key's, or no key is left.
-    pub(super) fn fail_over(&self, at: usize, why: &str, tried: &mut Vec<usize>, now: Instant) -> Option<(usize, KeyTrouble)> {
+    /// Key `at` failed with `why`: when the failure is the key's limit or a
+    /// refused key ([`KeyTrouble::of`]) it rests, and the next key that was not
+    /// tried on this attempt (`tried`) and is not resting is given at once, with
+    /// the trouble. A failed line moves on [`LINE_MOVES`] time on an attempt
+    /// and rests no key. `None`: the failure is not the key's, or no key is left.
+    pub(super) fn fail_over(&self, at: usize, why: &str, tried: &mut Tried, now: Instant) -> Option<(usize, KeyTrouble)> {
         let trouble = KeyTrouble::of(why)?;
-        self.rest(at, trouble, now);
-        if !tried.contains(&at) {
-            tried.push(at);
+        if !tried.keys.contains(&at) {
+            tried.keys.push(at);
+        }
+        if trouble == KeyTrouble::Line {
+            tried.lines += 1;
+            if tried.lines > LINE_MOVES {
+                return None;
+            }
+        } else {
+            self.rest(at, trouble, now);
         }
         let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
         let next = (0..self.keys.len()).find(|i| {
-            !tried.contains(i)
+            !tried.keys.contains(i)
                 && !table.get(&fingerprint(&self.keys[*i])).is_some_and(|until| now < *until)
         })?;
         Some((next, trouble))
@@ -220,14 +246,39 @@ mod tests {
     fn a_reached_limit_goes_to_the_next_key_at_once() {
         let r = ring(&["test-key-a", "test-key-b", "test-key-c"]);
         let now = Instant::now();
-        let mut tried = Vec::new();
+        let mut tried = Tried::default();
         assert_eq!(r.fail_over(0, QUOTA, &mut tried, now), Some((1, KeyTrouble::Limit)));
         assert!(r.resting(0, now) && !r.resting(1, now));
         // No wait: the same instant gives the next key, and it is ready.
         assert_eq!(r.first_ready(now), Some(1));
         assert_eq!(r.fail_over(1, "gemini live ws connect: IO error: Connection refused (os error 111)", &mut tried, now), Some((2, KeyTrouble::Line)));
         assert_eq!(r.fail_over(2, "gemini setup error: {\"code\":403,\"status\":\"PERMISSION_DENIED\"}", &mut tried, now), None, "no key left");
-        assert_eq!(r.first_ready(now), None);
+        assert!(r.resting(2, now));
+        assert_eq!(r.first_ready(now), Some(1), "a failed line rests no key");
+    }
+
+    /// A line that fails or is slow is seldom the key's: one more key, not every key.
+    #[test]
+    fn a_failed_line_moves_to_one_more_key_only() {
+        let r = ring(&["test-key-a", "test-key-b", "test-key-c", "test-key-d"]);
+        let now = Instant::now();
+        let mut tried = Tried::default();
+        assert_eq!(r.fail_over(0, "gemini rotate timed out after 10s", &mut tried, now), Some((1, KeyTrouble::Line)));
+        assert_eq!(r.fail_over(1, "gemini live ws connect timeout after 12s", &mut tried, now), None);
+        assert_eq!(r.first_ready(now), Some(0), "no key rests for the line");
+        // A limit on the key after that still moves on, to a key not tried yet.
+        assert_eq!(r.fail_over(1, QUOTA, &mut tried, now), Some((2, KeyTrouble::Limit)));
+        // A new attempt has its own line move.
+        let mut again = Tried::default();
+        assert_eq!(r.fail_over(0, "gemini ws closed (none) before setup", &mut again, now), Some((2, KeyTrouble::Line)));
+    }
+
+    #[test]
+    fn the_key_in_use_follows_the_call() {
+        let mut r = ring(&["test-key-a", "test-key-b"]);
+        assert_eq!(r.in_use(), "test-key-a");
+        r.settle(1);
+        assert_eq!(r.in_use(), "test-key-b");
     }
 
     #[test]
@@ -259,7 +310,7 @@ mod tests {
         r.settle(1);
         r.rest(1, KeyTrouble::Limit, now);
         assert_eq!(r.rotate_to(now), 1, "a fresh session tries the key in use");
-        assert_eq!(r.fail_over(1, QUOTA, &mut Vec::new(), now), None, "and the call ends as before when it fails");
+        assert_eq!(r.fail_over(1, QUOTA, &mut Tried::default(), now), None, "and the call ends as before when it fails");
     }
 
     #[test]
@@ -268,7 +319,7 @@ mod tests {
         let keys = vec!["test-key-a".to_string(), "test-key-b".to_string()];
         let one = KeyRing::with_table(&keys, table.clone());
         let now = Instant::now();
-        one.fail_over(0, QUOTA, &mut Vec::new(), now);
+        one.fail_over(0, QUOTA, &mut Tried::default(), now);
         let next_call = KeyRing::with_table(&keys, table);
         assert_eq!(next_call.start_at(now), 1);
     }

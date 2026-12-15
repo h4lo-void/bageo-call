@@ -121,6 +121,13 @@ const FIRST_DELIVERY_RETRY_AFTER: Duration = Duration::from_millis(2_500);
 const KICK_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const SETUP_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const API_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+/// Opening a call's session, every key tried included, takes no longer than
+/// one key could: connect, send the setup, wait for it.
+const OPEN_KEYS_BUDGET: Duration = CONNECT_TIMEOUT.saturating_add(SETUP_SEND_TIMEOUT).saturating_add(SETUP_TIMEOUT);
+/// A fresh session mid-call (the sound waits meanwhile), every key tried included.
+const ROTATE_KEYS_BUDGET: Duration = Duration::from_secs(10);
+/// Less time than this left: no other key is tried.
+const KEY_TRY_MIN: Duration = Duration::from_secs(1);
 /// How long after the follow-up reply finishes we wait for late input
 /// transcription before settling a deferred opening-followup check when
 /// Gemini Live omits a `finished` marker. Long enough for lagging input STT
@@ -799,7 +806,7 @@ pub(crate) mod tools;
 mod lang_plan;
 mod carrier;
 mod stall;
-use key_ring::{KeyRing, KeyTrouble};
+use key_ring::{KeyRing, KeyTrouble, Tried};
 use kick::{callback_kick_client_content, send_kick, status_retry_kick_client_content};
 #[cfg(test)]
 use kick::{
@@ -5720,10 +5727,21 @@ fn push_tx_window(window: &mut String, piece: &str, cap: usize) {
 }
 
 /// A connection on key `at` failed with `why`: the next key to try, at once
-/// ([`KeyRing::fail_over`]). `None` when another key would fail the same way or
-/// none is left. The log names the keys by their place, never the key.
-fn switch_key(keys: &KeyRing, at: usize, why: &str, tried: &mut Vec<usize>, serial: &str, phase: &str) -> Option<usize> {
-    let (next, trouble) = keys.fail_over(at, why, tried, tokio::time::Instant::now())?;
+/// ([`KeyRing::fail_over`]). `None` when another key would fail the same way,
+/// none is left, or less than [`KEY_TRY_MIN`] is left until `by` (the whole
+/// attempt's limit; the failed key still rests). The log names the keys by
+/// their place, never the key.
+fn switch_key(keys: &KeyRing, at: usize, why: &str, tried: &mut Tried, by: tokio::time::Instant, serial: &str, phase: &str) -> Option<usize> {
+    let now = tokio::time::Instant::now();
+    let (next, trouble) = keys.fail_over(at, why, tried, now)?;
+    if by.saturating_duration_since(now) < KEY_TRY_MIN {
+        warn!(
+            "Gemini Live key switch skipped serial={serial} phase={phase} from={} why={} — out of time",
+            keys.label(at),
+            trouble.as_str()
+        );
+        return None;
+    }
     warn!(
         "Gemini Live key switch serial={serial} phase={phase} from={} to={} why={}",
         keys.label(at),
@@ -5731,6 +5749,12 @@ fn switch_key(keys: &KeyRing, at: usize, why: &str, tried: &mut Vec<usize>, seri
         trouble.as_str()
     );
     Some(next)
+}
+
+/// How long one try may take: `per`, cut to what is left until `by` (the whole
+/// attempt's limit), never under [`KEY_TRY_MIN`].
+fn key_try_limit(by: tokio::time::Instant, per: Duration) -> Duration {
+    by.saturating_duration_since(tokio::time::Instant::now()).max(KEY_TRY_MIN).min(per)
 }
 
 /// The session in use closed or sent an error saying `why`: when that is the
@@ -6040,7 +6064,7 @@ pub async fn run_session(
     };
     // The key this connection tries, and those tried since the last that worked.
     let mut key_at = keys.start_at(tokio::time::Instant::now());
-    let mut keys_tried: Vec<usize> = Vec::new();
+    let mut keys_tried = Tried::default();
     info!(
         "Gemini Live connecting serial={serial} model={model_path} phone_sr={phone_sr} key={} key_len={}",
         keys.label(key_at),
@@ -6158,21 +6182,24 @@ pub async fn run_session(
     let mut non_blocking = (appt.is_some() || end_call_on) && !NON_BLOCKING_REFUSED[fam.idx()].load(Ordering::Relaxed);
     let mut end_call_tool = end_call_on;
     let mut debug_raw_left = debug_raw_budget();
+    // Every key tried takes no longer, together, than one key could.
+    let open_by = tokio::time::Instant::now() + OPEN_KEYS_BUDGET;
     let (mut sink, mut stream, setup, mut conn_opened_at, setup_ok) = 'connect: loop {
         let connect_fut = tokio_tungstenite::connect_async(ws_url(keys.key(key_at)));
-        let (ws, resp) = match tokio::time::timeout(CONNECT_TIMEOUT, connect_fut).await {
+        let connect_limit = key_try_limit(open_by, CONNECT_TIMEOUT);
+        let (ws, resp) = match tokio::time::timeout(connect_limit, connect_fut).await {
             Ok(Ok(x)) => x,
             Ok(Err(e)) => {
                 let why = format!("gemini live ws connect: {e:#}");
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, serial, "connect") {
+                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "connect") {
                     key_at = next;
                     continue 'connect;
                 }
                 bail!("{why}")
             }
             Err(_) => {
-                let why = format!("gemini live ws connect timeout after {}s", CONNECT_TIMEOUT.as_secs());
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, serial, "connect") {
+                let why = format!("gemini live ws connect timeout after {}s", connect_limit.as_secs());
+                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "connect") {
                     key_at = next;
                     continue 'connect;
                 }
@@ -6187,13 +6214,22 @@ pub async fn run_session(
         let setup = build_setup(non_blocking, end_call_tool);
         // Same setup for every call (stalling included): long calls rotate to a fresh
         // session every ~8 min instead (rotation setups add `historyConfig`).
-        send_text_before_deadline(
+        if let Err(e) = send_text_before_deadline(
             &mut sink,
             setup.to_string(),
             tokio::time::Instant::now() + SETUP_SEND_TIMEOUT,
             "gemini setup send",
         )
-        .await?;
+        .await
+        {
+            // The line, not the key: one more key may still carry the call.
+            let why = format!("gemini live ws error on setup send: {e:#}");
+            if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "setup_send") {
+                key_at = next;
+                continue 'connect;
+            }
+            bail!("{why}");
+        }
         info!(
             "Gemini Live setup sent serial={serial} voice={voice} stall={} max_s={} server_vad={server_vad} thinking={} appointments={} non_blocking={non_blocking} end_call={end_call_tool}",
             stall.is_some(),
@@ -6204,7 +6240,7 @@ pub async fn run_session(
         prompt_log.log(system_prompt.chars().count(), false);
         let conn_opened_at = tokio::time::Instant::now();
 
-        let setup_deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        let setup_deadline = tokio::time::Instant::now() + key_try_limit(open_by, SETUP_TIMEOUT);
         let mut setup_ok = false;
         let mut failed: Option<String> = None;
         while tokio::time::Instant::now() < setup_deadline {
@@ -6263,7 +6299,7 @@ pub async fn run_session(
             // them; a limit, a bad key or a dropped line would fail the same way
             // on this key, so the next ready key is tried at once.
             if !setup_retry_without_declarations(&why) {
-                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, serial, "setup") {
+                if let Some(next) = switch_key(&keys, key_at, &why, &mut keys_tried, open_by, serial, "setup") {
                     key_at = next;
                     continue 'connect;
                 }
@@ -7009,8 +7045,6 @@ pub async fn run_session(
     // matter): one look a call only for what it is about; its verdict is not used.
     let (scenario_look_tx, mut scenario_look_rx) = mpsc::unbounded_channel::<(u32, crate::stall_review::Review)>();
     let mut scenario_look_asked = false;
-    // The key the session opened on (the main key unless it was resting or failed).
-    let review_key = keys.key(keys.current()).to_string();
     let fallback_review_number: &'static str = if intl_call { "unknown (from abroad)" } else { "unknown" };
     let review_ctx = || -> crate::stall_review::CallerContext {
         if let Some(f) = stall.as_ref().and_then(|c| c.caller_context.as_ref()) {
@@ -7506,13 +7540,17 @@ pub async fn run_session(
                 // A ready key first (the main key once its rest is over); a key that
                 // fails here rests and the next one is tried at once.
                 let mut key_try = keys.rotate_to(now);
-                let mut keys_tried: Vec<usize> = Vec::new();
+                let mut keys_tried = Tried::default();
+                // The sound waits while this runs: every key tried takes no longer,
+                // together, than one key did.
+                let rotate_by = tokio::time::Instant::now() + ROTATE_KEYS_BUDGET;
                 let opened = loop {
                     let attempt = {
                         let try_url = ws_url(keys.key(key_try));
                         let rotate_fut = open_live_with_history(&try_url, next_setup, &history, serial);
                         tokio::pin!(rotate_fut);
-                        let deadline = tokio::time::sleep(Duration::from_secs(10));
+                        let limit = key_try_limit(rotate_by, ROTATE_KEYS_BUDGET);
+                        let deadline = tokio::time::sleep(limit);
                         tokio::pin!(deadline);
                         loop {
                             if cancel.load(Ordering::Relaxed) {
@@ -7521,14 +7559,14 @@ pub async fn run_session(
                             }
                             tokio::select! {
                                 r = &mut rotate_fut => break r,
-                                _ = &mut deadline => break Err(anyhow::anyhow!("gemini rotate timed out after 10s")),
+                                _ = &mut deadline => break Err(anyhow::anyhow!("gemini rotate timed out after {}s", limit.as_secs())),
                                 _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                             }
                         }
                     };
                     match attempt {
                         Err(e) if !rotate_aborted => {
-                            match switch_key(&keys, key_try, &format!("{e:#}"), &mut keys_tried, serial, "rotate") {
+                            match switch_key(&keys, key_try, &format!("{e:#}"), &mut keys_tried, rotate_by, serial, "rotate") {
                                 Some(next) => key_try = next,
                                 None => break Err(e),
                             }
@@ -8873,14 +8911,19 @@ pub async fn run_session(
                                 }
                                 if let Some(err) = v.get("error") {
                                     warn!("Gemini Live server error serial={serial} err={err}");
-                                    rest_key_in_use(&keys, &err.to_string(), serial);
+                                    let why = err.to_string();
+                                    rest_key_in_use(&keys, &why, serial);
                                     // Persona call under way: the socket is as good as closed —
-                                    // carry the call over to a fresh one, as on a close. (The
-                                    // opening still fails over to a fresh session in main.)
+                                    // carry the call over to a fresh one, as on a close. Before
+                                    // the first sound only for the key's limit or a refused key
+                                    // with another key ready (an errand or a call-back gets no
+                                    // fresh session in main; an answered call still may).
+                                    let other_key = matches!(KeyTrouble::of(&why), Some(KeyTrouble::Limit | KeyTrouble::Key))
+                                        && keys.first_ready(tokio::time::Instant::now()).is_some_and(|i| i != keys.current());
                                     if persona
                                         && !goodbye_pending
                                         && may_rotate(rotations, session_start.elapsed())
-                                        && delivered_bytes.load(Ordering::Relaxed) > 0
+                                        && (delivered_bytes.load(Ordering::Relaxed) > 0 || other_key)
                                     {
                                         info!(
                                             "Gemini Live server error mid-call serial={serial} talk_s={} — rotate to a fresh session",
@@ -9908,7 +9951,7 @@ pub async fn run_session(
                                             stall_review.seen(caller_said().1);
                                             spawn_stall_review(
                                                 &review_tx,
-                                                &review_key,
+                                                keys.in_use(),
                                                 &transcript_out,
                                                 &stall_hits,
                                                 review_ctx(),
@@ -10355,7 +10398,7 @@ pub async fn run_session(
                                             if stall_review.should_ask_after_turn() {
                                                 spawn_stall_review(
                                                     &review_tx,
-                                                    &review_key,
+                                                    keys.in_use(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -10374,7 +10417,7 @@ pub async fn run_session(
                                                 if !trusted_caller() && stall_review.should_ask_blind(units, turns, ctx.flagged_before) {
                                                     spawn_stall_review(
                                                         &review_tx,
-                                                        &review_key,
+                                                        keys.in_use(),
                                                         &transcript_out,
                                                         &stall_hits,
                                                         ctx,
@@ -10401,7 +10444,7 @@ pub async fn run_session(
                                             if regular || identity {
                                                 spawn_stall_review(
                                                     &review_tx,
-                                                    &review_key,
+                                                    keys.in_use(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -10426,7 +10469,7 @@ pub async fn run_session(
                                                 scenario_look_asked = true;
                                                 spawn_stall_review(
                                                     &scenario_look_tx,
-                                                    &review_key,
+                                                    keys.in_use(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -11253,7 +11296,7 @@ pub async fn run_session(
                     StallVerdictStep::AskAgain if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) => {
                         spawn_stall_review(
                             &review_tx,
-                            &review_key,
+                            keys.in_use(),
                             &transcript_out,
                             &stall_hits,
                             ctx,
