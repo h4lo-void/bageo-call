@@ -9545,7 +9545,7 @@ fn ai_talk_tg_summary_now(
             } else {
                 summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
             };
-            summary::add_owner_notes(&input, &owner_notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>())
+            summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>())
         } else {
             String::new()
         };

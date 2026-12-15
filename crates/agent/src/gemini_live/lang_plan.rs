@@ -487,8 +487,8 @@ impl CallLangPlan {
 
 /// Speech-to-text codes of languages the AI has no setting for but answers a
 /// caller in, written in a script of their own: Thai, Russian, Arabic, Hindi,
-/// Bengali, Tamil, Telugu.
-const OTHER_LANG_STT: [&str; 7] = ["th-TH", "ru-RU", "ar-EG", "hi-IN", "bn-BD", "ta-IN", "te-IN"];
+/// Bengali, Tamil, Telugu, Hebrew (Gemini Live lists it as `he`).
+const OTHER_LANG_STT: [&str; 8] = ["th-TH", "ru-RU", "ar-EG", "hi-IN", "bn-BD", "ta-IN", "te-IN", "he"];
 
 fn has_ukrainian_letters(text: &str) -> bool {
     text.chars()
@@ -527,11 +527,11 @@ pub fn other_lang_stt_of_country(iso: &str) -> Option<&'static str> {
 
 /// Which non-Latin script language `text` is written in, by its letters:
 /// Thai, Cyrillic (Ukrainian or Russian), Arabic, Devanagari (Hindi), Bengali,
-/// Tamil, or Telugu — the one with the most letters and at least
+/// Tamil, Telugu or Hebrew — the one with the most letters and at least
 /// [`OTHER_SCRIPT_MIN_LETTERS`] of them (one stray word of a speech-to-text slip,
 /// 「सात」 for 「七」, is not enough). None for anything else.
 pub fn other_script_lang(text: &str) -> Option<&'static str> {
-    let mut counts = [0usize; 7];
+    let mut counts = [0usize; 8];
     for c in text.chars().filter(|c| c.is_alphabetic()) {
         let i = match c {
             '\u{0E00}'..='\u{0E7F}' => 0,
@@ -541,6 +541,7 @@ pub fn other_script_lang(text: &str) -> Option<&'static str> {
             '\u{0980}'..='\u{09FF}' => 4,
             '\u{0B80}'..='\u{0BFF}' => 5,
             '\u{0C00}'..='\u{0C7F}' => 6,
+            '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}' => 7,
             _ => continue,
         };
         counts[i] += 1;

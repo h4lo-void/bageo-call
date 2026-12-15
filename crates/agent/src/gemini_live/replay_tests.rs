@@ -86,6 +86,13 @@ pub(super) fn owner_note_sent(serial: &str, nid: &str) {
     }
 }
 
+/// The notes still waiting on `serial`'s call are dropped.
+pub(super) fn owner_notes_drop(serial: &str) {
+    if let Ok(mut g) = OWNER_NOTES.lock() {
+        g.retain(|(s, _, _)| s != serial);
+    }
+}
+
 /// The owner types `text` on the replay's call.
 fn owner_types(nid: &str, text: &str) {
     OWNER_NOTES.lock().unwrap().push(("replay-serial".into(), nid.into(), text.into()));
@@ -2121,7 +2128,10 @@ async fn replay_errand_shop_answers_before_opening_turn_complete() {
     let (result, _) = call.end().await;
     let _ = std::fs::remove_dir_all(&root);
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(fake.count(0, "clientContent"), 1);
+    assert_eq!(
+        fake.of(0, "clientContent").iter().filter(|m| m["clientContent"]["turnComplete"] == true).count(),
+        1
+    );
     assert_eq!(audio.load(Ordering::Relaxed), 600 * 32);
 }
 
@@ -2210,7 +2220,10 @@ async fn replay_errand_ai_goodbye_after_a_soft_answer() {
             assert_eq!(result.unwrap(), SessionEndReason::Goodbye);
             assert!(force);
         }
-        assert_eq!(fake.count(0, "clientContent"), 0);
+        assert_eq!(
+            fake.of(0, "clientContent").iter().filter(|m| m["clientContent"]["turnComplete"] == true).count(),
+            0
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
@@ -2320,7 +2333,10 @@ async fn replay_errand_soft_question_after_ai_goodbye_cancels_hangup() {
         let (_, force) = call.hang_up().await;
         let _ = std::fs::remove_dir_all(&root);
         assert!(!force);
-        assert_eq!(fake.count(0, "clientContent"), 0);
+        assert_eq!(
+            fake.of(0, "clientContent").iter().filter(|m| m["clientContent"]["turnComplete"] == true).count(),
+            0
+        );
     }
 }
 
@@ -2342,13 +2358,236 @@ async fn replay_errand_mid_call_switch_to_unlisted_language_still_closes() {
         Step::Send(turn_complete()),
         Step::Pause(6000),
     ]]).await;
-    let call = Call::start(Opts { callback: true, server_vad: true, system: Some(script), ..errand_opts(&store, "switch-other-bye") });
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let call = Call::start(Opts {
+        callback: true, server_vad: true, system: Some(script), transcript: Some(transcript.clone()),
+        ..errand_opts(&store, "switch-other-bye")
+    });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await);
     let (result, force) = call.end_within(Duration::from_secs(4)).await;
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(result.unwrap(), SessionEndReason::Goodbye);
     assert!(force);
-    assert_eq!(fake.count(0, "clientContent"), 0);
+    // The errand is told once that the call is in Hebrew now, as context only.
+    let sent = fake.of(0, "clientContent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["clientContent"]["turnComplete"], false, "{}", sent[0]);
+    // The AI's Hebrew is the call's, not a slip: kept in the record.
+    let text = transcript.lock().unwrap().clone();
+    assert!(text.contains("אפשר להזמין שולחן לשניים בשבע"), "{text}");
+    assert!(text.contains("להתראות"), "{text}");
+}
+
+/// The other side picked up and the AI's first words went out at once; then a
+/// recording that ends the call: voicemail on a "redial until answered"
+/// errand, the line busy, or the number not in service. Heard all the same
+/// (hung up, dialed again or not by the recording's kind), in several
+/// languages and scripts.
+#[tokio::test]
+async fn replay_errand_recording_after_the_ai_spoke_first_still_ends_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (hello, recording) in [
+        ("Hello?", "You've reached Luigi's. Please leave a message after the tone."),
+        ("もしもし。", "ただいま電話に出ることができません。発信音の後にメッセージをどうぞ。"),
+        ("¿Bueno?", "No estamos disponibles. Deje su mensaje después del tono."),
+        ("喂？", "您撥的電話無人接聽，將轉入語音信箱，請在嗶聲後留言。"),
+        ("Hello?", "The number you are calling is busy. Please try again later."),
+        ("ألو؟", "الخط مشغول، حاول مرة أخرى لاحقا."),
+        ("Hello?", "The number you have dialed is not in service."),
+    ] {
+        reset_refused_flags();
+        let (root, store) = redial_errand("after-first-words");
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text(hello)),
+            Step::Send(model_audio(300)), Step::Send(out_text("Hi, I'd like to book a table for two at seven.")),
+            Step::Send(turn_complete()),
+            Step::Pause(150),
+            Step::Send(in_text(recording)),
+            Step::Pause(8000),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "after-first-words") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{recording}: the AI spoke first");
+        let (r, force) = call.end_within(Duration::from_secs(5)).await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(r.unwrap(), SessionEndReason::IvrHangup, "{recording}");
+        assert!(force, "{recording}");
+    }
+}
+
+/// Once a person has talked with the AI (two of their turns answered), the
+/// same words are theirs: the call goes on.
+#[tokio::test]
+async fn replay_errand_a_person_mentioning_a_message_after_the_tone_keeps_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = redial_errand("person-on");
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello, Luigi's.")),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hi, do you have a table for two at seven?")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("Yes, we do. What name is it under?")),
+        Step::Send(model_audio(300)), Step::Send(out_text("Under Lin, please.")),
+        Step::Send(turn_complete()),
+        Step::Pause(150),
+        Step::Send(in_text("Okay. If you need anything else you can leave a message after the tone on our line.")),
+        Step::Pause(5000),
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "person-on") });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let alive = !call.task.is_finished();
+    let (r, _) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(alive, "a person's words, not voicemail: {r:?}");
+}
+
+/// The text of the note sent when a call is put through to a queue after talking.
+const RESTATE_MARK: &str = "put through to a queue";
+
+/// A person puts the call through to a queue after talking with the AI: the
+/// AI stays in line with or without "redial until answered" (no "are you
+/// still there?", no hangup at the quiet line's end), and the person who
+/// comes on gets the matter again, once, not the opening. Redialing, the
+/// queue's own wait ends it.
+#[tokio::test]
+async fn replay_errand_put_through_to_a_queue_after_talking_waits_and_restates_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for redial in [false, true] {
+        reset_refused_flags();
+        let id = "queue-after-talk";
+        let (root, store) = if redial { redial_errand(id) } else { saved_errand(id, false) };
+        let wait = store.attach_call(id, "").queue_wait();
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("Hello, Sunny Dental, how can I help?")),
+            Step::Send(model_audio(300)), Step::Send(out_text("Hi, I'd like to book a cleaning for Friday.")),
+            Step::Send(turn_complete()),
+            Step::Pause(200),
+            Step::Send(in_text("One moment, I'll transfer you. All our agents are busy, your call is important to us.")),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+        let restated = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(RESTATE_MARK))).await;
+        assert!(restated, "redial={redial}: the restate note goes while the queue plays");
+        let t0 = tokio::time::Instant::now();
+        fast_clock();
+        if redial {
+            let (r, force) = call.end_within(wait + Duration::from_secs(30)).await;
+            let took = t0.elapsed();
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(r.unwrap(), SessionEndReason::IvrHangup);
+            assert!(force);
+            assert!(took + Duration::from_secs(3) >= wait && took < wait + Duration::from_secs(3), "{took:?} vs {wait:?}");
+        } else {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let alive = !call.task.is_finished();
+            tokio::time::resume();
+            let (r, force) = call.hang_up().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(alive, "the queue keeps the line past the quiet line's nudge and end");
+            assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+            assert!(!force);
+        }
+        let sent = fake.of(0, "clientContent");
+        let restates: Vec<&Value> = sent.iter().filter(|v| cc_text(v).contains(RESTATE_MARK)).collect();
+        assert_eq!(restates.len(), 1, "redial={redial}: once: {sent:?}");
+        assert_eq!(restates[0]["clientContent"]["turnComplete"], false, "context only, nothing said to the recording");
+        assert!(
+            sent.iter().all(|v| v["clientContent"]["turnComplete"] == false),
+            "redial={redial}: no nudge and no reply asked for while in line: {sent:?}"
+        );
+    }
+}
+
+/// What the owner types during an errand (the web console and the phone)
+/// waits for a pause — not into the AI's turn — goes one at a time, the web
+/// console's first, and a failed send is tried again, not lost. Arabic (right
+/// to left) and Chinese.
+#[tokio::test]
+async fn replay_errand_owner_words_wait_for_a_pause_and_a_failed_send_is_retried() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "owner-words";
+    let web = "如果週五滿了就改週六";
+    let phone = "إذا كان الجمعة ممتلئاً فخذ السبت";
+    let (root, store) = saved_errand(id, false);
+    fail_sends(&[("gemini errand owner note send", 1)]);
+    let (go1, wait1) = tokio::sync::oneshot::channel();
+    let (go2, wait2) = tokio::sync::oneshot::channel();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hola, Restaurante Sol, ¿dígame?")),
+        Step::Send(model_audio(300)),
+        Step::AwaitSignal(wait1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hola, quería reservar una mesa para dos el viernes.")),
+        Step::Send(turn_complete()),
+        Step::AwaitSignal(wait2),
+        Step::Send(model_audio(300)), Step::Send(out_text("Entonces, ¿el sábado sería posible?")),
+        Step::Send(turn_complete()),
+        Step::Pause(5000),
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "the AI is talking");
+    owner_types("e1", phone);
+    crate::errands::say(&store, id, web, None).expect("typed on the web console");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let mid_turn = note_turns(&fake, web).len() + note_turns(&fake, phone).len();
+    let _ = go1.send(());
+    let web_said = wait_until(|| !note_turns(&fake, web).is_empty()).await;
+    let tried = sends_tried("errand owner note");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let phone_early = note_turns(&fake, phone).len();
+    let _ = go2.send(());
+    let phone_said = wait_until(|| !note_turns(&fake, phone).is_empty()).await;
+    let passed = owner_notes_passed_on();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("errand_owner_words", &fake, &r, force);
+    assert_eq!(mid_turn, 0, "not into the AI's turn");
+    assert!(web_said, "after the AI's turn, the web console's first");
+    assert_eq!(tried, ["!gemini errand owner note send", "gemini errand owner note send"], "the failed send is tried again");
+    assert_eq!(phone_early, 0, "one at a time: the next waits for the AI's answer to the first");
+    assert!(phone_said, "then the phone's");
+    assert_eq!(passed, ["e1"]);
+    for text in [web, phone] {
+        let turns = note_turns(&fake, text);
+        assert_eq!(turns.len(), 1, "{text}: {turns:?}");
+        assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "{}", turns[0]);
+    }
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// An errand on voicemail: what the owner typed is dropped, never said into
+/// the message, and the phone hears it was not passed on.
+#[tokio::test]
+async fn replay_errand_owner_words_on_voicemail_are_dropped() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "vm-drop";
+    let web = "請他回電到公司";
+    let phone = "אם יום שישי מלא, קח שבת";
+    let (root, store) = saved_errand(id, false);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("You've reached Luigi's. Please leave a message after the tone.")),
+        Step::Pause(600),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hi, this is a message for Luigi's about a table for two.")),
+        Step::Send(turn_complete()),
+        Step::Pause(8000),
+    ]]).await;
+    let opts = errand_opts(&store, id);
+    owner_types("vm1", phone);
+    crate::errands::say(&store, id, web, None).expect("typed on the web console");
+    let call = Call::start(Opts { callback: true, server_vad: true, ..opts });
+    let (r, force) = call.end_within(Duration::from_secs(15)).await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("errand_owner_words_voicemail", &fake, &r, force);
+    assert!(note_turns(&fake, web).is_empty() && note_turns(&fake, phone).is_empty(), "nothing said into voicemail");
+    assert!(owner_notes_passed_on().is_empty());
+    assert_eq!(owner_note_next("replay-serial"), None, "the phone's note is dropped, not left waiting");
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "closed once the AI's message is over");
+    assert!(force);
 }
 
 fn errand_opts(store: &Arc<crate::errands::ErrandStore>, id: &str) -> Opts {

@@ -1186,22 +1186,45 @@ fn build_summary_input_in(
 /// `input` ([`build_summary_input`]) with what the owner typed to the AI
 /// during the call ("Tell the AI", in order), in a section of its own before
 /// the call facts: the owner's words, never the caller's. No notes: `input`
-/// as it is.
+/// as it is. Every note is treated as delivered; a caller that knows a note
+/// expired before it reached the AI uses [`add_owner_notes_with_delivery`].
 pub fn add_owner_notes(input: &str, notes: &[&str]) -> String {
     add_owner_notes_in(locale::notify_lang(), input, notes)
 }
 
+/// [`add_owner_notes`] where each note says whether it reached the AI.
+/// `delivered` false: it expired before it was passed on, and the line is marked.
+pub fn add_owner_notes_with_delivery(input: &str, notes: &[(&str, bool)]) -> String {
+    add_owner_notes_delivery(locale::notify_lang(), input, notes)
+}
+
 fn add_owner_notes_in(lang: Lang, input: &str, notes: &[&str]) -> String {
-    let lines: Vec<String> = notes
-        .iter()
-        .map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|n| !n.is_empty())
-        .map(|n| format!("- {n}\n"))
-        .collect();
+    let marked: Vec<(&str, bool)> = notes.iter().map(|n| (*n, true)).collect();
+    add_owner_notes_delivery(lang, input, &marked)
+}
+
+fn owner_note_line(zh: bool, text: &str, delivered: bool) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(if delivered {
+        format!("- {text}\n")
+    } else if zh {
+        format!("- {text}（未送達，已過期）\n")
+    } else {
+        format!("- {text} (not delivered; expired)\n")
+    })
+}
+
+fn add_owner_notes_delivery(lang: Lang, input: &str, notes: &[(&str, bool)]) -> String {
+    let errand = input.starts_with(ERRAND_HEADER);
+    let zh = lang.is_zh() && !errand;
+    let lines: Vec<String> = notes.iter().filter_map(|(n, delivered)| owner_note_line(zh, n, *delivered)).collect();
     if lines.is_empty() {
         return input.to_string();
     }
-    let (head, facts) = if input.starts_with(ERRAND_HEADER) {
+    let (head, facts) = if errand {
         ("[Owner's notes] (private instructions to the AI, not spoken on the line)\n", "[Call facts]\n")
     } else if lang.is_zh() {
         ("【主人補充】（主人通話中打字告訴 AI 的話，是主人自己說的，不是對方說的）\n", "【通話資訊】\n")
@@ -1981,6 +2004,40 @@ mod tests {
         let input = build_summary_input_in(Lang::En, "", 30_000, "", dialogue, "", "");
         assert_eq!(add_owner_notes_in(Lang::En, &input, &[]), input);
         assert_eq!(add_owner_notes_in(Lang::En, &input, &[" \u{3000} "]), input);
+    }
+
+    /// A note that expired before it reached the AI is marked. One that was
+    /// delivered is not, and the old text-only call stays unmarked. Covers
+    /// Traditional Chinese, English, Japanese, Spanish, Arabic, Hebrew,
+    /// Persian and Hindi.
+    #[test]
+    fn undelivered_owner_notes_are_marked_and_delivered_ones_are_not() {
+        let notes = [
+            ("zh", Lang::ZhTw, "改寄到星辰科技", "（未送達，已過期）"),
+            ("en", Lang::En, "Ship to Acme Corp, floor 12", "(not delivered; expired)"),
+            ("ja", Lang::Ja, "星辰科技の12階へ", "(not delivered; expired)"),
+            ("es", Lang::Es, "Enviar a Acme Corp, piso 12", "(not delivered; expired)"),
+            ("ar", Lang::parse_any("ar").unwrap(), "إلى شركة النجم\u{200f} 12", "(not delivered; expired)"),
+            ("he", Lang::parse_any("he").unwrap(), "אל חברה\u{200e} 12", "(not delivered; expired)"),
+            ("fa", Lang::parse_any("fa").unwrap(), "به شرکت ستاره\u{200c}ی 12", "(not delivered; expired)"),
+            ("hi", Lang::parse_any("hi").unwrap(), "कंपनी 12 मंजिल", "(not delivered; expired)"),
+        ];
+        let dialogue = "接聽：Hello?\n對方：Is anyone home?";
+        for (name, lang, text, mark) in notes {
+            let input = build_summary_input_in(lang, "", 30_000, "", dialogue, "", "");
+            let with = add_owner_notes_delivery(lang, &input, &[(text, true), (text, false), ("  ", false)]);
+            assert!(with.contains(&format!("\n- {text}\n")), "{name}: delivered unmarked: {with}");
+            let marked_line = if mark.starts_with('（') { format!("\n- {text}{mark}\n") } else { format!("\n- {text} {mark}\n") };
+            assert!(with.contains(&marked_line), "{name}: {with}");
+            assert!(!caller_side(&with).contains(text), "{name}");
+            // The old interface treats every note as delivered.
+            assert_eq!(add_owner_notes_in(lang, &input, &[text]), add_owner_notes_delivery(lang, &input, &[(text, true)]));
+            assert!(!add_owner_notes_in(lang, &input, &[text]).contains(mark), "{name}");
+        }
+        let errand = build_errand_summary_input(9000, dialogue, "", "");
+        let with = add_owner_notes_delivery(Lang::ZhTw, &errand, &[("改寄到星辰科技", false)]);
+        assert!(with.contains("- 改寄到星辰科技 (not delivered; expired)\n"), "{with}");
+        assert!(with.starts_with(ERRAND_HEADER));
     }
 
     #[test]

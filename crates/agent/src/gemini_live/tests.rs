@@ -6907,3 +6907,121 @@
         assert!(cn_reasons.iter().any(|r| cn_msg.contains(r)), "{cn_msg}");
         assert!(cn_msg.contains("拜拜") && cn_msg.contains("改天再打"), "{cn_msg}");
     }
+
+    /// An errand: the AI's words in a script the other side speaks (Hebrew,
+    /// Arabic, Thai, Russian…) are the call's, kept in the captions and the
+    /// record; a slip in a script nobody on the line speaks still goes.
+    #[test]
+    fn an_errand_keeps_the_ai_words_in_a_script_the_other_side_speaks() {
+        for (callee, ai, slip) in [
+            ("שלום, מדברים מהמסעדה, במה אפשר לעזור?", "שלום, אפשר להזמין שולחן לשניים בשבע?", "שבע सात"),
+            ("مرحبا، مطعم النيل، تفضل؟", "مرحبا، أريد حجز طاولة لشخصين الساعة السابعة.", "السابعة सात"),
+            ("สวัสดีครับ ร้านอาหารครับ", "สวัสดีครับ ขอจองโต๊ะสองที่ตอนหนึ่งทุ่มครับ", "หนึ่งทุ่ม सात"),
+            ("Алло, ресторан, слушаю вас.", "Здравствуйте, можно столик на двоих в семь?", "семь सात"),
+        ] {
+            let mut heard = Vec::new();
+            assert!(has_unheard_script(ai, &heard), "{ai}: nobody spoke it yet");
+            note_other_scripts(callee, &mut heard);
+            assert!(!has_unheard_script(ai, &heard), "{ai}");
+            assert_eq!(without_unheard_scripts(ai, &heard).as_deref(), Some(ai));
+            // A Devanagari slip in the same words still goes; the call's script stays.
+            assert!(has_unheard_script(slip, &heard), "{slip}");
+            let kept = without_unheard_scripts(slip, &heard).unwrap();
+            assert!(!kept.contains("सात") && kept.chars().any(other_script), "{kept}");
+        }
+        // Hebrew heard does not let Arabic through, nor the other way round.
+        let mut hebrew = Vec::new();
+        note_other_scripts("שלום", &mut hebrew);
+        assert!(has_unheard_script("مرحبا", &hebrew));
+        // Arabic presentation forms and Hebrew ligatures are their scripts.
+        assert_eq!(script_block('ﻻ'), script_block('ل'));
+        assert_eq!(script_block('ﬠ'), script_block('ע'));
+        // The nine languages' own scripts are never noted.
+        let mut none = Vec::new();
+        note_other_scripts("七點半, Café, 네, はい, ¿Mesa?", &mut none);
+        assert!(none.is_empty(), "{none:?}");
+        assert_eq!(without_other_script("我們訂सात點").as_deref(), Some("我們訂點"));
+    }
+
+    /// Hebrew is told by its letters like Thai, Arabic or Hindi, and its code
+    /// is one Gemini Live takes.
+    #[test]
+    fn hebrew_is_told_by_its_letters() {
+        assert_eq!(other_script_lang("שלום, אני רוצה להזמין שולחן לשניים"), Some("he"));
+        assert!(bageo_packs::data::is_official_lang("he"));
+        assert_eq!(other_script_lang("מה"), None, "a stray word is not enough");
+        let tx = "對方：שלום, אפשר להזמין שולחן לשניים בשבע?\n接聽：כן, בשמחה. על איזה שם?";
+        assert!(dialogue_in_other_language(tx, crate::locale::Lang::ZhTw));
+        // Arabic letters still read as Arabic, not Hebrew.
+        assert_eq!(other_script_lang("مرحبا، أريد حجز موعد"), Some("ar-EG"));
+    }
+
+    /// An errand: a recording that ends the call (voicemail, a busy or
+    /// not-in-service message) is still heard after the AI's first words —
+    /// until the AI has answered the other side twice.
+    #[test]
+    fn an_errand_hears_a_recording_until_a_person_talks_with_the_ai() {
+        assert!(errand_recording_may_end(0), "before the AI spoke");
+        assert!(errand_recording_may_end(1), "the AI answered a hello: a greeting may follow");
+        assert!(!errand_recording_may_end(ERRAND_PERSON_REPLIES), "a person talks with the AI");
+        assert!(!errand_recording_may_end(u32::MAX));
+        // What the session compares a recording heard mid-turn against.
+        assert!(AFTER_THIS_TURN > 1_000_000);
+    }
+
+    /// Put through to a queue after talking: context only (no reply into the
+    /// queue's recording), and it asks for the matter again, not the opening.
+    #[test]
+    fn the_queue_restate_note_asks_for_the_matter_not_the_opening() {
+        let v: Value = serde_json::from_str(&errand_queue_restate_note()).unwrap();
+        assert_eq!(v["clientContent"]["turnComplete"], false, "{v}");
+        let text = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+        assert_eq!(v["clientContent"]["turns"][0]["role"], "user");
+        assert!(text.starts_with('[') && text.ends_with(']'), "a note: {text}");
+        assert!(text.contains("do not say your opening again") && text.contains("what you are calling about"), "{text}");
+        assert!(text.contains("language of the call"), "{text}");
+    }
+
+    /// A long call's fresh session keeps what the owner told the AI, marked as
+    /// the owner's (not the other side's), in order, in any language and
+    /// script; the dialogue's turns stay as they were.
+    #[test]
+    fn a_rotated_session_keeps_the_owners_earlier_words() {
+        let tx = "對方：Hello, Sunny Dental.\n接聽：Hi, I'd like to book a cleaning.\n對方：Friday is full.";
+        let history = history_turns_with_note(tx, 2_500, false, None, None, crate::locale::current(), false, None);
+        let notes: Vec<String> = [
+            "如果週五滿了就改週六",
+            "إذا كان الجمعة ممتلئاً فخذ السبت",
+            "אם יום שישי מלא, קח שבת",
+            "土曜日の午前でもいいです",
+            "say «yes»\nto Saturday",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let with = with_owner_notes(history.clone(), &notes);
+        assert_eq!(with.len(), history.len(), "no turn added before the dialogue");
+        assert_eq!(with.iter().map(|t| t.0).collect::<Vec<_>>(), history.iter().map(|t| t.0).collect::<Vec<_>>());
+        assert_eq!(with[0].0, "user");
+        let first = &with[0].1;
+        assert!(first.starts_with("[Earlier in this call the owner told you"), "{first}");
+        assert!(first.contains("not words of the other side"), "{first}");
+        assert!(first.ends_with(&history[0].1), "the note and the first line follow: {first}");
+        let mut at = 0;
+        for n in &notes[..4] {
+            let i = first[at..].find(&format!("«{n}»")).unwrap_or_else(|| panic!("{n} in order: {first}"));
+            at += i;
+        }
+        assert!(first.contains("«say \"yes\" to Saturday»"), "{first}");
+        assert_eq!(with[1..], history[1..]);
+        // Only the newest are kept.
+        let many: Vec<String> = (0..12).map(|i| format!("note {i}")).collect();
+        let kept = with_owner_notes(history.clone(), &many);
+        assert!(!kept[0].1.contains("«note 3»") && kept[0].1.contains("«note 4»") && kept[0].1.contains("«note 11»"));
+        // Nothing said: unchanged.
+        assert_eq!(with_owner_notes(history.clone(), &[]), history);
+        // No dialogue yet: the owner's words still lead.
+        let alone = with_owner_notes(Vec::new(), &notes[..1]);
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].0, "user");
+    }

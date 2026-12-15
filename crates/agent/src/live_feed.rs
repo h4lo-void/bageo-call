@@ -11,7 +11,8 @@
 //!
 //! The other way: what the owner types to tell the AI ("Tell the AI",
 //! `owner_note`) waits here, per phone, until a pause in the call
-//! ([`next_note`], [`note_sent`]); an errand passes it on at once.
+//! ([`next_note`], [`note_sent`]), an errand's call too; one on voicemail
+//! drops them ([`drop_notes`]).
 //!
 //! Every function called from a call is quick and never waits: it changes the
 //! state under a short lock and wakes the one task that sends ([`bind`]). That
@@ -1273,7 +1274,23 @@ impl Hub {
         self.kick();
     }
 
-    /// `serial`'s AI session hears of each note at once (an errand passes them on then).
+    /// The notes still waiting on `serial`'s call are dropped (`why`): the call
+    /// can no longer take them (an errand reached voicemail). How many.
+    pub(crate) fn drop_notes(&self, serial: &str, why: &str) -> usize {
+        let mut g = self.lock();
+        let Some(f) = g.current(serial) else { return 0 };
+        let n = f.notes.len();
+        if n == 0 {
+            return 0;
+        }
+        f.drop_notes(why);
+        drop(g);
+        info!("owner_note serial={serial} dropped n={n} why={why}");
+        self.kick();
+        n
+    }
+
+    /// `serial`'s AI session hears of each note at once (an errand's loop wakes for it).
     pub(crate) fn attach(&self, serial: &str) -> mpsc::UnboundedReceiver<()> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut g = self.lock();
@@ -1568,6 +1585,13 @@ pub fn next_note(serial: &str) -> Option<(String, String)> {
 pub fn note_sent(serial: &str, nid: &str) {
     if let Some(hub) = hub() {
         hub.note_sent(serial, nid, Instant::now());
+    }
+}
+
+/// The notes still waiting on `serial`'s call are dropped (`why`).
+pub fn drop_notes(serial: &str, why: &str) {
+    if let Some(hub) = hub() {
+        hub.drop_notes(serial, why);
     }
 }
 

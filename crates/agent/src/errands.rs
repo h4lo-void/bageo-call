@@ -410,6 +410,11 @@ pub struct Errand {
     pub record_id: String,
     pub follow_up_of: String,
     pub questions: Vec<Question>,
+    /// Instructions the owner typed to the AI during this call (`say` with no
+    /// question id). The owner's own words, not what the other side said.
+    /// Cleared when a new try starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owner_instructions: Vec<String>,
     pub result: Option<Outcome>,
     pub history: Vec<Attempt>,
     /// The phone the owner picked (empty: any).
@@ -633,6 +638,7 @@ fn next_try(e: &mut Errand, result: Outcome, at: chrono::DateTime<chrono::Local>
         ended_at: now_stamp(),
         questions: std::mem::take(&mut e.questions),
     });
+    e.owner_instructions.clear();
     e.attempts += 1;
     e.status = QUEUED.to_string();
     e.call_code = REDIAL_WAIT.to_string();
@@ -712,11 +718,15 @@ fn id_safe(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Characters that show nothing but can hide or reorder text.
+/// Characters that show nothing but can hide text, or that override how the
+/// line is ordered. Zero-width joiners (U+200C, U+200D) and direction marks
+/// (U+200E, U+200F) stay: Persian, Hindi, Malayalam, Sinhala, Arabic and
+/// Hebrew need them. Only bidi overrides and isolates are dropped, plus the
+/// zero-width space, word joiner and byte-order mark that can hide text.
 fn invisible(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+        '\u{200b}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
     )
 }
 
@@ -2228,7 +2238,10 @@ impl ErrandStore {
     /// The owner's typed words in the language of the call (`call`: the script
     /// language). Already in that language, or no translation within
     /// [`REPLY_TRANSLATE_WAIT`]: the words as typed. A picked choice does not come
-    /// here — that path keeps the choice the AI wrote.
+    /// here — that path keeps the choice the AI wrote. A translation that
+    /// differs, when the original has a number, a proper noun or an address,
+    /// keeps the original beside it so a company name, floor or street is not
+    /// left only as the machine rendered it.
     fn to_call_language(&self, text: &str, call: Lang) -> String {
         let trimmed = text.trim();
         if trimmed.is_empty() || already_in_call_language(trimmed, call) {
@@ -2237,7 +2250,8 @@ impl ErrandStore {
         let Some(translate) = self.translator() else {
             return text.to_string();
         };
-        wait_translation(translate, vec![trimmed.to_string()], call).unwrap_or_else(|| text.to_string())
+        let spoken = wait_translation(translate, vec![trimmed.to_string()], call).unwrap_or_else(|| text.to_string());
+        with_source_reference(&spoken, trimmed)
     }
 
     /// The translation of question `qid` of errand `id` came (`found`: one
@@ -3391,6 +3405,103 @@ fn choice_as_asked(q: &Question, answer: &str) -> Option<String> {
     q.original_options.get(i).filter(|o| !o.trim().is_empty()).cloned()
 }
 
+/// Company and address words a translation must not be the only copy of.
+const SOURCE_MARKS: &[&str] = &[
+    "科技", "公司", "集團", "集团", "銀行", "银行", "株式会", "樓", "楼", "層", "层", "號", "号", "路", "街", "巷", "弄", "室", "大厦", "大廈", "番地", "丁目", "階",
+    "floor", "street", "avenue", "road", "blvd", "corp", "inc.", "ltd", "llc", "gmbh", "شرکت", "شركة", "شارع", "חברה", "רחוב", "कंपनी", "सड़क",
+];
+
+fn is_digit_char(c: char) -> bool {
+    c.is_ascii_digit() || (c.is_numeric() && !c.is_alphabetic())
+}
+
+/// A number, a proper noun or an address: the original has to travel with a
+/// different translation, or a company name, floor or street can be rewritten.
+fn source_worth_keeping(text: &str) -> bool {
+    text.chars().any(is_digit_char) || has_source_mark(text) || has_latin_proper(text)
+}
+
+fn has_source_mark(text: &str) -> bool {
+    let low = text.to_lowercase();
+    SOURCE_MARKS.iter().any(|m| low.contains(&m.to_lowercase()))
+}
+
+/// A capitalized Latin word that is not merely the first word of the line
+/// ("Acme", not "Hello"). Short all-caps words ("OK", "AM") are not names.
+fn has_latin_proper(text: &str) -> bool {
+    let mut word = String::new();
+    let mut first_word = true;
+    let mut saw = false;
+    let mut flush = |word: &str, first_word: bool| {
+        if word.chars().count() < 2 {
+            return;
+        }
+        let upper = word.chars().filter(|c| c.is_ascii_uppercase()).count();
+        let all_upper = word.chars().all(|c| c.is_ascii_uppercase());
+        let initial = word.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        if upper > 0 && !(first_word && upper == 1 && initial) && !(all_upper && word.len() <= 3) {
+            saw = true;
+        }
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            word.push(c);
+        } else {
+            if !word.is_empty() {
+                flush(&word, first_word);
+                word.clear();
+                first_word = false;
+            } else if !c.is_whitespace() {
+                first_word = false;
+            }
+        }
+    }
+    if !word.is_empty() {
+        flush(&word, first_word);
+    }
+    saw
+}
+
+/// `translated (original)` when they differ and the original is worth keeping.
+/// Fits in [`SAY_MAX_CHARS`]: the translation is what gets shortened.
+fn with_source_reference(translated: &str, original: &str) -> String {
+    let translated = translated.trim();
+    let original = original.trim();
+    if translated.is_empty() || translated == original || !source_worth_keeping(original) {
+        return translated.to_string();
+    }
+    let suffix = format!(" ({original})");
+    let room = SAY_MAX_CHARS.saturating_sub(suffix.chars().count());
+    if room == 0 {
+        return original.chars().take(SAY_MAX_CHARS).collect();
+    }
+    let head: String = translated.chars().take(room).collect();
+    format!("{head}{suffix}")
+}
+
+/// Keep a trailing ` (original)` inside `max` characters. Anything else is
+/// left for the caller to clip.
+fn keep_source_within(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let Some(open) = text.rfind(" (") else {
+        return text.to_string();
+    };
+    if !text.ends_with(')') || open == 0 {
+        return text.to_string();
+    }
+    let suffix = &text[open..];
+    let room = max.saturating_sub(suffix.chars().count());
+    if room == 0 {
+        let inner = suffix.trim().trim_start_matches('(').trim_end_matches(')').trim();
+        return inner.chars().take(max).collect();
+    }
+    let head: String = text[..open].chars().take(room).collect();
+    format!("{head}{suffix}")
+}
+
 /// `text` is already in `call`, so it is not sent to the translator. Short
 /// lines are left as they are, the same way a question already in the owner's
 /// language is. [`crate::summary::needs_translation`] knows Chinese, Japanese,
@@ -3828,10 +3939,12 @@ pub fn wrap_up_client_content() -> String {
     )
 }
 
-/// What the owner typed on the web console during the call.
+/// What the owner typed on the web console during the call. A trailing
+/// ` (original)` from [`with_source_reference`] is kept even when the line is
+/// cut to [`SAY_MAX_CHARS`]: the machine translation is what gets shortened.
 pub fn owner_says_client_content(text: &str, lang: Lang) -> String {
     let owner = crate::prompts::owner_label(lang, &locale::active().owner);
-    let text = one_line(text, SAY_MAX_CHARS).replace(['«', '»'], "\"");
+    let text = one_line(&keep_source_within(text, SAY_MAX_CHARS), SAY_MAX_CHARS).replace(['«', '»'], "\"");
     crate::prompts::client_turn(&EN_ERRANDS_OWNER_SAYS.fill(&[("owner", &owner), ("text", &text), ("call_language", &CALL_LANGUAGE)]))
 }
 
@@ -5240,15 +5353,161 @@ mod zones {
 
 // ---------------------------------------------------------------- after the call
 
+fn side_text(dialogue: &str, prefix: &str) -> String {
+    dialogue.lines().filter_map(|l| l.strip_prefix(prefix)).collect::<Vec<_>>().join("\n")
+}
+
+fn token_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '-' || c == '\'' || c == '\u{200c}' || c == '\u{200d}'
+}
+
+/// The mark plus a few letters before it (`星辰科技`, `12樓`, `Acme Corp`).
+fn marker_windows(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lower = text.to_lowercase();
+    for mark in SOURCE_MARKS {
+        let m = mark.to_lowercase();
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find(&m) {
+            let at = from + rel;
+            let token = window_at(text, at, m.len());
+            if token.chars().count() > m.chars().count() && !out.iter().any(|t| t == &token) {
+                out.push(token);
+            }
+            from = at + m.len();
+            if from >= lower.len() {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn window_at(text: &str, byte_at: usize, mark_len: usize) -> String {
+    let head = &text[..byte_at];
+    let mut kept: Vec<(usize, char)> = Vec::new();
+    for (i, c) in head.char_indices().rev() {
+        if token_char(c) {
+            kept.push((i, c));
+            if kept.len() == 8 {
+                break;
+            }
+        } else if c == ' ' && kept.len() < 8 && head[..i].chars().next_back().is_some_and(token_char) && kept.iter().filter(|(_, ch)| *ch == ' ').count() == 0 {
+            // The space before a mark ("Acme Corp"), so the name stays with it.
+            kept.push((i, c));
+        } else {
+            break;
+        }
+    }
+    kept.reverse();
+    let start = kept.first().map(|(i, _)| *i).unwrap_or(byte_at);
+    let mut end = byte_at + mark_len;
+    for c in text[end..].chars() {
+        if token_char(c) {
+            end += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    text[start..end].trim().to_string()
+}
+
+fn digit_tokens(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if is_digit_char(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() {
+                if is_digit_char(chars[i]) {
+                    i += 1;
+                } else if matches!(chars[i], ':' | '：' | '.' | '-') && chars.get(i + 1).copied().is_some_and(is_digit_char) {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let token: String = chars[start..i].iter().collect();
+            if !out.contains(&token) {
+                out.push(token);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn confirm_tokens(text: &str) -> Vec<String> {
+    let mut out = digit_tokens(text);
+    for token in marker_windows(text) {
+        if !out.contains(&token) {
+            out.push(token);
+        }
+    }
+    out
+}
+
+/// The other side said this token, or a long enough tail of it (`星辰科技`
+/// still counts when the window also caught a verb in front).
+fn echoed(other: &str, token: &str) -> bool {
+    let n = token.chars().count();
+    if n < 2 || other.contains(token) {
+        return n < 2 || other.contains(token);
+    }
+    let chars: Vec<char> = token.chars().collect();
+    let min = if n >= 4 { 4 } else { n };
+    (min..n).any(|len| {
+        let suffix: String = chars[n - len..].iter().collect();
+        other.contains(&suffix)
+    })
+}
+
+/// Key details the other side never said back. An owner instruction they did
+/// not echo is unconfirmed (following it is still the owner's decision). A
+/// company or address the AI stated on its own, and the other side never said,
+/// is not the other side's agreement. A clock time the AI read back is left to
+/// the model: a short yes after a read-back is a confirmation this check
+/// cannot see.
+fn note_unconfirmed_details(outcome: &mut Outcome, e: &Errand, dialogue: &str) {
+    let other = side_text(dialogue, "對方：");
+    let mut add = Vec::new();
+    for line in &e.owner_instructions {
+        if confirm_tokens(line).iter().any(|t| !echoed(&other, t)) {
+            add.push(choice_text(line));
+        }
+    }
+    let ai = side_text(dialogue, "接聽：");
+    let known = |token: &str| e.task.contains(token) || e.name.contains(token) || e.owner_instructions.iter().any(|s| s.contains(token));
+    for token in marker_windows(&ai) {
+        if known(&token) || echoed(&other, &token) {
+            continue;
+        }
+        add.push(choice_text(&token));
+    }
+    for item in add {
+        if item.is_empty() || outcome.unconfirmed.iter().any(|u| u == &item || u.contains(&item) || item.contains(u.as_str())) {
+            continue;
+        }
+        if outcome.unconfirmed.len() >= RESULT_UNCONFIRMED_MAX {
+            break;
+        }
+        outcome.unconfirmed.push(item);
+    }
+}
+
 fn result_prompt(owner: &str, lang: Lang, now: chrono::DateTime<chrono::Local>) -> String {
     let language = locale::phrases(lang).name_en;
     let now = now.format("%Y-%m-%d %H:%M (%A)");
     EN_ERRANDS_RESULT_PROMPT.fill(&[("owner", &owner), ("now", &now), ("language", &language)])
 }
 
-/// What the summary model reads: the errand, the questions to the owner and
-/// the transcript; nothing of how places there usually work (the model took
-/// that for what was said). home: the owner's country, for a number without its code.
+/// What the summary model reads: the errand, the questions to the owner, the
+/// instructions the owner typed to the AI during the call, and the transcript;
+/// nothing of how places there usually work (the model took that for what was
+/// said). home: the owner's country, for a number without its code.
 fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
     let mut s = EN_ERRANDS_RESULT_INPUT_ERRAND.fill(&[
         ("task", &clean_text(&e.task)),
@@ -5270,6 +5529,13 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
             &EN_ERRANDS_RESULT_INPUT_2.get(),
         );
     }
+    if !e.owner_instructions.is_empty() {
+        s.push_str("\nInstructions the owner gave the AI during the call (the owner's own words to the AI, not anything the other side said). Doing what these say is the owner's decision; it is not a change the AI made on its own:\n");
+        for line in &e.owner_instructions {
+            s.push_str(&format!("- {line}\n"));
+        }
+    }
+    s.push_str("\nA request the AI stated on its own is not the other side's agreement. If the other side did not clearly confirm a key detail (a time, date, weekday, quantity, price, address, phone number or booking name), put that detail in unconfirmed. Do not write that the other side agreed to it.\n");
     let lines: Vec<String> = dialogue
         .lines()
         .map(|l| {
@@ -5467,6 +5733,7 @@ pub async fn read_result(http: &Client, settings: &Settings, e: &Errand, dialogu
                             }
                         }
                         info!(errand = e.id.as_str(), model = model.as_str(), outcome = o.outcome.as_str(), "errand result read");
+                        note_unconfirmed_details(&mut o, e, dialogue);
                         return o;
                     }
                     None => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result unreadable"),
@@ -5475,7 +5742,9 @@ pub async fn read_result(http: &Client, settings: &Settings, e: &Errand, dialogu
             }
         }
     }
-    fallback_from(dialogue, call_summary)
+    let mut o = fallback_from(dialogue, call_summary);
+    note_unconfirmed_details(&mut o, e, dialogue);
+    o
 }
 
 /// A summary that failed at once is tried again after this, when it failed
@@ -6449,6 +6718,7 @@ pub async fn retry_with(env: &Env<'_>, id: &str, abroad_ok: bool) -> Result<Erra
             ended_at: e.updated_at.clone(),
             questions: std::mem::take(&mut e.questions),
         });
+        e.owner_instructions.clear();
         e.attempts += 1;
         e.status = QUEUED.to_string();
         e.call_code.clear();
@@ -6489,13 +6759,15 @@ pub async fn delete(env: &Env<'_>, id: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `POST …/{id}/say`: the owner's words to the AI on the call — the answer to
-/// the question waiting for them (`question_id`; none named: the waiting one),
-/// or an instruction. A typed instruction, when no question is open, is
-/// translated into the call's language before it is sent; the line they see
-/// stays as they typed it. Err: `not_on_call`, `empty_text`, `text_too_long`,
-/// `question_closed` (that question was answered, timed out or is not the
-/// one waiting).
+/// `POST …/{id}/say`: the owner's words to the AI on the call. With a
+/// `question_id`, the answer to that waiting question. Without one, an
+/// instruction, even while a question card is open — the card stays open.
+/// A typed instruction is translated into the call's language before it is
+/// sent; the line they see stays as they typed it. A question that opens
+/// while that translation runs does not drop the instruction and does not
+/// close the card, as long as this call is still the same line. Err:
+/// `not_on_call`, `empty_text`, `text_too_long`, `question_closed` (that
+/// question was answered, timed out or is not the one waiting).
 pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>) -> Result<(), &'static str> {
     let e = store.get(id).ok_or("not_found")?;
     let text = clean_text(text);
@@ -6511,30 +6783,31 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     let question_id = question_id.map(str::trim).filter(|q| !q.is_empty());
     let mut all = store.live();
     let l = all.get_mut(id).filter(|l| !l.cancel).ok_or("not_on_call")?;
-    if question_id.is_some() || l.pending.is_some() {
-        let tx = l.pending.as_mut().filter(|p| question_id.map_or(true, |qid| p.id == qid))
-            .and_then(|p| p.answer.take()).ok_or("question_closed")?;
+    if let Some(qid) = question_id {
+        let tx = l.pending.as_mut().filter(|p| p.id == qid).and_then(|p| p.answer.take()).ok_or("question_closed")?;
         let sent = tx.send(Reply::Owner(text.clone()));
         l.pending = None;
         sent.map_err(|_| "question_closed")?;
         l.line("owner", &text);
         return Ok(());
     }
-    // This was an instruction, not an answer to a question that did not
-    // exist yet. Bind it to this call before releasing the lock to translate.
+    // No question id: an instruction, whether or not a card is open. Bind it
+    // to this call before releasing the lock to translate.
     let line = l.say.clone().ok_or("not_on_call")?;
     let call = l.script_lang.unwrap_or_else(locale::current);
     drop(all);
     let spoken = store.to_call_language(&text, call);
     let mut all = store.live();
-    let l = all.get_mut(id)
-        .filter(|l| !l.cancel && l.say.as_ref().is_some_and(|s| s.same_channel(&line)))
-        .ok_or("not_on_call")?;
-    if l.pending.is_some() {
-        return Err("question_closed");
-    }
+    let l = all.get_mut(id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|s| s.same_channel(&line))).ok_or("not_on_call")?;
     line.send(spoken).map_err(|_| "not_on_call")?;
     l.line("owner", &text);
+    drop(all);
+    // The list lock is taken before the live lock elsewhere.
+    store.update(id, |e| {
+        if e.owner_instructions.len() < 32 {
+            e.owner_instructions.push(text.clone());
+        }
+    });
     Ok(())
 }
 
@@ -7840,6 +8113,8 @@ mod tests {
         assert_eq!(new.ask_wait(current).await["answer"], "No");
     }
 
+    /// A say with no question id is an instruction, even after the question's
+    /// ticket was dropped. It does not close the card and does not answer it.
     #[tokio::test]
     async fn a_reply_to_a_dropped_question_is_not_an_instruction() {
         let rig = Rig::new();
@@ -7849,9 +8124,35 @@ mod tests {
         rig.store.live_view(id, 0).unwrap();
         let ticket = hooks.ask_send(&json!({"question": "Confirm?"}), Duration::from_secs(5)).unwrap();
         drop(ticket);
-        assert_eq!(say(&rig.store, id, "Yes", None), Err("question_closed"));
+        assert_eq!(say(&rig.store, id, "Yes", None), Ok(()));
+        assert!(hooks.question_open());
+        assert_eq!(notes.try_recv().unwrap(), "Yes");
+        assert!(rig.store.get(id).unwrap().questions[0].answer.is_none());
+        assert_eq!(say(&rig.store, id, "Yes", Some("q1")), Err("question_closed"));
+    }
+
+    /// An open question card is not answered by a say that names no question.
+    /// The instruction reaches the call, and the question's answer stays empty.
+    #[tokio::test]
+    async fn a_say_without_question_id_leaves_the_deposit_question_open() {
+        let rig = Rig::new();
+        let id = "e-deposit";
+        let hooks = rig.on_call(id);
+        let mut says = hooks.take_says().unwrap();
+        rig.store.live_view(id, 0).unwrap();
+        let t = hooks.ask_send(&json!({"question": "訂金付或不付"}), Duration::from_secs(5)).unwrap();
+        assert!(hooks.question_open());
+        assert_eq!(say(&rig.store, id, "改寄到星辰科技", None), Ok(()));
+        assert!(hooks.question_open(), "the question card stays open");
+        assert_eq!(says.try_recv().unwrap(), "改寄到星辰科技");
+        let q = rig.store.get(id).unwrap().questions[0].clone();
+        assert_eq!(q.text, "訂金付或不付");
+        assert!(q.answer.is_none(), "the instruction is not the question's answer");
+        assert!(q.answered_by.is_none());
+        assert_eq!(rig.store.get(id).unwrap().owner_instructions, vec!["改寄到星辰科技".to_string()]);
+        assert_eq!(say(&rig.store, id, "付", Some("q1")), Ok(()));
+        assert_eq!(hooks.ask_wait(t).await["answer"], "付");
         assert!(!hooks.question_open());
-        assert!(notes.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -8631,7 +8932,7 @@ mod tests {
         assert_eq!(say(&rig.store, "e-say", "跟他說名字留王先生", None), Ok(()));
         assert_eq!(says.try_recv().unwrap(), "跟他說名字留王先生");
         let turn = owner_says_client_content("跟他說名字留王先生", crate::locale::current());
-        assert!(turn.contains("clientContent") && turn.contains("跟他說名字留王先生") && turn.contains("web console"), "{turn}");
+        assert!(turn.contains("clientContent") && turn.contains("跟他說名字留王先生") && turn.contains("live instruction"), "{turn}");
         let lines = rig.store.live_view("e-say", 0).unwrap()["lines"].clone();
         assert!(lines.as_array().unwrap().iter().any(|l| l["who"] == "owner"));
         // Over: not on the call any more.
@@ -11151,7 +11452,8 @@ mod tests {
         let h = hooks.clone();
         let waiting = tokio::spawn(async move { h.ask_wait(t).await });
         assert_eq!(say(&rig.store, "e-typed-from-en", en, Some("q1")), Ok(()));
-        assert_eq!(waiting.await.unwrap()["answer"].as_str(), Some("7時半で大丈夫です、個室は不要です"));
+        // The original has a clock time, so the translation keeps it beside the Japanese.
+        assert_eq!(waiting.await.unwrap()["answer"].as_str(), Some("7時半で大丈夫です、個室は不要です (7:30 is fine, no private room)"));
 
         // No question open: the typed sentence is translated, then sent. The
         // line the owner sees stays as they typed it.
@@ -11196,6 +11498,120 @@ mod tests {
         assert_eq!(say(&rig.store, "e-typed-say", missed, None), Ok(()));
         assert_eq!(says.try_recv().unwrap(), missed);
         assert!(asked.lock().unwrap().len() > before, "a failed translation was still asked for");
+    }
+
+    /// Joiners and direction marks survive cleaning. Bidi overrides do not.
+    /// Covers Traditional Chinese, English, Japanese, Spanish, Arabic, Hebrew,
+    /// Persian and Hindi, plus the joiners Malayalam and Sinhala need.
+    #[test]
+    fn cleaning_keeps_joiners_and_direction_marks() {
+        let samples = [
+            ("zh", "改寄到星辰科技 12 樓"),
+            ("en", "Ship to Acme Corp, floor 12"),
+            ("ja", "星辰科技の12階へ"),
+            ("es", "Enviar a Acme Corp, piso 12"),
+            ("ar", "إلى شركة النجم\u{200f} 12"),
+            ("he", "אל חברה\u{200e} 12"),
+            ("fa", "به شرکت ستاره\u{200c}ی 12"),
+            ("hi", "कंपनी क\u{200d}ष 12"),
+            ("ml", "ന്\u{200d}റ 12"),
+            ("si", "ක්\u{200d}ෂ 12"),
+        ];
+        for (name, raw) in samples {
+            let dirty = format!("\u{202e}{raw}\u{202c}\u{200b}\u{2066}x\u{2069}");
+            let cleaned = clean_text(&dirty);
+            assert!(!cleaned.chars().any(|c| ('\u{202a}'..='\u{202e}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)), "{name}: {cleaned}");
+            assert!(!cleaned.contains('\u{200b}'), "{name}");
+            assert!(cleaned.contains(raw), "{name}: {cleaned}");
+            assert!(one_line(&dirty, 400).contains(raw), "{name}");
+        }
+        assert!(clean_text("می\u{200c}گیرم").contains('\u{200c}'));
+        assert!(clean_text("👨\u{200d}👩").contains('\u{200d}'));
+        assert!(one_line("a\u{200e}b\u{200f}c", 20).contains('\u{200e}') && one_line("a\u{200e}b\u{200f}c", 20).contains('\u{200f}'));
+    }
+
+    /// A translation that rewrites a name, floor or number keeps the original
+    /// beside it, in each of the call languages this gap covers. A line with
+    /// none of those is sent as translated.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn translation_keeps_names_numbers_and_addresses() {
+        // The call language is not the language of the typed line, so it is translated.
+        let cases = [
+            ("zh", Lang::En, "改寄到星辰科技 12F", "Ship to Xingchen, 12th floor"),
+            ("en", Lang::Ja, "Acme Corp, floor 12", "アクメ、12階"),
+            ("ja", Lang::En, "星辰科技の12階へ", "Xingchen, floor 12"),
+            ("es", Lang::Ja, "Acme Corp, piso 12", "Acme, floor 12"),
+            ("ar", Lang::En, "إلى شركة النجم في الطابق 12", "Star Co, floor 12"),
+            ("he", Lang::En, "אל חברה כוכב בקומה 12", "Star Co, floor 12"),
+            ("fa", Lang::En, "به شرکت ستاره\u{200c}ی در طبقه 12", "Star Co, floor 12"),
+            ("hi", Lang::En, "कंपनी को 12 मंजिल पर भेजो", "Send to company floor 12"),
+        ];
+        let rig = Rig::new();
+        for (name, lang, original, translated) in cases {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            rig.store.set_translator(fake_translator(vec![(original, translated)], Duration::from_millis(20), asked.clone()));
+            let id = format!("e-src-{name}");
+            let hooks = call_in(&rig, &id, lang);
+            let mut says = hooks.take_says().unwrap();
+            assert_eq!(say(&rig.store, &id, original, None), Ok(()), "{name}");
+            let spoken = says.try_recv().unwrap();
+            assert!(spoken.starts_with(translated), "{name}: {spoken}");
+            assert!(spoken.contains(original), "{name}: original missing: {spoken}");
+            assert!(spoken.contains('\u{200c}') || !original.contains('\u{200c}'), "{name}");
+            let note = owner_says_client_content(&spoken, lang);
+            assert!(note.contains(original), "{name}: {note}");
+            let input = result_input(&rig.store.get(&id).unwrap(), "", "tw");
+            assert!(input.contains(original), "{name}: {input}");
+            assert!(input.contains("owner's own words to the AI") && input.contains("not anything the other side said"), "{name}");
+        }
+        // No number, name or address: the translation alone.
+        let plain = "請再問時間";
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        rig.store.set_translator(fake_translator(vec![(plain, "ask the time again")], Duration::from_millis(10), asked));
+        let hooks = call_in(&rig, "e-src-plain", Lang::Ja);
+        let mut says = hooks.take_says().unwrap();
+        assert_eq!(say(&rig.store, "e-src-plain", plain, None), Ok(()));
+        assert_eq!(says.try_recv().unwrap(), "ask the time again");
+    }
+
+    /// Owner mid-call instructions are labeled as the owner's, and a detail
+    /// the other side never said back is unconfirmed — including one the AI
+    /// stated on its own. A clock time the AI only read back is not auto-added.
+    #[test]
+    fn owner_instructions_reach_the_result_and_an_unconfirmed_store_is_not_agreement() {
+        let lines = [
+            "改寄到星辰科技 12F",
+            "Ship to Acme Corp, floor 12",
+            "星辰科技の12階へ",
+            "Enviar a Acme Corp, piso 12",
+            "إلى شركة النجم 12",
+            "אל חברה 12",
+            "به شرکت ستاره 12",
+            "कंपनी 12 मंजिल",
+        ];
+        for line in lines {
+            let e = Errand { task: "寄到原地址".into(), owner_instructions: vec![line.into()], ..Default::default() };
+            let input = result_input(&e, "對方：好\n接聽：好的", "tw");
+            assert!(input.contains(line), "{input}");
+            assert!(input.contains("the owner's decision"), "{input}");
+            assert!(input.contains("not the other side's agreement"), "{input}");
+            assert!(input.contains("put that detail in unconfirmed"), "{input}");
+            assert!(!input.contains("not the owner's consent") && !input.contains("usually confirm"), "{input}");
+        }
+        let e = Errand { owner_instructions: vec!["改寄到星辰科技 12F".into()], ..Default::default() };
+        let mut open = Outcome { outcome: "done".into(), summary: "已改寄".into(), ..Default::default() };
+        note_unconfirmed_details(&mut open, &e, "對方：好\n接聽：改寄到星辰科技 12 樓");
+        assert!(open.unconfirmed.iter().any(|u| u.contains("星辰科技")), "{:?}", open.unconfirmed);
+        let mut confirmed = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut confirmed, &e, "對方：好，星辰科技 12F 沒問題\n接聽：謝謝");
+        assert!(confirmed.unconfirmed.is_empty(), "{:?}", confirmed.unconfirmed);
+        let solo = Errand::default();
+        let mut invented = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut invented, &solo, "對方：好的\n接聽：請改寄到星辰科技");
+        assert!(invented.unconfirmed.iter().any(|u| u.contains("星辰科技")), "{:?}", invented.unconfirmed);
+        let mut read_back = Outcome { outcome: "done".into(), ..Default::default() };
+        note_unconfirmed_details(&mut read_back, &solo, "對方：好\n接聽：那就 4:30");
+        assert!(read_back.unconfirmed.is_empty(), "{:?}", read_back.unconfirmed);
     }
 
     /// The translation takes longer than [`REPLY_TRANSLATE_WAIT`], or fails: the
@@ -11271,10 +11687,15 @@ mod tests {
                 assert_eq!(reply.await.unwrap(), Err("not_on_call"));
                 assert!(says.try_recv().is_err());
             } else {
+                let mut says = hooks.take_says().unwrap();
                 let t = hooks.ask_send(&json!({"question": "需要包廂嗎？"}), Duration::from_secs(5)).unwrap();
                 release.notify_one();
-                assert_eq!(reply.await.unwrap(), Err("question_closed"));
+                // A question that opens while the instruction is translated does
+                // not eat it and does not close the card.
+                assert_eq!(reply.await.unwrap(), Ok(()));
                 assert!(hooks.question_open());
+                assert_eq!(says.try_recv().unwrap(), "もう一度聞いてください");
+                assert!(rig.store.get(id).unwrap().questions[0].answer.is_none());
                 assert_eq!(say(&rig.store, id, "いいえ", Some("q1")), Ok(()));
                 assert_eq!(hooks.ask_wait(t).await["answer"], "いいえ");
             }
