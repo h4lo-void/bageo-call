@@ -355,6 +355,15 @@ object NotifyPolicy {
         }
     }
 
+    /** Ring preview has its own style and timeout, but shares live-call privacy. */
+    fun applyVisibility(ctx: Context, b: NotificationCompat.Builder, e: NotifyEvent): String {
+        val kv = NotifySettingsStore.kv(ctx)
+        val lockMode = NotifySettingsStore.event(kv, e).lock
+        b.setVisibility(NotifyRules.notificationVisibility(lockMode))
+        if (lockMode == "system") b.setPublicVersion(publicVersion(ctx, kv, b, e))
+        return lockMode
+    }
+
     fun decorate(
         ctx: Context,
         b: NotificationCompat.Builder,
@@ -364,8 +373,7 @@ object NotifyPolicy {
         if (!BuildConfig.STANDALONE) return b
         val kv = NotifySettingsStore.kv(ctx)
         val s = NotifySettingsStore.event(kv, e)
-        b.setVisibility(NotifyRules.notificationVisibility(s.lock))
-        if (s.lock == "system") b.setPublicVersion(publicVersion(ctx, kv, b, e))
+        applyVisibility(ctx, b, e)
         if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx)) ||
             (s.lock == "hidden" && screenOffOrLocked(ctx))
         ) {
@@ -624,7 +632,7 @@ object NotifyPolicy {
         return ctx.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: false
     }
 
-    private fun eventName(ctx: Context, kv: NotifyKv, e: NotifyEvent): String {
+    internal fun eventName(ctx: Context, kv: NotifyKv, e: NotifyEvent): String {
         val k = NotifyDefaults.eventKey(e)
         NotifySettingsStore.label(kv, "evt_$k")?.let { return it }
         return resString(ctx, "np_evt_$k", FALLBACK_NAMES.getValue(e))

@@ -353,13 +353,14 @@ object LiveCallHub {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(LiveIntents.previewPi(ctx, 610))
-            .setFullScreenIntent(LiveIntents.previewPi(ctx, 611), true)
             .setTimeoutAfter((s.ringEndsAtMs - System.currentTimeMillis()).coerceAtLeast(0L) + LiveHubCore.RING_GRACE_MS)
             .addAction(0, label(ctx, "btn_reject"), LiveIntents.receiverPi(ctx, LiveIntents.DO_REJECT, 612))
             .addAction(0, label(ctx, "btn_ai"), LiveIntents.receiverPi(ctx, LiveIntents.DO_AI_NOW, 613))
             .addAction(0, label(ctx, "btn_me"), LiveIntents.receiverPi(ctx, LiveIntents.DO_ANSWER, 614))
+        if (NotifyPolicy.applyVisibility(ctx, b, NotifyEvent.AI_LIVE) != "hidden") {
+            b.setFullScreenIntent(LiveIntents.previewPi(ctx, 611), true)
+        }
         return b.build()
     }
 

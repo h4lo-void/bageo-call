@@ -30,7 +30,7 @@ object LocalNotices {
         return NotifyDefaults.eventKey(event) + "-" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun show(ctx: Context, notice: JSONObject) {
+    fun show(ctx: Context, notice: JSONObject, replay: Boolean = false) {
         if (!BuildConfig.STANDALONE) return
         val event = NotifyRules.eventForKind(notice.optString("kind"), notice.optBoolean("scam", false))
         try {
@@ -45,7 +45,7 @@ object LocalNotices {
         val callId = notice.optString("call_id").trim()
         val callerId = notice.optString("caller_id").trim()
         val title = notice.optString("title").ifBlank { callerId.ifBlank { "AI" } }
-        val tag = summaryTag(event, callId)
+        val tag = if (replay) "preview-" + NotifyDefaults.eventKey(event) else summaryTag(event, callId)
         val notifId = baseId(event) + if (tag == null) counter.getAndIncrement() % SLOTS else 0
         val replacing = tag != null && runCatching {
             nm.activeNotifications.any { it.tag == tag && it.id == notifId }
@@ -84,7 +84,9 @@ object LocalNotices {
         // Style "float": Bageo's small floating card; the banner only when it could not be drawn.
         // Every kind keeps a quiet copy in the notification shade, and the app plays the sound and
         // vibration as set, because the card cannot and the copy must not (no second banner).
-        val setting = NotifySettingsStore.event(NotifySettingsStore.kv(ctx), event)
+        val kv = NotifySettingsStore.kv(ctx)
+        val setting = NotifySettingsStore.event(kv, event)
+        val category = NotifyPolicy.eventName(ctx, kv, event)
         val cardDrawn = !replacing && setting.style == "float" &&
             FloatEvents.post(ctx, FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi))
         val delivery = NotifyRules.localDelivery(setting.sound, setting.vibrate, cardDrawn)
@@ -93,6 +95,7 @@ object LocalNotices {
             .setColor(if (event == NotifyEvent.SCAM) CapsuleTint.SCAM.argb else BageoStatusIcon.accent(ctx))
             .addExtras(BageoStatusIcon.extras())
             .setOnlyAlertOnce(tag != null)
+            .setSubText(category.takeUnless { title.contains(it, ignoreCase = true) })
             .setContentTitle(title)
             .setContentText(firstLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -105,6 +108,7 @@ object LocalNotices {
         if (delivery.quietCopy || replacing) {
             builder.setSilent(true).setOnlyAlertOnce(true).setFullScreenIntent(null, false)
         }
+        if (replay) builder.setTimeoutAfter(60_000)
         nm.notify(tag, notifId, builder.build())
         NotifyPolicy.alertLocal(ctx, delivery.appSound, delivery.appVibrate)
     }

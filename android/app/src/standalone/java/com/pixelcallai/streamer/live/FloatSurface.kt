@@ -988,7 +988,11 @@ object FloatSurface : LiveSurface {
         }
         val p = placement ?: return false
         val v = LayoutInflater.from(w).inflate(R.layout.ov_event_card, null)
-        v.layoutDirection = if (state?.rtl == true) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        v.layoutDirection = when (state?.rtl) {
+            true -> View.LAYOUT_DIRECTION_RTL
+            false -> View.LAYOUT_DIRECTION_LTR
+            null -> w.resources.configuration.layoutDirection
+        }
         v.findViewById<TextView>(R.id.ov_ev_title).text = e.title
         v.findViewById<TextView>(R.id.ov_ev_text).text = e.text
         v.findViewById<View>(R.id.ov_ev_close).setOnClickListener { hideEvent() }
