@@ -1135,10 +1135,14 @@ async fn call_delete(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     Path(id): Path<String>,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
+    }
+    if let Some(refused) = delete_password_refused(&state.settings, &headers, query.token.as_deref(), &ext) {
+        return refused;
     }
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid call id");
@@ -1166,9 +1170,13 @@ async fn calls_clear(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
+    }
+    if let Some(refused) = delete_password_refused(&state.settings, &headers, query.token.as_deref(), &ext) {
+        return refused;
     }
     if !is_json_request(&headers) {
         return json_required();
@@ -2350,9 +2358,13 @@ async fn sms_delete(
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
+    }
+    if let Some(refused) = delete_password_refused(&state.settings, &headers, query.token.as_deref(), &ext) {
+        return refused;
     }
     match id.trim().parse::<u64>() {
         Ok(id) if state.sms.delete(id) => Json(json!({"ok": true})).into_response(),
@@ -2364,9 +2376,13 @@ async fn sms_clear(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
+    }
+    if let Some(refused) = delete_password_refused(&state.settings, &headers, query.token.as_deref(), &ext) {
+        return refused;
     }
     // Like clearing the calls: a JSON request cannot come from another site's form.
     if !is_json_request(&headers) {
@@ -2738,9 +2754,13 @@ async fn sms_thread_delete(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<SmsThreadQuery>,
+    ext: Extensions,
 ) -> Response {
     if !token_ok_parts(&state.settings, &headers, query.token.as_deref()) {
         return unauthorized();
+    }
+    if let Some(refused) = delete_password_refused(&state.settings, &headers, query.token.as_deref(), &ext) {
+        return refused;
     }
     if !is_json_request(&headers) {
         return json_required();
@@ -4533,6 +4553,14 @@ fn needs_current_password(patch: &Value) -> bool {
     })
 }
 
+/// Deleting calls, texts or a backup file cannot be undone: from a computer's
+/// console it needs the console password itself on the request, a sign-in
+/// cookie alone does not do (`current_password`, the console then asks for it).
+/// The phone app's own console is left out. None when it may go on.
+pub(crate) fn delete_password_refused(settings: &Settings, headers: &HeaderMap, query_token: Option<&str>, ext: &Extensions) -> Option<Response> {
+    (!crate::lan::in_app(ext) && !password_ok_parts(settings, headers, query_token)).then(current_password_needed)
+}
+
 /// 403 `current_password`: this needs the console password itself on the
 /// request (`X-Calls-Token`, a bearer token or `?token=`); a sign-in cookie
 /// alone does not do. The console then asks for it.
@@ -6079,13 +6107,13 @@ pub(crate) mod tests {
     }
 
     async fn sms_del(state: &CallsState, token: Option<&str>, id: &str) -> Response {
-        sms_delete(State(state.clone()), sms_headers(token), Path(id.to_string()), Query(TokenQuery { token: None })).await
+        sms_delete(State(state.clone()), sms_headers(token), Path(id.to_string()), Query(TokenQuery { token: None }), Extensions::new()).await
     }
 
     async fn sms_wipe(state: &CallsState, token: Option<&str>) -> Response {
         let mut headers = sms_headers(token);
         headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-        sms_clear(State(state.clone()), headers, Query(TokenQuery { token: None })).await
+        sms_clear(State(state.clone()), headers, Query(TokenQuery { token: None }), Extensions::new()).await
     }
 
     fn sms_texts(v: &Value) -> Vec<String> {
@@ -6277,7 +6305,7 @@ pub(crate) mod tests {
         }
         assert_eq!(sms_texts(&recent_json(sms_get(&state, None, "", None, None).await).await), vec!["three", "one"]);
         // Without a JSON content type (a form on another site) nothing is removed.
-        let r = sms_clear(State(state.clone()), sms_headers(None), Query(TokenQuery { token: None })).await;
+        let r = sms_clear(State(state.clone()), sms_headers(None), Query(TokenQuery { token: None }), Extensions::new()).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         assert_eq!(recent_json(sms_get(&state, None, "", None, None).await).await["total"], 2);
         assert_eq!(recent_json(sms_wipe(&state, None).await).await, json!({"ok": true, "removed": 2}));
@@ -6818,18 +6846,137 @@ pub(crate) mod tests {
         sms_receive(&state, "+886912345678", "第二則", &a, Some(1), "").await;
         sms_receive(&state, "+16505550142", "other person", &a, Some(1), "").await;
         let del = |headers: HeaderMap, number: &str| {
-            sms_thread_delete(State(state.clone()), headers, Query(sms_thread_query(number, None, None)))
+            sms_thread_delete(State(state.clone()), headers, Query(sms_thread_query(number, None, None)), Extensions::new())
         };
         assert_eq!(del(sms_headers(None), "0912345678").await.status(), StatusCode::BAD_REQUEST);
         let mut locked = state.clone();
         locked.settings.calls_ui_token = "sms-del-pw".into();
-        let r = sms_thread_delete(State(locked), sms_json_headers(None), Query(sms_thread_query("0912345678", None, None))).await;
+        let r = sms_thread_delete(State(locked), sms_json_headers(None), Query(sms_thread_query("0912345678", None, None)), Extensions::new()).await;
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(recent_json(sms_threads_get(&state, None, "").await).await["total"], 3);
         assert_eq!(recent_json(del(sms_json_headers(None), "0912345678").await).await, json!({"ok": true, "removed": 2}));
         assert_eq!(recent_json(del(sms_json_headers(None), "0912345678").await).await, json!({"ok": true, "removed": 0}));
         let v = recent_json(sms_threads_get(&state, None, "").await).await;
         assert_eq!((sms_thread_keys(&v), v["total"].as_u64()), (vec!["+16505550142".to_string()], Some(1)));
+    }
+
+    fn sign_in_cookie_only(password: &str) -> HeaderMap {
+        let mut headers = sms_json_headers(None);
+        let key = crate::console_session::issue(password);
+        headers.insert(header::COOKIE, format!("{}={key}", crate::console_session::COOKIE).parse().unwrap());
+        headers
+    }
+
+    fn in_app_ext() -> Extensions {
+        let mut ext = Extensions::new();
+        ext.insert(crate::lan::InApp);
+        ext
+    }
+
+    async fn code_of(r: Response) -> String {
+        serde_json::from_str::<Value>(&body_text(r).await).unwrap()["code"].as_str().unwrap_or("").to_string()
+    }
+
+    #[tokio::test]
+    async fn sms_deletes_need_the_console_password_itself() {
+        let pw = "sms-del-pw-1";
+        let mut state = recent_state("sms-del-pw");
+        let a = sms_serial("A");
+        state.errands.sims.note_list(&a, &json!([{"sub_id": 1, "country": "tw"}]));
+        for (n, t) in [("0912345678", "one"), ("0912345678", "two"), ("+16505550142", "three"), ("+16505550142", "four")] {
+            sms_receive(&state, n, t, &a, Some(1), "").await;
+        }
+        let total = |s: &CallsState| s.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|_: &str| String::new()).messages.len();
+        let first_id = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|_: &str| String::new()).messages[0].id;
+        let q = || Query(TokenQuery { token: None });
+        let locked = {
+            let mut s = state.clone();
+            s.settings.calls_ui_token = pw.into();
+            s
+        };
+        // (a) Only a sign-in cookie: refused, nothing removed.
+        let cookie = || sign_in_cookie_only(pw);
+        let r = sms_delete(State(locked.clone()), cookie(), Path(first_id.to_string()), q(), Extensions::new()).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        let r = sms_clear(State(locked.clone()), cookie(), q(), Extensions::new()).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        let r = sms_thread_delete(State(locked.clone()), cookie(), Query(sms_thread_query("0912345678", None, None)), Extensions::new()).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        assert_eq!(total(&state), 4);
+        // (b) The password itself on the request: removed.
+        let with = sms_json_headers(Some(pw));
+        let r = sms_delete(State(locked.clone()), with.clone(), Path(first_id.to_string()), q(), Extensions::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = sms_thread_delete(State(locked.clone()), with.clone(), Query(sms_thread_query("0912345678", None, None)), Extensions::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = sms_clear(State(locked.clone()), with.clone(), q(), Extensions::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(total(&state), 0);
+        // (c) The phone app's own console needs no password.
+        sms_receive(&state, "0912345678", "five", &a, Some(1), "").await;
+        sms_receive(&state, "0912345678", "six", &a, Some(1), "").await;
+        sms_receive(&state, "0912345678", "seven", &a, Some(1), "").await;
+        let id = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|_: &str| String::new()).messages[0].id;
+        let r = sms_delete(State(locked.clone()), cookie(), Path(id.to_string()), q(), in_app_ext()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = sms_thread_delete(State(locked.clone()), cookie(), Query(sms_thread_query("0912345678", None, None)), in_app_ext()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        sms_receive(&state, "0912345678", "eight", &a, Some(1), "").await;
+        let r = sms_clear(State(locked.clone()), cookie(), q(), in_app_ext()).await;
+        assert_eq!(recent_json(r).await["removed"], 1);
+        // (d) No console password set: as before.
+        sms_receive(&state, "0912345678", "nine", &a, Some(1), "").await;
+        let r = sms_wipe(&state, None).await;
+        assert_eq!(recent_json(r).await["removed"], 1);
+    }
+
+    #[tokio::test]
+    async fn call_deletes_need_the_console_password_itself() {
+        let pw = "call-del-pw-1";
+        let root = std::env::temp_dir().join(format!("bageo-calldel-pw-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let mut locked = state.clone();
+        locked.settings.calls_ui_token = pw.into();
+        let finished = |n: &'static str| {
+            let state = state.clone();
+            async move {
+                let mut c = state.store.start("pixel-test-1", n, 16000, "active").await.unwrap();
+                c.write_uplink(&vec![11u8; 3200]);
+                state.store.finalize(c, "ended").await
+            }
+        };
+        let q = || Query(TokenQuery { token: None });
+        let cookie = || sign_in_cookie_only(pw);
+        let with = sms_json_headers(Some(pw));
+        let (r1, r2, r3, r4) = (finished("0900000111").await, finished("0900000222").await, finished("0900000333").await, finished("0900000444").await);
+        // (a) Only a sign-in cookie: refused, nothing removed.
+        let r = call_delete(State(locked.clone()), cookie(), q(), Extensions::new(), Path(r1.id.clone())).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        let r = calls_clear(State(locked.clone()), cookie(), q(), Extensions::new()).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        for id in [&r1.id, &r2.id, &r3.id, &r4.id] {
+            assert!(state.store.get(id).await.is_some());
+        }
+        // (b) The password itself on the request.
+        let r = call_delete(State(locked.clone()), with.clone(), q(), Extensions::new(), Path(r1.id.clone())).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(state.store.get(&r1.id).await.is_none());
+        // (c) The phone app's own console.
+        let r = call_delete(State(locked.clone()), cookie(), q(), in_app_ext(), Path(r2.id.clone())).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(state.store.get(&r2.id).await.is_none());
+        let r = calls_clear(State(locked.clone()), with.clone(), q(), Extensions::new()).await;
+        assert_eq!(recent_json(r).await["deleted"], 2);
+        let r5 = finished("0900000555").await;
+        let r = calls_clear(State(locked.clone()), cookie(), q(), in_app_ext()).await;
+        assert_eq!(recent_json(r).await["deleted"], 1);
+        assert!(state.store.get(&r5.id).await.is_none());
+        // (d) No console password set: as before.
+        let r6 = finished("0900000666").await;
+        let r = call_delete(State(state.clone()), sms_headers(None), q(), Extensions::new(), Path(r6.id.clone())).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

@@ -3383,6 +3383,9 @@ async fn delete_route(State(state): State<CallsState>, headers: HeaderMap, Query
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
     }
+    if let Some(refused) = crate::calls_http::delete_password_refused(&state.settings, &headers, q.token.as_deref(), &ext) {
+        return refused;
+    }
     if !json_request(&headers) {
         return json_required();
     }
@@ -4304,6 +4307,63 @@ mod tests {
         assert!(!dir.join(&made.name).exists());
         assert!(list_backups(&dir).iter().all(|e| e.name != made.name));
         assert_eq!(delete_saved(&st, &made.name).unwrap_err().1, "not_found");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_backup_needs_the_console_password_itself() {
+        let pw = "backup-del-pw-1";
+        let root = temp_root("delete-pw");
+        let open = state_at(&root);
+        let mut locked = open.clone();
+        locked.settings.calls_ui_token = pw.into();
+        let dir = default_dir(&root);
+        let mk = |stamp: &str| {
+            let name = format!("bageo-backup-{stamp}-manual.zip");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(&name), b"{}").unwrap();
+            name
+        };
+        let names = [mk("20260101-000001"), mk("20260101-000002"), mk("20260101-000003"), mk("20260101-000004")];
+        let cookie = || {
+            let key = crate::console_session::issue(pw);
+            let mut h = HeaderMap::new();
+            h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+            h.insert(header::COOKIE, format!("{}={key}", crate::console_session::COOKIE).parse().unwrap());
+            h
+        };
+        let mut with = HeaderMap::new();
+        with.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        with.insert("x-calls-token", pw.parse().unwrap());
+        let body = |n: &str| Bytes::from(json!({"name": n}).to_string());
+        let q = || Query(TokenQuery { token: None });
+        let run = |s: &CallsState, h: &HeaderMap, ext: Extensions, n: &str| delete_route(State(s.clone()), h.clone(), q(), ext, body(n));
+        let code = |r: Response| async move { serde_json::from_slice::<Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()["code"].as_str().unwrap_or("").to_string() };
+        // (a) Only a sign-in cookie: refused, the file stays.
+        let r = run(&locked, &cookie(), Extensions::new(), &names[0]).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert_eq!(code(r).await, "current_password");
+        assert!(dir.join(&names[0]).is_file());
+        // (b) The password itself on the request.
+        assert_eq!(run(&locked, &with, Extensions::new(), &names[0]).await.status(), StatusCode::OK);
+        assert!(!dir.join(&names[0]).exists());
+        // (c) The phone app's own console.
+        let mut in_app = Extensions::new();
+        in_app.insert(crate::lan::InApp);
+        assert_eq!(run(&locked, &cookie(), in_app, &names[1]).await.status(), StatusCode::OK);
+        assert!(!dir.join(&names[1]).exists());
+        // (d) No console password set: only from this computer, as before.
+        let mut json_only = HeaderMap::new();
+        json_only.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        json_only.insert(header::HOST, "localhost:8787".parse().unwrap());
+        let mut local = Extensions::new();
+        local.insert(ConnectInfo(std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), 50000)));
+        assert_eq!(run(&open, &json_only, local, &names[2]).await.status(), StatusCode::OK);
+        assert!(!dir.join(&names[2]).exists());
+        let r = run(&open, &json_only, Extensions::new(), &names[3]).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert_eq!(code(r).await, "need_password");
+        assert!(dir.join(&names[3]).is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 
