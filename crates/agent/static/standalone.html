@@ -209,7 +209,8 @@ main.nav-tab{animation:vt-tabin .25s var(--ease-in) both}
 .btn:disabled{opacity:.38;cursor:default}
 .btn.primary,.btn.accent{background:var(--accent);color:var(--on-accent);font-weight:600}
 .btn.danger{background:var(--fill);color:var(--red)}
-/* Text .btn.ghost keeps .btn chrome (filled pill, same height and radius). */
+/* Text ghost: outlined pill, lighter than the filled primary. Danger keeps its own colors. */
+.btn.ghost:not(.danger){border:1px solid var(--line-strong);background:var(--fill);color:var(--text)}
 .btn.sm{min-height:40px;padding:8px 16px}
 .btn.xs{min-height:34px;padding:6px 14px;font-size:14px}
 .btn.xs::after,.btn.sm::after{content:"";position:absolute;inset:-5px 0}
