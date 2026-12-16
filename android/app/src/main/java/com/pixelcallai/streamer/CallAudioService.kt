@@ -26,6 +26,7 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.live.LiveAlert
 import com.pixelcallai.streamer.live.LiveCallHub
 import com.pixelcallai.streamer.live.LiveIntents
 import com.pixelcallai.streamer.live.LivePhase
@@ -35,6 +36,7 @@ import com.pixelcallai.streamer.live.LocalNotices
 import com.pixelcallai.streamer.live.NotificationEnhancers
 import com.pixelcallai.streamer.live.NotifyEvent
 import com.pixelcallai.streamer.live.NotifyPolicy
+import com.pixelcallai.streamer.live.SurfaceKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -173,6 +175,8 @@ class CallAudioService : Service() {
     /** Live call notice: rebuilt at most once a second while the hub's state changes. */
     private var liveNoticeAt = 0L
     private var liveNoticePosted = false
+    /** The AI's call notice has been posted once in this call (its one alert is used up). */
+    @Volatile private var liveAlerted = false
     private val liveListener: (LiveState?) -> Unit = { onLiveStateChanged() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1944,6 +1948,7 @@ class CallAudioService : Service() {
             val next = sessionGeneration.incrementAndGet()
             mediaCallInstance.set(callInstanceId)
             callActive = true
+            liveAlerted = false
             VerdictBanner.begin()
             localWaitPlayedThisCall = false
             dropAgentPcm = false
@@ -3190,6 +3195,7 @@ class CallAudioService : Service() {
                 captureJob == null && sessionJob == null && pendingOutboundCallId == null
             rangUnanswered = answerScheduled && !callActive
             callActive = false
+            liveAlerted = false
             VerdictBanner.clear()
             answerScheduled = false
             localMenuPlaying = false
@@ -3427,11 +3433,13 @@ class CallAudioService : Service() {
             return
         }
         val body = text ?: getString(R.string.notification_text_armed)
+        val alertedBefore = liveAlerted
         try {
             nm.notify(NOTIF_ID, buildNotification(body))
         } catch (e: IllegalArgumentException) {
             // Android refuses a call style notification outside a foreground service.
             Log.w(TAG, "call style notification refused, posting the plain one: ${e.message}")
+            liveAlerted = alertedBefore
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
     }
@@ -3492,7 +3500,7 @@ class CallAudioService : Service() {
         val ownCallUp = !inAiCall && !ownerHandlingCallFlag && enabled && SilentInCallService.isOwnCallInProgress()
         val ownerOnCall = ownerHandlingCallFlag || ownCallUp
         // A call in progress gets its own channel: shown with the alerting notifications
-        // (expanded, buttons visible) instead of the collapsed silent section. No sound.
+        // (expanded, buttons visible) instead of the collapsed silent section.
         val live = inAiCall || ownerOnCall
         val gap = if (enabled && !live) {
             AnswerReadiness.refreshKey { mainHandler.post { updateNotification() } }
@@ -3546,18 +3554,29 @@ class CallAudioService : Service() {
         } else {
             pi
         }
+        // The AI's call notice alerts once per call, as the "AI on call" settings say; the channel
+        // carries the sound and vibration. Not while a call screen or the app is on show.
+        val liveAlert = if (inAiCall) {
+            val first = !liveAlerted
+            liveAlerted = true
+            val screenShowing = LiveCallHub.isSurfaceShown(SurfaceKind.PREVIEW) || consoleVisible ||
+                OwnerRing.isCallScreenShowing(noticeInstance)
+            NotifyPolicy.liveAlert(this, first, screenShowing, ownerOnCall)
+        } else {
+            LiveAlert.NONE
+        }
         val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
             .setContentTitle(title)
             .setContentText(contentText)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentIntent(contentPi)
             .setOngoing(true)
-            .setSilent(true)
+            .setSilent(!liveAlert.alert)
             .setPriority(if (live) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_MIN)
 
         if (live) {
             builder.setCategory(NotificationCompat.CATEGORY_CALL)
-                .setOnlyAlertOnce(true)
+                .setOnlyAlertOnce(!liveAlert.alert)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 // A group of its own: never bundled (and folded away) with the call summaries.
                 .setGroup(LIVE_CALL_GROUP)
@@ -3613,6 +3632,7 @@ class CallAudioService : Service() {
                 serviceActionPi(ACTION_SWITCH_TO_NORMAL, 103),
             )
         }
+        if (liveAlert.fullScreen) builder.setFullScreenIntent(LiveIntents.previewPi(this, 302), true)
         if (live) NotifyPolicy.decorate(this, builder, NotifyEvent.AI_LIVE)
         if (liveState != null) {
             try {

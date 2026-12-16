@@ -5,7 +5,7 @@
 //! newer data pack (bageo-update.vpk, [crate::update_pack]) from the public
 //! bageo-packs releases on GitHub, checks it and installs it for the next
 //! call. When the console or the app opens, Bageo looks for updates at most
-//! once a day and downloads only the small indexes ([crate::updates]); never
+//! once an hour and downloads only the small indexes ([crate::updates]); never
 //! in the background, never on a schedule, and nothing is installed until the
 //! owner says so. Nothing is sent but the downloads.
 //!

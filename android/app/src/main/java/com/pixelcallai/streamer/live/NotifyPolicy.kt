@@ -154,6 +154,31 @@ object NotifyRules {
         kv.get("n.legacy_left")?.split(',')?.filter { it.isNotBlank() } ?: LEGACY_CHANNEL_IDS
 
     fun setLegacyLeft(kv: NotifyKv, left: List<String>) = kv.put("n.legacy_left", left.joinToString(","))
+
+    /**
+     * Whether the AI's call notice may alert now. Only the first post of a call alerts, once;
+     * later updates (lines, verdict, buttons) stay quiet. Sound and vibration come from the
+     * channel (built from the same settings), so `alert` only means "do not silence this post".
+     * A call screen already on show, or the owner's own call, gets no alert.
+     */
+    fun liveAlert(
+        setting: EventSetting,
+        firstPublish: Boolean,
+        screenShowing: Boolean,
+        ownerOnCall: Boolean,
+        canFullScreen: Boolean,
+    ): LiveAlert {
+        if (!setting.on || !firstPublish || screenShowing || ownerOnCall) return LiveAlert.NONE
+        val heads = setting.style == "full" || setting.style == "float" || setting.style == "banner"
+        if (!heads && !setting.sound && !setting.vibrate) return LiveAlert.NONE
+        return LiveAlert(alert = true, fullScreen = setting.style == "full" && canFullScreen)
+    }
+}
+
+data class LiveAlert(val alert: Boolean, val fullScreen: Boolean) {
+    companion object {
+        val NONE = LiveAlert(alert = false, fullScreen = false)
+    }
 }
 
 object NotifyPolicy {
@@ -178,6 +203,13 @@ object NotifyPolicy {
     fun isOn(ctx: Context, e: NotifyEvent): Boolean {
         if (!BuildConfig.STANDALONE) return true
         return NotifySettingsStore.event(migratedKv(ctx), e).on
+    }
+
+    /** What the first post of an AI call's notice does (see [NotifyRules.liveAlert]). */
+    fun liveAlert(ctx: Context, firstPublish: Boolean, screenShowing: Boolean, ownerOnCall: Boolean): LiveAlert {
+        if (!BuildConfig.STANDALONE) return LiveAlert.NONE
+        val s = NotifySettingsStore.event(migratedKv(ctx), NotifyEvent.AI_LIVE)
+        return NotifyRules.liveAlert(s, firstPublish, screenShowing, ownerOnCall, canUseFullScreen(ctx))
     }
 
     fun decorate(
