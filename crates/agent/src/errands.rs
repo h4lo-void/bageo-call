@@ -9811,6 +9811,44 @@ mod tests {
         assert!(!de.contains("Also heute Nachmittag um 16:30 Uhr, richtig?"), "{de}");
     }
 
+    /// British Columbia, Alberta and Manitoba no longer fall back; the states
+    /// beside them still do. 15:30 in Taipei on 2026-12-16 is already that
+    /// Wednesday in Vancouver, but still Tuesday in San Francisco.
+    #[test]
+    fn western_canada_keeps_its_summer_clock_all_year() {
+        for (owner, numbers) in [
+            ("2026-12-16T15:30:00+08:00", [
+                ("+16045550100", "America/Vancouver", "2026-12-16 00:30 -07:00"),
+                ("+12505550100", "America/Vancouver", "2026-12-16 00:30 -07:00"),
+                ("+14155550100", "America/Los_Angeles", "2026-12-15 23:30 -08:00"),
+                ("+14035550100", "America/Edmonton", "2026-12-16 01:30 -06:00"),
+                ("+13035550100", "America/Denver", "2026-12-16 00:30 -07:00"),
+                ("+12045550100", "America/Winnipeg", "2026-12-16 02:30 -05:00"),
+                ("+13125550100", "America/Chicago", "2026-12-16 01:30 -06:00"),
+            ]),
+            ("2027-07-15T15:30:00+08:00", [
+                ("+16045550100", "America/Vancouver", "2027-07-15 00:30 -07:00"),
+                ("+12505550100", "America/Vancouver", "2027-07-15 00:30 -07:00"),
+                ("+14155550100", "America/Los_Angeles", "2027-07-15 00:30 -07:00"),
+                ("+14035550100", "America/Edmonton", "2027-07-15 01:30 -06:00"),
+                ("+13035550100", "America/Denver", "2027-07-15 01:30 -06:00"),
+                ("+12045550100", "America/Winnipeg", "2027-07-15 02:30 -05:00"),
+                ("+13125550100", "America/Chicago", "2027-07-15 02:30 -05:00"),
+            ]),
+        ] {
+            for (number, zone, there) in numbers {
+                let clock = CallClock::for_number_at(clock_at(owner), number, "tw");
+                let (t, z) = clock.theirs.as_ref().unwrap_or_else(|| panic!("{number} {owner}"));
+                assert_eq!((t.format("%Y-%m-%d %H:%M %:z").to_string(), z.as_str()), (there.to_string(), zone), "{number} {owner}");
+            }
+        }
+        let owner = clock_at("2026-12-16T15:30:00+08:00");
+        let vancouver = clock_block(&CallClock::for_number_at(owner, "+16045550100", "tw"), "Alex");
+        assert!(vancouver.contains("it is now Wednesday 2026-12-16, 00:30 (UTC-07:00)"), "{vancouver}");
+        let sf = clock_block(&CallClock::for_number_at(owner, "+14155550100", "tw"), "Alex");
+        assert!(sf.contains("it is now Tuesday 2026-12-15, 23:30 (UTC-08:00)"), "{sf}");
+    }
+
     /// An unknown +1 area code does not borrow the owner's today.
     #[test]
     fn an_unknown_area_code_does_not_call_the_owners_day_today() {
