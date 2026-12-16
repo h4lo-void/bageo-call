@@ -3452,7 +3452,7 @@ class CallAudioService : Service() {
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
         if (callActive && !ownerHandlingCallFlag) {
-            com.pixelcallai.streamer.live.IslandEnhancers.onLiveNoticePosted(this)
+            com.pixelcallai.streamer.live.LiveUpdateEnhancers.onLiveNoticePosted(this)
         }
         runLiveAlert()
     }
@@ -3735,7 +3735,7 @@ class CallAudioService : Service() {
         }
         val built = builder.build()
         return if (liveState != null) {
-            com.pixelcallai.streamer.live.IslandEnhancers.promoteNotification(this, built, liveState)
+            com.pixelcallai.streamer.live.LiveUpdateEnhancers.promoteNotification(this, built, liveState)
         } else {
             built
         }

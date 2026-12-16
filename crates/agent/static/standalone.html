@@ -1808,10 +1808,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
                 </div>
               </div>
-              <label class="bsw">
-                <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
-                <span class="switch icon"><input type="checkbox" id="nsetVendorIsland" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
-              </label>
               <label class="bsw"><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             </div>
           </div>
@@ -2427,7 +2423,7 @@ function applyNotifOff() {
   if (banner) banner.hidden = !off;
   const banner2 = $("nsetOffBanner2");
   if (banner2) banner2.hidden = !off;
-  const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetVendorIsland", "nsetLiveTr",
+  const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
   document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-row, #nsetOtherList .nset-row").forEach((b) => { b.disabled = off; });
@@ -10919,7 +10915,6 @@ window.__bageoHandleBack = function () {
     live_translate: "auto",
     ring_preview_on: false,
     ring_preview_secs: 6,
-    vendor_island: "auto",
     can_overlay: true,
     can_promote: true,
     can_full_screen_intent: true,
@@ -11090,7 +11085,6 @@ window.__bageoHandleBack = function () {
     for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
     other.append(makePersistRow());
 
-    $("nsetVendorIsland").checked = nset.vendor_island !== "off";
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
     applyNotifOff();
   }
@@ -11180,10 +11174,6 @@ window.__bageoHandleBack = function () {
   $("nsetLiveTr").addEventListener("change", (e) => {
     nsetWrite("live", "translate", e.target.value === "off" ? "off" : "auto");
   });
-  $("nsetVendorIsland").addEventListener("change", (e) => {
-    nsetWrite("island", "vendor", e.target.checked ? "auto" : "off");
-  });
-
   $("nsetDlgOn").addEventListener("change", (e) => {
     if (activeEvent) nsetWrite(activeEvent, "on", e.target.checked ? "true" : "false");
   });

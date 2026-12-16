@@ -8557,16 +8557,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_vendor_island": {
-    "where": "Phone app, Settings > Notifications under More options: toggle to use phone's built-in island/live display. English: Use phone's built-in top display",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_nset_vendor_island_h": {
-    "where": "Phone app, Settings > Notifications under built-in top display toggle: one-line note. English: Turn off to use Bageo's capsule instead.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_nset_perm_overlay_t": {
     "where": "Phone app, Settings > Notifications banner title when floating overlay permission is missing. English: Turn on floating window",
     "who": "the owner",

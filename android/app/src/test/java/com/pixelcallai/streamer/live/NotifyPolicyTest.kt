@@ -50,7 +50,6 @@ class NotifyPolicyTest {
         check(NotifyEvent.REMINDER, "tray", true, false, "system")
         assertEquals(8, s.events.size)
         assertEquals("auto", s.liveTranslate)
-        assertEquals("auto", s.vendorIsland)
         assertFalse(s.ringPreviewOn)
         assertEquals(6, s.ringPreviewSecs)
     }
@@ -273,8 +272,7 @@ class NotifyPolicyTest {
         assertTrue(NotifySettingsStore.set(kv, "live", "translate", "off"))
         assertEquals("off", NotifySettingsStore.load(kv).liveTranslate)
         assertFalse(NotifySettingsStore.set(kv, "live", "translate", "on"))
-        assertTrue(NotifySettingsStore.set(kv, "island", "vendor", "off"))
-        assertEquals("off", NotifySettingsStore.load(kv).vendorIsland)
+        assertFalse(NotifySettingsStore.set(kv, "island", "vendor", "off"))
     }
 
     @Test

@@ -123,8 +123,7 @@ object FloatSurface : LiveSurface {
             app = a
             LiveSurfaces.register(this)
             LiveCallHub.addListener(listener)
-            IslandEnhancers.openCard = { c -> openFromChip(c) }
-            IslandEnhancers.onPromotedChanged = { main.post { update(LiveCallHub.state()) } }
+            LiveUpdateEnhancers.onPromotedChanged = { main.post { update(LiveCallHub.state()) } }
             FloatEvents.sink = { c, e -> postEvent(c, e) }
             watchScreen(a)
             watchActivities(a)
@@ -167,7 +166,7 @@ object FloatSurface : LiveSurface {
                 canDraw = Settings.canDrawOverlays(ctx),
                 locked = locked(ctx),
                 bageoOnScreen = resumed > 0,
-                promoted = IslandEnhancers.lastPromoted,
+                promoted = LiveUpdateEnhancers.lastPromoted,
                 cardOpen = cardOpen,
             ),
         )
@@ -176,17 +175,6 @@ object FloatSurface : LiveSurface {
             FloatRules.Show.CAPSULE -> showCapsule(s)
             FloatRules.Show.CARD -> showCard(s)
         }
-    }
-
-    private fun openFromChip(ctx: Context): Boolean {
-        if (app == null) app = ctx
-        val s = LiveCallHub.state() ?: return false
-        if (s.phase != LivePhase.AI_ANSWERING) return false
-        main.post {
-            cardOpen = true
-            update(s)
-        }
-        return true
     }
 
     // ---- window ----------------------------------------------------------
@@ -595,7 +583,7 @@ object FloatSurface : LiveSurface {
         val cap = capsule ?: return
         dropFocus()
         cardOpen = false
-        val promoted = IslandEnhancers.lastPromoted
+        val promoted = LiveUpdateEnhancers.lastPromoted
         val win = union(from, to)
         params?.let { setBounds(it, win) }
         params?.flags = (params?.flags ?: 0) and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
@@ -620,7 +608,7 @@ object FloatSurface : LiveSurface {
                 override fun onAnimationEnd(animation: Animator) {
                     if (morph !== animation) return
                     c.visibility = View.GONE
-                    // With the system chip or vendor island on screen, the capsule was only the way into the card.
+                    // With the system chip on screen, the capsule was only the way into the card.
                     if (promoted) hide() else settle(to)
                 }
             })
@@ -890,8 +878,8 @@ object FloatSurface : LiveSurface {
             capsule?.tick(System.currentTimeMillis() - s.startedAtMs)
             card?.takeIf { it.visibility == View.VISIBLE }?.tick()
         }
-        app?.let { IslandEnhancers.refreshPromoted(it) }
-        val promoted = IslandEnhancers.lastPromoted
+        app?.let { LiveUpdateEnhancers.refreshPromoted(it) }
+        val promoted = LiveUpdateEnhancers.lastPromoted
         if (promoted && !cardOpen && root != null) update(s)
     }
 

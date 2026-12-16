@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "Automatisch",
     "m_nset_ring_preview": "Vollbild-Vorschau beim Klingeln",
     "m_nset_ring_secs": "Vorschaudauer",
-    "m_nset_vendor_island": "Systemeigene Top-Anzeige nutzen",
-    "m_nset_vendor_island_h": "Ausschalten für Bageos eigene Kapsel.",
     "m_nset_perm_overlay_t": "Schwebefenster erlauben",
     "m_nset_perm_overlay_d": "Zeigt oben eine Kapsel; sonst werden Banner genutzt.",
     "m_nset_perm_promo_t": "Live-Anzeige oben erlauben",

@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "自动",
     "m_nset_ring_preview": "响铃时全屏预览",
     "m_nset_ring_secs": "预览响几秒",
-    "m_nset_vendor_island": "配合手机自带的顶部显示",
-    "m_nset_vendor_island_h": "显示异常时可关闭，改用 Bageo 小胶囊。",
     "m_nset_perm_overlay_t": "开启悬浮窗",
     "m_nset_perm_overlay_d": "开启后可显示顶部小胶囊，未开启时先用横幅。",
     "m_nset_perm_promo_t": "开启顶部实时显示",

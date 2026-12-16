@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "Auto",
     "m_nset_ring_preview": "Full-screen preview while ringing",
     "m_nset_ring_secs": "Preview duration",
-    "m_nset_vendor_island": "Use phone's built-in top display",
-    "m_nset_vendor_island_h": "Turn off to use Bageo's capsule instead.",
     "m_nset_perm_overlay_t": "Turn on floating window",
     "m_nset_perm_overlay_d": "Shows a top capsule over apps; uses banners otherwise.",
     "m_nset_perm_promo_t": "Turn on top live display",

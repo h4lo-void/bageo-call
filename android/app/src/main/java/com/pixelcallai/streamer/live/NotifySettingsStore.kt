@@ -45,7 +45,8 @@ internal class PrefsNotifyKv(private val sp: SharedPreferences) : NotifyKv {
  * Notify settings (plan 3.7). Device-protected storage `bageo_notify`, so the ring and
  * lock-screen notifications can read it before the first unlock.
  * Keys: `n.<event>.on|style|sound|vibrate|lock`, `n.live.translate`, `n.ring_preview.on|secs`,
- * `n.island.vendor`, `n.float.x|y`. Defaults come from [NotifyDefaults] (section 12 applied).
+ * `n.float.x|y`. Defaults come from [NotifyDefaults] (section 12 applied). Keys an
+ * older version stored that are not listed here are never read.
  */
 object NotifySettingsStore {
     const val PREFS_NAME = "bageo_notify"
@@ -72,7 +73,6 @@ object NotifySettingsStore {
             liveTranslate = pick(kv.get("n.live.translate"), SWITCH, d.liveTranslate),
             ringPreviewOn = bool(kv.get("n.ring_preview.on"), d.ringPreviewOn),
             ringPreviewSecs = ringPreviewSecs(kv),
-            vendorIsland = pick(kv.get("n.island.vendor"), SWITCH, d.vendorIsland),
         )
     }
 
@@ -95,7 +95,7 @@ object NotifySettingsStore {
 
     /**
      * One write from the settings page. `group` is an event key (`summary`) or `live`,
-     * `ring_preview`, `island`, `float`. Returns false when the group, field or value is not accepted.
+     * `ring_preview`, `float`. Returns false when the group, field or value is not accepted.
      */
     fun set(kv: NotifyKv, group: String, field: String, value: String): Boolean {
         val v = value.trim()
@@ -111,7 +111,6 @@ object NotifySettingsStore {
         }
         return when (group to field) {
             "live" to "translate" -> if (v in SWITCH) { kv.put("n.live.translate", v); true } else false
-            "island" to "vendor" -> if (v in SWITCH) { kv.put("n.island.vendor", v); true } else false
             "ring_preview" to "on" -> parseBool(v)?.let { kv.put("n.ring_preview.on", it.toString()) } != null
             "ring_preview" to "secs" -> v.toIntOrNull()?.let {
                 kv.put("n.ring_preview.secs", LiveFrames.clampRingPreviewSecs(it).toString())

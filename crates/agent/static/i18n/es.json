@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "Automático",
     "m_nset_ring_preview": "Vista previa a pantalla completa",
     "m_nset_ring_secs": "Segundos de vista previa",
-    "m_nset_vendor_island": "Usar pantalla superior del teléfono",
-    "m_nset_vendor_island_h": "Desactívalo para usar la cápsula de Bageo.",
     "m_nset_perm_overlay_t": "Activa ventana flotante",
     "m_nset_perm_overlay_d": "Muestra una cápsula arriba; sin permiso usa banners.",
     "m_nset_perm_promo_t": "Activa avisos superiores en vivo",

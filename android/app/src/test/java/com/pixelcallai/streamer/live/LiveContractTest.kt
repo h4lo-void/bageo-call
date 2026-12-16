@@ -114,7 +114,7 @@ class LiveContractTest {
         assertEquals("banner", table["n.ai_question.style"])
         assertEquals("tray", table["n.reminder.style"])
         assertEquals("auto", table["n.live.translate"])
-        assertEquals("auto", table["n.island.vendor"])
+        assertFalse(table.containsKey("n.island.vendor"))
         assertFalse(LiveFrames.OWNER_NOTE_BLOCKED_DURING_STALL)
         val settings = NotifyDefaults.settings()
         assertFalse(settings.ringPreviewOn)
