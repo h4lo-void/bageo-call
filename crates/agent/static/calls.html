@@ -39,16 +39,16 @@
 :root{
   color-scheme:light;
   --bg:#f6f5f1;--surface:#ffffff;--surface2:#eeede8;--line:#e6e4dd;--line-strong:#d1cec4;
-  --text:#1c1d20;--muted:#6d6f76;
+  --text:#1c1d20;--muted:#60636b;
   --accent:#177571;--accent-ink:#11615d;--on-accent:#ffffff;--accent-soft:#e6f2f1;
   --focus:#177571;
-  --nav-active-bg:#e8e6df;--nav-active-fg:#1c1d20;
+  --nav-active-bg:var(--accent-soft);--nav-active-fg:var(--accent-ink);
   --primary-bg:#1f2024;--primary-border:#1f2024;--primary-fg:#ffffff;
   --ok:#1b7a43;--ok-soft:#e6f4ec;--warn:#9a5b13;--warn-soft:#f8eedb;--bad:#b4342c;--bad-soft:#fbe9e7;
   --info:#2a58b5;--info-soft:#e7eefb;
   --bubble-ai:#eaf2f1;--bubble-caller:#eeede8;
   --card-shadow:0 1px 2px rgba(24,25,28,.035);
-  --radius:12px;--radius-sm:8px;
+  --radius:16px;--radius-sm:10px;
   --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang TC","PingFang SC","Hiragino Sans","Microsoft JhengHei","Microsoft YaHei","Yu Gothic UI","Malgun Gothic","Noto Sans CJK TC","Noto Sans TC",sans-serif;
   --mono:ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Liberation Mono",monospace;
   --top-h:58px;
@@ -56,10 +56,10 @@
 :root[data-theme=dark]{
   color-scheme:dark;
   --bg:#141518;--surface:#1b1d21;--surface2:#24272d;--line:#2a2d34;--line-strong:#393d46;
-  --text:#e6e7eb;--muted:#8c909a;
+  --text:#e6e7eb;--muted:#a5abb6;
   --accent:#45a5a1;--accent-ink:#6cc0bc;--on-accent:#091f1e;--accent-soft:#192b2c;
   --focus:#45a5a1;
-  --nav-active-bg:#262930;--nav-active-fg:#eef0f4;
+  --nav-active-bg:var(--accent-soft);--nav-active-fg:var(--accent-ink);
   --primary-bg:#e6e7eb;--primary-border:#e6e7eb;--primary-fg:#151619;
   --ok:#55c282;--ok-soft:#162d21;--warn:#dca44c;--warn-soft:#312614;--bad:#e07a72;--bad-soft:#341b19;
   --info:#8eb0f2;--info-soft:#1a2740;
@@ -213,10 +213,10 @@ pre.block.prose{font:inherit;font-size:.9rem}
 .step.done .num{background:var(--ok-soft);border-color:transparent;color:var(--ok)}
 .step b{display:block;font-weight:600;font-size:.93rem}
 .step span.d{display:block;color:var(--muted);font-size:.85rem;margin-top:2px}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}
-.stat{padding:14px 16px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-bottom:18px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--line)}
+.stat{padding:16px 20px;border:0;border-radius:0;box-shadow:none;overflow-wrap:anywhere}
 .stat b{display:block;font-size:1.5rem;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-.stat span{color:var(--muted);font-size:.83rem;font-weight:500}
+.stat span{display:block;margin-block-start:4px;color:var(--muted);font-size:.88rem;font-weight:500}
 .calls-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start}
 .calls-grid.has-detail{grid-template-columns:minmax(0,1fr) minmax(380px,450px)}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
@@ -352,7 +352,7 @@ pre.block.prose{font:inherit;font-size:.9rem}
 .seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:2px;gap:2px;flex-wrap:wrap}
 .seg button{border:0;background:transparent;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:500;color:var(--muted);min-height:30px;font-size:.86rem;transition:background .12s,color .12s}
 .seg button:hover{color:var(--text)}
-.seg button[aria-selected=true]{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.seg button[aria-selected=true]{background:var(--surface);color:var(--accent-ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.1)}
 audio{width:100%;height:40px;margin-top:10px;display:block}
 .chat{display:flex;flex-direction:column;gap:8px}
 .msg{max-width:86%;display:flex;flex-direction:column;gap:2px}
@@ -422,9 +422,6 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .with-btn>.btn{flex:0 0 auto;min-height:40px}
 .with-btn>textarea.sec-hidden{-webkit-text-security:disc}
 .choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.choice label{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer;background:var(--surface);transition:border-color .14s,background .14s}
-.choice label:hover{border-color:var(--line-strong)}
-.choice label:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent-soft) 55%,var(--surface))}
 .choice input{margin:4px 0 0;accent-color:var(--accent);width:16px;height:16px;flex:0 0 auto}
 .choice b{display:block;font-weight:600}
 .choice small{display:block;color:var(--muted);font-size:.86rem}
@@ -565,8 +562,9 @@ dialog .terms li+li{margin-top:8px}
 }
 
 /* ---------- AI errands ---------- */
+#view-errands{max-inline-size:52rem;margin-inline:auto}
 .er-form{margin-bottom:18px}
-.er-form>h2{font-size:1.05rem;font-weight:650}
+.er-form>h2{font-size:1.2rem;font-weight:650;margin-block-end:6px}
 .er-form>.desc{color:var(--muted);margin:4px 0 0;font-size:.92rem}
 .er-to{position:relative}
 .er-sugg{position:absolute;inset-inline:0;top:calc(100% + 4px);z-index:25;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-sm);box-shadow:0 10px 30px rgba(0,0,0,.18);max-height:300px;overflow:auto;padding:4px}
@@ -652,7 +650,7 @@ dialog .terms li+li{margin-top:8px}
   .top{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg)}
   .nav{position:fixed;inset-inline:0;bottom:0;z-index:40;margin:0;justify-content:center;background:var(--surface);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom));gap:4px}
   .nav a{flex:1 1 0;max-width:150px;font-size:.82rem;padding:9px 6px;min-height:46px;justify-content:center;min-width:0;text-align:center}
-  .nav a span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .nav a span{white-space:normal;overflow-wrap:anywhere;max-width:100%;line-height:1.2}
   .nav .dot{inset-inline-end:6px;top:6px}
   main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .savebar{bottom:calc(74px + env(safe-area-inset-bottom))}
@@ -674,7 +672,8 @@ dialog .terms li+li{margin-top:8px}
   .brand span.word{font-size:1.02rem}
   main{padding:14px 12px calc(96px + env(safe-area-inset-bottom))}
   .pad{padding:16px}
-  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat{padding:12px 14px}
   .steps{grid-template-columns:minmax(0,1fr)}
   .two,.choice,.chan-fields{grid-template-columns:minmax(0,1fr)}
   .call{grid-template-columns:minmax(0,1fr);gap:8px}
@@ -903,10 +902,13 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   --surface-container:var(--surface);--surface-container-high:var(--surface2);--surface-container-highest:var(--surface2);
   --outline:var(--line-strong);--outline-variant:var(--line);--inverse-surface:var(--text);--inverse-on-surface:var(--bg);--inverse-primary:var(--accent-soft);
   --active:color-mix(in srgb,var(--text) 10%,transparent);--overlay:rgba(12,13,16,.5);--speed1:.1s;--speed2:.2s;--speed3:.3s;--speed4:.4s;
-  --b-pad:22px;--b-sheet:var(--surface);--b-faint:var(--muted);--b-press:var(--surface2);--b-snack-err:color-mix(in srgb,var(--bad) 60%,var(--bg))
+  --b-radius:var(--radius);--b-pad:22px;--b-sheet:var(--surface);--b-faint:var(--muted);--b-press:var(--surface2);--b-snack-err:color-mix(in srgb,var(--bad) 60%,var(--bg))
 }
 }
 /* Over the shared look (beer-ui.css): what is this console's own */
+.beer .choice>label{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer;background:var(--surface);transition:border-color .14s,background .14s;overflow-wrap:anywhere}
+.beer .choice>label:hover{border-color:var(--line-strong)}
+.beer .choice>label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
 .beer .bcard{padding:20px 22px;border:1px solid var(--line);box-shadow:var(--card-shadow)}
 .beer .bcard+.bcard{margin-top:16px}
 .beer .bfld{padding-block:10px}
