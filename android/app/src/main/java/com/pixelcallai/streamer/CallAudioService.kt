@@ -3451,6 +3451,9 @@ class CallAudioService : Service() {
             liveAlerted = alertedBefore
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
+        if (callActive && !ownerHandlingCallFlag) {
+            com.pixelcallai.streamer.live.IslandEnhancers.onLiveNoticePosted(this)
+        }
         runLiveAlert()
     }
 
@@ -3487,7 +3490,7 @@ class CallAudioService : Service() {
     private fun postLiveHeadsUp() {
         try {
             val nm = getSystemService(NotificationManager::class.java) ?: return
-            val pi = LiveIntents.previewPi(this, 302)
+            val pi = LiveIntents.quickCardPi(this, 303)
             val b = NotificationCompat.Builder(this, ensureLiveCallChannel())
                 .setContentTitle(liveHeadsUpTitle)
                 .setContentText(liveHeadsUpText)
@@ -3508,7 +3511,7 @@ class CallAudioService : Service() {
 
     /** Style float: Bageo's floating card (as for the other events). Not drawn: nothing else is owed, the chip and sound stay. */
     private fun postLiveCard() {
-        val pi = LiveIntents.previewPi(this, 302)
+        val pi = LiveIntents.quickCardPi(this, 303)
         val card = FloatEventCard(NotifyEvent.AI_LIVE, liveHeadsUpTitle, liveHeadsUpText, emptyList(), pi)
         if (!FloatEvents.post(this, card)) Log.i(TAG, "live float card not drawn (permission, locked or app on screen)")
     }
@@ -3625,7 +3628,7 @@ class CallAudioService : Service() {
             }
         }
         val contentPi = if (liveState != null) {
-            LiveIntents.previewPi(this, 302)
+            LiveIntents.quickCardPi(this, 302)
         } else if (ownerOnCall) {
             PendingIntent.getActivity(
                 this,
@@ -3730,7 +3733,12 @@ class CallAudioService : Service() {
                 Log.w(TAG, "live notice enhance failed: ${e.javaClass.simpleName}")
             }
         }
-        return builder.build()
+        val built = builder.build()
+        return if (liveState != null) {
+            com.pixelcallai.streamer.live.IslandEnhancers.promoteNotification(this, built, liveState)
+        } else {
+            built
+        }
     }
 
     /**

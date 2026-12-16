@@ -76,16 +76,20 @@ object CutoutGeometry {
             .takeIf { it > 0 } ?: d(16)
         val marginLeft = max(cornerTop, d(8)) + input.waterfallLeft
         val marginRight = max(cornerTop, d(8)) + input.waterfallRight
-        val safe = PxRect(marginLeft, input.waterfallTop, w - marginRight, h)
-        val cardWidth = min(w - marginLeft - marginRight, d(360))
-        val cardMaxHeight = (h * 0.6).roundToInt()
+        val cutout = chooseCutout(input)
+        // Never overlap the status bar or camera cutout: Android 16 uses the native
+        // Live Updates chip in the status bar, and this fallback capsule sits cleanly below it.
+        val topInset = max(input.statusBarPx, cutout?.bottom ?: 0)
+        val safeTop = max(input.waterfallTop, topInset + d(8))
+        val safe = PxRect(marginLeft, safeTop, w - marginRight, h)
+        val cardWidth = min(w - marginLeft - marginRight, d(380))
+        val cardMaxHeight = (h * 0.65).roundToInt()
 
         val landscape = input.rotation == 90 || input.rotation == 270
-        val cutout = chooseCutout(input)
-        if (input.smallestWidthDp >= TABLET_SW_DP || landscape || cutout == null) {
+        if (input.smallestWidthDp >= TABLET_SW_DP || landscape) {
             val width = min(d(260), w - marginLeft - marginRight)
             val height = d(44)
-            val top = input.statusBarPx + d(12)
+            val top = max(safeTop, topInset + d(12))
             val left = if (input.isRtl) marginLeft else w - marginRight - width
             val capsule = PxRect(left, top, left + width, top + height)
             val cardLeft = if (input.isRtl) marginLeft else w - marginRight - cardWidth
@@ -93,39 +97,12 @@ object CutoutGeometry {
                 PxRect(cardLeft, top, cardLeft + cardWidth, top + cardMaxHeight))
         }
 
-        val off = abs(cutout.centerX - w / 2)
-        val touchesTop = cutout.top <= max(input.statusBarPx / 2, d(8))
-        val small = cutout.height <= input.statusBarPx * SMALL_HEIGHT_OF_BAR && cutout.width <= w * SMALL_WIDTH
-        val mode = when {
-            off > w * CENTER_FAR -> PlacementMode.BELOW_STATUS_BAR
-            off <= w * CENTER_NEAR && touchesTop && small -> PlacementMode.AROUND_CUTOUT
-            off <= w * CENTER_NEAR && touchesTop -> PlacementMode.FROM_NOTCH
-            else -> PlacementMode.BELOW_STATUS_BAR
-        }
         val maxWidth = w - marginLeft - marginRight
-        val capsule = when (mode) {
-            PlacementMode.AROUND_CUTOUT -> {
-                val minW = max(cutout.width + 2 * d(56), d(160))
-                val width = min(minW, min((w * 0.62).roundToInt(), d(280))).coerceAtMost(maxWidth)
-                val top = d(4)
-                val height = max(cutout.bottom + d(4) - top, d(32))
-                centered(cutout.centerX, width, top, height, marginLeft, w - marginRight)
-            }
-            PlacementMode.FROM_NOTCH -> {
-                // A tall, narrow notch would leave no room for who, wave and timer.
-                val width = max(cutout.width + d(24), d(160)).coerceAtMost(maxWidth)
-                val top = max(cutout.bottom - d(1), 0)
-                centered(cutout.centerX, width, top, d(32), marginLeft, w - marginRight)
-            }
-            else -> {
-                val width = min(d(240), maxWidth)
-                centered(w / 2, width, input.statusBarPx + d(4), d(36), marginLeft, w - marginRight)
-            }
-        }
+        val width = min(d(248), maxWidth)
+        val capsule = centered(w / 2, width, safeTop, d(40), marginLeft, w - marginRight)
         val cardLeft = (capsule.centerX - cardWidth / 2).coerceIn(marginLeft, max(marginLeft, w - marginRight - cardWidth))
         val card = PxRect(cardLeft, capsule.top, cardLeft + cardWidth, capsule.top + cardMaxHeight)
-        return finish(mode, capsule, cutout.takeIf { mode == PlacementMode.AROUND_CUTOUT }, mode == PlacementMode.FROM_NOTCH,
-            input, safe, card)
+        return finish(PlacementMode.BELOW_STATUS_BAR, capsule, null, false, input, safe, card)
     }
 
     /** Only cutouts in the top half matter; prefer those touching the top, then the one nearest the middle. */
@@ -180,7 +157,7 @@ object CutoutGeometry {
      */
     fun clampDragged(x: Int, y: Int, width: Int, height: Int, p: Placement, screenH: Int): Pair<Int, Int> {
         val nx = x.coerceIn(p.safe.left, max(p.safe.left, p.safe.right - width))
-        val ny = y.coerceIn(0, max(0, screenH - height))
+        val ny = y.coerceIn(p.safe.top, max(p.safe.top, screenH - height))
         return nx to ny
     }
 

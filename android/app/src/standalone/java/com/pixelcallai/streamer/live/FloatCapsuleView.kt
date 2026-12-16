@@ -3,8 +3,6 @@
 
 package com.pixelcallai.streamer.live
 
-import com.pixelcallai.streamer.R
-
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -20,24 +18,24 @@ import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.pixelcallai.streamer.R
 import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * The collapsed capsule: who is calling, a wave while the AI talks, and the
- * call time. Laid out in absolute zones from [CutoutGeometry] so the text
- * never sits under the camera.
+ * Fallback collapsed capsule (Android < 16 or when Live Updates promotion is off):
+ * who is calling, a wave while the AI talks, and the call time, placed cleanly
+ * below the status bar by [CutoutGeometry].
  */
 class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
     private val dp = resources.displayMetrics.density
-    private val dot = View(ctx).apply {
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(ctx.getColor(R.color.live_overlay_accent))
-        }
+    private val dotBg = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(ctx.getColor(R.color.bg_accent))
     }
+    private val dot = View(ctx).apply { background = dotBg }
     private val who = TextView(ctx).apply {
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(ctx.getColor(R.color.bg_text))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         isSingleLine = true
@@ -47,7 +45,7 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
     }
     private val wave = WaveView(ctx)
     private val timer = TextView(ctx).apply {
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(ctx.getColor(R.color.bg_muted))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         isSingleLine = true
         // Same width for every digit so the row never jumps; digits stay left-to-right.
@@ -65,8 +63,8 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
     }
 
     init {
-        val d6 = (6 * dp).toInt()
-        lead.addView(dot, LinearLayout.LayoutParams(d6, d6).apply { marginEnd = (6 * dp).toInt() })
+        val d7 = (7 * dp).toInt()
+        lead.addView(dot, LinearLayout.LayoutParams(d7, d7).apply { marginEnd = (7 * dp).toInt() })
         lead.addView(who, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         trail.addView(wave, LinearLayout.LayoutParams((16 * dp).toInt(), (14 * dp).toInt()))
         trail.addView(timer, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -97,8 +95,36 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
         v.translationY = 0f
     }
 
-    fun bind(name: String, speaking: Boolean, elapsedMs: Long, description: String, animate: Boolean) {
+    fun bind(
+        name: String,
+        speaking: Boolean,
+        elapsedMs: Long,
+        description: String,
+        animate: Boolean,
+        tint: CapsuleTint = CapsuleTint.NORMAL,
+    ) {
         if (who.text?.toString() != name) who.text = name
+        val (fg, sub, accent) = when (tint) {
+            CapsuleTint.SCAM -> Triple(
+                context.getColor(R.color.bg_on_bad),
+                context.getColor(R.color.bg_on_bad),
+                context.getColor(R.color.bg_on_bad),
+            )
+            CapsuleTint.URGENT -> Triple(
+                context.getColor(R.color.bg_warn),
+                context.getColor(R.color.bg_warn),
+                context.getColor(R.color.bg_warn),
+            )
+            CapsuleTint.NORMAL -> Triple(
+                context.getColor(R.color.bg_text),
+                context.getColor(R.color.bg_muted),
+                context.getColor(R.color.bg_accent),
+            )
+        }
+        who.setTextColor(fg)
+        timer.setTextColor(sub)
+        dotBg.setColor(accent)
+        wave.setColor(accent)
         wave.setSpeaking(speaking, animate)
         timer.text = clock(elapsedMs)
         contentDescription = "$description $name"
@@ -127,13 +153,20 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
 /** Three bars that move while the AI speaks; still bars when it listens or motion is off. */
 class WaveView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ctx.getColor(R.color.live_overlay_accent)
+        color = ctx.getColor(R.color.bg_accent)
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2f * resources.displayMetrics.density
     }
     private var phase = 0f
     private var speaking = false
     private var animator: ValueAnimator? = null
+
+    fun setColor(argb: Int) {
+        if (paint.color != argb) {
+            paint.color = argb
+            invalidate()
+        }
+    }
 
     fun setSpeaking(on: Boolean, animate: Boolean) {
         if (on == speaking && (animator != null) == (on && animate)) return
@@ -182,12 +215,21 @@ class WaveView(ctx: Context) : View(ctx) {
 }
 
 /**
- * Draws the black shape that morphs between capsule and card. Only the drawn
- * rectangle changes, so the window never re-lays out mid-animation.
+ * Draws the Material 3 elevated surface that morphs between capsule and card.
+ * Only the drawn rectangle changes, so the window never re-lays out mid-animation.
  */
 class ShellView(ctx: Context) : View(ctx) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CapsuleTint.NORMAL.argb }
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ctx.getColor(R.color.bg_surface)
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * dp
+        color = ctx.getColor(R.color.bg_line)
+    }
     private val rect = RectF()
+    private val strokeRect = RectF()
     private val path = Path()
     private var radius = 0f
     private var squareTop = false
@@ -206,17 +248,28 @@ class ShellView(ctx: Context) : View(ctx) {
         }
     }
 
+    fun setBorderColor(argb: Int) {
+        if (borderPaint.color != argb) {
+            borderPaint.color = argb
+            invalidate()
+        }
+    }
+
     fun color(): Int = paint.color
 
     override fun onDraw(canvas: Canvas) {
         if (rect.isEmpty) return
         val r = radius.coerceAtMost(rect.height() / 2f).coerceAtMost(rect.width() / 2f)
+        val half = borderPaint.strokeWidth / 2f
+        strokeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
         if (!squareTop) {
             canvas.drawRoundRect(rect, r, r, paint)
+            canvas.drawRoundRect(strokeRect, r, r, borderPaint)
             return
         }
         path.reset()
         path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
         canvas.drawPath(path, paint)
+        canvas.drawPath(path, borderPaint)
     }
 }

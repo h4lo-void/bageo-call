@@ -124,6 +124,7 @@ object FloatSurface : LiveSurface {
             LiveSurfaces.register(this)
             LiveCallHub.addListener(listener)
             IslandEnhancers.openCard = { c -> openFromChip(c) }
+            IslandEnhancers.onPromotedChanged = { main.post { update(LiveCallHub.state()) } }
             FloatEvents.sink = { c, e -> postEvent(c, e) }
             watchScreen(a)
             watchActivities(a)
@@ -192,17 +193,18 @@ object FloatSurface : LiveSurface {
 
     private fun windowContext(ctx: Context): Context {
         wctx?.let { return it }
+        val base = com.pixelcallai.streamer.AppLook.wrap(ctx)
         val c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val dm = ctx.getSystemService(DisplayManager::class.java)
+            val dm = base.getSystemService(DisplayManager::class.java)
             val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
             if (display != null) {
-                ctx.createDisplayContext(display)
+                base.createDisplayContext(display)
                     .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
             } else {
-                ctx
+                base
             }
         } else {
-            ctx
+            base
         }
         wctx = c
         wm = c.getSystemService(WindowManager::class.java)
@@ -222,11 +224,12 @@ object FloatSurface : LiveSurface {
         val ctx = app ?: return false
         if (!Settings.canDrawOverlays(ctx)) return false
         val w = windowContext(ctx)
+        val themed = com.pixelcallai.streamer.AppLook.wrap(w)
         val manager = wm ?: return false
-        val r = Root(w)
-        val sh = ShellView(w)
-        val cap = FloatCapsuleView(w)
-        val crd = FloatCardView(w, cardActions)
+        val r = Root(themed)
+        val sh = ShellView(themed)
+        val cap = FloatCapsuleView(themed)
+        val crd = FloatCardView(themed, cardActions)
         r.addView(sh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         r.addView(cap, FrameLayout.LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
         r.addView(crd, FrameLayout.LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
@@ -278,6 +281,7 @@ object FloatSurface : LiveSurface {
         val r = root ?: return
         dropFocus()
         capsule?.stop()
+        card?.stopWave()
         try {
             wm?.removeViewImmediate(r)
         } catch (_: Exception) {
@@ -332,15 +336,15 @@ object FloatSurface : LiveSurface {
         }
     }
 
-    /** The card grows from wherever the capsule is, and stays on screen. */
+    /** The card grows from wherever the capsule is, and stays cleanly below the status bar. */
     private fun cardFor(cap: PxRect, p: Placement): PxRect {
         val ctx = wctx ?: return p.card
         val dp = ctx.resources.displayMetrics.density
         val w = p.card.width
         val h = min(p.card.height, (420 * dp).roundToInt())
         val left = (cap.centerX - w / 2).coerceIn(p.safe.left, max(p.safe.left, p.safe.right - w))
-        val top = cap.top.coerceIn(0, max(0, screenH - h - (16 * dp).roundToInt()))
-        val (fitTop, fitH) = CutoutGeometry.fitAboveIme(top, h, imeTop, (8 * dp).roundToInt(), (200 * dp).roundToInt(), 0)
+        val top = cap.top.coerceIn(p.safe.top, max(p.safe.top, screenH - h - (16 * dp).roundToInt()))
+        val (fitTop, fitH) = CutoutGeometry.fitAboveIme(top, h, imeTop, (8 * dp).roundToInt(), (200 * dp).roundToInt(), p.safe.top)
         return PxRect(left, fitTop, left + w, fitTop + fitH)
     }
 
@@ -483,6 +487,7 @@ object FloatSurface : LiveSurface {
             elapsed,
             label("capsule_desc"),
             animate = true,
+            tint = CapsuleTint.of(s.verdict),
         )
         placement?.let { cap.place(it, s.rtl) }
         card?.takeIf { it.visibility == View.VISIBLE }?.bind(s, ::label, CapsuleTint.of(s.verdict), animate = true)
@@ -633,7 +638,14 @@ object FloatSurface : LiveSurface {
     private fun tint(s: LiveState) {
         val sh = shell ?: return
         val tint = CapsuleTint.of(s.verdict)
-        val target = if (tint == CapsuleTint.NORMAL) sh.context.getColor(R.color.live_overlay_surface) else tint.argb
+        val target = if (cardOpen || tint == CapsuleTint.NORMAL) {
+            sh.context.getColor(R.color.bg_surface)
+        } else if (tint == CapsuleTint.SCAM) {
+            sh.context.getColor(R.color.bg_bad)
+        } else {
+            sh.context.getColor(R.color.bg_warn_soft)
+        }
+        sh.setBorderColor(sh.context.getColor(R.color.bg_line))
         if (sh.color() == target || tintAnim?.isRunning == true) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             sh.setColor(target)
@@ -793,6 +805,17 @@ object FloatSurface : LiveSurface {
             }
         }
 
+        override fun openFullScreen() {
+            val ctx = app ?: return
+            cardOpen = false
+            hide()
+            try {
+                ctx.startActivity(LiveIntents.previewIntent(ctx))
+            } catch (e: Exception) {
+                Log.w(TAG, "full screen open failed: ${e.javaClass.simpleName}")
+            }
+        }
+
         override fun hangUp() {
             app?.let { LiveCallHub.act(it, LiveAction.Hangup) }
         }
@@ -863,7 +886,11 @@ object FloatSurface : LiveSurface {
         } else {
             noCallSince = 0L
         }
-        if (s != null && s.startedAtMs > 0) capsule?.tick(System.currentTimeMillis() - s.startedAtMs)
+        if (s != null && s.startedAtMs > 0) {
+            capsule?.tick(System.currentTimeMillis() - s.startedAtMs)
+            card?.takeIf { it.visibility == View.VISIBLE }?.tick()
+        }
+        app?.let { IslandEnhancers.refreshPromoted(it) }
         val promoted = IslandEnhancers.lastPromoted
         if (promoted && !cardOpen && root != null) update(s)
     }
@@ -987,7 +1014,8 @@ object FloatSurface : LiveSurface {
             }
         }
         val p = placement ?: return false
-        val v = LayoutInflater.from(w).inflate(R.layout.ov_event_card, null)
+        val themed = com.pixelcallai.streamer.AppLook.wrap(w)
+        val v = LayoutInflater.from(themed).inflate(R.layout.ov_event_card, null)
         v.layoutDirection = when (state?.rtl) {
             true -> View.LAYOUT_DIRECTION_RTL
             false -> View.LAYOUT_DIRECTION_LTR
@@ -1016,7 +1044,7 @@ object FloatSurface : LiveSurface {
         val dp = w.resources.displayMetrics.density
         val width = p.card.width
         val below = capsuleRect?.takeIf { root != null }?.bottom
-        val top = (below ?: p.capsule.top) + (8 * dp).roundToInt()
+        val top = if (below != null) below + (8 * dp).roundToInt() else p.safe.top
         val left = (p.capsule.centerX - width / 2).coerceIn(p.safe.left, max(p.safe.left, p.safe.right - width))
         val lp = WindowManager.LayoutParams(
             width,

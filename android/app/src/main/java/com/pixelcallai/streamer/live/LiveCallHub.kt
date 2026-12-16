@@ -33,6 +33,7 @@ object LiveCallHub {
     private const val TICK_MS = 1_000L
     private const val PUBLISH_GAP_MS = 100L
     private const val RING_NOTICE_ID = 48
+    private const val REPLAY_LIVE_NOTICE_ID = 49
     private const val RING_CHANNEL_ID = "bageo_ring_preview"
 
     private val lock = Any()
@@ -60,6 +61,7 @@ object LiveCallHub {
     private var replayPreview = false
 
     private var ringNoticeFor: String? = null
+    private var replayLiveNoticeKey: String? = null
     private var promoDismissedFor: String? = null
 
     @Volatile
@@ -283,6 +285,7 @@ object LiveCallHub {
             }
         }
         syncRingNotice(ctx, s)
+        syncReplayLiveNotice(ctx, s)
         LiveTranslator.onState(ctx, s)
         scheduleTick(s)
     }
@@ -313,7 +316,8 @@ object LiveCallHub {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val want = s != null && s.phase == LivePhase.RINGING &&
             (replayPreview || previewMs(ctx) != null) &&
-            !isSurfaceShown(SurfaceKind.WEB)
+            !isSurfaceShown(SurfaceKind.WEB) &&
+            !isSurfaceShown(SurfaceKind.PREVIEW)
         if (!want) {
             if (ringNoticeFor != null) {
                 nm.cancel(RING_NOTICE_ID)
@@ -330,6 +334,60 @@ object LiveCallHub {
             nm.notify(RING_NOTICE_ID, ringNotice(ctx, s))
         } catch (e: Exception) {
             Log.w(TAG, "ring preview notice failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Replay only: posts an ongoing Live Update notification for a replayed AI call so the
+     * Android 16 status-bar chip and 3-layer tap flow can be verified without a live phone call.
+     */
+    private fun syncReplayLiveNotice(ctx: Context, s: LiveState?) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val want = isReplay() && s != null && s.phase == LivePhase.AI_ANSWERING &&
+            NotifyPolicy.isOn(ctx, NotifyEvent.AI_LIVE)
+        if (!want) {
+            if (replayLiveNoticeKey != null) {
+                nm.cancel(REPLAY_LIVE_NOTICE_ID)
+                replayLiveNoticeKey = null
+            }
+            return
+        }
+        val newest = LiveText.newestLine(s!!)
+        val key = "${s.call}|${s.lines.size}|${newest?.text.orEmpty()}|${s.verdict?.headline.orEmpty()}|${s.aiSpeaking}"
+        if (replayLiveNoticeKey == key) return
+        replayLiveNoticeKey = key
+        try {
+            val chId = NotifyPolicy.channel(ctx, NotifyEvent.AI_LIVE)
+            val who = LiveText.callerTitle(ctx, s)
+            val lineText = newest?.let { line ->
+                val speaker = label(ctx, if (line.who == Who.AI) "who_ai" else "who_caller")
+                val words = android.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(LiveText.shownText(s, line))
+                "$speaker · $words"
+            } ?: label(ctx, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
+            val b = NotificationCompat.Builder(ctx, chId)
+                .setSmallIcon(BageoStatusIcon.NORMAL)
+                .setColor(BageoStatusIcon.accent(ctx))
+                .addExtras(BageoStatusIcon.extras())
+                .setContentTitle(who)
+                .setContentText(lineText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(lineText))
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOngoing(true)
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(LiveIntents.quickCardPi(ctx, 620))
+                .setTimeoutAfter(60_000L)
+                .addAction(0, label(ctx, "btn_take_over"), LiveIntents.receiverPi(ctx, LiveIntents.DO_TAKE_OVER, 621))
+                .addAction(0, label(ctx, "btn_view"), LiveIntents.previewPi(ctx, 622))
+            LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { b.setSubText(it) }
+            NotifyPolicy.applyVisibility(ctx, b, NotifyEvent.AI_LIVE)
+            onEnhanced(NotificationEnhancers.enhance(ctx, b, s))
+            val built = IslandEnhancers.promoteNotification(ctx, b.build(), s)
+            nm.notify(REPLAY_LIVE_NOTICE_ID, built)
+            IslandEnhancers.onLiveNoticePosted(ctx)
+        } catch (e: Exception) {
+            Log.w(TAG, "replay live notice failed: ${e.javaClass.simpleName}")
         }
     }
 
@@ -397,6 +455,7 @@ object LiveCallHub {
 /** Intents between the notification, the preview screen and the hub (the classes live in the standalone flavor). */
 object LiveIntents {
     const val PREVIEW_CLASS = "com.pixelcallai.streamer.live.CallPreviewActivity"
+    const val QUICK_CARD_CLASS = "com.pixelcallai.streamer.live.CallQuickCardActivity"
     const val RECEIVER_CLASS = "com.pixelcallai.streamer.live.LiveNoteReceiver"
     const val EXTRA_DO = "live_do"
     const val KEY_NOTE = "live_note"
@@ -415,6 +474,18 @@ object LiveIntents {
         ctx,
         code,
         previewIntent(ctx),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun quickCardIntent(ctx: Context): Intent = Intent().apply {
+        setClassName(ctx, QUICK_CARD_CLASS)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+
+    fun quickCardPi(ctx: Context, code: Int): PendingIntent = PendingIntent.getActivity(
+        ctx,
+        code,
+        quickCardIntent(ctx),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 

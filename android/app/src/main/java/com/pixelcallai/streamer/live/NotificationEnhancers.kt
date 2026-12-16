@@ -47,6 +47,7 @@ object IslandRoute {
         val miuiProtocol: Int,
         val miuiCanShowFocus: Boolean?,
         val vivoSupported: Boolean?,
+        val pendingPromotion: Boolean = false,
     )
 
     data class Plan(
@@ -76,8 +77,10 @@ object IslandRoute {
         val miui = vendorOn && vendor == "miui" && i.miuiProtocol >= 2
         // vivo answers "not supported" or "scene off" explicitly; unknown still sends (it falls back by itself).
         val vivo = vendorOn && vendor == "vivo" && i.vivoSupported != false
-        // Only a state read back from the system counts as "shown"; vivo cannot be read back.
-        val promoted = (liveUpdate && i.canPostPromoted == true && i.promotedSeen) ||
+        // Only a state read back from the system counts as "shown" (with a short grace right
+        // after requesting Android 16 promotion so the fallback capsule never flickers on top);
+        // vivo cannot be read back.
+        val promoted = (liveUpdate && i.canPostPromoted == true && (i.promotedSeen || i.pendingPromotion)) ||
             (miui && i.miuiCanShowFocus == true)
         val used = when {
             miui -> "miui"
@@ -443,6 +446,24 @@ object TellAiAction {
     const val REQUEST_CODE = 7104
 }
 
+/** Short text for Android 16's Live Updates status-bar chip (<= 7 graphemes, <= 8 half-width cols). */
+object LiveChipText {
+    private const val MAX_GRAPHEMES = 7
+    private const val MAX_COLUMNS = 8
+
+    fun shortCriticalText(s: LiveState, aiLabel: String, scamLabel: String): String {
+        val raw = when {
+            s.verdict != null && s.verdict.kind == "scam" && s.verdict.confidence != "low" ->
+                scamLabel.trim().ifEmpty { aiLabel.trim() }
+            s.callerName.isNotBlank() -> s.callerName.trim()
+            else -> aiLabel.trim()
+        }.ifEmpty { "AI" }
+        val byCols = Graphemes.takeWidth(raw, MAX_COLUMNS)
+        val byCount = Graphemes.take(byCols, MAX_GRAPHEMES).trim()
+        return byCount.ifEmpty { "AI" }
+    }
+}
+
 /**
  * The real [NotificationEnhancers.enhance]: the contract's [NotificationEnhancers]
  * forwards here. Call it last, after the content intent and actions are set.
@@ -452,19 +473,28 @@ object IslandEnhancers {
     const val ACTION_OPEN_CARD = "com.pixelcallai.streamer.live.FLOAT_OPEN"
     const val ACTION_PROMO_DISMISSED = "com.pixelcallai.streamer.live.PROMO_DISMISSED"
     const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+    const val EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText"
     private const val FLAG_PROMOTED_ONGOING_FALLBACK = 0x00040000
+    private const val PROMO_GRACE_MS = 1_500L
 
     /** Set by the floating window; opens its card. Null in builds without one. */
     @Volatile
     var openCard: ((Context) -> Boolean)? = null
+
+    /** Notified when promoted state changes after posting so fallback overlay hides or appears. */
+    @Volatile
+    var onPromotedChanged: (() -> Unit)? = null
 
     @Volatile
     var lastPromoted: Boolean = false
         private set
 
     private val lock = Any()
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var receiverOn = false
     private var dismissedCall: String? = null
+    private var promoRequestedCall: String? = null
+    private var promoRequestedAt = 0L
     private var vivoStarted: String? = null
     private var vivoRecord = 0
     private var promotedAt = 0L
@@ -485,9 +515,93 @@ object IslandEnhancers {
         }
     }
 
+    /**
+     * Android 16 (API 36): applies platform `setRequestPromotedOngoing(true)` and
+     * `setShortCriticalText(...)` on the built Notification via `recoverBuilder` (compileSdk 35),
+     * keeping standard styles with no custom RemoteViews. Returns [n] unchanged on older versions.
+     */
+    fun promoteNotification(ctx: Context, n: Notification, s: LiveState): Notification {
+        if (!BuildConfig.STANDALONE || Build.VERSION.SDK_INT < IslandRoute.SDK_LIVE_UPDATES) return n
+        if (s.phase != LivePhase.AI_ANSWERING) return n
+        if (synchronized(lock) { dismissedCall == s.call }) return n
+        val app = ctx.applicationContext ?: ctx
+        val shortText = LiveChipText.shortCriticalText(
+            s,
+            aiLabel = label(app, s, "who_ai").ifBlank { "AI" },
+            scamLabel = res(app, "np_evt_scam").ifBlank { "Scam" },
+        )
+        return try {
+            val nb = Notification.Builder.recoverBuilder(app, n)
+            nb.javaClass.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType).invoke(nb, true)
+            nb.javaClass.getMethod("setShortCriticalText", String::class.java).invoke(nb, shortText)
+            val promoted = nb.build()
+            val ok = try {
+                promoted.javaClass.getMethod("hasPromotableCharacteristics").invoke(promoted) as? Boolean
+            } catch (_: Exception) {
+                null
+            }
+            Log.i(TAG, "live update built: short=$shortText promotable=$ok")
+            promoted
+        } catch (e: Exception) {
+            Log.w(TAG, "promoteNotification fallback: ${e.javaClass.simpleName}")
+            n
+        }
+    }
+
+    /** Called right after posting an ongoing AI call notification so promotion status is read back quickly. */
+    fun onLiveNoticePosted(ctx: Context) {
+        if (!BuildConfig.STANDALONE || Build.VERSION.SDK_INT < IslandRoute.SDK_LIVE_UPDATES) return
+        val app = ctx.applicationContext ?: ctx
+        for (delayMs in longArrayOf(200L, 900L, 1_700L)) {
+            main.postDelayed({ refreshPromoted(app) }, delayMs)
+        }
+    }
+
+    /** Forces a fresh read-back of promotion state and notifies listeners if it changed. */
+    fun refreshPromoted(ctx: Context): Boolean {
+        val app = ctx.applicationContext ?: ctx
+        val s = LiveCallHub.state()
+        if (s == null || s.phase != LivePhase.AI_ANSWERING) {
+            lastPromoted = false
+            return false
+        }
+        val vendor = IslandRoute.vendorOf(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
+        val seen = promotedSeen(app, force = true)
+        val pending = isPendingPromotion(s.call)
+        val plan = IslandRoute.plan(
+            IslandRoute.Inputs(
+                sdk = Build.VERSION.SDK_INT,
+                manufacturer = Build.MANUFACTURER.orEmpty(),
+                brand = Build.BRAND.orEmpty(),
+                vendorSetting = NotifyPolicy.settings(app).vendorIsland,
+                promoDismissed = synchronized(lock) { dismissedCall == s.call },
+                canPostPromoted = canPostPromoted(app),
+                promotedSeen = seen,
+                miuiProtocol = if (vendor == "miui") miuiProtocol(app) else 0,
+                miuiCanShowFocus = if (vendor == "miui") miuiCanShowFocus(app) else null,
+                vivoSupported = if (vendor == "vivo") vivoSupported(app) else null,
+                pendingPromotion = pending,
+            ),
+        )
+        val changed = plan.promoted != lastPromoted
+        lastPromoted = plan.promoted
+        if (changed) {
+            Log.i(TAG, "promoted changed: promoted=${plan.promoted} seen=$seen pending=$pending")
+            onPromotedChanged?.invoke()
+        }
+        return plan.promoted
+    }
+
+    private fun isPendingPromotion(call: String): Boolean = synchronized(lock) {
+        promoRequestedCall == call && System.currentTimeMillis() - promoRequestedAt < PROMO_GRACE_MS
+    }
+
     private fun enhanceInner(ctx: Context, b: NotificationCompat.Builder, s: LiveState): Enhanced {
         if (s.phase != LivePhase.AI_ANSWERING) {
-            synchronized(lock) { vivoStarted = null }
+            synchronized(lock) {
+                vivoStarted = null
+                promoRequestedCall = null
+            }
             lastPromoted = false
             return Enhanced(false, null)
         }
@@ -495,27 +609,49 @@ object IslandEnhancers {
         addTellAi(ctx, b, s)
         val settings = NotifyPolicy.settings(ctx)
         val vendor = IslandRoute.vendorOf(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
+        val canPost = canPostPromoted(ctx)
+        val promoDismissed = synchronized(lock) { dismissedCall == s.call }
+        if (Build.VERSION.SDK_INT >= IslandRoute.SDK_LIVE_UPDATES && !promoDismissed && canPost == true) {
+            synchronized(lock) {
+                if (promoRequestedCall != s.call) {
+                    promoRequestedCall = s.call
+                    promoRequestedAt = System.currentTimeMillis()
+                }
+            }
+        }
         val plan = IslandRoute.plan(
             IslandRoute.Inputs(
                 sdk = Build.VERSION.SDK_INT,
                 manufacturer = Build.MANUFACTURER.orEmpty(),
                 brand = Build.BRAND.orEmpty(),
                 vendorSetting = settings.vendorIsland,
-                promoDismissed = synchronized(lock) { dismissedCall == s.call },
-                canPostPromoted = canPostPromoted(ctx),
+                promoDismissed = promoDismissed,
+                canPostPromoted = canPost,
                 promotedSeen = promotedSeen(ctx),
                 miuiProtocol = if (vendor == "miui") miuiProtocol(ctx) else 0,
                 miuiCanShowFocus = if (vendor == "miui") miuiCanShowFocus(ctx) else null,
                 vivoSupported = if (vendor == "vivo") vivoSupported(ctx) else null,
+                pendingPromotion = isPendingPromotion(s.call),
             ),
         )
         val who = callerLabel(s)
         val status = statusLine(ctx, s)
         val tint = CapsuleTint.of(s.verdict)
         if (plan.liveUpdate) {
-            b.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+            val shortText = LiveChipText.shortCriticalText(
+                s,
+                aiLabel = label(ctx, s, "who_ai").ifBlank { "AI" },
+                scamLabel = res(ctx, "np_evt_scam").ifBlank { "Scam" },
+            )
+            b.addExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                    putString(EXTRA_SHORT_CRITICAL_TEXT, shortText)
+                },
+            )
             b.setOngoing(true)
             b.setColorized(false)
+            b.setGroupSummary(false)
             if (s.startedAtMs > 0) {
                 b.setWhen(s.startedAtMs)
                 b.setShowWhen(true)
@@ -525,13 +661,6 @@ object IslandEnhancers {
         }
         if (plan.miui) addMiui(ctx, b, s, who, status, tint)
         if (plan.vivo) addVivo(ctx, b, s, who, status, tint)
-        val style = settings.events[NotifyEvent.AI_LIVE]
-        if (plan.promoted && style?.on == true && style.style == "float" && openCard != null &&
-            Settings.canDrawOverlays(ctx) && !locked(ctx)
-        ) {
-            // Hybrid: the system chip or island stays the capsule; tapping it opens Bageo's card.
-            b.setContentIntent(broadcast(ctx, ACTION_OPEN_CARD, 7102, s.call))
-        }
         lastPromoted = plan.promoted
         return Enhanced(plan.promoted, plan.vendor)
     }
