@@ -14,7 +14,7 @@
 
 @layer beer-base{
   .beer{
-    --b-pad:20px;--b-ease:cubic-bezier(.2,0,0,1);--b-spring:cubic-bezier(.2,0,0,1);
+    --b-radius:20px;--b-pad:20px;--b-ease:cubic-bezier(.2,0,0,1);--b-spring:cubic-bezier(.2,0,0,1);
     --b-inset-top:0px;--b-inset-bottom:0px;--b-snack-gap:0px;
     --b-sheet:var(--surface-container-low);--b-faint:var(--on-surface-variant);
     --b-press:color-mix(in srgb,var(--on-surface) 10%,transparent);--b-divider:color-mix(in srgb,var(--outline-variant) 60%,transparent);
@@ -37,7 +37,7 @@
 
 @layer beer-ui{
   /* ---------- headings, help, links ---------- */
-  .beer .gl{display:flex;align-items:center;gap:8px;margin-block:24px 8px;margin-inline:16px;font-size:14px;font-weight:500;line-height:1.4;color:var(--primary)}
+  .beer .gl{display:flex;align-items:center;gap:8px;margin-block:24px 8px;margin-inline:16px;font-size:14px;font-weight:600;line-height:1.4;color:var(--primary)}
   .beer .gl:first-child{margin-block-start:8px}
   .beer .help{margin-block-start:6px;color:var(--on-surface-variant);font-size:14px;line-height:1.45}
   .beer button.link{display:inline-flex;align-items:center;gap:6px;block-size:auto;min-block-size:40px;margin:0;padding:0 12px;border:0;border-radius:20px;background:transparent;color:var(--primary);font:inherit;font-size:15px;font-weight:500;cursor:pointer;transition:background-color .15s var(--b-ease)}
@@ -51,10 +51,10 @@
   @media (hover:none){.beer :is(button,.button,.chip,.wave):hover::after{opacity:0}}
 
   /* ---------- grouped lists: one rounded block per group, a thin gap between rows ---------- */
-  .beer .list.bgroup{gap:2px;margin:0;border-radius:24px;overflow:hidden}
+  .beer .list.bgroup{gap:1px;margin:0;border-radius:var(--b-radius);overflow:hidden}
   .beer .list.bgroup:empty{display:none}
   .beer .list.bgroup.nset-off{opacity:.5}
-  .beer .list.bgroup>button{all:unset;box-sizing:border-box;position:relative;display:grid;grid-template-columns:minmax(0,auto) 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;align-content:center;column-gap:10px;inline-size:100%;min-block-size:64px;padding-block:12px;padding-inline:20px 16px;border-radius:4px;background:var(--surface-container);color:var(--on-surface);font:400 16px/1.4 inherit;font-family:inherit;text-align:start;cursor:pointer;transition:background-color .2s var(--b-ease)}
+  .beer .list.bgroup>button{all:unset;box-sizing:border-box;position:relative;display:grid;grid-template-columns:minmax(0,auto) 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;align-content:center;column-gap:10px;inline-size:100%;min-block-size:64px;padding-block:12px;padding-inline:20px 16px;border-radius:4px;background:var(--surface-container);color:var(--on-surface);font:inherit;line-height:1.4;text-align:start;cursor:pointer;transition:background-color .2s var(--b-ease)}
   .beer .list.bgroup>button:active{background-color:color-mix(in srgb,var(--on-surface) 10%,var(--surface-container));transition-duration:0s}
   .beer .list.bgroup>button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
   .beer .list.bgroup>button:disabled{cursor:default}
@@ -71,14 +71,14 @@
 
   /* rows the page fills in (calls, contacts, errands, steps, bookings): tiles in rounded groups;
      a day heading starts a new group */
-  .beer .tiles{display:flex;flex-direction:column;gap:2px}
+  .beer .tiles{display:flex;flex-direction:column;gap:1px}
   .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt){display:block;inline-size:100%;margin:0;padding:14px 16px;border:0;border-radius:4px;background:var(--surface-container);color:var(--on-surface);text-align:start}
   .beer .tiles>.chk-row{display:flex}
   .beer .tiles>:is(button.call,button.ct-row,button.chk-row){font:inherit;cursor:pointer;transition:background-color .2s var(--b-ease)}
   .beer .tiles>:is(button.call,button.ct-row,button.chk-row):active{background-color:color-mix(in srgb,var(--on-surface) 10%,var(--surface-container));transition-duration:0s}
-  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:first-child,.day+*,.skel+*){border-start-start-radius:20px;border-start-end-radius:20px}
-  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:last-child,:has(+.day),:has(+.skel)){border-end-start-radius:20px;border-end-end-radius:20px}
-  .beer .tiles>.day{margin-block:18px 6px;margin-inline:16px;font-size:14px;font-weight:500;color:var(--primary)}
+  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:first-child,.day+*,.skel+*){border-start-start-radius:var(--b-radius);border-start-end-radius:var(--b-radius)}
+  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:last-child,:has(+.day),:has(+.skel)){border-end-start-radius:var(--b-radius);border-end-end-radius:var(--b-radius)}
+  .beer .tiles>.day{margin-block:18px 6px;margin-inline:16px;font-size:14px;font-weight:600;color:var(--primary)}
   .beer .tiles>.day:first-child{margin-block-start:8px}
   .beer .tiles>.skel{margin-block-start:0;border-radius:20px}
   .beer .tiles>.skel+.skel{margin-block-start:6px}
@@ -93,7 +93,7 @@
   .beer.set-wait .shape{inline-size:48px;block-size:48px}
 
   /* ---------- cards: a block of rows on the surface tint, with switches and fields ---------- */
-  .beer .bcard{display:block;margin:0;padding:4px 20px;border-radius:24px;background:var(--surface-container)}
+  .beer .bcard{display:block;margin:0;padding:4px 16px;border-radius:var(--b-radius);background:var(--surface-container)}
   .beer .bcard+.bcard,.beer .bcard+.gl{margin-block-start:16px}
   .beer .bcard>.gl{margin-inline:0;margin-block:16px 4px}
   .beer .bcard>:last-child{margin-block-end:12px}

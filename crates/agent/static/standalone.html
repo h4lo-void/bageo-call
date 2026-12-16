@@ -75,7 +75,7 @@
 @layer page{
 :root{
   color-scheme:light;
-  --bg:#fcfcff;--fill:#eff0f7;--fill2:#e2e2ea;--line:#c6c6d0;--line-strong:#767680;
+  --bg:#f4f6fc;--panel:#fff;--fill:#eaedf7;--fill2:#e2e2ea;--line:#c6c6d0;--line-strong:#767680;
   --text:#1b1b21;--muted:#45464f;--faint:#62636d;
   --accent:#3a5bd9;--on-accent:#ffffff;--accent-c:#dde1ff;--on-accent-c:#101a43;--red:#ba1a1a;--green:#2e7d32;
   --call-red:#d93025;--call-green:#1e8e3e;
@@ -93,7 +93,7 @@
 }
 :root[data-theme=dark]{
   color-scheme:dark;
-  --bg:#121318;--fill:#1f1f25;--fill2:#34343b;--line:#46464f;--line-strong:#90909a;
+  --bg:#111319;--panel:#20232d;--fill:#282c38;--fill2:#34343b;--line:#46464f;--line-strong:#90909a;
   --text:#e4e1e9;--muted:#c6c6d0;--faint:#aaaab4;
   --accent:#b6c4ff;--on-accent:#00287d;--accent-c:#3c4364;--on-accent-c:#dde1ff;--red:#ffb4ab;--green:#7fd88a;
   --press:rgba(228,225,233,.1);--nav:#1f1f25;--sheet:#1f1f25;--pop:#292a2f;--sw-off:#34343b;--toast-err:#93000a;
@@ -144,14 +144,14 @@ h1,h2,h3,p{margin:0}
 #hdrSave{min-height:40px;margin-inline-end:4px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;transition:background-color .15s var(--ease)}
 #hdrSave:active{background-color:var(--press);transition-duration:0s}
 #hdrSave:disabled{opacity:.38}
-.ptitle{font-size:30px;font-weight:500;letter-spacing:0;line-height:1.25;margin:8px 0 6px;overflow-wrap:anywhere}
+.ptitle{font-size:28px;font-weight:650;line-height:1.25;margin:4px 0 16px;overflow-wrap:anywhere}
 
 /* ---------- page and bottom tabs ---------- */
 main{max-width:680px;margin-inline:auto;padding:0 calc(var(--pad) + var(--inset-right)) calc(var(--tab-h) + 40px + var(--inset-bottom)) calc(var(--pad) + var(--inset-left))}
 body.subpage-open main{padding-bottom:calc(56px + var(--inset-bottom))}
 /* The strip under the gesture bar stays the page colour: nothing is read through it */
 body::after{content:"";position:fixed;inset-inline:0;bottom:0;z-index:34;height:var(--inset-bottom);background:var(--bg);pointer-events:none}
-.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 calc(4px + var(--inset-right)) var(--inset-bottom) calc(4px + var(--inset-left));background:var(--nav);transition:transform .3s var(--ease);view-transition-name:tabbar}
+.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 calc(4px + var(--inset-right)) var(--inset-bottom) calc(4px + var(--inset-left));background:var(--panel);box-shadow:0 -1px 0 color-mix(in srgb,var(--line) 50%,transparent);transition:transform .3s var(--ease);view-transition-name:tabbar}
 body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));transition-timing-function:var(--ease-out);transition-duration:.2s;pointer-events:none}
 html.kb-up .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:var(--tab-h);padding:6px 2px;border:0;background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.2;cursor:pointer}
@@ -161,7 +161,7 @@ html.kb-up .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar .tab-pill::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--accent-c);opacity:0;transform:scaleX(.5);transition:transform .3s var(--ease),opacity .15s var(--ease)}
 .tabbar .tab-pill .ic{position:relative}
 .tabbar button:active .tab-pill::before{opacity:.6}
-.tabbar button[aria-current=page]{color:var(--text);font-weight:600}
+.tabbar button[aria-current=page]{color:var(--accent);font-weight:600}
 .tabbar button[aria-current=page] .tab-pill{color:var(--on-accent-c)}
 .tabbar button[aria-current=page] .tab-pill::before{opacity:1;transform:none}
 .tabbar .tab-badge{position:absolute;top:4px;inset-inline-end:calc(50% - 24px);min-width:17px;height:17px;padding-inline:4px;border-radius:999px;background:var(--call-red);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
@@ -220,7 +220,7 @@ main.nav-tab{animation:vt-tabin .25s var(--ease-in) both}
 .link:active{opacity:.4;transition-duration:0s}
 .link:disabled{opacity:.4}
 .link.neg{color:var(--red)}
-.links{display:flex;gap:6px 22px;flex-wrap:wrap;align-items:center;padding:10px 0 2px}
+.links{display:flex;gap:8px;flex-wrap:wrap;padding-block:12px 4px}
 input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea{width:100%;min-height:46px;padding:11px 14px;border:1px solid transparent;border-radius:12px;background-color:var(--fill);color:var(--text);font-size:16px;text-overflow:ellipsis}
 input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
 textarea{resize:vertical;min-height:92px;line-height:1.48}
@@ -318,8 +318,8 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px;margin:8px 0 0}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;word-break:break-word}
-.empty{padding:48px 12px;text-align:center;color:var(--faint);animation:drop .4s var(--ease)}
-.empty h3{color:var(--muted);font-size:16px;font-weight:500;margin-bottom:4px}
+.empty{padding:32px 16px;text-align:center;color:var(--muted);animation:drop .4s var(--ease)}
+.empty h3{color:var(--text);font-size:17px;font-weight:600;margin-bottom:6px}
 .empty p{max-width:26rem;margin-inline:auto;font-size:14px}
 .list{display:flex;flex-direction:column}
 .list-foot{display:flex;gap:8px 18px;justify-content:center;flex-wrap:wrap;margin-top:16px}
@@ -897,7 +897,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   --error:var(--red);--on-error:var(--bg);--error-container:color-mix(in srgb,var(--red) 14%,var(--fill));--on-error-container:var(--red);
   --background:var(--bg);--on-background:var(--text);--surface:var(--bg);--on-surface:var(--text);--surface-variant:var(--fill2);--on-surface-variant:var(--muted);
   --surface-dim:var(--fill2);--surface-bright:var(--bg);--surface-container-lowest:var(--bg);--surface-container-low:var(--fill);
-  --surface-container:var(--fill);--surface-container-high:var(--fill);--surface-container-highest:var(--fill2);
+  --surface-container:var(--panel);--surface-container-high:var(--fill);--surface-container-highest:var(--fill2);
   --outline:var(--line-strong);--outline-variant:var(--line);--inverse-surface:var(--inverse);--inverse-on-surface:var(--on-inverse);--inverse-primary:var(--accent-c);
   --active:var(--press);--overlay:rgba(0,0,0,.32);--speed1:.1s;--speed2:.2s;--speed3:.3s;--speed4:.4s;
   --b-pad:var(--pad);--b-ease:var(--ease);--b-spring:var(--spring);--b-inset-top:var(--inset-top);--b-inset-bottom:var(--inset-bottom);
@@ -919,8 +919,19 @@ dialog .nset-sys{display:flex;margin-top:12px}
 body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 }
 /* Over the shared look (beer-ui.css): what is this page's own */
+.beer .links>.link{--primary:var(--text);flex:1 1 auto;justify-content:center;min-inline-size:0;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:999px;background:var(--fill);color:var(--text);overflow-wrap:anywhere}
+.beer .links>.link:active{background:var(--fill2)}
+.beer .field.round,.beer .field.round>input{box-shadow:none}
+.beer .field.round>input:not(:focus){border-color:var(--line);background:var(--panel)}
+.beer .tiles>.empty{margin-block-start:8px;border-radius:var(--b-radius);background:var(--panel)}
+.beer .srow .sl,.beer .bsw b,.beer .choice b{font-weight:550}
+.beer .srow .sv{margin-block-start:3px;color:var(--faint)}
+.beer .list.bgroup>button{min-block-size:56px;padding-inline:16px}
+.beer .list.bgroup .ic{color:var(--muted)}
+.beer .choice small{font-size:14px}
+.beer .bfld>:is(label,.lbl){color:var(--text);font-weight:600}
 /* the AI answering switch: a large rounded block, light accent while on */
-#heroCard .bsw.ai-row{min-block-size:76px;padding:16px 20px;border-radius:28px;background:var(--fill);transition:background-color .3s var(--ease),color .3s var(--ease)}
+#heroCard .bsw.ai-row{min-block-size:76px;padding:16px;border-radius:var(--b-radius);background:var(--panel);transition:background-color .3s var(--ease),color .3s var(--ease)}
 #heroCard .bsw.ai-row:active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
 #heroCard.ai-on .bsw.ai-row{background:var(--accent-c);color:var(--on-accent-c)}
 #heroCard.ai-on .bsw.ai-row:active{background-color:color-mix(in srgb,var(--on-accent-c) 10%,var(--accent-c))}
