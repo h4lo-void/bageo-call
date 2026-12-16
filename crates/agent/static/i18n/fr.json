@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "Automatique",
     "m_nset_ring_preview": "Aperçu plein écran à la sonnerie",
     "m_nset_ring_secs": "Durée d'aperçu",
-    "m_nset_vendor_island": "Affichage supérieur intégré",
-    "m_nset_vendor_island_h": "Désactivez pour utiliser la capsule Bageo.",
     "m_nset_perm_overlay_t": "Activer la fenêtre flottante",
     "m_nset_perm_overlay_d": "Affiche une capsule en haut ; sinon utilise des bannières.",
     "m_nset_perm_promo_t": "Activer l'affichage en direct",

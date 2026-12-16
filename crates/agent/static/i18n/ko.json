@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "자동",
     "m_nset_ring_preview": "벨이 울릴 때 전체 화면 미리보기",
     "m_nset_ring_secs": "미리보기 시간",
-    "m_nset_vendor_island": "휴대폰 기본 상단 표시 사용",
-    "m_nset_vendor_island_h": "화면이 어색하면 끄고 Bageo 캡슐을 씁니다.",
     "m_nset_perm_overlay_t": "다른 앱 위에 표시 켜기",
     "m_nset_perm_overlay_d": "켜면 상단 캡슐이 표시되며, 끄면 배너로 나옵니다.",
     "m_nset_perm_promo_t": "상단 실시간 표시 켜기",

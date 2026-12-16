@@ -46,7 +46,7 @@ data class LastCall(val atIso: String, val text: String, val flag: String?)
 
 data class NoteState(val nid: String, val status: NoteStatus, val why: String?)
 
-data class Enhanced(val promoted: Boolean, val vendor: String?)
+data class Enhanced(val promoted: Boolean)
 
 data class EventSetting(
     val on: Boolean,
@@ -61,7 +61,6 @@ data class NotifySettings(
     val liveTranslate: String,
     val ringPreviewOn: Boolean,
     val ringPreviewSecs: Int,
-    val vendorIsland: String,
 )
 
 data class LiveLine(
@@ -524,7 +523,6 @@ object NotifyDefaults {
         liveTranslate = "auto",
         ringPreviewOn = false,
         ringPreviewSecs = LiveFrames.RING_PREVIEW_SECS_DEFAULT,
-        vendorIsland = "auto",
     )
 
     /** Flat key table, same keys the settings store will use. */
@@ -542,7 +540,6 @@ object NotifyDefaults {
         out["n.live.translate"] = s.liveTranslate
         out["n.ring_preview.on"] = if (s.ringPreviewOn) "true" else "false"
         out["n.ring_preview.secs"] = s.ringPreviewSecs.toString()
-        out["n.island.vendor"] = s.vendorIsland
         return out
     }
 
@@ -813,5 +810,5 @@ object LiveSurfaces {
 
 object NotificationEnhancers {
     fun enhance(ctx: Context, b: NotificationCompat.Builder, s: LiveState): Enhanced =
-        IslandEnhancers.enhance(ctx, b, s)
+        LiveUpdateEnhancers.enhance(ctx, b, s)
 }

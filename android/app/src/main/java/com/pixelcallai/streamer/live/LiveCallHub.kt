@@ -65,7 +65,7 @@ object LiveCallHub {
     private var promoDismissedFor: String? = null
 
     @Volatile
-    var lastEnhanced: Enhanced = Enhanced(promoted = false, vendor = null)
+    var lastEnhanced: Enhanced = Enhanced(promoted = false)
         private set
 
     fun onAgentFrame(ctx: Context, frame: JSONObject) {
@@ -385,9 +385,9 @@ object LiveCallHub {
             LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { b.setSubText(it) }
             NotifyPolicy.applyVisibility(ctx, b, NotifyEvent.AI_LIVE)
             onEnhanced(NotificationEnhancers.enhance(ctx, b, s))
-            val built = IslandEnhancers.promoteNotification(ctx, b.build(), s)
+            val built = LiveUpdateEnhancers.promoteNotification(ctx, b.build(), s)
             nm.notify(REPLAY_LIVE_NOTICE_ID, built)
-            IslandEnhancers.onLiveNoticePosted(ctx)
+            LiveUpdateEnhancers.onLiveNoticePosted(ctx)
         } catch (e: Exception) {
             Log.w(TAG, "replay live notice failed: ${e.javaClass.simpleName}")
         }

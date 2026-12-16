@@ -1642,8 +1642,6 @@
     "m_nset_live_tr_auto": "自動",
     "m_nset_ring_preview": "着信中に全画面プレビュー",
     "m_nset_ring_secs": "プレビュー秒数",
-    "m_nset_vendor_island": "端末標準の上部表示を使う",
-    "m_nset_vendor_island_h": "表示が崩れるときはオフにして Bageo を使います。",
     "m_nset_perm_overlay_t": "フローティング表示を許可",
     "m_nset_perm_overlay_d": "許可すると上部にカプセルを表示します。未許可時はバナーになります。",
     "m_nset_perm_promo_t": "上部ライブ表示を許可",

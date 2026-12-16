@@ -136,7 +136,7 @@ class LiveJsBridgeTest {
         assertTrue((obj.map["ring_preview_on"] as LiveJson.Bool).value)
         assertEquals("8", (obj.map["ring_preview_secs"] as LiveJson.Num).raw)
         assertEquals("off", (obj.map["live_translate"] as LiveJson.Str).value)
-        assertEquals("auto", (obj.map["vendor_island"] as LiveJson.Str).value)
+        assertNull(obj.map["vendor_island"])
         val events = (obj.map["events"] as LiveJson.Obj).map
         val scam = (events["scam"] as LiveJson.Obj).map
         assertEquals("banner", (scam["style"] as LiveJson.Str).value)
