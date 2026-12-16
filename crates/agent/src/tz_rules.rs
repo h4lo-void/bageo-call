@@ -30,6 +30,11 @@ const HAWAII: ZoneRule = ZoneRule { name: "Pacific/Honolulu", rule: "HST10" };
 const ATLANTIC: ZoneRule = ZoneRule { name: "America/Halifax", rule: "AST4ADT,M3.2.0,M11.1.0" };
 const NEWFOUNDLAND: ZoneRule = ZoneRule { name: "America/St_Johns", rule: "NST3:30NDT,M3.2.0,M11.1.0" };
 const SASKATCHEWAN: ZoneRule = ZoneRule { name: "America/Regina", rule: "CST6" };
+// British Columbia, Alberta and Manitoba sprang forward on 2026-03-08 for the
+// last time and keep that clock all year (tzdb 2026b, 2026c, 2026e).
+const BRITISH_COLUMBIA: ZoneRule = ZoneRule { name: "America/Vancouver", rule: "MST7" };
+const ALBERTA: ZoneRule = ZoneRule { name: "America/Edmonton", rule: "CST6" };
+const MANITOBA: ZoneRule = ZoneRule { name: "America/Winnipeg", rule: "EST5" };
 const SYDNEY: ZoneRule = ZoneRule { name: "Australia/Sydney", rule: "AEST-10AEDT,M10.1.0,M4.1.0/3" };
 const BRISBANE: ZoneRule = ZoneRule { name: "Australia/Brisbane", rule: "AEST-10" };
 
@@ -42,13 +47,18 @@ fn listed(codes: &str, area: &str) -> bool {
 fn nanp(area: &str) -> Option<&'static ZoneRule> {
     // Eastern: New York and the rest of the eastern seaboard, plus Ontario and Quebec.
     const EAST_CODES: &str = "201 202 203 207 212 215 216 220 223 226 229 231 234 239 240 248 249 252 267 269 272 276 289 301 302 304 305 315 317 321 330 332 336 339 343 347 351 352 365 380 382 386 401 404 407 410 412 413 416 418 419 434 437 438 440 443 450 463 470 475 478 484 508 513 514 516 517 518 519 540 551 561 570 571 579 581 585 586 603 607 609 610 613 614 616 617 631 646 647 667 678 680 703 704 705 706 716 717 718 724 727 732 734 740 754 757 765 770 772 774 781 786 802 803 804 812 813 814 819 828 843 845 848 850 856 857 860 862 863 864 865 873 878 904 905 906 908 910 912 914 917 919 929 930 934 937 941 947 954 959 973 978 980 984";
-    // Central: Chicago, Texas (except El Paso), the plains, Manitoba.
-    const CENTRAL_CODES: &str = "204 210 214 217 218 219 224 225 228 251 254 256 262 274 281 309 312 314 316 318 319 320 325 331 334 337 346 361 402 405 409 414 417 430 431 432 469 479 501 504 507 512 515 531 534 539 557 563 573 580 601 605 608 612 615 618 620 629 630 636 641 651 660 662 682 701 708 712 713 715 726 730 731 737 763 769 773 779 785 806 815 816 817 830 832 847 870 872 901 903 913 918 920 931 936 940 945 952 956 972 979 985";
+    // Central: Chicago, Texas (except El Paso), the plains.
+    const CENTRAL_CODES: &str = "210 214 217 218 219 224 225 228 251 254 256 262 274 281 309 312 314 316 318 319 320 325 331 334 337 346 361 402 405 409 414 417 430 432 469 479 501 504 507 512 515 531 534 539 557 563 573 580 601 605 608 612 615 618 620 629 630 636 641 651 660 662 682 701 708 712 713 715 726 730 731 737 763 769 773 779 785 806 815 816 817 830 832 847 870 872 901 903 913 918 920 931 936 940 945 952 956 972 979 985";
     // Mountain, with summer time. Arizona is listed separately (no summer time).
-    const MOUNTAIN_CODES: &str = "208 303 307 368 385 403 406 435 505 575 587 719 720 780 801 825 915 970 983";
+    const MOUNTAIN_CODES: &str = "208 303 307 385 406 435 505 575 719 720 801 915 970 983";
     const ARIZONA_CODES: &str = "480 520 602 623 928";
-    // Pacific: California, Washington, Oregon, Nevada, British Columbia.
-    const PACIFIC_CODES: &str = "206 209 213 236 250 253 257 279 310 323 341 360 408 415 424 425 442 458 503 509 510 530 541 559 562 564 604 619 626 628 650 657 661 669 672 702 707 714 725 747 760 775 778 805 818 820 831 840 858 909 916 925 949 951 971";
+    // Pacific: California, Washington, Oregon, Nevada.
+    const PACIFIC_CODES: &str = "206 209 213 253 279 310 323 341 360 408 415 424 425 442 458 503 509 510 530 541 559 562 564 619 626 628 650 657 661 669 702 707 714 725 747 760 775 805 818 820 831 840 858 909 916 925 949 951 971";
+    // 604 is the Lower Mainland; the others cover the whole province, where
+    // the East Kootenays follow Alberta and so are an hour ahead.
+    const BC_CODES: &str = "236 250 257 604 672 778";
+    const ALBERTA_CODES: &str = "368 403 587 780 825";
+    const MANITOBA_CODES: &str = "204 431";
     const ATLANTIC_CODES: &str = "428 506 782 902";
     const NEWFOUNDLAND_CODES: &str = "709";
     const SASK_CODES: &str = "306 474 639";
@@ -64,6 +74,12 @@ fn nanp(area: &str) -> Option<&'static ZoneRule> {
         Some(&ARIZONA)
     } else if listed(PACIFIC_CODES, area) {
         Some(&PACIFIC)
+    } else if listed(BC_CODES, area) {
+        Some(&BRITISH_COLUMBIA)
+    } else if listed(ALBERTA_CODES, area) {
+        Some(&ALBERTA)
+    } else if listed(MANITOBA_CODES, area) {
+        Some(&MANITOBA)
     } else if listed(ATLANTIC_CODES, area) {
         Some(&ATLANTIC)
     } else if listed(NEWFOUNDLAND_CODES, area) {
