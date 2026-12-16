@@ -3,11 +3,21 @@
 
 package com.pixelcallai.streamer.live
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
+import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.telephony.TelephonyManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
@@ -154,6 +164,51 @@ object NotifyRules {
         kv.get("n.legacy_left")?.split(',')?.filter { it.isNotBlank() } ?: LEGACY_CHANNEL_IDS
 
     fun setLegacyLeft(kv: NotifyKv, left: List<String>) = kv.put("n.legacy_left", left.joinToString(","))
+
+    /**
+     * Whether the AI's call notice may alert now. Only the first post of a call alerts, once;
+     * later updates (lines, verdict, buttons) stay quiet. Sound and vibration come from the
+     * channel (built from the same settings), so `alert` only means "do not silence this post".
+     * A call screen already on show, or the owner's own call, gets no alert.
+     */
+    fun liveAlert(
+        setting: EventSetting,
+        firstPublish: Boolean,
+        screenShowing: Boolean,
+        ownerOnCall: Boolean,
+        canFullScreen: Boolean,
+        screenLocked: Boolean = false,
+        inCall: Boolean = false,
+    ): LiveAlert {
+        if (!setting.on || !firstPublish || screenShowing || ownerOnCall) return LiveAlert.NONE
+        val heads = setting.style == "full" || setting.style == "float" || setting.style == "banner"
+        if (!heads && !setting.sound && !setting.vibrate) return LiveAlert.NONE
+        val full = setting.style == "full"
+        return LiveAlert(
+            alert = true,
+            fullScreen = full && canFullScreen,
+            // While a call is up Android drops the notice's vibration (it plays only a short in-call
+            // beep) and the full-screen intent has not been seen to launch, so the app does both itself.
+            launchScreen = full && screenLocked,
+            vibrateInCall = setting.vibrate && inCall,
+        )
+    }
+}
+
+/**
+ * [alert]: the post is not silenced. [fullScreen]: carry a full-screen intent.
+ * [launchScreen]: also open the live call screen directly (screen off or locked, style full).
+ * [vibrateInCall]: the app vibrates once itself, because the system does not during a call.
+ */
+data class LiveAlert(
+    val alert: Boolean,
+    val fullScreen: Boolean,
+    val launchScreen: Boolean = false,
+    val vibrateInCall: Boolean = false,
+) {
+    companion object {
+        val NONE = LiveAlert(alert = false, fullScreen = false)
+    }
 }
 
 object NotifyPolicy {
@@ -178,6 +233,69 @@ object NotifyPolicy {
     fun isOn(ctx: Context, e: NotifyEvent): Boolean {
         if (!BuildConfig.STANDALONE) return true
         return NotifySettingsStore.event(migratedKv(ctx), e).on
+    }
+
+    /** What the first post of an AI call's notice does (see [NotifyRules.liveAlert]). */
+    fun liveAlert(ctx: Context, firstPublish: Boolean, screenShowing: Boolean, ownerOnCall: Boolean): LiveAlert {
+        if (!BuildConfig.STANDALONE) return LiveAlert.NONE
+        val s = NotifySettingsStore.event(migratedKv(ctx), NotifyEvent.AI_LIVE)
+        val canFull = canUseFullScreen(ctx)
+        val plan = NotifyRules.liveAlert(
+            s, firstPublish, screenShowing, ownerOnCall, canFull,
+            screenLocked = screenOffOrLocked(ctx), inCall = phoneInCall(ctx),
+        )
+        if (firstPublish) {
+            Log.i(
+                "NotifyPolicy",
+                "ai_live first post: style=${s.style} canFullScreen=$canFull alert=${plan.alert} " +
+                    "fsi=${plan.fullScreen} launch=${plan.launchScreen} appVibrate=${plan.vibrateInCall} " +
+                    "showing=$screenShowing owner=$ownerOnCall",
+            )
+        }
+        return plan
+    }
+
+    private fun screenOffOrLocked(ctx: Context): Boolean {
+        val interactive = ctx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val locked = ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false
+        return !interactive || locked
+    }
+
+    /** Mirrors the system's own test (off-hook or an in-call audio mode) for dropping notice vibration. */
+    private fun phoneInCall(ctx: Context): Boolean = try {
+        val mode = ctx.getSystemService(AudioManager::class.java)?.mode
+        mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+            ctx.getSystemService(TelephonyManager::class.java)?.callState == TelephonyManager.CALL_STATE_OFFHOOK
+    } catch (_: Exception) {
+        false
+    }
+
+    /** One short vibration for the AI's call notice, in a call (where the system does not vibrate it). */
+    fun vibrateLiveNotice(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(AudioManager::class.java)
+            if (am?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+            val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!v.hasVibrator()) return
+            val effect = VibrationEffect.createWaveform(longArrayOf(0, 220, 110, 220), -1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                v.vibrate(effect, VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_NOTIFICATION).build())
+            } else {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                v.vibrate(effect, attrs)
+            }
+        } catch (e: Exception) {
+            Log.w("NotifyPolicy", "live notice vibration failed: ${e.javaClass.simpleName}")
+        }
     }
 
     fun decorate(

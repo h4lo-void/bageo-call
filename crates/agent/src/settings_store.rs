@@ -345,7 +345,7 @@ pub struct RuntimeSettings {
     /// ([`crate::updates`]).
     #[serde(default)]
     pub dismissed_updates: Vec<String>,
-    /// Look for updates when the console or the app opens, at most once a day
+    /// Look for updates when the console or the app opens, at most once an hour
     /// ([`crate::updates`]). `BAGEO_NO_UPDATE_CHECK=1` turns it off as well
     /// ([`RuntimeSettings::update_check_on`]).
     #[serde(default = "default_true")]
