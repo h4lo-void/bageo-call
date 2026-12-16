@@ -1735,6 +1735,11 @@
     "d_report_h": "给开发者排查问题用。大部分个人信息已去掉，发送前请自己再检查。",
     "vb_scam": "疑似诈骗",
     "vb_sales": "疑似推销",
-    "vb_stall": "拖延名单"
+    "vb_stall": "拖延名单",
+    "mcp_actions": "可以让 AI 帮你操作吗",
+    "mcp_a_off": "不可以（只能查看）",
+    "mcp_a_confirm": "要先问我",
+    "mcp_a_direct": "直接做",
+    "mcp_actions_h": "待办、回答、切换手机、黑白名单。"
   }
 }

@@ -1735,6 +1735,11 @@
     "d_report_h": "Para que los desarrolladores arreglen problemas. Se quitan casi todos los datos personales; revisa el archivo antes de enviarlo.",
     "vb_scam": "Posible estafa",
     "vb_sales": "Posible venta",
-    "vb_stall": "Entretener"
+    "vb_stall": "Entretener",
+    "mcp_actions": "¿Puede hacer cosas por ti?",
+    "mcp_a_off": "No (solo consultar)",
+    "mcp_a_confirm": "Pregúntame antes",
+    "mcp_a_direct": "Hazlo ya",
+    "mcp_actions_h": "Pendientes, respuestas, modo y listas."
   }
 }

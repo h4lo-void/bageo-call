@@ -442,6 +442,11 @@ pub struct RuntimeSettings {
     /// (the AI calls once the owner says yes in a command chat) or `direct`.
     #[serde(default = "default_mcp_calls")]
     pub mcp_calls: String,
+    /// What MCP clients may do besides calls: decide a to-do, answer the AI,
+    /// switch a phone, change a contact list. `off` (not offered), `confirm`
+    /// (the owner says yes in a command chat first) or `direct`. Not a secret.
+    #[serde(default = "default_mcp_actions")]
+    pub mcp_actions: String,
     /// AI calls MCP clients may ask for per hour, all together (0 = none; at most 30).
     #[serde(default = "default_mcp_errands_per_hour")]
     pub mcp_errands_per_hour: u32,
@@ -747,16 +752,31 @@ fn default_mcp_calls() -> String {
     "off".to_string()
 }
 
+fn default_mcp_actions() -> String {
+    "off".to_string()
+}
+
 fn default_mcp_errands_per_hour() -> u32 {
     3
 }
 
 /// Setting `mcp_calls`: `confirm` or `direct`, else `off`.
 pub fn sanitize_mcp_calls(s: &str) -> String {
+    sanitize_mcp_mode(s)
+}
+
+/// Setting `mcp_actions`: `confirm` or `direct`, else `off`. Same three words
+/// as [`sanitize_mcp_calls`]; a separate function so a later change to one
+/// does not silently change the other.
+pub fn sanitize_mcp_actions(s: &str) -> String {
+    sanitize_mcp_mode(s)
+}
+
+fn sanitize_mcp_mode(s: &str) -> String {
     match s.trim().to_ascii_lowercase().as_str() {
         "confirm" => "confirm".to_string(),
         "direct" => "direct".to_string(),
-        _ => default_mcp_calls(),
+        _ => "off".to_string(),
     }
 }
 
@@ -1300,7 +1320,7 @@ const SEALED_FIELDS: [&str; 17] = [
 /// account, the services summaries and calls are sent to, the owner's number
 /// calls are forwarded to and whether an urgent caller is dialled through to
 /// it, the numbers Bageo may call back, and what AI tools may do over MCP.
-pub const CONNECTION_FIELDS: [&str; 25] = [
+pub const CONNECTION_FIELDS: [&str; 26] = [
     "notify_channels",
     "notify_gateway_url",
     "notify_gateway_tag",
@@ -1324,6 +1344,7 @@ pub const CONNECTION_FIELDS: [&str; 25] = [
     "callback_whitelist",
     "mcp_enabled",
     "mcp_calls",
+    "mcp_actions",
     "mcp_errands_per_hour",
     "mcp_allowed_origins",
 ];
@@ -1739,6 +1760,7 @@ impl RuntimeSettings {
             mcp_enabled: env_bool("MCP_ENABLED", false),
             mcp_token: env_or("MCP_TOKEN", ""),
             mcp_calls: sanitize_mcp_calls(&env_or("MCP_CALLS", "off")),
+            mcp_actions: sanitize_mcp_actions(&env_or("MCP_ACTIONS", "off")),
             mcp_errands_per_hour: env_parse("MCP_ERRANDS_PER_HOUR", default_mcp_errands_per_hour()).min(30),
             mcp_allowed_origins: sanitize_origins(&[env_or("MCP_ALLOWED_ORIGINS", "")]),
             name_corrections: split_list(&env_or("NAME_CORRECTIONS", "")),
@@ -2256,6 +2278,7 @@ impl RuntimeSettings {
             telegram_control_users,
             mcp_token,
             mcp_calls,
+            mcp_actions,
             mcp_allowed_origins,
             whitelist_mode,
             whitelist_forward_number,
@@ -2907,6 +2930,8 @@ struct Overrides {
     mcp_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_calls: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mcp_actions: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_errands_per_hour: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4321,6 +4346,10 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.mcp_calls.take() {
         ov.mcp_calls = Some(sanitize_mcp_calls(&v));
     }
+    p_string(patch, "mcp_actions", &mut ov.mcp_actions);
+    if let Some(v) = ov.mcp_actions.take() {
+        ov.mcp_actions = Some(sanitize_mcp_actions(&v));
+    }
     p_u32(patch, "mcp_errands_per_hour", &mut ov.mcp_errands_per_hour);
     if let Some(v) = ov.mcp_errands_per_hour.take() {
         ov.mcp_errands_per_hour = Some(v.min(30));
@@ -4721,6 +4750,27 @@ mod tests {
         for f in CONNECTION_FIELDS {
             assert!(names.iter().any(|n| n.as_str() == f), "{f} is no setting");
         }
+    }
+
+    #[test]
+    fn mcp_actions_is_off_unless_confirm_or_direct() {
+        assert_eq!(sanitize_mcp_actions("confirm"), "confirm");
+        assert_eq!(sanitize_mcp_actions(" CONFIRM "), "confirm");
+        assert_eq!(sanitize_mcp_actions(" DIRECT "), "direct");
+        for bad in ["", "off", "yes", "anything else"] {
+            assert_eq!(sanitize_mcp_actions(bad), "off", "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("bageo-mcp-actions-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base);
+        assert_eq!(store.snapshot().mcp_actions, "off", "missing field stays off");
+        assert_eq!(store.apply_patch(&json!({"mcp_actions": "yes please"})).unwrap().mcp_actions, "off");
+        assert_eq!(store.apply_patch(&json!({"mcp_actions": "confirm"})).unwrap().mcp_actions, "confirm");
+        assert_eq!(store.snapshot().mcp_calls, "off", "calls permission is a different setting");
+        assert_eq!(store.apply_patch(&json!({"mcp_actions": "direct"})).unwrap().mcp_actions, "direct");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

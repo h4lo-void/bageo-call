@@ -251,6 +251,10 @@ pub const MESSAGES_PER_MINUTE_MAX: u32 = 120;
 struct Window {
     messages: VecDeque<Instant>,
     errands: VecDeque<Instant>,
+    /// Owner actions an MCP client asked for (a to-do, an answer, a phone's
+    /// mode, a contact list). Separate from AI calls so one budget cannot
+    /// spend the other.
+    actions: VecDeque<Instant>,
 }
 
 fn prune(q: &mut VecDeque<Instant>, span: Duration) {
@@ -297,6 +301,21 @@ impl Limits {
     /// An AI call from this chat went out.
     pub fn note_errand(&self, chat: &str) {
         self.with(chat, |w| w.errands.push_back(Instant::now()));
+    }
+
+    /// Room for one more owner action from this chat this hour (MCP's decide,
+    /// answer, phone mode and contact list).
+    pub fn action_room(&self, chat: &str, per_hour: u32) -> bool {
+        let cap = per_hour.min(ERRANDS_PER_HOUR_MAX) as usize;
+        self.with(chat, |w| {
+            prune(&mut w.actions, Duration::from_secs(3600));
+            w.actions.len() < cap
+        })
+    }
+
+    /// An owner action from this chat was asked for.
+    pub fn note_action(&self, chat: &str) {
+        self.with(chat, |w| w.actions.push_back(Instant::now()));
     }
 }
 

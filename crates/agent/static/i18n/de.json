@@ -1735,6 +1735,11 @@
     "d_report_h": "Hilft den Entwicklern, Fehler zu beheben. Die meisten persönlichen Daten sind entfernt – prüf die Datei, bevor du sie sendest.",
     "vb_scam": "Möglicher Betrug",
     "vb_sales": "Möglicher Verkauf",
-    "vb_stall": "Hinhalteliste"
+    "vb_stall": "Hinhalteliste",
+    "mcp_actions": "Darf es für dich handeln?",
+    "mcp_a_off": "Nein (nur nachsehen)",
+    "mcp_a_confirm": "Erst fragen",
+    "mcp_a_direct": "Sofort machen",
+    "mcp_actions_h": "Aufgaben, Antworten, Modus, Listen."
   }
 }

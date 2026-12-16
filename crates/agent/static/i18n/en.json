@@ -1735,6 +1735,11 @@
     "d_report_h": "For developers to fix problems. Most personal details are removed; check the file before you send it.",
     "vb_scam": "Possible scam",
     "vb_sales": "Possible sales",
-    "vb_stall": "Stall list"
+    "vb_stall": "Stall list",
+    "mcp_actions": "May it operate for you?",
+    "mcp_a_off": "No (look up only)",
+    "mcp_a_confirm": "Ask me first",
+    "mcp_a_direct": "Do it now",
+    "mcp_actions_h": "To-dos, answers, phone mode, lists."
   }
 }

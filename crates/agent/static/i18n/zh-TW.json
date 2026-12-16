@@ -1735,6 +1735,11 @@
     "d_report_h": "給開發者修問題用。大部分個資已拿掉，送出前請自己再檢查。",
     "vb_scam": "疑似詐騙",
     "vb_sales": "疑似推銷",
-    "vb_stall": "拖延名單"
+    "vb_stall": "拖延名單",
+    "mcp_actions": "可以讓 AI 幫你操作嗎",
+    "mcp_a_off": "不可以（只能查看）",
+    "mcp_a_confirm": "要先問我",
+    "mcp_a_direct": "直接做",
+    "mcp_actions_h": "待辦、回答、切換手機、黑白名單。"
   }
 }
