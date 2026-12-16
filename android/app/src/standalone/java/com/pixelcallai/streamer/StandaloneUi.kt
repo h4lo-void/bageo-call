@@ -1393,14 +1393,18 @@ class StandaloneUi(private val activity: Activity) {
         }
         try {
             val lc = Prefs.localized(ctx)
-            val channel = NotificationChannel(
-                UPDATE_CHANNEL_ID,
+            // Android cannot raise an existing channel's importance. Keep a muted or
+            // user-customized channel, otherwise migrate the old quiet default once.
+            val old = nm.getNotificationChannel(UPDATE_CHANNEL_ID)
+            val keepOld = old != null && (old.importance != NotificationManager.IMPORTANCE_LOW ||
+                old.hasUserSetImportance() || old.sound != null || old.shouldVibrate())
+            val channel = if (keepOld) requireNotNull(old) else NotificationChannel(
+                "bageo_update_available",
                 lc.getString(R.string.sa_update_channel),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                setSound(null, null)
                 enableVibration(false)
-                setShowBadge(false)
+                setShowBadge(true)
             }
             nm.createNotificationChannel(channel)
             val openIntent = Intent(ctx, MainActivity::class.java).apply {
@@ -1422,20 +1426,27 @@ class StandaloneUi(private val activity: Activity) {
                 deleteIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val notification = NotificationCompat.Builder(ctx, UPDATE_CHANNEL_ID)
+            val notification = NotificationCompat.Builder(ctx, channel.id)
                 .setSmallIcon(BageoStatusIcon.NORMAL)
-                .setContentTitle(lc.getString(R.string.app_name))
+                .setColor(BageoStatusIcon.accent(ctx))
+                .setContentTitle(lc.getString(R.string.sa_update_channel))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setSilent(true)
-                .setOnlyAlertOnce(true)
+                .setOnlyAlertOnce(false)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(openPi)
                 .setDeleteIntent(deletePi)
                 .build()
             nm.notify(NOTIF_UPDATE_ID, notification)
+            if (!keepOld && old != null) {
+                runCatching {
+                    if (nm.activeNotifications.none { it.notification.channelId == UPDATE_CHANNEL_ID }) {
+                        nm.deleteNotificationChannel(UPDATE_CHANNEL_ID)
+                    }
+                }
+            }
             if (batchId.isNotEmpty()) {
                 prefs.edit().putString(KEY_UPDATE_LAST_BATCH, batchId).apply()
             }

@@ -31,12 +31,13 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
     private val dot = View(ctx).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0xFF34C759.toInt())
+            setColor(0xFF7DDBA0.toInt())
         }
     }
     private val who = TextView(ctx).apply {
         setTextColor(0xFFFFFFFF.toInt())
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         isSingleLine = true
         ellipsize = TextUtils.TruncateAt.END
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -124,7 +125,7 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
 /** Three bars that move while the AI speaks; still bars when it listens or motion is off. */
 class WaveView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
+        color = 0xFF7DDBA0.toInt()
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2f * resources.displayMetrics.density
     }

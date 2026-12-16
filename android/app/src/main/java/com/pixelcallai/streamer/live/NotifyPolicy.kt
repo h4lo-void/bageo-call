@@ -233,10 +233,10 @@ object NotifyRules {
         }
         return LiveAlert(
             alert = true,
-            fullScreen = full && canFullScreen && screenLocked,
+            fullScreen = full && canFullScreen && screenLocked && setting.lock != "hidden",
             // While a call is up Android drops the notice's vibration (it plays only a short in-call
             // beep) and the full-screen intent has not been seen to launch, so the app does both itself.
-            launchScreen = full && screenLocked,
+            launchScreen = full && canFullScreen && screenLocked && setting.lock != "hidden",
             vibrateInCall = setting.vibrate && inCall,
             headsUp = headsUp,
         )
@@ -329,7 +329,9 @@ object NotifyPolicy {
     fun vibrateLiveNotice(ctx: Context) {
         try {
             val am = ctx.getSystemService(AudioManager::class.java)
-            if (am?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+            val filter = ctx.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
+                ?: NotifyRules.INTERRUPTION_FILTER_ALL
+            if (!NotifyRules.appAlertPlan(false, true, am?.ringerMode ?: NotifyRules.RINGER_NORMAL, filter).vibrate) return
             val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
             } else {
@@ -364,7 +366,9 @@ object NotifyPolicy {
         val s = NotifySettingsStore.event(kv, e)
         b.setVisibility(NotifyRules.notificationVisibility(s.lock))
         if (s.lock == "system") b.setPublicVersion(publicVersion(ctx, kv, b, e))
-        if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx))) {
+        if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx)) ||
+            (s.lock == "hidden" && screenOffOrLocked(ctx))
+        ) {
             b.setFullScreenIntent(null, false)
         } else if (fullScreen != null) {
             b.setFullScreenIntent(fullScreen, true)
@@ -553,11 +557,11 @@ object NotifyPolicy {
         val r = NotifyRules.resolve(kv, e, setting, active, existing != null, force)
         if (r.create) {
             nm.createNotificationChannel(build(ctx, kv, e, r.id, r.spec))
-            for (old in r.deleteIds) {
-                try {
-                    nm.deleteNotificationChannel(old)
-                } catch (_: Exception) {
-                }
+            // A summary may still be in the shade when its settings change.
+            // Retry through the same guarded path as the original channel migration.
+            if (r.deleteIds.isNotEmpty()) {
+                NotifyRules.setLegacyLeft(kv, (NotifyRules.legacyLeft(kv) + r.deleteIds).distinct())
+                purgeLegacy(kv, nm)
             }
             nm.getNotificationChannel(r.id)?.let {
                 if (NotifyRules.drifted(r.spec, actualOf(it))) kv.put("n.$k.drift_ok", sig)
@@ -607,12 +611,11 @@ object NotifyPolicy {
         e: NotifyEvent,
     ): Notification {
         val built = b.build()
-        val title = built.extras.getCharSequence(Notification.EXTRA_TITLE)
+        // Titles may contain a caller, a question or an errand. Only the event is public.
         val pb = NotificationCompat.Builder(ctx, built.channelId ?: NotifyRules.legacyChannelId(e))
             .setSmallIcon(if (built.icon != 0) built.icon else BageoStatusIcon.NORMAL)
-            .setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
-            .setContentText(eventName(ctx, kv, e))
-        if (!title.isNullOrBlank()) pb.setContentTitle(title)
+            .setColor(built.color).addExtras(BageoStatusIcon.extras())
+            .setContentTitle(eventName(ctx, kv, e))
         return pb.build()
     }
 

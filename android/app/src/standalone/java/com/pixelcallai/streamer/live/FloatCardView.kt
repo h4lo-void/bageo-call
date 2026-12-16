@@ -176,7 +176,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         } else {
             notice.visibility = GONE
         }
-        input.hint = l("note_hint")
+        input.hint = l("btn_tell_ai")
         hangup.text = l("btn_hangup")
         take.text = l("btn_take_over")
         findViewById<View>(R.id.ov_collapse).contentDescription = l("btn_collapse")
@@ -194,7 +194,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         for ((index, line) in shown.withIndex()) {
             var tv = lineViews[line.id]
             if (tv == null) {
-                tv = lineView()
+                tv = lineView(line.who == Who.AI || line.who == Who.OWNER)
                 lineViews[line.id] = tv
                 feed.addView(tv, index.coerceAtMost(feed.childCount))
                 added = true
@@ -209,14 +209,21 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         if (added && atBottom) feedScroll.post { feedScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun lineView(): TextView = TextView(context).apply {
+    private fun lineView(outgoing: Boolean): TextView = TextView(context).apply {
+        setBackgroundResource(R.drawable.live_bg_chip)
+        backgroundTintList = android.content.res.ColorStateList.valueOf(if (outgoing) 0xFF244946.toInt() else 0x20FFFFFF)
+        val x = (12 * dp).toInt()
+        val y = (8 * dp).toInt()
+        setPadding(x, y, x, y)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
         setTextColor(0xEBFFFFFF.toInt())
         setLineSpacing(0f, 1.15f)
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = (6 * dp).toInt()
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = if (outgoing) android.view.Gravity.END else android.view.Gravity.START
+            if (outgoing) marginStart = x else marginEnd = x
+            topMargin = y
         }
     }
 
@@ -235,13 +242,13 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
             noteStatusKey(status)?.let { sb.append(" · ").append(l(it)) }
         }
         sb.setSpan(RelativeSizeSpan(0.78f), labelStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.setSpan(ForegroundColorSpan(0x80FFFFFF.toInt()), labelStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(ForegroundColorSpan(0xCCFFFFFF.toInt()), labelStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.append('\n')
         val bodyStart = sb.length
         // Caller and AI text keep their own direction; the label follows the owner's language.
         sb.append(BidiFormatter.getInstance(s.rtl).unicodeWrap(line.text))
         if (line.who == Who.OWNER) {
-            sb.setSpan(ForegroundColorSpan(0xFF9FB4FF.toInt()), bodyStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(0xFFB6F3E9.toInt()), bodyStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         val tr = line.tr
         if (showTr && !tr.isNullOrBlank() && tr != line.text) {
