@@ -7,9 +7,12 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.VibrationAttributes
@@ -55,10 +58,45 @@ object NotifyRules {
     /** Channels the app made before this block. Deleted once; one the service still holds waits for a later start. */
     val LEGACY_CHANNEL_IDS = listOf("bageo_live_call", "bageo_owner_calls", "bageo_call_summaries")
 
-    fun importanceFor(style: String, sound: Boolean): Int = when (style) {
+    /** Android plays a channel's sound and vibration only from importance DEFAULT up, so a tray channel that only vibrates needs it too. */
+    fun importanceFor(style: String, sound: Boolean, vibrate: Boolean = false): Int = when (style) {
         "full", "float", "banner" -> IMPORTANCE_HIGH
-        else -> if (sound) IMPORTANCE_DEFAULT else IMPORTANCE_LOW
+        else -> if (sound || vibrate) IMPORTANCE_DEFAULT else IMPORTANCE_LOW
     }
+
+    /** What the app itself does for a phone-side notice; see [localDelivery]. */
+    data class LocalDelivery(val quietCopy: Boolean, val appSound: Boolean, val appVibrate: Boolean)
+
+    /**
+     * Style `float` draws Bageo's own card, which cannot ring or buzz, and the notification kept in
+     * the shade for it is quiet (no second banner). So when the card was drawn the app plays the
+     * sound and the vibration as set. Any other case, or a card that could not be drawn, leaves
+     * everything to the notification and its channel.
+     */
+    fun localDelivery(sound: Boolean, vibrate: Boolean, cardDrawn: Boolean): LocalDelivery =
+        if (cardDrawn) LocalDelivery(quietCopy = true, appSound = sound, appVibrate = vibrate)
+        else LocalDelivery(quietCopy = false, appSound = false, appVibrate = false)
+
+    data class AppAlertPlan(val sound: Boolean, val vibrate: Boolean)
+
+    /**
+     * What the app may play itself: nothing while Do Not Disturb filters (any filter above "all"),
+     * no sound unless the ringer is normal, no vibration when the ringer is silent.
+     */
+    fun appAlertPlan(sound: Boolean, vibrate: Boolean, ringerMode: Int, interruptionFilter: Int): AppAlertPlan {
+        if (interruptionFilter > INTERRUPTION_FILTER_ALL) return AppAlertPlan(sound = false, vibrate = false)
+        return AppAlertPlan(
+            sound = sound && ringerMode == RINGER_NORMAL,
+            vibrate = vibrate && ringerMode != RINGER_SILENT,
+        )
+    }
+
+    /** A full-screen intent only for style `full`, with the permission. */
+    fun keepFullScreen(style: String, canFullScreen: Boolean): Boolean = style == "full" && canFullScreen
+
+    const val INTERRUPTION_FILTER_ALL = 1
+    const val RINGER_SILENT = 0
+    const val RINGER_NORMAL = 2
 
     fun channelHash(style: String, sound: Boolean, vibrate: Boolean, lock: String): String {
         val text = "$style|${if (sound) "on" else "off"}|${if (vibrate) "on" else "off"}|$lock"
@@ -87,7 +125,7 @@ object NotifyRules {
     }
 
     fun specFor(s: EventSetting): ChannelSpec =
-        ChannelSpec(importanceFor(s.style, s.sound), s.sound, s.vibrate, channelLockVisibility(s.lock))
+        ChannelSpec(importanceFor(s.style, s.sound, s.vibrate), s.sound, s.vibrate, channelLockVisibility(s.lock))
 
     /** True when the system's channel no longer matches what Bageo asked for (the user changed it). */
     fun drifted(spec: ChannelSpec, actual: ChannelActual): Boolean =
@@ -184,28 +222,45 @@ object NotifyRules {
         val heads = setting.style == "full" || setting.style == "float" || setting.style == "banner"
         if (!heads && !setting.sound && !setting.vibrate) return LiveAlert.NONE
         val full = setting.style == "full"
+        // The call notice is ongoing (a call-style foreground notice), and the system chip is all it
+        // shows on a screen in use. So with the screen on, a short-lived second notice carries the
+        // alert (banner and full: a heads-up banner), or Bageo's floating card does (float).
+        val headsUp = when {
+            screenLocked -> HeadsUp.NONE
+            setting.style == "banner" || full -> HeadsUp.BANNER
+            setting.style == "float" -> HeadsUp.CARD
+            else -> HeadsUp.NONE
+        }
         return LiveAlert(
             alert = true,
-            fullScreen = full && canFullScreen,
+            fullScreen = full && canFullScreen && screenLocked,
             // While a call is up Android drops the notice's vibration (it plays only a short in-call
             // beep) and the full-screen intent has not been seen to launch, so the app does both itself.
             launchScreen = full && screenLocked,
             vibrateInCall = setting.vibrate && inCall,
+            headsUp = headsUp,
         )
     }
 }
+
+enum class HeadsUp { NONE, BANNER, CARD }
 
 /**
  * [alert]: the post is not silenced. [fullScreen]: carry a full-screen intent.
  * [launchScreen]: also open the live call screen directly (screen off or locked, style full).
  * [vibrateInCall]: the app vibrates once itself, because the system does not during a call.
+ * [headsUp]: the visible alert for a screen in use. With [HeadsUp.BANNER] the extra notice carries
+ * the sound, so the ongoing one stays quiet ([quietOngoing]) and nothing rings twice.
  */
 data class LiveAlert(
     val alert: Boolean,
     val fullScreen: Boolean,
     val launchScreen: Boolean = false,
     val vibrateInCall: Boolean = false,
+    val headsUp: HeadsUp = HeadsUp.NONE,
 ) {
+    val quietOngoing: Boolean get() = headsUp == HeadsUp.BANNER
+
     companion object {
         val NONE = LiveAlert(alert = false, fullScreen = false)
     }
@@ -302,14 +357,58 @@ object NotifyPolicy {
         ctx: Context,
         b: NotificationCompat.Builder,
         e: NotifyEvent,
+        fullScreen: PendingIntent? = null,
     ): NotificationCompat.Builder {
         if (!BuildConfig.STANDALONE) return b
         val kv = NotifySettingsStore.kv(ctx)
         val s = NotifySettingsStore.event(kv, e)
         b.setVisibility(NotifyRules.notificationVisibility(s.lock))
         if (s.lock == "system") b.setPublicVersion(publicVersion(ctx, kv, b, e))
-        if (s.style != "full" || !canUseFullScreen(ctx)) b.setFullScreenIntent(null, false)
+        if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx))) {
+            b.setFullScreenIntent(null, false)
+        } else if (fullScreen != null) {
+            b.setFullScreenIntent(fullScreen, true)
+        }
         return b
+    }
+
+    /**
+     * The app's own sound and vibration for a notice whose card the system does not ring for
+     * (style `float`). Held back by Do Not Disturb and the ringer mode ([NotifyRules.appAlertPlan]).
+     */
+    fun alertLocal(ctx: Context, sound: Boolean, vibrate: Boolean) {
+        if (!BuildConfig.STANDALONE || (!sound && !vibrate)) return
+        val plan = try {
+            NotifyRules.appAlertPlan(
+                sound,
+                vibrate,
+                ctx.getSystemService(AudioManager::class.java)?.ringerMode ?: NotifyRules.RINGER_NORMAL,
+                ctx.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
+                    ?: NotifyRules.INTERRUPTION_FILTER_ALL,
+            )
+        } catch (_: Exception) {
+            NotifyRules.AppAlertPlan(sound, vibrate)
+        }
+        if (plan.vibrate) vibrateLiveNotice(ctx)
+        if (plan.sound) playNoticeSound(ctx)
+    }
+
+    @Volatile private var noticeTone: Ringtone? = null
+
+    private fun playNoticeSound(ctx: Context) {
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
+            val tone = RingtoneManager.getRingtone(ctx.applicationContext, uri) ?: return
+            tone.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            noticeTone?.stop()
+            noticeTone = tone
+            tone.play()
+        } catch (e: Exception) {
+            Log.w("NotifyPolicy", "notice sound failed: ${e.javaClass.simpleName}")
+        }
     }
 
     /** One write from the settings page; the event's channel is rebuilt right away (an `ai_live` change in a call waits). */

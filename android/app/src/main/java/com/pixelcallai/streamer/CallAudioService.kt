@@ -26,6 +26,9 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.live.FloatEventCard
+import com.pixelcallai.streamer.live.FloatEvents
+import com.pixelcallai.streamer.live.HeadsUp
 import com.pixelcallai.streamer.live.LiveAlert
 import com.pixelcallai.streamer.live.LiveCallHub
 import com.pixelcallai.streamer.live.LiveIntents
@@ -178,6 +181,8 @@ class CallAudioService : Service() {
     /** The AI's call notice has been posted once in this call (its one alert is used up). */
     @Volatile private var liveAlerted = false
     private var liveAlertToRun = LiveAlert.NONE
+    private var liveHeadsUpTitle = ""
+    private var liveHeadsUpText = ""
     private val liveListener: (LiveState?) -> Unit = { onLiveStateChanged() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -497,6 +502,7 @@ class CallAudioService : Service() {
         if (shouldHideIdleNotification()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
+        runLiveAlert()
     }
 
     private fun shouldHideIdleNotification(): Boolean =
@@ -3198,6 +3204,7 @@ class CallAudioService : Service() {
             callActive = false
             liveAlerted = false
             liveAlertToRun = LiveAlert.NONE
+            cancelLiveHeadsUp()
             VerdictBanner.clear()
             answerScheduled = false
             localMenuPlaying = false
@@ -3457,6 +3464,11 @@ class CallAudioService : Service() {
     private fun runLiveAlert() {
         val a = liveAlertToRun
         liveAlertToRun = LiveAlert.NONE
+        when (a.headsUp) {
+            HeadsUp.BANNER -> postLiveHeadsUp()
+            HeadsUp.CARD -> postLiveCard()
+            HeadsUp.NONE -> {}
+        }
         if (a.vibrateInCall) NotifyPolicy.vibrateLiveNotice(this)
         if (a.launchScreen) {
             try {
@@ -3464,6 +3476,47 @@ class CallAudioService : Service() {
             } catch (e: Exception) {
                 Log.w(TAG, "live call screen not opened: ${e.javaClass.simpleName}")
             }
+        }
+    }
+
+    /**
+     * The ongoing call notice only draws a chip on a screen in use, so the heads-up banner for
+     * style banner/full is a second notice: not ongoing, gone after a few seconds, in the same
+     * channel (so it carries the sound and vibration as set) and never alerting again.
+     */
+    private fun postLiveHeadsUp() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val pi = LiveIntents.previewPi(this, 302)
+            val b = NotificationCompat.Builder(this, ensureLiveCallChannel())
+                .setContentTitle(liveHeadsUpTitle)
+                .setContentText(liveHeadsUpText)
+                .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setTimeoutAfter(LIVE_HEADS_UP_MS)
+            NotifyPolicy.decorate(this, b, NotifyEvent.AI_LIVE)
+            nm.notify(NOTIF_LIVE_HEADS_UP_ID, b.build())
+        } catch (e: Exception) {
+            Log.w(TAG, "live heads-up notice not posted: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Style float: Bageo's floating card (as for the other events). Not drawn: nothing else is owed, the chip and sound stay. */
+    private fun postLiveCard() {
+        val pi = LiveIntents.previewPi(this, 302)
+        val card = FloatEventCard(NotifyEvent.AI_LIVE, liveHeadsUpTitle, liveHeadsUpText, emptyList(), pi)
+        if (!FloatEvents.post(this, card)) Log.i(TAG, "live float card not drawn (permission, locked or app on screen)")
+    }
+
+    private fun cancelLiveHeadsUp() {
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_LIVE_HEADS_UP_ID)
+        } catch (_: Exception) {
         }
     }
 
@@ -3588,19 +3641,25 @@ class CallAudioService : Service() {
         } else {
             LiveAlert.NONE
         }
-        if (liveAlert.alert) liveAlertToRun = liveAlert
+        if (liveAlert.alert) {
+            liveAlertToRun = liveAlert
+            liveHeadsUpTitle = title
+            liveHeadsUpText = callerLabel
+        }
+        // With a heads-up notice the ongoing one stays quiet: the extra notice carries the sound.
+        val ongoingAlert = liveAlert.alert && !liveAlert.quietOngoing
         val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
             .setContentTitle(title)
             .setContentText(contentText)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentIntent(contentPi)
             .setOngoing(true)
-            .setSilent(!liveAlert.alert)
+            .setSilent(!ongoingAlert)
             .setPriority(if (live) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_MIN)
 
         if (live) {
             builder.setCategory(NotificationCompat.CATEGORY_CALL)
-                .setOnlyAlertOnce(!liveAlert.alert)
+                .setOnlyAlertOnce(!ongoingAlert)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 // A group of its own: never bundled (and folded away) with the call summaries.
                 .setGroup(LIVE_CALL_GROUP)
@@ -4226,6 +4285,8 @@ class CallAudioService : Service() {
         private const val NOTIF_ID = 42
         private const val NOTIF_INFO_ID = 43
         private const val NOTIF_OWNER_CALL_ID = 44
+        private const val NOTIF_LIVE_HEADS_UP_ID = 49
+        private const val LIVE_HEADS_UP_MS = 8_000L
         private const val LIVE_CALL_CHANNEL_ID = "bageo_live_call"
         /** Group of the call notification alone, so Android never bundles it with the summaries. */
         private const val LIVE_CALL_GROUP = "bageo_live_call"

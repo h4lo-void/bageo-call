@@ -29,10 +29,43 @@ class LiveAlertTest {
                 for (vibrate in listOf(true, false)) {
                     val p = plan(setting(style, sound, vibrate))
                     assertTrue("$style $sound $vibrate", p.alert)
-                    assertEquals("$style $sound $vibrate", style == "full", p.fullScreen)
+                    val locked = plan(setting(style, sound, vibrate), locked = true)
+                    assertTrue("$style $sound $vibrate locked", locked.alert)
+                    assertEquals("$style $sound $vibrate locked", style == "full", locked.fullScreen)
+                    assertFalse("$style $sound $vibrate in use", p.fullScreen)
                 }
             }
         }
+    }
+
+    @Test
+    fun a_screen_in_use_gets_a_visible_alert_by_style() {
+        for (sound in listOf(true, false)) {
+            for (vibrate in listOf(true, false)) {
+                assertEquals(HeadsUp.BANNER, plan(setting("banner", sound, vibrate)).headsUp)
+                assertEquals(HeadsUp.BANNER, plan(setting("full", sound, vibrate)).headsUp)
+                assertEquals(HeadsUp.BANNER, plan(setting("full", sound, vibrate), canFull = false).headsUp)
+                assertEquals(HeadsUp.CARD, plan(setting("float", sound, vibrate)).headsUp)
+            }
+        }
+        assertEquals(HeadsUp.NONE, plan(setting("tray", true, true)).headsUp)
+    }
+
+    @Test
+    fun a_locked_or_dark_screen_gets_no_heads_up() {
+        for (style in listOf("full", "float", "banner", "tray")) {
+            assertEquals(style, HeadsUp.NONE, plan(setting(style, true, true), locked = true).headsUp)
+        }
+    }
+
+    @Test
+    fun only_a_banner_notice_silences_the_ongoing_one_so_nothing_rings_twice() {
+        assertTrue(plan(setting("banner", true, true)).quietOngoing)
+        assertTrue(plan(setting("full", true, true)).quietOngoing)
+        assertFalse(plan(setting("float", true, true)).quietOngoing)
+        assertFalse(plan(setting("tray", true, true)).quietOngoing)
+        assertFalse(plan(setting("full", true, true), locked = true).quietOngoing)
+        assertFalse(plan(setting("banner", true, true), first = false).quietOngoing)
     }
 
     @Test
