@@ -350,3 +350,206 @@ async fn inbound_reply_push_skips_ambiguous_kind_and_matches_id_or_unique_name()
     assert_eq!(body_of(call_reply("Alerts").await).await["pushed"], true);
     assert_eq!(body_of(call_reply("wh-1").await).await["pushed"], true);
 }
+
+const ACTION_TOOLS: [&str; 4] = ["decide_task", "answer_ai_question", "set_phone_mode", "set_contact_list"];
+
+fn code_of(r: &Value) -> String {
+    r["result"]["structuredContent"]["code"].as_str().unwrap_or("").to_string()
+}
+
+impl Rig {
+    async fn task(&self, id: &str) {
+        let task: crate::tasks::TaskRecord = serde_json::from_value(json!({
+            "id": id,
+            "created_at": "2026-11-15T10:00:00+08:00",
+            "updated_at": "2026-11-15T10:00:00+08:00",
+            "call_id": "",
+            "serial": "pixel-test",
+            "caller_id": "0912345678",
+            "status": "pending",
+            "intent": "message",
+            "summary": "王小明想改約時間",
+            "transcript": "",
+            "reply_method": "other"
+        }))
+        .unwrap();
+        self.state.task_store.create(task).await.unwrap();
+    }
+
+    /// A command chat the confirmation card can reach, and a subscriber so the
+    /// push is not dropped.
+    fn owner_chat(&self, c: &Controller) -> tokio::sync::broadcast::Receiver<crate::control::Push> {
+        self.set(json!({"telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true}));
+        c.subscribe()
+    }
+}
+
+#[tokio::test]
+async fn owner_action_tools_are_hidden_until_allowed_and_reject_bad_arguments() {
+    let rig = Rig::new();
+    let c = rig.controller();
+    let looks = ["get_status", "list_calls", "get_call", "list_tasks", "list_errands", "find_contacts"];
+    assert_eq!(tool_names(&c).await, looks);
+    for name in ACTION_TOOLS {
+        let r = ask(&c, "tools/call", json!({"name": name, "arguments": {}})).await;
+        assert_eq!(r["error"]["code"], -32602, "{name} offered while off");
+    }
+    rig.set(json!({"mcp_actions": "nope"}));
+    assert_eq!(rig.state.settings_store.snapshot().mcp_actions, "off");
+    rig.set(json!({"mcp_actions": "confirm"}));
+    let names = tool_names(&c).await;
+    for name in ACTION_TOOLS {
+        assert!(names.contains(&name.to_string()), "{name} missing");
+    }
+    for look in looks {
+        assert!(names.contains(&look.to_string()), "{look} dropped");
+    }
+    assert!(!names.contains(&"request_call".to_string()), "calls permission is separate");
+    let listed = ask(&c, "tools/list", json!({})).await;
+    for t in listed["result"]["tools"].as_array().unwrap() {
+        if ACTION_TOOLS.contains(&t["name"].as_str().unwrap()) {
+            assert_eq!(t["annotations"]["readOnlyHint"], false, "{}", t["name"]);
+        }
+    }
+    // Existing look tools still answer.
+    let r = ask(&c, "tools/call", json!({"name": "get_status", "arguments": {}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "status");
+
+    rig.task("task-mcp-bad").await;
+    let r = ask(&c, "tools/call", json!({"name": "decide_task", "arguments": {"id": "task-mcp-bad", "approve": "yes"}})).await;
+    assert_eq!(code_of(&r), "bad_arguments");
+    let r = ask(&c, "tools/call", json!({"name": "decide_task", "arguments": {"id": "", "approve": true}})).await;
+    assert_eq!(code_of(&r), "no_ref");
+    let r = ask(&c, "tools/call", json!({"name": "decide_task", "arguments": {"id": "../x", "approve": false}})).await;
+    assert_eq!(code_of(&r), "bad_ref");
+    assert_eq!(rig.state.task_store.get("task-mcp-bad").await.unwrap().status, crate::tasks::TaskStatus::Pending);
+
+    let r = ask(&c, "tools/call", json!({"name": "answer_ai_question", "arguments": {"text": "  "}})).await;
+    assert_eq!(code_of(&r), "empty_text");
+    let r = ask(&c, "tools/call", json!({"name": "set_phone_mode", "arguments": {"mode": "carrier"}})).await;
+    assert_eq!(code_of(&r), "bad_mode");
+    let r = ask(&c, "tools/call", json!({"name": "set_phone_mode", "arguments": {"mode": "ai"}})).await;
+    assert_eq!(code_of(&r), "bad_phone", "no phone, and not exactly one");
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "vip", "number": "0912345678"}})).await;
+    assert_eq!(code_of(&r), "bad_kind");
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "blacklist", "number": "12"}})).await;
+    assert_eq!(code_of(&r), "bad_number");
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "黑名單", "number": "0912345678", "name": "王"}})).await;
+    assert_ne!(code_of(&r), "bad_kind", "the list name in Chinese is the same list");
+    assert!(rig.state.contacts.lookup("0912345678", None).is_none(), "confirm was not set up: nothing saved");
+}
+
+#[tokio::test]
+async fn confirm_asks_in_the_chat_and_changes_nothing_until_yes() {
+    let rig = Rig::new();
+    rig.set(json!({"mcp_actions": "confirm"}));
+    rig.task("task-mcp-ask").await;
+    let (sink, mut phone) = crate::callback::test_socket::phone_socket().await;
+    rig.state.phones.connected_as("pixel-mcp-ask", sink, &json!({"phone_mode": "ai"}), true);
+    let c = rig.controller();
+    let mut cards = rig.owner_chat(&c);
+    let r = ask(&c, "tools/call", json!({"name": "decide_task", "arguments": {"id": "task-mcp-ask", "approve": false}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "confirm", "{r}");
+    assert_eq!(rig.state.task_store.get("task-mcp-ask").await.unwrap().status, crate::tasks::TaskStatus::Pending);
+    let card = cards.try_recv().expect("the owner's card");
+    assert!(card.out.text.starts_with("MCP · "), "{}", card.out.text);
+    assert_eq!(card.out.buttons.len(), 2);
+
+    let r = ask(&c, "tools/call", json!({"name": "set_phone_mode", "arguments": {"mode": "normal"}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "confirm", "{r}");
+    assert_eq!(rig.state.phones.mode_of("pixel-mcp-ask"), Some(crate::calls_http::PhoneMode::Ai));
+    assert!(
+        crate::callback::test_socket::next_json(&mut phone, std::time::Duration::from_millis(200)).await.is_none(),
+        "confirm must not send set_mode"
+    );
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "whitelist", "number": "0912000111", "name": "王小明"}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "confirm", "{r}");
+    assert!(rig.state.contacts.lookup("0912000111", None).is_none());
+    let r = ask(&c, "tools/call", json!({"name": "answer_ai_question", "arguments": {"text": "兩位，姓王"}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "confirm", "{r}");
+
+    // The yes on the to-do card is what changes the status.
+    let yes = card.out.buttons[0].data.clone();
+    let pressed = c
+        .handle(&crate::control::Inbound {
+            channel_id: crate::control::ENV_TELEGRAM.into(),
+            platform: "telegram".into(),
+            chat_id: "42".into(),
+            sender_id: "42".into(),
+            body: crate::control::Body::Button(yes),
+            message_id: "77".into(),
+            reply_to_bot: false,
+            direct: false,
+        })
+        .await
+        .unwrap();
+    assert!(!pressed.text.is_empty());
+    assert_eq!(rig.state.task_store.get("task-mcp-ask").await.unwrap().status, crate::tasks::TaskStatus::Ignored);
+}
+
+#[tokio::test]
+async fn direct_changes_the_to_do_the_phone_and_the_list() {
+    let rig = Rig::new();
+    rig.set(json!({"mcp_actions": "direct"}));
+    rig.task("task-mcp-do").await;
+    let (sink, mut phone) = crate::callback::test_socket::phone_socket().await;
+    rig.state.phones.connected_as("pixel-mcp-do", sink, &json!({"phone_mode": "ai"}), true);
+    let c = rig.controller();
+    let r = ask(&c, "tools/call", json!({"name": "decide_task", "arguments": {"id": "task-mcp-do", "approve": false}})).await;
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    assert_eq!(r["result"]["structuredContent"]["kind"], "decided", "{r}");
+    assert_eq!(rig.state.task_store.get("task-mcp-do").await.unwrap().status, crate::tasks::TaskStatus::Ignored);
+
+    let c2 = c.clone();
+    let switched = tokio::spawn(async move {
+        ask(&c2, "tools/call", json!({"name": "set_phone_mode", "arguments": {"mode": "normal"}})).await
+    });
+    let msg = crate::callback::test_socket::next_json(&mut phone, std::time::Duration::from_secs(5)).await.expect("set_mode request");
+    assert_eq!((msg["type"].as_str(), msg["mode"].as_str()), (Some("set_mode"), Some("normal")), "{msg}");
+    rig.state.phones.on_mode_reply(
+        "pixel-mcp-do",
+        &json!({"type": "set_mode_result", "id": msg["id"], "ok": true, "mode": "normal", "error": ""}),
+    );
+    let r = switched.await.unwrap();
+    assert_eq!(r["result"]["structuredContent"]["kind"], "mode_set", "{r}");
+    assert_eq!(rig.state.phones.mode_of("pixel-mcp-do"), Some(crate::calls_http::PhoneMode::Normal));
+
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "stall", "number": "0912000222", "name": "李"}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "contact_kind_set", "{r}");
+    let saved = rig.state.contacts.lookup("0912000222", None).expect("list changed");
+    assert_eq!(saved.kind, "stall");
+    // A name in another script, and a joined emoji, stay a label.
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "blacklist", "number": "0912000333", "name": "山田👨‍👩‍👧‍👦"}})).await;
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    assert_eq!(rig.state.contacts.lookup("0912000333", None).unwrap().name, "山田👨‍👩‍👧‍👦");
+
+    let r = ask(&c, "tools/call", json!({"name": "answer_ai_question", "arguments": {"text": "沒有問題要答"}})).await;
+    assert_eq!(code_of(&r), "nothing_to_answer");
+    // Look tools are unchanged.
+    let r = ask(&c, "tools/call", json!({"name": "list_tasks", "arguments": {}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "tasks");
+
+    // Two phones and an empty name: refused, no request to either.
+    let (sink2, mut phone2) = crate::callback::test_socket::phone_socket().await;
+    rig.state.phones.connected_as("pixel-mcp-two", sink2, &json!({"phone_mode": "ai"}), true);
+    let r = ask(&c, "tools/call", json!({"name": "set_phone_mode", "arguments": {"phone": "", "mode": "ai"}})).await;
+    assert_eq!(code_of(&r), "bad_phone", "{r}");
+    assert!(crate::callback::test_socket::next_json(&mut phone, std::time::Duration::from_millis(200)).await.is_none());
+    assert!(crate::callback::test_socket::next_json(&mut phone2, std::time::Duration::from_millis(200)).await.is_none());
+}
+
+#[tokio::test]
+async fn owner_actions_share_an_hourly_cap() {
+    let rig = Rig::new();
+    rig.set(json!({"mcp_actions": "direct"}));
+    let c = rig.controller();
+    for i in 0..ACTIONS_PER_HOUR {
+        let number = format!("09124{i:05}");
+        let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "whitelist", "number": number}})).await;
+        assert_eq!(r["result"]["structuredContent"]["kind"], "contact_kind_set", "{i}: {r}");
+    }
+    let r = ask(&c, "tools/call", json!({"name": "set_contact_list", "arguments": {"kind": "whitelist", "number": "0912499999"}})).await;
+    assert_eq!(r["result"]["structuredContent"]["kind"], "too_many", "{r}");
+    assert_eq!(r["result"]["structuredContent"]["limit"], ACTIONS_PER_HOUR);
+    assert!(rig.state.contacts.lookup("0912499999", None).is_none());
+}

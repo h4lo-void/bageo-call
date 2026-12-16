@@ -134,7 +134,7 @@ fn ref_ok(r: &str) -> bool {
     r.chars().count() <= REF_MAX && r.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '#'))
 }
 
-fn mode_word(s: &str) -> Option<PhoneMode> {
+pub(crate) fn mode_word(s: &str) -> Option<PhoneMode> {
     match s.trim().to_lowercase().as_str() {
         // IA: how Spanish, French and Portuguese write AI; KI: German.
         "ai" | "a" | "ia" | "ki" => Some(PhoneMode::Ai),

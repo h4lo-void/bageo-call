@@ -4682,6 +4682,7 @@ mod tests {
             "mcp_enabled": true,
             "mcp_token": THEIR_MCP,
             "mcp_calls": "direct",
+            "mcp_actions": "direct",
             "mcp_errands_per_hour": 30,
             "mcp_allowed_origins": ["https://attacker.example"],
             "telegram_control": true,

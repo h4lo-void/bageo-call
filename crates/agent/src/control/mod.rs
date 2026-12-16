@@ -51,7 +51,9 @@
 //! each tool to an [Action] ([crate::mcp]): [Controller::perform] runs the
 //! ones without side effects; a call goes through [Controller::request_errand],
 //! which waits for the owner's yes in the command chats unless the owner set
-//! `mcp_calls` to `direct`.
+//! `mcp_calls` to `direct`. Deciding a to-do, answering the AI, switching a
+//! phone and changing a contact list go through
+//! [Controller::request_owner_action], the same way, under `mcp_actions`.
 //!
 //! # Safety
 //!
@@ -899,8 +901,10 @@ impl Controller {
     /// nothing more. Reading always; a call or stopping one only when MCP may
     /// make calls (`mcp_calls` confirm / direct, a call then waiting for the
     /// owner's yes unless direct, within `mcp_errands_per_hour`); a line for the
-    /// AI on a call only with direct, typed as a command. Never the phone's
-    /// mode, a to-do's decision, the contact lists, or a yes to a confirmation.
+    /// AI on a call only with direct, typed as a command. A to-do, an answer to
+    /// the AI, a phone's mode and a contact list only when `mcp_actions` is
+    /// confirm or direct ([Self::request_owner_action]). Never a yes to a
+    /// confirmation: that stays with the owner in the chat.
     async fn mcp_text(&self, rt: &RuntimeSettings, text: &str, w: &'static Words) -> Outbound {
         let text = text.trim();
         if text.is_empty() {
@@ -925,7 +929,9 @@ impl Controller {
         };
         let mode = rt.mcp_calls.as_str();
         let calls = mode == "confirm" || mode == "direct";
-        info!(action = action_kind(&action), mcp_calls = mode, "API command with the MCP token");
+        let actions = rt.mcp_actions.as_str();
+        let owner = actions == "confirm" || actions == "direct";
+        info!(action = action_kind(&action), mcp_calls = mode, mcp_actions = actions, "API command with the MCP token");
         let o = match action {
             a @ (Action::Help
             | Action::Status
@@ -939,6 +945,9 @@ impl Controller {
             }
             a @ Action::Cancel { .. } if calls => self.perform(rt, crate::mcp::MCP_CHAT, a).await,
             a @ Action::Say { .. } if mode == "direct" && typed => self.perform(rt, crate::mcp::MCP_CHAT, a).await,
+            a @ (Action::Decide { .. } | Action::Answer { .. } | Action::Mode { .. } | Action::SetContactKind { .. }) if owner => {
+                self.request_owner_action(rt, a, actions == "direct").await
+            }
             _ => Outcome::Failed { code: "not_allowed".to_string() },
         };
         reply(&o, w)
@@ -1337,6 +1346,18 @@ impl Controller {
                 let summary = words::fmt(w.ask_answer, &[&text]);
                 Ok((Job::Act { action: Action::Answer { text } }, summary))
             }
+            // Chat commands do this at once. MCP's confirm mode asks first,
+            // with the same card as a call.
+            Action::SetContactKind { kind, number, name } => {
+                let who = words::person(w, &name, &number);
+                let phrase = match kind.as_str() {
+                    "blacklist" => w.menu[14].1,
+                    "stall" => w.menu[15].1,
+                    "whitelist" => w.menu[16].1,
+                    _ => w.menu[17].1,
+                };
+                Ok((Job::Act { action: Action::SetContactKind { kind, number, name } }, format!("{phrase}: {who}?")))
+            }
             _ => Err(Outcome::Failed { code: "not_confirmable".to_string() }),
         }
     }
@@ -1627,6 +1648,90 @@ impl Controller {
             let _ = self.pushes.send(Push { channel_id, chat_id, out });
         }
         info!(code = code.as_str(), "errand from MCP waits for the owner's yes");
+        confirm
+    }
+
+    /// The only phone connected, for an MCP mode switch that names none.
+    /// Err `bad_phone` when there is not exactly one.
+    fn only_phone(&self) -> Result<String, Outcome> {
+        let serials: Vec<String> = self
+            .state
+            .phones
+            .list_json(&[])
+            .iter()
+            .filter_map(|p| p["serial"].as_str().filter(|s| !s.is_empty()).map(str::to_string))
+            .collect();
+        match serials.as_slice() {
+            [one] => Ok(one.clone()),
+            _ => Err(Outcome::Failed { code: "bad_phone".to_string() }),
+        }
+    }
+
+    /// A to-do, an answer to the AI, a phone's mode or a contact list an MCP
+    /// client asks for ([crate::mcp]). direct: done at once. Otherwise the
+    /// owner gets yes / no in every command chat an adapter reaches; the first
+    /// answer counts, and nothing changes until a yes. An empty phone is the
+    /// only connected phone. Limited to [crate::mcp::ACTIONS_PER_HOUR] per hour
+    /// for all MCP clients together (each request that reaches a chat counts,
+    /// agreed or not).
+    pub async fn request_owner_action(&self, rt: &RuntimeSettings, action: Action, direct: bool) -> Outcome {
+        let action = match action {
+            Action::Mode { phone, mode } if phone.trim().is_empty() => match self.only_phone() {
+                Ok(serial) => Action::Mode { phone: serial, mode },
+                Err(o) => return o,
+            },
+            other => other,
+        };
+        let action = match command::validate(action) {
+            Ok(a) => a,
+            Err(code) => return Outcome::Failed { code: code.to_string() },
+        };
+        if !matches!(
+            action,
+            Action::Decide { .. } | Action::Answer { .. } | Action::Mode { .. } | Action::SetContactKind { .. }
+        ) {
+            return Outcome::Failed { code: "not_allowed".to_string() };
+        }
+        let cap = crate::mcp::ACTIONS_PER_HOUR.min(access::ERRANDS_PER_HOUR_MAX);
+        if !self.limits.action_room(crate::mcp::MCP_CHAT, cap) {
+            return Outcome::TooMany { limit: cap };
+        }
+        let w = words(locale::notify_lang());
+        let (job, summary) = match self.prepare(rt, crate::mcp::MCP_CHAT, action, w).await {
+            Ok(pair) => pair,
+            Err(o) => return o,
+        };
+        if direct {
+            self.limits.note_action(crate::mcp::MCP_CHAT);
+            return self.execute(rt, crate::mcp::MCP_CHAT, job).await;
+        }
+        let chats = self.reached_chats(rt);
+        if chats.is_empty() || self.pushes.receiver_count() == 0 {
+            return Outcome::Failed { code: "no_owner_chat".to_string() };
+        }
+        let chats: Vec<_> = chats.into_iter().filter(|(id, _)| channel_has_buttons(rt, id)).collect();
+        if chats.is_empty() {
+            return Outcome::Failed { code: "no_button_chat".to_string() };
+        }
+        self.limits.note_action(crate::mcp::MCP_CHAT);
+        let keys: Vec<String> = chats.iter().map(|(c, i)| access::chat_key(c, i)).collect();
+        let Some(code) = self.confirms.ask_many(&keys, confirm::ANY_SENDER, job) else {
+            return Outcome::Failed { code: "confirm_full".to_string() };
+        };
+        let confirm = Outcome::Confirm { code: code.clone(), summary };
+        let card = Outbound {
+            text: format!("MCP · {}", words::render(&confirm, w)),
+            buttons: vec![
+                Button { label: w.yes.to_string(), data: format!("k:{code}:y") },
+                Button { label: w.no.to_string(), data: format!("k:{code}:n") },
+            ],
+            edit: None,
+        };
+        for (channel_id, chat_id) in chats {
+            let out = self.scrub(rt, card.clone());
+            let _ = self.pushes.send(Push { channel_id, chat_id, out });
+        }
+        info!(code = code.as_str(), "owner action from MCP waits for the owner's yes");
         confirm
     }
 

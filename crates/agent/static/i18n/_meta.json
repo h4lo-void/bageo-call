@@ -4805,6 +4805,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "mcp_a_confirm": {
+    "where": "MCP section, option for letting an AI tool act. English: Ask me first",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "mcp_a_direct": {
+    "where": "MCP section, option for letting an AI tool act. English: Do it now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "mcp_a_off": {
+    "where": "MCP section, option for letting an AI tool act. English: No (look up only)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "mcp_actions": {
+    "where": "MCP section, label of the dropdown for owner actions. English: May it operate for you?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "mcp_actions_h": {
+    "where": "MCP section, one line under that dropdown listing the actions. English: To-dos, answers, phone mode, lists.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "mcp_c_confirm": {
     "where": "a label or sentence in the console. English: Yes, but ask me in a chat first",
     "who": "the owner",
