@@ -15,6 +15,22 @@
 
 Bageo 用你自己的門號接電話，也可以替你打電話。自架、開源。需要一支已 root、插著你 SIM 卡的 Android 手機，和你自己的 Gemini 金鑰。名字取自八哥：一種會學身邊的人講話的鳥。
 
+## 畫面
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/readme/zh-TW-quick-card.webp" width="200" alt="從狀態列小膠囊點開的通話卡片"><br>從狀態列看一眼</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-live-call.webp" width="200" alt="即時通話畫面與逐字稿"><br>即時看通話</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-incoming-ring.webp" width="200" alt="來電畫面：拒接、給 AI 接、我接"><br>拒接、給 AI 接，或自己接</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-notifications.webp" width="200" alt="通知設定頁"><br>選怎麼通知你</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/readme/zh-TW-live-call-landscape.webp" width="800" alt="橫向的即時通話畫面"><br>
+  即時通話，橫向
+</p>
+
 ## 能做什麼
 
 - **接電話。** 響一下再接，用你選的身分講話。對方說再見才掛。

@@ -15,6 +15,22 @@
 
 Bageo answers calls on your own number, and can place calls for you. Self-hosted and open source. You need a rooted Android phone with your SIM in it, and your own Gemini key. The name comes from the crested myna (八哥, bāgē), a bird that picks up how the people around it talk.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/readme/en-quick-card.webp" width="200" alt="Call card opened from the status bar chip"><br>Peek from the status bar</td>
+    <td align="center"><img src="docs/images/readme/en-live-call.webp" width="200" alt="Live call screen with the transcript"><br>Watch the call live</td>
+    <td align="center"><img src="docs/images/readme/en-incoming-ring.webp" width="200" alt="Incoming call with Decline, Let AI answer and Answer buttons"><br>Decline, let AI answer, or answer</td>
+    <td align="center"><img src="docs/images/readme/en-notifications.webp" width="200" alt="Notifications settings page"><br>Pick how you are told</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/readme/en-live-call-landscape.webp" width="800" alt="Live call screen in landscape"><br>
+  Live call, landscape
+</p>
+
 ## What it does
 
 - **Answers calls.** It lets the phone ring once, then picks up in the answer style you chose. It hangs up when the other person says goodbye.
