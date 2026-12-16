@@ -209,7 +209,8 @@ main.nav-tab{animation:vt-tabin .25s var(--ease-in) both}
 .btn:disabled{opacity:.38;cursor:default}
 .btn.primary,.btn.accent{background:var(--accent);color:var(--on-accent);font-weight:600}
 .btn.danger{background:var(--fill);color:var(--red)}
-.btn.ghost{background:transparent;color:var(--accent);padding-inline:12px}
+/* Text ghost: outlined pill, lighter than the filled primary. Danger keeps its own colors. */
+.btn.ghost:not(.danger){border:1px solid var(--line-strong);background:var(--fill);color:var(--text)}
 .btn.sm{min-height:40px;padding:8px 16px}
 .btn.xs{min-height:34px;padding:6px 14px;font-size:14px}
 .btn.xs::after,.btn.sm::after{content:"";position:absolute;inset:-5px 0}
@@ -6666,7 +6667,7 @@ function buildSecrets() {
       if (ok) { input.value = ""; saveBtn.hidden = true; refreshSecret(key); }
     } });
     input.addEventListener("input", () => { saveBtn.hidden = !input.value.trim(); });
-    const removeBtn = h("button", { type: "button", class: "btn xs ghost", style: "padding-inline-start:0", dataset: { i18n: "sec_remove" }, onclick: async () => {
+    const removeBtn = h("button", { type: "button", class: "btn xs ghost", dataset: { i18n: "sec_remove" }, onclick: async () => {
       await savePatch({ [key + "_clear"]: true }, true);
       input.value = "";
       saveBtn.hidden = true;

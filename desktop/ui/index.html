@@ -43,13 +43,12 @@
 .tip-btn:hover{background:var(--surface2);border-color:var(--line-strong);color:var(--text)}
 .btn:disabled{opacity:.5;cursor:default}
 
-.foot{display:flex;align-items:center;gap:2px;padding:7px 8px 7px 16px;border-top:1px solid var(--line)}
+.foot{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;padding:7px 8px 7px 16px;border-top:1px solid var(--line)}
 .ver{color:var(--muted);font-size:.8rem}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;padding:3px 10px;min-height:28px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:500;font-size:.86rem;color:var(--text);white-space:nowrap;transition:background .14s,border-color .14s,color .14s}
 .btn:hover{background:var(--surface2);border-color:var(--line-strong)}
-.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
-.btn.ghost:hover{background:var(--surface2);color:var(--text)}
+/* Text .btn.ghost keeps .btn chrome. This window has no icon-only ghost button. */
 .btn.primary{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg);font-weight:600}
 .btn.primary:hover{opacity:.9;background:var(--primary-bg);border-color:var(--primary-bg)}
 

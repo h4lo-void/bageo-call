@@ -124,8 +124,9 @@ main{max-width:1180px;margin:0 auto;padding:24px 20px}
 dialog .btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 38%,var(--line));background:var(--bad-soft);font-weight:600}
 .btn.sm{min-height:32px;padding:4px 11px;font-size:.85rem}
 .btn.xs{min-height:27px;padding:2px 9px;font-size:.8rem}
-.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
-.btn.ghost:hover{background:var(--surface2);color:var(--text)}
+/* Text .btn.ghost keeps .btn chrome. Only the icon-only close stays bare. */
+.btn.up-x{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.up-x:hover{background:var(--surface2);border-color:transparent;color:var(--text)}
 input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea{width:100%;padding:8px 12px;min-height:40px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface);color:var(--text);transition:border-color .14s}
 input:hover,select:hover,textarea:hover{border-color:var(--line-strong)}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:.72}
@@ -230,9 +231,6 @@ pre.block.prose{font:inherit;font-size:.9rem}
 .call .gist{color:var(--muted);font-size:.89rem;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .call .when{text-align:end;font-size:.82rem;color:var(--muted);display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .call .call-acts{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;justify-content:flex-end}
-.call .call-acts .btn{border-color:transparent;background:transparent;color:var(--muted);min-height:25px;padding:1px 8px;font-size:.79rem}
-.call .call-acts .btn:hover{background:var(--surface);border-color:var(--line);color:var(--text)}
-.call .call-acts .btn.danger:hover{background:var(--bad-soft);border-color:color-mix(in srgb,var(--bad) 32%,var(--line));color:var(--bad)}
 /* SMS page: one conversation per number, like a phone's messages app (scoped: .chat and .note mean other things elsewhere on this page) */
 #view-sms .chat{display:grid;grid-template-columns:300px minmax(0,1fr);height:calc(100vh - var(--top-h) - 150px);min-height:460px;overflow:hidden;padding:0}
 #view-sms .chat-list{display:flex;flex-direction:column;min-height:0;border-inline-end:1px solid var(--line)}
@@ -280,14 +278,12 @@ pre.block.prose{font:inherit;font-size:.9rem}
 #view-sms .b.out.failed .bub{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 45%,transparent)}
 #view-sms .b .acts{display:flex;gap:2px;opacity:0;transition:opacity .14s}
 #view-sms .b:hover .acts,#view-sms .b:focus-within .acts{opacity:1}
-#view-sms .b .acts .btn{border-color:transparent;background:transparent;color:var(--muted);min-height:24px;padding:1px 7px;font-size:.76rem}
-#view-sms .b .acts .btn:hover{background:var(--surface2);color:var(--text)}
-#view-sms .b .acts .btn.danger:hover{background:var(--bad-soft);color:var(--bad)}
 #view-sms .meta{font-size:.74rem;color:var(--muted);margin:2px 6px 9px;font-variant-numeric:tabular-nums;max-width:min(78%,560px)}
 #view-sms .meta.in{align-self:flex-start}
 #view-sms .meta.out{align-self:flex-end;text-align:end}
 #view-sms .meta .bad{color:var(--bad)}
-#view-sms .meta .link{border:0;background:none;padding:0;margin-inline-start:4px;color:var(--accent-ink);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+#view-sms .meta .link{display:inline-flex;align-items:center;justify-content:center;margin-inline-start:6px;min-height:27px;padding:2px 9px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface);color:var(--text);font-weight:500;font-size:.8rem;line-height:1.2;cursor:pointer;text-decoration:none;vertical-align:middle}
+#view-sms .meta .link:hover{background:var(--surface2);border-color:var(--line-strong)}
 #view-sms .composer{border-top:1px solid var(--line);padding:9px 14px 12px}
 #view-sms .composer .from{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:.84rem;color:var(--muted)}
 #view-sms .composer .from select{width:auto;max-width:100%;min-height:30px;padding-block:2px;padding-inline:9px 26px;font-size:.84rem;border-radius:7px}
@@ -419,7 +415,7 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .ippair-code{font-family:var(--mono);font-size:2rem;font-weight:650;letter-spacing:.16em;font-variant-numeric:tabular-nums}
 .dirty>label::after,.dirty>.lbl::after,.bsw.dirty b::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block;margin-inline-start:6px;vertical-align:middle}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}
-.inline{display:flex;gap:8px;align-items:center}
+.inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .inline input[type=number]{width:7.5rem;flex:0 0 auto}
 .with-btn{display:flex;gap:8px;align-items:stretch}
 .with-btn>input,.with-btn>select,.with-btn>textarea{flex:1 1 auto;min-width:0}
@@ -472,7 +468,6 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .addrow select{width:auto;flex:1 1 14rem;max-width:22rem}
 .savebar{position:fixed;left:50%;bottom:20px;transform:translate(-50%,180%);visibility:hidden;transition:transform .2s,visibility .2s;z-index:45;display:flex;gap:10px;align-items:center;padding-block:9px;padding-inline:16px 11px;border-radius:var(--radius);background:var(--surface);color:var(--text);border:1px solid var(--line-strong);box-shadow:0 10px 28px rgba(0,0,0,.22);max-width:calc(100vw - 24px);font-weight:500} /* ltr-ok: centred with left:50% and translate(-50%) */
 .savebar.show{transform:translate(-50%,0);visibility:visible}
-.savebar .btn.plain{background:transparent;color:var(--muted);border-color:var(--line)}
 
 /* ---------- system ---------- */
 .sys-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
@@ -603,7 +598,6 @@ dialog .terms li+li{margin-top:8px}
 .er-side .pulse,.er-live>h3 .pulse{width:8px;height:8px}
 .er-task{margin:10px 0 0;white-space:pre-wrap}
 .er-task.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.er-more{padding-inline-start:0;min-height:30px}
 .er-sec{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .er-sec>h3{display:flex;gap:8px;align-items:center;font-size:.78rem;letter-spacing:.03em;color:var(--muted);margin-bottom:8px;font-weight:600}
 .er-live>h3 .pulse{color:var(--accent)}
@@ -703,7 +697,7 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
   .nav a{font-size:.76rem;padding:9px 2px;min-height:46px}
   .btn{min-height:42px}
   .btn.sm{min-height:40px}
-  .btn.xs{min-height:36px}
+  .btn.xs,#view-sms .meta .link{min-height:36px}
   .call .call-acts .btn{min-height:36px;padding:2px 10px}
   input:not([type=checkbox]):not([type=radio]),select:not(.lang),textarea{font-size:16px!important}
   input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea{min-height:44px}
@@ -1723,7 +1717,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <div class="bfld"><label for="f-public_url" data-i18n="f_public_url"></label>
             <input type="url" id="f-public_url" data-k="public_url" data-t="text" spellcheck="false" placeholder="http://bageo.local/" />
             <div class="help" data-i18n="f_public_url_h"></div>
-            <button type="button" class="btn sm ghost" id="btnUseThisUrl" style="margin-top:4px;padding-inline-start:0"></button></div>
+            <button type="button" class="btn sm ghost" id="btnUseThisUrl" style="margin-top:4px"></button></div>
         </div></div>
 
         <!-- Summary & calendar -->
@@ -5324,7 +5318,7 @@ function buildSecrets() {
       eye.dataset.i18n = showing ? "show" : "hide";
       eye.textContent = t(eye.dataset.i18n);
     } });
-    const removeBtn = h("button", { type: "button", class: "btn sm ghost", style: "padding-inline-start:0", dataset: { i18n: "sec_remove" }, onclick: () => { input.dataset.clear = "1"; input.value = ""; refreshSecret(key); updateDirty(); } });
+    const removeBtn = h("button", { type: "button", class: "btn sm ghost", dataset: { i18n: "sec_remove" }, onclick: () => { input.dataset.clear = "1"; input.value = ""; refreshSecret(key); updateDirty(); } });
     const pending = h("span", { class: "help", hidden: true },
       h("span", { dataset: { i18n: "sec_will_remove" } }), " ",
       h("button", { type: "button", class: "btn sm ghost", dataset: { i18n: "undo" }, onclick: () => { delete input.dataset.clear; refreshSecret(key); updateDirty(); } }));
