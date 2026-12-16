@@ -18,7 +18,9 @@ class LiveAlertTest {
         screen: Boolean = false,
         owner: Boolean = false,
         canFull: Boolean = true,
-    ) = NotifyRules.liveAlert(s, first, screen, owner, canFull)
+        locked: Boolean = false,
+        inCall: Boolean = false,
+    ) = NotifyRules.liveAlert(s, first, screen, owner, canFull, locked, inCall)
 
     @Test
     fun the_first_post_alerts_for_every_style_sound_and_vibrate_choice() {
@@ -51,6 +53,38 @@ class LiveAlertTest {
         val p = plan(setting("full", sound = true, vibrate = true), canFull = false)
         assertTrue(p.alert)
         assertFalse(p.fullScreen)
+    }
+
+    @Test
+    fun in_a_call_the_app_vibrates_itself_only_when_vibration_is_on() {
+        for (style in listOf("full", "float", "banner", "tray")) {
+            assertTrue(style, plan(setting(style, sound = false, vibrate = true), inCall = true).vibrateInCall)
+            assertFalse(style, plan(setting(style, sound = true, vibrate = false), inCall = true).vibrateInCall)
+            assertFalse(style, plan(setting(style, sound = true, vibrate = true), inCall = false).vibrateInCall)
+        }
+    }
+
+    @Test
+    fun the_call_screen_opens_by_itself_only_for_full_on_a_locked_or_dark_screen() {
+        assertTrue(plan(setting("full", false, false), locked = true).launchScreen)
+        assertTrue(plan(setting("full", true, true), locked = true, canFull = false).launchScreen)
+        assertFalse(plan(setting("full", true, true), locked = false).launchScreen)
+        for (style in listOf("float", "banner", "tray")) {
+            assertFalse(style, plan(setting(style, true, true), locked = true).launchScreen)
+        }
+    }
+
+    @Test
+    fun quiet_cases_never_vibrate_or_open_the_screen() {
+        val s = setting("full", true, true)
+        for (p in listOf(
+            plan(s, first = false, locked = true, inCall = true),
+            plan(s, screen = true, locked = true, inCall = true),
+            plan(s, owner = true, locked = true, inCall = true),
+            plan(setting("full", true, true, on = false), locked = true, inCall = true),
+        )) {
+            assertEquals(LiveAlert.NONE, p)
+        }
     }
 
     @Test

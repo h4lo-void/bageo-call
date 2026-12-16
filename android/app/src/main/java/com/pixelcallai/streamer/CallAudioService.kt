@@ -177,6 +177,7 @@ class CallAudioService : Service() {
     private var liveNoticePosted = false
     /** The AI's call notice has been posted once in this call (its one alert is used up). */
     @Volatile private var liveAlerted = false
+    private var liveAlertToRun = LiveAlert.NONE
     private val liveListener: (LiveState?) -> Unit = { onLiveStateChanged() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -3196,6 +3197,7 @@ class CallAudioService : Service() {
             rangUnanswered = answerScheduled && !callActive
             callActive = false
             liveAlerted = false
+            liveAlertToRun = LiveAlert.NONE
             VerdictBanner.clear()
             answerScheduled = false
             localMenuPlaying = false
@@ -3442,6 +3444,27 @@ class CallAudioService : Service() {
             liveAlerted = alertedBefore
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
+        runLiveAlert()
+    }
+
+    /**
+     * What the system does not do for the AI's call notice during a call: it drops the notice's
+     * vibration (it plays only its own short in-call beep), and its full-screen intent has not been
+     * seen to launch. Done here once, right after the first post: the vibration as the settings
+     * say, and, on a locked or dark screen with style `full`, the live call screen itself.
+     * Haptics only; nothing is played, so nothing reaches the call.
+     */
+    private fun runLiveAlert() {
+        val a = liveAlertToRun
+        liveAlertToRun = LiveAlert.NONE
+        if (a.vibrateInCall) NotifyPolicy.vibrateLiveNotice(this)
+        if (a.launchScreen) {
+            try {
+                startActivity(LiveIntents.previewIntent(this))
+            } catch (e: Exception) {
+                Log.w(TAG, "live call screen not opened: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     /** The agent's reply to `incoming`: ring [delayMs], or decline/direct-pickup. */
@@ -3565,6 +3588,7 @@ class CallAudioService : Service() {
         } else {
             LiveAlert.NONE
         }
+        if (liveAlert.alert) liveAlertToRun = liveAlert
         val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
             .setContentTitle(title)
             .setContentText(contentText)
