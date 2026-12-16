@@ -1,3 +1,29 @@
+# Bageo v2.7.3
+
+## Phone app · 手機 App · 手机 App
+
+- **A new live call view.** On Android 16 an AI call shows as a chip in the status bar. Tap it for a quick card with the latest lines, a box to tell the AI something, Hang up and Take over; expand it to the full call screen. Older Android shows a standard call notice that opens the same card, and the floating bubble appears only if you chose it and allowed it.
+- **全新的通話中畫面。** Android 16 上，AI 接聽時狀態列會出現一個小標籤。點一下打開小卡片，看得到最新幾句、可以交代 AI、掛斷或接手；再展開就是完整通話畫面。舊版 Android 會顯示一般的通話通知，點了打開同一張卡片；浮動泡泡只在你選了而且允許時才出現。
+- **全新的通话中画面。** Android 16 上，AI 接听时状态栏会出现一个小标签。点一下打开小卡片，看得到最新几句、可以交代 AI、挂断或接手；再展开就是完整通话画面。旧版 Android 会显示一般的通话通知，点了打开同一张卡片；浮动泡泡只在你选了而且允许时才出现。
+- **Notifications follow your settings.** "AI on call" and the other notices now pop up, ring and vibrate the way each one is set, also while you are using the phone. A notice set to full screen wakes a locked screen.
+- **通知照你的設定提醒。** 「AI 接聽中」和其他通知會照各自的設定跳出、響鈴、震動，用手機時也一樣。設成全螢幕的通知會叫醒鎖住的螢幕。
+- **通知按你的设置提醒。** “AI 接听中”和其他通知会按各自的设置弹出、响铃、振动，用手机时也一样。设成全屏的通知会唤醒锁住的屏幕。
+- **Call screens use the app's language, and numbers read clearly.** The call card, bubble and call screen no longer mix in another language, and phone numbers are grouped the local way, such as +1 202-555-0100.
+- **通話畫面跟 App 同一種語言，號碼也好讀。** 通話卡片、泡泡和通話畫面不會再混出別的語言，電話號碼照當地習慣分段，例如 +1 202-555-0100。
+- **通话画面跟 App 同一种语言，号码也好读。** 通话卡片、泡泡和通话画面不会再混出别的语言，电话号码按当地习惯分段，例如 +1 202-555-0100。
+
+## Console and safety · 控制台與安全 · 控制台与安全
+
+- **Deleting needs your password.** Deleting calls, texts or backups from a computer's console asks for the console password again.
+- **刪除要再輸入密碼。** 在電腦的控制台刪除通話、簡訊或備份，要再輸入一次控制台密碼。
+- **删除要再输入密码。** 在电脑的控制台删除通话、短信或备份，要再输入一次控制台密码。
+- **Let other AI tools act for you (off by default).** Under MCP you can let them decide a to-do, answer the AI's question, switch a phone between AI answering and a normal phone, or change the whitelist, blacklist and stall list, either after you agree in the chat or at once.
+- **讓其他 AI 工具替你操作（預設關閉）。** 在 MCP 可以讓它們處理待處理事項、回答 AI 的提問、切換 AI 接聽／一般手機、改白名單、黑名單和拖延名單，可選先在聊天室問你或直接做。
+- **让其他 AI 工具替你操作（默认关闭）。** 在 MCP 可以让它们处理待处理事项、回答 AI 的提问、切换 AI 接听／一般手机、改白名单、黑名单和拖延名单，可选先在聊天室问你或直接做。
+- **Tidier buttons and lists.** Text buttons look like the buttons beside them in the console, the phone app and Bageo Status, and the phone's lists and console menus are easier to read. Bageo checks for updates every hour.
+- **按鈕和清單更整齊。** 控制台、手機 App 和 Bageo Status 的文字按鈕跟旁邊的按鈕一樣，手機清單和控制台選單更好讀。Bageo 每小時檢查一次更新。
+- **按钮和列表更整齐。** 控制台、手机 App 和 Bageo Status 的文字按钮跟旁边的按钮一样，手机列表和控制台菜单更好读。Bageo 每小时检查一次更新。
+
 # Bageo v2.7.2
 
 ## Calls · 通話 · 通话
