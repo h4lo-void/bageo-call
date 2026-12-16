@@ -175,7 +175,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         val dir = if (s.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (layoutDirection != dir) layoutDirection = dir
         val bidi = BidiFormatter.getInstance(s.rtl)
-        val name = s.callerName.trim().ifEmpty { s.callerNumber.trim() }.ifEmpty { l("ring_unknown") }
+        val name = LiveText.callerTitle(context, s).ifBlank { l("ring_unknown") }
         who.text = bidi.unicodeWrap(name)
         bindStatus(s, l)
 
@@ -286,7 +286,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         setTextColor(context.getColor(if (outgoing) R.color.bg_accent else R.color.bg_text))
         setLineSpacing(0f, 1.15f)
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        textAlignment = if (outgoing) View.TEXT_ALIGNMENT_VIEW_END else View.TEXT_ALIGNMENT_VIEW_START
         setOnClickListener { actions.openFullScreen() }
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = if (outgoing) android.view.Gravity.END else android.view.Gravity.START

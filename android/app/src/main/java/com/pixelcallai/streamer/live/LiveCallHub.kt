@@ -359,18 +359,20 @@ object LiveCallHub {
         try {
             val chId = NotifyPolicy.channel(ctx, NotifyEvent.AI_LIVE)
             val who = LiveText.callerTitle(ctx, s)
-            val lineText = newest?.let { line ->
+            val recent = s.lines.filter { it.text.isNotBlank() }.takeLast(3).map { line ->
                 val speaker = label(ctx, if (line.who == Who.AI) "who_ai" else "who_caller")
                 val words = android.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(LiveText.shownText(s, line))
                 "$speaker · $words"
-            } ?: label(ctx, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
+            }
+            val summaryLine = recent.lastOrNull() ?: label(ctx, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
+            val bigBody = if (recent.isNotEmpty()) recent.joinToString("\n") else summaryLine
             val b = NotificationCompat.Builder(ctx, chId)
                 .setSmallIcon(BageoStatusIcon.NORMAL)
                 .setColor(BageoStatusIcon.accent(ctx))
                 .addExtras(BageoStatusIcon.extras())
                 .setContentTitle(who)
-                .setContentText(lineText)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(lineText))
+                .setContentText(summaryLine)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigBody))
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOngoing(true)
@@ -379,7 +381,7 @@ object LiveCallHub {
                 .setContentIntent(LiveIntents.quickCardPi(ctx, 620))
                 .setTimeoutAfter(60_000L)
                 .addAction(0, label(ctx, "btn_take_over"), LiveIntents.receiverPi(ctx, LiveIntents.DO_TAKE_OVER, 621))
-                .addAction(0, label(ctx, "btn_view"), LiveIntents.previewPi(ctx, 622))
+                .addAction(0, label(ctx, "btn_hangup"), LiveIntents.receiverPi(ctx, LiveIntents.DO_REJECT, 623))
             LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { b.setSubText(it) }
             NotifyPolicy.applyVisibility(ctx, b, NotifyEvent.AI_LIVE)
             onEnhanced(NotificationEnhancers.enhance(ctx, b, s))
