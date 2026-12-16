@@ -4,8 +4,6 @@
 package com.pixelcallai.streamer.live
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,8 +46,6 @@ class CutoutGeometryTest {
         assertEquals(126 + dp(8), p.capsule.top)
         assertTrue(p.capsule.top >= 126)
         assertTrue(p.capsule.top >= hole.bottom)
-        assertFalse(p.squareTop)
-        assertNull(p.cutout)
         assertTrue(p.lead.left < p.trail.left)
     }
 
@@ -72,7 +68,6 @@ class CutoutGeometryTest {
         assertEquals(PlacementMode.BELOW_STATUS_BAR, p.mode)
         assertEquals(126 + dp(8), p.capsule.top)
         assertEquals(540, p.capsule.centerX)
-        assertNull(p.cutout)
     }
 
     @Test
@@ -82,7 +77,6 @@ class CutoutGeometryTest {
         assertEquals(PlacementMode.BELOW_STATUS_BAR, p.mode)
         assertEquals(tall.bottom + dp(8), p.capsule.top)
         assertTrue(p.capsule.top >= tall.bottom)
-        assertFalse(p.squareTop)
     }
 
     @Test

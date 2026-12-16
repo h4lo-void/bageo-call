@@ -81,6 +81,8 @@ object FloatSurface : LiveSurface {
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
     private var wctx: Context? = null
+    private var wctxLang: String = ""
+    private var wctxTheme: String = ""
     private var wm: WindowManager? = null
 
     private var root: Root? = null
@@ -168,8 +170,15 @@ object FloatSurface : LiveSurface {
                 bageoOnScreen = resumed > 0,
                 promoted = LiveUpdateEnhancers.lastPromoted,
                 cardOpen = cardOpen,
+                sdk = Build.VERSION.SDK_INT,
             ),
         )
+        if (root != null && (wctxLang != com.pixelcallai.streamer.Prefs.appLanguage(ctx) ||
+                wctxTheme != com.pixelcallai.streamer.Prefs.appThemeMode(ctx))
+        ) {
+            hide()
+            wctx = null
+        }
         when (show) {
             FloatRules.Show.NONE -> hide()
             FloatRules.Show.CAPSULE -> showCapsule(s)
@@ -180,7 +189,9 @@ object FloatSurface : LiveSurface {
     // ---- window ----------------------------------------------------------
 
     private fun windowContext(ctx: Context): Context {
-        wctx?.let { return it }
+        val lang = com.pixelcallai.streamer.Prefs.appLanguage(ctx)
+        val theme = com.pixelcallai.streamer.Prefs.appThemeMode(ctx)
+        wctx?.takeIf { wctxLang == lang && wctxTheme == theme }?.let { return it }
         val base = com.pixelcallai.streamer.AppLook.wrap(ctx)
         val c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val dm = base.getSystemService(DisplayManager::class.java)
@@ -195,6 +206,8 @@ object FloatSurface : LiveSurface {
             base
         }
         wctx = c
+        wctxLang = lang
+        wctxTheme = theme
         wm = c.getSystemService(WindowManager::class.java)
         c.registerComponentCallbacks(object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) {
@@ -304,7 +317,7 @@ object FloatSurface : LiveSurface {
     private fun computePlacement() {
         val ctx = wctx ?: return
         val manager = wm ?: return
-        val input = readGeometry(ctx, manager, state?.rtl == true) ?: return
+        val input = readGeometry(ctx, manager, LiveText.isUiRtl(ctx)) ?: return
         val p = CutoutGeometry.place(input)
         placement = p
         screenW = input.widthPx
@@ -317,7 +330,7 @@ object FloatSurface : LiveSurface {
             p.capsule
         }
         cardRect = cardFor(capsuleRect!!, p)
-        val line = "placement mode=${p.mode} rect=${p.capsule} cutout=${p.cutout} card=${cardRect}"
+        val line = "placement mode=${p.mode} rect=${p.capsule} card=$cardRect"
         if (line != lastLogged) {
             lastLogged = line
             Log.i(TAG, line)
@@ -467,17 +480,19 @@ object FloatSurface : LiveSurface {
 
     private fun bindCapsule(s: LiveState) {
         val cap = capsule ?: return
-        val name = s.callerName.trim().ifEmpty { s.callerNumber.trim() }.ifEmpty { label("ring_unknown") }
+        val ctx = app ?: wctx ?: return
+        val uiRtl = LiveText.isUiRtl(ctx)
+        val name = LiveText.callerTitle(com.pixelcallai.streamer.Prefs.localized(ctx), s).ifBlank { label("ring_unknown") }
         val elapsed = if (s.startedAtMs > 0) System.currentTimeMillis() - s.startedAtMs else 0L
         cap.bind(
-            androidx.core.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(name),
+            androidx.core.text.BidiFormatter.getInstance(uiRtl).unicodeWrap(name),
             s.aiSpeaking,
             elapsed,
             label("capsule_desc"),
             animate = true,
             tint = CapsuleTint.of(s.verdict),
         )
-        placement?.let { cap.place(it, s.rtl) }
+        placement?.let { cap.place(it, uiRtl) }
         card?.takeIf { it.visibility == View.VISIBLE }?.bind(s, ::label, CapsuleTint.of(s.verdict), animate = true)
     }
 
@@ -487,11 +502,12 @@ object FloatSurface : LiveSurface {
         val lp = params
         val ox = lp?.x ?: cap.left
         val oy = lp?.y ?: cap.top
+        val uiRtl = (app ?: wctx)?.let { LiveText.isUiRtl(it) } == true
         capsule?.let { v ->
             v.layoutParams = FrameLayout.LayoutParams(cap.width, cap.height, Gravity.TOP or Gravity.LEFT)
             v.translationX = (cap.left - ox).toFloat()
             v.translationY = (cap.top - oy).toFloat()
-            placement?.let { v.place(it, state?.rtl == true) }
+            placement?.let { v.place(it, uiRtl) }
         }
         card?.let { v ->
             v.layoutParams = FrameLayout.LayoutParams(crd.width, crd.height, Gravity.TOP or Gravity.LEFT)
@@ -517,14 +533,12 @@ object FloatSurface : LiveSurface {
         val dp = ctx.resources.displayMetrics.density
         val isCard = cardOpen
         val radius = if (isCard) 24 * dp else r.height / 2f
-        val square = placement?.squareTop == true && !isCard && capsuleRect == placement?.capsule
         shell?.set(
             (r.left - window.left).toFloat(),
             (r.top - window.top).toFloat(),
             (r.right - window.left).toFloat(),
             (r.bottom - window.top).toFloat(),
             radius,
-            square,
         )
     }
 
@@ -962,19 +976,25 @@ object FloatSurface : LiveSurface {
 
     // ---- labels ----------------------------------------------------------
 
-    /** Bageo's labels in the owner's language first, then the app's nine languages. */
+    /** Follows the app's UI language first (all 72 languages are bundled), then falls back to call labels. */
     private fun label(key: String): String {
-        val s = state
-        s?.labels?.get(key)?.takeIf { it.isNotBlank() }?.let { return it }
-        s?.labels?.get("n_live_$key")?.takeIf { it.isNotBlank() }?.let { return it }
         val res = when (key) {
             "note_send_failed" -> "ov_note_failed"
             "note_dropped_stall", "note_dropped_other" -> "ov_note_dropped"
             else -> "ov_$key"
         }
-        val ctx = wctx ?: app ?: return ""
-        val id = ctx.resources.getIdentifier(res, "string", ctx.packageName)
-        return if (id != 0) ctx.getString(id) else ""
+        val base = app ?: wctx
+        if (base != null) {
+            val lc = com.pixelcallai.streamer.Prefs.localized(base)
+            val ovId = lc.resources.getIdentifier(res, "string", base.packageName)
+            if (ovId != 0) return lc.getString(ovId)
+            val lpId = lc.resources.getIdentifier("lp_$key", "string", base.packageName)
+            if (lpId != 0) return lc.getString(lpId)
+        }
+        val s = state
+        s?.labels?.get(key)?.takeIf { it.isNotBlank() }?.let { return it }
+        s?.labels?.get("n_live_$key")?.takeIf { it.isNotBlank() }?.let { return it }
+        return ""
     }
 
     // ---- small cards for the other events ---------------------------------
@@ -995,7 +1015,7 @@ object FloatSurface : LiveSurface {
         val w = windowContext(a)
         val manager = wm ?: return false
         if (placement == null) {
-            readGeometry(w, manager, state?.rtl == true)?.let {
+            readGeometry(w, manager, LiveText.isUiRtl(a))?.let {
                 placement = CutoutGeometry.place(it)
                 screenW = it.widthPx
                 screenH = it.heightPx
@@ -1004,11 +1024,7 @@ object FloatSurface : LiveSurface {
         val p = placement ?: return false
         val themed = com.pixelcallai.streamer.AppLook.wrap(w)
         val v = LayoutInflater.from(themed).inflate(R.layout.ov_event_card, null)
-        v.layoutDirection = when (state?.rtl) {
-            true -> View.LAYOUT_DIRECTION_RTL
-            false -> View.LAYOUT_DIRECTION_LTR
-            null -> w.resources.configuration.layoutDirection
-        }
+        v.layoutDirection = if (LiveText.isUiRtl(a)) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         v.findViewById<TextView>(R.id.ov_ev_title).text = e.title
         v.findViewById<TextView>(R.id.ov_ev_text).text = e.text
         v.findViewById<View>(R.id.ov_ev_close).setOnClickListener { hideEvent() }

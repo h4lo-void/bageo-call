@@ -33,7 +33,7 @@ object LiveCallHub {
     private const val TICK_MS = 1_000L
     private const val PUBLISH_GAP_MS = 100L
     private const val RING_NOTICE_ID = 48
-    private const val REPLAY_LIVE_NOTICE_ID = 49
+    private const val REPLAY_LIVE_NOTICE_ID = 50
     private const val RING_CHANNEL_ID = "bageo_ring_preview"
 
     private val lock = Any()
@@ -60,6 +60,10 @@ object LiveCallHub {
     @Volatile
     private var replayPreview = false
 
+    /** Replay only: skip Android 16 promotion to verify the non-promoted fallback route on API 36. */
+    @Volatile
+    private var replaySkipPromote = false
+
     private var ringNoticeFor: String? = null
     private var replayLiveNoticeKey: String? = null
     private var promoDismissedFor: String? = null
@@ -74,15 +78,22 @@ object LiveCallHub {
     }
 
     /** One line of the golden file, from [LiveReplayReceiver]. */
-    fun replayFrame(ctx: Context, line: String, forcePreview: Boolean) {
+    fun replayFrame(ctx: Context, line: String, forcePreview: Boolean, skipPromote: Boolean = false) {
         if (!BuildConfig.STANDALONE) return
-        ingestText(ctx, line, fromReplay = true, forcePreview = forcePreview)
+        ingestText(ctx, line, fromReplay = true, forcePreview = forcePreview, skipPromote = skipPromote)
     }
 
-    private fun ingestText(ctx: Context, text: String, fromReplay: Boolean, forcePreview: Boolean = false) {
+    private fun ingestText(
+        ctx: Context,
+        text: String,
+        fromReplay: Boolean,
+        forcePreview: Boolean = false,
+        skipPromote: Boolean = false,
+    ) {
         remember(ctx)
-        // A real frame ends any replay's forced preview.
+        // A real frame ends any replay's forced preview or skip-promote simulation.
         replayPreview = fromReplay && forcePreview
+        replaySkipPromote = fromReplay && skipPromote
         val (changed, labels) = try {
             synchronized(lock) {
                 core.ringPreviewMs = previewMs(ctx)
@@ -113,6 +124,9 @@ object LiveCallHub {
 
     /** The state on screen comes from the replay file (no call behind it). */
     fun isReplay(): Boolean = synchronized(lock) { core.replay }
+
+    /** Replay only: simulate non-promoted Android < 16 behavior on an Android 16 device. */
+    fun isReplaySkipPromote(): Boolean = isReplay() && replaySkipPromote
 
     fun addListener(l: (LiveState?) -> Unit) {
         listeners.addIfAbsent(l)
@@ -191,15 +205,24 @@ object LiveCallHub {
         if (changed) publish()
     }
 
-    /** Label [key] (no `n_live_` prefix) in the owner's language: the call's, the last `ui_labels`, then the app's own. */
+    /** Label [key] (no `n_live_` prefix) in the app's UI language first (all 72 languages are bundled), then call labels. */
     fun label(ctx: Context, key: String): String {
+        val lc = com.pixelcallai.streamer.Prefs.localized(ctx)
+        val lpId = lc.resources.getIdentifier("lp_$key", "string", ctx.packageName)
+        if (lpId != 0) return lc.getString(lpId)
+        val ovName = when (key) {
+            "note_send_failed" -> "ov_note_failed"
+            "note_dropped_stall", "note_dropped_other" -> "ov_note_dropped"
+            else -> "ov_$key"
+        }
+        val ovId = lc.resources.getIdentifier(ovName, "string", ctx.packageName)
+        if (ovId != 0) return lc.getString(ovId)
         state()?.labels?.get(key)?.takeIf { it.isNotBlank() }?.let { return it }
         try {
             NotifySettingsStore.label(NotifySettingsStore.kv(ctx), key)?.let { return it }
         } catch (_: Exception) {
         }
-        val id = ctx.resources.getIdentifier("lp_$key", "string", ctx.packageName)
-        return if (id != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(id) else key
+        return key
     }
 
     /**
@@ -338,8 +361,8 @@ object LiveCallHub {
     }
 
     /**
-     * Replay only: posts an ongoing Live Update notification for a replayed AI call so the
-     * Android 16 status-bar chip and 3-layer tap flow can be verified without a live phone call.
+     * Replay only: posts an ongoing notification for a replayed AI call so both Android 16's
+     * promoted status-bar chip and the non-promoted standard route can be verified without a live call.
      */
     private fun syncReplayLiveNotice(ctx: Context, s: LiveState?) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -353,26 +376,29 @@ object LiveCallHub {
             return
         }
         val newest = LiveText.newestLine(s!!)
-        val key = "${s.call}|${s.lines.size}|${newest?.text.orEmpty()}|${s.verdict?.headline.orEmpty()}|${s.aiSpeaking}"
+        val lang = com.pixelcallai.streamer.Prefs.appLanguage(ctx)
+        val skip = isReplaySkipPromote()
+        val key = "${s.call}|${s.lines.size}|${newest?.text.orEmpty()}|${s.verdict?.headline.orEmpty()}|${s.aiSpeaking}|$lang|$skip"
         if (replayLiveNoticeKey == key) return
         replayLiveNoticeKey = key
         try {
             val chId = NotifyPolicy.channel(ctx, NotifyEvent.AI_LIVE)
+            val uiRtl = LiveText.isUiRtl(ctx)
             val who = LiveText.callerTitle(ctx, s)
+            val status = label(ctx, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
             val recent = s.lines.filter { it.text.isNotBlank() }.takeLast(3).map { line ->
                 val speaker = label(ctx, if (line.who == Who.AI) "who_ai" else "who_caller")
-                val words = android.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(LiveText.shownText(s, line))
+                val words = android.text.BidiFormatter.getInstance(uiRtl).unicodeWrap(LiveText.shownText(s, line))
                 "$speaker · $words"
             }
-            val summaryLine = recent.lastOrNull() ?: label(ctx, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
-            val bigBody = if (recent.isNotEmpty()) recent.joinToString("\n") else summaryLine
+            val fields = LiveNoticeText.build(who, status, LiveText.verdictLine(s.verdict), recent)
             val b = NotificationCompat.Builder(ctx, chId)
                 .setSmallIcon(BageoStatusIcon.NORMAL)
                 .setColor(BageoStatusIcon.accent(ctx))
                 .addExtras(BageoStatusIcon.extras())
-                .setContentTitle(who)
-                .setContentText(summaryLine)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(bigBody))
+                .setContentTitle(fields.title)
+                .setContentText(fields.contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(fields.bigText))
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOngoing(true)
@@ -381,8 +407,13 @@ object LiveCallHub {
                 .setContentIntent(LiveIntents.quickCardPi(ctx, 620))
                 .setTimeoutAfter(60_000L)
                 .addAction(0, label(ctx, "btn_take_over"), LiveIntents.receiverPi(ctx, LiveIntents.DO_TAKE_OVER, 621))
-                .addAction(0, label(ctx, "btn_hangup"), LiveIntents.receiverPi(ctx, LiveIntents.DO_REJECT, 623))
-            LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { b.setSubText(it) }
+                .addAction(0, label(ctx, "btn_hangup"), LiveIntents.receiverPi(ctx, LiveIntents.DO_HANGUP, 623))
+            if (s.startedAtMs > 0) {
+                b.setWhen(s.startedAtMs)
+                b.setShowWhen(true)
+                b.setUsesChronometer(true)
+            }
+            fields.subText?.let { b.setSubText(it) }
             NotifyPolicy.applyVisibility(ctx, b, NotifyEvent.AI_LIVE)
             onEnhanced(NotificationEnhancers.enhance(ctx, b, s))
             val built = LiveUpdateEnhancers.promoteNotification(ctx, b.build(), s)
@@ -463,6 +494,7 @@ object LiveIntents {
     const val KEY_NOTE = "live_note"
     const val DO_NOTE = "note"
     const val DO_REJECT = "reject"
+    const val DO_HANGUP = "hangup"
     const val DO_AI_NOW = "ai_now"
     const val DO_ANSWER = "answer"
     const val DO_TAKE_OVER = "take_over"
@@ -505,6 +537,7 @@ object LiveIntents {
     /** A button of the notification or the preview: the hub action it stands for. */
     fun actionOf(what: String, note: String?): LiveAction? = when (what) {
         DO_REJECT -> LiveAction.Reject
+        DO_HANGUP -> LiveAction.Hangup
         DO_AI_NOW -> LiveAction.AiNow
         DO_ANSWER -> LiveAction.Answer
         DO_TAKE_OVER -> LiveAction.TakeOver

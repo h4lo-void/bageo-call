@@ -88,7 +88,7 @@ object VerdictBanner {
     }
 
     /** The short `vb_*` words for [tag]. Sales is the fallback for an unknown tag. */
-    fun words(ctx: android.content.Context, tag: String): String = ctx.getString(
+    fun words(ctx: android.content.Context, tag: String): String = Prefs.localized(ctx).getString(
         when (tag) {
             SCAM -> R.string.vb_scam
             STALL -> R.string.vb_stall

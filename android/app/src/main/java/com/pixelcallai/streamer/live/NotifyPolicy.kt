@@ -465,12 +465,25 @@ object NotifyPolicy {
         synchronized(lock) {
             val kv = NotifySettingsStore.kv(ctx)
             NotifySettingsStore.putLabels(kv, labels)
-            for (e in NotifyEvent.entries) {
-                val id = kv.get("n.${NotifyDefaults.eventKey(e)}.ch_id") ?: continue
-                if (nm.getNotificationChannel(id) == null) continue
-                val spec = NotifyRules.specFor(NotifySettingsStore.event(kv, e))
-                nm.createNotificationChannel(NotificationChannel(id, eventName(ctx, kv, e), spec.importance))
-            }
+            renameChannels(ctx, kv, nm)
+        }
+    }
+
+    /** App UI language changed: rename existing channels in place to the active App language. */
+    fun relocalizeChannels(ctx: Context) {
+        if (!BuildConfig.STANDALONE) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        synchronized(lock) {
+            renameChannels(ctx, NotifySettingsStore.kv(ctx), nm)
+        }
+    }
+
+    private fun renameChannels(ctx: Context, kv: NotifyKv, nm: NotificationManager) {
+        for (e in NotifyEvent.entries) {
+            val id = kv.get("n.${NotifyDefaults.eventKey(e)}.ch_id") ?: continue
+            if (nm.getNotificationChannel(id) == null) continue
+            val spec = NotifyRules.specFor(NotifySettingsStore.event(kv, e))
+            nm.createNotificationChannel(NotificationChannel(id, eventName(ctx, kv, e), spec.importance))
         }
     }
 
@@ -497,9 +510,9 @@ object NotifyPolicy {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return id
         val importance = if (id == "bageo_call_summaries") NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_HIGH
         val name = when (id) {
-            "bageo_live_call" -> resString(ctx, "sa_channel_live_call", "通話中")
-            "bageo_owner_calls" -> resString(ctx, "sa_channel_owner_calls", "重要來電與急事接聽")
-            else -> resString(ctx, "sa_channel_summaries", "AI 通話摘要")
+            "bageo_live_call" -> resString(ctx, "sa_channel_live_call", "Calls in progress")
+            "bageo_owner_calls" -> resString(ctx, "sa_channel_owner_calls", "Priority & urgent calls")
+            else -> resString(ctx, "sa_channel_summaries", "AI call summaries")
         }
         val channel = NotificationChannel(id, name, importance)
         if (e == NotifyEvent.AI_LIVE) {
@@ -634,8 +647,10 @@ object NotifyPolicy {
 
     internal fun eventName(ctx: Context, kv: NotifyKv, e: NotifyEvent): String {
         val k = NotifyDefaults.eventKey(e)
+        val localized = resString(ctx, "np_evt_$k", "")
+        if (localized.isNotBlank()) return localized
         NotifySettingsStore.label(kv, "evt_$k")?.let { return it }
-        return resString(ctx, "np_evt_$k", FALLBACK_NAMES.getValue(e))
+        return FALLBACK_NAMES.getValue(e)
     }
 
     private fun resString(ctx: Context, name: String, fallback: String): String = try {

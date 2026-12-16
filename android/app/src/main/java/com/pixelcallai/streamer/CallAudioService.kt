@@ -31,10 +31,13 @@ import com.pixelcallai.streamer.live.FloatEvents
 import com.pixelcallai.streamer.live.HeadsUp
 import com.pixelcallai.streamer.live.LiveAlert
 import com.pixelcallai.streamer.live.LiveCallHub
+import com.pixelcallai.streamer.live.LiveCallRoute
 import com.pixelcallai.streamer.live.LiveIntents
+import com.pixelcallai.streamer.live.LiveNoticeText
 import com.pixelcallai.streamer.live.LivePhase
 import com.pixelcallai.streamer.live.LiveState
 import com.pixelcallai.streamer.live.LiveText
+import com.pixelcallai.streamer.live.LiveUpdateEnhancers
 import com.pixelcallai.streamer.live.LocalNotices
 import com.pixelcallai.streamer.live.NotificationEnhancers
 import com.pixelcallai.streamer.live.NotifyEvent
@@ -180,6 +183,7 @@ class CallAudioService : Service() {
     private var liveNoticePosted = false
     /** The AI's call notice has been posted once in this call (its one alert is used up). */
     @Volatile private var liveAlerted = false
+    @Volatile private var callStartedAtMs = 0L
     private var liveAlertToRun = LiveAlert.NONE
     private var liveHeadsUpTitle = ""
     private var liveHeadsUpText = ""
@@ -1955,6 +1959,7 @@ class CallAudioService : Service() {
             val next = sessionGeneration.incrementAndGet()
             mediaCallInstance.set(callInstanceId)
             callActive = true
+            callStartedAtMs = System.currentTimeMillis()
             liveAlerted = false
             VerdictBanner.begin()
             localWaitPlayedThisCall = false
@@ -3159,7 +3164,7 @@ class CallAudioService : Service() {
         val channelId = NotifyPolicy.legacyChannel(
             this,
             "call_stream_info",
-            getString(R.string.channel_info),
+            lc.getString(R.string.channel_info),
             NotificationManager.IMPORTANCE_LOW,
         )
         val n = NotificationCompat.Builder(this, channelId)
@@ -3202,6 +3207,7 @@ class CallAudioService : Service() {
                 captureJob == null && sessionJob == null && pendingOutboundCallId == null
             rangUnanswered = answerScheduled && !callActive
             callActive = false
+            callStartedAtMs = 0L
             liveAlerted = false
             liveAlertToRun = LiveAlert.NONE
             cancelLiveHeadsUp()
@@ -3441,7 +3447,7 @@ class CallAudioService : Service() {
             nm.cancel(NOTIF_ID)
             return
         }
-        val body = text ?: getString(R.string.notification_text_armed)
+        val body = text ?: Prefs.localized(this).getString(R.string.notification_text_armed)
         val alertedBefore = liveAlerted
         try {
             nm.notify(NOTIF_ID, buildNotification(body))
@@ -3452,7 +3458,7 @@ class CallAudioService : Service() {
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
         if (callActive && !ownerHandlingCallFlag) {
-            com.pixelcallai.streamer.live.LiveUpdateEnhancers.onLiveNoticePosted(this)
+            LiveUpdateEnhancers.onLiveNoticePosted(this)
         }
         runLiveAlert()
     }
@@ -3550,10 +3556,11 @@ class CallAudioService : Service() {
     private var postedGap: AnswerReadiness.Gap? = null
 
     private fun buildNotification(text: String, callStyle: Boolean = true): Notification {
+        val lc = Prefs.localized(this)
         val channelId = NotifyPolicy.legacyChannel(
             this,
             "call_stream_silent",
-            getString(R.string.channel_service),
+            lc.getString(R.string.channel_service),
             NotificationManager.IMPORTANCE_MIN,
         )
         val pi = PendingIntent.getActivity(
@@ -3565,8 +3572,8 @@ class CallAudioService : Service() {
         val enabled = Prefs.isAiCallEnabled(this)
         if (!BuildConfig.STANDALONE) {
             return NotificationCompat.Builder(this, channelId)
-                .setContentTitle(getString(R.string.notification_title))
-                .setContentText(if (enabled) text else getString(R.string.notification_text_normal))
+                .setContentTitle(lc.getString(R.string.notification_title))
+                .setContentText(if (enabled) text else lc.getString(R.string.notification_text_normal))
                 .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -3589,27 +3596,33 @@ class CallAudioService : Service() {
         }
         postedGap = gap
         val title = when {
-            inAiCall -> standaloneString("sa_notif_ai_call_title", "AI 正在通話中")
-            ownerOnCall -> standaloneString("sa_notif_owner_call_title", "通話中（本人接聽）")
+            inAiCall -> standaloneString("sa_notif_ai_call_title", "AI on call")
+            ownerOnCall -> standaloneString("sa_notif_owner_call_title", "On call (Owner)")
             enabled && gap != AnswerReadiness.Gap.NONE ->
-                standaloneString("sa_call_notready_title", "AI 接聽尚未就緒")
-            enabled -> standaloneString("sa_call_idle_title", "AI 接聽已開啟")
-            else -> getString(R.string.notification_text_normal)
+                standaloneString("sa_call_notready_title", "AI answering isn't ready")
+            enabled -> standaloneString("sa_call_idle_title", "AI answering is on")
+            else -> lc.getString(R.string.notification_text_normal)
         }
-        val callerKnown = activeTakeoverCallerName.ifBlank { activeTakeoverCaller }
-            .ifBlank { currentCallerId() }
+        val rawCallerNumber = activeTakeoverCaller.ifBlank { currentCallerId() }
+        val simIso = Prefs.lastSimCountry(this).ifBlank { null }
+        val formattedCallerNumber = if (rawCallerNumber.isNotBlank()) {
+            LiveText.formatNumber(rawCallerNumber, simIso, simIso)
+        } else {
+            ""
+        }
+        val callerKnown = activeTakeoverCallerName.ifBlank { formattedCallerNumber }
         val callerLabel = callerKnown.ifBlank { text }
         val contentText = when {
             live -> callerLabel
             enabled && gap != AnswerReadiness.Gap.NONE -> when (gap) {
-                AnswerReadiness.Gap.MODULE -> standaloneString("sa_call_notready_module", "模組尚未運作")
-                AnswerReadiness.Gap.PERMISSIONS -> standaloneString("sa_call_notready_perms", "缺少通話權限")
-                AnswerReadiness.Gap.DIALER -> standaloneString("sa_call_notready_dialer", "還不是預設電話 App")
-                AnswerReadiness.Gap.SCREENING -> standaloneString("sa_call_notready_screening", "還不是來電過濾 App")
-                else -> standaloneString("sa_call_notready_key", "還沒填 AI 金鑰")
+                AnswerReadiness.Gap.MODULE -> standaloneString("sa_call_notready_module", "The module isn't running")
+                AnswerReadiness.Gap.PERMISSIONS -> standaloneString("sa_call_notready_perms", "Call permissions are missing")
+                AnswerReadiness.Gap.DIALER -> standaloneString("sa_call_notready_dialer", "Bageo isn't the default phone app")
+                AnswerReadiness.Gap.SCREENING -> standaloneString("sa_call_notready_screening", "Bageo isn't the call screening app")
+                else -> standaloneString("sa_call_notready_key", "No AI key yet")
             }
-            enabled -> standaloneString("sa_call_idle_text", "來電會先由 AI 接聽")
-            else -> getString(R.string.notification_text_normal)
+            enabled -> standaloneString("sa_call_idle_text", "AI answers your calls first")
+            else -> lc.getString(R.string.notification_text_normal)
         }
         val persistentIdle = Prefs.isStandalonePersistentNotif(this)
         // The call this notice is about: its buttons act on that call only.
@@ -3620,20 +3633,31 @@ class CallAudioService : Service() {
         } else {
             null
         }
-        val liveLine = liveState?.let { s ->
-            LiveText.newestLine(s)?.let { line ->
-                val speaker = LiveCallHub.label(this, if (line.who == com.pixelcallai.streamer.live.Who.AI) "who_ai" else "who_caller")
-                val words = android.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(LiveText.shownText(s, line))
-                "$speaker · $words"
-            }
+        val uiRtl = LiveText.isUiRtl(this)
+        val liveRecentLines = liveState?.let { s ->
+            s.lines.filter { (it.who == com.pixelcallai.streamer.live.Who.CALLER || it.who == com.pixelcallai.streamer.live.Who.AI) && it.text.isNotBlank() }
+                .takeLast(3)
+                .map { line ->
+                    val speaker = LiveCallHub.label(this, if (line.who == com.pixelcallai.streamer.live.Who.AI) "who_ai" else "who_caller")
+                    val words = android.text.BidiFormatter.getInstance(uiRtl).unicodeWrap(LiveText.shownText(s, line))
+                    "$speaker · $words"
+                }
+        }.orEmpty()
+        val aiWho = liveState?.let { LiveText.callerTitle(this, it) }?.ifBlank { null } ?: callerKnown.ifBlank { title }
+        val aiStatus = if (liveState != null) {
+            LiveCallHub.label(this, if (liveState.aiSpeaking) "ai_speaking" else "ai_listening")
+        } else {
+            title
         }
+        val aiVerdict = liveState?.let { LiveText.verdictLine(it.verdict) }.orEmpty()
+        val aiFields = LiveNoticeText.build(aiWho, aiStatus, aiVerdict, liveRecentLines)
         val contentPi = if (liveState != null) {
             LiveIntents.quickCardPi(this, 302)
         } else if (ownerOnCall) {
             PendingIntent.getActivity(
                 this,
                 300,
-                ownerCallIntent("in_call", callerKnown, activeTakeoverCallerName, "", "", noticeInstance),
+                ownerCallIntent("in_call", rawCallerNumber, activeTakeoverCallerName, "", "", noticeInstance),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         } else {
@@ -3653,13 +3677,13 @@ class CallAudioService : Service() {
         if (liveAlert.alert) {
             liveAlertToRun = liveAlert
             liveHeadsUpTitle = title
-            liveHeadsUpText = callerLabel
+            liveHeadsUpText = if (inAiCall) aiFields.title else callerLabel
         }
         // With a heads-up notice the ongoing one stays quiet: the extra notice carries the sound.
         val ongoingAlert = liveAlert.alert && !liveAlert.quietOngoing
         val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
-            .setContentTitle(title)
-            .setContentText(contentText)
+            .setContentTitle(if (inAiCall) aiFields.title else title)
+            .setContentText(if (inAiCall) aiFields.contentText else contentText)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentIntent(contentPi)
             .setOngoing(true)
@@ -3672,6 +3696,12 @@ class CallAudioService : Service() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 // A group of its own: never bundled (and folded away) with the call summaries.
                 .setGroup(LIVE_CALL_GROUP)
+            val started = liveState?.startedAtMs?.takeIf { it > 0 } ?: callStartedAtMs
+            if (started > 0) {
+                builder.setWhen(started)
+                builder.setShowWhen(true)
+                builder.setUsesChronometer(true)
+            }
         }
 
         if (!live && !persistentIdle) {
@@ -3679,48 +3709,62 @@ class CallAudioService : Service() {
         }
 
         val hangupPi = serviceActionPi(ACTION_OWNER_HANGUP, 102, instanceId = noticeInstance)
-        if (live && callStyle && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12+: a call notification like the phone's own, kept on top and open,
-            // with the system's hang-up button; "take over" is the extra button.
+        val route = LiveCallRoute.decide(
+            LiveCallRoute.Inputs(
+                sdk = Build.VERSION.SDK_INT,
+                promoted = LiveUpdateEnhancers.lastPromoted,
+                style = NotifyPolicy.settings(this).events[NotifyEvent.AI_LIVE]?.style.orEmpty(),
+                canDrawOverlay = false,
+            ),
+        )
+        val useCallStyle = live && callStyle && route.ongoingStyle == LiveCallRoute.OngoingStyle.CALL_STYLE
+        if (useCallStyle) {
+            // Android 12+: standard CallStyle ongoing notification with system Hang up button.
+            val personName = if (inAiCall) aiFields.title else callerKnown.ifBlank { title }
             val person = androidx.core.app.Person.Builder()
-                .setName(callerKnown.ifBlank { title })
+                .setName(personName)
                 .setImportant(true)
                 .build()
             builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangupPi))
-            // The caller is already the call style's title; the line under it says who is talking
-            // (with the live preview: the newest line, translated when translating is on).
-            builder.setContentText(liveLine ?: title)
             if (inAiCall) {
+                builder.setContentText(aiFields.contentText)
+                aiFields.subText?.let { builder.setSubText(it) }
                 builder.addAction(
                     android.R.drawable.ic_menu_call,
-                    standaloneString("sa_btn_takeover", "我來接聽"),
-                    takeoverScreenPi(101, "", callerKnown, noticeInstance),
+                    standaloneString("sa_btn_takeover", "Take over"),
+                    takeoverScreenPi(101, "", rawCallerNumber, noticeInstance),
                 )
                 liveState?.let { addLiveActions(builder, it) }
+            } else {
+                builder.setContentText(title)
             }
         } else if (inAiCall) {
-            if (liveLine != null) builder.setContentText(liveLine)
+            // Below Android 12 (or CallStyle fallback): standard ongoing notification + BigTextStyle.
+            builder.setContentTitle(aiFields.title)
+            builder.setContentText(aiFields.contentText)
+            aiFields.subText?.let { builder.setSubText(it) }
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(aiFields.bigText))
             builder.addAction(
                 android.R.drawable.ic_menu_call,
-                standaloneString("sa_btn_takeover", "我來接聽"),
-                takeoverScreenPi(101, "", callerKnown, noticeInstance),
+                standaloneString("sa_btn_takeover", "Take over"),
+                takeoverScreenPi(101, "", rawCallerNumber, noticeInstance),
             )
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                standaloneString("sa_btn_hangup", "掛斷"),
+                standaloneString("sa_btn_hangup", "Hang up"),
                 hangupPi,
             )
             liveState?.let { addLiveActions(builder, it) }
         } else if (ownerOnCall) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                standaloneString("sa_btn_hangup", "掛斷"),
+                standaloneString("sa_btn_hangup", "Hang up"),
                 hangupPi,
             )
         } else if (enabled && persistentIdle) {
             builder.addAction(
                 android.R.drawable.ic_menu_revert,
-                standaloneString("sa_btn_switch_normal", "切為一般手機"),
+                standaloneString("sa_btn_switch_normal", "Normal phone"),
                 serviceActionPi(ACTION_SWITCH_TO_NORMAL, 103),
             )
         }
@@ -3735,18 +3779,18 @@ class CallAudioService : Service() {
         }
         val built = builder.build()
         return if (liveState != null) {
-            com.pixelcallai.streamer.live.LiveUpdateEnhancers.promoteNotification(this, built, liveState)
+            LiveUpdateEnhancers.promoteNotification(this, built, liveState)
         } else {
             built
         }
     }
 
     /**
-     * The live preview's parts of the AI's call notice: the verdict under the line, "Tell the
-     * AI" (a reply box, also on the lock screen once unlocked) and "View call".
+     * The live preview's parts of the AI's call notice: "Tell the AI" (RemoteInput reply box,
+     * also usable from the lock screen once unlocked). Tapping the notice itself opens Layer 2
+     * ([CallQuickCardActivity]) -> Layer 3 ([CallPreviewActivity]).
      */
     private fun addLiveActions(builder: NotificationCompat.Builder, s: LiveState) {
-        LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { builder.setSubText(it) }
         val reply = androidx.core.app.RemoteInput.Builder(LiveIntents.KEY_NOTE)
             .setLabel(LiveCallHub.label(this, "note_hint_reply"))
             .build()
@@ -3760,11 +3804,6 @@ class CallAudioService : Service() {
             .setShowsUserInterface(false)
             .build()
         builder.addAction(tell)
-        builder.addAction(
-            android.R.drawable.ic_menu_view,
-            LiveCallHub.label(this, "btn_view"),
-            LiveIntents.previewPi(this, 105),
-        )
     }
 
     /** Channel of the notification while a call is in progress: high importance, silent. */
@@ -4140,7 +4179,9 @@ class CallAudioService : Service() {
      * and gets the banner back once it does not (not while the screen is off).
      */
     private fun relocalizeNotices() {
+        NotifyPolicy.relocalizeChannels(this)
         if (Prefs.isAiCallEnabled(this) || callActive) updateNotification()
+        LiveCallHub.refresh()
         ownerNotice?.let { postOwnerNotice(it, ownerNoticeQuiet, relabel = true) }
         val shown = try {
             getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == NOTIF_INFO_ID } == true
@@ -4175,18 +4216,20 @@ class CallAudioService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val display = callerName.ifBlank { callerId }.ifBlank { "來電" }
+        val display = callerName.ifBlank {
+            if (callerId.isNotBlank()) LiveText.formatNumber(callerId, Prefs.lastSimCountry(this).ifBlank { null }) else ""
+        }.ifBlank { standaloneString("sa_incoming_title", "Incoming call") }
         // The AI cannot take calls now: the call just rings for the owner (no "important call", no "hand to AI").
         val aiUnavailable = mode != "urgent_prompt" && CallScreenRules.isAiUnavailable(reason)
         val titlePrefix = when {
-            mode == "urgent_prompt" -> standaloneString("sa_notif_urgent_title", "緊急來電")
-            aiUnavailable -> getString(R.string.owner_ring_ai_unavailable)
-            else -> standaloneString("sa_notif_whitelist_title", "重要來電")
+            mode == "urgent_prompt" -> standaloneString("sa_notif_urgent_title", "Urgent call")
+            aiUnavailable -> Prefs.localized(this).getString(R.string.owner_ring_ai_unavailable)
+            else -> standaloneString("sa_notif_whitelist_title", "Priority call")
         }
         val urgent = mode == "urgent_prompt"
         val body = when {
             urgent && reason.isNotBlank() -> reason
-            callerId.isNotBlank() && callerId != display -> callerId
+            callerId.isNotBlank() && callerId != display -> LiveText.formatNumber(callerId, Prefs.lastSimCountry(this).ifBlank { null })
             else -> null
         }
         val b = NotificationCompat.Builder(this, chId)
@@ -4207,18 +4250,18 @@ class CallAudioService : Service() {
         if (mode == "urgent_prompt") {
             b.addAction(
                 android.R.drawable.ic_menu_call,
-                standaloneString("sa_btn_takeover_now", "立刻接手"),
+                standaloneString("sa_btn_takeover_now", "Take over call"),
                 takeoverScreenPi(201, urgentId, callerId, instanceId, callerName),
             )
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                standaloneString("sa_btn_let_ai_handle", "讓 AI 請他留話"),
+                standaloneString("sa_btn_let_ai_handle", "Let AI take a message"),
                 serviceActionPi(ACTION_DECLINE_URGENT, 202, urgentId),
             )
         } else {
             b.addAction(
                 android.R.drawable.ic_menu_call,
-                standaloneString("sa_btn_answer", "接聽"),
+                standaloneString("sa_btn_answer", "Answer"),
                 OwnerRing.callScreenAction(
                     this,
                     203,
@@ -4232,13 +4275,13 @@ class CallAudioService : Service() {
             if (!aiUnavailable) {
                 b.addAction(
                     android.R.drawable.ic_menu_manage,
-                    standaloneString("sa_btn_hand_ai", "交給 AI"),
+                    standaloneString("sa_btn_hand_ai", "Send to AI"),
                     serviceActionPi(ACTION_WHITELIST_HAND_AI, 204, instanceId = instanceId),
                 )
             }
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                standaloneString("sa_btn_hangup", "掛斷"),
+                standaloneString("sa_btn_hangup", "Hang up"),
                 serviceActionPi(ACTION_WHITELIST_REJECT, 205, instanceId = instanceId),
             )
         }

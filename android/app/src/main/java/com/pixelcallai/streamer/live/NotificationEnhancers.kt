@@ -22,12 +22,113 @@ import java.text.BreakIterator
 
 /**
  * Block O: how the "AI is answering" notification shows at the top of the
- * screen. One standard route for every phone brand: Android 16 Live Updates
- * (promoted ongoing status-bar chip), or Bageo's own floating capsule when the
- * system is not known to show the chip. The same route on every brand.
+ * screen. One standard route for every phone brand:
+ * - Every Android version always posts one standard ongoing notification
+ *   (CallStyle on Android 12+, standard + BigTextStyle below Android 12),
+ *   with chronometer, caller, status, latest line, Take over / Hang up buttons,
+ *   and the Bageo status-bar icon.
+ * - Android 16 (API 36) additionally requests Live Updates promotion.
+ * - Bageo's own floating capsule only appears when the user chose style "float",
+ *   overlay permission is already granted, and Android 16 is not showing its
+ *   promoted status-bar chip (never two capsules, never prompts for permission).
  */
 
-/** Which top-of-screen route a call notification takes. Pure, for unit tests. */
+/** Pure route decision for an active AI call across all Android versions and phone brands. */
+object LiveCallRoute {
+    const val SDK_CALL_STYLE = 31 // Android 12 (S)
+    const val SDK_LIVE_UPDATES = 36 // Android 16 (Baklava)
+
+    enum class OngoingStyle {
+        /** Android 12+ (API 31+): NotificationCompat.CallStyle.forOngoingCall. */
+        CALL_STYLE,
+
+        /** Below Android 12 (API < 31): Standard ongoing notification with BigTextStyle. */
+        STANDARD_BIG_TEXT,
+    }
+
+    enum class TopSurface {
+        /** Android 16 promoted Live Updates status-bar chip. */
+        SYSTEM_LIVE_CHIP,
+
+        /** Bageo's own floating capsule (style "float" + overlay permission + not promoted). */
+        APP_FLOATING_CAPSULE,
+
+        /** Standard ongoing notification + status-bar icon only. */
+        NOTIFICATION_ONLY,
+    }
+
+    data class Inputs(
+        val sdk: Int,
+        val promoted: Boolean,
+        val style: String,
+        val canDrawOverlay: Boolean,
+    )
+
+    data class Decision(
+        val ongoingStyle: OngoingStyle,
+        val topSurface: TopSurface,
+        val useChronometer: Boolean,
+        val showFloatingCapsule: Boolean,
+    )
+
+    fun decide(i: Inputs): Decision {
+        val ongoingStyle = if (i.sdk >= SDK_CALL_STYLE) {
+            OngoingStyle.CALL_STYLE
+        } else {
+            OngoingStyle.STANDARD_BIG_TEXT
+        }
+        val sysChip = i.sdk >= SDK_LIVE_UPDATES && i.promoted
+        val floatCapsule = !sysChip && i.style == "float" && i.canDrawOverlay
+        val topSurface = when {
+            sysChip -> TopSurface.SYSTEM_LIVE_CHIP
+            floatCapsule -> TopSurface.APP_FLOATING_CAPSULE
+            else -> TopSurface.NOTIFICATION_ONLY
+        }
+        return Decision(
+            ongoingStyle = ongoingStyle,
+            topSurface = topSurface,
+            useChronometer = true,
+            showFloatingCapsule = floatCapsule,
+        )
+    }
+}
+
+/** Shared text layout for the ongoing AI call notification (both CallStyle and BigTextStyle). */
+object LiveNoticeText {
+    data class Fields(
+        val title: String,
+        val subText: String?,
+        val contentText: String,
+        val bigText: String,
+    )
+
+    fun build(who: String, status: String, verdict: String, recentLines: List<String>): Fields {
+        val cleanWho = who.trim()
+        val cleanStatus = status.trim()
+        val cleanVerdict = verdict.trim()
+        val lines = recentLines.map { it.trim() }.filter { it.isNotEmpty() }
+        val subText = when {
+            cleanVerdict.isNotEmpty() -> cleanVerdict
+            lines.isNotEmpty() && cleanStatus.isNotEmpty() -> cleanStatus
+            else -> null
+        }
+        val contentText = lines.lastOrNull() ?: cleanStatus
+        val bigText = when {
+            lines.isNotEmpty() && cleanVerdict.isNotEmpty() && cleanStatus.isNotEmpty() ->
+                "$cleanStatus\n${lines.joinToString("\n")}"
+            lines.isNotEmpty() -> lines.joinToString("\n")
+            else -> cleanStatus
+        }
+        return Fields(
+            title = cleanWho.ifEmpty { cleanStatus },
+            subText = subText,
+            contentText = contentText,
+            bigText = bigText,
+        )
+    }
+}
+
+/** Which top-of-screen promotion state Android 16's Live Updates has. Pure, for unit tests. */
 object LiveUpdateRoute {
     data class Inputs(
         val sdk: Int,
@@ -42,7 +143,7 @@ object LiveUpdateRoute {
         val promoted: Boolean,
     )
 
-    const val SDK_LIVE_UPDATES = 36
+    const val SDK_LIVE_UPDATES = LiveCallRoute.SDK_LIVE_UPDATES
 
     fun plan(i: Inputs): Plan {
         val liveUpdate = i.sdk >= SDK_LIVE_UPDATES && !i.promoDismissed
@@ -83,6 +184,7 @@ object FloatRules {
         val bageoOnScreen: Boolean,
         val promoted: Boolean,
         val cardOpen: Boolean,
+        val sdk: Int = LiveCallRoute.SDK_LIVE_UPDATES,
     )
 
     fun decide(i: Inputs): Show {
@@ -91,8 +193,15 @@ object FloatRules {
         // Locked: the lock-screen notification takes over. Bageo open: its own screen shows the call.
         if (!i.canDraw || i.locked || i.bageoOnScreen) return Show.NONE
         if (i.cardOpen) return Show.CARD
-        // The system chip is the capsule; tapping it opens the card.
-        return if (i.promoted) Show.NONE else Show.CAPSULE
+        val route = LiveCallRoute.decide(
+            LiveCallRoute.Inputs(
+                sdk = i.sdk,
+                promoted = i.promoted,
+                style = i.style,
+                canDrawOverlay = i.canDraw,
+            ),
+        )
+        return if (route.showFloatingCapsule) Show.CAPSULE else Show.NONE
     }
 }
 
@@ -301,6 +410,7 @@ object LiveUpdateEnhancers {
     fun promoteNotification(ctx: Context, n: Notification, s: LiveState): Notification {
         if (!BuildConfig.STANDALONE || Build.VERSION.SDK_INT < LiveUpdateRoute.SDK_LIVE_UPDATES) return n
         if (s.phase != LivePhase.AI_ANSWERING) return n
+        if (LiveCallHub.isReplaySkipPromote()) return n
         if (synchronized(lock) { dismissedCall == s.call }) return n
         val app = ctx.applicationContext ?: ctx
         val shortText = LiveChipText.shortCriticalText(
@@ -329,6 +439,10 @@ object LiveUpdateEnhancers {
     /** Called right after posting an ongoing AI call notification so promotion status is read back quickly. */
     fun onLiveNoticePosted(ctx: Context) {
         if (!BuildConfig.STANDALONE || Build.VERSION.SDK_INT < LiveUpdateRoute.SDK_LIVE_UPDATES) return
+        if (LiveCallHub.isReplaySkipPromote()) {
+            lastPromoted = false
+            return
+        }
         val app = ctx.applicationContext ?: ctx
         for (delayMs in longArrayOf(200L, 900L, 1_700L)) {
             main.postDelayed({ refreshPromoted(app) }, delayMs)
@@ -339,8 +453,10 @@ object LiveUpdateEnhancers {
     fun refreshPromoted(ctx: Context): Boolean {
         val app = ctx.applicationContext ?: ctx
         val s = LiveCallHub.state()
-        if (s == null || s.phase != LivePhase.AI_ANSWERING) {
+        if (s == null || s.phase != LivePhase.AI_ANSWERING || LiveCallHub.isReplaySkipPromote()) {
+            val changed = lastPromoted
             lastPromoted = false
+            if (changed) onPromotedChanged?.invoke()
             return false
         }
         val seen = promotedSeen(app, force = true)
@@ -377,8 +493,15 @@ object LiveUpdateEnhancers {
         }
         ensureReceiver(ctx)
         addTellAi(ctx, b, s)
-        val canPost = canPostPromoted(ctx)
-        val promoDismissed = synchronized(lock) { dismissedCall == s.call }
+        // Every Android version shows the live call chronometer on the ongoing notification.
+        if (s.startedAtMs > 0) {
+            b.setWhen(s.startedAtMs)
+            b.setShowWhen(true)
+            b.setUsesChronometer(true)
+        }
+        val skipPromote = LiveCallHub.isReplaySkipPromote()
+        val canPost = if (skipPromote) false else canPostPromoted(ctx)
+        val promoDismissed = skipPromote || synchronized(lock) { dismissedCall == s.call }
         if (Build.VERSION.SDK_INT >= LiveUpdateRoute.SDK_LIVE_UPDATES && !promoDismissed && canPost == true) {
             synchronized(lock) {
                 if (promoRequestedCall != s.call) {
@@ -392,8 +515,8 @@ object LiveUpdateEnhancers {
                 sdk = Build.VERSION.SDK_INT,
                 promoDismissed = promoDismissed,
                 canPostPromoted = canPost,
-                promotedSeen = promotedSeen(ctx),
-                pendingPromotion = isPendingPromotion(s.call),
+                promotedSeen = if (skipPromote) false else promotedSeen(ctx),
+                pendingPromotion = if (skipPromote) false else isPendingPromotion(s.call),
             ),
         )
         if (plan.liveUpdate) {
@@ -411,11 +534,6 @@ object LiveUpdateEnhancers {
             b.setOngoing(true)
             b.setColorized(false)
             b.setGroupSummary(false)
-            if (s.startedAtMs > 0) {
-                b.setWhen(s.startedAtMs)
-                b.setShowWhen(true)
-                b.setUsesChronometer(true)
-            }
             b.setDeleteIntent(broadcast(ctx, ACTION_PROMO_DISMISSED, 7101, s.call))
         }
         lastPromoted = plan.promoted
@@ -448,9 +566,9 @@ object LiveUpdateEnhancers {
         b.addAction(action)
     }
 
-    /** Bageo's label in the owner's language, then the app's nine languages. */
+    /** Follows the app's UI language first (all 72 languages are bundled), then falls back to call labels. */
     private fun label(ctx: Context, s: LiveState, key: String): String =
-        s.labels[key]?.takeIf { it.isNotBlank() } ?: res(ctx, "lp_$key").ifEmpty { res(ctx, "ov_$key") }
+        res(ctx, "lp_$key").ifEmpty { res(ctx, "ov_$key") }.ifEmpty { s.labels[key].orEmpty() }
 
     private fun broadcast(ctx: Context, action: String, code: Int, call: String): PendingIntent =
         PendingIntent.getBroadcast(
@@ -529,8 +647,9 @@ object LiveUpdateEnhancers {
     }
 
     private fun res(ctx: Context, name: String): String = try {
-        val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
-        if (id != 0) ctx.getString(id) else ""
+        val lc = com.pixelcallai.streamer.Prefs.localized(ctx)
+        val id = lc.resources.getIdentifier(name, "string", ctx.packageName)
+        if (id != 0) lc.getString(id) else ""
     } catch (_: Exception) {
         ""
     }

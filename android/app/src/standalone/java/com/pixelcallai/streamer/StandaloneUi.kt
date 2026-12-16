@@ -2098,9 +2098,11 @@ class StandaloneUi(private val activity: Activity) {
             if (!s.contains('|')) return@evaluateJavascript
             val mode = s.substringBefore('|')
             val lang = s.substringAfter('|')
+            val langChanged = Prefs.appLanguage(activity) != lang.trim().take(35)
             Prefs.setAppThemeMode(activity, mode)
             Prefs.setAppLanguage(activity, lang)
             AppLook.applySplashTheme(activity)
+            if (langChanged) CallAudioService.relocalizeNotices(activity)
         }
     }
 
