@@ -846,7 +846,13 @@ dialog.acts form{padding:8px 0 0}
 .nset-row .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
 /* a moment: its name, and under it how it notifies now */
 .nset-row .nset-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--text)}
-.nset-row .nset-txt b{font-weight:400;font-size:16px}
+.nset-row .nset-txt b{font-weight:500;font-size:16px;overflow-wrap:anywhere}
+#nsetRoot .gl{font-size:14px;font-weight:500;color:var(--accent);margin-block:24px 4px}
+#nsetRoot .list.bgroup{background:transparent;border:0;box-shadow:none;border-radius:0}
+#nsetRoot .nset-row{min-height:68px;border:0;padding-block:12px}
+#nsetRoot .nset-row[data-enabled="false"] .nset-txt b{color:var(--muted)}
+.nset-row .nset-txt{line-height:1.42}
+.nset-row .ic{flex:none}
 .nset-row .nset-txt small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
 .nset-sys{margin-top:8px}
 dialog .nset-sys{display:flex;margin-top:12px}
@@ -855,7 +861,9 @@ dialog .nset-sys{display:flex;margin-top:12px}
 .nset-st{display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;line-height:1.25;text-align:center;cursor:pointer}
 .nset-st .mini{width:min(66px,100%);height:114px;border-radius:14px;border:1.5px solid var(--line);background:var(--fill);position:relative;overflow:hidden;transition:box-shadow .2s var(--ease),border-color .2s var(--ease),transform .25s var(--ease)}
 .nset-st:active .mini{transform:scale(.95)}
-.nset-st[aria-checked=true]{color:var(--text);font-weight:600}
+.nset-st[aria-checked=true]{color:var(--accent);font-weight:600}
+.nset-st[aria-checked=true] .mini::after{content:"";position:absolute;inset-inline-end:5px;bottom:5px;width:15px;height:15px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--sheet)}
+.nset-st[aria-checked=true] .mini::before{content:"";position:absolute;z-index:1;inset-inline-end:10px;bottom:9px;width:4px;height:7px;border:solid var(--sheet);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .nset-st[aria-checked=true] .mini{border-color:var(--accent);box-shadow:0 0 0 1.5px var(--accent)}
 .nset-st .mini-full{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
 .nset-st .mini-full b{width:30px;height:5px;border-radius:3px;background:var(--line-strong)}
@@ -10904,7 +10912,8 @@ window.__bageoHandleBack = function () {
 // <!-- batch4:notify -->
 (function () {
   const CALL_EVENTS = ["ai_live", "important_call", "urgent", "scam", "summary"];
-  const OTHER_EVENTS = ["errand_result", "ai_question", "reminder"];
+  // Keep saved reminder preferences, but there is no local reminder producer yet.
+  const OTHER_EVENTS = ["errand_result", "ai_question"];
   const STYLES = ["full", "float", "banner", "tray"];
   const DEF_EVENTS = {
     ai_live: { on: true, style: "float", sound: false, vibrate: false, lock: "system" },
@@ -11002,6 +11011,8 @@ window.__bageoHandleBack = function () {
     return h("button", {
       type: "button",
       class: "nset-row",
+
+      "data-enabled": String(!!cfg.on),
       onclick: () => openEventDlg(evKey),
     },
       h("span", { class: "nset-txt" },

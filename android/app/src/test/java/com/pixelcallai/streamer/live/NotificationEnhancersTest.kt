@@ -23,7 +23,8 @@ class NotificationEnhancersTest {
         protocol: Int = 0,
         canShow: Boolean? = null,
         vivo: Boolean? = null,
-    ) = IslandRoute.Inputs(sdk, maker, brand, vendor, dismissed, canPost, seen, protocol, canShow, vivo)
+        pending: Boolean = false,
+    ) = IslandRoute.Inputs(sdk, maker, brand, vendor, dismissed, canPost, seen, protocol, canShow, vivo, pending)
 
     @Test
     fun live_updates_need_android_16_and_count_only_when_read_back() {
@@ -36,8 +37,68 @@ class NotificationEnhancersTest {
         assertFalse(asked.promoted)
 
         assertTrue(IslandRoute.plan(inputs(seen = true)).promoted)
+        assertTrue(IslandRoute.plan(inputs(seen = false, pending = true)).promoted)
         assertFalse(IslandRoute.plan(inputs(seen = true, canPost = false)).promoted)
+        assertFalse(IslandRoute.plan(inputs(seen = false, canPost = false, pending = true)).promoted)
         assertFalse(IslandRoute.plan(inputs(seen = true, canPost = null)).promoted)
+    }
+
+    @Test
+    fun short_critical_text_fits_android_16_chip_in_many_scripts() {
+        fun state(name: String, verdict: LiveVerdict? = null) = LiveState(
+            call = "c1",
+            recordId = "r1",
+            instanceId = 1L,
+            phase = LivePhase.AI_ANSWERING,
+            mode = "ai",
+            callerNumber = "0912 345 678",
+            callerName = name,
+            region = null,
+            kind = null,
+            last = null,
+            lines = emptyList(),
+            verdict = verdict,
+            aiSpeaking = true,
+            startedAtMs = 1_000L,
+            ringEndsAtMs = 0L,
+            ownerLang = "zh-TW",
+            rtl = false,
+            labels = emptyMap(),
+            translateActive = false,
+            translateDismissed = false,
+            notes = emptyList(),
+            noteNotice = null,
+        )
+        // Unknown caller name falls back to AI label.
+        assertEquals("AI", LiveChipText.shortCriticalText(state(""), "AI", "疑似詐騙"))
+        // High/medium scam verdict overrides caller name for immediate warning.
+        val scam = LiveVerdict("scam", null, "Scam", null, "high", false, false)
+        assertEquals("疑似詐騙", LiveChipText.shortCriticalText(state("王小明", scam), "AI", "疑似詐騙"))
+        assertEquals("Scam", LiveChipText.shortCriticalText(state("Alexander", scam), "AI", "Scam"))
+        // Low-confidence scam keeps caller name.
+        val lowScam = LiveVerdict("scam", null, "Scam", null, "low", false, false)
+        assertEquals("王小明", LiveChipText.shortCriticalText(state("王小明", lowScam), "AI", "疑似詐騙"))
+        // Multi-script names never exceed 7 graphemes or split clusters.
+        for (sample in listOf(
+            "王小明先生來電",
+            "Alexander Hamilton",
+            "김민준님전화",
+            "ヤマダタロウ",
+            "Александр",
+            "Αλέξανδρος",
+            "محمد عبدالله",
+            "שָׁלוֹם עוֹלָם",
+            "नमस्ते जी",
+            "สวัสดีครับผม",
+            "👨\u200D👩\u200D👧\u200D👦Family",
+            "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301",
+        )) {
+            val out = LiveChipText.shortCriticalText(state(sample), "AI", "Scam")
+            assertTrue(sample, out.isNotEmpty())
+            assertTrue(sample, Graphemes.count(out) <= 7)
+            assertTrue(sample, sample.startsWith(out))
+            assertWholeGraphemes(sample, out)
+        }
     }
 
     @Test

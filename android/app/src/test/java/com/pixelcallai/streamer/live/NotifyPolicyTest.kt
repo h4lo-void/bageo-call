@@ -11,6 +11,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotifyPolicyTest {
+    @Test
+    fun summary_retries_match_only_the_same_call_and_kind() {
+        val tag = LocalNotices.summaryTag(NotifyEvent.SUMMARY, "demo-a")
+        assertTrue(tag != null && !tag.contains("demo-a"))
+        assertEquals(tag, LocalNotices.summaryTag(NotifyEvent.SUMMARY, "demo-a"))
+        assertNotEquals(tag, LocalNotices.summaryTag(NotifyEvent.SUMMARY, "demo-b"))
+        assertNotEquals(tag, LocalNotices.summaryTag(NotifyEvent.SCAM, "demo-a"))
+        assertNull(LocalNotices.summaryTag(NotifyEvent.SUMMARY, " "))
+        assertNull(LocalNotices.summaryTag(NotifyEvent.AI_QUESTION, "demo-a"))
+    }
+
+    @Test
+    fun replaced_summary_channel_waits_until_its_last_notice_is_gone() {
+        val kv = MemoryNotifyKv()
+        val old = NotifyRules.channelId(NotifyEvent.SUMMARY, "demo", 1)
+        NotifyRules.setLegacyLeft(kv, listOf(old))
+        assertEquals(emptyList<String>() to listOf(old), NotifyRules.legacyPurgePlan(kv, null))
+        assertEquals(emptyList<String>() to listOf(old), NotifyRules.legacyPurgePlan(kv, setOf(old)))
+        assertEquals(listOf(old) to emptyList<String>(), NotifyRules.legacyPurgePlan(kv, emptySet()))
+    }
+
     private fun event(kv: NotifyKv, e: NotifyEvent) = NotifySettingsStore.event(kv, e)
 
     @Test

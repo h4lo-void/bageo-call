@@ -3451,6 +3451,9 @@ class CallAudioService : Service() {
             liveAlerted = alertedBefore
             nm.notify(NOTIF_ID, buildNotification(body, callStyle = false))
         }
+        if (callActive && !ownerHandlingCallFlag) {
+            com.pixelcallai.streamer.live.IslandEnhancers.onLiveNoticePosted(this)
+        }
         runLiveAlert()
     }
 
@@ -3487,7 +3490,7 @@ class CallAudioService : Service() {
     private fun postLiveHeadsUp() {
         try {
             val nm = getSystemService(NotificationManager::class.java) ?: return
-            val pi = LiveIntents.previewPi(this, 302)
+            val pi = LiveIntents.quickCardPi(this, 303)
             val b = NotificationCompat.Builder(this, ensureLiveCallChannel())
                 .setContentTitle(liveHeadsUpTitle)
                 .setContentText(liveHeadsUpText)
@@ -3508,7 +3511,7 @@ class CallAudioService : Service() {
 
     /** Style float: Bageo's floating card (as for the other events). Not drawn: nothing else is owed, the chip and sound stay. */
     private fun postLiveCard() {
-        val pi = LiveIntents.previewPi(this, 302)
+        val pi = LiveIntents.quickCardPi(this, 303)
         val card = FloatEventCard(NotifyEvent.AI_LIVE, liveHeadsUpTitle, liveHeadsUpText, emptyList(), pi)
         if (!FloatEvents.post(this, card)) Log.i(TAG, "live float card not drawn (permission, locked or app on screen)")
     }
@@ -3617,9 +3620,15 @@ class CallAudioService : Service() {
         } else {
             null
         }
-        val liveLine = liveState?.let { s -> LiveText.newestLine(s)?.let { LiveText.shownText(s, it) } }
+        val liveLine = liveState?.let { s ->
+            LiveText.newestLine(s)?.let { line ->
+                val speaker = LiveCallHub.label(this, if (line.who == com.pixelcallai.streamer.live.Who.AI) "who_ai" else "who_caller")
+                val words = android.text.BidiFormatter.getInstance(s.rtl).unicodeWrap(LiveText.shownText(s, line))
+                "$speaker · $words"
+            }
+        }
         val contentPi = if (liveState != null) {
-            LiveIntents.previewPi(this, 302)
+            LiveIntents.quickCardPi(this, 302)
         } else if (ownerOnCall) {
             PendingIntent.getActivity(
                 this,
@@ -3724,7 +3733,12 @@ class CallAudioService : Service() {
                 Log.w(TAG, "live notice enhance failed: ${e.javaClass.simpleName}")
             }
         }
-        return builder.build()
+        val built = builder.build()
+        return if (liveState != null) {
+            com.pixelcallai.streamer.live.IslandEnhancers.promoteNotification(this, built, liveState)
+        } else {
+            built
+        }
     }
 
     /**
@@ -4169,16 +4183,20 @@ class CallAudioService : Service() {
             aiUnavailable -> getString(R.string.owner_ring_ai_unavailable)
             else -> standaloneString("sa_notif_whitelist_title", "重要來電")
         }
-        val title = "$titlePrefix: $display"
+        val urgent = mode == "urgent_prompt"
         val body = when {
-            mode == "urgent_prompt" && reason.isNotBlank() -> reason
-            else -> callerId.ifBlank { display }
+            urgent && reason.isNotBlank() -> reason
+            callerId.isNotBlank() && callerId != display -> callerId
+            else -> null
         }
         val b = NotificationCompat.Builder(this, chId)
-            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setSmallIcon(if (urgent) BageoStatusIcon.ALERT else BageoStatusIcon.NORMAL)
+            .setColor(if (urgent) com.pixelcallai.streamer.live.CapsuleTint.URGENT.argb else BageoStatusIcon.accent(this))
+            .addExtras(BageoStatusIcon.extras())
+            .setContentTitle(if (body == null) titlePrefix else display)
+            .setSubText(if (body == null) null else titlePrefix)
+            .setContentText(body ?: display)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body ?: display))
             .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(fullScreenPi)

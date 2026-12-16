@@ -100,7 +100,11 @@ class LiveAlertTest {
     @Test
     fun the_call_screen_opens_by_itself_only_for_full_on_a_locked_or_dark_screen() {
         assertTrue(plan(setting("full", false, false), locked = true).launchScreen)
-        assertTrue(plan(setting("full", true, true), locked = true, canFull = false).launchScreen)
+        assertFalse(plan(setting("full", true, true), locked = true, canFull = false).launchScreen)
+        val hidden = plan(setting("full", true, true).copy(lock = "hidden"), locked = true)
+        assertFalse(hidden.launchScreen)
+        assertFalse(hidden.fullScreen)
+        assertTrue(hidden.alert)
         assertFalse(plan(setting("full", true, true), locked = false).launchScreen)
         for (style in listOf("float", "banner", "tray")) {
             assertFalse(style, plan(setting(style, true, true), locked = true).launchScreen)

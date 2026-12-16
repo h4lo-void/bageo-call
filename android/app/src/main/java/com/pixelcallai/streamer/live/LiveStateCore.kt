@@ -91,13 +91,13 @@ internal class LiveHubCore(private val clock: () -> Long) {
             if (event is LiveEvent.RingCancel || event is LiveEvent.End) {
                 queued.removeAt(qi)
             } else {
-                val next = step(q.state, event, raw, now, ringInstance)
+                val next = step(q.state, event, raw, now, ringInstance, q.replay)
                 if (next != null) queued[qi] = Queued(next, q.replay)
             }
             return false
         }
         if (!LiveFrames.keepForCurrent(event.t, event.call, cur?.call)) return false
-        val fresh = step(null, event, raw, now, ringInstance) ?: return false
+        val fresh = step(null, event, raw, now, ringInstance, fromReplay) ?: return false
         if (cur == null || !stillOn(cur, now)) return replace(fresh, fromReplay)
         queued.add(Queued(fresh, fromReplay))
         while (queued.size > MAX_QUEUED) queued.removeAt(0)
@@ -114,7 +114,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
                 end(now)
             }
             else -> {
-                val next = step(cur, event, raw, now, ringInstance)
+                val next = step(cur, event, raw, now, ringInstance, replay)
                 if (next == null) {
                     false
                 } else {
@@ -129,13 +129,13 @@ internal class LiveHubCore(private val clock: () -> Long) {
      * Call [s] (null: not seen yet) after [event]; null when the event changes nothing.
      * `ring_cancel` and `end` are handled by the caller.
      */
-    private fun step(s: LiveState?, event: LiveEvent, raw: String, now: Long, ringInstance: Long): LiveState? =
+    private fun step(s: LiveState?, event: LiveEvent, raw: String, now: Long, ringInstance: Long, replayed: Boolean): LiveState? =
         when (event) {
             is LiveEvent.Ring -> ringState(event, now, ringInstance)
-            is LiveEvent.Open -> openState(s, event.call, event.body, now)
+            is LiveEvent.Open -> openState(s, event.call, event.body, now, replayed)
             is LiveEvent.Snapshot -> {
                 val body = event.open
-                val opened = if (body != null) openState(s, event.call, body, now) else s
+                val opened = if (body != null) openState(s, event.call, body, now, replayed) else s
                 if (opened == null) {
                     null
                 } else {
@@ -388,8 +388,14 @@ internal class LiveHubCore(private val clock: () -> Long) {
         )
     }
 
-    private fun openState(base: LiveState?, call: String, o: WireOpen, now: Long): LiveState {
-        val started = parseIso(o.startedAt) ?: now
+    private fun openState(base: LiveState?, call: String, o: WireOpen, now: Long, replayed: Boolean): LiveState {
+        // The timestamps in a recording belong to the original call. Start the replay
+        // clock at pickup and keep it through subsequent snapshots.
+        val started = if (replayed) {
+            base?.takeUnless { it.phase == LivePhase.RINGING }?.startedAtMs ?: now
+        } else {
+            parseIso(o.startedAt)?.coerceAtMost(now) ?: now
+        }
         val labels = (base?.labels ?: uiLabels?.labels ?: emptyMap()) + o.ui
         val lang = o.lang.ifBlank { base?.ownerLang.orEmpty() }
         if (base != null) {

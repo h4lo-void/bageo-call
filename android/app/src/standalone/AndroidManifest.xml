@@ -159,6 +159,15 @@
             android:launchMode="singleTop"
             android:showOnLockScreen="true" />
 
+        <!-- Layer 2: expanded floating card opened by tapping the status-bar Live Update chip. -->
+        <activity
+            android:name=".live.CallQuickCardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.PixelCallStreamer.QuickCard"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Plays recorded live events into the preview (development and checks). -->
         <receiver
             android:name=".live.LiveReplayReceiver"

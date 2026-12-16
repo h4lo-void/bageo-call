@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.pixelcallai.streamer.BuildConfig
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -19,7 +20,8 @@ import java.io.File
  * nothing unless this is a debug build or the flag file exists; reads fixed paths only.
  *
  * Extras: `call` (one call id of the file; default every call in order), `gap_ms` (between
- * events, default 1200), `preview` (default true: show the ring preview even when its setting
+ * events, default 1200), `notice` (opt in to one local_notice selected by call; no callback),
+ * `preview` (default true: show the ring preview even when its setting
  * is off). A replayed call has no phone call behind it: its buttons only act on the screens.
  */
 class LiveReplayReceiver : BroadcastReceiver() {
@@ -46,6 +48,16 @@ class LiveReplayReceiver : BroadcastReceiver() {
         val gap = intent.getLongExtra("gap_ms", DEFAULT_GAP_MS).coerceIn(50L, 10_000L)
         val preview = intent.getBooleanExtra("preview", true)
         val picked = lines.filter { only == null || callOf(it) == only }
+        if (intent.getBooleanExtra("notice", false)) {
+            if (only == null || picked.size != 1) return
+            val frame = runCatching { JSONObject(picked.single()) }.getOrNull() ?: return
+            if (frame.optString("type") != "local_notice") return
+            // No dial target or real call detail link on a simulated notification.
+            frame.remove("caller_id")
+            frame.remove("call_id")
+            LocalNotices.show(context.applicationContext, frame, replay = true)
+            return
+        }
         Log.i(TAG, "replay start events=${picked.size} gap_ms=$gap")
         schedule(context.applicationContext, picked, gap, preview)
     }

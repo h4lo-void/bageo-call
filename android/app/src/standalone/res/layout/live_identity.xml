@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <ImageView
+        android:id="@+id/lpAvatar"
+        android:layout_width="@dimen/live_avatar"
+        android:layout_height="@dimen/live_avatar"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/live_bg_round"
+        android:backgroundTint="@color/bg_accent_soft"
+        android:importantForAccessibility="no"
+        android:padding="@dimen/live_avatar_padding"
+        android:src="@drawable/live_ic_person"
+        android:tint="@color/bg_on_accent_soft" />
+
+    <TextView
+        android:id="@+id/lpName"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="2"
+        android:textColor="@color/bg_text"
+        android:textAppearance="@android:style/TextAppearance.Material.Headline"
+        android:textSize="@dimen/live_headline"
+        android:fontFamily="sans-serif-medium" />
+
+    <TextView
+        android:id="@+id/lpSub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:textColor="@color/bg_muted"
+        android:textSize="15sp" />
+
+    <LinearLayout
+        android:id="@+id/lpState"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:minHeight="24dp"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="2dp">
+
+        <View
+            android:id="@+id/lpDot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:background="@drawable/live_bg_round"
+            android:backgroundTint="@color/bg_accent" />
+
+        <com.pixelcallai.streamer.live.LiveWaveView
+            android:id="@+id/lpWave"
+            android:layout_width="20dp"
+            android:layout_height="16dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/lpStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFeatureSettings="tnum"
+            android:textColor="@color/bg_accent"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/lpLast"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="3"
+        android:textColor="@color/bg_muted"
+        android:textDirection="firstStrong"
+        android:textSize="14sp" />
+
+    <LinearLayout
+        android:id="@+id/lpVerdictRow"
+        android:layout_gravity="center_horizontal"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/live_bg_chip"
+        android:backgroundTint="@color/bg_accent_soft"
+        android:minHeight="32dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/lpVerdict"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingVertical="5dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:textColor="@color/bg_accent"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/lpVerdictClose"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="@string/vb_close"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:text="×"
+            android:textAllCaps="false"
+            android:textSize="22sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</merge>

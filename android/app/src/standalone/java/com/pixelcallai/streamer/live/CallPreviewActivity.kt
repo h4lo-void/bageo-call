@@ -156,7 +156,7 @@ class CallPreviewActivity : Activity() {
             LiveCallHub.act(this, LiveAction.SetTranslate(on = s.translateDismissed))
         }
         last.setOnClickListener { unlockIfHidden() }
-        feed.setOnClickListener { unlockIfHidden() }
+        // Only the lock prompt accepts a tap. The transcript itself never takes focus.
         // Kept from create to destroy: the screen going off must hide the words even while this is stopped.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -192,13 +192,17 @@ class CallPreviewActivity : Activity() {
     }
 
     private fun applyInsets() {
-        val column = findViewById<View>(R.id.lpColumn)
-        val padH = dp(20)
+        val wide = findViewById<View>(R.id.lpConversation) != null
+        val padH = dp(if (wide) 16 else 24)
+        val padV = dp(if (wide) 8 else 16)
+        root.setPadding(padH, padV, padH, padV)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            column.setOnApplyWindowInsetsListener { v, insets ->
+            root.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
-                v.setPadding(padH + bars.left, dp(18) + bars.top, padH + bars.right, dp(20) + bars.bottom)
+                v.setPadding(padH + bars.left, padV + bars.top, padH + bars.right, padV + bars.bottom)
+                val typing = insets.isVisible(WindowInsets.Type.ime())
+                if (wide) findViewById<View>(R.id.lpActs).visibility = if (typing) View.GONE else View.VISIBLE
                 insets
             }
         }
@@ -220,9 +224,12 @@ class CallPreviewActivity : Activity() {
         val dir = if (s.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (root.layoutDirection != dir) root.layoutDirection = dir
         val hidden = LiveCallHub.contentHiddenOnLock(this, screenOff)
-        name.text = LiveText.callerTitle(this, s)
-        sub.text = LiveText.callerSubtitle(this, s)
+        name.text = if (hidden) getString(R.string.app_name) else LiveText.callerTitle(this, s)
+        sub.text = if (hidden) "" else LiveText.callerSubtitle(this, s)
+        sub.visibility = if (sub.text.isBlank()) View.GONE else View.VISIBLE
         val ringing = s.phase == LivePhase.RINGING
+        findViewById<View>(R.id.lpConversation)?.visibility = if (ringing && s.noteNotice == null) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.lpState).visibility = if (ringing) View.GONE else View.VISIBLE
         if (ringing) renderRing(s, hidden) else renderLive(s, hidden)
         if (shownPhase != s.phase) {
             shownPhase = s.phase
@@ -246,7 +253,7 @@ class CallPreviewActivity : Activity() {
         last.text = if (hidden) LiveCallHub.label(this, "locked_hint") else LiveText.lastCall(this, s)
         last.setTextColor(color(if (!hidden && (s.last?.flag == "scam" || s.last?.flag == "sales")) R.color.bg_warn else R.color.bg_muted))
         setAct(0, "btn_reject", R.drawable.live_ic_phone_down, R.color.bg_bad, R.color.bg_on_bad) { LiveCallHub.act(this, LiveAction.Reject) }
-        setAct(1, "btn_ai", R.drawable.live_ic_ai, R.color.bg_surface2, R.color.bg_text) { LiveCallHub.act(this, LiveAction.AiNow) }
+        setAct(1, "btn_ai", R.drawable.live_ic_ai, R.color.bg_accent_soft, R.color.bg_on_accent_soft) { LiveCallHub.act(this, LiveAction.AiNow) }
         setAct(2, "btn_me", R.drawable.live_ic_phone, R.color.bg_good, R.color.bg_on_accent) { LiveCallHub.act(this, LiveAction.Answer) }
         countdown.visibility = View.VISIBLE
         countdown.run(s.startedAtMs, s.ringEndsAtMs)
@@ -255,10 +262,10 @@ class CallPreviewActivity : Activity() {
     private fun renderLive(s: LiveState, hidden: Boolean) {
         countdown.visibility = View.INVISIBLE
         countdown.stop()
-        dot.visibility = View.VISIBLE
+        dot.visibility = if (s.aiSpeaking && !hidden) View.GONE else View.VISIBLE
         val elapsed = LiveText.clock(System.currentTimeMillis() - s.startedAtMs)
         val doing = LiveCallHub.label(this, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
-        status.text = "$doing · $elapsed"
+        status.text = "$doing · \u2066$elapsed\u2069"
         last.visibility = View.GONE
         // Scam / sales / stall: the same short label as the home card, with a close.
         // An ordinary-call sentence stays. Closing one screen hides the others.
@@ -270,11 +277,13 @@ class CallPreviewActivity : Activity() {
             verdictRow.visibility = if (v.isBlank()) View.GONE else View.VISIBLE
             verdictClose.visibility = View.GONE
             verdict.text = v
-            verdict.setTextColor(color(if (s.verdict?.urgent == true) R.color.bg_warn else R.color.bg_accent))
+            verdictRow.backgroundTintList = ColorStateList.valueOf(color(if (s.verdict?.urgent == true) R.color.bg_warn_soft else R.color.bg_accent_soft))
+            verdict.setTextColor(color(if (s.verdict?.urgent == true) R.color.bg_warn else R.color.bg_on_accent_soft))
         } else {
             verdictRow.visibility = View.VISIBLE
             verdictClose.visibility = View.VISIBLE
             verdict.text = VerdictBanner.words(this, mode)
+            verdictRow.backgroundTintList = ColorStateList.valueOf(color(if (mode == VerdictBanner.SCAM) R.color.bg_bad_soft else R.color.bg_warn_soft))
             val ink = color(if (mode == VerdictBanner.SCAM) R.color.bg_bad else R.color.bg_warn)
             verdict.setTextColor(ink)
             verdictClose.setTextColor(ink)
@@ -295,7 +304,7 @@ class CallPreviewActivity : Activity() {
             renderLines(s, trOn)
             wave.setOn(s.aiSpeaking)
             ask.visibility = View.VISIBLE
-            input.hint = LiveCallHub.label(this, "note_hint")
+            input.hint = LiveCallHub.label(this, "btn_tell_ai")
             send.contentDescription = LiveCallHub.label(this, "btn_send")
             val n = s.noteNotice?.let { LiveCallHub.label(this, it) }
             notice.visibility = if (n.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -333,7 +342,7 @@ class CallPreviewActivity : Activity() {
         val gone = rows.keys.filter { it !in ids }
         for (id in gone) rows.remove(id)?.let { feed.removeView(it.box) }
         for (line in s.lines) {
-            val row = rows[line.id] ?: newRow().also {
+            val row = rows[line.id] ?: newRow(line.who).also {
                 rows[line.id] = it
                 feed.addView(it.box)
                 fadeIn(listOf(it.box))
@@ -341,7 +350,7 @@ class CallPreviewActivity : Activity() {
             }
             bindRow(s, row, line, trOn)
         }
-        if (added && atBottom) feedScroll.post { feedScroll.fullScroll(View.FOCUS_DOWN) }
+        if (added && atBottom) feedScroll.post { feedScroll.scrollTo(0, feed.height) }
     }
 
     private fun bindRow(s: LiveState, row: Row, line: LiveLine, trOn: Boolean) {
@@ -354,9 +363,10 @@ class CallPreviewActivity : Activity() {
         row.who.text = LiveCallHub.label(this, labelKey)
         row.text.text = line.text
         val owner = line.who == Who.OWNER
-        row.text.setTextColor(color(if (owner) R.color.bg_accent else if (line.who == Who.CALLER) R.color.bg_text else R.color.bg_muted))
-        row.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (owner) 15f else 17f)
-        row.who.setTextColor(color(if (owner) R.color.bg_accent else R.color.bg_outline))
+        val outgoing = owner || line.who == Who.AI
+        row.text.setTextColor(color(if (outgoing) R.color.bg_accent else R.color.bg_text))
+        row.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (owner) 16f else 18f)
+        row.who.setTextColor(color(if (outgoing) R.color.bg_accent else R.color.bg_muted))
         val tr = line.tr
         row.tr.visibility = if (trOn && !tr.isNullOrBlank() && !owner) View.VISIBLE else View.GONE
         row.tr.text = tr.orEmpty()
@@ -375,19 +385,25 @@ class CallPreviewActivity : Activity() {
         }
     }
 
-    private fun newRow(): Row {
+    private fun newRow(speaker: Who): Row {
+        val outgoing = speaker == Who.AI || speaker == Who.OWNER
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, dp(6))
+            gravity = if (outgoing) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = if (outgoing) Gravity.END else Gravity.START
+                topMargin = dp(6)
+                if (outgoing) marginStart = dp(36) else marginEnd = dp(36)
+            }
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val who = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            paint.isFakeBoldText = true
-            maxLines = 1
+            setTextAppearance(android.R.style.TextAppearance_Material_Caption)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             textDirection = View.TEXT_DIRECTION_LOCALE
         }
         val mark = ImageView(this).apply {
@@ -400,18 +416,20 @@ class CallPreviewActivity : Activity() {
         val text = TextView(this).apply {
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, dp(3), 0, 0)
             setLineSpacing(0f, 1.15f)
         }
         val tr = TextView(this).apply {
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, dp(6), 0, 0)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(color(R.color.bg_muted))
             visibility = View.GONE
         }
-        box.addView(head)
-        box.addView(text)
-        box.addView(tr)
+        for (part in listOf(head, text, tr)) {
+            box.addView(part, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         return Row(box, who, text, tr, mark)
     }
 
@@ -472,13 +490,13 @@ class LiveWaveView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = ctx.getColor(R.color.bg_outline)
+        color = ctx.getColor(R.color.bg_accent)
     }
     private var phase = 0f
     private var animator: ValueAnimator? = null
 
     fun setOn(on: Boolean) {
-        visibility = if (on) VISIBLE else INVISIBLE
+        visibility = if (on) VISIBLE else GONE
         if (on && animator == null && ValueAnimator.areAnimatorsEnabled()) {
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 1_000L

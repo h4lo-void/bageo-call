@@ -15,4 +15,17 @@
         <item name="android:windowLightStatusBar">@bool/sa_is_light_theme</item>
         <item name="android:windowLightNavigationBar">@bool/sa_is_light_theme</item>
     </style>
+
+    <!-- Translucent top-anchored floating card (Layer 2: opened by tapping the status-bar chip). -->
+    <style name="Theme.PixelCallStreamer.QuickCard" parent="Theme.PixelCallStreamer">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.35</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>
