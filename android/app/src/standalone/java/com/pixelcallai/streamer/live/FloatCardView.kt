@@ -172,9 +172,10 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
     fun bind(s: LiveState, l: (String) -> String, tint: CapsuleTint, animate: Boolean) {
         lastState = s
         lastLabeler = l
-        val dir = if (s.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        val uiRtl = LiveText.isUiRtl(context)
+        val dir = if (uiRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (layoutDirection != dir) layoutDirection = dir
-        val bidi = BidiFormatter.getInstance(s.rtl)
+        val bidi = BidiFormatter.getInstance(uiRtl)
         val name = LiveText.callerTitle(context, s).ifBlank { l("ring_unknown") }
         who.text = bidi.unicodeWrap(name)
         bindStatus(s, l)
@@ -315,7 +316,8 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         sb.setSpan(ForegroundColorSpan(labelColor), labelStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.append('\n')
         val bodyStart = sb.length
-        sb.append(BidiFormatter.getInstance(s.rtl).unicodeWrap(line.text))
+        val bidi = BidiFormatter.getInstance(LiveText.isUiRtl(context))
+        sb.append(bidi.unicodeWrap(line.text))
         if (line.who == Who.OWNER) {
             sb.setSpan(ForegroundColorSpan(context.getColor(R.color.bg_accent)), bodyStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -323,7 +325,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         if (showTr && !tr.isNullOrBlank() && tr != line.text) {
             sb.append('\n')
             val trStart = sb.length
-            sb.append(BidiFormatter.getInstance(s.rtl).unicodeWrap(tr))
+            sb.append(bidi.unicodeWrap(tr))
             sb.setSpan(RelativeSizeSpan(0.86f), trStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(ForegroundColorSpan(context.getColor(R.color.bg_muted)), trStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }

@@ -527,6 +527,17 @@ class LiveCallHubTest {
         assertEquals(LivePhase.ENDED, c2.state?.phase)
     }
 
+    @Test
+    fun notice_button_intents_map_to_hub_actions() {
+        assertEquals(LiveAction.Reject, LiveIntents.actionOf(LiveIntents.DO_REJECT, null))
+        assertEquals(LiveAction.Hangup, LiveIntents.actionOf(LiveIntents.DO_HANGUP, null))
+        assertEquals(LiveAction.AiNow, LiveIntents.actionOf(LiveIntents.DO_AI_NOW, null))
+        assertEquals(LiveAction.Answer, LiveIntents.actionOf(LiveIntents.DO_ANSWER, null))
+        assertEquals(LiveAction.TakeOver, LiveIntents.actionOf(LiveIntents.DO_TAKE_OVER, null))
+        assertEquals(LiveAction.SendNote("hello"), LiveIntents.actionOf(LiveIntents.DO_NOTE, "hello"))
+        assertNull(LiveIntents.actionOf(LiveIntents.DO_NOTE, "   "))
+    }
+
     private class FakeHost(var sendOk: Boolean = true, var rejectOk: Boolean = true, var answerOk: Boolean = true) : LiveHubHost {
         val calls = mutableListOf<String>()
         val sent = mutableListOf<String>()

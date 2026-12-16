@@ -221,7 +221,7 @@ class CallPreviewActivity : Activity() {
             feed.removeAllViews()
             input.setText("")
         }
-        val dir = if (s.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        val dir = if (LiveText.isUiRtl(this)) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (root.layoutDirection != dir) root.layoutDirection = dir
         val hidden = LiveCallHub.contentHiddenOnLock(this, screenOff)
         name.text = if (hidden) getString(R.string.app_name) else LiveText.callerTitle(this, s)

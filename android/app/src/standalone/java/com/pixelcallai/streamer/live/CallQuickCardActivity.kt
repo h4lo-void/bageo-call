@@ -175,14 +175,16 @@ class CallQuickCardActivity : Activity() {
     }
 
     private fun label(key: String): String {
-        LiveCallHub.state()?.labels?.get(key)?.takeIf { it.isNotBlank() }?.let { return it }
         val resName = when (key) {
             "note_send_failed" -> "ov_note_failed"
             "note_dropped_stall", "note_dropped_other" -> "ov_note_dropped"
             else -> "ov_$key"
         }
-        val id = resources.getIdentifier(resName, "string", packageName)
-        if (id != 0) return getString(id)
+        val ovId = resources.getIdentifier(resName, "string", packageName)
+        if (ovId != 0) return getString(ovId)
+        val lpId = resources.getIdentifier("lp_$key", "string", packageName)
+        if (lpId != 0) return getString(lpId)
+        LiveCallHub.state()?.labels?.get(key)?.takeIf { it.isNotBlank() }?.let { return it }
         return LiveCallHub.label(this, key)
     }
 

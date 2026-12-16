@@ -47,6 +47,7 @@ class LiveReplayReceiver : BroadcastReceiver() {
         val only = intent.getStringExtra("call")?.takeIf { it.isNotBlank() }
         val gap = intent.getLongExtra("gap_ms", DEFAULT_GAP_MS).coerceIn(50L, 10_000L)
         val preview = intent.getBooleanExtra("preview", true)
+        val skipPromote = intent.getBooleanExtra("skip_promote", false)
         val picked = lines.filter { only == null || callOf(it) == only }
         if (intent.getBooleanExtra("notice", false)) {
             if (only == null || picked.size != 1) return
@@ -58,15 +59,15 @@ class LiveReplayReceiver : BroadcastReceiver() {
             LocalNotices.show(context.applicationContext, frame, replay = true)
             return
         }
-        Log.i(TAG, "replay start events=${picked.size} gap_ms=$gap")
-        schedule(context.applicationContext, picked, gap, preview)
+        Log.i(TAG, "replay start events=${picked.size} gap_ms=$gap skip_promote=$skipPromote")
+        schedule(context.applicationContext, picked, gap, preview, skipPromote)
     }
 
-    private fun schedule(ctx: Context, lines: List<String>, gap: Long, preview: Boolean) {
+    private fun schedule(ctx: Context, lines: List<String>, gap: Long, preview: Boolean, skipPromote: Boolean) {
         val main = Handler(Looper.getMainLooper())
         var at = 0L
         for (line in lines) {
-            main.postDelayed({ LiveCallHub.replayFrame(ctx, line, preview) }, at)
+            main.postDelayed({ LiveCallHub.replayFrame(ctx, line, preview, skipPromote) }, at)
             // A ring stays up as long as it would ring, so the ring preview can be looked at.
             at += if (line.contains("\"t\":\"ring\"")) {
                 ringMsOf(line, preview).coerceAtLeast(gap)

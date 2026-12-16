@@ -19,7 +19,7 @@ data class PxRect(val left: Int, val top: Int, val right: Int, val bottom: Int) 
     override fun toString(): String = "[$left,$top][$right,$bottom]"
 }
 
-enum class PlacementMode { FLOATING_CARD, AROUND_CUTOUT, FROM_NOTCH, BELOW_STATUS_BAR }
+enum class PlacementMode { FLOATING_CARD, BELOW_STATUS_BAR }
 
 /**
  * What the screen looks like right now. Built from DisplayCutout, RoundedCorner,
@@ -43,28 +43,21 @@ data class GeometryInput(
 )
 
 /**
- * Where the capsule goes. All coordinates are absolute px (Gravity.TOP|LEFT),
- * mirrored for right-to-left already. [lead] holds who is calling, [trail]
- * holds the wave and the timer; in [PlacementMode.AROUND_CUTOUT] the camera
- * sits between them. [card] is the expanded card at its tallest.
+ * Where the fallback floating capsule goes. All coordinates are absolute px (Gravity.TOP|LEFT),
+ * mirrored for right-to-left already. [lead] holds who is calling, [trail] holds the wave and
+ * the timer. [card] is the expanded card at its tallest.
  */
 data class Placement(
     val mode: PlacementMode,
     val capsule: PxRect,
     val lead: PxRect,
     val trail: PxRect,
-    val squareTop: Boolean,
     val card: PxRect,
     val safe: PxRect,
-    val cutout: PxRect?,
 )
 
 object CutoutGeometry {
     private const val TABLET_SW_DP = 600
-    private const val CENTER_NEAR = 0.08
-    private const val CENTER_FAR = 0.25
-    private const val SMALL_WIDTH = 0.12
-    private const val SMALL_HEIGHT_OF_BAR = 1.5
 
     fun dp(value: Int, dpi: Int): Int = (value * dpi / 160f).roundToInt()
 
@@ -93,8 +86,13 @@ object CutoutGeometry {
             val left = if (input.isRtl) marginLeft else w - marginRight - width
             val capsule = PxRect(left, top, left + width, top + height)
             val cardLeft = if (input.isRtl) marginLeft else w - marginRight - cardWidth
-            return finish(PlacementMode.FLOATING_CARD, capsule, null, false, input, safe,
-                PxRect(cardLeft, top, cardLeft + cardWidth, top + cardMaxHeight))
+            return finish(
+                PlacementMode.FLOATING_CARD,
+                capsule,
+                input,
+                safe,
+                PxRect(cardLeft, top, cardLeft + cardWidth, top + cardMaxHeight),
+            )
         }
 
         val maxWidth = w - marginLeft - marginRight
@@ -102,7 +100,7 @@ object CutoutGeometry {
         val capsule = centered(w / 2, width, safeTop, d(40), marginLeft, w - marginRight)
         val cardLeft = (capsule.centerX - cardWidth / 2).coerceIn(marginLeft, max(marginLeft, w - marginRight - cardWidth))
         val card = PxRect(cardLeft, capsule.top, cardLeft + cardWidth, capsule.top + cardMaxHeight)
-        return finish(PlacementMode.BELOW_STATUS_BAR, capsule, null, false, input, safe, card)
+        return finish(PlacementMode.BELOW_STATUS_BAR, capsule, input, safe, card)
     }
 
     /** Only cutouts in the top half matter; prefer those touching the top, then the one nearest the middle. */
@@ -123,32 +121,24 @@ object CutoutGeometry {
     private fun finish(
         mode: PlacementMode,
         capsule: PxRect,
-        hole: PxRect?,
-        squareTop: Boolean,
         input: GeometryInput,
         safe: PxRect,
         card: PxRect,
     ): Placement {
         val pad = dp(12, input.densityDpi)
-        val (left, right) = if (hole != null) {
-            val gap = hole.width / 2 + dp(6, input.densityDpi)
-            PxRect(capsule.left + pad, capsule.top, hole.centerX - gap, capsule.bottom) to
-                PxRect(hole.centerX + gap, capsule.top, capsule.right - pad, capsule.bottom)
+        val split = capsule.left + (capsule.width * 0.58).roundToInt()
+        val mirrorSplit = capsule.right - (capsule.width * 0.58).roundToInt()
+        val (left, right) = if (input.isRtl) {
+            PxRect(capsule.left + pad, capsule.top, mirrorSplit, capsule.bottom) to
+                PxRect(mirrorSplit, capsule.top, capsule.right - pad, capsule.bottom)
         } else {
-            val split = capsule.left + (capsule.width * 0.58).roundToInt()
-            val mirrorSplit = capsule.right - (capsule.width * 0.58).roundToInt()
-            if (input.isRtl) {
-                PxRect(capsule.left + pad, capsule.top, mirrorSplit, capsule.bottom) to
-                    PxRect(mirrorSplit, capsule.top, capsule.right - pad, capsule.bottom)
-            } else {
-                PxRect(capsule.left + pad, capsule.top, split, capsule.bottom) to
-                    PxRect(split, capsule.top, capsule.right - pad, capsule.bottom)
-            }
+            PxRect(capsule.left + pad, capsule.top, split, capsule.bottom) to
+                PxRect(split, capsule.top, capsule.right - pad, capsule.bottom)
         }
         // Right-to-left mirrors the whole row: who on the right, wave and timer on the left.
         val lead = if (input.isRtl) right else left
         val trail = if (input.isRtl) left else right
-        return Placement(mode, capsule, lead, trail, squareTop, card, safe, hole)
+        return Placement(mode, capsule, lead, trail, card, safe)
     }
 
     /**

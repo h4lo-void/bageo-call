@@ -7,7 +7,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -230,14 +229,11 @@ class ShellView(ctx: Context) : View(ctx) {
     }
     private val rect = RectF()
     private val strokeRect = RectF()
-    private val path = Path()
     private var radius = 0f
-    private var squareTop = false
 
-    fun set(left: Float, top: Float, right: Float, bottom: Float, r: Float, square: Boolean) {
+    fun set(left: Float, top: Float, right: Float, bottom: Float, r: Float) {
         rect.set(left, top, right, bottom)
         radius = r
-        squareTop = square
         invalidate()
     }
 
@@ -262,14 +258,7 @@ class ShellView(ctx: Context) : View(ctx) {
         val r = radius.coerceAtMost(rect.height() / 2f).coerceAtMost(rect.width() / 2f)
         val half = borderPaint.strokeWidth / 2f
         strokeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
-        if (!squareTop) {
-            canvas.drawRoundRect(rect, r, r, paint)
-            canvas.drawRoundRect(strokeRect, r, r, borderPaint)
-            return
-        }
-        path.reset()
-        path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
-        canvas.drawPath(path, paint)
-        canvas.drawPath(path, borderPaint)
+        canvas.drawRoundRect(rect, r, r, paint)
+        canvas.drawRoundRect(strokeRect, r, r, borderPaint)
     }
 }
