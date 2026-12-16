@@ -5093,15 +5093,17 @@ mod zones {
     }
 
     /// The clock of `number` (read as `home` reads a number without a country
-    /// code). A +1 area code, or an Australian land-line prefix, is placed from
-    /// the built-in rules, so it does not need system zoneinfo. A country of
-    /// one clock uses the system files when they exist, else the built-in rule.
+    /// code). A +1 area code, or an Australian land-line prefix, picks its zone
+    /// from the built-in table; the zone's clock comes from the system files
+    /// when they are at least as new as the built-in rules, else from the rule.
+    /// A country of one clock uses the system files when they exist, else the
+    /// built-in rule.
     pub(super) fn hit_for_number(number: &str, home: &str, t: i64) -> Hit {
         let parsed = crate::phone_region::errand_destination(number, Some(home));
         let e164 = parsed.as_ref().map(|n| n.e164.as_str()).unwrap_or("");
         if let Some(placed) = crate::tz_rules::prefix_rule(e164) {
             match placed {
-                Some(rule) => return rule_hit(&rule, t),
+                Some(rule) => return zone_hit(&rule, t),
                 // A +1 code of a one-clock island (Jamaica 876) still goes by its country.
                 None if !parsed.as_ref().is_some_and(|n| !crate::tz_rules::is_multizone(n.country)) => return Hit::Unknown,
                 None => {}
@@ -5119,6 +5121,13 @@ mod zones {
         match crate::tz_rules::single_rule(country) {
             Some(rule) => rule_hit(&rule, t),
             None => Hit::Unknown,
+        }
+    }
+
+    fn zone_hit(rule: &crate::tz_rules::ZoneRule, t: i64) -> Hit {
+        match Source::find().and_then(|s| s.current_offset(rule.name, t)).and_then(FixedOffset::east_opt) {
+            Some(off) => Hit::Known(off, rule.name.to_string()),
+            None => rule_hit(rule, t),
         }
     }
 
@@ -5166,6 +5175,30 @@ mod zones {
             Some((FixedOffset::east_opt(seen?)?, zones[0].clone()))
         }
 
+        /// `zone`'s offset at `t`, only when this data is no older than the
+        /// built-in rules (an older copy still has the clocks they replaced).
+        pub(super) fn current_offset(&self, zone: &str, t: i64) -> Option<i32> {
+            if !at_least(&self.version()?, crate::tz_rules::CHECKED_AGAINST) {
+                return None;
+            }
+            offset_at(&self.tzif(zone)?, t)
+        }
+
+        /// The tz release of this data ("2026f"): Android's header, else the
+        /// first line of `tzdata.zi` (Linux) or `+VERSION` (macOS).
+        fn version(&self) -> Option<String> {
+            use std::io::BufRead;
+            let v = match self {
+                Self::Dir(dir) => std::fs::File::open(dir.join("tzdata.zi"))
+                    .ok()
+                    .and_then(|f| std::io::BufReader::new(f).lines().next()?.ok())
+                    .and_then(|l| l.strip_prefix("# version ").map(str::to_owned))
+                    .or_else(|| std::fs::read_to_string(dir.join("+VERSION")).ok())?,
+                Self::Bundle(data) => String::from_utf8_lossy(data.get(6..11)?).into_owned(),
+            };
+            Some(v.trim().to_string())
+        }
+
         /// The zone table: `zone.tab` (one country a line), else `zone1970.tab`.
         fn zone_tab(&self) -> Option<String> {
             match self {
@@ -5203,6 +5236,18 @@ mod zones {
                 cols[0].split(',').any(|c| c.trim().eq_ignore_ascii_case(country)).then(|| zone.to_string())
             })
             .collect()
+    }
+
+    /// Whether tz release `v` is `min` or later ("2026f" before "2026g" before
+    /// "2027a"); a suffix such as "-rearguard" is the same release. One that
+    /// does not read as a release is not.
+    pub(super) fn at_least(v: &str, min: &str) -> bool {
+        let key = |s: &str| {
+            let (year, rest) = (s.get(..4)?, s.get(4..)?);
+            let letters: String = rest.chars().take_while(char::is_ascii_lowercase).collect();
+            (year.bytes().all(|b| b.is_ascii_digit()) && !letters.is_empty()).then(|| (year.to_owned(), letters.len(), letters))
+        };
+        matches!((key(v), key(min)), (Some(a), Some(b)) if a >= b)
     }
 
     fn be32(data: &[u8], at: usize) -> Option<u32> {
@@ -9990,14 +10035,8 @@ mod tests {
         }
     }
 
-    /// Android keeps every zone in one file: its table and each zone's data.
-    #[test]
-    fn a_country_with_one_clock_is_read_from_androids_tzdata() {
-        let tokyo = tzif(&[], &[], &[32400], "JST-9");
-        let la = tzif(&[], &[], &[-28800], "PST8PDT,M3.2.0,M11.1.0");
-        let ny = tzif(&[], &[], &[-18000], "EST5EDT,M3.2.0,M11.1.0");
-        let zones_ = [("America/Los_Angeles", &la), ("America/New_York", &ny), ("Asia/Tokyo", &tokyo)];
-        let tab = "# a comment\nJP\t+353916+1394441\tAsia/Tokyo\nUS\t+404251-0740023\tAmerica/New_York\tEastern\nUS\t+340308-1181434\tAmerica/Los_Angeles\tPacific\n";
+    /// Android's tzdata file: header, index, each zone's data, zone table.
+    fn android_tzdata(release: &str, zones_: &[(&str, &[u8])], tab: &str) -> Vec<u8> {
         let index = 24;
         let data_at = index + 52 * zones_.len();
         let mut body: Vec<u8> = Vec::new();
@@ -10011,20 +10050,81 @@ mod tests {
             entries.extend(e);
             body.extend(z.iter());
         }
-        let mut file = b"tzdata2026a\0".to_vec();
+        let mut file = format!("tzdata{release}\0").into_bytes();
         for n in [index, data_at, data_at + body.len()] {
             file.extend((n as u32).to_be_bytes());
         }
         file.extend(entries);
         file.extend(body);
         file.extend(tab.bytes());
-        let src = zones::Source::Bundle(file);
+        file
+    }
+
+    /// Android keeps every zone in one file: its table and each zone's data.
+    #[test]
+    fn a_country_with_one_clock_is_read_from_androids_tzdata() {
+        let tokyo = tzif(&[], &[], &[32400], "JST-9");
+        let la = tzif(&[], &[], &[-28800], "PST8PDT,M3.2.0,M11.1.0");
+        let ny = tzif(&[], &[], &[-18000], "EST5EDT,M3.2.0,M11.1.0");
+        let zones_: [(&str, &[u8]); 3] = [("America/Los_Angeles", &la), ("America/New_York", &ny), ("Asia/Tokyo", &tokyo)];
+        let tab = "# a comment\nJP\t+353916+1394441\tAsia/Tokyo\nUS\t+404251-0740023\tAmerica/New_York\tEastern\nUS\t+340308-1181434\tAmerica/Los_Angeles\tPacific\n";
+        let src = zones::Source::Bundle(android_tzdata("2026a", &zones_, tab));
         let t = chrono::DateTime::parse_from_rfc3339("2026-12-11T19:43:00Z").unwrap().timestamp();
         assert_eq!(src.country_offset("jp", t), Some((east(9, 0), "Asia/Tokyo".to_string())));
         assert_eq!(src.country_offset("JP", t).map(|(o, _)| o), Some(east(9, 0)));
         assert_eq!(src.country_offset("us", t), None, "two clocks");
         assert_eq!(src.country_offset("tw", t), None, "not in the table");
         assert_eq!(zones::zones_of("CH,DE,LI\t+4723+00832\tEurope/Zurich\nDE\t+5230+01322\tEurope/Berlin", "de"), ["Europe/Zurich", "Europe/Berlin"]);
+    }
+
+    /// An area code's zone takes its clock from the system's data once that
+    /// data is as new as the built-in rules, so a later tz release is followed
+    /// without a new Bageo; an older copy is not trusted over the rules.
+    #[test]
+    fn an_area_codes_clock_comes_from_system_data_no_older_than_the_rules() {
+        let t = chrono::DateTime::parse_from_rfc3339("2026-12-16T07:30:00Z").unwrap().timestamp();
+        // Made-up later change: Vancouver at -06 all year.
+        let vancouver = tzif(&[], &[], &[-21600], "<-06>6");
+        let zones_: [(&str, &[u8]); 1] = [("America/Vancouver", &vancouver)];
+        let tab = "CA\t+4916-12307\tAmerica/Vancouver\tMST - BC (most areas)\n";
+        let newest = zones::Source::Bundle(android_tzdata("2027a", &zones_, tab));
+        assert_eq!(newest.current_offset("America/Vancouver", t), Some(-21600));
+        assert_eq!(newest.current_offset("America/Edmonton", t), None, "not in the data");
+        let same = zones::Source::Bundle(android_tzdata(crate::tz_rules::CHECKED_AGAINST, &zones_, tab));
+        assert_eq!(same.current_offset("America/Vancouver", t), Some(-21600));
+        let old = zones::Source::Bundle(android_tzdata("2025b", &zones_, tab));
+        assert_eq!(old.current_offset("America/Vancouver", t), None);
+
+        // A zoneinfo folder: Linux names its release in tzdata.zi, macOS in +VERSION.
+        let dir = std::env::temp_dir().join(format!("bageo-zoneinfo-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("America")).unwrap();
+        std::fs::write(dir.join("America/Vancouver"), &vancouver).unwrap();
+        let folder = || zones::Source::Dir(dir.clone());
+        assert_eq!(folder().current_offset("America/Vancouver", t), None, "no release named");
+        std::fs::write(dir.join("+VERSION"), "2027a\n").unwrap();
+        assert_eq!(folder().current_offset("America/Vancouver", t), Some(-21600));
+        std::fs::write(dir.join("tzdata.zi"), "# version 2025b\n# Do not edit\n").unwrap();
+        assert_eq!(folder().current_offset("America/Vancouver", t), None, "tzdata.zi comes first");
+        std::fs::write(dir.join("tzdata.zi"), "# version 2027a-rearguard\n").unwrap();
+        assert_eq!(folder().current_offset("America/Vancouver", t), Some(-21600));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for (v, min, want) in [
+            ("2026f", "2026f", true),
+            ("2026g", "2026f", true),
+            ("2027a", "2026f", true),
+            ("2026aa", "2026z", true),
+            ("2026f-rearguard", "2026f", true),
+            ("2026e-rearguard", "2026f", false),
+            ("2026e", "2026f", false),
+            ("2025z", "2026a", false),
+            ("", "2026f", false),
+            ("2026", "2026f", false),
+            ("26f", "2026f", false),
+            ("2026F", "2026f", false),
+        ] {
+            assert_eq!(zones::at_least(v, min), want, "{v} >= {min}");
+        }
     }
 
     /// The system's own data, where it has one (Linux, macOS).

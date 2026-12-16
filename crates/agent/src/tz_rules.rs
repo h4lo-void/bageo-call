@@ -6,12 +6,17 @@
 //! A Windows install has no `/usr/share/zoneinfo`. Android has its own tzdata
 //! only when the process is given the Android paths; Docker images that install
 //! `tzdata` have the system files. The rules here are the fallback, and the
-//! only source for a +1 area code (the United States has many clocks, so the
-//! country alone is not enough).
+//! only source for which zone a +1 area code is in (the United States has many
+//! clocks, so the country alone is not enough). That zone's clock still comes
+//! from the system files when they are at least as new as [`CHECKED_AGAINST`].
 
 mod single {
     include!("tz_single.rs");
 }
+
+/// The tz database release the rules here were last checked against. Older
+/// system files still have the clocks these rules replaced.
+pub(crate) const CHECKED_AGAINST: &str = "2026f";
 
 /// A zone name and the POSIX rule that gives its offset.
 #[derive(Clone, Copy)]
