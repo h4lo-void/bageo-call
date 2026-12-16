@@ -206,17 +206,14 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
             }
             tv.text = lineText(s, line, l, showTr)
         }
-        if (added && atBottom) feedScroll.post { feedScroll.fullScroll(View.FOCUS_DOWN) }
+        if (added && atBottom) feedScroll.post { feedScroll.scrollTo(0, feed.height) }
     }
 
     private fun lineView(outgoing: Boolean): TextView = TextView(context).apply {
-        setBackgroundResource(R.drawable.live_bg_chip)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(if (outgoing) 0xFF244946.toInt() else 0x20FFFFFF)
-        val x = (12 * dp).toInt()
-        val y = (8 * dp).toInt()
-        setPadding(x, y, x, y)
+        val x = (20 * dp).toInt()
+        val y = (12 * dp).toInt()
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-        setTextColor(0xEBFFFFFF.toInt())
+        setTextColor(context.getColor(if (outgoing) R.color.live_overlay_accent else R.color.live_overlay_text))
         setLineSpacing(0f, 1.15f)
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -248,7 +245,7 @@ class FloatCardView(ctx: Context, private val actions: Actions) : LinearLayout(c
         // Caller and AI text keep their own direction; the label follows the owner's language.
         sb.append(BidiFormatter.getInstance(s.rtl).unicodeWrap(line.text))
         if (line.who == Who.OWNER) {
-            sb.setSpan(ForegroundColorSpan(0xFFB6F3E9.toInt()), bodyStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(context.getColor(R.color.live_overlay_accent)), bodyStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         val tr = line.tr
         if (showTr && !tr.isNullOrBlank() && tr != line.text) {

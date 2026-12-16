@@ -632,7 +632,8 @@ object FloatSurface : LiveSurface {
 
     private fun tint(s: LiveState) {
         val sh = shell ?: return
-        val target = CapsuleTint.of(s.verdict).argb
+        val tint = CapsuleTint.of(s.verdict)
+        val target = if (tint == CapsuleTint.NORMAL) sh.context.getColor(R.color.live_overlay_surface) else tint.argb
         if (sh.color() == target || tintAnim?.isRunning == true) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             sh.setColor(target)

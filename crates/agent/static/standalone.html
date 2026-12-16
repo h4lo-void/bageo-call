@@ -846,9 +846,10 @@ dialog.acts form{padding:8px 0 0}
 /* a moment: its name, and under it how it notifies now */
 .nset-row .nset-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--text)}
 .nset-row .nset-txt b{font-weight:500;font-size:16px;overflow-wrap:anywhere}
-.nset-row[data-event]::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 12%,transparent);margin-inline:6px}
-.nset-row[data-event="scam"]::before,.nset-row[data-event="urgent"]::before{background:var(--red);box-shadow:0 0 0 6px color-mix(in srgb,var(--red) 12%,transparent)}
-.nset-row[data-event][data-enabled="false"]::before{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint)}
+#nsetRoot .gl{font-size:14px;font-weight:500;color:var(--accent);margin-block:24px 4px}
+#nsetRoot .list.bgroup{background:transparent;border:0;box-shadow:none;border-radius:0}
+#nsetRoot .nset-row{min-height:68px;border:0;padding-block:12px}
+#nsetRoot .nset-row[data-enabled="false"] .nset-txt b{color:var(--muted)}
 .nset-row .nset-txt{line-height:1.42}
 .nset-row .ic{flex:none}
 .nset-row .nset-txt small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
@@ -10998,7 +10999,7 @@ window.__bageoHandleBack = function () {
     return h("button", {
       type: "button",
       class: "nset-row",
-      "data-event": evKey,
+
       "data-enabled": String(!!cfg.on),
       onclick: () => openEventDlg(evKey),
     },

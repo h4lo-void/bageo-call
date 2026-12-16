@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@android:color/white"
+        android:pathData="M12,3a4.25,4.25 0,1 0,0 8.5a4.25,4.25 0,1 0,0 -8.5M12,13.5C7.5,13.5 3.5,15.7 3.5,19C3.5,20.1 4.4,21 5.5,21H18.5C19.6,21 20.5,20.1 20.5,19C20.5,15.7 16.5,13.5 12,13.5Z" />
+</vector>

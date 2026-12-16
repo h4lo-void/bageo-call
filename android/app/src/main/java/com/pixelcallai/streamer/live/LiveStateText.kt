@@ -69,10 +69,11 @@ object LiveText {
         return listOfNotNull(at, text.takeIf { it.isNotEmpty() }).joinToString(" · ")
     }
 
-    /** Minutes and seconds, digits that never mirror. */
+    /** Use hours for long calls and keep the digits in logical order. */
     fun clock(ms: Long): String {
         val sec = (ms / 1000).coerceAtLeast(0)
-        return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60)
+        return if (sec >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+        else String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60)
     }
 
     fun verdictLine(v: LiveVerdict?): String {

@@ -156,7 +156,7 @@ class CallPreviewActivity : Activity() {
             LiveCallHub.act(this, LiveAction.SetTranslate(on = s.translateDismissed))
         }
         last.setOnClickListener { unlockIfHidden() }
-        feed.setOnClickListener { unlockIfHidden() }
+        // Only the lock prompt accepts a tap. The transcript itself never takes focus.
         // Kept from create to destroy: the screen going off must hide the words even while this is stopped.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -192,13 +192,17 @@ class CallPreviewActivity : Activity() {
     }
 
     private fun applyInsets() {
-        val column = findViewById<View>(R.id.lpColumn)
-        val padH = dp(20)
+        val wide = findViewById<View>(R.id.lpConversation) != null
+        val padH = dp(if (wide) 16 else 24)
+        val padV = dp(if (wide) 8 else 16)
+        root.setPadding(padH, padV, padH, padV)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            column.setOnApplyWindowInsetsListener { v, insets ->
+            root.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
-                v.setPadding(padH + bars.left, dp(18) + bars.top, padH + bars.right, dp(20) + bars.bottom)
+                v.setPadding(padH + bars.left, padV + bars.top, padH + bars.right, padV + bars.bottom)
+                val typing = insets.isVisible(WindowInsets.Type.ime())
+                if (wide) findViewById<View>(R.id.lpActs).visibility = if (typing) View.GONE else View.VISIBLE
                 insets
             }
         }
@@ -224,7 +228,7 @@ class CallPreviewActivity : Activity() {
         sub.text = if (hidden) "" else LiveText.callerSubtitle(this, s)
         sub.visibility = if (sub.text.isBlank()) View.GONE else View.VISIBLE
         val ringing = s.phase == LivePhase.RINGING
-        findViewById<View>(R.id.lpRingIcon).visibility = if (ringing) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.lpConversation)?.visibility = if (ringing && s.noteNotice == null) View.GONE else View.VISIBLE
         findViewById<View>(R.id.lpState).visibility = if (ringing) View.GONE else View.VISIBLE
         if (ringing) renderRing(s, hidden) else renderLive(s, hidden)
         if (shownPhase != s.phase) {
@@ -261,7 +265,7 @@ class CallPreviewActivity : Activity() {
         dot.visibility = if (s.aiSpeaking && !hidden) View.GONE else View.VISIBLE
         val elapsed = LiveText.clock(System.currentTimeMillis() - s.startedAtMs)
         val doing = LiveCallHub.label(this, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
-        status.text = "$doing · $elapsed"
+        status.text = "$doing · \u2066$elapsed\u2069"
         last.visibility = View.GONE
         // Scam / sales / stall: the same short label as the home card, with a close.
         // An ordinary-call sentence stays. Closing one screen hides the others.
@@ -273,11 +277,13 @@ class CallPreviewActivity : Activity() {
             verdictRow.visibility = if (v.isBlank()) View.GONE else View.VISIBLE
             verdictClose.visibility = View.GONE
             verdict.text = v
-            verdict.setTextColor(color(if (s.verdict?.urgent == true) R.color.bg_warn else R.color.bg_accent))
+            verdictRow.backgroundTintList = ColorStateList.valueOf(color(if (s.verdict?.urgent == true) R.color.bg_warn_soft else R.color.bg_accent_soft))
+            verdict.setTextColor(color(if (s.verdict?.urgent == true) R.color.bg_warn else R.color.bg_on_accent_soft))
         } else {
             verdictRow.visibility = View.VISIBLE
             verdictClose.visibility = View.VISIBLE
             verdict.text = VerdictBanner.words(this, mode)
+            verdictRow.backgroundTintList = ColorStateList.valueOf(color(if (mode == VerdictBanner.SCAM) R.color.bg_bad_soft else R.color.bg_warn_soft))
             val ink = color(if (mode == VerdictBanner.SCAM) R.color.bg_bad else R.color.bg_warn)
             verdict.setTextColor(ink)
             verdictClose.setTextColor(ink)
@@ -344,7 +350,7 @@ class CallPreviewActivity : Activity() {
             }
             bindRow(s, row, line, trOn)
         }
-        if (added && atBottom) feedScroll.post { feedScroll.fullScroll(View.FOCUS_DOWN) }
+        if (added && atBottom) feedScroll.post { feedScroll.scrollTo(0, feed.height) }
     }
 
     private fun bindRow(s: LiveState, row: Row, line: LiveLine, trOn: Boolean) {
@@ -358,8 +364,8 @@ class CallPreviewActivity : Activity() {
         row.text.text = line.text
         val owner = line.who == Who.OWNER
         val outgoing = owner || line.who == Who.AI
-        row.text.setTextColor(color(if (outgoing) R.color.bg_on_accent_soft else R.color.bg_text))
-        row.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (owner) 15f else 17f)
+        row.text.setTextColor(color(if (outgoing) R.color.bg_accent else R.color.bg_text))
+        row.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (owner) 16f else 18f)
         row.who.setTextColor(color(if (outgoing) R.color.bg_accent else R.color.bg_muted))
         val tr = line.tr
         row.tr.visibility = if (trOn && !tr.isNullOrBlank() && !owner) View.VISIBLE else View.GONE
@@ -383,13 +389,12 @@ class CallPreviewActivity : Activity() {
         val outgoing = speaker == Who.AI || speaker == Who.OWNER
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(12))
-            setBackgroundResource(R.drawable.live_bg_chip)
-            backgroundTintList = ColorStateList.valueOf(color(if (outgoing) R.color.bg_accent_soft else R.color.bg_surface))
+            setPadding(0, dp(6), 0, dp(6))
+            gravity = if (outgoing) Gravity.END else Gravity.START
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = if (outgoing) Gravity.END else Gravity.START
-                topMargin = dp(10)
-                if (outgoing) marginStart = dp(28) else marginEnd = dp(28)
+                topMargin = dp(6)
+                if (outgoing) marginStart = dp(36) else marginEnd = dp(36)
             }
         }
         val head = LinearLayout(this).apply {
@@ -397,8 +402,8 @@ class CallPreviewActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val who = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            paint.isFakeBoldText = true
+            setTextAppearance(android.R.style.TextAppearance_Material_Caption)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             textDirection = View.TEXT_DIRECTION_LOCALE
         }
         val mark = ImageView(this).apply {
@@ -419,12 +424,12 @@ class CallPreviewActivity : Activity() {
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setPadding(0, dp(6), 0, 0)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(color(if (outgoing) R.color.bg_on_accent_soft else R.color.bg_muted))
+            setTextColor(color(R.color.bg_muted))
             visibility = View.GONE
         }
-        box.addView(head)
-        box.addView(text)
-        box.addView(tr)
+        for (part in listOf(head, text, tr)) {
+            box.addView(part, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         return Row(box, who, text, tr, mark)
     }
 
@@ -485,7 +490,7 @@ class LiveWaveView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = ctx.getColor(R.color.bg_good)
+        color = ctx.getColor(R.color.bg_accent)
     }
     private var phase = 0f
     private var animator: ValueAnimator? = null

@@ -3,6 +3,8 @@
 
 package com.pixelcallai.streamer.live
 
+import com.pixelcallai.streamer.R
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -31,7 +33,7 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
     private val dot = View(ctx).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0xFF7DDBA0.toInt())
+            setColor(ctx.getColor(R.color.live_overlay_accent))
         }
     }
     private val who = TextView(ctx).apply {
@@ -125,7 +127,7 @@ class FloatCapsuleView(ctx: Context) : FrameLayout(ctx) {
 /** Three bars that move while the AI speaks; still bars when it listens or motion is off. */
 class WaveView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF7DDBA0.toInt()
+        color = ctx.getColor(R.color.live_overlay_accent)
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2f * resources.displayMetrics.density
     }

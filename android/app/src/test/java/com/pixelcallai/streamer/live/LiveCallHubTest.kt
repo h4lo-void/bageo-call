@@ -16,6 +16,20 @@ class LiveCallHubTest {
     private var now = 1_735_000_000_000L
     private val core = LiveHubCore { now }
 
+    @Test
+    fun replay_clock_starts_at_pickup_and_survives_another_open() {
+        assertTrue(core.ingest(ring("demo"), fromReplay = true))
+        now += 6000
+        assertTrue(core.ingest(open("demo", 2), fromReplay = true))
+        assertEquals(now, core.state!!.startedAtMs)
+        now += 7000
+        assertTrue(core.ingest(open("demo", 3), fromReplay = true))
+        assertEquals("00:07", LiveText.clock(now - core.state!!.startedAtMs))
+        assertEquals("00:00", LiveText.clock(-1))
+        assertEquals("59:59", LiveText.clock(3_599_000))
+        assertEquals("1:00:00", LiveText.clock(3_600_000))
+    }
+
     private fun ev(call: String, seq: Int, t: String, rest: String = ""): String =
         "{\"type\":\"live_event\",\"v\":1,\"call\":\"$call\",\"seq\":$seq,\"t\":\"$t\"${if (rest.isEmpty()) "" else ",$rest"}}"
 
