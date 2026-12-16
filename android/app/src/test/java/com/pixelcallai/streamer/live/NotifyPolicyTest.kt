@@ -48,6 +48,51 @@ class NotifyPolicyTest {
     }
 
     @Test
+    fun a_tray_channel_that_only_vibrates_is_not_low_because_low_never_vibrates() {
+        assertEquals(NotifyRules.IMPORTANCE_DEFAULT, NotifyRules.importanceFor("tray", false, true))
+        assertEquals(NotifyRules.IMPORTANCE_DEFAULT, NotifyRules.importanceFor("tray", true, true))
+        assertEquals(NotifyRules.IMPORTANCE_LOW, NotifyRules.importanceFor("tray", false, false))
+        val spec = NotifyRules.specFor(EventSetting(true, "tray", sound = false, vibrate = true, lock = "system"))
+        assertEquals(NotifyRules.IMPORTANCE_DEFAULT, spec.importance)
+    }
+
+    @Test
+    fun a_drawn_float_card_leaves_a_quiet_copy_and_the_app_plays_what_is_set() {
+        for (sound in listOf(true, false)) {
+            for (vibrate in listOf(true, false)) {
+                val d = NotifyRules.localDelivery(sound, vibrate, cardDrawn = true)
+                assertTrue(d.quietCopy)
+                assertEquals(sound, d.appSound)
+                assertEquals(vibrate, d.appVibrate)
+                assertEquals(
+                    NotifyRules.LocalDelivery(quietCopy = false, appSound = false, appVibrate = false),
+                    NotifyRules.localDelivery(sound, vibrate, cardDrawn = false),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun the_apps_own_alert_follows_the_ringer_and_do_not_disturb() {
+        val all = NotifyRules.INTERRUPTION_FILTER_ALL
+        assertEquals(NotifyRules.AppAlertPlan(true, true), NotifyRules.appAlertPlan(true, true, NotifyRules.RINGER_NORMAL, all))
+        assertEquals(NotifyRules.AppAlertPlan(false, true), NotifyRules.appAlertPlan(true, true, 1, all))
+        assertEquals(NotifyRules.AppAlertPlan(false, false), NotifyRules.appAlertPlan(true, true, NotifyRules.RINGER_SILENT, all))
+        assertEquals(NotifyRules.AppAlertPlan(true, false), NotifyRules.appAlertPlan(true, false, NotifyRules.RINGER_NORMAL, all))
+        assertEquals(NotifyRules.AppAlertPlan(false, true), NotifyRules.appAlertPlan(false, true, NotifyRules.RINGER_NORMAL, all))
+        for (filter in listOf(2, 3, 4)) {
+            assertEquals(NotifyRules.AppAlertPlan(false, false), NotifyRules.appAlertPlan(true, true, NotifyRules.RINGER_NORMAL, filter))
+        }
+    }
+
+    @Test
+    fun a_full_screen_intent_only_for_style_full_with_the_permission() {
+        assertTrue(NotifyRules.keepFullScreen("full", true))
+        assertFalse(NotifyRules.keepFullScreen("full", false))
+        for (style in listOf("float", "banner", "tray")) assertFalse(style, NotifyRules.keepFullScreen(style, true))
+    }
+
+    @Test
     fun channel_hash_is_stable_and_the_id_carries_the_counter() {
         assertEquals("b10f24", NotifyRules.channelHash("tray", true, false, "system"))
         assertEquals("46c676", NotifyRules.channelHash("float", false, false, "system"))

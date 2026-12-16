@@ -157,8 +157,10 @@ object FloatEvents {
 
     /** Passive events go away by themselves; events that need the owner stay until handled. */
     fun autoDismissMs(e: NotifyEvent): Long? = when (e) {
-        NotifyEvent.SUMMARY, NotifyEvent.ERRAND_RESULT, NotifyEvent.SCAM, NotifyEvent.REMINDER -> 9_000L
-        NotifyEvent.URGENT, NotifyEvent.AI_QUESTION, NotifyEvent.IMPORTANT_CALL, NotifyEvent.AI_LIVE -> null
+        NotifyEvent.SUMMARY, NotifyEvent.ERRAND_RESULT, NotifyEvent.SCAM, NotifyEvent.REMINDER,
+        NotifyEvent.AI_LIVE,
+        -> 9_000L
+        NotifyEvent.URGENT, NotifyEvent.AI_QUESTION, NotifyEvent.IMPORTANT_CALL -> null
     }
 }
 

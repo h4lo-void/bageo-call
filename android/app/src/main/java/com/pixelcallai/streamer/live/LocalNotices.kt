@@ -68,16 +68,12 @@ object LocalNotices {
             null
         }
         // Style "float": Bageo's small floating card; the banner only when it could not be drawn.
-        // A card for something that needs no decision closes by itself, so a quiet copy stays in
-        // the notification shade.
-        var quietCopy = false
-        if (NotifySettingsStore.event(NotifySettingsStore.kv(ctx), event).style == "float") {
-            val card = FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi)
-            if (FloatEvents.post(ctx, card)) {
-                if (event !in PASSIVE) return
-                quietCopy = true
-            }
-        }
+        // Every kind keeps a quiet copy in the notification shade, and the app plays the sound and
+        // vibration as set, because the card cannot and the copy must not (no second banner).
+        val setting = NotifySettingsStore.event(NotifySettingsStore.kv(ctx), event)
+        val cardDrawn = setting.style == "float" &&
+            FloatEvents.post(ctx, FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi))
+        val delivery = NotifyRules.localDelivery(setting.sound, setting.vibrate, cardDrawn)
         val builder = NotificationCompat.Builder(ctx, chId)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(title)
@@ -86,15 +82,15 @@ object LocalNotices {
             .setContentIntent(openPi)
             .setAutoCancel(true)
         callBack?.let { (label, dialPi) -> builder.addAction(android.R.drawable.ic_menu_call, label, dialPi) }
-        NotifyPolicy.decorate(ctx, builder, event)
-        if (quietCopy) {
+        // Style "full": the full-screen intent wakes a locked or dark screen; on a screen in use
+        // Android turns it into a heads-up banner by its own rule.
+        NotifyPolicy.decorate(ctx, builder, event, fullScreen = openPi)
+        if (delivery.quietCopy) {
             builder.setSilent(true).setOnlyAlertOnce(true).setFullScreenIntent(null, false)
         }
         nm.notify(notifId, builder.build())
+        NotifyPolicy.alertLocal(ctx, delivery.appSound, delivery.appVibrate)
     }
-
-    /** Kinds that need no decision: their floating card closes by itself after a few seconds. */
-    private val PASSIVE = setOf(NotifyEvent.SUMMARY, NotifyEvent.ERRAND_RESULT, NotifyEvent.SCAM)
 
     /** Summary keeps the id range it always had (1000..1199); the other kinds get their own so they never replace each other. */
     fun baseId(e: NotifyEvent): Int = when (e) {
