@@ -9,7 +9,9 @@
 //!   page then asks `POST /api/updates/check`. No timer, no schedule: with no
 //!   console or app open nothing is asked. With `update_check` off (or
 //!   `BAGEO_NO_UPDATE_CHECK=1`), or no console password yet, nothing is asked
-//!   on opening. "Check for updates" (`{"manual":true}`) always asks.
+//!   on opening and no notice is shown, whatever an earlier check kept.
+//!   "Check for updates" (`{"manual":true}`) always asks, and its answer alone
+//!   carries what it found.
 //! - What: three small files and nothing else: where Bageo's latest release
 //!   redirects to ([pack_update::latest_bageo]), the signed data index
 //!   ([pack_update::latest_data]) and the signed extras index
@@ -485,6 +487,13 @@ fn appliable(c: &Cache, v: &View, open: bool) -> Vec<String> {
 /// The answer of the routes. `open`: there is a console password, or this is
 /// the phone app's own console; else nothing is offered and nothing asked.
 fn answer(c: &Cache, v: &View, open: bool, now: i64) -> Value {
+    answer_with(c, v, open, now, false)
+}
+
+/// [answer], where `manual` is the answer to "Check for updates" pressed by
+/// hand. With the check off nothing is offered on its own, so only that one
+/// answer carries the notices.
+fn answer_with(c: &Cache, v: &View, open: bool, now: i64, manual: bool) -> Value {
     if !open {
         return json!({ "ok": true, "checked_at": null, "due": false, "kind": v.kind.code(), "items": [] });
     }
@@ -493,7 +502,7 @@ fn answer(c: &Cache, v: &View, open: bool, now: i64) -> Value {
         "checked_at": c.checked_at,
         "due": v.rt.update_check_on() && due(c, now),
         "kind": v.kind.code(),
-        "items": items(c, v),
+        "items": if v.rt.update_check_on() || manual { items(c, v) } else { Vec::new() },
     })
 }
 
@@ -529,8 +538,8 @@ fn with_view<R>(state: &CallsState, ext: &Extensions, app: Option<&str>, f: impl
 }
 
 /// The routes' answer for this request, from `c`.
-fn answer_for(state: &CallsState, ext: &Extensions, app: Option<&str>, c: &Cache, now: i64) -> Value {
-    with_view(state, ext, app, |view, open| answer(c, view, open, now))
+fn answer_for(state: &CallsState, ext: &Extensions, app: Option<&str>, c: &Cache, now: i64, manual: bool) -> Value {
+    with_view(state, ext, app, |view, open| answer_with(c, view, open, now, manual))
 }
 
 #[derive(Deserialize)]
@@ -548,7 +557,7 @@ async fn status(State(state): State<CallsState>, headers: HeaderMap, ext: Extens
         return unauthorized();
     }
     let c = load(&cache_path(Path::new(&state.settings.calls_data_dir)));
-    Json(answer_for(&state, &ext, q.app.as_deref(), &c, now_secs())).into_response()
+    Json(answer_for(&state, &ext, q.app.as_deref(), &c, now_secs(), false)).into_response()
 }
 
 #[derive(Deserialize, Default)]
@@ -603,10 +612,10 @@ async fn check(State(state): State<CallsState>, headers: HeaderMap, ext: Extensi
     let open = crate::lan::in_app(&ext) || password_set(&state);
     let wanted = req.manual || (state.settings_store.snapshot().update_check_on() && due(&cached, now));
     if !open || !wanted {
-        return Json(answer_for(&state, &ext, q.app.as_deref(), &cached, now)).into_response();
+        return Json(answer_for(&state, &ext, q.app.as_deref(), &cached, now, false)).into_response();
     }
     let Some(one) = Held::take(&CHECKING) else {
-        let mut body = answer_for(&state, &ext, q.app.as_deref(), &cached, now);
+        let mut body = answer_for(&state, &ext, q.app.as_deref(), &cached, now, req.manual);
         if req.manual {
             body["ok"] = json!(false);
             body["error"] = json!("busy");
@@ -614,7 +623,7 @@ async fn check(State(state): State<CallsState>, headers: HeaderMap, ext: Extensi
         return Json(body).into_response();
     };
     let (c, fail) = check_and_keep(Sources::official(), path, extras::extras_root(), now, one).await;
-    let mut body = answer_for(&state, &ext, q.app.as_deref(), &c, now);
+    let mut body = answer_for(&state, &ext, q.app.as_deref(), &c, now, req.manual);
     if let (true, Some(f)) = (req.manual, fail) {
         body["ok"] = json!(false);
         body["error"] = json!(fail_code(&f));
@@ -1240,7 +1249,37 @@ mod tests {
         assert_eq!(answer(&c, &view(InstallKind::WindowsSetup, Asker::Console, &rt, &none), true, NOW)["due"], true);
         rt.update_check = false;
         let a = answer(&c, &view(InstallKind::WindowsSetup, Asker::Console, &rt, &none), true, NOW);
-        assert_eq!((a["due"].as_bool(), a["items"].as_array().map(Vec::len)), (Some(false), Some(1)), "what was found still shows");
+        assert_eq!((a["due"].as_bool(), a["items"].as_array().map(Vec::len)), (Some(false), Some(0)), "what an earlier check found stays hidden");
+        let by_hand = answer_with(&c, &view(InstallKind::WindowsSetup, Asker::Console, &rt, &none), true, NOW, true);
+        assert_eq!((by_hand["due"].as_bool(), by_hand["items"].as_array().map(Vec::len)), (Some(false), Some(1)), "a check by hand shows what it found");
+    }
+
+    /// With the check off, opening the console (`GET`) and the automatic
+    /// `check` show no notice at all, even when an earlier check kept some.
+    #[tokio::test]
+    async fn the_check_off_shows_no_notice_on_its_own() {
+        let d = tmp();
+        let mut state = crate::calls_http::tests::quick_state(&d.0);
+        state.settings.calls_ui_token = "updates-secret".into();
+        state.settings_store.apply_patch(&json!({ "update_check": false })).unwrap();
+        let cached = Cache {
+            bageo: Some("99.1.0".into()),
+            data: Some(DataSeen { versions: nv(), min_bageo: "1.0.0".into() }),
+            langs: vec![LangSeen { code: "th".into(), version: 2026121301, bytes: 1, min_bageo: "1.0.0".into() }],
+            ..Default::default()
+        };
+        save(&cache_path(Path::new(&state.settings.calls_data_dir)), &cached);
+        let q = || Query(UpdatesQuery { token: Some("updates-secret".into()), app: None });
+        let r = status(State(state.clone()), HeaderMap::new(), Extensions::new(), q()).await;
+        let got: Value = serde_json::from_str(&crate::calls_http::tests::body_text(r).await).unwrap();
+        assert_eq!((got["due"].as_bool(), got["items"].as_array().map(Vec::len)), (Some(false), Some(0)), "{got}");
+        let mut headers = HeaderMap::new();
+        headers.insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
+        for body in [Bytes::new(), Bytes::from_static(b"{}"), Bytes::from_static(br#"{"manual":false}"#)] {
+            let r = check(State(state.clone()), headers.clone(), Extensions::new(), q(), body).await;
+            let got: Value = serde_json::from_str(&crate::calls_http::tests::body_text(r).await).unwrap();
+            assert_eq!((got["due"].as_bool(), got["items"].as_array().map(Vec::len)), (Some(false), Some(0)), "{got}");
+        }
     }
 
     /// Only the extra languages in use are offered, each by the pack the

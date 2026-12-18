@@ -8911,7 +8911,12 @@
     "placeholders": []
   },
   "up_auto": {
-    "where": "switch under More options in the Updates settings; when on, Bageo checks GitHub for new versions once a day when the console or app is opened. English: Check for updates automatically",
+    "where": "switch in the Advanced settings; when on, Bageo checks GitHub for new versions once a day when the console or app is opened; when off, no update notice is shown on its own. English: Check for updates automatically",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_auto_h": {
+    "where": "small line under the automatic update check switch in the Advanced settings. English: Connects directly to GitHub, with no third parties",
     "who": "the owner",
     "placeholders": []
   },

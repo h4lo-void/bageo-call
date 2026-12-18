@@ -1705,6 +1705,7 @@
     "up_all": "すべて更新",
     "up_skip": "今回はスキップ",
     "up_auto": "アップデートを自動で確認",
+    "up_auto_h": "GitHub に直接接続し、第三者は介しません",
     "up_updating": "更新中…",
     "up_how": "更新方法",
     "up_close": "閉じる",

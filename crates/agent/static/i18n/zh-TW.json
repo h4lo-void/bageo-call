@@ -1705,6 +1705,7 @@
     "up_all": "全部更新",
     "up_skip": "略過這些",
     "up_auto": "自動檢查更新",
+    "up_auto_h": "只直接連 GitHub，不經第三方",
     "up_updating": "更新中…",
     "up_how": "怎麼更新",
     "up_close": "關閉",
