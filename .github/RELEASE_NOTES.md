@@ -1,21 +1,21 @@
-# Bageo v2.7.3
+# Bageo v2.7.4
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- A new live call view: a status bar chip on Android 16, a quick card to tell the AI something, hang up or take over, and the full call screen.
-- Notifications pop up, ring and vibrate the way each one is set, also while you are using the phone.
-- Call screens use the app's language, and phone numbers are grouped the local way.
-- Deleting calls, texts or backups from a computer's console asks for the password again.
-- Other AI tools can act for you over MCP when you allow it (off by default).
+- A backup Gemini key now takes over automatically, in summaries, translation, voice previews, contact import and assistant commands, when the main key hits its limit or stops working.
+- Callbacks and voicemail callbacks are more reliable, and skipped voicemails are no longer called back.
+- Updating language packs keeps newer parts, restarting no longer rolls them back, and a restore falls back safely.
+- Texts forwarded from phones now skip the standalone phone and show the phone's model name, and Telegram retries when it cannot connect at start.
+- "Check for updates automatically" moved to Advanced: it connects only to GitHub, and when it is off no update prompt appears by itself.
 
 ## 繁體中文
 
-- 全新的通話中畫面：Android 16 狀態列小標籤、可交代 AI、掛斷或接手的小卡片，以及完整通話畫面。
-- 通知照各自的設定跳出、響鈴、震動，用手機時也一樣。
-- 通話畫面跟 App 同一種語言，電話號碼照當地習慣分段。
-- 在電腦的控制台刪除通話、簡訊或備份，要再輸入一次密碼。
-- 你允許時，其他 AI 工具可以透過 MCP 替你操作（預設關閉）。
+- 主要的 Gemini 金鑰額度用完或失效時，備用金鑰會自動接手，摘要、翻譯、試聽、匯入聯絡人和助理指令都適用。
+- 回電和語音留言回電更穩，已略過的留言不會再被回撥。
+- 更新資料包時會保留較新的部分，重新啟動不會倒退，還原時也能安全回復。
+- 簡訊轉發會自動跳過獨立版手機並顯示手機型號，Telegram 啟動時連不上會自動重試。
+- 「自動檢查更新」移到「進階」，只直接連 GitHub；關閉後不會自己跳出更新提示。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.3/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.4/CHANGELOG.md)
