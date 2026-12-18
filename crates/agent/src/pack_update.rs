@@ -54,8 +54,9 @@
 //!   for this Bageo: up to date. The files it lists for Bageo 2.4 are not
 //!   downloaded.
 //! - A format newer than this Bageo reads, or a newer min_bageo: "update Bageo
-//!   first". Versions no newer than the ones in use: nothing is downloaded;
-//!   any part older than the one in use: refused.
+//!   first". Versions with no part newer than the one in use: nothing is
+//!   downloaded. Otherwise the newer parts are taken and the older or equal
+//!   ones skipped (the data in use stays for them).
 //! - The pack is written to the packs folder's temporary file, checked in full
 //!   ([crate::update_pack::install]), renamed into place, read back and only
 //!   then used. A failure, a cut connection or a stop leaves no file behind
@@ -947,7 +948,7 @@ async fn vpk_step(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &P
     let ix = parse_index(&f.text).map_err(|i| bad(first_issue(&i)))?;
     let Some(r) = ix.core_vpk else { return Err(Fail::UpToDate) };
     match update_pack::compare(r.versions, in_use) {
-        Ok(()) => {}
+        Ok(_) => {}
         Err(Refused::NotNewer) => return Err(Fail::UpToDate),
         Err(Refused::Bad(s)) => return Err(bad(s)),
         Err(Refused::Io(s)) => return Err(Fail::Io(s)),
@@ -1669,37 +1670,204 @@ pub(crate) mod tests {
         assert_eq!(update_pack::versions_in_use(), v0());
     }
 
-    /// No part may go back: a release with any part older than the one in
-    /// use is refused before it is downloaded, and the same versions are up
-    /// to date.
+    /// Versions `k` ahead of the built-in data in every part.
+    fn ahead(k: u64) -> Versions {
+        let b = v0();
+        Versions { packs: b.packs + k, locales: b.locales + k, scams: b.scams + k, prompts: b.prompts + k }
+    }
+
+    /// A release whose pack is made at `v`.
+    fn release_at(v: Versions) -> Server {
+        release_of(update_pack::testing::Parts::builtin_at(v).build(), v)
+    }
+
+    /// A version well before the built-in data, still a date.
+    const OLD: u64 = 2026010101;
+
+    /// A download is judged part by part: the newer parts are taken, an older
+    /// or the same part is skipped (the built-in data stays for it).
     #[tokio::test]
-    async fn a_pack_that_would_take_a_part_back_is_refused() {
+    async fn only_the_newer_parts_are_taken() {
+        for stale in [OLD, 0] {
+            for part in 0..4 {
+                let d = tmp();
+                let packs = d.0.join("packs");
+                let mut v = nv();
+                // The built-in version itself, or one before it: a part not newer than the data in use.
+                let old = |built_in: u64| if stale == 0 { built_in } else { stale };
+                match part {
+                    0 => v.packs = old(v0().packs),
+                    1 => v.locales = old(v0().locales),
+                    2 => v.scams = old(v0().scams),
+                    _ => v.prompts = old(v0().prompts),
+                }
+                let s = release_at(v);
+                assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(v.packs), "{part} {stale}");
+                assert_eq!(s.asked(VPK), 1);
+                let expected = Versions {
+                    packs: if part == 0 { v0().packs } else { v.packs },
+                    locales: if part == 1 { v0().locales } else { v.locales },
+                    scams: if part == 2 { v0().scams } else { v.scams },
+                    prompts: if part == 3 { v0().prompts } else { v.prompts },
+                };
+                assert_eq!(update_pack::versions_in_use(), expected, "{part} {stale}");
+                assert_eq!(
+                    [packs_store::builtin_in_use(), locales_store::builtin_in_use(), crate::scam_db::builtin_in_use(), crate::prompt_book::builtin_in_use()],
+                    [part == 0, part == 1, part == 2, part == 3],
+                    "{part} {stale}: only the old part is still the built-in one"
+                );
+                // After a restart the same parts are used: the file on disk is the whole download.
+                let u = update_pack::load_from(&packs).expect("read at start-up");
+                assert_eq!([u.regions.is_some(), u.locales.is_some(), u.scams.is_some(), u.prompts.is_some()], [part != 0, part != 1, part != 2, part != 3]);
+                let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+                update_pack::put(&mut snap, Some(u));
+                assert_eq!(update_pack::versions_of(&snap), expected, "{part} {stale}: at start-up");
+                // Back to the built-in data for the next round.
+                assert_eq!(restore_all(&packs), "restored");
+                assert_eq!(update_pack::versions_in_use(), v0());
+            }
+        }
+    }
+
+    /// A part older than the download in use is skipped too, and keeps the
+    /// very data in use; the parts newer than it are taken.
+    #[tokio::test]
+    async fn a_part_older_than_the_download_in_use_is_skipped() {
         let d = tmp();
-        let s = release_of(next_pack(), nv());
-        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
-        for (what, back) in [
-            ("packs", Versions { packs: v0().packs, ..nv() }),
-            ("locales", Versions { locales: v0().locales, ..nv() }),
-            ("scams", Versions { scams: v0().scams, packs: nv().packs + 1, ..nv() }),
-            ("prompts", Versions { prompts: v0().prompts, ..nv() }),
-        ] {
-            let s = release_of(next_pack(), back);
-            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{what}");
+        let packs = d.0.join("packs");
+        assert_eq!(run(&release_at(ahead(2)).source(), &d.0).await, Outcome::Updated(ahead(2).packs));
+        let before = crate::call_snap::for_this_call();
+        let offered = Versions { packs: ahead(1).packs, locales: ahead(3).locales, scams: ahead(2).scams, prompts: ahead(1).prompts };
+        let s = release_at(offered);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(offered.packs));
+        assert_eq!(s.asked(VPK), 1);
+        assert_eq!(update_pack::versions_in_use(), Versions { packs: ahead(2).packs, locales: ahead(3).locales, scams: ahead(2).scams, prompts: ahead(2).prompts });
+        let after = crate::call_snap::for_this_call();
+        assert_eq!((before.regions.version, before.prompts.version()), (after.regions.version, after.prompts.version()), "the regions and prompt texts in use are kept, not the older ones");
+        assert_eq!(std::fs::read(packs.join(VPK)).unwrap(), update_pack::testing::Parts::builtin_at(offered).build(), "the file is the download");
+        assert!(!update_pack::has_incoming(&packs));
+    }
+
+    /// A part skipped by a second download keeps coming from the first one
+    /// on disk, so a restart does not take it back; "Restore" clears the lot.
+    #[tokio::test]
+    async fn a_restart_does_not_take_a_skipped_part_back() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        let b = v0();
+        let a = Versions { packs: b.packs + 1, locales: b.locales + 1, scams: b.scams + 10, prompts: b.prompts + 1 };
+        let second = Versions { packs: b.packs + 1, locales: b.locales + 12, scams: b.scams + 8, prompts: b.prompts + 1 };
+        let in_use = Versions { packs: a.packs, locales: second.locales, scams: a.scams, prompts: a.prompts };
+        let at_start = |what: &str| {
+            let u = update_pack::load_from(&packs).expect("read at start-up");
+            let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+            update_pack::put(&mut snap, Some(u));
+            assert_eq!(update_pack::versions_of(&snap), in_use, "{what}");
+        };
+        let kept = || std::fs::read_dir(&packs).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("bageo-update-kept-")).count();
+
+        assert_eq!(run(&release_at(a).source(), &d.0).await, Outcome::Updated(a.packs));
+        assert_eq!(kept(), 0);
+        assert_eq!(run(&release_at(second).source(), &d.0).await, Outcome::Updated(second.packs));
+        assert_eq!(update_pack::versions_in_use(), in_use, "scams stay at the first download's");
+        assert_eq!(kept(), 1, "the first download is kept for its scams");
+        assert_eq!(std::fs::read(packs.join(VPK)).unwrap(), update_pack::testing::Parts::builtin_at(second).build());
+        at_start("after a restart");
+
+        // A third download newer than all of them in every part: nothing is needed from the kept file.
+        let third = Versions { packs: b.packs + 20, locales: b.locales + 20, scams: b.scams + 20, prompts: b.prompts + 20 };
+        assert_eq!(run(&release_at(third).source(), &d.0).await, Outcome::Updated(third.packs));
+        assert_eq!(kept(), 0, "no longer needed: removed");
+        assert_eq!(update_pack::versions_in_use(), third);
+        assert_eq!(update_pack::load_from(&packs).unwrap().versions, third);
+
+        // Back to the two downloads, then Restore.
+        assert_eq!(restore_all(&packs), "restored");
+        assert_eq!(run(&release_at(a).source(), &d.0).await, Outcome::Updated(a.packs));
+        assert_eq!(run(&release_at(second).source(), &d.0).await, Outcome::Updated(second.packs));
+        assert_eq!(kept(), 1);
+        assert_eq!(restore_all(&packs), "restored");
+        assert_eq!(kept(), 0);
+        assert!(!packs.join(VPK).exists());
+        assert!(update_pack::load_from(&packs).is_none());
+        assert_eq!(update_pack::versions_in_use(), v0());
+    }
+
+    /// Nothing newer in any part (the same versions, all older, or a mix of
+    /// the two): up to date, nothing is downloaded; the install itself says
+    /// the same and leaves the installed file.
+    #[tokio::test]
+    async fn a_pack_with_no_newer_part_is_up_to_date() {
+        let d = tmp();
+        assert_eq!(run(&release_of(next_pack(), nv()).source(), &d.0).await, Outcome::Updated(nv().packs));
+        let mixed = Versions { packs: nv().packs, locales: v0().locales, scams: nv().scams, prompts: OLD };
+        for (what, v) in [("the same", nv()), ("built-in", v0()), ("older", Versions { packs: OLD, locales: OLD, scams: OLD, prompts: OLD }), ("older or the same", mixed)] {
+            let s = release_of(update_pack::testing::Parts::builtin_at(v).build(), v);
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate, "{what}");
             assert_eq!(s.asked(VPK), 0, "{what}: not downloaded");
         }
         assert_eq!(update_pack::versions_in_use(), nv());
-        // The same pack again.
-        let s = release_of(next_pack(), nv());
-        assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate);
-        assert_eq!(s.asked(VPK), 0);
-        // The install itself refuses one going back even when the index does not say so.
-        let staged = update_pack::incoming_path(&d.0.join("packs"));
-        let old = update_pack::testing::Parts::builtin_at(Versions { scams: v0().scams, ..nv() }).build();
+        let packs = d.0.join("packs");
+        let staged = update_pack::incoming_path(&packs);
+        let old = update_pack::testing::Parts::builtin_at(mixed).build();
         std::fs::write(&staged, &old).unwrap();
         let sha = format!("{:x}", Sha256::digest(&old));
-        assert!(matches!(update_pack::install(&d.0.join("packs"), &staged, Versions { scams: v0().scams, ..nv() }, &sha), Err(Refused::Bad(_))));
+        assert!(matches!(update_pack::install(&packs, &staged, mixed, &sha), Err(Refused::NotNewer)));
         assert!(!staged.exists());
-        assert_eq!(std::fs::read(d.0.join("packs").join(VPK)).unwrap(), next_pack(), "the installed pack stays");
+        assert_eq!(std::fs::read(packs.join(VPK)).unwrap(), next_pack(), "the installed pack stays");
+        assert_eq!(update_pack::versions_in_use(), nv());
+    }
+
+    /// A pack with old parts on disk is read at start-up for its newer parts;
+    /// one with no newer part is read, and changes nothing.
+    #[test]
+    fn a_pack_on_disk_with_old_parts_is_still_used_for_the_newer_ones() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let v = Versions { packs: OLD, locales: nv().locales, scams: v0().scams, prompts: nv().prompts };
+        std::fs::write(packs.join(VPK), update_pack::testing::Parts::builtin_at(v).build()).unwrap();
+        let u = update_pack::load_from(&packs).expect("a pack with old parts is not refused");
+        assert_eq!((u.regions.is_some(), u.locales.is_some(), u.scams.is_some(), u.prompts.is_some()), (false, true, false, true));
+        let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        update_pack::put(&mut snap, Some(u));
+        assert_eq!(update_pack::versions_of(&snap), Versions { packs: v0().packs, locales: nv().locales, scams: v0().scams, prompts: nv().prompts });
+        let all_old = Versions { packs: OLD, locales: OLD, scams: OLD, prompts: OLD };
+        std::fs::write(packs.join(VPK), update_pack::testing::Parts::builtin_at(all_old).build()).unwrap();
+        let u = update_pack::load_from(&packs).expect("read");
+        assert!(u.regions.is_none() && u.locales.is_none() && u.scams.is_none() && u.prompts.is_none());
+        assert_eq!(update_pack::versions_in_use(), v0());
+    }
+
+    /// Part by part does not loosen the other checks: a changed byte or a
+    /// wrong checksum still refuses the whole download, newer parts included.
+    #[tokio::test]
+    async fn a_partly_newer_pack_is_still_refused_whole_when_it_does_not_check_out() {
+        let v = Versions { packs: OLD, ..nv() };
+        let body = update_pack::testing::Parts::builtin_at(v).build();
+        let d = tmp();
+        let mut changed = body.clone();
+        let mid = changed.len() / 2;
+        changed[mid] ^= 0x01;
+        let s = release(index_with(Some(entry(&body, v))), changed);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        let mut wrong = entry(&body, v);
+        wrong["sha256"] = json!(format!("{:x}", Sha256::digest(b"other")));
+        let s = release(index_with(Some(wrong)), body.clone());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        // The pack's own versions unlike the index's.
+        let s = release(index_with(Some(entry(&body, nv()))), body.clone());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        assert!(empty(&d.0));
+        assert_eq!(update_pack::versions_in_use(), v0());
+        // And the install itself, with a checksum that is not the file's.
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let staged = update_pack::incoming_path(&packs);
+        std::fs::write(&staged, &body).unwrap();
+        assert!(matches!(update_pack::install(&packs, &staged, v, &format!("{:x}", Sha256::digest(b"other"))), Err(Refused::Bad(_))));
+        assert!(!staged.exists() && !packs.join(VPK).exists());
+        assert_eq!(update_pack::versions_in_use(), v0());
     }
 
     /// The first version of the day `days` from today.

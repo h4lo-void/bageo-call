@@ -3,7 +3,8 @@
 
 """Forward SMS received by Android phones to your Bageo notification channels.
 
-Optional add-on. For every phone that `adb devices` reports, two sources are read:
+Optional add-on. For every phone that `adb devices` reports, except one running the
+phone-only edition (standalone), two sources are read:
 
   * hook queue (optional, needs root): the Bageo app's LSPosed hook drops one
     JSON file per incoming SMS into QUEUE_DIR on the phone, even while the phone is
@@ -169,7 +170,7 @@ def local_agent_token(dirs: list[Path] | None = None) -> str:
 AGENT_URL = (os.environ.get("AGENT_URL", "").strip() or "http://127.0.0.1:8787").rstrip("/")
 AGENT_TOKEN = os.environ.get("AGENT_TOKEN", "").strip()
 SMS_LANG = os.environ.get("SMS_LANG", "").strip()
-# Empty = every phone adb reports.
+# Empty = every phone adb reports, except one running the phone-only edition.
 SERIALS = [s.strip() for s in os.environ.get("SMS_SERIALS", "").split(",") if s.strip()]
 # ICCID=label for SIM cards that do not report their own number. Keyed by the card, so
 # the label follows it into another phone.
@@ -238,6 +239,33 @@ HOOK_WORD = re.compile(r"[a-z][a-z0-9_]{0,31}")
 LIST_QUEUE = (f"[ -d {QUEUE_DIR} ] || {{ echo @@NODIR; exit 0; }}; cd {QUEUE_DIR}; "
               "for f in *.json; do [ -e $f ] || continue; echo @@FILE $f $(stat -c %Y $f); cat $f; echo; done; "
               "echo @@END")
+# The phone-only edition registers these; the computer edition's manifest does not
+# (android/app/src/standalone/AndroidManifest.xml). No root needed to see them.
+STANDALONE_PKG = "com.pixelcallai.streamer"
+STANDALONE_MARKERS = ("BageoModeTileService", f"{STANDALONE_PKG}.bageo-modes")
+PKG_PROBE = f"dumpsys package {STANDALONE_PKG}; echo @@PKG $?"
+# Magisk module ids. A directory with neither `disable` nor `remove` is the enabled one.
+# `su` rejects a script that contains a single quote.
+MODULE_STANDALONE = "bageo_ai_call_agent"
+MODULE_UPLINK = "pixelcallai_uplink"
+MODULE_PROBE = (
+    "for m in bageo_ai_call_agent pixelcallai_uplink; do "
+    "d=/data/adb/modules/$m; "
+    "if [ -d $d ]; then echo @@MOD $m dir; "
+    "[ -e $d/disable ] && echo @@MOD $m disable; "
+    "[ -e $d/remove ] && echo @@MOD $m remove; "
+    "else echo @@MOD $m absent; fi; done; echo @@END"
+)
+# Retail name first, same order as DeviceName.kt. Never the user-editable device name.
+MODEL_PROPS = (
+    "ro.product.marketname",
+    "ro.product.vendor.marketname",
+    "ro.product.odm.marketname",
+    "ro.config.marketing_name",
+    "ro.product.model",
+)
+MODEL_QUERY = "; ".join(
+    f'printf %s\\n "@@PROP {prop} $(getprop {prop})"' for prop in MODEL_PROPS)
 # The inbox is read in two steps: which messages are new (numbers only, so the text of a
 # message can never pass for another row), then each of them on its own.
 INBOX_IDS_QUERY = "content query --uri content://sms/inbox --projection _id:date --where {where} --sort _id"
@@ -687,9 +715,97 @@ def select_ready(present: dict[str, str], serials: list[str]) -> list[str]:
     return [s for s in serials if s in ready] if serials else ready
 
 
+def printable_prop(value: str) -> str:
+    """A trimmed property value, or '' when it is blank or not printable."""
+    value = value.strip()
+    if not value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return ""
+    return value
+
+
 def phone_model(adb, serial: str) -> str:
-    code, out, _ = adb(["-s", serial, "shell", "getprop ro.product.model"], 10)
-    return out.strip() if code == 0 else ""
+    """Retail name when the phone publishes one (Redmi K60 Ultra, not 23078PND5G).
+
+    Same order as DeviceName.kt. One shell for every property. Never reads the
+    user-editable Bluetooth or device name, which can be a person's name.
+    """
+    code, out, _ = adb(["-s", serial, "shell", MODEL_QUERY], 10)
+    if code != 0 and "@@PROP" not in out:
+        return ""
+    found: dict[str, str] = {}
+    for line in out.splitlines():
+        m = re.match(r"@@PROP (\S+)(?: (.*))?$", line.rstrip("\r"))
+        if m:
+            found[m.group(1)] = m.group(2) or ""
+    for key in MODEL_PROPS:
+        name = printable_prop(found.get(key, ""))
+        if name:
+            return name
+    return ""
+
+
+def package_has_standalone(out: str) -> bool | None:
+    """Whether a package dump shows a phone-only component. None if the dump was cut off."""
+    if "@@PKG" not in out:
+        return None
+    return any(marker in out for marker in STANDALONE_MARKERS)
+
+
+def parse_modules(out: str) -> dict[str, str] | None:
+    """module id -> enabled, disabled or absent. None if the listing did not finish."""
+    lines = [line.strip() for line in out.splitlines()]
+    if "@@END" not in lines:
+        return None
+    flags: dict[str, set[str]] = {}
+    for line in lines:
+        m = re.fullmatch(r"@@MOD (\S+) (dir|absent|disable|remove)", line)
+        if m:
+            flags.setdefault(m.group(1), set()).add(m.group(2))
+    found = {}
+    for name in (MODULE_STANDALONE, MODULE_UPLINK):
+        got = flags.get(name, set())
+        if "dir" not in got:
+            found[name] = "absent"
+        elif "disable" in got or "remove" in got:
+            found[name] = "disabled"
+        else:
+            found[name] = "enabled"
+    return found
+
+
+def edition_is_standalone(package_hit: bool | None, modules: dict[str, str] | None) -> bool | None:
+    """True when this phone runs the phone-only edition. None when it could not be told.
+
+    The installed app is the authority: a standalone-only component means that edition.
+    An enabled `pixelcallai_uplink` module means the phone was switched to the computer
+    edition, even if a leftover `bageo_ai_call_agent` directory is still there, and even
+    if the package dump still names a standalone component. When the dump cannot be read,
+    an enabled standalone module (and no enabled uplink) is enough: do not take its queue.
+    """
+    uplink = (modules or {}).get(MODULE_UPLINK)
+    standalone_mod = (modules or {}).get(MODULE_STANDALONE)
+    if uplink == "enabled":
+        return False
+    if package_hit is True:
+        return True
+    if package_hit is False:
+        return False
+    if standalone_mod == "enabled":
+        return True
+    if modules is not None:
+        return False
+    return None
+
+
+def detect_standalone(adb, serial: str) -> bool | None:
+    """One package dump, and one `su` module check when SMS_USE_SU is on."""
+    code, out, _ = adb(["-s", serial, "shell", PKG_PROBE], 15)
+    package_hit = package_has_standalone(out) if code == 0 or "@@PKG" in out else None
+    modules = None
+    if USE_SU:
+        _, mod_out, _ = su(adb, serial, MODULE_PROBE, 15)
+        modules = parse_modules(mod_out)
+    return edition_is_standalone(package_hit, modules)
 
 
 def ce_unlocked(adb, serial: str) -> bool:
@@ -1035,6 +1151,11 @@ class Forwarder:
         # (serial, _id) -> inbox polls in a row the message could not be read on.
         self.row_fail: dict[tuple[str, int], int] = {}
         self.warned: dict[str, float] = {}
+        # serial -> (do not ask again before, True/False/None). None: the check did not answer.
+        self.edition_at: dict[str, tuple[float, bool | None]] = {}
+        self.was_ready: set[str] = set()
+        # Phones whose retail name was read this process. A saved code is replaced once.
+        self.model_checked: set[str] = set()
         self.next_adb = self.next_devices = self.next_inbox = 0.0
         self.next_beat = time.time() + BEAT_SEC
         self.last_send = 0.0
@@ -1050,6 +1171,55 @@ class Forwarder:
         if now - self.warned.get(key, 0) >= every:
             self.warned[key] = now
             log(msg)
+
+    def note_model(self, serial: str) -> None:
+        """Read the retail name once per phone this process, and replace a saved code."""
+        if serial in self.model_checked:
+            return
+        name = phone_model(self.adb, serial)
+        self.model_checked.add(serial)
+        if not name or name == self.phone(serial).get("model"):
+            return
+        self.phone(serial)["model"] = name
+        self.dirty = True
+
+    def skip_standalone(self, serial: str, fresh: bool = False) -> bool:
+        """True when this phone runs the phone-only edition (or is not yet identified) and must
+        not be touched.
+
+        The check is cached (SIM_RETRY_SEC, shorter when it did not answer) and run again
+        when the phone comes back. A hit does not read the queue, the inbox, or report
+        hook status: that edition notifies on its own. When the check could not tell yet,
+        a phone known to be standalone — or one never seeded yet — also waits rather than
+        having its queue wiped before its edition is known.
+        """
+        now = time.time()
+        ph = self.phone(serial)
+        cached = self.edition_at.get(serial)
+        if fresh or not cached or now >= cached[0]:
+            hit = detect_standalone(self.adb, serial)
+            wait = SIM_RETRY_SEC if hit is not None else HOOK_SEC
+            self.edition_at[serial] = (now + wait, hit)
+        else:
+            hit = cached[1]
+        st = self.status.setdefault(serial, {})
+        if hit is False:
+            if ph.pop("standalone", None) is not None:
+                self.dirty = True
+            st.pop("standalone", None)
+            return False
+        if hit is None:
+            if ph.get("standalone"):
+                st["standalone"] = True
+                return True
+            return not ph.get("seeded")
+        if ph.get("standalone") is not True:
+            ph["standalone"] = True
+            self.dirty = True
+        st["standalone"] = True
+        self.warn(f"{serial}:standalone",
+                  f"{serial}: standalone edition; SMS queue, inbox and hook status are left untouched")
+        return True
 
     def phone(self, serial: str) -> dict:
         return self.state["phones"].setdefault(serial, {})
@@ -1401,27 +1571,34 @@ class Forwarder:
             self.next_devices = now + DEVICES_SEC
         ready = select_ready(self.present, SERIALS)
         for s in ready:
+            fresh = s not in self.was_ready
             try:
+                standalone = self.skip_standalone(s, fresh=fresh)
+                self.note_model(s)
+                if standalone:
+                    continue
                 ph = self.phone(s)
-                if not ph.get("model"):
-                    ph["model"] = phone_model(self.adb, s)
-                    self.dirty = True
                 if ph.get("seeded"):
                     self.drain_queue(s)
                 else:
                     self.seed(s)
             except Exception as e:
                 self.warn(f"{s}:tick", f"ERROR {s} {err_tag(e)}")
+            if self.status.get(s, {}).get("standalone"):
+                continue
             try:
                 self.check_hook(s)
             except Exception as e:
                 self.warn(f"{s}:hook", f"ERROR hook status {s} {err_tag(e)}")
+        self.was_ready = set(ready)
         if now >= self.next_inbox:
             if self.in_call():
                 self.next_inbox = now + IN_CALL_RECHECK_SEC
             else:
                 self.next_inbox = now + INBOX_SEC
                 for s in ready:
+                    if self.status.get(s, {}).get("standalone"):
+                        continue
                     if self.phone(s).get("seeded"):
                         try:
                             self.poll_inbox(s)
@@ -1432,8 +1609,13 @@ class Forwarder:
         self.write_health()
         if now >= self.next_beat:
             self.next_beat = now + BEAT_SEC
-            parts = [f"{s} queue={self.status.get(s, {}).get('queue')} inbox_id={self.phone(s).get('inbox_id')}"
-                     for s in ready]
+            parts = []
+            for s in ready:
+                st = self.status.get(s, {})
+                if st.get("standalone"):
+                    parts.append(f"{s} standalone")
+                else:
+                    parts.append(f"{s} queue={st.get('queue')} inbox_id={self.phone(s).get('inbox_id')}")
             log(f"alive phones={len(ready)} sent_total={self.sent_total} | " + " | ".join(parts))
 
     def save(self) -> None:

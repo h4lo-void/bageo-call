@@ -170,7 +170,7 @@ All of it is JSON and audio files. A write goes to a temporary file first, then 
 
 Prompts and call data are in the built-in `bageo-core.vpk` (built at compile time from `data/prompts/`, `data/words/` and the call data). The format comes from another project, [cretula](https://github.com/cretula/cretula). Its license is separate from Bageo's.
 
-*Check for data updates* downloads `bageo-update.vpk`: region data, call wording in other languages, the scam word list, and prompts that have changed. A locked prompt is not overwritten. Word lists and the simplified/traditional conversion tables are not in this pack. A part that is not newer keeps the built-in copy. The call already in progress keeps the copy it started with.
+*Check for data updates* downloads `bageo-update.vpk`: region data, call wording in other languages, the scam word list, and prompts that have changed. A locked prompt is not overwritten. Word lists and the simplified/traditional conversion tables are not in this pack. Each part is judged on its own: a part newer than the one in use is applied, and a part that is older or the same is skipped, so Bageo keeps the copy it has (built-in or downloaded before). The download is up to date only when no part is newer. The call already in progress keeps the copy it started with.
 
 *Restore the built-in version* deletes the downloaded update and goes back to the built-in copy.
 

@@ -2456,6 +2456,24 @@ pub(crate) async fn preview_saved(state: &CallsState, name: &str) -> Result<Valu
     }
 }
 
+/// Sets `trying` of the preview `token` back to false when dropped while
+/// `armed`: an unlock cut short (the request dropped, an early return) must
+/// not leave the preview busy.
+struct TryingGuard<'a> {
+    token: &'a str,
+    armed: bool,
+}
+
+impl Drop for TryingGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Some(p) = pending().get_mut(self.token) {
+                p.trying = false;
+            }
+        }
+    }
+}
+
 /// Open the encrypted file of the preview `token` with `password`: its
 /// preview. `wrong_password`; after [`UNLOCK_TRIES`] of them the preview goes
 /// (`expired`). One try at a time over every preview, at least [`UNLOCK_GAP`]
@@ -2479,18 +2497,14 @@ pub(crate) async fn unlock(state: &CallsState, token: &str, password: &str) -> R
         let wait = p.tried.map(|t| UNLOCK_GAP.saturating_sub(t.elapsed())).unwrap_or_default();
         (p.file.clone(), p.owned.then_some(p.bytes), wait)
     };
-    let release = || {
-        if let Some(p) = pending().get_mut(token) {
-            p.trying = false;
-        }
-    };
+    // Frees the preview again however this ends, a dropped request included.
+    let mut trying = TryingGuard { token, armed: true };
     // One try at a time across every preview, spaced by the wrong ones before.
     let _one = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
     tokio::time::sleep(wait.max(guess_wait())).await;
     // The opened copy of an upload takes about as much as the upload.
     if let Some(size) = upload {
         if !make_room(&data, size, Some(token)) {
-            release();
             return Err((StatusCode::CONFLICT, "busy"));
         }
     }
@@ -2509,6 +2523,7 @@ pub(crate) async fn unlock(state: &CallsState, token: &str, password: &str) -> R
         return Err(expired);
     };
     p.trying = false;
+    trying.armed = false;
     p.tried = Some(Instant::now());
     let gone = match res {
         Ok((opened, ins)) => {
@@ -4864,6 +4879,44 @@ mod tests {
         assert!(before.ends_with("-before-import.bageo"), "{before}");
         assert!(std::fs::read(default_dir(&ra).join(before)).unwrap().starts_with(backup_crypt::MAGIC));
         let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// A request dropped while it waits for its turn (a cut connection, a
+    /// timeout) frees the preview: the same token is not "busy" for good.
+    #[tokio::test]
+    async fn a_dropped_unlock_does_not_leave_the_preview_busy() {
+        let (ra, rb) = (temp_root("dexp"), temp_root("dimp"));
+        let a = keyed_state(&ra, "Sam Example").await;
+        let (name, path) = export_file(&a, DEFAULT_ITEMS.to_vec(), Some(FAKE_BACKUP_PW.to_string())).await.unwrap();
+        let sealed = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let b = state_at(&rb);
+        let p = preview_upload(&b, &name, Bytes::from(sealed)).await.unwrap();
+        let token = p["token"].as_str().unwrap().to_string();
+        let is_trying = |t: &str| pending().get(t).is_some_and(|p| p.trying);
+
+        let turn = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        let first = tokio::spawn({
+            let (b, token) = (b.clone(), token.clone());
+            async move { unlock(&b, &token, FAKE_BACKUP_PW).await.map(|_| ()) }
+        });
+        for _ in 0..200 {
+            if is_trying(&token) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(is_trying(&token), "the first call waits for its turn");
+        assert_eq!(code(unlock(&b, &token, FAKE_BACKUP_PW).await), "busy", "one at a time on a token");
+        first.abort();
+        assert!(first.await.is_err_and(|e| e.is_cancelled()));
+        assert!(!is_trying(&token), "dropped: not busy any more");
+        drop(turn);
+
+        let p = unlock(&b, &token, FAKE_BACKUP_PW).await.unwrap();
+        assert_eq!(preview_items(&p), ["settings", "keys", "contacts"]);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
     }
 
     #[tokio::test]

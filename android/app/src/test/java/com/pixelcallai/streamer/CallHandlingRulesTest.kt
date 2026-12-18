@@ -98,4 +98,69 @@ class CallHandlingRulesTest {
         assertFalse(isNoDndId(formatModeRequestId(noDnd = false, suffix = "x2")))
         assertFalse(isNoDndId("agent-nodnd-7"))
     }
+
+    @Test
+    fun a_failed_switch_retry_keeps_the_daily_sound_flag() {
+        // scheduleRetry uses newModeRequestId, which is retryModeRequestId. A plain local
+        // id (app- + uuid) would drop nodnd- and the retry would apply full silent DND.
+        val daily = retryModeRequestId(dailySound = true, suffix = "retry1")
+        val silent = retryModeRequestId(dailySound = false, suffix = "retry2")
+        assertEquals("app-nodnd-retry1", daily)
+        assertTrue(isNoDndId(daily))
+        assertEquals("app-retry2", silent)
+        assertFalse(isNoDndId(silent))
+        assertFalse(isNoDndId("${PhoneModeManager.LOCAL_ID_PREFIX}11111111-2222-3333-4444-555555555555"))
+    }
+
+    @Test
+    fun an_offhook_from_either_source_wins_over_a_lagging_ring() {
+        // VoWiFi / secondary eSIM: Telecom is already OFFHOOK, TelephonyManager still RINGING.
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(ringing, offhook))
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(offhook, ringing))
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(offhook, idle))
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(offhook, null))
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(null, offhook))
+        assertEquals(offhook, CallAudioService.resolveEffectiveCallState(idle, offhook))
+    }
+
+    @Test
+    fun a_ring_from_either_source_wins_over_idle() {
+        assertEquals(ringing, CallAudioService.resolveEffectiveCallState(ringing, idle))
+        assertEquals(ringing, CallAudioService.resolveEffectiveCallState(ringing, null))
+        assertEquals(ringing, CallAudioService.resolveEffectiveCallState(idle, ringing))
+        assertEquals(ringing, CallAudioService.resolveEffectiveCallState(null, ringing))
+    }
+
+    @Test
+    fun idle_or_unknown_falls_through_to_telephony_then_telecom() {
+        assertEquals(idle, CallAudioService.resolveEffectiveCallState(idle, idle))
+        assertEquals(idle, CallAudioService.resolveEffectiveCallState(idle, null))
+        assertEquals(idle, CallAudioService.resolveEffectiveCallState(null, idle))
+        assertNull(CallAudioService.resolveEffectiveCallState(null, null))
+    }
+
+    @Test
+    fun an_emergency_callback_is_left_alone_on_both_flavors() {
+        // Bridge: ownersOnly still blocks mute / scheduled answer. The hour-after pause does not.
+        assertTrue(CallAudioService.leaveRingForOwner(ownersOnly = true, emergencyPause = false, standalone = false))
+        assertFalse(CallAudioService.leaveRingForOwner(ownersOnly = false, emergencyPause = true, standalone = false))
+        // Standalone: either reason leaves the ring for the owner.
+        assertTrue(CallAudioService.leaveRingForOwner(ownersOnly = false, emergencyPause = true, standalone = true))
+        assertTrue(CallAudioService.leaveRingForOwner(ownersOnly = true, emergencyPause = false, standalone = true))
+        assertFalse(CallAudioService.leaveRingForOwner(ownersOnly = false, emergencyPause = false, standalone = true))
+        assertFalse(CallAudioService.leaveRingForOwner(ownersOnly = false, emergencyPause = false, standalone = false))
+    }
+
+    @Test
+    fun the_ai_does_not_answer_or_decline_an_emergency_callback() {
+        assertFalse(CallAudioService.aiMayTouchOwnersOnly(ownersOnly = true))
+        assertFalse(CallAudioService.aiMayTouchOwnersOnly(ownersOnly = true, byOwner = false))
+        // The owner's own decline may.
+        assertTrue(CallAudioService.aiMayTouchOwnersOnly(ownersOnly = true, byOwner = true))
+        assertTrue(CallAudioService.aiMayTouchOwnersOnly(ownersOnly = false))
+        // Bridge answerActiveIfHeld: ownersOnly, or not a ringing incoming call.
+        assertTrue(bridgeRefusesHeldAnswer(ownersOnly = true, ringingIncoming = true))
+        assertTrue(bridgeRefusesHeldAnswer(ownersOnly = false, ringingIncoming = false))
+        assertFalse(bridgeRefusesHeldAnswer(ownersOnly = false, ringingIncoming = true))
+    }
 }

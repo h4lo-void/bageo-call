@@ -69,6 +69,10 @@ class FakePhone:
         self.hook_answers = False  # answers the hook status read (older tests leave it unanswered)
         self.hook: str | None = None  # the hook status file, None when there is none
         self.boot = (1700000000, 100)  # (the phone's clock, its uptime) in seconds
+        self.market = ""  # retail name; blank means those properties are empty
+        self.props: dict[str, str] = {}  # overrides for one getprop key
+        self.standalone = False  # the installed app registers phone-only components
+        self.modules: dict[str, str] = {}  # module id -> enabled, disabled or absent
 
     @staticmethod
     def rows(rows: list[dict], sent: bool = True) -> str:
@@ -78,9 +82,40 @@ class FakePhone:
                        + (f"date_sent={r['sent']}, " if sent and "sent" in r else "")
                        + f"sub_id={r['sub']}, body={r['body']}\n" for i, r in enumerate(rows))
 
+    def prop_dump(self) -> str:
+        props = {
+            "ro.product.marketname": self.market,
+            "ro.product.vendor.marketname": "",
+            "ro.product.odm.marketname": "",
+            "ro.config.marketing_name": "",
+            "ro.product.model": self.model,
+        }
+        props.update(self.props)
+        return "".join(f"@@PROP {key} {props.get(key, '')}\n" for key in sf.MODEL_PROPS)
+
     def run(self, cmd: str, root: bool) -> str:
         if cmd == "getprop ro.product.model":
             return self.model + "\n"
+        if cmd == sf.MODEL_QUERY:
+            return self.prop_dump()
+        if cmd == sf.PKG_PROBE:
+            body = ""
+            if self.standalone:
+                body = ("Service: com.pixelcallai.streamer.BageoModeTileService\n"
+                        "Provider: com.pixelcallai.streamer.bageo-modes\n")
+            return body + "@@PKG 0\n"
+        if cmd == sf.MODULE_PROBE:
+            lines = []
+            for name in (sf.MODULE_STANDALONE, sf.MODULE_UPLINK):
+                state = self.modules.get(name, "absent")
+                if state == "absent":
+                    lines.append(f"@@MOD {name} absent")
+                else:
+                    lines.append(f"@@MOD {name} dir")
+                    if state == "disabled":
+                        lines.append(f"@@MOD {name} disable")
+            lines.append("@@END")
+            return "\n".join(lines) + "\n"
         if cmd == "getprop sys.user.0.ce_available":
             return "true\n" if self.unlocked else "false\n"
         if sf.HOOK_FILE in cmd:
@@ -1576,6 +1611,224 @@ class HookStatusTests(Base):
     def test_the_hook_read_touches_nothing_on_the_phone(self) -> None:
         self.assertNotRegex(sf.HOOK_READ, r"\b(rm|mkdir|chown|chmod|chcon|touch|mv|cp)\b")
         self.assertNotIn("'", sf.HOOK_READ)
+
+
+class EditionTests(Base):
+    """Phone-only edition is left alone. Retail names replace a saved model code."""
+
+    def test_phone_model_prefers_the_retail_name_in_one_shell(self) -> None:
+        calls = []
+
+        def adb(args, timeout=20):
+            calls.append(args)
+            self.assertEqual(len(args), 4)
+            self.assertEqual(args[3], sf.MODEL_QUERY)
+            lines = [
+                "@@PROP ro.product.marketname Redmi K60 Ultra",
+                "@@PROP ro.product.vendor.marketname ",
+                "@@PROP ro.product.odm.marketname ",
+                "@@PROP ro.config.marketing_name ",
+                "@@PROP ro.product.model 23078PND5G",
+            ]
+            return 0, "\n".join(lines) + "\n", ""
+
+        self.assertEqual(sf.phone_model(adb, P1), "Redmi K60 Ultra")
+        self.assertEqual(len(calls), 1)
+        for prop in sf.MODEL_PROPS:
+            self.assertIn(prop, calls[0][3])
+
+    def test_phone_model_skips_blanks_and_falls_back_to_the_model(self) -> None:
+        later = (
+            "@@PROP ro.product.marketname \n"
+            "@@PROP ro.product.vendor.marketname    \n"
+            "@@PROP ro.product.odm.marketname \n"
+            "@@PROP ro.config.marketing_name  Redmi K60 Ultra \n"
+            "@@PROP ro.product.model 23078PND5G\n"
+        )
+        self.assertEqual(sf.phone_model(lambda args, timeout=20: (0, later, ""), P1), "Redmi K60 Ultra")
+        blank = "".join(f"@@PROP {prop} \n" for prop in sf.MODEL_PROPS[:-1])
+        blank += "@@PROP ro.product.model Pixel 7\n"
+        self.assertEqual(sf.phone_model(lambda args, timeout=20: (0, blank, ""), P1), "Pixel 7")
+        noisy = (
+            "@@PROP ro.product.marketname \x07\n"
+            "@@PROP ro.product.vendor.marketname Pixel 7\n"
+            "@@PROP ro.product.odm.marketname \n"
+            "@@PROP ro.config.marketing_name \n"
+            "@@PROP ro.product.model 23078PND5G\n"
+        )
+        self.assertEqual(sf.phone_model(lambda args, timeout=20: (0, noisy, ""), P1), "Pixel 7")
+        self.assertEqual(sf.phone_model(lambda args, timeout=20: (1, "", "fail"), P1), "")
+
+    def test_edition_follows_the_installed_app_unless_uplink_is_enabled(self) -> None:
+        self.assertIs(sf.edition_is_standalone(True, None), True)
+        self.assertIs(sf.edition_is_standalone(False, None), False)
+        self.assertIsNone(sf.edition_is_standalone(None, None))
+        alone = {sf.MODULE_STANDALONE: "enabled", sf.MODULE_UPLINK: "absent"}
+        self.assertIs(sf.edition_is_standalone(True, alone), True)
+        self.assertIs(sf.edition_is_standalone(None, alone), True)
+        switched = {sf.MODULE_STANDALONE: "enabled", sf.MODULE_UPLINK: "enabled"}
+        self.assertIs(sf.edition_is_standalone(True, switched), False)
+        self.assertIs(sf.edition_is_standalone(None, switched), False)
+        leftover = {sf.MODULE_STANDALONE: "enabled", sf.MODULE_UPLINK: "disabled"}
+        self.assertIs(sf.edition_is_standalone(False, leftover), False)
+        disabled = {sf.MODULE_STANDALONE: "disabled", sf.MODULE_UPLINK: "absent"}
+        self.assertIs(sf.edition_is_standalone(True, disabled), True)
+        self.assertIs(sf.edition_is_standalone(None, disabled), False)
+        listing = (
+            f"@@MOD {sf.MODULE_STANDALONE} dir\n"
+            f"@@MOD {sf.MODULE_UPLINK} dir\n"
+            f"@@MOD {sf.MODULE_UPLINK} remove\n"
+            "@@END\n"
+        )
+        self.assertEqual(sf.parse_modules(listing), {
+            sf.MODULE_STANDALONE: "enabled", sf.MODULE_UPLINK: "disabled"})
+        self.assertIsNone(sf.parse_modules(f"@@MOD {sf.MODULE_STANDALONE} dir\n"))
+        self.assertNotIn("'", sf.MODULE_PROBE)
+        self.assertNotIn("'", sf.PKG_PROBE)
+        self.assertTrue(sf.package_has_standalone(
+            "Service: com.pixelcallai.streamer.BageoModeTileService\n@@PKG 0\n"))
+        self.assertIs(sf.package_has_standalone("Unable to find package\n@@PKG 0\n"), False)
+        self.assertIsNone(sf.package_has_standalone("Service: com.pixelcallai.streamer.BageoModeTileService\n"))
+
+    def test_standalone_phone_is_not_read_and_a_computer_phone_still_is(self) -> None:
+        alone = FakePhone("23078PND5G")
+        alone.market = "Redmi K60 Ultra"
+        alone.standalone = True
+        alone.modules = {sf.MODULE_STANDALONE: "enabled"}
+        alone.hook_answers = True
+        alone.hook = hook_status()
+        now_ms = int(time.time() * 1000)
+        alone.queue[qname("a")] = (int(time.time()), hook_json("+15555550180", "ALONE-TEXT", ts=now_ms))
+        alone.inbox.append({"id": 3, "addr": "+15555550180", "date": now_ms, "sub": 10, "body": "ALONE-INBOX"})
+        bridge = FakePhone("Pixel 7")
+        bridge.modules = {sf.MODULE_UPLINK: "enabled"}
+        bridge.hook_answers = True
+        bridge.hook = hook_status()
+        adb = FakeAdb({P1: alone, P2: bridge})
+        reports: list[dict] = []
+        fw, sent, _ = self.forwarder(adb, report_fn=lambda payload: reports.append(payload) or 200)
+
+        tick(fw)
+        tick(fw)
+
+        alone_cmds = [c for s, c in adb.cmds if s == P1]
+        self.assertFalse(any(sf.QUEUE_DIR in c or "rm -f" in c or "content://sms" in c or sf.HOOK_FILE in c
+                             for c in alone_cmds))
+        self.assertEqual(len(alone.queue), 1)
+        self.assertNotIn(P1, [r.get("serial") for r in reports])
+        self.assertFalse(fw.state["phones"].get(P1, {}).get("seeded"))
+        self.assertIn(f"{P1}: standalone edition", self.log_text())
+        self.assertEqual(self.log_text().count(f"{P1}: standalone edition"), 1)
+        health = sf.read_json(sf.HEALTH)["phones"][P1]
+        self.assertIs(health["standalone"], True)
+        self.assertEqual(health["model"], "Redmi K60 Ultra")
+        self.assertNotIn("ALONE-TEXT", self.log_text())
+        self.assertNotIn("1555550180", self.log_text())
+
+        bridge.queue[qname("b")] = (int(time.time()), hook_json("+15555550181", "BRIDGE-TEXT", ts=now_ms))
+        tick(fw)
+        self.assertTrue(any("BRIDGE-TEXT" in body for _, body in sent))
+        self.assertEqual(bridge.queue, {})
+        self.assertIn(P2, [r.get("serial") for r in reports])
+        self.assertNotIn("standalone", sf.read_json(sf.HEALTH)["phones"][P2])
+        self.assertNotIn("ALONE", "".join(body for _, body in sent))
+
+    def test_standalone_is_detected_without_su(self) -> None:
+        self.patch("USE_SU", False)
+        phone = FakePhone("Pixel 9")
+        phone.standalone = True
+        phone.queue[qname("a")] = (int(time.time()), hook_json("+15555550182", "NO-SU-ALONE"))
+        adb = FakeAdb({P1: phone})
+        reports: list[dict] = []
+        fw, sent, _ = self.forwarder(adb, report_fn=lambda payload: reports.append(payload) or 200)
+        tick(fw)
+        self.assertEqual([c for _, c in adb.cmds if "su " in c], [])
+        self.assertEqual(len(phone.queue), 1)
+        self.assertEqual(reports, [])
+        self.assertEqual(sent, [])
+        self.assertIs(sf.read_json(sf.HEALTH)["phones"][P1]["standalone"], True)
+        self.assertIn(sf.PKG_PROBE, [c for _, c in adb.cmds])
+
+    def test_an_enabled_uplink_module_is_the_computer_edition(self) -> None:
+        phone = FakePhone("Pixel 7")
+        phone.standalone = True
+        phone.modules = {sf.MODULE_STANDALONE: "enabled", sf.MODULE_UPLINK: "enabled"}
+        phone.queue[qname("a")] = (int(time.time()), hook_json("+15555550183", "OLD-QUEUE"))
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        self.assertEqual((phone.queue, sent), ({}, []))
+        self.assertTrue(fw.state["phones"][P1]["seeded"])
+        self.assertNotIn("standalone edition", self.log_text())
+        self.assertNotIn("standalone", sf.read_json(sf.HEALTH)["phones"][P1])
+
+    def test_a_saved_model_code_is_replaced_with_the_retail_name(self) -> None:
+        phone = FakePhone("23078PND5G")
+        phone.market = "Redmi K60 Ultra"
+        adb = FakeAdb({P1: phone})
+        sf.write_json(sf.STATE, {"phones": {
+            P1: {"model": "23078PND5G", "seeded": True, "inbox_id": 0, "inbox_date": 0}}, "forwarded": {}})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        self.assertEqual(fw.state["phones"][P1]["model"], "Redmi K60 Ultra")
+        self.assertEqual(sf.read_json(sf.STATE)["phones"][P1]["model"], "Redmi K60 Ultra")
+        queries = [c for _, c in adb.cmds if c == sf.MODEL_QUERY]
+        self.assertEqual(len(queries), 1)
+        tick(fw)
+        self.assertEqual([c for _, c in adb.cmds if c == sf.MODEL_QUERY], queries)
+        self.assertEqual(sent, [])
+
+    def test_standalone_check_is_cached_until_the_phone_reconnects(self) -> None:
+        phone = FakePhone("Pixel 7")
+        phone.standalone = True
+        adb = FakeAdb({P1: phone})
+        fw, _, _ = self.forwarder(adb)
+        tick(fw)
+        self.assertEqual(sum(1 for _, c in adb.cmds if c == sf.PKG_PROBE), 1)
+        tick(fw)
+        self.assertEqual(sum(1 for _, c in adb.cmds if c == sf.PKG_PROBE), 1)
+        adb.states[P1] = "offline"
+        tick(fw)
+        adb.states[P1] = "device"
+        tick(fw)
+        self.assertEqual(sum(1 for _, c in adb.cmds if c == sf.PKG_PROBE), 2)
+
+    def test_unanswered_edition_probe_does_not_wipe_an_unseeded_or_standalone_phone(self) -> None:
+        self.patch("USE_SU", False)
+        phone = FakePhone("Pixel 9")
+        phone.standalone = True
+        phone.queue[qname("a")] = (int(time.time()), hook_json("+15555550184", "BOOT-ALONE"))
+        cut_off = True
+
+        class BootAdb(FakeAdb):
+            def __call__(self, args, timeout=20):
+                if cut_off and len(args) >= 4 and args[3] == sf.PKG_PROBE:
+                    return 1, "", "PackageManager not ready"
+                return super().__call__(args, timeout)
+
+        adb = BootAdb({P1: phone})
+        reports: list[dict] = []
+        fw, sent, _ = self.forwarder(adb, report_fn=lambda payload: reports.append(payload) or 200)
+        # Early boot before PackageManager answers: never seeded, queue untouched, not reported.
+        tick(fw)
+        self.assertFalse(fw.state["phones"].get(P1, {}).get("seeded"))
+        self.assertEqual(len(phone.queue), 1)
+        self.assertEqual(reports, [])
+        # Once PackageManager answers on reconnect, standalone is persisted across later hiccups too.
+        cut_off = False
+        adb.states[P1] = "offline"
+        tick(fw)
+        adb.states[P1] = "device"
+        tick(fw)
+        self.assertIs(fw.state["phones"][P1].get("standalone"), True)
+        cut_off = True
+        adb.states[P1] = "offline"
+        tick(fw)
+        adb.states[P1] = "device"
+        tick(fw)
+        self.assertEqual(len(phone.queue), 1)
+        self.assertEqual(reports, [])
+        self.assertEqual(sent, [])
 
 
 class AgentTests(Base):

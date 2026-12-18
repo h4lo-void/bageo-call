@@ -917,6 +917,9 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 .beer .bsw b{font-weight:600;font-size:inherit}
 .beer .bsw small{font-size:.87rem}
 #sheets dialog{min-inline-size:0;max-inline-size:calc(100vw - 24px);max-inline-size:calc(100dvw - 24px)}
+#sheets dialog:not(.bottom){padding:0;overflow:hidden;inset-block-start:50%;max-block-size:calc(100vh - 32px);max-block-size:calc(100dvh - 32px);transform:translate(-50%,calc(-50% - 4rem))}
+#sheets dialog:not(.bottom):is([open],.active){transform:translate(-50%,-50%)}
+#sheets dialog:not(.bottom)>form{max-block-size:calc(100vh - 34px);max-block-size:calc(100dvh - 34px);overflow-y:auto;overscroll-behavior:contain}
 #sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end}
 #sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
 .beer .btn{border-radius:999px}
@@ -10948,9 +10951,11 @@ async function erAnswer(id, qid, text, btn) {
 // What the owner says goes to the AI; it shows in the captions once the agent has it.
 async function erSay(id, text, qid, btn) {
   if (btn) btn.disabled = true;
+  const st0 = erLive.get(id);
+  const qOpen = !qid && !!(st0 && st0.question && st0.question.id && st0.question.id !== st0.answered);
   try {
     await erApi(erPath(id, "/say"), jsonBody("POST", qid ? { text, question_id: qid } : { text }));
-    toast(t("er_tell_sent"));
+    toast(t(qOpen ? "m_live_note_sending" : "er_tell_sent"));
     erPoll(id);
     return true;
   } catch (e) {

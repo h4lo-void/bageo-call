@@ -76,7 +76,12 @@ pub struct TgPoller {
     /// Card callbacks count only from a sender on each of these lists.
     card_senders: Vec<Vec<String>>,
     api: String,
+    /// Confirmed by a successful getMe. Empty username is then the real answer.
     me: Option<BotMe>,
+    /// Token-prefix id while getMe has not succeeded. Not a confirmed identity.
+    me_fallback: Option<BotMe>,
+    /// Do not ask getMe again before this (the last ask failed).
+    me_retry_at: Option<std::time::Instant>,
 }
 
 /// Telegram callback_data limit (bytes).
@@ -84,6 +89,26 @@ const MAX_CALLBACK_DATA: usize = 64;
 
 /// Long-poll timeout passed to getUpdates (seconds).
 const GET_UPDATES_TIMEOUT_SECS: u32 = 10;
+
+/// How long to wait before asking getMe again after a failed ask.
+const ME_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The bot id written in front of `:` in a bot token. 0 when it is not a number.
+fn token_bot_id(token: &str) -> i64 {
+    token.split(':').next().and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// A getMe body that actually names the bot. Anything else is a failed ask.
+fn confirmed_me(answer: Option<Value>) -> Option<BotMe> {
+    let v = answer?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    Some(BotMe {
+        id: v.pointer("/result/id")?.as_i64()?,
+        username: v.pointer("/result/username").and_then(Value::as_str).unwrap_or("").to_string(),
+    })
+}
 
 impl TgPoller {
     pub fn new() -> Self {
@@ -98,6 +123,8 @@ impl TgPoller {
             card_senders: Vec::new(),
             api: api.trim_end_matches('/').to_string(),
             me: None,
+            me_fallback: None,
+            me_retry_at: None,
         }
     }
 
@@ -119,28 +146,37 @@ impl TgPoller {
 
     /// Who the bot is (getMe): its id tells a reply to the bot from other
     /// replies, its username a command for it in a group ("/calls@my_bot").
-    /// Asked once; without an answer the id is the token's first part and
-    /// commands naming a bot are not taken.
+    /// A successful answer is kept. A failed ask (network, 5xx, `ok: false`)
+    /// is not: the id is the token's first part until the next try, which
+    /// waits [`ME_RETRY_AFTER`]. Commands naming a bot are not taken until
+    /// the username is known.
     async fn ensure_me(&mut self, http: &Client, token: &str) {
         if self.me.is_some() {
+            return;
+        }
+        if self.me_retry_at.is_some_and(|at| std::time::Instant::now() < at) {
             return;
         }
         let answer: Option<Value> = match http.post(method_url(&self.api, token, "getMe")).json(&json!({})).send().await {
             Ok(resp) => resp.json().await.ok(),
             Err(_) => None,
         };
-        let me = answer
-            .filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true))
-            .and_then(|v| {
-                Some(BotMe {
-                    id: v.pointer("/result/id")?.as_i64()?,
-                    username: v.pointer("/result/username").and_then(Value::as_str).unwrap_or("").to_string(),
-                })
-            });
-        self.me = Some(me.unwrap_or_else(|| BotMe {
-            id: token.split(':').next().and_then(|s| s.parse().ok()).unwrap_or(0),
+        if let Some(me) = confirmed_me(answer) {
+            self.me = Some(me);
+            self.me_fallback = None;
+            self.me_retry_at = None;
+            return;
+        }
+        self.me_fallback = Some(BotMe {
+            id: token_bot_id(token),
             username: String::new(),
-        }));
+        });
+        self.me_retry_at = Some(std::time::Instant::now() + ME_RETRY_AFTER);
+    }
+
+    /// Confirmed identity, or the token-prefix id while getMe has not succeeded.
+    fn bot_me(&self) -> Option<&BotMe> {
+        self.me.as_ref().or(self.me_fallback.as_ref())
     }
 
     /// One long-poll cycle: fetch updates, answer callbacks, strip card keyboards.
@@ -228,7 +264,7 @@ impl TgPoller {
         let chat = msg.get("chat")?;
         let chat_id = json_chat_id_string(chat.get("id")?);
         let private = chat.get("type").and_then(Value::as_str) == Some("private");
-        let me = self.me.as_ref();
+        let me = self.bot_me();
         let reply_to_bot = me.is_some_and(|me| {
             me.id != 0 && msg.pointer("/reply_to_message/from/id").and_then(Value::as_i64) == Some(me.id)
         });
@@ -1207,5 +1243,60 @@ mod tests {
         assert_eq!(mid, 99);
         assert_eq!(hits.load(Ordering::Relaxed), 2);
         server.abort();
+    }
+
+    /// A failed getMe is not kept forever. Until the cooldown, @bot commands
+    /// are refused and a reply still uses the token's id. After it, getMe is
+    /// asked again and a success is kept.
+    #[tokio::test]
+    async fn a_failed_get_me_is_retried_after_the_cooldown() {
+        let group_cmd = |id: i64| {
+            json!({"ok": true, "result": [update(id, json!({"message": {
+                "message_id": 1,
+                "from": {"id": 43, "is_bot": false},
+                "chat": {"id": -100, "type": "supergroup"},
+                "text": "/status@bageo_test_bot"
+            }}))]})
+        };
+        let reply_to = |id: i64, bot: i64| {
+            json!({"ok": true, "result": [update(id, json!({"message": {
+                "message_id": 2,
+                "from": {"id": 43, "is_bot": false},
+                "chat": {"id": -100, "type": "supergroup"},
+                "text": "可以",
+                "reply_to_message": {"message_id": 1, "from": {"id": bot, "is_bot": true}}
+            }}))]})
+        };
+        let bad = r#"{"ok":false,"description":"unavailable"}"#.to_string();
+        let good = json!({"ok": true, "result": {"id": 777, "is_bot": true, "username": "bageo_test_bot"}}).to_string();
+        let (api, seen) = fake_api::serve(vec![
+            ("getMe", bad),
+            ("getUpdates", reply_to(1, 777).to_string()),
+            ("getUpdates", group_cmd(2).to_string()),
+            ("getMe", good.clone()),
+            ("getUpdates", group_cmd(3).to_string()),
+            ("getUpdates", group_cmd(4).to_string()),
+        ])
+        .await;
+        let mut poller = TgPoller::with_api(&api);
+        // Token prefix 777: a reply to that id is taken while getMe is down.
+        let first = poller.poll_once(&Client::new(), "777:TEST").await.unwrap();
+        assert_eq!(first.incoming.len(), 1);
+        assert!(first.incoming[0].reply_to_bot);
+        assert_eq!(fake_api::sent(&seen, "getMe").len(), 1);
+        // Still in the cooldown: not asked again, and an @bot command is refused.
+        let during = poller.poll_once(&Client::new(), "777:TEST").await.unwrap();
+        assert!(during.incoming.is_empty(), "username is not known yet");
+        assert_eq!(fake_api::sent(&seen, "getMe").len(), 1);
+        // Cooldown elapsed: asked again, and the command is this bot's.
+        poller.me_retry_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        let after = poller.poll_once(&Client::new(), "777:TEST").await.unwrap();
+        assert_eq!(fake_api::sent(&seen, "getMe").len(), 2);
+        assert_eq!(after.incoming[0].text.as_deref(), Some("/status"));
+        // A success is kept. A later poll does not ask again.
+        let _ = poller.poll_once(&Client::new(), "777:TEST").await.unwrap();
+        assert_eq!(fake_api::sent(&seen, "getMe").len(), 2);
+        assert!(poller.me.as_ref().is_some_and(|m| m.username == "bageo_test_bot"));
+        assert!(poller.me_fallback.is_none());
     }
 }
