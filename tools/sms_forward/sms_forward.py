@@ -1184,13 +1184,17 @@ class Forwarder:
         self.dirty = True
 
     def skip_standalone(self, serial: str, fresh: bool = False) -> bool:
-        """True when this phone runs the phone-only edition and must not be touched.
+        """True when this phone runs the phone-only edition (or is not yet identified) and must
+        not be touched.
 
         The check is cached (SIM_RETRY_SEC, shorter when it did not answer) and run again
         when the phone comes back. A hit does not read the queue, the inbox, or report
-        hook status: that edition notifies on its own.
+        hook status: that edition notifies on its own. When the check could not tell yet,
+        a phone known to be standalone — or one never seeded yet — also waits rather than
+        having its queue wiped before its edition is known.
         """
         now = time.time()
+        ph = self.phone(serial)
         cached = self.edition_at.get(serial)
         if fresh or not cached or now >= cached[0]:
             hit = detect_standalone(self.adb, serial)
@@ -1199,9 +1203,19 @@ class Forwarder:
         else:
             hit = cached[1]
         st = self.status.setdefault(serial, {})
-        if hit is not True:
+        if hit is False:
+            if ph.pop("standalone", None) is not None:
+                self.dirty = True
             st.pop("standalone", None)
             return False
+        if hit is None:
+            if ph.get("standalone"):
+                st["standalone"] = True
+                return True
+            return not ph.get("seeded")
+        if ph.get("standalone") is not True:
+            ph["standalone"] = True
+            self.dirty = True
         st["standalone"] = True
         self.warn(f"{serial}:standalone",
                   f"{serial}: standalone edition; SMS queue, inbox and hook status are left untouched")

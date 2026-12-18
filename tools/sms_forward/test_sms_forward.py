@@ -1793,6 +1793,43 @@ class EditionTests(Base):
         tick(fw)
         self.assertEqual(sum(1 for _, c in adb.cmds if c == sf.PKG_PROBE), 2)
 
+    def test_unanswered_edition_probe_does_not_wipe_an_unseeded_or_standalone_phone(self) -> None:
+        self.patch("USE_SU", False)
+        phone = FakePhone("Pixel 9")
+        phone.standalone = True
+        phone.queue[qname("a")] = (int(time.time()), hook_json("+15555550184", "BOOT-ALONE"))
+        cut_off = True
+
+        class BootAdb(FakeAdb):
+            def __call__(self, args, timeout=20):
+                if cut_off and len(args) >= 4 and args[3] == sf.PKG_PROBE:
+                    return 1, "", "PackageManager not ready"
+                return super().__call__(args, timeout)
+
+        adb = BootAdb({P1: phone})
+        reports: list[dict] = []
+        fw, sent, _ = self.forwarder(adb, report_fn=lambda payload: reports.append(payload) or 200)
+        # Early boot before PackageManager answers: never seeded, queue untouched, not reported.
+        tick(fw)
+        self.assertFalse(fw.state["phones"].get(P1, {}).get("seeded"))
+        self.assertEqual(len(phone.queue), 1)
+        self.assertEqual(reports, [])
+        # Once PackageManager answers on reconnect, standalone is persisted across later hiccups too.
+        cut_off = False
+        adb.states[P1] = "offline"
+        tick(fw)
+        adb.states[P1] = "device"
+        tick(fw)
+        self.assertIs(fw.state["phones"][P1].get("standalone"), True)
+        cut_off = True
+        adb.states[P1] = "offline"
+        tick(fw)
+        adb.states[P1] = "device"
+        tick(fw)
+        self.assertEqual(len(phone.queue), 1)
+        self.assertEqual(reports, [])
+        self.assertEqual(sent, [])
+
 
 class AgentTests(Base):
     def setUp(self) -> None:
