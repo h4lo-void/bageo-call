@@ -2863,6 +2863,22 @@ pub(crate) fn drop_voicemail_callback(task_id: &str) {
     callbacks_remove(task_id);
 }
 
+/// The owner ignored the to-do while its call-back waited for an earlier call
+/// to the same number: it leaves the queue and is never dialed. True when it
+/// was waiting. One held for an incoming call still occupies the number, so it
+/// is dropped on its next turn ([`retry_held_callbacks`]), which also lets the
+/// next call to that number go; one already out is left to end.
+pub(crate) fn drop_queued_voicemail_callback(task_id: &str) -> bool {
+    let mut list = callbacks();
+    let Some(i) = list.iter().position(|c| {
+        c.task_id == task_id && c.kind == CallbackKind::Voicemail && c.stage == CallbackStage::Queued && !c.incoming_hold
+    }) else {
+        return false;
+    };
+    list.remove(i);
+    true
+}
+
 /// The phone that was asked to dial, and the `place_call` id, once known.
 pub(crate) fn note_voicemail_placed(task_id: &str, serial: &str, call_id: &str) {
     callbacks_set_serial(task_id, serial);
@@ -2919,6 +2935,24 @@ fn callbacks_set_call_id(task_id: &str, call_id: &str) {
 fn callbacks_remove(task_id: &str) -> Option<PendingCallback> {
     let mut list = callbacks();
     let i = list.iter().position(|c| c.task_id == task_id)?;
+    Some(list.remove(i))
+}
+
+/// Remove `task_id`'s call-back for the summary of the call whose `place_call`
+/// id was `call_id` (empty: not known). A later round of that task (waiting
+/// again, or dialed under another id) is left alone: a late summary of the
+/// earlier call must not end it.
+fn callbacks_remove_round(task_id: &str, call_id: &str) -> Option<PendingCallback> {
+    let call_id = call_id.trim();
+    let mut list = callbacks();
+    let i = list.iter().position(|c| c.task_id == task_id)?;
+    let c = &list[i];
+    let later_round = c.stage == CallbackStage::Queued
+        || (!call_id.is_empty() && !c.call_id.is_empty() && c.call_id != call_id)
+        || (!call_id.is_empty() && c.call_id.is_empty() && c.stage == CallbackStage::Dialing);
+    if later_round {
+        return None;
+    }
     Some(list.remove(i))
 }
 
@@ -3189,27 +3223,42 @@ pub async fn callback_for_call(serial: &str, caller_id: &str) -> Option<Callback
 /// session took its script, taken by that call's summary. By the call's own
 /// record, never by the phone: a call-back left on a phone (one hung up before
 /// its AI started) once took the next call's result.
-static CALL_TASKS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// Each entry: the record, the task, and the `place_call` id of the round the
+/// call was (empty when the book had none).
+static CALL_TASKS: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
 /// Calls whose summary never came are forgotten after this many newer ones.
 const CALL_TASKS_MAX: usize = 100;
 
-/// The call with record `record_id` is call-back `task_id`'s.
+/// The call with record `record_id` is call-back `task_id`'s, on the round
+/// now in the book.
 pub fn note_call_task(record_id: &str, task_id: &str) {
     if record_id.is_empty() || task_id.is_empty() {
         return;
     }
+    let round = callbacks()
+        .iter()
+        .find(|c| c.task_id == task_id)
+        .map(|c| c.call_id.clone())
+        .unwrap_or_default();
     let mut m = CALL_TASKS.lock().unwrap_or_else(|e| e.into_inner());
-    m.retain(|(r, _)| r != record_id);
-    m.push((record_id.to_string(), task_id.to_string()));
+    m.retain(|(r, _, _)| r != record_id);
+    m.push((record_id.to_string(), task_id.to_string(), round));
     let over = m.len().saturating_sub(CALL_TASKS_MAX);
     m.drain(..over);
 }
 
 /// The call-back the call with record `record_id` was (for its summary; once).
 pub fn take_call_task(record_id: &str) -> Option<String> {
+    take_call_round(record_id).map(|(task_id, _)| task_id)
+}
+
+/// The call-back the call with record `record_id` was, and the `place_call`
+/// id of its round ([`callback_round_over`]); once.
+pub fn take_call_round(record_id: &str) -> Option<(String, String)> {
     let mut m = CALL_TASKS.lock().unwrap_or_else(|e| e.into_inner());
-    let i = m.iter().position(|(r, _)| r == record_id)?;
-    Some(m.remove(i).1)
+    let i = m.iter().position(|(r, _, _)| r == record_id)?;
+    let (_, task_id, round) = m.remove(i);
+    Some((task_id, round))
 }
 
 /// A call-back's call was hung up before its AI started (an errand cancelled,
@@ -3594,7 +3643,21 @@ pub async fn on_callback_event(ctx: &CallbackCtx<'_>, serial: &str, msg: &Value)
 /// The call-back's call is over and its summary is written: `answered` when
 /// the callee said something on it ([`callee_spoke`]), else `no_answer`.
 pub async fn callback_call_over(ctx: &CallbackCtx<'_>, task_id: &str, answered: bool) {
-    finish_callback(ctx, task_id, if answered { "answered" } else { "no_answer" }).await;
+    callback_round_over(ctx, task_id, "", answered).await;
+}
+
+/// [`callback_call_over`] for the call of the round whose `place_call` id was
+/// `call_id` ([`take_call_round`]). A summary that comes in late, after the
+/// task's call-back was queued or dialed again, leaves that new round alone.
+pub async fn callback_round_over(ctx: &CallbackCtx<'_>, task_id: &str, call_id: &str, answered: bool) {
+    let code = if answered { "answered" } else { "no_answer" };
+    let Some(done) = callbacks_remove_round(task_id, call_id) else {
+        if callbacks_stage(task_id).is_some() {
+            info!("outbound call task_id={task_id}: summary of an earlier call, the call-back under way is kept");
+        }
+        return;
+    };
+    settle_callback(ctx, done, code).await;
 }
 
 /// Call-backs the phone never reported on in time (see the limits above).
@@ -3713,6 +3776,13 @@ pub async fn retry_held_callbacks(ctx: &CallbackCtx<'_>) {
         let Some(cb) = picked else {
             continue;
         };
+        if cb.kind == CallbackKind::Voicemail && !voicemail_still_wanted(ctx, &id).await {
+            info!("to-do call-back task_id={id} no longer wanted: not dialed again");
+            callbacks_remove(&id);
+            crate::fulfill::forget_voicemail_callback(&id);
+            advance_queue(ctx, &cb.key).await;
+            continue;
+        }
         let (code, _) = dispatch_callback(ctx.control, &cb).await;
         if code != "dialing" {
             if let Some(c) = callbacks().iter_mut().find(|c| {
@@ -3741,10 +3811,37 @@ async fn note_voicemail_dialing(ctx: &CallbackCtx<'_>, task_id: &str) {
         .await;
 }
 
+/// The owner ignored the to-do (or it is gone): its call-back's end is kept as
+/// an event only, and the task stays as the owner left it.
+async fn voicemail_ignored(ctx: &CallbackCtx<'_>, task_id: &str) -> bool {
+    match ctx.tasks.get(task_id).await {
+        Some(t) if t.status == TaskStatus::Ignored => {
+            info!(task_id, "to-do call-back over after the owner ignored it: the task stays ignored");
+            true
+        }
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Whether a queued to-do call-back is still wanted when its turn comes: its
+/// task is there and not ignored or done. A task still being confirmed
+/// (pending, or failed and tried again) is wanted: its call-back joins the
+/// queue before the confirm writes `Confirmed`.
+async fn voicemail_still_wanted(ctx: &CallbackCtx<'_>, task_id: &str) -> bool {
+    matches!(
+        ctx.tasks.get(task_id).await.map(|t| t.status),
+        Some(TaskStatus::Confirmed | TaskStatus::Pending | TaskStatus::Failed)
+    )
+}
+
 /// The to-do call-back connected and finished. The task is done.
 async fn note_voicemail_fulfilled(ctx: &CallbackCtx<'_>, task_id: &str) {
     crate::fulfill::forget_voicemail_callback(task_id);
     let _ = ctx.tasks.push_event(task_id, "callback_answered").await;
+    if voicemail_ignored(ctx, task_id).await {
+        return;
+    }
     let _ = ctx.tasks.push_event(task_id, "fulfilled").await;
     let _ = ctx
         .tasks
@@ -3763,6 +3860,9 @@ async fn note_voicemail_fulfilled(ctx: &CallbackCtx<'_>, task_id: &str) {
 async fn note_voicemail_retryable(ctx: &CallbackCtx<'_>, task_id: &str, code: &str) {
     crate::fulfill::forget_voicemail_callback(task_id);
     let _ = ctx.tasks.push_event(task_id, &format!("callback_{code}")).await;
+    if voicemail_ignored(ctx, task_id).await {
+        return;
+    }
     let _ = ctx
         .tasks
         .patch(
@@ -3780,6 +3880,9 @@ async fn note_voicemail_retryable(ctx: &CallbackCtx<'_>, task_id: &str, code: &s
 async fn note_voicemail_failed(ctx: &CallbackCtx<'_>, task_id: &str) {
     crate::fulfill::forget_voicemail_callback(task_id);
     let _ = ctx.tasks.push_event(task_id, "callback_place_call_failed").await;
+    if voicemail_ignored(ctx, task_id).await {
+        return;
+    }
     let _ = ctx
         .tasks
         .patch(
@@ -3800,6 +3903,12 @@ async fn finish_callback(ctx: &CallbackCtx<'_>, task_id: &str, code: &str) {
     let Some(done) = callbacks_remove(task_id) else {
         return;
     };
+    settle_callback(ctx, done, code).await;
+}
+
+/// What [`finish_callback`] does once the call-back `done` left the book.
+async fn settle_callback(ctx: &CallbackCtx<'_>, done: PendingCallback, code: &str) {
+    let task_id = done.task_id.as_str();
     info!("outbound call over task_id={task_id} kind={:?} result={code}", done.kind);
     match done.kind {
         CallbackKind::Appointment => {
@@ -3835,6 +3944,13 @@ async fn advance_queue(ctx: &CallbackCtx<'_>, key: &str) {
         if next.kind == CallbackKind::Errand && ctx.errands.is_some_and(|s| !s.call_allowed(&next.task_id)) {
             info!("errand id={} no longer wanted: its turn skipped", next.task_id);
             callbacks_remove(&next.task_id);
+            continue;
+        }
+        // A to-do the owner ignored (or deleted) while it waited: never dialed.
+        if next.kind == CallbackKind::Voicemail && !voicemail_still_wanted(ctx, &next.task_id).await {
+            info!("to-do call-back task_id={} no longer wanted: its turn skipped", next.task_id);
+            callbacks_remove(&next.task_id);
+            crate::fulfill::forget_voicemail_callback(&next.task_id);
             continue;
         }
         let (c, _) = dispatch_callback(ctx.control, &next).await;
@@ -8249,6 +8365,8 @@ mod tests {
             errands: None,
         };
         let number = "0912000794";
+        // The queued one's to-do is still wanted when its turn comes.
+        store.create(vm_task("vm-q-second", serial, number, TaskStatus::Confirmed)).await.unwrap();
         assert_eq!(
             enqueue_voicemail_callback("vm-q-first", number, serial, "A".into(), Some(Lang::En), false),
             VoicemailAdded::Dial
@@ -8271,6 +8389,187 @@ mod tests {
         assert!(!id.is_empty());
         assert_eq!(voicemail_callback_call_id("vm-q-second").as_deref(), Some(id));
         callbacks_remove("vm-q-second");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A to-do asking for a phone call-back to `number`, taken on `serial`.
+    fn vm_task(id: &str, serial: &str, number: &str, status: TaskStatus) -> TaskRecord {
+        TaskRecord {
+            id: id.into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            call_id: String::new(),
+            serial: serial.into(),
+            caller_id: number.into(),
+            status,
+            intent: TaskIntent::Callback,
+            summary: "call them back".into(),
+            transcript: String::new(),
+            datetime_hint: None,
+            reply_method: ReplyMethod::Phone,
+            reply_contact: None,
+            contact_verified: false,
+            voicemail_path: None,
+            calendar_event_id: None,
+            fulfill_error: None,
+            openclaw_ref: None,
+            events: Vec::new(),
+            appointment: None,
+        }
+    }
+
+    /// A to-do the owner ignored while its call-back waited for the number is
+    /// taken out of the queue (script too) and never dialed; one ignored by
+    /// any other way is skipped when its turn comes; the next one wanted is
+    /// dialed. One ignored while its call is out ends without becoming
+    /// fulfilled, failed or retryable.
+    #[tokio::test]
+    async fn an_ignored_voicemail_call_back_is_never_dialed_or_fulfilled() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        use std::time::Duration;
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let serial = "phone-vm-ig";
+        control.set_phone_sim_countries(serial, vec!["tw".into()]).await;
+        crate::phone_region::note_sim(serial, "tw");
+        let (sink, mut phone) = phone_socket().await;
+        control.register_client(serial.into(), sink).await;
+        let ctx = CallbackCtx {
+            http: &http,
+            settings: &settings,
+            tasks: store.as_ref(),
+            control: &control,
+            errands: None,
+        };
+        let number = "0912000781";
+        let ids = ["vm-ig-first", "vm-ig-second", "vm-ig-third", "vm-ig-fourth"];
+        for id in ids {
+            store.create(vm_task(id, serial, number, TaskStatus::Confirmed)).await.unwrap();
+            crate::fulfill::register_voicemail_callback(id, number, serial, format!("SCRIPT {id}"), Some(Lang::En));
+        }
+        assert_eq!(enqueue_voicemail_callback(ids[0], number, serial, "A".into(), Some(Lang::En), false), VoicemailAdded::Dial);
+        for id in &ids[1..] {
+            assert_eq!(enqueue_voicemail_callback(id, number, serial, "Q".into(), Some(Lang::En), false), VoicemailAdded::Wait, "{id}");
+        }
+        let first = callbacks().iter().find(|c| c.task_id == ids[0]).unwrap().clone();
+        assert_eq!(dispatch_callback(&control, &first).await.0, "dialing");
+        assert_eq!(next_json(&mut phone, Duration::from_secs(2)).await.expect("first place_call")["task_id"], ids[0]);
+
+        // Ignored while queued: out of the queue and the script book at once.
+        let ignored = crate::fulfill::on_ignore(store.as_ref(), ids[1]).await.unwrap();
+        assert_eq!(ignored.status, TaskStatus::Ignored);
+        assert!(!voicemail_callback_queued(ids[1]) && !voicemail_callback_tracked(ids[1]));
+        assert!(!crate::fulfill::voicemail_callback_known(ids[1]));
+        // Ignored some other way (its queue entry still there): skipped at its turn.
+        store.update_status(ids[2], TaskStatus::Ignored).await.unwrap();
+        assert!(voicemail_callback_queued(ids[2]));
+
+        finish_callback(&ctx, ids[0], "answered").await;
+        let next = next_json(&mut phone, Duration::from_secs(2)).await.expect("the next place_call");
+        assert_eq!(next["task_id"], ids[3], "the ignored ones are never dialed");
+        assert!(next_json(&mut phone, Duration::from_millis(150)).await.is_none());
+        assert!(!voicemail_callback_tracked(ids[2]) && !crate::fulfill::voicemail_callback_known(ids[2]));
+        for id in &ids[1..3] {
+            let t = store.get(id).await.unwrap();
+            assert_eq!(t.status, TaskStatus::Ignored, "{id}");
+            assert!(!t.events.iter().any(|e| e == "callback_dialing"), "{id}: {:?}", t.events);
+        }
+
+        // Ignored while its call is out: the call ends, the task stays ignored.
+        assert_eq!(crate::fulfill::on_ignore(store.as_ref(), ids[3]).await.unwrap().status, TaskStatus::Ignored);
+        assert_eq!(callbacks_stage(ids[3]), Some(CallbackStage::Dialing), "a call already out is left to end");
+        finish_callback(&ctx, ids[3], "answered").await;
+        let t = store.get(ids[3]).await.unwrap();
+        assert_eq!(t.status, TaskStatus::Ignored);
+        assert!(t.events.iter().any(|e| e == "callback_answered"), "{:?}", t.events);
+        assert!(!t.events.iter().any(|e| e == "fulfilled"), "{:?}", t.events);
+        assert!(t.fulfill_error.is_none());
+        // Nor failed, nor retryable with an error.
+        note_voicemail_failed(&ctx, ids[3]).await;
+        note_voicemail_retryable(&ctx, ids[3], "no_answer").await;
+        let t = store.get(ids[3]).await.unwrap();
+        assert_eq!((t.status, t.fulfill_error.as_deref()), (TaskStatus::Ignored, None));
+
+        for id in ids {
+            callbacks_remove(id);
+            crate::fulfill::forget_voicemail_callback(id);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A call's summary that comes in late ends only its own round: a newer
+    /// round of the task (waiting, dialing before its id is known, or dialed
+    /// under another id) stays; the summary of the round in the book ends it;
+    /// a round overdue is still ended by the sweep.
+    #[tokio::test]
+    async fn a_late_summary_does_not_end_the_next_round() {
+        use std::time::Duration;
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx {
+            http: &http,
+            settings: &settings,
+            tasks: store.as_ref(),
+            control: &control,
+            errands: None,
+        };
+        let (task, serial, number) = ("t-round", "phone-round", "0912000771");
+        // Round 1 on the call: its summary will name its place_call id.
+        ready_on(task, number, serial, "cid-round-1", "S1");
+        assert_eq!(take_ready_callback(serial, number).map(|c| c.task_id).as_deref(), Some(task));
+        note_call_task("rec-round-1", task);
+        assert_eq!(take_call_round("rec-round-1"), Some((task.to_string(), "cid-round-1".to_string())));
+
+        // Round 2 dialed under another id before round 1's summary is in.
+        callbacks_remove(task);
+        let mut again = PendingCallback::new(task, number, serial, "S2".into());
+        again.call_id = "cid-round-2".into();
+        assert!(callbacks_add(again));
+        callback_round_over(&ctx, task, "cid-round-1", true).await;
+        assert_eq!(callbacks_stage(task), Some(CallbackStage::Dialing), "another id: kept");
+        // Dialing, its id not known yet.
+        callbacks_set_call_id(task, "");
+        callback_round_over(&ctx, task, "cid-round-1", true).await;
+        assert_eq!(callbacks_stage(task), Some(CallbackStage::Dialing), "no id yet: kept");
+        // Waiting behind another call to the number (an errand's too).
+        callbacks_remove(task);
+        assert!(callbacks_add(PendingCallback::new("t-round-other", number, serial, "O".into())));
+        assert!(!callbacks_add(PendingCallback::new(task, number, serial, "S3".into())));
+        assert!(!callbacks_add(PendingCallback::errand("e-round", number, serial, None, "E".into())));
+        for id in [task, "e-round"] {
+            callback_round_over(&ctx, id, "cid-round-1", false).await;
+            callback_call_over(&ctx, id, false).await;
+            assert_eq!(callbacks_stage(id), Some(CallbackStage::Queued), "{id}: waiting, kept");
+        }
+        callbacks_remove("t-round-other");
+        callbacks_remove("e-round");
+        callbacks_remove(task);
+
+        // The round in the book: its own summary ends it.
+        ready_on(task, number, serial, "cid-round-3", "S4");
+        assert!(take_ready_callback(serial, number).is_some());
+        note_call_task("rec-round-3", task);
+        let (t, round) = take_call_round("rec-round-3").unwrap();
+        callback_round_over(&ctx, &t, &round, true).await;
+        assert_eq!(callbacks_stage(task), None, "its own round ended");
+
+        // Overdue: the sweep still ends it whatever its id.
+        let mut late = PendingCallback::new(task, number, serial, "S5".into());
+        late.call_id = "cid-round-5".into();
+        assert!(callbacks_add(late));
+        if let Some(c) = callbacks().iter_mut().find(|c| c.task_id == task) {
+            c.since = std::time::Instant::now().checked_sub(CALLBACK_DIAL_LIMIT + Duration::from_secs(1)).unwrap();
+        }
+        sweep_callbacks(&ctx).await;
+        assert_eq!(callbacks_stage(task), None, "overdue: swept");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -3895,14 +3895,24 @@ async fn import_contacts(State(state): State<CallsState>, headers: HeaderMap, Qu
         ),
         Err(ImportError::NeedKey) => api_error(StatusCode::BAD_REQUEST, "need_gemini_key", "reading this kind of file needs the Gemini API key"),
         Err(ImportError::Ai(e)) => {
-            warn!("contacts import: Gemini could not read {name:?}: {e:#}");
-            api_error(StatusCode::BAD_GATEWAY, "ai_failed", format!("{e:#}"))
+            // Any Gemini key (a backup one too) an error quotes is never logged or sent.
+            let why = unkeyed(format!("{e:#}"), &rt.gemini_keys());
+            warn!("contacts import: Gemini could not read {name:?}: {why}");
+            api_error(StatusCode::BAD_GATEWAY, "ai_failed", why)
         }
         Err(ImportError::Failed(e)) => {
             warn!("contacts import: reading {name:?} failed: {e:#}");
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "import_failed", format!("{e:#}"))
         }
     }
+}
+
+/// `text` with every non-empty key in `keys` shown as `***`.
+fn unkeyed(text: String, keys: &[String]) -> String {
+    keys.iter()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+        .fold(text, |t, k| t.replace(k, "***"))
 }
 
 /// `GET /api/contacts/export.vcf`: every contact as a vCard 3.0 file.
@@ -3937,6 +3947,19 @@ mod tests {
     const ALL_WHO: [TransferWho; 3] = [TransferWho::Whitelist, TransferWho::Contact, TransferWho::Stranger];
 
     const TW: Option<&str> = Some("tw");
+
+    /// A Gemini error that quotes a key (the main one or a backup one) is shown
+    /// and logged without it; an empty key changes nothing.
+    #[test]
+    fn an_import_error_never_shows_a_gemini_key() {
+        let keys = vec!["test-fake-main-key-0030".to_string(), "test-fake-backup-key-0031".to_string(), String::new(), " ".to_string()];
+        let e = anyhow::anyhow!("request to models/x?key=test-fake-backup-key-0031 failed").context("gemini (key test-fake-main-key-0030)");
+        let why = unkeyed(format!("{e:#}"), &keys);
+        assert!(!why.contains("test-fake-main-key-0030") && !why.contains("test-fake-backup-key-0031"), "{why}");
+        assert_eq!(why, "gemini (key ***): request to models/x?key=*** failed");
+        assert_eq!(unkeyed("no key here".into(), &keys), "no key here");
+        assert_eq!(unkeyed("no key here".into(), &[]), "no key here");
+    }
 
     fn draft(name: &str, phones: &[&str], note: &str) -> Draft {
         Draft { name: name.into(), phones: phones.iter().map(|p| p.to_string()).collect(), note: note.into(), source: String::new(), kind: String::new() }

@@ -830,11 +830,17 @@ impl ControlRegistry {
     /// (`serial`), when it is connected and proved itself: what goes on in its
     /// call is for that phone. False when it is not there or the send failed.
     pub async fn send_control_json_to(&self, serial: &str, payload: &Value) -> bool {
-        if self.untrusted.lock().await.contains(serial) {
-            return false;
-        }
-        let Some(sink) = self.clients.lock().await.get(serial).cloned() else {
-            return false;
+        // Same lock order as `register_phone`: the connection and its trust are
+        // read together, so a phone swapped in meanwhile is not sent to unproved.
+        let sink = {
+            let clients = self.clients.lock().await;
+            if self.untrusted.lock().await.contains(serial) {
+                return false;
+            }
+            let Some(sink) = clients.get(serial).cloned() else {
+                return false;
+            };
+            sink
         };
         let text = match serde_json::to_string(payload) {
             Ok(t) => t,
@@ -2395,5 +2401,35 @@ mod tests {
             );
             reg.unregister_client(serial).await;
         }
+    }
+
+    /// A send reads the connection and its trust under one lock: an unproved
+    /// phone that reconnects while the send waits is never sent to.
+    #[tokio::test]
+    async fn a_send_never_reaches_an_unproved_reconnect() {
+        let reg = ControlRegistry::default();
+        let serial = "pixel-send-toctou";
+        let (proved, mut proved_phone) = test_socket::phone_socket().await;
+        reg.register_phone(serial.into(), proved, true).await;
+        assert!(reg.send_control_json_to(serial, &serde_json::json!({"type": "probe"})).await);
+        assert_eq!(
+            test_socket::next_json(&mut proved_phone, Duration::from_secs(2)).await.map(|v| v["type"].clone()),
+            Some(Value::from("probe"))
+        );
+
+        let (unproved, mut unproved_phone) = test_socket::phone_socket().await;
+        let mut clients = reg.clients.lock().await;
+        let reg2 = reg.clone();
+        let send = tokio::spawn(async move {
+            reg2.send_control_json_to(serial, &serde_json::json!({"type": "probe"})).await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // What `register_phone(.., false)` does while it holds `clients`.
+        reg.untrusted.lock().await.insert(serial.to_string());
+        clients.insert(serial.to_string(), unproved);
+        drop(clients);
+        assert!(!send.await.unwrap(), "sent to a phone that did not prove itself");
+        assert!(test_socket::next_json(&mut unproved_phone, Duration::from_millis(200)).await.is_none());
+        reg.unregister_client(serial).await;
     }
 }

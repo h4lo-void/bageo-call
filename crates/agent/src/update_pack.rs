@@ -74,6 +74,9 @@ const PREVIOUS_PREFIX: &str = ".previous-";
 /// (`bageo-update-kept-<sha>.vpk`).
 const KEPT_PREFIX: &str = "bageo-update-kept-";
 const KEPT_SUFFIX: &str = ".vpk";
+/// A download set aside by "Restore" until the built-in data is in use
+/// (`.restore-<name>`); start-up clears the ones a crash left.
+const RESTORE_PREFIX: &str = ".restore-";
 
 // The tables `bageo_packs::vpk::update` writes (the program does not compile it).
 const VERSIONS_TABLE: &str = "versions";
@@ -291,14 +294,14 @@ pub(crate) fn put(s: &mut CallSnap, update: Option<Arc<Update>>) {
     Parts::of(update).put(s);
 }
 
-/// Clears unfinished downloads and puts back an installed file a crash left
-/// set aside.
+/// Clears unfinished downloads and the ones an unfinished "Restore" set
+/// aside, and puts back an installed file a crash left set aside.
 fn tidy(packs: &Path) {
     let Ok(entries) = std::fs::read_dir(packs) else { return };
     let mut previous = Vec::new();
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with(INCOMING_PREFIX) {
+        if name.starts_with(INCOMING_PREFIX) || name.starts_with(RESTORE_PREFIX) {
             let _ = std::fs::remove_file(e.path());
         } else if name.starts_with(PREVIOUS_PREFIX) {
             previous.push(e.path());
@@ -570,20 +573,46 @@ fn put_on_disk(packs: &Path, staged: &Path, sha256: &str) -> Result<(), Refused>
 }
 
 /// Goes back to the built-in data: the download and the files 2.4 downloaded
-/// are deleted, the language packs stay. When the download cannot be deleted
-/// nothing changes; the error is returned (also when only a 2.4 file could
-/// not be deleted: the built-in data is in use then all the same).
+/// are deleted, the language packs stay. The downloads (the installed file and
+/// the kept ones) are first set aside; when one cannot be, the others are put
+/// back and nothing changes, on disk or in use; the error is returned (also
+/// when only a 2.4 file could not be deleted: the built-in data is in use then
+/// all the same).
 pub(crate) fn restore(packs: &Path) -> std::io::Result<()> {
     let _held = call_snap::data_lock();
     let gone = |r: std::io::Result<()>| match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     };
-    gone(std::fs::remove_file(packs.join(FILE_NAME)))?;
+    let mut names = vec![FILE_NAME.to_string()];
     if let Ok(d) = std::fs::read_dir(packs) {
-        for e in d.flatten() {
-            if e.file_name().to_string_lossy().starts_with(KEPT_PREFIX) {
-                gone(std::fs::remove_file(e.path()))?;
+        let mut kept: Vec<String> = d
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(KEPT_PREFIX))
+            .collect();
+        kept.sort();
+        names.extend(kept);
+    }
+    let mut aside: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for name in names {
+        let from = packs.join(&name);
+        let to = packs.join(format!("{RESTORE_PREFIX}{name}"));
+        // A folder in a download's place could be moved but never deleted.
+        let moved = match std::fs::symlink_metadata(&from) {
+            Ok(m) if m.is_dir() => Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, format!("{name} is a folder"))),
+            _ => std::fs::rename(&from, &to),
+        };
+        match moved {
+            Ok(()) => aside.push((from, to)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                for (from, to) in aside.iter().rev() {
+                    if let Err(back) = std::fs::rename(to, from) {
+                        tracing::warn!("data pack restore: {} not put back ({back})", from.display());
+                    }
+                }
+                return Err(e);
             }
         }
     }
@@ -595,6 +624,10 @@ pub(crate) fn restore(packs: &Path) -> std::io::Result<()> {
     }
     let parts = Parts::of(None);
     call_snap::publish(|s| parts.put(s));
+    for (_, to) in &aside {
+        // Left behind: start-up clears it ([tidy]).
+        let _ = std::fs::remove_file(to);
+    }
     legacy
 }
 
@@ -684,5 +717,66 @@ pub(crate) mod testing {
             out.add_table(&n, r).unwrap();
         }
         vpk::build(&out).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packs_tmp() -> PathBuf {
+        let packs = std::env::temp_dir().join(format!("bageo-update-pack-{}", uuid::Uuid::new_v4())).join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        packs
+    }
+
+    fn names_in(packs: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(packs).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// "Restore" that cannot set one download aside puts back the ones it
+    /// moved: the disk and the data in use stay as they were. Once it can,
+    /// every download goes and the built-in data is in use.
+    #[test]
+    fn a_restore_that_cannot_set_a_download_aside_changes_nothing() {
+        let packs = packs_tmp();
+        let bytes = testing::next();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        let staged = incoming_path(&packs);
+        std::fs::write(&staged, &bytes).unwrap();
+        assert_eq!(install(&packs, &staged, testing::next_versions(), &sha).unwrap(), testing::next_versions());
+        let kept_name = format!("{KEPT_PREFIX}0123456789abcdef{KEPT_SUFFIX}");
+        std::fs::copy(packs.join(FILE_NAME), packs.join(&kept_name)).unwrap();
+        // The kept file's place aside is taken by a folder with something in it.
+        let blocked = packs.join(format!("{RESTORE_PREFIX}{kept_name}"));
+        std::fs::create_dir_all(blocked.join("in-the-way")).unwrap();
+        let before = names_in(&packs);
+
+        assert!(restore(&packs).is_err());
+        assert_eq!(versions_in_use(), testing::next_versions(), "still the download");
+        assert_eq!(names_in(&packs), before, "the installed file is put back");
+        assert_eq!(std::fs::read(packs.join(FILE_NAME)).unwrap(), bytes);
+        assert_eq!(load_from(&packs).map(|u| u.versions), Some(testing::next_versions()), "a restart reads the same");
+
+        std::fs::remove_dir_all(&blocked).unwrap();
+        restore(&packs).unwrap();
+        assert_eq!(versions_in_use(), builtin_versions());
+        assert!(names_in(&packs).is_empty(), "{:?}", names_in(&packs));
+        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
+    }
+
+    /// What a restore that never finished set aside is cleared at start-up, and
+    /// the built-in data is used.
+    #[test]
+    fn start_up_clears_what_an_unfinished_restore_set_aside() {
+        let packs = packs_tmp();
+        let bytes = testing::next();
+        std::fs::write(packs.join(format!("{RESTORE_PREFIX}{FILE_NAME}")), &bytes).unwrap();
+        std::fs::write(packs.join(format!("{RESTORE_PREFIX}{KEPT_PREFIX}0123456789abcdef{KEPT_SUFFIX}")), &bytes).unwrap();
+        assert!(load_from(&packs).is_none());
+        assert!(names_in(&packs).is_empty(), "{:?}", names_in(&packs));
+        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
     }
 }

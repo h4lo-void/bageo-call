@@ -75,7 +75,9 @@ pub async fn on_confirm(
     fulfill_builtin(rt, store, task_id, &task, control).await
 }
 
-/// User ignored the task — terminal state, no side effects.
+/// User ignored the task — terminal state. A phone call-back still waiting for
+/// the number is taken out of the queue and never dialed; one already out is
+/// left to end, and its end keeps the task ignored.
 pub async fn on_ignore(store: &TaskStore, task_id: &str) -> Result<TaskRecord> {
     let task = store
         .get(task_id)
@@ -95,7 +97,12 @@ pub async fn on_ignore(store: &TaskStore, task_id: &str) -> Result<TaskRecord> {
     }
 
     store.push_event(task_id, "ignored").await?;
-    store.update_status(task_id, TaskStatus::Ignored).await
+    let ignored = store.update_status(task_id, TaskStatus::Ignored).await?;
+    if crate::appointments::drop_queued_voicemail_callback(task_id) {
+        forget_voicemail_callback(task_id);
+        info!(task_id, "fulfill on_ignore: queued call-back dropped");
+    }
+    Ok(ignored)
 }
 
 /// Pending, confirmed (e.g. waiting for phone control), or failed (retry after fixing creds).
@@ -1052,6 +1059,14 @@ mod tests {
         assert_eq!(held.fulfill_error.as_deref(), Some(texts().f_callback_waiting.as_str()));
         assert!(!crate::appointments::voicemail_callback_tracked("t-vm-nophone"));
         assert!(!voicemail_callback_known("t-vm-nophone"));
+
+        // Ignored while it waits: out of the queue and the script book; the
+        // call already out is left alone.
+        assert_eq!(on_ignore(&store, "t-vm-busy").await.unwrap().status, TaskStatus::Ignored);
+        assert!(!crate::appointments::voicemail_callback_queued("t-vm-busy"));
+        assert!(!crate::appointments::voicemail_callback_tracked("t-vm-busy"));
+        assert!(!voicemail_callback_known("t-vm-busy"));
+        assert!(crate::appointments::voicemail_callback_tracked("t-vm-free"));
 
         crate::appointments::drop_voicemail_callback("t-vm-free");
         crate::appointments::drop_voicemail_callback("t-vm-busy");

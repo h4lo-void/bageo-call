@@ -2457,17 +2457,17 @@ pub(crate) async fn preview_saved(state: &CallsState, name: &str) -> Result<Valu
 }
 
 /// Sets `trying` of the preview `token` back to false when dropped while
-/// `armed`: an unlock cut short (the request dropped, an early return) must
-/// not leave the preview busy.
-struct TryingGuard<'a> {
-    token: &'a str,
+/// `armed`: a try cut short (an early return, a panic) must not leave the
+/// preview busy.
+struct TryingGuard {
+    token: String,
     armed: bool,
 }
 
-impl Drop for TryingGuard<'_> {
+impl Drop for TryingGuard {
     fn drop(&mut self) {
         if self.armed {
-            if let Some(p) = pending().get_mut(self.token) {
+            if let Some(p) = pending().get_mut(&self.token) {
                 p.trying = false;
             }
         }
@@ -2497,8 +2497,32 @@ pub(crate) async fn unlock(state: &CallsState, token: &str, password: &str) -> R
         let wait = p.tried.map(|t| UNLOCK_GAP.saturating_sub(t.elapsed())).unwrap_or_default();
         (p.file.clone(), p.owned.then_some(p.bytes), wait)
     };
-    // Frees the preview again however this ends, a dropped request included.
-    let mut trying = TryingGuard { token, armed: true };
+    // Frees the preview again however the try ends.
+    let trying = TryingGuard { token: token.to_string(), armed: true };
+    // The try runs on its own: a request dropped meanwhile (a cut connection, a
+    // timeout) does not cut it short. It keeps its turn until the file is
+    // opened, its guess counts, its opened copy is kept or deleted, and only
+    // then is the preview free again.
+    let (state, password) = (state.clone(), password.to_string());
+    tokio::spawn(async move { unlock_try(&state, trying, data, src, upload, wait, &password).await })
+        .await
+        .unwrap_or_else(|_| Err((StatusCode::INTERNAL_SERVER_ERROR, "io")))
+}
+
+/// One password try of [`unlock`], from waiting for its turn to the preview
+/// written back.
+async fn unlock_try(
+    state: &CallsState,
+    mut trying: TryingGuard,
+    data: PathBuf,
+    src: PathBuf,
+    upload: Option<u64>,
+    wait: Duration,
+    password: &str,
+) -> Result<Value, ApiErr> {
+    let token = trying.token.clone();
+    let token = token.as_str();
+    let expired = (StatusCode::BAD_REQUEST, "expired");
     // One try at a time across every preview, spaced by the wrong ones before.
     let _one = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
     tokio::time::sleep(wait.max(guess_wait())).await;
@@ -4881,40 +4905,121 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ra);
     }
 
-    /// A request dropped while it waits for its turn (a cut connection, a
-    /// timeout) frees the preview: the same token is not "busy" for good.
-    #[tokio::test]
-    async fn a_dropped_unlock_does_not_leave_the_preview_busy() {
-        let (ra, rb) = (temp_root("dexp"), temp_root("dimp"));
-        let a = keyed_state(&ra, "Sam Example").await;
+    fn is_trying(token: &str) -> bool {
+        pending().get(token).is_some_and(|p| p.trying)
+    }
+
+    /// Waits (at most ten seconds) until the preview `token` is not being tried.
+    async fn try_over(token: &str) {
+        for _ in 0..1000 {
+            if !is_trying(token) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the try of {token} never ended");
+    }
+
+    /// An encrypted upload waiting for its password in `rb`: its state and token.
+    async fn sealed_upload(ra: &Path, rb: &Path) -> (CallsState, String) {
+        let a = keyed_state(ra, "Sam Example").await;
         let (name, path) = export_file(&a, DEFAULT_ITEMS.to_vec(), Some(FAKE_BACKUP_PW.to_string())).await.unwrap();
         let sealed = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        let b = state_at(&rb);
+        let b = state_at(rb);
         let p = preview_upload(&b, &name, Bytes::from(sealed)).await.unwrap();
         let token = p["token"].as_str().unwrap().to_string();
-        let is_trying = |t: &str| pending().get(t).is_some_and(|p| p.trying);
+        (b, token)
+    }
 
-        let turn = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+    /// The request `unlock` of `token` with `password`, started while the test
+    /// holds the one turn: it is trying once this returns.
+    async fn unlock_waiting(b: &CallsState, token: &str, password: &str) -> tokio::task::JoinHandle<Result<Value, ApiErr>> {
         let first = tokio::spawn({
-            let (b, token) = (b.clone(), token.clone());
-            async move { unlock(&b, &token, FAKE_BACKUP_PW).await.map(|_| ()) }
+            let (b, token, password) = (b.clone(), token.to_string(), password.to_string());
+            async move { unlock(&b, &token, &password).await }
         });
         for _ in 0..200 {
-            if is_trying(&token) {
+            if is_trying(token) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(is_trying(&token), "the first call waits for its turn");
+        assert!(is_trying(token), "the call waits for its turn");
+        // Queued on the turn before the test lets it go.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        first
+    }
+
+    /// A request dropped while it waits for its turn (a cut connection, a
+    /// timeout) does not cut its try short: the preview stays busy until that
+    /// try is over, then it is free (here: opened) and never "busy" for good.
+    #[tokio::test]
+    async fn a_dropped_unlock_does_not_leave_the_preview_busy() {
+        let (ra, rb) = (temp_root("dexp"), temp_root("dimp"));
+        let (b, token) = sealed_upload(&ra, &rb).await;
+
+        let turn = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        let first = unlock_waiting(&b, &token, FAKE_BACKUP_PW).await;
         assert_eq!(code(unlock(&b, &token, FAKE_BACKUP_PW).await), "busy", "one at a time on a token");
         first.abort();
         assert!(first.await.is_err_and(|e| e.is_cancelled()));
-        assert!(!is_trying(&token), "dropped: not busy any more");
+        assert!(is_trying(&token), "dropped: its try still has its turn");
         drop(turn);
+        try_over(&token).await;
 
         let p = unlock(&b, &token, FAKE_BACKUP_PW).await.unwrap();
         assert_eq!(preview_items(&p), ["settings", "keys", "contacts"]);
+        let opened: Vec<String> = names_in(&staging_dir(&rb)).into_iter().filter(|n| n.starts_with("open-")).collect();
+        assert_eq!(opened.len(), 1, "the dropped try's opened copy is the preview's");
+        assert!(pending().get(&token).is_some_and(|p| p.opened.as_ref().is_some_and(|o| o.ends_with(&opened[0]))));
+        discard(&rb, &token);
+        assert!(names_in(&staging_dir(&rb)).is_empty());
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    /// A wrong password whose request was dropped mid-try still counts: the
+    /// preview's tries and the wait before the next one.
+    #[tokio::test]
+    async fn a_dropped_wrong_password_still_counts() {
+        let (ra, rb) = (temp_root("wexp"), temp_root("wimp"));
+        let (b, token) = sealed_upload(&ra, &rb).await;
+
+        let turn = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        let first = unlock_waiting(&b, &token, "test-fake-wrong-0101").await;
+        first.abort();
+        let _ = first.await;
+        drop(turn);
+        try_over(&token).await;
+        let p = pending().get(&token).map(|p| (p.fails, p.tried.is_some(), p.ins.is_none()));
+        assert_eq!(p, Some((1, true, true)), "the guess counted and the preview still waits for its password");
+        assert!(names_in(&staging_dir(&rb)).iter().all(|n| !n.starts_with("open-")), "no opened copy left");
+        discard(&rb, &token);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    /// A preview that went (swept or pushed out) during a try whose request
+    /// was dropped: the file it opened is deleted, nothing stays in staging.
+    #[tokio::test]
+    async fn a_dropped_try_of_a_preview_gone_meanwhile_deletes_its_opened_copy() {
+        let (ra, rb) = (temp_root("gexp"), temp_root("gimp"));
+        let (b, token) = sealed_upload(&ra, &rb).await;
+
+        let turn = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        let first = unlock_waiting(&b, &token, FAKE_BACKUP_PW).await;
+        first.abort();
+        let _ = first.await;
+        // Gone from the list; its upload is still there for the try to open.
+        let upload = pending().remove(&token).map(|p| p.file).expect("the preview");
+        drop(turn);
+        // The try queued first: this turn comes once it is over.
+        let after = UNLOCKING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        drop(after);
+        assert!(names_in(&staging_dir(&rb)).iter().all(|n| !n.starts_with("open-")), "the opened copy was deleted");
+        let _ = std::fs::remove_file(upload);
+        assert!(names_in(&staging_dir(&rb)).is_empty());
         let _ = std::fs::remove_dir_all(&ra);
         let _ = std::fs::remove_dir_all(&rb);
     }

@@ -9363,7 +9363,12 @@ fn ai_talk_tg_summary_now(
     // The AI's call-back with an appointment's answer: no appointment and no
     // calendar suggestion from it, its own title, its result for the task.
     let ai_callback = appointments::is_ai_callback(&record.events);
-    let callback_task = if ai_callback { appointments::take_call_task(&call_id) } else { None };
+    // With the `place_call` id of the round this call was: a late summary must
+    // not end the task's next round.
+    let (callback_task, callback_round) = match ai_callback.then(|| appointments::take_call_round(&call_id)).flatten() {
+        Some((task_id, round)) => (Some(task_id), round),
+        None => (None, String::new()),
+    };
     // An errand's call: its own result and notification ([`errands::after_call`]).
     let errand_call = errands::is_errand_record(&record.events);
     let errand_store = state.errands.clone();
@@ -9875,7 +9880,7 @@ fn ai_talk_tg_summary_now(
             if errand_call {
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
             }
-            appointments::callback_call_over(&ctx, task_id, callee_answered).await;
+            appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
         // Last, so a slow translation or calendar suggestion holds up nothing and
         // their one write comes after every other write to these notes (the
