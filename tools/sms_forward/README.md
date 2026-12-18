@@ -32,7 +32,8 @@ Contents: [What it does](#what-it-does) · [Requirements](#requirements) ·
 
 ## What it does
 
-For every phone that `adb devices` lists as `device`, it reads two sources:
+For every phone that `adb devices` lists as `device`, except one running the
+phone-only edition, it reads two sources:
 
 | Source | How | Needs |
 |---|---|---|
@@ -85,6 +86,20 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
   System page then shows each phone as "Right away (even when locked)", "Only after
   unlocking" or "Off", with the reason. An older Bageo without that route is asked
   again an hour later; forwarding is not affected.
+- **Phone-only edition is skipped.** A phone whose installed Bageo app is the
+  phone-only edition (it registers components the computer edition does not) is not
+  read. The script does not seed it, does not read or delete its hook queue, does not
+  read its inbox, and does not list it on the System page. That edition notifies on
+  its own; reading it here would send the same text twice and delete files it still
+  needs. The check needs no root. With root it also looks at the module folder, and a
+  phone that was switched to the computer edition (that module enabled, and not marked
+  disabled or removed) is forwarded as usual. The check is repeated after a reconnect
+  and about every 10 minutes, not on every cycle. `health.json` marks such a phone
+  with `"standalone": true`.
+- **Retail name.** The name stored for a phone is the name it is sold as, when the
+  phone publishes one (`Redmi K60 Ultra`, not `23078PND5G`). A code saved by an older
+  version is replaced the next time the script starts. The name the owner typed for
+  Bluetooth or the device is never read: that can be a person's name.
 
 A forwarded message looks like this. The labels follow `SMS_LANG`; the SMS text is
 passed on as it is. A text of several lines gets a bar in front of every line after the
@@ -277,6 +292,7 @@ Look at `sms_forward.log` and `health.json` in `SMS_HOME` first.
 | Old messages did not arrive after the first start | Intended: only messages that arrive after a phone was first seen are forwarded. |
 | A notice says messages were skipped | More than `SMS_FLOOD_CAP` new messages appeared at once. They stay in the phone's inbox. |
 | The same SMS arrives twice | `adb devices` lists the phone twice (USB and wireless debugging). Name one of them in `SMS_SERIALS`. |
+| A phone never appears under System → SMS forwarding, and the log says `standalone edition` | That phone runs the phone-only edition. It is skipped on purpose. This script does not forward its texts. |
 | Phones drop their connection to the agent when this script starts | Two different adb versions are installed and each restarts the adb server. Set `ADB_BIN` to the adb the agent uses. The script itself never runs `adb kill-server`. |
 | `another sms_forward.py holds the lock` | It is already running, for example from the login task. |
 | Labels are in the wrong language | Set `SMS_LANG`. Without it the agent's language is used; messages wait up to three minutes for the agent to answer, then go out in English. |
