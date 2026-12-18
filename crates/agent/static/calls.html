@@ -1815,10 +1815,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
               <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_manage"></button>
             </div>
           </div>
-          <details class="fold" style="margin-top:14px">
-            <summary data-i18n="more_opts"></summary>
-            <label class="bsw"><span><b data-i18n="up_auto"></b></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          </details>
         </div></div>
 
         <!-- Advanced -->
@@ -1909,6 +1905,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <div class="bfld"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
               <div data-secret="backup_password"></div>
               <div class="help" data-i18n="bk_pw_h"></div></div>
+          </div>
+
+          <div class="subbox" style="padding-top:14px">
+            <label class="bsw"><span><b data-i18n="up_auto"></b><small data-i18n="up_auto_h"></small></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           </div>
 
           <div class="subbox" style="padding-top:14px">
@@ -6365,6 +6365,7 @@ async function saveSettings() {
     toast(t("saved"));
     if (view === "system") renderSystem();
     if ("language" in patch || "notify_language" in patch || "sim_languages" in patch || "update_check" in patch) upRefresh();
+    if ("update_check" in patch) lpRender();
   } catch (e) {
     if (e.status !== 401) toast(failText("save_failed", e), true);
   } finally { $("btnSave").disabled = false; }
@@ -7291,9 +7292,10 @@ async function upRunManualCheck(verBtn, verStatus) {
       verStatus.textContent = upManualErrText(d && d.error);
       return;
     }
-    upApplyState(d);
     const items = Array.isArray(d.items) ? d.items : [];
     const bageo = items.find((x) => x.kind === "bageo") || items.find((x) => x.kind === "phone");
+    const quiet = !!(S && S.update_check === false) && !(bageo && bageo.action === "update");
+    upApplyState(quiet ? { ...d, items: [] } : d);
     const safeUrl = bageo && upSafeUrl(bageo.url);
     if (bageo && bageo.action === "update") {
       verStatus.textContent = "";
@@ -7826,6 +7828,7 @@ function lpShouldOffer(langCode) {
   const p = exFirstPackFor(langCode);
   if (!p) return null;
   if (upManualLangs.has(p.lang)) return p;
+  if (S && S.update_check === false) return null;
   const dismissed = (S && S.dismissed_pack_prompts) || [];
   return dismissed.includes(p.id) ? null : p;
 }

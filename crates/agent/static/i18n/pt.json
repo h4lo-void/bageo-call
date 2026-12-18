@@ -1705,6 +1705,7 @@
     "up_all": "Atualizar tudo",
     "up_skip": "Ignorar estas",
     "up_auto": "Procurar atualizações automaticamente",
+    "up_auto_h": "Liga-se diretamente ao GitHub, sem terceiros",
     "up_updating": "Atualizando…",
     "up_how": "Como atualizar",
     "up_close": "Fechar",

@@ -1933,10 +1933,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="pv">
             <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_title"></button>
           </div>
-          <details class="fold" style="margin-top:14px">
-            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-            <label class="bsw"><span><b data-i18n="up_auto"></b></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          </details>
         </div>
       </div>
 
@@ -1996,6 +1992,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               <pre class="block" id="sysRaw"></pre>
             </details>
           </details>
+        </div>
+
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="up_auto"></b><small data-i18n="up_auto_h"></small></span><span class="switch icon"><input type="checkbox" data-k="update_check" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
         </div>
 
         <div class="bcard">
@@ -6460,6 +6460,7 @@ async function savePatch(patch, quietToast) {
         if ("summary_api_key" in send || "summary_api_key_clear" in send) refreshSecret("summary_api_key");
         if ("backup_password" in send || "backup_password_clear" in send) refreshSecret("backup_password");
         if ("language" in send || "notify_language" in send || "sim_languages" in send || "update_check" in send) upRefresh();
+        if ("update_check" in send) lpRender();
       }
       return true;
     } catch (e) {
@@ -9238,17 +9239,14 @@ $("btnBgCheck").addEventListener("click", async () => {
   $("btnBgCheck").disabled = true;
   $("bgVerStatus").textContent = t("pk_checking");
   try {
-    let d = await api("/updates/check" + upAppQuery(), jsonBody("POST", { manual: true }));
+    const d = await api("/updates/check" + upAppQuery(), jsonBody("POST", { manual: true }));
     if (!d || d.ok === false) {
       $("bgVerStatus").textContent = upManualErrText(d && d.error);
       return;
     }
-    if (upAppVer() && d.kind !== "phone_standalone") {
-      const d2 = await api("/updates" + upAppQuery()).catch(() => null);
-      if (d2 && d2.ok) d = d2;
-    }
-    upApplyState(d);
     const items = Array.isArray(d.items) ? d.items : [];
+    const off = !!(S && S.update_check === false);
+    upApplyState(off && !items.some((x) => x.action === "update") ? { ...d, items: [] } : d, off);
     const target = items.find((x) => x.kind === "phone") || items.find((x) => x.kind === "bageo");
     const safeUrl = target && upSafeUrl(target.url);
     if (safeUrl) {
@@ -9775,6 +9773,7 @@ function lpShouldOffer(langCode) {
   const p = exFirstPackFor(langCode);
   if (!p) return null;
   if (upManualLangs.has(p.lang)) return p;
+  if (S && S.update_check === false) return null;
   const dismissed = (S && S.dismissed_pack_prompts) || [];
   return dismissed.includes(p.id) ? null : p;
 }
