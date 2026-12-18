@@ -1428,7 +1428,7 @@ impl ApptSession {
     fn pending_answer(&self) -> Value {
         json!({
             "status": "pending_owner_confirmation",
-            "tell_caller": EN_APPOINTMENTS_TELL_CALLER_PENDING.fill(&[("said", &check_back_said(&locale::active(), self.reply))]),
+            "tell_caller": EN_APPOINTMENTS_TELL_CALLER_PENDING.fill(&[("said", &check_back_said(&self.active(), self.reply))]),
         })
     }
 
@@ -1492,7 +1492,7 @@ impl ApptSession {
                 replaces: args.get("replaces_previous").and_then(Value::as_bool).unwrap_or(true),
                 call_tag: self.tag.clone(),
             });
-            return confirm_first(locale::active().lang, start);
+            return confirm_first(self.active().lang, start);
         }
         let _running = self.book.start_proposal();
         // Tasks start in any order: one sent after another in the same message
@@ -2366,10 +2366,10 @@ async fn call_caller(
     let Some(control) = control else {
         return ("no_phone".to_string(), locale::fill(w.not_placed, w.no_phone));
     };
-    let lang = callback_lang(appt);
     let cb = appointment_callback(task, appt, confirmed, &number, region.as_deref());
     if !callbacks_add(cb.clone()) {
         info!("appointment call-back task_id={} waits for an earlier call-back to the same number", task.id);
+        // The owner reads `notify_lang`, not the caller's language (`callback_lang`).
         return ("queued".to_string(), callback_words(lang).queued.to_string());
     }
     let (code, line) = dispatch_callback(control, &cb).await;
@@ -2547,6 +2547,9 @@ async fn dispatch_callback(control: &ControlRegistry, cb: &PendingCallback) -> (
             if let Some(s) = control.callback_session_for(&cb.task_id, "").await {
                 callbacks_set_serial(&cb.task_id, &s.serial);
                 callbacks_set_call_id(&cb.task_id, &s.call_id);
+                if cb.kind == CallbackKind::Voicemail {
+                    crate::fulfill::retarget_voicemail_callback(&cb.task_id, &s.serial);
+                }
             }
             info!("appointment call-back placed task_id={}", cb.task_id);
             ("dialing".to_string(), locale::fill(w.dialing, &cb.number))
@@ -2669,6 +2672,14 @@ impl PendingCallback {
 
 /// The call-backs under way, by task.
 static CALLBACKS: std::sync::Mutex<Vec<PendingCallback>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests that walk the shared call-back book hold this so they do not dial
+/// or finish one another's entries.
+#[cfg(test)]
+pub(crate) fn test_callback_book_lock() -> &'static tokio::sync::Semaphore {
+    static LOCK: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Semaphore::new(1))
+}
 /// Reported ready this long ago and no media session took it: not this call.
 const CALLBACK_READY_WINDOW: Duration = Duration::from_secs(60);
 /// A media session that starts a moment before the phone's `outbound_ready`
@@ -2810,6 +2821,64 @@ pub(crate) fn track_voicemail_dial(
     if callbacks_try_add(cb) == Added::AlreadyOut {
         callbacks_set_call_id(task_id, call_id);
     }
+}
+
+/// What [`enqueue_voicemail_callback`] did. Dial now, or wait for the number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoicemailAdded {
+    /// Nothing else is calling this number: `place_call` may go out.
+    Dial,
+    /// Another call to this number is under way: do not dial yet.
+    Wait,
+    /// This task's call is already out: do not send a second `place_call`.
+    AlreadyOut,
+}
+
+/// Take on a to-do call-back before any `place_call`. Busy number: `Queued`,
+/// and the caller must not dial. Free number: `Dialing`, and the caller dials
+/// only after this returns; a failed send rolls the entry back
+/// ([`drop_voicemail_callback`]). `advance_queue` fills `serial` and `call_id`
+/// when a queued one is dialed.
+pub(crate) fn enqueue_voicemail_callback(
+    task_id: &str,
+    number: &str,
+    serial: &str,
+    script: String,
+    lang: Option<Lang>,
+    abroad_ok: bool,
+) -> VoicemailAdded {
+    let mut cb = PendingCallback::new(task_id, number, serial, script).with_abroad_ok(abroad_ok);
+    cb.kind = CallbackKind::Voicemail;
+    cb.lang = lang;
+    match callbacks_try_add(cb) {
+        Added::Dial => VoicemailAdded::Dial,
+        Added::Wait => VoicemailAdded::Wait,
+        Added::AlreadyOut => VoicemailAdded::AlreadyOut,
+    }
+}
+
+/// The to-do call-back was not dialed (no phone, or the send failed): drop it
+/// so it does not occupy the number or get dialed again.
+pub(crate) fn drop_voicemail_callback(task_id: &str) {
+    callbacks_remove(task_id);
+}
+
+/// The phone that was asked to dial, and the `place_call` id, once known.
+pub(crate) fn note_voicemail_placed(task_id: &str, serial: &str, call_id: &str) {
+    callbacks_set_serial(task_id, serial);
+    callbacks_set_call_id(task_id, call_id);
+}
+
+/// Whether the to-do call-back is waiting for an earlier call to the same number.
+pub(crate) fn voicemail_callback_queued(task_id: &str) -> bool {
+    callbacks().iter().any(|c| {
+        c.task_id == task_id && c.kind == CallbackKind::Voicemail && c.stage == CallbackStage::Queued && !c.dropped
+    })
+}
+
+/// The `place_call` id on a to-do call-back, once the dial was sent.
+pub(crate) fn voicemail_callback_call_id(task_id: &str) -> Option<String> {
+    callbacks().iter().find(|c| c.task_id == task_id).map(|c| c.call_id.clone())
 }
 
 /// The to-do call-back `task_id` is still in this book (held, dialing, or on
@@ -3462,6 +3531,9 @@ pub async fn on_callback_event(ctx: &CallbackCtx<'_>, serial: &str, msg: &Value)
     match kind {
         "outbound_ready" => {
             callbacks_set_serial(&task_id, &session.serial);
+            // The media hello names this id. It can arrive before dispatch
+            // returns, while the book still has an empty call_id.
+            callbacks_set_call_id(&task_id, &session.call_id);
             let number = msg.get("number").and_then(Value::as_str).unwrap_or("");
             if callback_ready(&task_id, serial, number) {
                 clear_incoming_hold(&task_id);
@@ -3669,6 +3741,40 @@ async fn note_voicemail_dialing(ctx: &CallbackCtx<'_>, task_id: &str) {
         .await;
 }
 
+/// The to-do call-back connected and finished. The task is done.
+async fn note_voicemail_fulfilled(ctx: &CallbackCtx<'_>, task_id: &str) {
+    crate::fulfill::forget_voicemail_callback(task_id);
+    let _ = ctx.tasks.push_event(task_id, "callback_answered").await;
+    let _ = ctx.tasks.push_event(task_id, "fulfilled").await;
+    let _ = ctx
+        .tasks
+        .patch(
+            task_id,
+            TaskPatch {
+                fulfill_error: Some(None),
+                ..Default::default()
+            },
+        )
+        .await;
+    let _ = ctx.tasks.update_status(task_id, TaskStatus::Fulfilled).await;
+}
+
+/// The to-do call-back did not connect. Leave the task retryable and say why.
+async fn note_voicemail_retryable(ctx: &CallbackCtx<'_>, task_id: &str, code: &str) {
+    crate::fulfill::forget_voicemail_callback(task_id);
+    let _ = ctx.tasks.push_event(task_id, &format!("callback_{code}")).await;
+    let _ = ctx
+        .tasks
+        .patch(
+            task_id,
+            TaskPatch {
+                fulfill_error: Some(Some(format!("callback: {code}"))),
+                ..Default::default()
+            },
+        )
+        .await;
+}
+
 /// The to-do call-back will not be dialed again. The owner sees the failure,
 /// and the script book forgets it.
 async fn note_voicemail_failed(ctx: &CallbackCtx<'_>, task_id: &str) {
@@ -3708,10 +3814,13 @@ async fn finish_callback(ctx: &CallbackCtx<'_>, task_id: &str, code: &str) {
             }
         }
         CallbackKind::Voicemail => {
-            if matches!(code, "failed" | "no_phone" | "send_failed") {
+            if matches!(code, "answered" | "done") {
+                note_voicemail_fulfilled(ctx, task_id).await;
+            } else if matches!(code, "failed" | "no_phone" | "send_failed") {
                 note_voicemail_failed(ctx, task_id).await;
             } else {
-                crate::fulfill::forget_voicemail_callback(task_id);
+                // Not connected (nobody answered): still retryable, not fulfilled.
+                note_voicemail_retryable(ctx, task_id, code).await;
             }
         }
     }
@@ -5644,8 +5753,7 @@ mod tests {
     /// `retry_held_callbacks` walks the one shared book. These tests hold that
     /// book for the whole run so one of them cannot dial or finish another's.
     fn callback_tests() -> &'static tokio::sync::Semaphore {
-        static LOCK: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-        LOCK.get_or_init(|| tokio::sync::Semaphore::new(1))
+        test_callback_book_lock()
     }
 
     #[tokio::test]
@@ -7880,6 +7988,290 @@ mod tests {
         assert_ne!(caller_text(&rt, &a, true), sms_text(Lang::ZhTw, &rt.owner_name, &a, true));
         a.set_call_lang(Lang::En);
         assert_eq!(caller_text(&rt, &a, false), sms_text(Lang::En, &rt.owner_name, &a, false));
+    }
+    /// A SIM's prompt language, not the global one, words the pending line and
+    /// the read-back. No SIM language: the global one, as before.
+    #[tokio::test]
+    async fn a_sims_prompt_language_words_the_pending_line_and_the_read_back() {
+        let prev = locale::set_thread_active(Some(locale::Active {
+            lang: Lang::ZhTw,
+            assistant: true,
+            ..Default::default()
+        }));
+        let mut s = session(Mode::Confirm);
+        s.reply = Reply::Call;
+        s.set_prompt_lang(Some(Lang::Ja));
+        let told = s.pending_answer()["tell_caller"].as_str().unwrap().to_string();
+        assert!(told.contains("持ち主"), "{told}");
+        assert!(!told.contains("機主"), "{told}");
+        s.set_prompt_lang(None);
+        let global = s.pending_answer()["tell_caller"].as_str().unwrap().to_string();
+        assert!(global.contains("機主"), "{global}");
+        assert!(!global.contains("持ち主"), "{global}");
+
+        let mut s = session(Mode::Confirm);
+        s.set_prompt_lang(Some(Lang::Ja));
+        let start = (chrono::Local::now().naive_local().date() + Span::days(2)).and_hms_opt(15, 30, 0).unwrap();
+        let ask = s
+            .run_tool(&ToolCall {
+                id: "r".into(),
+                name: PROPOSE.into(),
+                args: json!({"start": stamp(start), "title": "visit", "confirmed_by_caller": false}),
+                seq: 0,
+                after: 0,
+            })
+            .await;
+        assert_eq!(ask["error"], "confirm_first");
+        let ask = ask["ask_caller"].as_str().unwrap();
+        assert!(ask.contains("でよろしいですか"), "{ask}");
+        assert!(!ask.contains("對嗎") && !ask.contains("对吗"), "{ask}");
+
+        let mut s = session(Mode::Confirm);
+        s.set_prompt_lang(None);
+        let ask = s
+            .run_tool(&ToolCall {
+                id: "r".into(),
+                name: PROPOSE.into(),
+                args: json!({"start": stamp(start), "title": "visit", "confirmed_by_caller": false}),
+                seq: 0,
+                after: 0,
+            })
+            .await;
+        let ask = ask["ask_caller"].as_str().unwrap();
+        assert!(ask.contains("對嗎"), "{ask}");
+        assert!(!ask.contains("でよろしいですか"), "{ask}");
+        locale::set_thread_active(prev);
+    }
+
+    /// A queued call-back tells the owner in the notification language, not the
+    /// caller's.
+    #[tokio::test]
+    async fn a_queued_call_back_tells_the_owner_in_the_notification_language() {
+        let _book = callback_tests().acquire().await.unwrap();
+        let prev = locale::set_thread_active(Some(locale::Active {
+            lang: Lang::Ja,
+            notify_lang: Lang::ZhTw,
+            ..Default::default()
+        }));
+        let number = "0912000791";
+        assert!(callbacks_add(PendingCallback::new("t-q-hold", number, "phone-q-lang", "HOLD".into())));
+        let mut appt = appt("2026-12-20T15:00", "2026-12-20T16:00", "visit");
+        appt.set_call_lang(Lang::Ja);
+        appt.sim_country = Some("tw".into());
+        let mut task = task_for(number, &appt);
+        task.id = "t-q-lang".into();
+        task.serial = "phone-q-lang".into();
+        let rt = plain_settings();
+        let control = ControlRegistry::default();
+        let (code, line) = call_caller(&rt, Some(&control), &task, &appt, true).await;
+        assert_eq!(code, "queued");
+        assert_eq!(line, callback_words(Lang::ZhTw).queued);
+        assert_ne!(line, callback_words(Lang::Ja).queued, "the caller's language must not be what the owner reads");
+
+        locale::set_thread_active(Some(locale::Active {
+            lang: Lang::ZhTw,
+            notify_lang: Lang::Ja,
+            ..Default::default()
+        }));
+        let (code, line) = call_caller(&rt, Some(&control), &task, &appt, true).await;
+        assert_eq!(code, "queued");
+        assert_eq!(line, callback_words(Lang::Ja).queued);
+        assert_ne!(line, callback_words(Lang::ZhTw).queued);
+        callbacks_remove("t-q-hold");
+        callbacks_remove(&task.id);
+        locale::set_thread_active(prev);
+    }
+
+    /// outbound_ready copies the place_call id onto the book. Another call's id
+    /// does not.
+    #[tokio::test]
+    async fn outbound_ready_keeps_the_place_call_id_for_the_media_hello() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        use std::time::Duration;
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx {
+            http: &http,
+            settings: &settings,
+            tasks: store.as_ref(),
+            control: &control,
+            errands: None,
+        };
+        let serial = "phone-cid-ready";
+        let number = "0912000793";
+        let (sink, mut phone) = phone_socket().await;
+        control.register_client(serial.into(), sink).await;
+        let task_id = "task-cid-ready";
+        assert!(control.try_dispatch_on(task_id, number, serial, None, false).await.unwrap());
+        let sent = next_json(&mut phone, Duration::from_secs(2)).await.expect("place_call");
+        let call_id = sent["call_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            enqueue_voicemail_callback(task_id, number, serial, "SCRIPT".into(), Some(Lang::En), false),
+            VoicemailAdded::Dial
+        );
+        assert!(callbacks().iter().any(|c| c.task_id == task_id && c.call_id.is_empty()));
+        on_callback_event(
+            &ctx,
+            serial,
+            &json!({"type": "outbound_ready", "task_id": task_id, "call_id": call_id, "number": number}),
+        )
+        .await;
+        assert_eq!(voicemail_callback_call_id(task_id).as_deref(), Some(call_id.as_str()));
+        assert_eq!(callbacks_stage(task_id), Some(CallbackStage::Ready));
+        callbacks_remove(task_id);
+
+        let task2 = "task-cid-stale";
+        assert!(control.try_dispatch_on(task2, number, serial, None, false).await.unwrap());
+        let _ = next_json(&mut phone, Duration::from_secs(2)).await.expect("second place_call");
+        assert_eq!(
+            enqueue_voicemail_callback(task2, number, serial, "SCRIPT".into(), Some(Lang::En), false),
+            VoicemailAdded::Dial
+        );
+        on_callback_event(
+            &ctx,
+            serial,
+            &json!({"type": "outbound_ready", "task_id": task2, "call_id": "cid-other", "number": number}),
+        )
+        .await;
+        assert_eq!(voicemail_callback_call_id(task2).as_deref(), Some(""));
+        assert_eq!(callbacks_stage(task2), Some(CallbackStage::Dialing));
+        callbacks_remove(task2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A connected to-do call-back is fulfilled. One that did not connect stays
+    /// retryable. A hard failure is failed, as before.
+    #[tokio::test]
+    async fn a_finished_voicemail_call_back_is_fulfilled_and_a_missed_one_stays_retryable() {
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx {
+            http: &http,
+            settings: &settings,
+            tasks: store.as_ref(),
+            control: &control,
+            errands: None,
+        };
+        let mk = |id: &str| {
+            let id = id.to_string();
+            let store = store.clone();
+            async move {
+                store
+                    .create(TaskRecord {
+                        id: id.clone(),
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                        call_id: String::new(),
+                        serial: "phone-vm-fin".into(),
+                        caller_id: "0912000796".into(),
+                        status: TaskStatus::Confirmed,
+                        intent: TaskIntent::Callback,
+                        summary: "call them back".into(),
+                        transcript: String::new(),
+                        datetime_hint: None,
+                        reply_method: ReplyMethod::Phone,
+                        reply_contact: None,
+                        contact_verified: false,
+                        voicemail_path: None,
+                        calendar_event_id: None,
+                        fulfill_error: None,
+                        openclaw_ref: None,
+                        events: Vec::new(),
+                        appointment: None,
+                    })
+                    .await
+                    .unwrap();
+                crate::fulfill::register_voicemail_callback(&id, "0912000796", "phone-vm-fin", "SCRIPT".into(), Some(Lang::En));
+                assert_eq!(
+                    enqueue_voicemail_callback(&id, "0912000796", "phone-vm-fin", "SCRIPT".into(), Some(Lang::En), false),
+                    VoicemailAdded::Dial
+                );
+            }
+        };
+        mk("vm-fin-ok").await;
+        finish_callback(&ctx, "vm-fin-ok", "answered").await;
+        let done = store.get("vm-fin-ok").await.unwrap();
+        assert_eq!(done.status, TaskStatus::Fulfilled);
+        assert!(done.events.iter().any(|e| e == "fulfilled"), "{:?}", done.events);
+        assert!(done.fulfill_error.is_none());
+        assert!(!crate::fulfill::voicemail_callback_known("vm-fin-ok"));
+
+        mk("vm-fin-done").await;
+        finish_callback(&ctx, "vm-fin-done", "done").await;
+        assert_eq!(store.get("vm-fin-done").await.unwrap().status, TaskStatus::Fulfilled);
+
+        mk("vm-fin-miss").await;
+        finish_callback(&ctx, "vm-fin-miss", "no_answer").await;
+        let missed = store.get("vm-fin-miss").await.unwrap();
+        assert_eq!(missed.status, TaskStatus::Confirmed, "not connected: still retryable");
+        assert!(missed.events.iter().any(|e| e == "callback_no_answer"), "{:?}", missed.events);
+        assert_eq!(missed.fulfill_error.as_deref(), Some("callback: no_answer"));
+        assert!(!crate::fulfill::voicemail_callback_known("vm-fin-miss"));
+
+        mk("vm-fin-fail").await;
+        finish_callback(&ctx, "vm-fin-fail", "failed").await;
+        let failed = store.get("vm-fin-fail").await.unwrap();
+        assert_eq!(failed.status, TaskStatus::Failed);
+        assert!(failed.events.iter().any(|e| e == "callback_place_call_failed"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A busy number is not dialed until the earlier call ends, and the dial
+    /// then carries a call id.
+    #[tokio::test]
+    async fn a_busy_voicemail_callback_waits_and_is_dialed_with_its_call_id() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        use std::time::Duration;
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let serial = "phone-vm-q";
+        control.set_phone_sim_countries(serial, vec!["tw".into()]).await;
+        crate::phone_region::note_sim(serial, "tw");
+        let (sink, mut phone) = phone_socket().await;
+        control.register_client(serial.into(), sink).await;
+        let ctx = CallbackCtx {
+            http: &http,
+            settings: &settings,
+            tasks: store.as_ref(),
+            control: &control,
+            errands: None,
+        };
+        let number = "0912000794";
+        assert_eq!(
+            enqueue_voicemail_callback("vm-q-first", number, serial, "A".into(), Some(Lang::En), false),
+            VoicemailAdded::Dial
+        );
+        assert_eq!(
+            enqueue_voicemail_callback("vm-q-second", number, serial, "B".into(), Some(Lang::Ja), false),
+            VoicemailAdded::Wait
+        );
+        assert!(voicemail_callback_queued("vm-q-second"));
+        let first = callbacks().iter().find(|c| c.task_id == "vm-q-first").unwrap().clone();
+        let (code, _) = dispatch_callback(&control, &first).await;
+        assert_eq!(code, "dialing");
+        let msg = next_json(&mut phone, Duration::from_secs(2)).await.expect("first place_call");
+        assert_eq!(msg["task_id"], "vm-q-first");
+        assert!(next_json(&mut phone, Duration::from_millis(150)).await.is_none(), "the queued one is not dialed yet");
+        finish_callback(&ctx, "vm-q-first", "answered").await;
+        let second = next_json(&mut phone, Duration::from_secs(2)).await.expect("second place_call");
+        assert_eq!(second["task_id"], "vm-q-second");
+        let id = second["call_id"].as_str().unwrap();
+        assert!(!id.is_empty());
+        assert_eq!(voicemail_callback_call_id("vm-q-second").as_deref(), Some(id));
+        callbacks_remove("vm-q-second");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
