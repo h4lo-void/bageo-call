@@ -1727,7 +1727,11 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
         return api_error(StatusCode::BAD_REQUEST, "unknown_voice", format!("unknown voice {voice}"));
     }
     let make = q.make.unwrap_or(false);
-    let key_missing = rt.gemini_api_key.trim().is_empty();
+    // The main key, then the backup keys: on at once to the next when one
+    // reaches its limit or is refused. None of them shows in an error.
+    let keys = rt.gemini_keys();
+    let key_missing = keys.is_empty();
+    let unkeyed = |e: &anyhow::Error| keys.iter().fold(format!("{e:#}"), |t, k| t.replace(k.as_str(), "***"));
     if is_reject && voice != "none" {
         // What a blocked caller hears: the line alone, no room under it.
         let sr = state.settings.sample_rate.max(8000);
@@ -1746,16 +1750,17 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
             None if key_missing => return no_key(),
             None => {
                 let made = if text.is_empty() {
-                    state.previews.ensure_reject_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, sr).await
+                    state.previews.ensure_reject_clip(&keys, model, &rt.gemini_thinking_level, &voice, lang, sr).await
                 } else {
                     state
                         .previews
-                        .ensure_own_words_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, &text, sr, true)
+                        .ensure_own_words_clip(&keys, model, &rt.gemini_thinking_level, &voice, lang, &text, sr, true)
                         .await
                 };
                 if let Err(e) = made {
-                    tracing::warn!("reject announcement preview failed voice={voice}: {e:#}");
-                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
+                    let why = unkeyed(&e);
+                    tracing::warn!("reject announcement preview failed voice={voice}: {why}");
+                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", why);
                 }
                 let Some(pcm) = have(&state.previews) else {
                     return api_error(StatusCode::BAD_GATEWAY, "preview_failed", "the announcement could not be made");
@@ -1783,13 +1788,14 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
     } else {
         match state
             .previews
-            .make_lines(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
+            .make_lines(&keys, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
             .await
         {
             Ok(lines) => lines,
             Err(e) => {
-                tracing::warn!("voice preview failed voice={voice}: {e:#}");
-                return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
+                let why = unkeyed(&e);
+                tracing::warn!("voice preview failed voice={voice}: {why}");
+                return api_error(StatusCode::BAD_GATEWAY, "preview_failed", why);
             }
         }
     };

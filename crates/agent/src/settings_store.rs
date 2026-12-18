@@ -2190,6 +2190,18 @@ impl RuntimeSettings {
         out
     }
 
+    /// [`Self::gemini_key_pool`] from the main key: what every request to
+    /// Gemini goes through, in order.
+    pub fn gemini_keys(&self) -> Vec<String> {
+        self.gemini_key_pool(&self.gemini_api_key)
+    }
+
+    /// Some Gemini key is set: the main key, or a backup key with the main
+    /// one left empty.
+    pub fn gemini_key_set(&self) -> bool {
+        !self.gemini_api_key.trim().is_empty() || self.gemini_api_keys_backup.iter().any(|k| !k.trim().is_empty())
+    }
+
     fn apply(&mut self, ov: &Overrides) {
         let base_live = self.gemini_live_model.clone();
         let base_stall = self.gemini_stall_model.clone();
@@ -2533,6 +2545,7 @@ impl RuntimeSettings {
             }
         }
         s.gemini_api_key = self.gemini_api_key.clone().into();
+        s.gemini_api_keys_backup = self.gemini_api_keys_backup.iter().map(|k| k.clone().into()).collect();
         if !self.public_url.trim().is_empty() {
             s.public_url = self.public_url.clone();
         }
@@ -3662,7 +3675,7 @@ fn masked(rt: &RuntimeSettings) -> Value {
     );
     m.insert(
         "gemini_live_ready".into(),
-        json!(rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()),
+        json!(rt.gemini_live_enabled && rt.gemini_key_set()),
     );
     // Channels: addresses and tokens never leave the server in full.
     m.insert(
@@ -3743,7 +3756,7 @@ fn masked(rt: &RuntimeSettings) -> Value {
         json!(
             !rt.summary_api_base.trim().is_empty()
                 || !rt.summary_api_key.trim().is_empty()
-                || !rt.gemini_api_key.trim().is_empty()
+                || rt.gemini_key_set()
         ),
     );
     Value::Object(m)
@@ -4771,6 +4784,30 @@ mod tests {
         assert_eq!(store.snapshot().mcp_calls, "off", "calls permission is a different setting");
         assert_eq!(store.apply_patch(&json!({"mcp_actions": "direct"})).unwrap().mcp_actions, "direct");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The backup keys reach the settings every other Gemini request reads,
+    /// and a backup key alone counts as a key; never printed.
+    #[test]
+    fn backup_gemini_keys_reach_the_requests_and_count_as_a_key() {
+        let base = Settings::from_env();
+        let mut rt = RuntimeSettings::from_base(&base);
+        rt.gemini_api_key = String::new();
+        rt.gemini_api_keys_backup = Vec::new();
+        assert!(!rt.gemini_key_set() && rt.gemini_keys().is_empty());
+        assert!(rt.effective(&base).gemini_keys().is_empty());
+        rt.gemini_api_keys_backup = vec!["test-fake-backup-key-0011".into(), " ".into()];
+        assert!(rt.gemini_key_set(), "a backup key with no main key");
+        assert_eq!(rt.gemini_keys(), ["test-fake-backup-key-0011"]);
+        rt.gemini_api_key = "test-fake-main-key-0010".into();
+        let eff = rt.effective(&base);
+        assert_eq!(eff.gemini_keys(), ["test-fake-main-key-0010", "test-fake-backup-key-0011"], "the main key first");
+        let shown = format!("{eff:?}");
+        assert!(!shown.contains("test-fake-backup-key-0011") && !shown.contains("test-fake-main-key-0010"));
+        rt.gemini_api_key = String::new();
+        rt.gemini_live_enabled = true;
+        assert_eq!(masked(&rt)["gemini_live_ready"], json!(true), "Live is ready on a backup key");
+        assert_eq!(masked(&rt)["summary_ready"], json!(true));
     }
 
     #[test]

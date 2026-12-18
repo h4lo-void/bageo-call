@@ -460,6 +460,52 @@ fn reply(o: &Outcome, w: &Words) -> Outbound {
     Outbound { text: words::render(o, w), ..Default::default() }
 }
 
+/// [nlu::read] with several Gemini keys (the main key, then the backup keys):
+/// the first that is not resting; on at once to the next when one reaches its
+/// limit or is refused ([crate::gemini_live::key_ring::with_keys], the resting
+/// times Live calls share). Anything else, or no answer within [nlu::TIMEOUT]
+/// for all of it: None. The keys never show in the log.
+async fn read_with_keys(http: &reqwest::Client, base: &str, keys: &[String], text: &str, today: chrono::NaiveDate) -> Option<Action> {
+    let url = format!("{}/v1beta/models/{}:generateContent", base.trim_end_matches('/'), nlu::MODEL);
+    let url = url.as_str();
+    let ask = crate::gemini_live::key_ring::with_keys(keys, "chat command", |key| async move {
+        let mut strict = true;
+        loop {
+            let resp = http
+                .post(url)
+                .header("x-goog-api-key", key.as_str())
+                .json(&nlu::request_body(text, today, strict))
+                .send()
+                .await
+                .map_err(|e| anyhow::anyhow!("chat command request: {}", e.without_url()))?;
+            let status = resp.status();
+            let body = resp.text().await.map_err(|e| anyhow::anyhow!("chat command answer: {}", e.without_url()))?;
+            // A setting the model does not take comes back as a bare 400: once more without it.
+            if status.as_u16() == 400 && strict {
+                strict = false;
+                continue;
+            }
+            if !status.is_success() {
+                let body: String = body.chars().take(300).collect();
+                anyhow::bail!("chat command model status {}: {body}", status.as_u16());
+            }
+            return Ok(body);
+        }
+    });
+    match tokio::time::timeout(nlu::TIMEOUT, ask).await {
+        Ok(Ok(body)) => nlu::parse_answer(&body),
+        Ok(Err(e)) => {
+            let why = e.to_string();
+            warn!("chat command model refused the request or failed: {}", why.split(": ").next().unwrap_or(""));
+            None
+        }
+        Err(_) => {
+            warn!("chat command model did not answer in {} s", nlu::TIMEOUT.as_secs());
+            None
+        }
+    }
+}
+
 /// A typed 1 / 2 cannot pick one card. The buttons still can.
 fn use_button(w: &Words) -> Outbound {
     Outbound { text: w.use_button.to_string(), ..Default::default() }
@@ -499,6 +545,15 @@ fn confirm_card(code: &str, summary: String, w: &Words) -> Outbound {
         ],
         edit: None,
     }
+}
+
+/// The code of the confirmation card `out` is (its yes button), for a client
+/// without buttons to answer it ([Controller::settle_external]).
+pub fn confirm_code_of(out: &Outbound) -> Option<String> {
+    out.buttons
+        .iter()
+        .find_map(|b| b.data.strip_prefix("k:")?.strip_suffix(":y").map(str::to_string))
+        .filter(|c| !c.is_empty())
 }
 
 /// In an errand card's job that asked questions: the card's text without
@@ -728,6 +783,19 @@ impl Controller {
                 }
                 return Some(reply(&self.execute(rt, chat, Job::Errand { body }).await, w));
             }
+            // None of the sender's own: the one MCP client's card in this chat
+            // that asked questions takes the reply (the sender may give commands
+            // here). It stays the MCP client's card: shown again with the
+            // answer, settled only by its button.
+            if n == 0 && self.confirms.live_gapped_mcp(chat) == 1 {
+                if looks_like_cancel(text) {
+                    return Some(use_button(w));
+                }
+                if let Some(Job::Errand { mut body }) = self.confirms.take_gapped_mcp(chat) {
+                    body["answers"] = json!({ "note": text });
+                    return Some(self.card_again(chat, confirm::ANY_SENDER, body, text, w));
+                }
+            }
         }
         let action = if text.starts_with('/') {
             match command::parse_slash(text) {
@@ -772,12 +840,17 @@ impl Controller {
         None
     }
 
+    /// The owner's free text read by the model: with the main key, then the
+    /// backup keys ([read_with_keys]); a main key left empty with a backup set
+    /// reads on the backup.
     async fn understand(&self, rt: &RuntimeSettings, text: &str) -> Option<Action> {
-        let key = rt.gemini_api_key.trim();
-        if key.is_empty() {
-            return None;
-        }
-        let action = nlu::read(&self.state.http, &self.gemini_base, key, text, chrono::Local::now().date_naive()).await?;
+        let keys = rt.gemini_keys();
+        let today = chrono::Local::now().date_naive();
+        let action = match keys.as_slice() {
+            [] => return None,
+            [one] => nlu::read(&self.state.http, &self.gemini_base, one, text, today).await?,
+            _ => read_with_keys(&self.state.http, &self.gemini_base, &keys, text, today).await?,
+        };
         Some(with_call_time(action, text))
     }
 
@@ -806,7 +879,9 @@ impl Controller {
     /// The owner answered the questions on a scheduled call's card: the card
     /// again, the answer under the task and the questions gone, waiting for
     /// a yes. A typed 1 counts when it is the only card in the chat; the
-    /// button always does. Other cards in the chat stay.
+    /// button always does. Other cards in the chat stay. An MCP client's
+    /// card (`sender` [confirm::ANY_SENDER]) comes again as one: only its
+    /// button settles it.
     fn card_again(&self, chat: &str, sender: &str, mut body: Value, answer: &str, w: &Words) -> Outbound {
         let part = |i: usize| body.get(CARD_KEY).and_then(|c| c.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
         let (ask, rest) = (part(0), part(1));
@@ -817,8 +892,13 @@ impl Controller {
         let Some(code) = self.confirms.ask(chat, sender, Job::Errand { body }) else {
             return reply(&Outcome::Failed { code: "confirm_full".into() }, w);
         };
+        let card = confirm_card(&code, format!("{ask}\n{}{rest}", answer.trim()), w);
+        if sender == confirm::ANY_SENDER {
+            info!(chat, "MCP errand card answered: shown again for its button");
+            return Outbound { text: format!("MCP · {}", card.text), ..card };
+        }
         info!(chat, "scheduled errand card answered: shown again for a yes");
-        confirm_card(&code, format!("{ask}\n{}{rest}", answer.trim()), w)
+        card
     }
 
     /// The owner's yes or no to the confirmation waiting in the chat.
@@ -895,6 +975,27 @@ impl Controller {
             .await
             .unwrap_or_else(|| reply(&Outcome::Hint, w));
         Ok(self.scrub(&rt, out))
+    }
+
+    /// The owner's yes (`yes`) or no through the API (`POST
+    /// /calls/api/control/inbound` with `confirm_code` and `confirm`) to the
+    /// card an earlier command of the same chat and sender left waiting
+    /// ([confirm_code_of]): the API shows no buttons, and its text is never
+    /// taken as a typed yes or no. The chat's sender list and its limit apply
+    /// as to a command. An MCP client never answers a card.
+    pub async fn settle_external(&self, chat: &str, sender: &str, code: &str, yes: bool, caller: ApiCaller) -> Result<Outbound, ApiRefused> {
+        let rt = self.settings();
+        if caller != ApiCaller::Owner || !access::api_sender_ok(&rt, chat, sender) {
+            warn!(chat, sender, "API confirmation from an MCP client or a sender not on the chat's list: refused");
+            return Err(ApiRefused::NotOnList);
+        }
+        let key = format!("api|{}", chat.trim());
+        if !self.limits.allow_message(&key, rt.control_commands_per_minute) {
+            return Err(ApiRefused::TooMany);
+        }
+        let w = words(locale::notify_lang());
+        let o = self.settle(&rt, &key, sender, Some(code.trim()), yes).await;
+        Ok(self.scrub(&rt, reply(&o, w)))
     }
 
     /// A command from an MCP client through the API: what MCP's tools allow and
@@ -2188,6 +2289,146 @@ mod p1_11_tests {
                 && !json_out.to_string().contains("bk pw/ü!"),
             "{json_out}"
         );
+    }
+
+    /// A reply to the bot answers the questions of the one MCP client's card
+    /// waiting in the chat: the card comes again with the answer, still the
+    /// MCP client's (only its button settles it); a typed cancel does not drop it.
+    #[tokio::test]
+    async fn a_reply_answers_the_questions_of_the_one_mcp_card_and_it_comes_again_for_its_button() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let w = words(locale::notify_lang());
+        let body = json!({"number": "0912345678", "task": "訂位", "preflight_gaps": true, CARD_KEY: ["打給 0912345678：訂位", ""]});
+        let old = c.confirms.ask(&chat_key, confirm::ANY_SENDER, Job::Errand { body }).unwrap();
+        let out = c.handle(&reply_msg("不要打了")).await.unwrap();
+        assert_eq!(out.text, w.use_button, "a cancel: only its button settles an MCP card");
+        assert_eq!(c.confirms.live_gapped_mcp(&chat_key), 1);
+        let out = c.handle(&reply_msg("4 位，王先生")).await.unwrap();
+        assert!(out.text.starts_with("MCP · ") && out.text.contains("4 位，王先生"), "{}", out.text);
+        let code = confirm_code_of(&out).expect("its buttons");
+        assert_ne!(code, old);
+        assert_eq!(c.confirms.typed(&chat_key), confirm::TypedReply::UseButton, "still an MCP card");
+        assert_eq!(c.confirms.live_gapped_mcp(&chat_key), 0, "its questions are answered");
+        assert_eq!(c.confirms.take(&chat_key, "42", Some(&old)), None, "the old card is gone");
+        let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "7", Some(&code)) else { panic!("its button settles it") };
+        assert_eq!(body["answers"]["note"], json!("4 位，王先生"));
+        assert!(body.get("preflight_gaps").is_none() && body.get(CARD_KEY).is_none());
+        // The owner's own card with questions goes first; the MCP card stays.
+        let mcp_body = json!({"number": "0912345678", "task": "問營業時間", "preflight_gaps": true});
+        c.confirms.ask(&chat_key, confirm::ANY_SENDER, Job::Errand { body: mcp_body }).unwrap();
+        c.confirms.ask(&chat_key, "42", Job::Errand { body: json!({"number": "0912345679", "task": "訂位", "preflight_gaps": true, "scheduled_at": "2030-01-01T10:00:00+08:00"}) }).unwrap();
+        let out = c.handle(&reply_msg("兩位")).await.unwrap();
+        assert!(!out.text.starts_with("MCP · "), "{}", out.text);
+        assert_eq!(c.confirms.live_gapped_mcp(&chat_key), 1, "the MCP card was not the one answered");
+    }
+
+    /// A card an API command left waiting is answered with its code (the API
+    /// has no buttons): by the sender who asked, never by an MCP client, and
+    /// the chat takes commands again.
+    #[tokio::test]
+    async fn an_api_card_is_answered_with_its_code_and_frees_the_chat() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let api_chat = "api|42";
+        let w = words(locale::notify_lang());
+        let card = confirm_card(&c.confirms.ask(api_chat, "42", Job::Decide { task_id: "t-api".into(), confirm: false }).unwrap(), "x".into(), w);
+        let code = confirm_code_of(&card).unwrap();
+        assert!(c.confirms.has_live_owner(api_chat), "the chat waits on it");
+        // Typed text is no answer there.
+        let _ = c.handle_external("42", "42", "1", ApiCaller::Owner).await.unwrap();
+        assert!(c.confirms.has_live_owner(api_chat));
+        assert_eq!(c.settle_external("42", "42", &code, true, ApiCaller::Mcp).await, Err(ApiRefused::NotOnList));
+        let other = c.settle_external("42", "7", &code, true, ApiCaller::Owner).await.unwrap();
+        assert_eq!(other.text, reply(&Outcome::Expired, w).text, "another sender");
+        assert!(c.confirms.has_live_owner(api_chat));
+        let no = c.settle_external("42", "42", &code.to_lowercase(), false, ApiCaller::Owner).await.unwrap();
+        assert_eq!(no.text, reply(&Outcome::Dropped, w).text);
+        assert!(!c.confirms.has_live_owner(api_chat), "the chat is free again");
+        let again = c.settle_external("42", "42", &code, false, ApiCaller::Owner).await.unwrap();
+        assert_eq!(again.text, reply(&Outcome::Expired, w).text, "used once");
+        assert_eq!(confirm_code_of(&reply(&Outcome::Hint, w)), None);
+    }
+
+    /// A stand-in for Gemini: `refused` (status, body) to the key `bad`, a
+    /// status command to any other; the keys it was asked with, in order.
+    async fn keyed_model(bad: String, refused: (u16, &'static str)) -> (String, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let good = json!({"candidates": [{"content": {"parts": [{"text": "{\"action\":\"status\"}"}]}}]}).to_string();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (bad, good, log) = (bad.to_lowercase(), good.clone(), log.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let head = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break head;
+                            }
+                        }
+                    };
+                    let key = head.lines().find_map(|l| l.strip_prefix("x-goog-api-key:")).map(|v| v.trim().to_string()).unwrap_or_default();
+                    log.lock().unwrap().push(key.clone());
+                    let (status, body) = if key == bad { (refused.0, refused.1.to_string()) } else { (200, good) };
+                    let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// The owner's free text is read with a backup key at once when the main
+    /// key is at its limit or refused; another failure does not try it; a
+    /// backup key alone (no main key) reads it too.
+    #[tokio::test]
+    async fn free_text_is_read_with_a_backup_key_when_the_main_key_is_at_its_limit() {
+        let http = reqwest::Client::new();
+        let today = chrono::NaiveDate::from_ymd_opt(2030, 1, 2).unwrap();
+        for (refused, moves) in [
+            ((429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), true),
+            ((403, r#"{"error":{"code":403,"status":"PERMISSION_DENIED"}}"#), true),
+            ((503, r#"{"error":{"code":503,"status":"UNAVAILABLE"}}"#), false),
+        ] {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let keys = vec![format!("test-nlu-main-{id}"), format!("test-nlu-backup-{id}")];
+            let (base, seen) = keyed_model(keys[0].clone(), refused).await;
+            let action = read_with_keys(&http, &base, &keys, "what is going on", today).await;
+            let asked = seen.lock().unwrap().clone();
+            if moves {
+                assert!(matches!(action, Some(Action::Status)), "{refused:?}: {action:?}");
+                assert_eq!(asked, [keys[0].to_lowercase(), keys[1].to_lowercase()], "{refused:?}");
+            } else {
+                assert!(action.is_none(), "{refused:?}");
+                assert_eq!(asked, [keys[0].to_lowercase()], "{refused:?}: not the key's, no other key");
+            }
+        }
+        // The chat with only a backup key set: the model is asked with it.
+        let rig = LocalRig::new();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let (base, seen) = keyed_model(format!("test-nlu-none-{id}"), (429, "{}")).await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let mut rt = (*c.settings()).clone();
+        rt.gemini_api_key = String::new();
+        rt.gemini_api_keys_backup = vec![format!("test-nlu-only-{id}")];
+        assert!(matches!(c.understand(&rt, "what is going on").await, Some(Action::Status)));
+        assert_eq!(seen.lock().unwrap().clone(), [format!("test-nlu-only-{id}")]);
+        rt.gemini_api_keys_backup.clear();
+        assert!(c.understand(&rt, "what is going on").await.is_none(), "no key at all: no model");
     }
 }
 

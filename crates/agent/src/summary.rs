@@ -185,7 +185,11 @@ pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<E
         }
         m
     };
-    let gemini = settings.gemini_api_key.trim();
+    // The main key, else the first backup key; the backup keys after it go
+    // with the endpoint's key ([`chat_at`]).
+    let keys = settings.gemini_keys();
+    let gemini = keys.first().map(String::as_str).unwrap_or("");
+    remember_backups(gemini, keys.get(1..).unwrap_or(&[]));
     if provider == Provider::Gemini && !gemini.is_empty() {
         // A model name left over from another service (e.g. gpt-4o-mini) would
         // fail on every summary before the lite model is tried: skip it.
@@ -235,9 +239,54 @@ pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<E
     None
 }
 
+/// The backup Gemini keys of a main key (by its hash), as the settings last
+/// named them: an [`Endpoint`] carries one key, and [`chat_at`] goes on with
+/// these when it reaches its limit or is refused.
+type Backups = std::sync::Mutex<std::collections::HashMap<u64, Vec<String>>>;
+
+fn backups() -> &'static Backups {
+    static BACKUPS: std::sync::OnceLock<Backups> = std::sync::OnceLock::new();
+    BACKUPS.get_or_init(Default::default)
+}
+
+fn key_hash(key: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.trim().hash(&mut h);
+    h.finish()
+}
+
+/// Keep `backup` as the keys after `main` (none: forgotten).
+fn remember_backups(main: &str, backup: &[String]) {
+    if main.trim().is_empty() {
+        return;
+    }
+    let mut all = backups().lock().unwrap_or_else(|e| e.into_inner());
+    if backup.is_empty() {
+        all.remove(&key_hash(main));
+        return;
+    }
+    // A few main keys at most over a run: a bound all the same.
+    if all.len() >= 32 {
+        all.clear();
+    }
+    all.insert(key_hash(main), backup.to_vec());
+}
+
+/// The keys a Gemini request with `main` goes through: `main`, then its backup keys.
+fn gemini_keys_of(main: &str) -> Vec<String> {
+    let mut keys = vec![main.trim().to_string()];
+    if let Some(more) = backups().lock().unwrap_or_else(|e| e.into_inner()).get(&key_hash(main)) {
+        keys.extend(more.iter().cloned());
+    }
+    keys
+}
+
 /// One chat completion against any OpenAI-compatible endpoint. The address is
 /// checked like a notification's ([`crate::notify::guarded_client`]): it
-/// carries the service key and the call's text.
+/// carries the service key and the call's text. Gemini's endpoint goes on at
+/// once with the next backup key when a key reaches its limit or is refused
+/// ([`crate::gemini_live::key_ring::with_keys`], the resting times Live calls share).
 pub async fn chat_at(
     _http: &Client,
     endpoint: &Endpoint,
@@ -246,11 +295,23 @@ pub async fn chat_at(
     user: &str,
     max_tokens: u32,
 ) -> Result<String> {
+    if is_gemini(endpoint) && !endpoint.key.trim().is_empty() {
+        let keys = gemini_keys_of(&endpoint.key);
+        return crate::gemini_live::key_ring::with_keys(&keys, "summary chat", |key| async move {
+            chat_with_key(endpoint, &key, model, system, user, max_tokens).await
+        })
+        .await;
+    }
+    chat_with_key(endpoint, &endpoint.key, model, system, user, max_tokens).await
+}
+
+/// [`chat_at`] with one key.
+async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<String> {
     let payload = chat_payload(endpoint, model, system, user, max_tokens);
     let http = crate::notify::guarded_client(&endpoint.url).await?;
     let mut req = http.post(&endpoint.url).json(&payload).timeout(std::time::Duration::from_secs(120));
-    if !endpoint.key.is_empty() {
-        req = req.bearer_auth(&endpoint.key);
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
     }
     let resp = req.send().await.context("summary chat request")?;
     if !resp.status().is_success() {
@@ -1874,6 +1935,33 @@ mod tests {
         assert_eq!(e.models, vec!["qwen2.5:7b".to_string()]);
         assert_eq!(e.key, "sk-test");
         assert_eq!(chat_url("https://api.openai.com/v1/chat/completions"), "https://api.openai.com/v1/chat/completions");
+    }
+
+    /// The backup Gemini keys go with the endpoint's key: the summary, the
+    /// errand's result and the translations go on with them; a backup key
+    /// alone is a Gemini key for the summary too.
+    #[test]
+    fn the_summary_goes_on_with_the_backup_gemini_keys() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let (main, b1, b2) = (format!("test-sum-main-{id}"), format!("test-sum-b1-{id}"), format!("test-sum-b2-{id}"));
+        let mut s = settings();
+        s.gemini_api_keys_backup = vec![b1.clone().into(), " ".into(), b2.clone().into()];
+        // No main key: the first backup key is the endpoint's.
+        let e = summary_endpoint_for(&s, Provider::Gemini).unwrap();
+        assert_eq!((e.url.as_str(), e.key.as_str()), (GEMINI_OPENAI_URL, b1.as_str()));
+        assert_eq!(gemini_keys_of(&e.key), [b1.clone(), b2.clone()]);
+        s.gemini_api_key = main.clone().into();
+        let e = summary_endpoint_for(&s, Provider::Gemini).unwrap();
+        assert_eq!(e.key, main);
+        assert_eq!(gemini_keys_of(&e.key), [main.clone(), b1.clone(), b2.clone()], "the main key first");
+        assert!(!format!("{s:?}").contains(&b1) && !format!("{s:?}").contains(&main), "the settings never print a key");
+        // The backup keys taken away: the key alone again.
+        s.gemini_api_keys_backup.clear();
+        let e = summary_endpoint_for(&s, Provider::Custom).unwrap();
+        assert_eq!(gemini_keys_of(&e.key), [main.clone()]);
+        // Another service's endpoint never takes the Gemini keys.
+        let other = Endpoint { url: "https://api.example/v1/chat/completions".into(), key: main.clone(), models: vec!["m".into()] };
+        assert!(!is_gemini(&other));
     }
 
     #[test]
