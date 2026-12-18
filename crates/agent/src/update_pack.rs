@@ -17,15 +17,25 @@
 //!   part whose version is not newer than the built-in one is checked but not
 //!   kept: the built-in data stays in use for it.
 //! - [install] (after "Check for updates" downloaded and hashed it, see
-//!   [crate::pack_update]) refuses a download that would take any part back
-//!   to an older version than the one in use, and one with nothing newer;
-//!   then renames it into the packs folder, reads the file back and compares
-//!   its SHA-256 with the index's, and only then publishes it
-//!   ([crate::call_snap::publish]): the next call reads it, a call going on
-//!   keeps its own. Any failure leaves the file and the data in use as they
-//!   were.
-//! - At start-up ([load_at_start]) the installed file is read and checked
-//!   once more; its parts newer than the built-in data are used.
+//!   [crate::pack_update]) judges the download part by part ([compare]): a
+//!   part newer than the one in use is taken, an older or the same part is
+//!   skipped (the data in use stays for it), and a download with no newer
+//!   part is up to date. It then renames the file into the packs folder,
+//!   reads it back and compares its SHA-256 with the index's, and only then
+//!   publishes the result ([crate::call_snap::publish]): the next call reads
+//!   it, a call going on keeps its own. Any failure leaves the file and the
+//!   data in use as they were. A bad signature or checksum, versions that
+//!   are not the index's, or a file that does not read still refuse the
+//!   whole download.
+//! - A part the new download skips may come from the file installed before
+//!   (newer than the built-in data). That file is then kept next to the new
+//!   one as `bageo-update-kept-<sha>.vpk`, for as long as any part of it is
+//!   the newest; a later install or "Restore" deletes the ones no longer
+//!   needed.
+//! - At start-up ([load_at_start]) every installed file (the new one and the
+//!   kept ones) is read and checked once more; for each part the newest one
+//!   newer than the built-in data is used, so a restart uses what was in use
+//!   before it.
 //! - The files 2.4 downloaded ([LEGACY_FILES]) are never read; "Restore"
 //!   ([restore]) deletes them with the download. The language packs
 //!   (extras/) stay.
@@ -60,6 +70,10 @@ const VPK_INCOMING_PREFIX: &str = ".incoming-vpk-";
 const VPK_INCOMING_SUFFIX: &str = ".vpk";
 /// The installed file while a new one is put in its place.
 const PREVIOUS_PREFIX: &str = ".previous-";
+/// An older installed file kept while a part of it is still the newest one
+/// (`bageo-update-kept-<sha>.vpk`).
+const KEPT_PREFIX: &str = "bageo-update-kept-";
+const KEPT_SUFFIX: &str = ".vpk";
 
 // The tables `bageo_packs::vpk::update` writes (the program does not compile it).
 const VERSIONS_TABLE: &str = "versions";
@@ -304,40 +318,26 @@ fn tidy(packs: &Path) {
 /// (the built-in data). Unfinished downloads are cleared first.
 pub(crate) fn load_from(packs: &Path) -> Option<Arc<Update>> {
     tidy(packs);
-    let path = packs.join(FILE_NAME);
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > MAX_BYTES {
-        tracing::warn!("installed data pack too large ({} bytes); using the built-in data", meta.len());
+    let disk = on_disk(packs);
+    if disk.is_empty() {
         return None;
     }
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("installed data pack unreadable ({e}); using the built-in data");
-            return None;
-        }
-    };
-    match read(bytes) {
-        Ok(u) => {
-            let v = u.versions;
-            tracing::info!(
-                "data pack download in use: regions {} locales {} scams {} prompts {} (newer than built-in: {} {} {} {})",
-                v.packs,
-                v.locales,
-                v.scams,
-                v.prompts,
-                u.regions.is_some(),
-                u.locales.is_some(),
-                u.scams.is_some(),
-                u.prompts.is_some()
-            );
-            Some(Arc::new(u))
-        }
-        Err(issues) => {
-            tracing::warn!("installed data pack rejected ({}); using the built-in data", issues.first().map(|i| i.to_string()).unwrap_or_default());
-            None
-        }
-    }
+    let list: Vec<&Update> = disk.iter().map(|o| &o.update).collect();
+    let (merged, _) = merge(&list);
+    let v = merged.versions;
+    tracing::info!(
+        "data pack download in use at start-up: regions {} locales {} scams {} prompts {} (newer than built-in: {} {} {} {}; {} file(s))",
+        v.packs,
+        v.locales,
+        v.scams,
+        v.prompts,
+        merged.regions.is_some(),
+        merged.locales.is_some(),
+        merged.scams.is_some(),
+        merged.prompts.is_some(),
+        disk.len()
+    );
+    Some(Arc::new(merged))
 }
 
 /// The download the program starts with ([load_from] of the packs folder).
@@ -354,24 +354,135 @@ pub(crate) fn load_at_start() -> Option<Arc<Update>> {
 pub(crate) enum Refused {
     /// Nothing in it is newer than the data in use.
     NotNewer,
-    /// It does not read, does not check out, or would take a part back.
+    /// It does not read or does not check out.
     Bad(String),
     /// It could not be put on this computer's disk.
     Io(String),
 }
 
-/// What `want` (the index's entry) says, against the versions in use: a part
-/// older than the one in use is refused, nothing newer is up to date.
-pub(crate) fn compare(new: Versions, in_use: Versions) -> Result<(), Refused> {
-    for ((name, n), (_, u)) in new.named().into_iter().zip(in_use.named()) {
-        if n < u {
-            return Err(Refused::Bad(format!("{name} {n} is older than the one in use ({u})")));
+/// The parts of a download that are newer than the data in use: only these
+/// are taken, the others stay as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Newer {
+    pub(crate) packs: bool,
+    pub(crate) locales: bool,
+    pub(crate) scams: bool,
+    pub(crate) prompts: bool,
+}
+
+impl Newer {
+    fn flags(self) -> [bool; 4] {
+        [self.packs, self.locales, self.scams, self.prompts]
+    }
+
+    /// The newest version among the newer parts of `new`.
+    pub(crate) fn top(self, new: Versions) -> u64 {
+        new.named().into_iter().zip(self.flags()).filter(|(_, f)| *f).map(|((_, n), _)| n).max().unwrap_or(0)
+    }
+
+    /// "packs 2026121601, scams 2026121601": the parts of `v` that are newer
+    /// (`want`) or are not.
+    fn list(self, v: Versions, want: bool) -> String {
+        let list: Vec<String> = v.named().into_iter().zip(self.flags()).filter(|(_, f)| *f == want).map(|((name, n), _)| format!("{name} {n}")).collect();
+        if list.is_empty() {
+            "none".into()
+        } else {
+            list.join(", ")
         }
     }
-    if new.named().into_iter().zip(in_use.named()).all(|((_, n), (_, u))| n == u) {
-        return Err(Refused::NotNewer);
+}
+
+/// What a download's versions (the index's entry) say, against the versions in
+/// use, part by part: the parts newer than the one in use are to be taken, an
+/// older or the same part is skipped (the data in use stays for it). Nothing
+/// newer at all is up to date.
+pub(crate) fn compare(new: Versions, in_use: Versions) -> Result<Newer, Refused> {
+    let f: Vec<bool> = new.named().into_iter().zip(in_use.named()).map(|((_, n), (_, u))| n > u).collect();
+    let newer = Newer { packs: f[0], locales: f[1], scams: f[2], prompts: f[3] };
+    if newer.flags().iter().any(|n| *n) {
+        Ok(newer)
+    } else {
+        Err(Refused::NotNewer)
     }
-    Ok(())
+}
+
+/// A download on disk: the installed file, or an older one kept for the
+/// parts only it still has.
+struct OnDisk {
+    path: PathBuf,
+    update: Update,
+}
+
+/// The installed file first, then the kept ones in name order; the ones that
+/// read and check out.
+fn on_disk(packs: &Path) -> Vec<OnDisk> {
+    let mut paths = vec![packs.join(FILE_NAME)];
+    let mut kept: Vec<PathBuf> = std::fs::read_dir(packs)
+        .map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(KEPT_PREFIX)).map(|e| e.path()).collect())
+        .unwrap_or_default();
+    kept.sort();
+    paths.extend(kept);
+    let mut out = Vec::new();
+    for path in paths {
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() > MAX_BYTES {
+            tracing::warn!("data pack {} too large ({} bytes); not used", path.display(), meta.len());
+            continue;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("data pack {} unreadable ({e}); not used", path.display());
+                continue;
+            }
+        };
+        match read(bytes) {
+            Ok(update) => out.push(OnDisk { path, update }),
+            Err(issues) => tracing::warn!("data pack {} rejected ({}); not used", path.display(), issues.first().map(|i| i.to_string()).unwrap_or_default()),
+        }
+    }
+    out
+}
+
+/// The newest of each part among `list` (the first one on a tie), and which
+/// of `list` it took a part from. A part none has newer than the built-in
+/// data is the built-in one.
+fn merge(list: &[&Update]) -> (Update, Vec<usize>) {
+    let best = |has: fn(&Update) -> bool, ver: fn(&Update) -> u64| -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (i, u) in list.iter().enumerate() {
+            if !has(u) {
+                continue;
+            }
+            match best {
+                Some(b) if ver(u) <= ver(list[b]) => {}
+                _ => best = Some(i),
+            }
+        }
+        best
+    };
+    let r = best(|u| u.regions.is_some(), |u| u.versions.packs);
+    let l = best(|u| u.locales.is_some(), |u| u.versions.locales);
+    let s = best(|u| u.scams.is_some(), |u| u.versions.scams);
+    let p = best(|u| u.prompts.is_some(), |u| u.versions.prompts);
+    let b = builtin_versions();
+    let merged = Update {
+        versions: Versions {
+            packs: r.map_or(b.packs, |i| list[i].versions.packs),
+            locales: l.map_or(b.locales, |i| list[i].versions.locales),
+            scams: s.map_or(b.scams, |i| list[i].versions.scams),
+            prompts: p.map_or(b.prompts, |i| list[i].versions.prompts),
+        },
+        sha256: list.first().map(|u| u.sha256.clone()).unwrap_or_default(),
+        regions: r.and_then(|i| list[i].regions.clone()),
+        locales: l.and_then(|i| list[i].locales.clone()),
+        scams: s.and_then(|i| list[i].scams.clone()),
+        prompts: p.and_then(|i| list[i].prompts.clone()),
+    };
+    let mut used: Vec<usize> = [r, l, s, p].into_iter().flatten().collect();
+    used.sort_unstable();
+    used.dedup();
+    (merged, used)
 }
 
 /// Installs a download already written to `staged` in `packs` ([incoming_path]),
@@ -395,10 +506,35 @@ fn install_held(packs: &Path, staged: &Path, versions: Versions, sha256: &str) -
     if update.versions != versions {
         return Err(Refused::Bad("its versions are not the ones in the index".into()));
     }
-    compare(update.versions, versions_in_use())?;
-    let parts = Parts::of(Some(Arc::new(update)));
-    put_on_disk(packs, staged, sha256)?;
+    let newer = compare(update.versions, versions_in_use())?;
+
+    // The parts the new download skips stay the ones on disk that have them:
+    // the files still giving a part are kept, so a restart reads the same.
+    let old = on_disk(packs);
+    let mut list: Vec<&Update> = vec![&update];
+    list.extend(old.iter().map(|o| &o.update));
+    let (merged, used) = merge(&list);
+    let keep_main = old.first().filter(|o| o.path.file_name().is_some_and(|n| n == FILE_NAME)).filter(|_| used.contains(&1));
+    let mut kept_copy = None;
+    if let Some(o) = keep_main {
+        let to = packs.join(format!("{KEPT_PREFIX}{}{KEPT_SUFFIX}", &o.update.sha256[..16]));
+        std::fs::copy(&o.path, &to).map_err(|e| Refused::Io(format!("cannot keep the installed pack: {e}")))?;
+        kept_copy = Some(to);
+    }
+    if let Err(e) = put_on_disk(packs, staged, sha256) {
+        if let Some(to) = kept_copy {
+            let _ = std::fs::remove_file(to);
+        }
+        return Err(e);
+    }
+    for (i, o) in old.iter().enumerate() {
+        if o.path.file_name().is_some_and(|n| n != FILE_NAME) && !used.contains(&(i + 1)) && kept_copy.as_ref() != Some(&o.path) {
+            let _ = std::fs::remove_file(&o.path);
+        }
+    }
+    let parts = Parts::of(Some(Arc::new(merged)));
     call_snap::publish(|s| parts.put(s));
+    tracing::info!("data pack installed: newer than in use {}; not newer (kept as in use) {}", newer.list(versions, true), newer.list(versions, false));
     Ok(versions)
 }
 
@@ -444,6 +580,13 @@ pub(crate) fn restore(packs: &Path) -> std::io::Result<()> {
         _ => Ok(()),
     };
     gone(std::fs::remove_file(packs.join(FILE_NAME)))?;
+    if let Ok(d) = std::fs::read_dir(packs) {
+        for e in d.flatten() {
+            if e.file_name().to_string_lossy().starts_with(KEPT_PREFIX) {
+                gone(std::fs::remove_file(e.path()))?;
+            }
+        }
+    }
     let mut legacy = Ok(());
     for f in LEGACY_FILES {
         if let Err(e) = gone(std::fs::remove_file(packs.join(f))) {
