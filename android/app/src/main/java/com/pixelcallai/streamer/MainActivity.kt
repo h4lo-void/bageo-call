@@ -778,9 +778,8 @@ class MainActivity : Activity() {
         // The app would not use this address (a plain one typed by hand, no link key yet):
         // reaching it is no success.
         val base = EmbeddedAgent.linkPlan(Prefs.linkKey(this))
-        if (base === PhoneLinkAuth.Plan.Legacy &&
-            PhoneLinkAuth.connectPlan(base, url, BuildConfig.BRIDGE_WS_URL) === PhoneLinkAuth.Plan.Refuse
-        ) {
+        val plan = PhoneLinkAuth.connectPlan(base, url, BuildConfig.BRIDGE_WS_URL)
+        if (base === PhoneLinkAuth.Plan.Legacy && plan === PhoneLinkAuth.Plan.Refuse) {
             showTestResult(
                 getString(R.string.test_failed, getString(R.string.test_fail_plain_no_key)),
                 CheckState.MISSING,
@@ -788,17 +787,35 @@ class MainActivity : Activity() {
             )
             return
         }
+        val session = (plan as? PhoneLinkAuth.Plan.Check)?.session
+        val handshake = connectionTestHeaders(plan)
         val sequence = ++testSequence
         btnTest.isEnabled = false
         showTestResult(getString(R.string.test_running), null, null)
         Thread({
             val error = AtomicReference<Throwable?>(null)
             val closed = AtomicReference<String?>(null)
+            // No link key: nothing to prove. With a key, the 101 must carry the host proof.
+            val hostProved = AtomicReference(session == null)
             var connected = false
             var client: WebSocketClient? = null
             try {
-                val ws = object : WebSocketClient(URI(url), Draft_6455(), null, TEST_TIMEOUT_MS) {
-                    override fun onOpen(handshakedata: ServerHandshake?) {}
+                val ws = object : WebSocketClient(URI(url), Draft_6455(), handshake, TEST_TIMEOUT_MS) {
+                    override fun onOpen(handshakedata: ServerHandshake?) {
+                        if (session != null && !session.verifyHost(
+                                handshakedata?.getFieldValue(PhoneLinkAuth.HEADER_SNONCE),
+                                handshakedata?.getFieldValue(PhoneLinkAuth.HEADER_PROOF),
+                            )
+                        ) {
+                            error.compareAndSet(null, IllegalStateException("link check failed 401"))
+                            try {
+                                close()
+                            } catch (_: Exception) {
+                            }
+                            return
+                        }
+                        hostProved.set(true)
+                    }
 
                     override fun onMessage(message: String?) {}
 
@@ -810,9 +827,15 @@ class MainActivity : Activity() {
                     override fun onError(ex: Exception?) {
                         if (ex != null) error.compareAndSet(null, ex)
                     }
+
+                    override fun onSetSSLParameters(sslParameters: javax.net.ssl.SSLParameters) {
+                        TlsPinning.configureSslParameters(sslParameters, url)
+                    }
                 }
                 client = ws
-                connected = ws.connectBlocking(TEST_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+                if (connectionTestPinsTls(url)) TlsPinning.attachIfPinned(ws, url)
+                connected = ws.connectBlocking(TEST_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS) &&
+                    hostProved.get() == true
             } catch (e: Exception) {
                 error.compareAndSet(null, e)
             }
@@ -1296,3 +1319,13 @@ class MainActivity : Activity() {
         private const val INSTANT_DENIAL_MS = 350L
     }
 }
+
+/**
+ * Handshake headers for [MainActivity]'s connection test: the same map
+ * [PhoneLinkAuth.Plan.Check] would send on the real control socket. Legacy has none.
+ */
+internal fun connectionTestHeaders(plan: PhoneLinkAuth.Plan): Map<String, String>? =
+    (plan as? PhoneLinkAuth.Plan.Check)?.session?.headers()
+
+/** A pinned `wss://` test must attach the leaf pin before connect, or a self-signed host fails TLS. */
+internal fun connectionTestPinsTls(url: String): Boolean = TlsPinning.extractPin(url) != null

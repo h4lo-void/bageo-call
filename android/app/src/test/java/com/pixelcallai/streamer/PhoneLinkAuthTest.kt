@@ -211,4 +211,21 @@ class PhoneLinkAuthTest {
         assertTrue(PhoneLinkAuth.isWss(" wss://x/ws"))
         assertFalse(PhoneLinkAuth.isWss("ws://x/ws"))
     }
+
+    @Test
+    fun the_connection_test_sends_link_headers_and_pins_tls() {
+        val usb = "ws://127.0.0.1:8765"
+        val withKey = PhoneLinkAuth.plan(standalone = false, bridgeKey = null, storedKey = key)
+        val checked = PhoneLinkAuth.connectPlan(withKey, "wss://192.168.1.20:8788/ws", usb)
+        val headers = connectionTestHeaders(checked)
+        assertTrue(headers != null)
+        assertEquals("1", headers!![PhoneLinkAuth.HEADER_LINK])
+        assertEquals(64, headers[PhoneLinkAuth.HEADER_CNONCE]?.length)
+        val noKey = PhoneLinkAuth.plan(standalone = false, bridgeKey = null, storedKey = null)
+        assertTrue(connectionTestHeaders(PhoneLinkAuth.connectPlan(noKey, usb, usb)) == null)
+        val pin = "ab".repeat(32)
+        assertTrue(connectionTestPinsTls("wss://192.168.1.20:8788/ws?pin=$pin"))
+        assertFalse(connectionTestPinsTls("wss://192.168.1.20:8788/ws"))
+        assertFalse(connectionTestPinsTls("ws://127.0.0.1:8765"))
+    }
 }

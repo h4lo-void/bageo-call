@@ -940,20 +940,22 @@ class CallAudioService : Service() {
                     startCallStateWatchdog()
                 }
                 wakeController?.onCallActive("ringing")
-                if (BuildConfig.STANDALONE &&
-                    (SilentInCallService.ringingCallIsOwnersOnly() || EmergencyPause.isActive(this))
+                if (leaveRingForOwner(
+                        SilentInCallService.ringingCallIsOwnersOnly(),
+                        EmergencyPause.isActive(this),
+                        BuildConfig.STANDALONE,
+                    )
                 ) {
-                    // An emergency service calls back, or any call within an hour of the
-                    // owner's emergency call: every one rings for the owner, also a second
-                    // call next to one that rings or is up (call waiting), never the AI, and
-                    // Bageo's lists do not see it. Checked before anything that ignores a
-                    // ring, so a second call is never left silent.
+                    // An emergency service calls back (either flavor), or any call within an
+                    // hour of the owner's emergency call (standalone): never the AI. Checked
+                    // before anything that ignores or mutes a ring. The local ring is
+                    // standalone only.
                     Log.i(TAG, "RINGING for the owner (emergency callback or within an hour of an emergency call)")
                     if (callActive && SilentInCallService.hasEstablishedCall() == false) {
                         Log.w(TAG, "RINGING with stale local session — tear down")
                         endCallSession()
                     }
-                    ringEveryCallForOwner()
+                    if (BuildConfig.STANDALONE) ringEveryCallForOwner()
                     return
                 }
                 if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
@@ -1056,7 +1058,7 @@ class CallAudioService : Service() {
                         waitBeforeAnswer(ringAt, plan.delayMs)
                     }
                     if (callActive) return@launch
-                    if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+                    if (!aiMayTouchOwnersOnly(SilentInCallService.ringingCallIsOwnersOnly())) {
                         // An emergency service calls back: never answered or declined by the AI.
                         Log.i(TAG, "not answering: emergency callback (the owner's call)")
                         answerScheduled = false
@@ -1369,7 +1371,7 @@ class CallAudioService : Service() {
      * taken back when no way of answering worked.
      */
     private fun answerSilently(expectedInstance: Long = NO_CALL_INSTANCE) {
-        if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+        if (!aiMayTouchOwnersOnly(SilentInCallService.ringingCallIsOwnersOnly())) {
             Log.w(TAG, "AI answer refused: an emergency service calls back (the owner's call)")
             return
         }
@@ -1763,7 +1765,7 @@ class CallAudioService : Service() {
         byOwner: Boolean = false,
         onLateDecline: (() -> Unit)? = null,
     ): Boolean {
-        if (!byOwner && BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+        if (!aiMayTouchOwnersOnly(SilentInCallService.ringingCallIsOwnersOnly(), byOwner)) {
             Log.w(TAG, "answer_plan reject ignored: an emergency service calls back (the owner's call)")
             return false
         }
@@ -3398,6 +3400,7 @@ class CallAudioService : Service() {
         anyCallBusy = false
         stopLocalRingtone()
         mainHandler.removeCallbacks(emergencyPauseOver)
+        mainHandler.removeCallbacks(consoleLinkCheck)
         if (instance === this) instance = null
         // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
         // and so does a call the owner has that is still up (the service may come back for it).
@@ -3414,6 +3417,7 @@ class CallAudioService : Service() {
         endCallSession()
         callStateWatchdogJob?.cancel()
         callStateWatchdogJob = null
+        stopControlClient()
         unregisterPhoneCallbacks()
         audioGuard?.restore()
         audioGuard = null
@@ -4567,18 +4571,38 @@ class CallAudioService : Service() {
 
         /**
          * Combine legacy `TelephonyManager.callState` with direct [SilentInCallService]
-         * Telecom state so VoWiFi / secondary eSIM calls where `TelephonyManager.callState`
-         * lags or stays `CALL_STATE_IDLE` are still recognized as `RINGING` or `OFFHOOK`.
+         * Telecom state. Either source already `OFFHOOK` wins: VoWiFi / a secondary eSIM
+         * can leave `TelephonyManager` on `RINGING` for a moment after Telecom connects,
+         * and that lag must not drop `ACTION_CALL_ACTIVE`. Otherwise either source
+         * `RINGING` wins. Idle or unknown falls through to [tmState], then [telecomState].
          */
         internal fun resolveEffectiveCallState(tmState: Int?, telecomState: Int?): Int? {
-            if (tmState == TelephonyManager.CALL_STATE_OFFHOOK || tmState == TelephonyManager.CALL_STATE_RINGING) {
-                return tmState
+            if (tmState == TelephonyManager.CALL_STATE_OFFHOOK ||
+                telecomState == TelephonyManager.CALL_STATE_OFFHOOK
+            ) {
+                return TelephonyManager.CALL_STATE_OFFHOOK
             }
-            if (telecomState == TelephonyManager.CALL_STATE_OFFHOOK || telecomState == TelephonyManager.CALL_STATE_RINGING) {
-                return telecomState
+            if (tmState == TelephonyManager.CALL_STATE_RINGING ||
+                telecomState == TelephonyManager.CALL_STATE_RINGING
+            ) {
+                return TelephonyManager.CALL_STATE_RINGING
             }
             return tmState ?: telecomState
         }
+
+        /**
+         * Leave this ring alone (no mute, no scheduled AI answer). An emergency callback
+         * ([ownersOnly]) counts on both flavors. The hour-after pause is standalone only.
+         */
+        internal fun leaveRingForOwner(ownersOnly: Boolean, emergencyPause: Boolean, standalone: Boolean): Boolean =
+            ownersOnly || (standalone && emergencyPause)
+
+        /**
+         * The AI may answer or decline this ring. An emergency callback is never touched,
+         * on either flavor, unless the owner is declining it themselves.
+         */
+        internal fun aiMayTouchOwnersOnly(ownersOnly: Boolean, byOwner: Boolean = false): Boolean =
+            !ownersOnly || byOwner
 
         internal fun shouldRecoverRingingInWatchdog(
             answerScheduled: Boolean,

@@ -123,6 +123,14 @@ class PhoneModeOutcomeTest {
     }
 
     @Test
+    fun call_waiting_is_not_silenced() {
+        // Another call is up: muting can mute the call the owner is talking on.
+        assertFalse(screeningSilence(anotherCallUp = true))
+        // A new ring with nobody on the phone is still silenced when the mode says so.
+        assertTrue(screeningSilence(anotherCallUp = false))
+    }
+
+    @Test
     fun an_unfinished_log_without_an_error_is_a_failure() {
         val r = resolveOutcome(ai, normal, ApplyLog("id5", ai, false, ""), normal)
         assertFalse(r.ok)
