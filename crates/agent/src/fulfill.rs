@@ -75,7 +75,9 @@ pub async fn on_confirm(
     fulfill_builtin(rt, store, task_id, &task, control).await
 }
 
-/// User ignored the task — terminal state, no side effects.
+/// User ignored the task — terminal state. A phone call-back still waiting for
+/// the number is taken out of the queue and never dialed; one already out is
+/// left to end, and its end keeps the task ignored.
 pub async fn on_ignore(store: &TaskStore, task_id: &str) -> Result<TaskRecord> {
     let task = store
         .get(task_id)
@@ -95,7 +97,12 @@ pub async fn on_ignore(store: &TaskStore, task_id: &str) -> Result<TaskRecord> {
     }
 
     store.push_event(task_id, "ignored").await?;
-    store.update_status(task_id, TaskStatus::Ignored).await
+    let ignored = store.update_status(task_id, TaskStatus::Ignored).await?;
+    if crate::appointments::drop_queued_voicemail_callback(task_id) {
+        forget_voicemail_callback(task_id);
+        info!(task_id, "fulfill on_ignore: queued call-back dropped");
+    }
+    Ok(ignored)
 }
 
 /// Pending, confirmed (e.g. waiting for phone control), or failed (retry after fixing creds).
@@ -196,61 +203,84 @@ async fn fulfill_builtin(
             } else {
                 // Dialled again after an incoming call holds it: abroad only as now.
                 let abroad_ok = matches!(checked, Some(Ok(ref ok)) if ok.abroad_ok);
-                match ctrl
-                    .try_dispatch_phone_callback(
-                        task_id,
-                        &number,
-                        &task.serial,
-                        &rt.callback_whitelist,
-                    )
-                    .await
-                {
-                    Ok(true) => {
+                // Script and queue before place_call. A hello or place_call_failed
+                // on loopback otherwise arrives before either book knows the call,
+                // and a busy number would be dialed and then demoted to Queued
+                // (dialed a second time when the earlier call ends).
+                let spoken = infer_voicemail_callback_lang(rt, &number, &task.serial, task);
+                let script = voicemail_callback_script(&locale::active(), spoken, task);
+                register_voicemail_callback(task_id, &number, &task.serial, script.clone(), spoken);
+                match crate::appointments::enqueue_voicemail_callback(
+                    task_id,
+                    &number,
+                    &task.serial,
+                    script,
+                    spoken,
+                    abroad_ok,
+                ) {
+                    crate::appointments::VoicemailAdded::Wait => {
                         waiting_for_control = false;
-                        store.push_event(task_id, "callback_dialing").await?;
-                        // Its call is ours: when the phone reports it connected, the AI
-                        // follows a call-back script instead of answering as for a
-                        // call coming in ([`voicemail_callback_for_call`]).
-                        if let Some(s) = ctrl.callback_session_for(task_id, "").await {
-                            let spoken = infer_voicemail_callback_lang(rt, &number, &s.serial, task);
-                            let script = voicemail_callback_script(&locale::active(), spoken, task);
-                            register_voicemail_callback(task_id, &number, &s.serial, script.clone(), spoken);
-                            // Same hold and retry as an appointment's call-back when an
-                            // incoming call cancels this dial.
-                            crate::appointments::track_voicemail_dial(
+                        store.push_event(task_id, "callback_queued").await?;
+                        info!(task_id, "fulfill: callback queued behind another call to the same number");
+                    }
+                    crate::appointments::VoicemailAdded::AlreadyOut => {
+                        waiting_for_control = false;
+                        info!(task_id, "fulfill: callback already out, not dialed again");
+                    }
+                    crate::appointments::VoicemailAdded::Dial => {
+                        match ctrl
+                            .try_dispatch_phone_callback(
                                 task_id,
                                 &number,
-                                &s.serial,
-                                script,
-                                spoken,
-                                &s.call_id,
-                                abroad_ok,
-                            );
-                        }
-                        // Clear prior waiting hint once dial command is on the wire.
-                        store
-                            .patch(
-                                task_id,
-                                TaskPatch {
-                                    fulfill_error: Some(None),
-                                    ..Default::default()
-                                },
+                                &task.serial,
+                                &rt.callback_whitelist,
                             )
-                            .await?;
-                        info!(task_id, serial = %task.serial, "fulfill: place_call sent");
-                    }
-                    Ok(false) => {
-                        waiting_for_control = true;
-                        info!(
-                            task_id,
-                            serial = %task.serial,
-                            "fulfill: no CONTROL_IDLE client connected"
-                        );
-                    }
-                    Err(e) => {
-                        warn!(task_id, error = %e, "fulfill: callback dispatch failed");
-                        errors.push(format!("{}{}{e:#}", texts().f_callback_send_failed, locale::notify_kv_sep()));
-                        phone_callback_pending = false;
+                            .await
+                        {
+                            Ok(true) => {
+                                waiting_for_control = false;
+                                // The phone may already have failed the dial during the send.
+                                // Do not put that failure back to "dialing".
+                                if crate::appointments::voicemail_callback_tracked(task_id) {
+                                    if let Some(s) = ctrl.callback_session_for(task_id, "").await {
+                                        crate::appointments::note_voicemail_placed(task_id, &s.serial, &s.call_id);
+                                        if voicemail_callback_known(task_id) {
+                                            retarget_voicemail_callback(task_id, &s.serial);
+                                        }
+                                    }
+                                    store.push_event(task_id, "callback_dialing").await?;
+                                    store
+                                        .patch(
+                                            task_id,
+                                            TaskPatch {
+                                                fulfill_error: Some(None),
+                                                ..Default::default()
+                                            },
+                                        )
+                                        .await?;
+                                    info!(task_id, serial = %task.serial, "fulfill: place_call sent");
+                                } else {
+                                    info!(task_id, "fulfill: phone reported the dial before the send returned");
+                                }
+                            }
+                            Ok(false) => {
+                                crate::appointments::drop_voicemail_callback(task_id);
+                                forget_voicemail_callback(task_id);
+                                waiting_for_control = true;
+                                info!(
+                                    task_id,
+                                    serial = %task.serial,
+                                    "fulfill: no CONTROL_IDLE client connected"
+                                );
+                            }
+                            Err(e) => {
+                                crate::appointments::drop_voicemail_callback(task_id);
+                                forget_voicemail_callback(task_id);
+                                warn!(task_id, error = %e, "fulfill: callback dispatch failed");
+                                errors.push(format!("{}{}{e:#}", texts().f_callback_send_failed, locale::notify_kv_sep()));
+                                phone_callback_pending = false;
+                            }
+                        }
                     }
                 }
             }
@@ -273,6 +303,13 @@ async fn fulfill_builtin(
     }
 
     if phone_callback_pending && errors.is_empty() {
+        // A place_call_failed that arrived during the send already settled the task.
+        if let Some(settled) = store.get(task_id).await {
+            if matches!(settled.status, TaskStatus::Failed | TaskStatus::Fulfilled) {
+                info!(task_id, status = ?settled.status, "fulfill: callback already settled by the phone");
+                return Ok(settled);
+            }
+        }
         info!(task_id, "fulfill: callback requested, leaving confirmed");
         return store.update_status(task_id, TaskStatus::Confirmed).await;
     }
@@ -509,6 +546,14 @@ pub(crate) fn voicemail_callback_known(task_id: &str) -> bool {
 /// will not be tried again.
 pub(crate) fn forget_voicemail_callback(task_id: &str) {
     take_call_back(task_id);
+}
+
+/// The phone that dials is known (it may not be the one that took the call).
+pub(crate) fn retarget_voicemail_callback(task_id: &str, serial: &str) {
+    let mut list = call_backs();
+    if let Some(c) = list.iter_mut().find(|c| c.task_id == task_id) {
+        c.serial = serial.trim().to_string();
+    }
 }
 
 /// Whether the Live session starting on `serial` for `caller_id` is a to-do's
@@ -945,5 +990,88 @@ mod tests {
         rt.gemini_voice_name = "zh-cn-concierge-1".into();
         let (_, plan) = dial(&rt, "91234567", "pixel-vm-yue-hk", "hk");
         assert!(!plan.cantonese);
+    }
+
+    /// The script and the queue exist before place_call. A free number is dialed
+    /// and keeps its call id. A busy number is queued and not dialed. No phone
+    /// rolls the queue entry back.
+    #[tokio::test]
+    async fn a_todo_call_back_is_registered_before_it_dials_and_a_busy_number_waits() {
+        let _book = crate::appointments::test_callback_book_lock().acquire().await.unwrap();
+        use crate::callback::test_socket::{next_json, phone_socket};
+        use std::time::Duration;
+        let root = std::env::temp_dir().join(format!("bageo-fulfill-q-{}", uuid::Uuid::new_v4()));
+        let store = TaskStore::new(root.clone());
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.openclaw_url = String::new();
+        rt.callback_whitelist = vec!["+886912000795".into(), "+886912000797".into()];
+        let control = ControlRegistry::new();
+        let serial = "pixel-fulfill-q";
+        crate::phone_region::note_sim(serial, "tw");
+        control.set_phone_sim_countries(serial, vec!["tw".into()]).await;
+        let (sink, mut phone) = phone_socket().await;
+        control.register_client(serial.into(), sink).await;
+
+        let number = "0912000795";
+        let mut task = phone_task("call me back");
+        task.id = "t-vm-free".into();
+        task.serial = serial.into();
+        task.caller_id = number.into();
+        task.reply_contact = Some(number.into());
+        task.reply_method = ReplyMethod::Phone;
+        let task = store.create(task).await.unwrap();
+        let done = on_confirm(&Client::new(), &rt, &store, &task.id, Some(&control)).await.unwrap();
+        assert_eq!(done.status, TaskStatus::Confirmed, "{:?}", done.fulfill_error);
+        let msg = next_json(&mut phone, Duration::from_secs(2)).await.expect("place_call");
+        assert_eq!(msg["type"], "place_call");
+        let call_id = msg["call_id"].as_str().unwrap();
+        let session = control.callback_session_for(&task.id, "").await.unwrap();
+        assert_eq!(session.call_id, call_id);
+        assert_eq!(crate::appointments::voicemail_callback_call_id(&task.id).as_deref(), Some(call_id));
+        assert!(voicemail_callback_known(&task.id));
+
+        // Same number, still dialing: queued, not a second place_call.
+        let mut busy = phone_task("call me back too");
+        busy.id = "t-vm-busy".into();
+        busy.serial = serial.into();
+        busy.caller_id = number.into();
+        busy.reply_contact = Some(number.into());
+        busy.reply_method = ReplyMethod::Phone;
+        store.create(busy).await.unwrap();
+        let queued = on_confirm(&Client::new(), &rt, &store, "t-vm-busy", Some(&control)).await.unwrap();
+        assert_eq!(queued.status, TaskStatus::Confirmed);
+        assert!(queued.events.iter().any(|e| e == "callback_queued"), "{:?}", queued.events);
+        assert!(crate::appointments::voicemail_callback_queued("t-vm-busy"));
+        assert!(next_json(&mut phone, Duration::from_millis(200)).await.is_none(), "a busy number is not dialed now");
+
+        // No phone: the queue entry and the script are rolled back, and the
+        // owner still sees that a phone is needed.
+        let idle = ControlRegistry::new();
+        let mut waiting = phone_task("nobody connected");
+        waiting.id = "t-vm-nophone".into();
+        waiting.serial = serial.into();
+        waiting.caller_id = "0912000797".into();
+        waiting.reply_contact = Some("0912000797".into());
+        waiting.reply_method = ReplyMethod::Phone;
+        store.create(waiting).await.unwrap();
+        let held = on_confirm(&Client::new(), &rt, &store, "t-vm-nophone", Some(&idle)).await.unwrap();
+        assert_eq!(held.status, TaskStatus::Confirmed);
+        assert_eq!(held.fulfill_error.as_deref(), Some(texts().f_callback_waiting.as_str()));
+        assert!(!crate::appointments::voicemail_callback_tracked("t-vm-nophone"));
+        assert!(!voicemail_callback_known("t-vm-nophone"));
+
+        // Ignored while it waits: out of the queue and the script book; the
+        // call already out is left alone.
+        assert_eq!(on_ignore(&store, "t-vm-busy").await.unwrap().status, TaskStatus::Ignored);
+        assert!(!crate::appointments::voicemail_callback_queued("t-vm-busy"));
+        assert!(!crate::appointments::voicemail_callback_tracked("t-vm-busy"));
+        assert!(!voicemail_callback_known("t-vm-busy"));
+        assert!(crate::appointments::voicemail_callback_tracked("t-vm-free"));
+
+        crate::appointments::drop_voicemail_callback("t-vm-free");
+        crate::appointments::drop_voicemail_callback("t-vm-busy");
+        forget_voicemail_callback("t-vm-free");
+        forget_voicemail_callback("t-vm-busy");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

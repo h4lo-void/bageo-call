@@ -76,7 +76,8 @@ class SilentCallScreeningService : CallScreeningService() {
         // could mute a call the owner is talking on, and this number must not replace the
         // number of the call in progress.
         if (isAnotherCallUp()) {
-            respondAllowSilent(callDetails, silence = true)
+            // Muting here could mute a call the owner is talking on.
+            respondAllowSilent(callDetails, silence = screeningSilence(anotherCallUp = true))
             Log.i(TAG, "another call is up (call waiting): no mute, no arm")
             return
         }
@@ -162,3 +163,9 @@ class SilentCallScreeningService : CallScreeningService() {
         private const val TAG = "SilentCallScreen"
     }
 }
+
+/**
+ * Silence flag for an allowed screening response. Call waiting must not silence: muting
+ * can mute the call the owner is already talking on.
+ */
+internal fun screeningSilence(anotherCallUp: Boolean): Boolean = !anotherCallUp

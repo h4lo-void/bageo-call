@@ -88,6 +88,10 @@ class SilentInCallService : InCallService() {
         ringHandler.removeCallbacksAndMessages(null)
         ringWatch.clear()
         if (activeService === this) {
+            // A destroyed service must not leave a conference add-call job running: that
+            // would keep continuesCall() true and hijack the next call into adoptContinuation().
+            addCallHandler.removeCallbacksAndMessages(null)
+            addJob = null
             activeService = null
             liveCalls.clear()
             callInstances.clear()
@@ -1588,8 +1592,10 @@ class SilentInCallService : InCallService() {
         fun answerActiveIfHeld(instanceId: Long = NO_CALL_INSTANCE): Boolean {
             if (activeService == null) return false
             if (!BuildConfig.STANDALONE) {
-                // Bridge: the selected call, as before.
+                // Bridge: the selected call, but never an emergency callback and never a
+                // call that is not a ringing incoming one (a dialed call also starts NEW).
                 val held = activeCall ?: return false
+                if (bridgeRefusesHeldAnswer(isOwnersOnly(held), isRingingIncoming(held))) return false
                 return try {
                     if (held.state == Call.STATE_RINGING || held.state == Call.STATE_NEW) {
                         held.answer(VideoProfile.STATE_AUDIO_ONLY)
@@ -1803,3 +1809,10 @@ class SilentInCallService : InCallService() {
         }
     }
 }
+
+/**
+ * Bridge [SilentInCallService.answerActiveIfHeld]: do not answer an emergency callback,
+ * and do not answer a call that is not a ringing incoming one (`isOwnersOnly || !isRingingIncoming`).
+ */
+internal fun bridgeRefusesHeldAnswer(ownersOnly: Boolean, ringingIncoming: Boolean): Boolean =
+    ownersOnly || !ringingIncoming

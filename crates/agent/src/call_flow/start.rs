@@ -712,12 +712,12 @@ pub(crate) fn enter_gemini_or_voicemail(
         }
     }
 
-    let use_gemini = rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty();
+    let use_gemini = rt.gemini_live_enabled && rt.gemini_key_set();
     if !use_gemini {
         warn!(
             "IVR AI unavailable → auto voicemail serial={serial} enabled={} key_set={}",
             rt.gemini_live_enabled,
-            !rt.gemini_api_key.trim().is_empty()
+            rt.gemini_key_set()
         );
         stop_hold_loop(hold_cancel);
         {

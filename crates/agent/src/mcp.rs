@@ -61,7 +61,7 @@ const BODY_MAX: usize = 64 * 1024;
 pub fn router<S: Clone + Send + Sync + 'static>(ctrl: Arc<Controller>) -> Router<S> {
     Router::new()
         .route("/mcp", post(post_mcp).get(no_stream).delete(no_stream))
-        .route("/calls/api/control/inbound", post(post_control_inbound))
+        .route("/calls/api/control/inbound", post(post_control_inbound::<InboundCommand>))
         .layer(DefaultBodyLimit::max(BODY_MAX))
         .with_state(ctrl)
 }
@@ -80,17 +80,41 @@ struct InboundCommandReq {
     token: String,
 }
 
+/// An inbound command ([InboundCommandReq]), or the owner's answer to the
+/// card an earlier one left waiting: the API has no buttons, so its answer
+/// carries the card's `confirm_code` (given back with `needs_confirmation`)
+/// and `confirm` (true: yes, false: no). Its text is never a typed yes or no.
+#[derive(serde::Deserialize, Default)]
+struct InboundCommand {
+    #[serde(flatten)]
+    req: InboundCommandReq,
+    #[serde(default)]
+    confirm_code: Option<String>,
+    #[serde(default)]
+    confirm: Option<bool>,
+}
+
+impl From<InboundCommandReq> for InboundCommand {
+    fn from(req: InboundCommandReq) -> Self {
+        Self { req, confirm_code: None, confirm: None }
+    }
+}
+
 /// Inbound command/NLU webhook for non-Telegram notification systems
 /// (Home Assistant, ntfy, Discord/Slack/Mattermost/Matrix/Teams bots, Shortcuts, Webhook).
 ///
 /// The console password (or none set, with no MCP token either) runs it as the
 /// owner; the MCP token counts only while MCP is on, and then only for what an
-/// MCP client may do ([Controller::handle_external]).
-async fn post_control_inbound(
+/// MCP client may do ([Controller::handle_external]). A command that waits for
+/// the owner's yes answers with `needs_confirmation` and its `confirm_code`;
+/// the owner settles it with `confirm_code` and `confirm`
+/// ([Controller::settle_external]).
+async fn post_control_inbound<R: Into<InboundCommand>>(
     State(ctrl): State<Arc<Controller>>,
     headers: HeaderMap,
-    Json(req): Json<InboundCommandReq>,
+    Json(req): Json<R>,
 ) -> Response {
+    let InboundCommand { req, confirm_code, confirm } = req.into();
     let rt = ctrl.settings();
     let env_tok = std::env::var("CALLS_UI_TOKEN").unwrap_or_default();
     let ui_tok = crate::settings_store::active_ui_token(&env_tok);
@@ -119,7 +143,8 @@ async fn post_control_inbound(
     };
 
     let text = req.text.trim();
-    if text.is_empty() {
+    let code = confirm_code.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    if text.is_empty() && code.is_none() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "empty_text" })),
@@ -127,10 +152,14 @@ async fn post_control_inbound(
             .into_response();
     }
 
-    let out = match ctrl
-        .handle_external(&req.channel_id, &req.sender_id, text, caller)
-        .await
-    {
+    let answered = match (code, confirm) {
+        (Some(code), Some(yes)) => ctrl.settle_external(&req.channel_id, &req.sender_id, code, yes, caller).await,
+        (Some(_), None) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": "confirm_missing" }))).into_response();
+        }
+        (None, _) => ctrl.handle_external(&req.channel_id, &req.sender_id, text, caller).await,
+    };
+    let out = match answered {
         Ok(out) => out,
         Err(crate::control::ApiRefused::NotOnList) => {
             return (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "error": "not_allowed" }))).into_response();
@@ -174,22 +203,26 @@ async fn post_control_inbound(
         }
     }
 
-    let buttons: Vec<Value> = out
-        .buttons
-        .iter()
-        .map(|b| json!({ "label": b.label, "data": b.data }))
-        .collect();
+    (StatusCode::OK, Json(inbound_answer(&out, pushed, caller))).into_response()
+}
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "text": out.text,
-            "buttons": buttons,
-            "pushed": pushed,
-        })),
-    )
-        .into_response()
+/// The answer to an inbound command: its text and buttons, and for the
+/// owner's command that waits for a yes, `needs_confirmation` with the
+/// `confirm_code` to answer it with.
+fn inbound_answer(out: &crate::control::Outbound, pushed: bool, caller: crate::control::ApiCaller) -> Value {
+    let buttons: Vec<Value> = out.buttons.iter().map(|b| json!({ "label": b.label, "data": b.data })).collect();
+    let waiting = (caller == crate::control::ApiCaller::Owner).then(|| crate::control::confirm_code_of(out)).flatten();
+    let mut body = json!({
+        "ok": true,
+        "text": out.text,
+        "buttons": buttons,
+        "pushed": pushed,
+        "needs_confirmation": waiting.is_some(),
+    });
+    if let Some(code) = waiting {
+        body["confirm_code"] = json!(code);
+    }
+    body
 }
 
 /// Who an inbound API request is from, by the token it carries: the console
@@ -626,3 +659,42 @@ fn result(ctrl: &Controller, rt: &RuntimeSettings, o: &Outcome) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod inbound_confirm_tests {
+    use super::*;
+    use crate::control::{ApiCaller, Button, Outbound};
+
+    /// The answer to a card is optional and goes with the command's own fields.
+    #[test]
+    fn an_inbound_command_may_carry_the_answer_to_its_card() {
+        let plain: InboundCommand = serde_json::from_value(json!({"text": "/status", "channel_id": "ha", "reply": true})).unwrap();
+        assert_eq!((plain.req.text.as_str(), plain.req.channel_id.as_str(), plain.req.reply), ("/status", "ha", true));
+        assert_eq!((plain.confirm_code, plain.confirm), (None, None));
+        let answer: InboundCommand = serde_json::from_value(json!({"channel_id": "ha", "sender_id": "7", "confirm_code": "ABC123", "confirm": false})).unwrap();
+        assert_eq!((answer.req.text.as_str(), answer.confirm_code.as_deref(), answer.confirm), ("", Some("ABC123"), Some(false)));
+        let from_old: InboundCommand = InboundCommandReq { text: "x".into(), ..Default::default() }.into();
+        assert_eq!((from_old.req.text.as_str(), from_old.confirm_code), ("x", None));
+    }
+
+    /// A card waiting for the owner's yes gives its code back; any other
+    /// answer, or an MCP client's, does not.
+    #[test]
+    fn a_card_waiting_for_a_yes_gives_its_code_to_the_owner_only() {
+        let card = Outbound {
+            text: "Call?".into(),
+            buttons: vec![
+                Button { label: "Yes".into(), data: "k:0123ABCD:y".into() },
+                Button { label: "No".into(), data: "k:0123ABCD:n".into() },
+            ],
+            edit: None,
+        };
+        let v = inbound_answer(&card, false, ApiCaller::Owner);
+        assert_eq!((v["needs_confirmation"].clone(), v["confirm_code"].clone()), (json!(true), json!("0123ABCD")));
+        let v = inbound_answer(&card, false, ApiCaller::Mcp);
+        assert_eq!((v["needs_confirmation"].clone(), v.get("confirm_code")), (json!(false), None));
+        let plain = Outbound { text: "Done".into(), ..Default::default() };
+        let v = inbound_answer(&plain, true, ApiCaller::Owner);
+        assert_eq!((v["needs_confirmation"].clone(), v.get("confirm_code"), v["pushed"].clone()), (json!(false), None, json!(true)));
+    }
+}

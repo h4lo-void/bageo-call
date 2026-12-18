@@ -355,11 +355,13 @@ impl VoicePreviews {
     }
 
     /// Make the voice's lines in `lang` (s16le at `sample_rate`) with the owner's
-    /// Gemini key and keep them: only when the owner asks for it (the settings
-    /// page's button), never on its own. `voice` must be [`valid_voice`].
+    /// Gemini keys (the main key, then the backup keys: on at once to the next
+    /// when one reaches its limit or is refused) and keep them: only when the
+    /// owner asks for it (the settings page's button), never on its own.
+    /// `voice` must be [`valid_voice`].
     pub async fn make_lines(
         &self,
-        api_key: &str,
+        api_keys: &[String],
         model: &str,
         thinking_level: &str,
         voice: &str,
@@ -377,9 +379,13 @@ impl VoicePreviews {
         // A session per line, all at once: ~3 s instead of ~10 s one after another.
         let sample = sample_lines(lang);
         let texts: Vec<[&str; 1]> = sample.iter().map(|line| [&**line]).collect();
-        let per_line = futures_util::future::try_join_all(texts.iter().map(|line| {
-            crate::gemini_live::speak_lines(lang, api_key, model, thinking_level, voice, line, sample_rate)
-        }))
+        let texts = &texts;
+        let per_line = crate::gemini_live::key_ring::with_keys(api_keys, "voice preview", |key| async move {
+            futures_util::future::try_join_all(
+                texts.iter().map(|line| crate::gemini_live::speak_lines(lang, &key, model, thinking_level, voice, line, sample_rate)),
+            )
+            .await
+        })
         .await?;
         let lines: Vec<Vec<u8>> = per_line.into_iter().flatten().collect();
         anyhow::ensure!(lines.len() == LINES, "Gemini left out some of the lines");
@@ -478,7 +484,7 @@ impl VoicePreviews {
         if self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
             return "making";
         }
-        if rt.gemini_api_key.trim().is_empty() {
+        if !rt.gemini_key_set() {
             return "no_key";
         }
         if self.own_words_attempt_failed(&path) {
@@ -498,7 +504,7 @@ impl VoicePreviews {
         again: bool,
     ) -> bool {
         let text = rt.reject_text.trim();
-        if text.is_empty() || rt.gemini_api_key.trim().is_empty() {
+        if text.is_empty() || !rt.gemini_key_set() {
             return false;
         }
         let voice = reject_voice(&rt);
@@ -523,7 +529,7 @@ impl VoicePreviews {
             let voice = reject_voice(&rt);
             if let Err(e) = previews
                 .ensure_own_words_clip(
-                    &rt.gemini_api_key,
+                    &rt.gemini_keys(),
                     &rt.gemini_live_model,
                     &rt.gemini_thinking_level,
                     voice,
@@ -562,7 +568,7 @@ impl VoicePreviews {
     #[allow(clippy::too_many_arguments)]
     pub async fn ensure_own_words_clip(
         &self,
-        api_key: &str,
+        api_keys: &[String],
         model: &str,
         thinking_level: &str,
         voice: &str,
@@ -591,6 +597,7 @@ impl VoicePreviews {
         }
         let mut mark = UnmadeOnDrop { previews: self, path: path.clone(), ok: false };
         let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
+        let system: &str = &system;
         let code_in = official_stt_in(crate::country_profile::resolve(None, lang), lang);
         let gap = vec![0u8; sample_rate as usize * PIECE_GAP_MS / 1000 * 2];
         let t0 = std::time::Instant::now();
@@ -599,8 +606,11 @@ impl VoicePreviews {
             let mut strayed = String::new();
             let mut got = None;
             for _ in 0..2 {
-                let (clip, heard) = crate::gemini_live::speak_lines_coded(lang, &system, api_key, model, thinking_level, file_voice(voice), &[piece.as_str()], sample_rate, Some(code_in))
-                    .await?
+                let piece_text = piece.as_str();
+                let (clip, heard) = crate::gemini_live::key_ring::with_keys(api_keys, "own reject words", |key| async move {
+                    crate::gemini_live::speak_lines_coded(lang, system, &key, model, thinking_level, file_voice(voice), &[piece_text], sample_rate, Some(code_in)).await
+                })
+                .await?
                     .into_iter()
                     .next()
                     .unwrap_or_default();
@@ -664,7 +674,7 @@ impl VoicePreviews {
     #[allow(clippy::too_many_arguments)]
     pub async fn ensure_reject_clip(
         &self,
-        api_key: &str,
+        api_keys: &[String],
         model: &str,
         thinking_level: &str,
         voice: &str,
@@ -684,16 +694,11 @@ impl VoicePreviews {
         let path = self.reject_path(model, voice, lang, region);
         let words = reject_announce_text_in(lang);
         let t0 = std::time::Instant::now();
-        let pcm = crate::gemini_live::speak_lines_as(
-            lang,
-            &crate::prompts::scope_plain(&crate::prompts::pack(lang).announce_system, lang, region),
-            api_key,
-            model,
-            thinking_level,
-            file_voice(voice),
-            &[&words],
-            sample_rate,
-        )
+        let system = crate::prompts::scope_plain(&crate::prompts::pack(lang).announce_system, lang, region);
+        let (system, words): (&str, &str) = (&system, &words);
+        let pcm = crate::gemini_live::key_ring::with_keys(api_keys, "reject announcement", |key| async move {
+            crate::gemini_live::speak_lines_as(lang, system, &key, model, thinking_level, file_voice(voice), &[words], sample_rate).await
+        })
         .await?
         .into_iter()
         .next()
@@ -737,13 +742,13 @@ pub(crate) async fn prepare_default_reject_clip(
     rt: &crate::settings_store::RuntimeSettings,
     sample_rate: u32,
 ) -> bool {
-    if !reject_clip_needed(rt) || rt.gemini_api_key.trim().is_empty() {
+    if !reject_clip_needed(rt) || !rt.gemini_key_set() {
         return true;
     }
     let voice = reject_voice(rt);
     if let Err(e) = previews
         .ensure_reject_clip(
-            &rt.gemini_api_key,
+            &rt.gemini_keys(),
             &rt.gemini_live_model,
             &rt.gemini_thinking_level,
             voice,
@@ -773,12 +778,12 @@ pub async fn prepare_reject_clip(
         return false;
     }
     let text = rt.reject_text.trim();
-    if text.is_empty() || rt.gemini_api_key.trim().is_empty() || !reject_clip_needed(rt) {
+    if text.is_empty() || !rt.gemini_key_set() || !reject_clip_needed(rt) {
         return true;
     }
     let voice = reject_voice(rt);
     match previews
-        .ensure_own_words_clip(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, voice, rt.lang(), text, sample_rate, false)
+        .ensure_own_words_clip(&rt.gemini_keys(), &rt.gemini_live_model, &rt.gemini_thinking_level, voice, rt.lang(), text, sample_rate, false)
         .await
     {
         Ok(_) => true,
@@ -1585,7 +1590,7 @@ mod tests {
             assert_eq!(p.own_reject_clip(model, "Kore", l, 16_000).unwrap().len(), 5_000, "{code}");
             assert_eq!(p.cached_reject_clip(model, "Kore", l, 16_000).unwrap().len(), 5_000, "{code}");
             // Nothing left to make: no Gemini session is started.
-            assert!(!p.ensure_reject_clip("", model, "", "Kore", l, 16_000).await.unwrap(), "{code}");
+            assert!(!p.ensure_reject_clip(&[], model, "", "Kore", l, 16_000).await.unwrap(), "{code}");
         }
         assert_eq!(std::fs::read(&en_made).unwrap().len(), 9_000);
         assert_eq!(p.cached_reject_clip(model, "Kore", Lang::En, 16_000).unwrap().len(), 9_000);
@@ -1613,7 +1618,7 @@ mod tests {
             let l = ext(code);
             assert_eq!(p.own_reject_clip(model, "Kore", l, 16_000).unwrap().len(), english, "{code}");
             assert_eq!(p.cached_reject_clip(model, "Kore", l, 16_000).unwrap().len(), english, "{code}");
-            assert!(!p.ensure_reject_clip("", model, "", "Kore", l, 16_000).await.unwrap(), "{code}");
+            assert!(!p.ensure_reject_clip(&[], model, "", "Kore", l, 16_000).await.unwrap(), "{code}");
             assert_eq!(p.disk_lines(model, "Kore", l, 16_000).unwrap()[0].len(), english, "{code}");
             // What gets made for it (English words) is kept apart from its own, future, recordings.
             let made = p.reject_path(model, "Kore", l, None);
@@ -1996,6 +2001,22 @@ mod tests {
         rt
     }
 
+    /// A backup Gemini key with the main key left empty is a key for the
+    /// owner's own words, as for calls.
+    #[test]
+    fn a_backup_key_alone_can_record_the_owners_words() {
+        let dir = std::env::temp_dir().join(format!("reject-words-backup-{}", uuid::Uuid::new_v4()));
+        let p = VoicePreviews::new(dir.join("cache"), dir.join("bundled"));
+        let mut rt = reject_settings("Please do not call again.", "Kore");
+        rt.gemini_api_key.clear();
+        rt.gemini_api_keys_backup.clear();
+        assert_eq!(p.reject_words_status(&rt), "no_key");
+        rt.gemini_api_keys_backup = vec!["test-backup-key-only".into()];
+        assert_eq!(p.reject_words_status(&rt), "not_made");
+        assert_eq!(rt.gemini_keys(), ["test-backup-key-only"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn saved_words_track_their_own_job_and_an_explicit_retry_can_pass_the_failure_mark() {
         let dir = std::env::temp_dir().join(format!("reject-words-status-{}", uuid::Uuid::new_v4()));
@@ -2071,7 +2092,7 @@ mod tests {
             }
             assert_eq!(reject_spoken_text(&p, &rt), text);
             // Nothing left to make: no Gemini session is started (there is no key).
-            assert!(!p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap());
+            assert!(!p.ensure_own_words_clip(&[], &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap());
             // Another voice or model needs them made again; until then the
             // language's sentence (Charon has no recording of it here: none).
             let mut other_model = reject_settings(text, "Kore");
@@ -2090,11 +2111,11 @@ mod tests {
         std::fs::create_dir_all(failed.parent().unwrap()).unwrap();
         std::fs::write(&failed, b"").unwrap();
         assert!(p.own_words_failed(&rt.gemini_live_model, "Kore", text));
-        let e = p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap_err();
+        let e = p.ensure_own_words_clip(&[], &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap_err();
         assert!(format!("{e:#}").contains("did not record right before"), "{e:#}");
         assert_eq!(p.reject_clip_for(&rt, sr).map(|c| (c.0.len(), c.1)), Some((english, reject_announce_text())));
         // The owner asks again: it is tried (here it stops at the missing key, before any recording).
-        let e = p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, true).await.unwrap_err();
+        let e = p.ensure_own_words_clip(&[], &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, true).await.unwrap_err();
         assert!(format!("{e:#}").contains("key"), "{e:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }

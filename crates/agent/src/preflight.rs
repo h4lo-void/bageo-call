@@ -1606,13 +1606,34 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
     Some(Answer { place, missing, note })
 }
 
-async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
+/// The model's answer with one key (`Ok(None)`: an answer it could not read);
+/// an error says why there was none, for [crate::gemini_live::key_ring::with_keys]
+/// to tell a key's limit or a refused key from anything else.
+async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
     let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-    let resp = http.post(&url).header("x-goog-api-key", key).json(&request_body(task, l, known, lang)).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let resp = http
+        .post(&url)
+        .header("x-goog-api-key", key)
+        .json(&request_body(task, l, known, lang))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("preflight request: {}", e.without_url()))?;
+    let status = resp.status();
+    let body = resp.text().await.map_err(|e| anyhow::anyhow!("preflight answer: {}", e.without_url()))?;
+    if !status.is_success() {
+        let body: String = body.chars().take(300).collect();
+        anyhow::bail!("preflight model status {}: {body}", status.as_u16());
     }
-    parse_answer(&resp.text().await.ok()?, known)
+    Ok(parse_answer(&body, known))
+}
+
+/// [ask_model] with the first of `keys` that is not resting, on at once to
+/// the next backup key when one reaches its limit or is refused.
+async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
+    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang).await })
+        .await
+        .ok()
+        .flatten()
 }
 
 fn since_ms(t0: Instant) -> f64 {
@@ -1630,7 +1651,14 @@ fn since_ms(t0: Instant) -> f64 {
 /// the model too when the owner reads neither Chinese (the notes are written
 /// in Chinese): the model words the note. No key: the local look stands.
 /// lang: the owner's, for the note and the questions.
+#[cfg(test)]
 pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Known, lang: Lang, limit: Duration) -> Verdict {
+    check_keys(http, base, &[key.to_string()], task, known, lang, limit).await
+}
+
+/// The look described above with the Gemini keys in order (the main key, then
+/// the backup keys: the next one at once when a key reaches its limit or is refused).
+pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration) -> Verdict {
     let t0 = Instant::now();
     let l = local_with(task, known);
     let ladder = ladder_of(task, l.kind);
@@ -1644,10 +1672,10 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
         }
         v
     };
-    if (settled && !words_wanted) || key.trim().is_empty() {
+    if (settled && !words_wanted) || keys.iter().all(|k| k.trim().is_empty()) {
         return unchecked(l, ladder, "local");
     }
-    match tokio::time::timeout(limit, ask_model(http, base, key, task, &l, known, lang)).await {
+    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang)).await {
         Ok(Some(a)) => {
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
@@ -2129,6 +2157,78 @@ mod tests {
         }
         let gone = check(&Client::new(), "http://127.0.0.1:1", "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
         assert_eq!((gone.source, gone.missing.is_empty(), gone.unverified, gone.remind), ("timeout", true, true, true));
+    }
+
+    /// A stand-in that answers `refused` (status, body) to the key `bad` and the model's answer to any other.
+    async fn keyed_stand_in(bad: String, refused: (u16, &'static str), good: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let (bad, good, log) = (bad.clone(), good.clone(), log.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let head = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break head;
+                            }
+                        }
+                    };
+                    let key = head.lines().find_map(|l| l.strip_prefix("x-goog-api-key:")).map(|v| v.trim().to_string()).unwrap_or_default();
+                    log.lock().unwrap().push(key.clone());
+                    let (status, body) = if key == bad.to_lowercase() { (refused.0, refused.1.to_string()) } else { (200, good) };
+                    let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// The main key at its limit or refused: the check goes on at once with a
+    /// backup key. Another failure does not try the backup.
+    #[tokio::test]
+    async fn the_check_goes_on_with_a_backup_key_when_the_main_key_is_at_its_limit_or_refused() {
+        let answer = gemini_json(r#"{"type":"restaurant","missing":["party"]}"#);
+        for (refused, moves) in [
+            ((429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), true),
+            ((400, r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}"#), true),
+            ((403, r#"{"error":{"code":403,"status":"PERMISSION_DENIED"}}"#), true),
+            ((400, r#"{"error":{"code":400,"message":"Invalid JSON payload received."}}"#), false),
+        ] {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let keys = vec![format!("test-pf-main-{id}"), format!("test-pf-backup-{id}")];
+            let (base, seen) = keyed_stand_in(keys[0].clone(), refused, answer.clone()).await;
+            let v = check_keys(&Client::new(), &base, &keys, RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
+            let asked = seen.lock().unwrap().clone();
+            if moves {
+                assert_eq!((v.source, v.missing.clone()), ("model", vec!["party"]), "{refused:?}");
+                assert_eq!(asked, [keys[0].to_lowercase(), keys[1].to_lowercase()], "{refused:?}");
+            } else {
+                assert_eq!(v.source, "timeout", "{refused:?}");
+                assert_eq!(asked, [keys[0].to_lowercase()], "{refused:?}: not the key's, no other key");
+            }
+        }
+        // No main key, a backup key only: the check is asked with it.
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let (base, seen) = keyed_stand_in(format!("test-pf-none-{id}"), (429, "{}"), answer).await;
+        let only_backup = vec![String::new(), format!("test-pf-only-{id}")];
+        let v = check_keys(&Client::new(), &base, &only_backup, RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!(v.source, "model");
+        assert_eq!(seen.lock().unwrap().clone(), [only_backup[1].to_lowercase()]);
     }
 
     #[tokio::test]

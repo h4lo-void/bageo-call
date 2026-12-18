@@ -269,15 +269,22 @@ the same bytes (CI builds it twice and compares SHA-256). With `--index` it writ
   `min_bageo` (the oldest Bageo that can use it). An index without the entry, or with an entry
   that does not read, means there is nothing to download.
 - "Check for updates" checks, in this order: the index's signature; the entry's versions against
-  the ones in use (none may be older, all the same is "up to date": nothing is downloaded); the
-  file's size and SHA-256; `Frozen::open` with the full check; `Frozen::selftest`; the tables and
-  rows it must have; every part read the way the program uses it, with the same versions as the
-  entry and none older than in use. Then the file is written to the packs folder, read back and
-  hashed, and only then published for the next call. Any failure removes the file downloaded and
-  keeps the data in use.
-- At start-up the installed file is checked again and only its parts newer than the built-in data
-  are used. The JSON files 2.4.x downloaded are never read; "Restore" deletes them together with
-  the download. The language packs in `extras/` stay.
+  the ones in use, part by part (a part newer than the one in use is taken, an older or the same
+  part is skipped; no newer part at all is "up to date": nothing is downloaded); the file's size
+  and SHA-256; `Frozen::open` with the full check; `Frozen::selftest`; the tables and rows it must
+  have; every part read the way the program uses it, with the same versions as the entry. Then the
+  file is written to the packs folder, read back and hashed, and only then its newer parts are
+  published for the next call; the skipped parts stay as they are in use. A bad signature,
+  checksum, format or version still refuses the whole file. Any failure removes the file
+  downloaded and keeps the data in use.
+- When the new file skips a part that the file installed before still has newer (than the built-in
+  data and than the new file), the old file is kept beside it as `bageo-update-kept-<sha>.vpk`, so
+  a restart does not take that part back. A later install deletes the kept files no longer needed.
+- At start-up every installed file (the new one and the kept ones) is checked again; for each part
+  the newest version that is newer than the built-in data is used (the others are skipped, however
+  old they are), the same parts that were in use before the restart. The JSON files 2.4.x
+  downloaded are never read; "Restore" deletes them together with the download and the kept files.
+  The language packs in `extras/` stay.
 
 ### Left in the code
 

@@ -529,7 +529,14 @@ impl Errand {
     /// [`Self::grab_next`] with the latest dials to its number (`dials`, of
     /// every errand calling it) under the per-minute cap.
     fn grab_next_after(&self, dials: &[chrono::DateTime<chrono::Utc>], ended: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
-        let since = utc_of(&self.grab_since).unwrap_or(ended);
+        self.grab_next_after_paused(dials, ended, 0)
+    }
+
+    /// [`Self::grab_next_after`] with the run's window longer by `paused_ms`
+    /// (the phone's emergency pause since the run started); the per-minute
+    /// cap still counts the dials in real time.
+    fn grab_next_after_paused(&self, dials: &[chrono::DateTime<chrono::Utc>], ended: chrono::DateTime<chrono::Utc>, paused_ms: i64) -> Option<chrono::DateTime<chrono::Utc>> {
+        let since = utc_of(&self.grab_since).unwrap_or(ended) + chrono::Duration::milliseconds(paused_ms.max(0));
         plan::grab_next_at(&self.grab_rules(), since, dials, ended)
     }
 
@@ -6099,30 +6106,35 @@ pub async fn after_call(
     call_summary: &str,
     answered: bool,
 ) {
-    // A "Redial until answered" errand: an end reported for an earlier try
-    // (its next one waits, or is already dialing on another call record) is done with.
-    if store
-        .get(id)
-        .is_some_and(|e| e.redial && (e.redial_waits() || (!e.record_id.is_empty() && !record_id.is_empty() && e.record_id != record_id)))
-    {
-        info!(errand = id, "redialing errand: the end of an earlier try, nothing more to do");
-        return;
-    }
-    store.end_live(id);
-    let Some(e) = store.update(id, |e| {
-        if !record_id.is_empty() {
-            e.record_id = record_id.to_string();
+    // An end reported for an earlier try (redialing or not: its next one
+    // waits, is already dialing on another call record, or the owner called
+    // again) is done with: the try under way keeps its line and its result.
+    let Some(e) = store.update_if(
+        id,
+        |e| !earlier_try_end(e, record_id),
+        |e| {
+            if !record_id.is_empty() {
+                e.record_id = record_id.to_string();
+            }
+            for q in e.questions.iter_mut().filter(|q| q.answered_by.is_none()) {
+                q.answered_by = Some("timeout".to_string());
+            }
+        },
+    ) else {
+        if store.get(id).is_some() {
+            info!(errand = id, "errand: the end of an earlier try, nothing more to do");
         }
-        for q in e.questions.iter_mut().filter(|q| q.answered_by.is_none()) {
-            q.answered_by = Some("timeout".to_string());
-        }
-    }) else {
         return;
     };
+    store.end_live(id);
     if e.is_final() {
         store.persist().await;
         return;
     }
+    // The try this end belongs to: what comes of it after the result is read
+    // (an await) goes in only while the errand is still on that try.
+    let on = TryOf { attempt: e.attempts, record_id: e.record_id.clone() };
+    let at = Some(&on);
     let w = words(locale::notify_lang());
     let (result, code, case) = match store.cause(id) {
         Some(EndCause::Menu) => (
@@ -6168,26 +6180,67 @@ pub async fn after_call(
             }
         }
     };
-    end_try(cb, store, id, result, code, plan::dials_again(case)).await;
+    end_try(cb, store, id, result, code, plan::dials_again(case), at).await;
+}
+
+/// The end of a call that belongs to an earlier try of `e` than the one under
+/// way (`record_id`: the ended call's record): a record kept in its history,
+/// another call record of this try, or its next try waiting.
+fn earlier_try_end(e: &Errand, record_id: &str) -> bool {
+    let record_id = record_id.trim();
+    (!record_id.is_empty() && e.history.iter().any(|a| a.record_id == record_id))
+        || (!e.record_id.is_empty() && !record_id.is_empty() && e.record_id != record_id)
+        || e.redial_waits()
+}
+
+/// The try a call's end belongs to: its number ([`Errand::attempts`]) and call
+/// record, as they were when the end came in.
+#[derive(Debug, Clone)]
+struct TryOf {
+    attempt: u32,
+    record_id: String,
+}
+
+impl TryOf {
+    /// `e` is still under way on this try.
+    fn holds(&self, e: &Errand) -> bool {
+        !e.is_final() && e.attempts == self.attempt && (self.record_id.is_empty() || e.record_id == self.record_id)
+    }
+}
+
+/// `at`: none, or the errand is still on that try.
+fn on_try(e: &Errand, at: Option<&TryOf>) -> bool {
+    at.is_none_or(|t| t.holds(e))
 }
 
 /// One try of errand `id` is over with `result` (`code`). With "Redial until
 /// answered" on, a try that did not get through (`again`, [plan::GRAB_CASES])
 /// is dialed again [plan::GrabRules::gap] later while the run's window lasts,
 /// and the owner is told nothing until the end; any other end, or with it
-/// off, the errand is over ([`finish`]).
-async fn end_try(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Outcome, code: &str, again: bool) {
-    if let Some(result) = last_try(store, id, result, code, again).await {
-        finish(cb, store, id, result, code).await;
+/// off, the errand is over ([`finish`]). `at`: the try it was (none: the
+/// errand as it is); an errand on another try by now is left alone.
+async fn end_try(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Outcome, code: &str, again: bool, at: Option<&TryOf>) {
+    if let Some(result) = last_try(store, id, result, code, again, at).await {
+        finish(cb, store, id, result, code, at).await;
     }
 }
 
-/// [`end_try`] up to the owner being told: None, it is dialed again later;
-/// else the result it ends with.
-async fn last_try(store: &ErrandStore, id: &str, mut result: Outcome, code: &str, again: bool) -> Option<Outcome> {
+/// [`end_try`] up to the owner being told: None, it is dialed again later
+/// (or the errand moved on to another try meanwhile); else the result it
+/// ends with. The run's window is longer by the time the phone was on its
+/// emergency pause, as [`redial_due`] counts it; the per-minute cap counts
+/// real time.
+async fn last_try(store: &ErrandStore, id: &str, mut result: Outcome, code: &str, again: bool, at: Option<&TryOf>) -> Option<Outcome> {
+    if store.get(id).is_some_and(|e| !e.is_final() && !on_try(&e, at)) {
+        info!(errand = id, code, "errand: on another try by now, this end is left alone");
+        return None;
+    }
     if let Some(e) = store.get(id).filter(|e| again && e.redial && !e.is_final()) {
-        if let Some(at) = e.grab_next_after(&store.dials_to(&e.number), chrono::Utc::now()) {
-            redial_later(store, id, result, code, at).await;
+        let now = chrono::Utc::now();
+        let paused_ms = utc_of(&e.grab_since)
+            .map_or(0, |since| crate::emergency_pause::paused_ms_between(&e.serial, since.timestamp_millis(), now.timestamp_millis()));
+        if let Some(next) = e.grab_next_after_paused(&store.dials_to(&e.number), now, paused_ms) {
+            redial_later(store, id, result, code, next, at).await;
             return None;
         }
         let w = words(locale::notify_lang());
@@ -6205,8 +6258,8 @@ async fn last_try(store: &ErrandStore, id: &str, mut result: Outcome, code: &str
 
 /// Errand `id`'s try did not get through (`result`, `code`): kept in its
 /// history, and the next try dialed at `at` ([`due`]).
-async fn redial_later(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: chrono::DateTime<chrono::Utc>) {
-    let Some(e) = store.update_active(id, |e| next_try(e, result, at.with_timezone(&chrono::Local))) else {
+async fn redial_later(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: chrono::DateTime<chrono::Utc>, of: Option<&TryOf>) {
+    let Some(e) = store.update_if(id, |e| !e.is_final() && on_try(e, of), |e| next_try(e, result, at.with_timezone(&chrono::Local))) else {
         return;
     };
     store.wake();
@@ -6223,22 +6276,26 @@ async fn redial_later(store: &ErrandStore, id: &str, result: Outcome, code: &str
 }
 
 /// The errand is over with `result`: kept, and the owner told.
-async fn finish(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Outcome, code: &str) {
-    if let Some(e) = close(store, id, result, code).await {
+async fn finish(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Outcome, code: &str, at: Option<&TryOf>) {
+    if let Some(e) = close(store, id, result, code, at).await {
         notify(cb, &e).await;
     }
 }
 
 /// [`finish`] but the owner not told yet: the errand as it ended, None when
-/// it was over already.
-async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str) -> Option<Errand> {
+/// it was over already (or, with `at`, is on another try by now).
+async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: Option<&TryOf>) -> Option<Errand> {
     let status = status_of(&result.outcome);
-    let e = store.update_active(id, |e| {
-        e.status = status.to_string();
-        e.call_code = code.to_string();
-        e.queued_at.clear();
-        e.result = Some(result);
-    })?;
+    let e = store.update_if(
+        id,
+        |e| !e.is_final() && on_try(e, at),
+        |e| {
+            e.status = status.to_string();
+            e.call_code = code.to_string();
+            e.queued_at.clear();
+            e.result = Some(result);
+        },
+    )?;
     store.end_live(id);
     store.persist().await;
     info!(errand = id, status, code, "errand over");
@@ -6249,7 +6306,7 @@ async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str) -> Op
 async fn fail(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, code: &str) {
     let w = words(locale::notify_lang());
     let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code).into(), ..Default::default() };
-    finish(cb, store, id, result, code).await;
+    finish(cb, store, id, result, code, None).await;
 }
 
 /// Errand `id`'s call went out on another SIM than its own (`sub_id`,
@@ -6339,13 +6396,13 @@ pub async fn outbound_over(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, 
                 Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].into(), ..Default::default() }
             };
             let case = if spoke { plan::GrabCase::PickedUp } else { plan::GrabCase::NoAnswer };
-            end_try(cb, store, id, result, if spoke { "answered" } else { "no_answer" }, plan::dials_again(case)).await;
+            end_try(cb, store, id, result, if spoke { "answered" } else { "no_answer" }, plan::dials_again(case), None).await;
         }
         // The call ended before it was connected (a busy line, declined):
         // failed, or (redialing) dialed again.
         "ended_early" => {
             let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, "failed").into(), ..Default::default() };
-            end_try(cb, store, id, result, "failed", plan::dials_again(plan::GrabCase::EndedEarly)).await;
+            end_try(cb, store, id, result, "failed", plan::dials_again(plan::GrabCase::EndedEarly), None).await;
         }
         other => fail(cb, store, id, other).await,
     }
@@ -6517,7 +6574,7 @@ impl Env<'_> {
 
 /// Gemini Live can carry an errand's call: AI answering is on and has a key.
 fn ai_can_call(rt: &RuntimeSettings) -> bool {
-    rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()
+    rt.gemini_live_enabled && rt.gemini_key_set()
 }
 
 /// Dial errand `id` (waiting: `queued`) from `pick` now, or have it wait for
@@ -6667,7 +6724,7 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
         }
         code @ ("no_phone" | "send_failed") => {
             let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code).into(), ..Default::default() };
-            end_try(&env.cb(), env.store, id, result, code, plan::dials_again(plan::GrabCase::PhoneTrouble)).await;
+            end_try(&env.cb(), env.store, id, result, code, plan::dials_again(plan::GrabCase::PhoneTrouble), None).await;
         }
         other => fail(&env.cb(), env.store, id, other).await,
     }
@@ -7192,8 +7249,8 @@ async fn redial_due(env: &Env<'_>, home: &str) -> Vec<String> {
             let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown" | "no_sim_for_country") { code_reason(&w, &e.call_code) } else { w.outcomes[4] };
             warn!(errand = e.id.as_str(), code = e.call_code.as_str(), "errand: its window is over");
             let result = Outcome { outcome: "no_answer".into(), summary: why.into(), ..Default::default() };
-            if let Some(result) = last_try(env.store, &e.id, result, "no_answer", true).await {
-                if let Some(over) = close(env.store, &e.id, result, "no_answer").await {
+            if let Some(result) = last_try(env.store, &e.id, result, "no_answer", true, None).await {
+                if let Some(over) = close(env.store, &e.id, result, "no_answer", None).await {
                     notify_in_background(env, &over);
                 }
             }
@@ -7662,7 +7719,7 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         owner_named: !rt.owner_name.trim().is_empty(),
         region: crate::place_habits::for_number(body_str(&body, "number").trim(), &home_region(&rt)),
     };
-    let v = crate::preflight::check(&state.http, crate::preflight::GEMINI_BASE, rt.gemini_api_key.trim(), &task, &known, lang, crate::preflight::MODEL_TIMEOUT).await;
+    let v = crate::preflight::check_keys(&state.http, crate::preflight::GEMINI_BASE, &rt.gemini_keys(), &task, &known, lang, crate::preflight::MODEL_TIMEOUT).await;
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let optional: Vec<Value> = v.optional.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let region = known.region.as_deref().map(|r| r.region.as_str()).unwrap_or("");
@@ -8093,12 +8150,12 @@ mod tests {
         let cb_env = rig.env(vec![]);
         let cb = cb_env.cb();
         rig.on_call("e-none");
-        after_call(&cb, &rig.store, "e-none", "rec-n", "", "", false).await;
+        after_call(&cb, &rig.store, "e-none", "rec-1", "", "", false).await;
         let e = rig.store.get("e-none").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str(), e.result.unwrap().outcome.as_str()), (NO_ANSWER, "no_answer", "no_answer"));
         let menu = rig.on_call("e-menu");
         menu.note_menu(true);
-        after_call(&cb, &rig.store, "e-menu", "rec-m", "對方：查帳單請按1，轉接專人請按9", "", true).await;
+        after_call(&cb, &rig.store, "e-menu", "rec-1", "對方：查帳單請按1，轉接專人請按9", "", true).await;
         let e = rig.store.get("e-menu").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "keypad_menu"));
         assert_eq!(e.result.unwrap().details, "需要按鍵的語音選單");
@@ -8109,7 +8166,7 @@ mod tests {
         assert_eq!(rig.store.cause("e-menu-person"), None);
         let carrier = rig.on_call("e-carrier");
         carrier.note_carrier("您撥的號碼是空號，請查明後再撥");
-        after_call(&cb, &rig.store, "e-carrier", "rec-c", "", "", true).await;
+        after_call(&cb, &rig.store, "e-carrier", "rec-1", "", "", true).await;
         let e = rig.store.get("e-carrier").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "carrier_message"));
         assert!(e.result.unwrap().summary.contains("空號"));
@@ -8641,8 +8698,10 @@ mod tests {
         redialing(&rig, "e-redial-30", "0223456712");
         let ago = |s: i64| stamp_of(chrono::Utc::now() - chrono::Duration::seconds(s));
         rig.store.update("e-redial-30", |e| e.grab_since = ago(20 * 60));
+        // Each try has a call record of its own.
+        let rec = |n: u32| if n == 1 { "rec-e-redial-30".to_string() } else { format!("rec-e-redial-30-{n}") };
         for n in 1..=3u32 {
-            after_call(&cb, &rig.store, "e-redial-30", "rec-e-redial-30", "", "", false).await;
+            after_call(&cb, &rig.store, "e-redial-30", &rec(n), "", "", false).await;
             let e = rig.store.get("e-redial-30").unwrap();
             assert_eq!((e.status.as_str(), e.attempts, e.history.len()), (QUEUED, n + 1, n as usize), "try {n}");
             assert_eq!(notices("e-redial-30"), 0, "try {n}");
@@ -8655,7 +8714,7 @@ mod tests {
         // Ten dials in the last minute: the safety cap holds the next one back.
         let dials: Vec<String> = (0..10).map(|k| ago(50 - k * 4)).collect();
         rig.store.update("e-redial-30", |e| e.dialed_at = dials.clone());
-        after_call(&cb, &rig.store, "e-redial-30", "rec-e-redial-30", "", "", false).await;
+        after_call(&cb, &rig.store, "e-redial-30", &rec(4), "", "", false).await;
         let e = rig.store.get("e-redial-30").unwrap();
         let next = utc_of(&e.redial_at).unwrap();
         assert!(next >= utc_of(&dials[0]).unwrap() + chrono::Duration::seconds(60) - chrono::Duration::milliseconds(5), "{next} {:?}", e.dialed_at);
@@ -8666,13 +8725,97 @@ mod tests {
         });
         // The next try would go out past the 30 minutes: it gives up.
         rig.store.update("e-redial-30", |e| e.grab_since = ago(30 * 60 - 2));
-        after_call(&cb, &rig.store, "e-redial-30", "rec-e-redial-30", "", "", false).await;
+        after_call(&cb, &rig.store, "e-redial-30", &rec(5), "", "", false).await;
         let e = rig.store.get("e-redial-30").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str(), e.attempts, e.history.len()), (NO_ANSWER, "no_answer", 5, 4));
         let r = e.result.unwrap();
         assert_eq!(r.outcome, "no_answer");
         assert!(r.summary.contains("30") && r.summary.contains('5'), "{}", r.summary);
         assert_eq!(notices("e-redial-30"), 1);
+    }
+
+    /// An end that comes in for an earlier try (the owner cancelled and called
+    /// again while its result was read; redialing or not) changes nothing of
+    /// the try under way: its line to the AI stays open and its result is its own.
+    #[tokio::test]
+    async fn the_end_of_an_earlier_try_leaves_the_try_under_way_alone() {
+        let rig = Rig::new();
+        let cb_env = rig.env(vec![]);
+        let cb = cb_env.cb();
+        rig.on_call("e-old-end");
+        let first = TryOf { attempt: 1, record_id: "rec-1".into() };
+        // While try 1's result was read: cancelled and called again, try 2 dials.
+        rig.store.update("e-old-end", |e| {
+            e.history.push(Attempt {
+                attempt: e.attempts,
+                status: CANCELLED.into(),
+                record_id: std::mem::take(&mut e.record_id),
+                ended_at: now_stamp(),
+                ..Default::default()
+            });
+            e.attempts += 1;
+            e.status = DIALING.into();
+        });
+        let done = Outcome { outcome: "done".into(), summary: "訂好了".into(), ..Default::default() };
+        end_try(&cb, &rig.store, "e-old-end", done.clone(), "answered", false, Some(&first)).await;
+        let e = rig.store.get("e-old-end").unwrap();
+        assert_eq!((e.status.as_str(), e.attempts, e.result.is_none()), (DIALING, 2, true), "try 1's result did not land on try 2");
+        assert_eq!(notices("e-old-end"), 0);
+        // Try 1's end again, before and after try 2 is on its call: left alone.
+        after_call(&cb, &rig.store, "e-old-end", "rec-1", "", "", false).await;
+        assert_eq!(rig.store.get("e-old-end").unwrap().status, DIALING);
+        rig.store.attach_call("e-old-end", "rec-2");
+        after_call(&cb, &rig.store, "e-old-end", "rec-1", "", "", false).await;
+        assert!(rig.store.live().get("e-old-end").is_some_and(|l| l.say.is_some()), "try 2's line to the AI is still open");
+        let e = rig.store.get("e-old-end").unwrap();
+        assert_eq!((e.status.as_str(), e.record_id.as_str(), e.result.is_none()), (DIALING, "rec-2", true));
+        // A call record of neither try (not this errand's call): left alone too.
+        after_call(&cb, &rig.store, "e-old-end", "rec-other", "", "", false).await;
+        assert_eq!(rig.store.get("e-old-end").unwrap().status, DIALING);
+        // Try 2's own end goes in, once.
+        let second = TryOf { attempt: 2, record_id: "rec-2".into() };
+        end_try(&cb, &rig.store, "e-old-end", done, "answered", false, Some(&second)).await;
+        let e = rig.store.get("e-old-end").unwrap();
+        assert_eq!((e.status.as_str(), e.call_code.as_str(), e.result.map(|r| r.outcome)), (DONE, "answered", Some("done".to_string())));
+        assert_eq!(notices("e-old-end"), 1);
+        assert!(!first.holds(&rig.store.get("e-old-end").unwrap()) && !second.holds(&rig.store.get("e-old-end").unwrap()), "over: no try holds");
+    }
+
+    /// A redialing errand whose try ends after the phone's emergency pause:
+    /// the paused minutes do not count against its window, as the timer
+    /// counts them ([`redial_due`]); without a pause the same try gives up.
+    #[tokio::test]
+    async fn a_try_that_ends_after_an_emergency_pause_keeps_the_paused_minutes() {
+        use crate::emergency_pause;
+        const MIN: i64 = 60_000;
+        let rig = Rig::new();
+        let cb_env = rig.env(vec![]);
+        let cb = cb_env.cb();
+        let ago = |s: i64| stamp_of(chrono::Utc::now() - chrono::Duration::seconds(s));
+        for (id, number, paused) in [("e-pause-window", "0223459931", true), ("e-pause-none", "0223459932", false)] {
+            let serial = format!("phone-{id}");
+            emergency_pause::clear(&serial);
+            if paused {
+                // Paused from 30 to 10 minutes ago.
+                let now = emergency_pause::now_ms();
+                emergency_pause::pause_at(&serial, now - 10 * MIN, now - 30 * MIN);
+            }
+            redialing(&rig, id, number);
+            rig.store.update(id, |e| {
+                e.serial = serial.clone();
+                e.grab_since = ago(35 * 60);
+            });
+            after_call(&cb, &rig.store, id, &format!("rec-{id}"), "", "", false).await;
+            let e = rig.store.get(id).unwrap();
+            if paused {
+                assert_eq!((e.status.as_str(), e.call_code.as_str(), e.attempts), (QUEUED, REDIAL_WAIT, 2), "{id}: 15 of its 30 minutes are left");
+                assert_eq!(notices(id), 0);
+            } else {
+                assert_eq!((e.status.as_str(), e.call_code.as_str()), (NO_ANSWER, "no_answer"), "{id}: its 30 minutes are over");
+                assert_eq!(notices(id), 1);
+            }
+            emergency_pause::clear(&serial);
+        }
     }
 
     #[tokio::test]
@@ -13387,7 +13530,7 @@ mod tests {
         }
         // Without grab mode, "not open yet" is the result.
         rig.on_call("e-grab-off").caption(true, "我們還沒開放訂位");
-        after_call(&cb, &rig.store, "e-grab-off", "rec-e-grab-off", "對方：我們還沒開放訂位", "", true).await;
+        after_call(&cb, &rig.store, "e-grab-off", "rec-1", "對方：我們還沒開放訂位", "", true).await;
         assert_eq!(rig.store.get("e-grab-off").unwrap().status, DONE);
         // Not "not open yet": only the AI said those words; or the other side
         // said them early and then took the booking (only their last lines count).
@@ -13917,7 +14060,7 @@ mod tests {
             e.redial_at.clear();
             e.grab_since = ago(7 * 60 - 2);
         });
-        after_call(&cb, &rig.store, "e-grab-7", "rec-e-grab-7", "", "", false).await;
+        after_call(&cb, &rig.store, "e-grab-7", "rec-e-grab-7-2", "", "", false).await;
         let e = rig.store.get("e-grab-7").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str()), (NO_ANSWER, "no_answer"));
         let summary = e.result.unwrap().summary;

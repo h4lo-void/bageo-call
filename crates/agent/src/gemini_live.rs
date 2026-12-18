@@ -804,7 +804,7 @@ pub fn persona_system_prompt(
     })
 }
 
-mod key_ring;
+pub(crate) mod key_ring;
 mod kick;
 mod model;
 pub(crate) mod tools;

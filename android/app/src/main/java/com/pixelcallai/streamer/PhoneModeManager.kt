@@ -181,7 +181,8 @@ object PhoneModeManager {
             retryRunnable = null
             if (!isPhoneIdle(ctx) || isSwitching()) return@Runnable
             Log.i(TAG, "retrying failed mode switch to $target")
-            enqueueSwitch(ctx, target, callBusy = false, id = newLocalId(), allowRetry = false) {}
+            // Same id kind as the switch the owner started: Daily Sound keeps app-nodnd-.
+            enqueueSwitch(ctx, target, callBusy = false, id = newModeRequestId(ctx), allowRetry = false) {}
         }
         retryRunnable = task
         mainHandler.postDelayed(task, RETRY_DELAY_MS)
@@ -261,7 +262,7 @@ object PhoneModeManager {
 
     /** Standalone Daily Sound switches use `app-nodnd-` so apply_mode.sh skips global DND and notification muting. */
     fun newModeRequestId(context: Context): String =
-        formatModeRequestId(BuildConfig.STANDALONE && Prefs.isStandaloneDailySound(context))
+        retryModeRequestId(BuildConfig.STANDALONE && Prefs.isStandaloneDailySound(context))
 
     /** The id goes into the request line: letters, digits and dashes only. */
     fun safeId(id: String): String =
@@ -976,6 +977,14 @@ object PhoneModeManager {
  */
 internal fun formatModeRequestId(noDnd: Boolean, suffix: String = UUID.randomUUID().toString()): String =
     if (noDnd) "${PhoneModeManager.LOCAL_ID_PREFIX}nodnd-$suffix" else "${PhoneModeManager.LOCAL_ID_PREFIX}$suffix"
+
+/**
+ * Id an automatic retry of a failed switch must use ([PhoneModeManager.newModeRequestId]):
+ * Daily Sound keeps `app-nodnd-`. A plain local id (`app-` + uuid) drops that flag and the
+ * retry would apply full silent DND.
+ */
+internal fun retryModeRequestId(dailySound: Boolean, suffix: String = UUID.randomUUID().toString()): String =
+    formatModeRequestId(dailySound, suffix)
 
 /**
  * [PhoneModeManager.isPhoneIdle]: no call anywhere. Any sign of a call wins: Bageo sees

@@ -442,8 +442,10 @@ impl ControlRegistry {
             count = clients.len(),
             "control_idle client unregistered"
         );
-        drop(clients);
-        self.forget_phone(serial).await;
+        // Still holding `clients`. A reconnect takes that lock first
+        // ([`Self::register_phone`]), so it cannot land until the old
+        // connection's abilities are forgotten.
+        self.forget_phone_if_gone(&clients, serial).await;
     }
 
     /// Remove `serial` only if it still maps to `sink` (reconnect-safe).
@@ -456,8 +458,10 @@ impl ControlRegistry {
         if ours {
             clients.remove(serial);
             info!(serial, count = clients.len(), "control_idle client unregistered");
-            drop(clients);
-            self.forget_phone(serial).await;
+            // Do not drop `clients` before forgetting. A reconnect in that gap
+            // would write `untrusted` and abilities, and this close would delete
+            // them — an unchecked phone would then look trusted.
+            self.forget_phone_if_gone(&clients, serial).await;
         } else {
             info!(
                 serial,
@@ -510,9 +514,23 @@ impl ControlRegistry {
         control_serials(serial).iter().any(|s| set.contains(s))
     }
 
+    /// Forget `serial` only while `clients` is held and it has no live connection.
+    /// Lock order matches [`Self::register_phone`]: `clients`, then these sets.
+    async fn forget_phone_if_gone(
+        &self,
+        clients: &tokio::sync::MutexGuard<'_, HashMap<String, WsSink>>,
+        serial: &str,
+    ) {
+        if clients.contains_key(serial) {
+            return;
+        }
+        self.forget_phone(serial).await;
+    }
+
     /// A phone went away: it sends no more texts (messages still waiting for its
     /// answer end as [`SmsOutcome::Offline`]) and its abilities are forgotten
-    /// until its next hello.
+    /// until its next hello. Call only while `clients` is held and `serial` is
+    /// already gone from it ([`Self::forget_phone_if_gone`]).
     async fn forget_phone(&self, serial: &str) {
         self.untrusted.lock().await.remove(serial);
         self.sms_capable.lock().await.remove(serial);
@@ -812,11 +830,17 @@ impl ControlRegistry {
     /// (`serial`), when it is connected and proved itself: what goes on in its
     /// call is for that phone. False when it is not there or the send failed.
     pub async fn send_control_json_to(&self, serial: &str, payload: &Value) -> bool {
-        if self.untrusted.lock().await.contains(serial) {
-            return false;
-        }
-        let Some(sink) = self.clients.lock().await.get(serial).cloned() else {
-            return false;
+        // Same lock order as `register_phone`: the connection and its trust are
+        // read together, so a phone swapped in meanwhile is not sent to unproved.
+        let sink = {
+            let clients = self.clients.lock().await;
+            if self.untrusted.lock().await.contains(serial) {
+                return false;
+            }
+            let Some(sink) = clients.get(serial).cloned() else {
+                return false;
+            };
+            sink
         };
         let text = match serde_json::to_string(payload) {
             Ok(t) => t,
@@ -966,12 +990,15 @@ impl ControlRegistry {
             return Ok(false);
         }
 
-        send_ws_json(&sink, payload)
-            .await
-            .with_context(|| format!("send place_call serial={serial} task_id={task_id}"))?;
-
         let call_id = session.call_id.clone();
-        self.register_callback_session(task_id, call_id, session).await;
+        // Before the phone can answer. On loopback, place_call_failed / ack /
+        // outbound_ready otherwise arrives first and is dropped ("no session"),
+        // and the dial stays Dialing until it times out.
+        self.register_callback_session(task_id, call_id.clone(), session).await;
+        if let Err(e) = send_ws_json(&sink, payload).await {
+            self.forget_callback_session_if(task_id, &call_id).await;
+            return Err(e).with_context(|| format!("send place_call serial={serial} task_id={task_id}"));
+        }
 
         info!(
             task_id,
@@ -1028,13 +1055,34 @@ impl ControlRegistry {
             info!(task_id, serial, "place_call: not sent, Bageo is ending for its update");
             return Ok(false);
         }
-        send_ws_json(&sink, payload)
-            .await
-            .with_context(|| format!("send place_call serial={serial} task_id={task_id}"))?;
         let call_id = session.call_id.clone();
-        self.register_callback_session(task_id, call_id, session).await;
+        // Same as dispatch_phone_callback: the session exists before the phone
+        // can answer, and a failed send drops only this call_id.
+        self.register_callback_session(task_id, call_id.clone(), session).await;
+        if let Err(e) = send_ws_json(&sink, payload).await {
+            self.forget_callback_session_if(task_id, &call_id).await;
+            return Err(e).with_context(|| format!("send place_call serial={serial} task_id={task_id}"));
+        }
         info!(task_id, serial, sub_id = ?sub_id, number_len = number.len(), "place_call dispatched on its phone");
         Ok(true)
+    }
+
+    /// Drop `task_id`'s session only when it is still this `call_id`. A send that
+    /// failed must not remove a newer dial that replaced it.
+    async fn forget_callback_session_if(&self, task_id: &str, call_id: &str) {
+        let mut sessions = self.sessions.lock().await;
+        let same = sessions.get(task_id).is_some_and(|s| s.call_id == call_id);
+        if !same {
+            return;
+        }
+        let Some(old) = sessions.remove(task_id) else {
+            return;
+        };
+        drop(sessions);
+        if !old.call_id.is_empty() {
+            self.call_index.lock().await.remove(&old.call_id);
+        }
+        self.session_order.lock().await.retain(|id| id != task_id);
     }
 
     async fn register_callback_session(&self, task_id: &str, call_id: String, session: CallbackSession) {
@@ -2213,5 +2261,175 @@ mod tests {
         assert!(kept.fulfill_error.is_none());
         assert!(!kept.events.iter().any(|e| e == "callback_place_call_failed"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The phone can answer before `send` returns. The session is registered
+    /// first, so the answer is applied. A send that fails drops only that call.
+    #[tokio::test]
+    async fn a_phone_reply_during_place_call_is_applied_and_a_failed_send_is_rolled_back() {
+        let reg = ControlRegistry::default();
+        let root = std::env::temp_dir().join(format!("bageo-cb-race-{}", Uuid::new_v4()));
+        let tasks = TaskStore::new(root.clone());
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        reg.register_client("pixel-race".into(), sink).await;
+
+        let reg2 = reg.clone();
+        let tasks2 = tasks.clone();
+        let reader = tokio::spawn(async move {
+            let msg = test_socket::next_json(&mut phone, Duration::from_secs(3)).await.expect("place_call");
+            let failed = json!({
+                "type": "place_call_failed",
+                "reason": "radio_off",
+                "call_id": msg["call_id"],
+                "task_id": msg["task_id"],
+            });
+            reg2.handle_phone_event(&failed, tasks2.as_ref()).await;
+            msg
+        });
+        assert!(reg.try_dispatch_on("task-race", "+12025550199", "pixel-race", None, true).await.unwrap());
+        let msg = reader.await.unwrap();
+        let session = reg.callback_session_for("task-race", "").await.unwrap();
+        assert_eq!(session.phase, CallbackPhase::Failed, "the failure arrived during send and must not be dropped");
+        assert_eq!(session.call_id, msg["call_id"].as_str().unwrap());
+
+        // The other route, and outbound_ready, the same way.
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        reg.register_client("pixel-race-ack".into(), sink).await;
+        reg.set_phone_sim_countries("pixel-race-ack", vec!["us".into()]).await;
+        let reg2 = reg.clone();
+        let tasks2 = tasks.clone();
+        let reader = tokio::spawn(async move {
+            let msg = test_socket::next_json(&mut phone, Duration::from_secs(3)).await.expect("place_call");
+            let ready = json!({
+                "type": "outbound_ready",
+                "call_id": msg["call_id"],
+                "task_id": msg["task_id"],
+            });
+            reg2.handle_phone_event(&ready, tasks2.as_ref()).await;
+            msg
+        });
+        let wl = vec!["+12025550198".to_string()];
+        assert!(reg
+            .try_dispatch_phone_callback("task-race-ready", "+12025550198", "pixel-race-ack", &wl)
+            .await
+            .unwrap());
+        let msg = reader.await.unwrap();
+        let session = reg.callback_session_for("task-race-ready", "").await.unwrap();
+        assert_eq!(session.phase, CallbackPhase::Connected);
+        assert_eq!(session.call_id, msg["call_id"].as_str().unwrap());
+
+        // A failed send removes the session it just registered.
+        let (dead, phone) = test_socket::phone_socket().await;
+        reg.register_client("pixel-race-dead".into(), dead.clone()).await;
+        drop(phone);
+        let mut send_failed = false;
+        for _ in 0..30 {
+            if send_ws_json(&dead, json!({"type": "ping"})).await.is_err() {
+                send_failed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(send_failed, "a closed control socket must reject a send");
+        let err = reg.try_dispatch_on("task-race-dead", "+12025550197", "pixel-race-dead", None, true).await;
+        assert!(err.is_err(), "place_call must fail when the phone is gone");
+        assert!(reg.callback_session_for("task-race-dead", "").await.is_none(), "a failed send leaves no session");
+
+        // A newer dial's call_id is not the one that failed: it stays.
+        let mut kept = CallbackSession::new("task-race-dead", "+12025550197");
+        kept.call_id = "cid-newer".into();
+        kept.phase = CallbackPhase::Dialing;
+        reg.register_callback_session("task-race-dead", "cid-newer".into(), kept).await;
+        reg.forget_callback_session_if("task-race-dead", "cid-old").await;
+        assert_eq!(reg.callback_session_for("task-race-dead", "").await.unwrap().call_id, "cid-newer");
+        reg.forget_callback_session_if("task-race-dead", "cid-newer").await;
+        assert!(reg.callback_session_for("task-race-dead", "").await.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Closing the live socket forgets trust and abilities. Closing a stale
+    /// socket, or reconnecting while the old one closes, must not.
+    #[tokio::test]
+    async fn a_reconnect_keeps_the_new_connections_trust_and_abilities() {
+        let reg = ControlRegistry::default();
+        let serial = "pixel-reconn";
+        let (old, _) = test_socket::phone_socket().await;
+        reg.register_phone(serial.into(), old.clone(), false).await;
+        reg.set_supports_sms(serial, true).await;
+        reg.set_supports_reject(serial, true).await;
+        let (live, _) = test_socket::phone_socket().await;
+        reg.register_phone(serial.into(), live.clone(), false).await;
+        reg.set_supports_sms(serial, true).await;
+        reg.set_supports_reject(serial, true).await;
+        // The old socket closing must not wipe the new connection.
+        // can_send_sms is false while untrusted; the sets themselves must stay.
+        reg.unregister_client_sink(serial, &old).await;
+        assert!(reg.supports_reject(serial).await);
+        assert!(reg.sms_capable.lock().await.contains(serial));
+        assert!(reg.untrusted.lock().await.contains(serial));
+        assert!(!reg.try_dispatch_on("task-reconn-stale", "+12025550196", serial, None, true).await.unwrap(), "still untrusted");
+
+        // The live socket closing does forget them.
+        reg.unregister_client_sink(serial, &live).await;
+        assert!(!reg.supports_reject(serial).await);
+        assert!(!reg.can_send_sms(serial).await);
+
+        // A reconnect that lands while the old close forgets must stay untrusted,
+        // with the abilities its own hello set.
+        for i in 0..4 {
+            let (old, _) = test_socket::phone_socket().await;
+            reg.register_phone(serial.into(), old.clone(), false).await;
+            reg.set_supports_sms(serial, true).await;
+            reg.set_supports_reject(serial, true).await;
+            let reg2 = reg.clone();
+            let old2 = old.clone();
+            let closing = tokio::spawn(async move {
+                reg2.unregister_client_sink(serial, &old2).await;
+            });
+            tokio::task::yield_now().await;
+            let (new_sink, _) = test_socket::phone_socket().await;
+            reg.register_phone(serial.into(), new_sink, false).await;
+            reg.set_supports_sms(serial, true).await;
+            reg.set_supports_reject(serial, true).await;
+            closing.await.unwrap();
+            assert!(reg.supports_reject(serial).await, "iter {i}: abilities wiped");
+            assert!(reg.sms_capable.lock().await.contains(serial), "iter {i}: sms ability wiped");
+            assert!(reg.untrusted.lock().await.contains(serial), "iter {i}: untrusted phone promoted");
+            assert!(
+                !reg.try_dispatch_on(&format!("task-reconn-{i}"), "+12025550196", serial, None, true).await.unwrap(),
+                "iter {i}: untrusted phone was dialed"
+            );
+            reg.unregister_client(serial).await;
+        }
+    }
+
+    /// A send reads the connection and its trust under one lock: an unproved
+    /// phone that reconnects while the send waits is never sent to.
+    #[tokio::test]
+    async fn a_send_never_reaches_an_unproved_reconnect() {
+        let reg = ControlRegistry::default();
+        let serial = "pixel-send-toctou";
+        let (proved, mut proved_phone) = test_socket::phone_socket().await;
+        reg.register_phone(serial.into(), proved, true).await;
+        assert!(reg.send_control_json_to(serial, &serde_json::json!({"type": "probe"})).await);
+        assert_eq!(
+            test_socket::next_json(&mut proved_phone, Duration::from_secs(2)).await.map(|v| v["type"].clone()),
+            Some(Value::from("probe"))
+        );
+
+        let (unproved, mut unproved_phone) = test_socket::phone_socket().await;
+        let mut clients = reg.clients.lock().await;
+        let reg2 = reg.clone();
+        let send = tokio::spawn(async move {
+            reg2.send_control_json_to(serial, &serde_json::json!({"type": "probe"})).await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // What `register_phone(.., false)` does while it holds `clients`.
+        reg.untrusted.lock().await.insert(serial.to_string());
+        clients.insert(serial.to_string(), unproved);
+        drop(clients);
+        assert!(!send.await.unwrap(), "sent to a phone that did not prove itself");
+        assert!(test_socket::next_json(&mut unproved_phone, Duration::from_millis(200)).await.is_none());
+        reg.unregister_client(serial).await;
     }
 }

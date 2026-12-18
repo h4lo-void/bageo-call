@@ -7,7 +7,8 @@
 //! chat, can go ahead, within the time limit and once. Several can wait in
 //! one chat, each under its own code. A card nobody in the chat asked for
 //! (an MCP client's) is settled only by the button, which carries the whole
-//! code.
+//! code; when it asked questions, a reply to the bot may answer them
+//! ([Confirmations::take_gapped_mcp]) and the card comes again for the button.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -223,6 +224,32 @@ impl Confirmations {
             return None;
         }
         let (code, job) = set.live.into_iter().next()?;
+        remove_code(&mut open, &code);
+        Some(job)
+    }
+
+    /// How many live errand cards from an MCP client wait in this chat with
+    /// questions ([is_gapped]).
+    pub fn live_gapped_mcp(&self, chat: &str) -> usize {
+        let open = self.open();
+        open.get(chat).map_or(0, |cards| cards.values().filter(|p| is_mcp(p) && is_gapped(&p.job) && p.at.elapsed() <= self.ttl).count())
+    }
+
+    /// The one errand card from an MCP client in this chat that asked
+    /// questions, taken (from every chat it waits in) so a reply can answer
+    /// them; the caller puts it back as an MCP card, for the button. None
+    /// unless exactly one such card is live here.
+    pub fn take_gapped_mcp(&self, chat: &str) -> Option<Job> {
+        let mut open = self.open();
+        let (code, job) = {
+            let cards = open.get(chat)?;
+            let mut live = cards.iter().filter(|(_, p)| is_mcp(p) && is_gapped(&p.job) && p.at.elapsed() <= self.ttl);
+            let (code, p) = live.next()?;
+            if live.next().is_some() {
+                return None;
+            }
+            (code.clone(), p.job.clone())
+        };
         remove_code(&mut open, &code);
         Some(job)
     }
@@ -485,6 +512,30 @@ mod tests {
         assert_eq!(c.take("chat", "42", Some(&owner)), None, "the reply used the owner's card");
         assert_eq!(c.take("chat", "1", Some(&mcp)), Some(gapped("問營業時間")), "the MCP card is still there");
         assert_eq!(c.take("chat", "42", Some(&plain)), Some(job()), "the other owner card was not replaced");
+    }
+
+    #[test]
+    fn a_reply_may_take_the_one_mcp_card_that_asked_questions_and_nothing_else() {
+        let c = Confirmations::new(Duration::from_secs(60));
+        // An MCP card without questions, or a card of the owner's: not one.
+        c.ask("chat", ANY_SENDER, job()).unwrap();
+        c.ask("chat", "42", gapped("訂位")).unwrap();
+        assert_eq!((c.live_gapped_mcp("chat"), c.take_gapped_mcp("chat")), (0, None));
+        // One MCP card with questions, in two chats: taken from both.
+        let code = c.ask_many(&["chat".into(), "other".into()], ANY_SENDER, gapped("問營業時間")).unwrap();
+        assert_eq!(c.live_gapped_mcp("chat"), 1);
+        assert_eq!(c.take_gapped_mcp("chat"), Some(gapped("問營業時間")));
+        assert_eq!(c.take("other", "7", Some(&code)), None, "used once, everywhere");
+        assert_eq!(c.take_gapped_mcp("chat"), None);
+        // Two of them: a reply must not choose.
+        c.ask("two", ANY_SENDER, gapped("a")).unwrap();
+        c.ask("two", ANY_SENDER, gapped("b")).unwrap();
+        assert_eq!((c.live_gapped_mcp("two"), c.take_gapped_mcp("two")), (2, None));
+        // Expired: not taken.
+        let c = Confirmations::new(Duration::ZERO);
+        c.ask("late", ANY_SENDER, gapped("a")).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!((c.live_gapped_mcp("late"), c.take_gapped_mcp("late")), (0, None));
     }
 
     #[test]

@@ -2763,7 +2763,7 @@ fn setup_missing(rt: &RuntimeSettings, eff: &Settings) -> Vec<&'static str> {
     if !rt.gemini_live_enabled {
         out.push("ai_off");
     }
-    if rt.gemini_api_key.trim().is_empty() {
+    if !rt.gemini_key_set() {
         out.push("gemini_key");
     }
     if rt.owner_name.trim().is_empty() {
@@ -3164,7 +3164,7 @@ async fn health_full(state: &AppState) -> Value {
     body.insert("gemini_live_enabled".into(), json!(rt.gemini_live_enabled));
     body.insert(
         "gemini_live_ready".into(),
-        json!(rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()),
+        json!(rt.gemini_live_enabled && rt.gemini_key_set()),
     );
     body.insert(
         "gemini_live_model".into(),
@@ -3657,7 +3657,7 @@ async fn handle_control_idle_ws(
                                 "incoming serial={serial} caller={} AI cannot answer (on={} key_set={}) → owner_pickup=true",
                                 urgent_call::masked(&caller),
                                 rt.gemini_live_enabled,
-                                !rt.gemini_api_key.trim().is_empty()
+                                rt.gemini_key_set()
                             );
                             continue;
                         }
@@ -6350,7 +6350,7 @@ const PREWARM_WATCH_MARGIN: Duration = Duration::from_millis(700);
 
 /// There is an AI to answer with: Gemini on, with a key (as the pickup checks).
 fn ai_can_answer(rt: &RuntimeSettings) -> bool {
-    rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()
+    rt.gemini_live_enabled && rt.gemini_key_set()
 }
 
 /// `answer_plan` that rings the owner on the phone: the AI does not answer.
@@ -6961,7 +6961,7 @@ fn start_ring_prewarm(
         || !rt.persona_flow_active()
         || !state.settings.agent_mode.is_transfer()
         || !rt.gemini_live_enabled
-        || rt.gemini_api_key.trim().is_empty()
+        || !rt.gemini_key_set()
         || cid_route_on_hello(
             serial,
             caller_id,
@@ -7222,7 +7222,7 @@ fn start_gemini_connect_at_answer(
         info!("ConnectAtAnswer skipped for stale media call serial={serial}");
         return;
     }
-    let use_gemini = rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty();
+    let use_gemini = rt.gemini_live_enabled && rt.gemini_key_set();
     if !use_gemini {
         info!("ConnectAtAnswer skip serial={serial} (Gemini off or no key)");
         return;
@@ -9363,7 +9363,12 @@ fn ai_talk_tg_summary_now(
     // The AI's call-back with an appointment's answer: no appointment and no
     // calendar suggestion from it, its own title, its result for the task.
     let ai_callback = appointments::is_ai_callback(&record.events);
-    let callback_task = if ai_callback { appointments::take_call_task(&call_id) } else { None };
+    // With the `place_call` id of the round this call was: a late summary must
+    // not end the task's next round.
+    let (callback_task, callback_round) = match ai_callback.then(|| appointments::take_call_round(&call_id)).flatten() {
+        Some((task_id, round)) => (Some(task_id), round),
+        None => (None, String::new()),
+    };
     // An errand's call: its own result and notification ([`errands::after_call`]).
     let errand_call = errands::is_errand_record(&record.events);
     let errand_store = state.errands.clone();
@@ -9875,7 +9880,7 @@ fn ai_talk_tg_summary_now(
             if errand_call {
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
             }
-            appointments::callback_call_over(&ctx, task_id, callee_answered).await;
+            appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
         // Last, so a slow translation or calendar suggestion holds up nothing and
         // their one write comes after every other write to these notes (the
@@ -14274,7 +14279,14 @@ mod access_and_whitelist_tests {
         rt.gemini_api_key = "test-key".into();
         assert!(ai_can_answer(&rt));
         rt.gemini_api_key = "  ".into();
+        rt.gemini_api_keys_backup.clear();
         assert!(!ai_can_answer(&rt), "no key");
+        assert!(setup_missing(&rt, &rt.effective(&Settings::from_env())).contains(&"gemini_key"));
+        // A backup key with the main key left empty: the AI answers on it.
+        rt.gemini_api_keys_backup = vec!["test-backup-key".into()];
+        assert!(ai_can_answer(&rt), "a backup key alone");
+        assert!(!setup_missing(&rt, &rt.effective(&Settings::from_env())).contains(&"gemini_key"));
+        rt.gemini_api_keys_backup.clear();
         rt.gemini_api_key = "test-key".into();
         rt.gemini_live_enabled = false;
         assert!(!ai_can_answer(&rt), "AI off");

@@ -3321,10 +3321,11 @@ fn clip_chars(s: &str, max: usize) -> String {
 
 /// Read an uploaded file's contacts. Vcard, CSV / TSV, text and the tables
 /// of Excel and Word files are read here (on a worker thread); PDF, pictures,
-/// and text or tables in which nothing was found go to Gemini (`api_key`
-/// empty: [`ImportError::NeedKey`] for what only Gemini reads).
-pub async fn read_file(http: &reqwest::Client, api_key: &str, file_name: &str, bytes: &[u8]) -> Result<ImportRead, ImportError> {
-    read_file_at(http, GEMINI_BASE, api_key, file_name, bytes, home_region().as_deref()).await
+/// and text or tables in which nothing was found go to Gemini (`api_keys`: the
+/// main key, then the backup keys, on at once to the next when one reaches
+/// its limit or is refused; none: [`ImportError::NeedKey`] for what only Gemini reads).
+pub async fn read_file(http: &reqwest::Client, api_keys: &[String], file_name: &str, bytes: &[u8]) -> Result<ImportRead, ImportError> {
+    read_file_with(http, GEMINI_BASE, api_keys, file_name, bytes, home_region().as_deref()).await
 }
 
 /// What reading a file here gave: its contacts, or what to ask Gemini.
@@ -3414,10 +3415,22 @@ async fn on_worker<T: Send + 'static>(f: impl FnOnce() -> Result<T, ImportError>
     }
 }
 
+#[cfg(test)]
 async fn read_file_at(
     http: &reqwest::Client,
     base: &str,
     api_key: &str,
+    file_name: &str,
+    bytes: &[u8],
+    region: Option<&str>,
+) -> Result<ImportRead, ImportError> {
+    read_file_with(http, base, &[api_key.to_string()], file_name, bytes, region).await
+}
+
+async fn read_file_with(
+    http: &reqwest::Client,
+    base: &str,
+    api_keys: &[String],
     file_name: &str,
     bytes: &[u8],
     region: Option<&str>,
@@ -3428,14 +3441,16 @@ async fn read_file_at(
     if bytes.len() > IMPORT_MAX_BYTES {
         return Err(ImportError::TooLarge);
     }
-    let key = api_key.trim().to_string();
-    let has_key = !key.is_empty();
+    let has_key = api_keys.iter().any(|k| !k.trim().is_empty());
     let (name, data, reg) = (file_name.to_string(), bytes.to_vec(), region.map(str::to_string));
     let (format, input) = match on_worker(move || read_local(&name, &data, has_key, reg.as_deref())).await? {
         Local::Read(read) => return Ok(read),
         Local::Ai(format, input) => (format, input),
     };
-    let drafts = ai_extract_at(http, base, &key, &input).await.map_err(ImportError::Ai)?;
+    let input = &input;
+    let drafts = crate::gemini_live::key_ring::with_keys(api_keys, "contacts import", |key| async move { ai_extract_at(http, base, &key, input).await })
+        .await
+        .map_err(ImportError::Ai)?;
     let reg = region.map(str::to_string);
     on_worker(move || Ok(finish(format, true, Parsed { drafts, skipped: 0 }, "ai", reg.as_deref()))).await
 }
@@ -3563,7 +3578,7 @@ async fn ai_extract_at(http: &reqwest::Client, base: &str, key: &str, input: &Ai
             continue;
         }
         if !status.is_success() {
-            bail!("Gemini answered {status}: {}", clip_chars(&text.replace('\n', " "), 200));
+            bail!("Gemini answered status {status}: {}", clip_chars(&text.replace('\n', " "), 200));
         }
         return parse_ai_answer(&text);
     }
@@ -3849,7 +3864,7 @@ async fn import_contacts(State(state): State<CallsState>, headers: HeaderMap, Qu
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "send the file name (URL-encoded) in X-Filename");
     };
     let rt = state.settings_store.snapshot();
-    match read_file(&state.http, &rt.gemini_api_key, &name, &body).await {
+    match read_file(&state.http, &rt.gemini_keys(), &name, &body).await {
         Ok(read) => {
             info!(
                 format = read.format,
@@ -3880,14 +3895,24 @@ async fn import_contacts(State(state): State<CallsState>, headers: HeaderMap, Qu
         ),
         Err(ImportError::NeedKey) => api_error(StatusCode::BAD_REQUEST, "need_gemini_key", "reading this kind of file needs the Gemini API key"),
         Err(ImportError::Ai(e)) => {
-            warn!("contacts import: Gemini could not read {name:?}: {e:#}");
-            api_error(StatusCode::BAD_GATEWAY, "ai_failed", format!("{e:#}"))
+            // Any Gemini key (a backup one too) an error quotes is never logged or sent.
+            let why = unkeyed(format!("{e:#}"), &rt.gemini_keys());
+            warn!("contacts import: Gemini could not read {name:?}: {why}");
+            api_error(StatusCode::BAD_GATEWAY, "ai_failed", why)
         }
         Err(ImportError::Failed(e)) => {
             warn!("contacts import: reading {name:?} failed: {e:#}");
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "import_failed", format!("{e:#}"))
         }
     }
+}
+
+/// `text` with every non-empty key in `keys` shown as `***`.
+fn unkeyed(text: String, keys: &[String]) -> String {
+    keys.iter()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+        .fold(text, |t, k| t.replace(k, "***"))
 }
 
 /// `GET /api/contacts/export.vcf`: every contact as a vCard 3.0 file.
@@ -3922,6 +3947,19 @@ mod tests {
     const ALL_WHO: [TransferWho; 3] = [TransferWho::Whitelist, TransferWho::Contact, TransferWho::Stranger];
 
     const TW: Option<&str> = Some("tw");
+
+    /// A Gemini error that quotes a key (the main one or a backup one) is shown
+    /// and logged without it; an empty key changes nothing.
+    #[test]
+    fn an_import_error_never_shows_a_gemini_key() {
+        let keys = vec!["test-fake-main-key-0030".to_string(), "test-fake-backup-key-0031".to_string(), String::new(), " ".to_string()];
+        let e = anyhow::anyhow!("request to models/x?key=test-fake-backup-key-0031 failed").context("gemini (key test-fake-main-key-0030)");
+        let why = unkeyed(format!("{e:#}"), &keys);
+        assert!(!why.contains("test-fake-main-key-0030") && !why.contains("test-fake-backup-key-0031"), "{why}");
+        assert_eq!(why, "gemini (key ***): request to models/x?key=*** failed");
+        assert_eq!(unkeyed("no key here".into(), &keys), "no key here");
+        assert_eq!(unkeyed("no key here".into(), &[]), "no key here");
+    }
 
     fn draft(name: &str, phones: &[&str], note: &str) -> Draft {
         Draft { name: name.into(), phones: phones.iter().map(|p| p.to_string()).collect(), note: note.into(), source: String::new(), kind: String::new() }
@@ -4955,6 +4993,73 @@ mod tests {
         // A vCard file with any name.
         let read = read_file_at(&http, base, "", "export.txt", b"BEGIN:VCARD\nFN:A\nTEL:0912000021\nEND:VCARD\n", TW).await.unwrap();
         assert_eq!((read.format, read.drafts.len()), ("vcf", 1));
+    }
+
+    /// A stand-in for Gemini: `refused` (status, body) to the key `bad`, the
+    /// contacts to any other; the keys it was asked with, in order.
+    async fn keyed_gemini(bad: String, refused: (u16, &'static str)) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let good = json!({"candidates": [{"content": {"parts": [{"text": "[{\"name\":\"Sam Example\",\"phones\":[\"0912000031\"]}]"}]}}]}).to_string();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (bad, good, log) = (bad.to_lowercase(), good.clone(), log.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    let head = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break head;
+                            }
+                        }
+                    };
+                    let key = head.lines().find_map(|l| l.strip_prefix("x-goog-api-key:")).map(|v| v.trim().to_string()).unwrap_or_default();
+                    log.lock().unwrap().push(key.clone());
+                    let (status, body) = if key == bad { (refused.0, refused.1.to_string()) } else { (200, good) };
+                    let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// A picture of contacts: the main key at its limit, the backup key reads it
+    /// at once. Another failure (the service down) does not try the backup.
+    #[tokio::test]
+    async fn a_contacts_file_goes_on_with_a_backup_key_when_the_main_key_is_at_its_limit() {
+        let http = reqwest::Client::new();
+        let photo: [u8; 6] = [0xff, 0xd8, 0xff, 0xe0, 0, 0];
+        for (refused, moves) in [
+            ((429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), true),
+            ((500, r#"{"error":{"code":500,"status":"INTERNAL"}}"#), false),
+        ] {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let keys = vec![format!("test-ct-main-{id}"), format!("test-ct-backup-{id}")];
+            let (base, seen) = keyed_gemini(keys[0].clone(), refused).await;
+            let read = read_file_with(&http, &base, &keys, "photo.jpg", &photo, TW).await;
+            let asked = seen.lock().unwrap().clone();
+            if moves {
+                let read = read.unwrap_or_else(|e| panic!("{refused:?}: {e:?}"));
+                assert_eq!((read.ai, read.drafts.len()), (true, 1));
+                assert_eq!(asked, [keys[0].to_lowercase(), keys[1].to_lowercase()]);
+            } else {
+                assert!(matches!(read, Err(ImportError::Ai(_))), "{refused:?}");
+                assert_eq!(asked, [keys[0].to_lowercase()], "{refused:?}: not the key's, no other key");
+            }
+        }
     }
 
     #[test]

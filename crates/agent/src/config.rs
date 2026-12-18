@@ -345,6 +345,9 @@ pub struct Settings {
     pub summary_model: String,
     /// Gemini API key: the summary falls back to it when nothing else is set.
     pub gemini_api_key: SecretString,
+    /// More Gemini keys, in order, used at once when the key in use reaches
+    /// its limit or is refused (runtime settings only; never printed).
+    pub gemini_api_keys_backup: Vec<SecretString>,
     /// When set, phones must connect with `/ws?token=<this>` (`DEVICE_TOKEN`).
     /// Needed once the agent listens beyond this machine (Wi-Fi phones).
     pub device_token: String,
@@ -512,6 +515,7 @@ impl Settings {
             summary_api_base: env_or("SUMMARY_API_BASE", ""),
             summary_model: env_or("SUMMARY_MODEL", ""),
             gemini_api_key: env_or("GEMINI_API_KEY", "").into(),
+            gemini_api_keys_backup: Vec::new(),
             device_token: env_or("DEVICE_TOKEN", ""),
             phone_wifi_port: if let Some(o) = EMBEDDED_OVERRIDES.get() {
                 o.port.wrapping_add(1)
@@ -519,6 +523,19 @@ impl Settings {
                 env_parse("PHONE_WIFI_PORT", env_parse("AGENT_PORT", 8787u16).wrapping_add(1))
             },
         }
+    }
+
+    /// The Gemini keys in the order they are tried: the main key, then the
+    /// backup keys; each once, none empty.
+    pub fn gemini_keys(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::with_capacity(1 + self.gemini_api_keys_backup.len());
+        for k in std::iter::once(&self.gemini_api_key).chain(self.gemini_api_keys_backup.iter()) {
+            let k = k.trim();
+            if !k.is_empty() && !out.iter().any(|o| o == k) {
+                out.push(k.to_string());
+            }
+        }
+        out
     }
 
     pub fn trtc(&self) -> crate::trtc::TrtcSettings {

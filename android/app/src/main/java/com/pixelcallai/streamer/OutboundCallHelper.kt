@@ -47,14 +47,21 @@ object OutboundCallHelper {
             }
         }
 
+        val callPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+            PackageManager.PERMISSION_GRANTED
         if (defaultDialer) {
             try {
                 val telecom = context.getSystemService(TelecomManager::class.java)
-                val extras = Bundle()
-                if (account != null) extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
-                telecom?.placeCall(uri, extras)
-                Log.i(TAG, "TelecomManager.placeCall ok call_id=$callId len=${cleaned.length}")
-                return true
+                if (outboundStep(defaultDialer = true, telecomPresent = telecom != null, callPhoneGranted = callPhone) ==
+                    OutboundStep.TELECOM && telecom != null
+                ) {
+                    val extras = Bundle()
+                    if (account != null) extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
+                    telecom.placeCall(uri, extras)
+                    Log.i(TAG, "TelecomManager.placeCall ok call_id=$callId len=${cleaned.length}")
+                    return true
+                }
+                Log.w(TAG, "TelecomManager unavailable — trying ACTION_CALL call_id=$callId")
             } catch (e: SecurityException) {
                 Log.w(TAG, "TelecomManager.placeCall denied call_id=$callId: ${e.message}")
             } catch (e: Exception) {
@@ -67,8 +74,8 @@ object OutboundCallHelper {
             )
         }
 
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE)
-            != PackageManager.PERMISSION_GRANTED
+        if (outboundStep(defaultDialer = false, telecomPresent = false, callPhoneGranted = callPhone) !=
+            OutboundStep.ACTION_CALL
         ) {
             Log.w(TAG, "CALL_PHONE not granted call_id=$callId")
             return false
@@ -103,3 +110,17 @@ object OutboundCallHelper {
         }
     }
 }
+
+/** Where [OutboundCallHelper.placeCall] sends the dial. A missing TelecomManager is not success. */
+internal enum class OutboundStep { TELECOM, ACTION_CALL, REFUSE }
+
+/**
+ * Default dialer with a TelecomManager uses placeCall. No manager (or not the dialer) falls
+ * through to ACTION_CALL when CALL_PHONE is granted, otherwise the dial is refused.
+ */
+internal fun outboundStep(defaultDialer: Boolean, telecomPresent: Boolean, callPhoneGranted: Boolean): OutboundStep =
+    when {
+        defaultDialer && telecomPresent -> OutboundStep.TELECOM
+        callPhoneGranted -> OutboundStep.ACTION_CALL
+        else -> OutboundStep.REFUSE
+    }

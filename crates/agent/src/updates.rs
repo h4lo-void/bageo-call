@@ -405,10 +405,11 @@ fn bageo_item(latest: &str, kind: InstallKind, program: bool) -> Option<Value> {
 
 /// Newer data this Bageo takes.
 fn data_item(d: &DataSeen, in_use: Versions) -> Option<Value> {
-    if update_pack::compare(d.versions, in_use).is_err() || !pack_update::bageo_at_least(&d.min_bageo) {
+    let newer = update_pack::compare(d.versions, in_use).ok()?;
+    if !pack_update::bageo_at_least(&d.min_bageo) {
         return None;
     }
-    let v = top_version(d.versions);
+    let v = newer.top(d.versions);
     Some(json!({ "id": format!("data@{v}"), "kind": "data", "version": v, "action": "update" }))
 }
 
@@ -810,15 +811,22 @@ struct DismissRequest {
 
 /// The settings patch that closes `ids`: a downloadable language
 /// (`lang-<code>`) goes with the console's language pack offers, anything
-/// else to the closed update notices; ids no notice has are left out, and
-/// past [DISMISS_MAX] valid ones the rest. None when nothing changes.
-fn dismiss_patch(rt: &RuntimeSettings, ids: &[String]) -> Option<Value> {
+/// else to the closed update notices; ids no notice has (not among `offered`,
+/// the notices the cache offers now) are left out, and past [DISMISS_MAX]
+/// valid ones the rest. Each list keeps at most
+/// [crate::settings_store::DISMISSED_UPDATES_MAX] ids, the oldest dropped
+/// first. None when nothing changes.
+fn dismiss_patch(rt: &RuntimeSettings, ids: &[String], offered: &[String]) -> Option<Value> {
     let (mut packs, mut updates) = (rt.dismissed_pack_prompts.clone(), rt.dismissed_updates.clone());
-    for id in ids.iter().filter(|id| crate::settings_store::dismissed_update_id_ok(id)).take(DISMISS_MAX) {
+    for id in ids.iter().filter(|id| crate::settings_store::dismissed_update_id_ok(id) && offered.contains(id)).take(DISMISS_MAX) {
         let list = if is_lang_offer(id) && matches!(job_of(id), Some(Job::Lang(_))) { &mut packs } else { &mut updates };
         if !list.contains(id) {
             list.push(id.clone());
         }
+    }
+    for list in [&mut packs, &mut updates] {
+        let extra = list.len().saturating_sub(crate::settings_store::DISMISSED_UPDATES_MAX);
+        list.drain(..extra);
     }
     let mut patch = serde_json::Map::new();
     if packs != rt.dismissed_pack_prompts {
@@ -831,7 +839,7 @@ fn dismiss_patch(rt: &RuntimeSettings, ids: &[String]) -> Option<Value> {
 }
 
 /// `POST /api/updates/dismiss {"ids":[…]}`: these notices stay closed.
-async fn dismiss(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<UpdatesQuery>, body: Bytes) -> Response {
+async fn dismiss(State(state): State<CallsState>, headers: HeaderMap, ext: Extensions, Query(q): Query<UpdatesQuery>, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
     }
@@ -842,7 +850,9 @@ async fn dismiss(State(state): State<CallsState>, headers: HeaderMap, Query(q): 
         Ok(r) if r.ids.len() <= MAX_IDS => r,
         _ => return api_error(StatusCode::BAD_REQUEST, "bad_request", "expected {\"ids\": [\"…\"]}"),
     };
-    if let Some(patch) = dismiss_patch(&state.settings_store.snapshot(), &req.ids) {
+    let cached = load(&cache_path(Path::new(&state.settings.calls_data_dir)));
+    let offered = with_view(&state, &ext, q.app.as_deref(), |view, open| appliable(&cached, view, open));
+    if let Some(patch) = dismiss_patch(&state.settings_store.snapshot(), &req.ids, &offered) {
         if let Err(e) = state.settings_store.apply_patch(&patch) {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, "save_failed", format!("{e:#}"));
         }
@@ -1100,15 +1110,43 @@ mod tests {
         assert_eq!((c.bageo.as_deref(), c.data.as_ref()), (Some("99.1.0"), None));
     }
 
-    /// A data pack no newer than the one in use (the same, or one going
-    /// back), or one needing a newer Bageo, is not offered; Bageo no newer
-    /// than this one neither.
+    /// A data pack with no part newer than the one in use (the same, or all
+    /// going back), or one needing a newer Bageo, is not offered; Bageo no
+    /// newer than this one neither.
     #[test]
     fn nothing_newer_is_offered_as_nothing() {
-        for (what, offered, min) in [("the same", v0(), "1.0.0"), ("older", Versions { packs: v0().packs - 1, ..nv() }, "1.0.0"), ("needs a newer Bageo", nv(), "99.0.0")] {
+        let back = Versions { packs: v0().packs - 1, locales: v0().locales - 1, scams: v0().scams - 1, prompts: v0().prompts - 1 };
+        let mixed = Versions { packs: v0().packs - 1, locales: v0().locales, scams: v0().scams - 1, prompts: v0().prompts };
+        for (what, offered, min) in [("the same", v0(), "1.0.0"), ("older", back, "1.0.0"), ("older or the same", mixed, "1.0.0"), ("needs a newer Bageo", nv(), "99.0.0")] {
             assert!(data_item(&DataSeen { versions: offered, min_bageo: min.into() }, v0()).is_none(), "{what}");
         }
         assert!(data_item(&DataSeen { versions: nv(), min_bageo: "1.0.0".into() }, v0()).is_some());
+    }
+
+    /// Any one newer part is offered, even when the others are older; the
+    /// notice is known by the newest of the newer parts only.
+    #[test]
+    fn one_newer_part_is_offered_by_its_own_version() {
+        let in_use = Versions { packs: 2026120101, locales: 2026120101, scams: 2026121001, prompts: 2026120101 };
+        let offered = Versions { packs: 2026120101, locales: 2026120301, scams: 2026120801, prompts: 2026113001 };
+        let item = data_item(&DataSeen { versions: offered, min_bageo: "1.0.0".into() }, in_use).expect("locales are newer");
+        assert_eq!(item["version"], 2026120301u64, "not scams 2026120801: that one is older than in use");
+        assert_eq!(item["id"], "data@2026120301");
+        assert_eq!(top_version(offered), 2026120801);
+        for part in 0..4 {
+            let mut v = in_use;
+            match part {
+                0 => v.packs += 1,
+                1 => v.locales += 1,
+                2 => v.scams += 1,
+                _ => v.prompts += 1,
+            }
+            assert!(data_item(&DataSeen { versions: v, min_bageo: "1.0.0".into() }, in_use).is_some(), "part {part}");
+        }
+    }
+
+    #[test]
+    fn bageo_alone_is_not_offered_when_not_newer() {
         let this = env!("CARGO_PKG_VERSION");
         for latest in [this, "0.1.0", "99.0.0-beta", "99.0", "v99.0.0", "99.0.0/x", ""] {
             assert!(bageo_item(latest, InstallKind::WindowsSetup, true).is_none(), "{latest}");
@@ -1479,11 +1517,11 @@ mod tests {
         let store = &state.settings_store;
         store.apply_patch(&json!({ "dismissed_pack_prompts": ["lang-it"] })).unwrap();
         let ids = ["lang-ar", "lang-th@2026121301", "bageo@99.1.0", "data@2026121301", "phone@99.1.0", "lang-ar", "Lang-ar", "lang-ar@٢٠٢٦", "x y"].map(String::from);
-        let patch = dismiss_patch(&store.snapshot(), &ids).unwrap();
+        let patch = dismiss_patch(&store.snapshot(), &ids, &ids).unwrap();
         let rt = store.apply_patch(&patch).unwrap();
         assert_eq!(rt.dismissed_pack_prompts, ["lang-it", "lang-ar"]);
         assert_eq!(rt.dismissed_updates, ["lang-th@2026121301", "bageo@99.1.0", "data@2026121301", "phone@99.1.0"]);
-        assert!(dismiss_patch(&rt, &ids).is_none(), "nothing new");
+        assert!(dismiss_patch(&rt, &ids, &ids).is_none(), "nothing new");
         let c = Cache {
             bageo: Some("99.1.0".into()),
             data: Some(DataSeen { versions: nv(), min_bageo: "1.0.0".into() }),
@@ -1507,16 +1545,47 @@ mod tests {
         let mut rt = rt_in_use();
         rt.dismissed_updates = vec!["bageo@99.0.0".into(), "data@2026120101".into()];
         let ids = ["lang-ar", "lang-th@2026121301", "lang-en", "lang-en@2026121301", "lang-ja", "anything", "bageo@99.1", "data@x", "phone@2.7.0"].map(String::from);
-        let patch = dismiss_patch(&rt, &ids).unwrap();
+        let patch = dismiss_patch(&rt, &ids, &ids).unwrap();
         assert_eq!(patch["dismissed_pack_prompts"], json!(["lang-ar"]));
         assert_eq!(patch["dismissed_updates"], json!(["bageo@99.0.0", "data@2026120101", "lang-th@2026121301", "phone@2.7.0"]));
-        assert!(dismiss_patch(&rt, &["lang-en".into(), "x".into(), "lang-th@".into()]).is_none(), "nothing valid, nothing changes");
+        let bad: Vec<String> = ["lang-en", "x", "lang-th@"].map(String::from).to_vec();
+        assert!(dismiss_patch(&rt, &bad, &bad).is_none(), "nothing valid, nothing changes");
         let many: Vec<String> = (0..64).map(|i| format!("data@20261213{i:02}")).collect();
-        let patch = dismiss_patch(&rt, &many).unwrap();
+        let patch = dismiss_patch(&rt, &many, &many).unwrap();
         let kept = patch["dismissed_updates"].as_array().unwrap();
         assert_eq!(kept.len(), 2 + DISMISS_MAX);
         assert_eq!((kept[0].as_str(), kept[1].as_str()), (Some("bageo@99.0.0"), Some("data@2026120101")), "the ones closed before stay");
         assert_eq!(kept[2 + DISMISS_MAX - 1], "data@2026121315");
+    }
+
+    /// An id no notice has now is not kept, however well formed; the lists
+    /// stay within the limit, the oldest ids dropped first.
+    #[test]
+    fn dismissing_ignores_ids_that_are_not_offered_and_caps_the_lists() {
+        let max = crate::settings_store::DISMISSED_UPDATES_MAX;
+        let mut rt = rt_in_use();
+        rt.dismissed_updates = vec!["bageo@99.0.0".into()];
+        let asked = ["data@2026121301", "bageo@99.1.0", "lang-ar", "lang-th@2026121301"].map(String::from);
+        let offered = ["bageo@99.1.0".to_string()];
+        let patch = dismiss_patch(&rt, &asked, &offered).unwrap();
+        assert_eq!(patch["dismissed_updates"], json!(["bageo@99.0.0", "bageo@99.1.0"]));
+        assert!(patch.get("dismissed_pack_prompts").is_none());
+        assert!(dismiss_patch(&rt, &asked, &[]).is_none(), "nothing is offered: nothing is kept");
+
+        let old = |i: usize| format!("data@20260101{i:02}");
+        rt.dismissed_updates = (0..max).map(old).collect();
+        let new = ["bageo@99.1.0".to_string()];
+        let patch = dismiss_patch(&rt, &new, &new).unwrap();
+        let kept = patch["dismissed_updates"].as_array().unwrap();
+        assert_eq!(kept.len(), max);
+        assert_eq!((kept[0].as_str(), kept[max - 1].as_str()), (Some(old(1).as_str()), Some("bageo@99.1.0")), "the oldest is dropped");
+
+        rt.dismissed_updates = Vec::new();
+        rt.dismissed_pack_prompts = (0..max + 5).map(|i| format!("lang-{i}")).collect();
+        let more = ["lang-ar".to_string()];
+        let patch = dismiss_patch(&rt, &more, &more).unwrap();
+        let packs = patch["dismissed_pack_prompts"].as_array().unwrap();
+        assert_eq!((packs.len(), packs[max - 1].as_str()), (max, Some("lang-ar")));
     }
 
     fn ids_shown(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<String> {

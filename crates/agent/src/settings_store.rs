@@ -40,7 +40,8 @@ use crate::config::{env_bool, env_or, env_parse, Settings};
 pub const DEFAULT_SHAMING_TEMPLATE: &str = "提醒您，本次通話共消耗了大約 {watts} 瓦電力、{water} 公升冷卻水與 {co2} 公克碳排放，感謝您對地球資源的貢獻，再見。";
 
 /// Snapshot of everything editable from the web console (`/calls` settings tab).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Its `Debug` shows every secret as `***` ([`secret_field`]).
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RuntimeSettings {
     // AI / OpenRouter
     pub openrouter_api_key: String,
@@ -544,6 +545,48 @@ pub struct RuntimeSettings {
     /// env base). Not a setting: never shown or saved.
     #[serde(skip)]
     pub calls_data_dir: String,
+}
+
+/// A settings field (or a notification channel's) that holds a key, token,
+/// password or webhook address: never printed. The settings page's masked
+/// fields ([`SECRET_FIELDS`]) and anything named like one.
+fn secret_field(name: &str) -> bool {
+    SECRET_FIELDS.contains(&name)
+        || name.ends_with("token")
+        || name.contains("password")
+        || name.contains("secret")
+        || name.contains("api_key")
+        || name == "url"
+}
+
+/// Every non-empty string under a secret field becomes `***`.
+fn mask_secrets(v: &mut Value, secret: bool) {
+    match v {
+        Value::String(s) if secret && !s.is_empty() => *s = "***".to_string(),
+        Value::Array(items) => items.iter_mut().for_each(|i| mask_secrets(i, secret)),
+        Value::Object(map) => {
+            for (k, item) in map.iter_mut() {
+                let inner = secret || secret_field(k);
+                mask_secrets(item, inner);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl std::fmt::Debug for RuntimeSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("RuntimeSettings");
+        if let Ok(mut shown) = serde_json::to_value(self) {
+            mask_secrets(&mut shown, false);
+            if let Value::Object(map) = &shown {
+                for (k, v) in map {
+                    d.field(k, &format_args!("{v}"));
+                }
+            }
+        }
+        d.finish_non_exhaustive()
+    }
 }
 
 pub const STALL_MAX_MIN_DEFAULT: u32 = 30;
@@ -2190,6 +2233,18 @@ impl RuntimeSettings {
         out
     }
 
+    /// [`Self::gemini_key_pool`] from the main key: what every request to
+    /// Gemini goes through, in order.
+    pub fn gemini_keys(&self) -> Vec<String> {
+        self.gemini_key_pool(&self.gemini_api_key)
+    }
+
+    /// Some Gemini key is set: the main key, or a backup key with the main
+    /// one left empty.
+    pub fn gemini_key_set(&self) -> bool {
+        !self.gemini_api_key.trim().is_empty() || self.gemini_api_keys_backup.iter().any(|k| !k.trim().is_empty())
+    }
+
     fn apply(&mut self, ov: &Overrides) {
         let base_live = self.gemini_live_model.clone();
         let base_stall = self.gemini_stall_model.clone();
@@ -2533,6 +2588,7 @@ impl RuntimeSettings {
             }
         }
         s.gemini_api_key = self.gemini_api_key.clone().into();
+        s.gemini_api_keys_backup = self.gemini_api_keys_backup.iter().map(|k| k.clone().into()).collect();
         if !self.public_url.trim().is_empty() {
             s.public_url = self.public_url.clone();
         }
@@ -3662,7 +3718,7 @@ fn masked(rt: &RuntimeSettings) -> Value {
     );
     m.insert(
         "gemini_live_ready".into(),
-        json!(rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()),
+        json!(rt.gemini_live_enabled && rt.gemini_key_set()),
     );
     // Channels: addresses and tokens never leave the server in full.
     m.insert(
@@ -3743,7 +3799,7 @@ fn masked(rt: &RuntimeSettings) -> Value {
         json!(
             !rt.summary_api_base.trim().is_empty()
                 || !rt.summary_api_key.trim().is_empty()
-                || !rt.gemini_api_key.trim().is_empty()
+                || rt.gemini_key_set()
         ),
     );
     Value::Object(m)
@@ -4771,6 +4827,73 @@ mod tests {
         assert_eq!(store.snapshot().mcp_calls, "off", "calls permission is a different setting");
         assert_eq!(store.apply_patch(&json!({"mcp_actions": "direct"})).unwrap().mcp_actions, "direct");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The backup keys reach the settings every other Gemini request reads,
+    /// and a backup key alone counts as a key; never printed.
+    #[test]
+    fn backup_gemini_keys_reach_the_requests_and_count_as_a_key() {
+        let base = Settings::from_env();
+        let mut rt = RuntimeSettings::from_base(&base);
+        rt.gemini_api_key = String::new();
+        rt.gemini_api_keys_backup = Vec::new();
+        assert!(!rt.gemini_key_set() && rt.gemini_keys().is_empty());
+        assert!(rt.effective(&base).gemini_keys().is_empty());
+        rt.gemini_api_keys_backup = vec!["test-fake-backup-key-0011".into(), " ".into()];
+        assert!(rt.gemini_key_set(), "a backup key with no main key");
+        assert_eq!(rt.gemini_keys(), ["test-fake-backup-key-0011"]);
+        rt.gemini_api_key = "test-fake-main-key-0010".into();
+        let eff = rt.effective(&base);
+        assert_eq!(eff.gemini_keys(), ["test-fake-main-key-0010", "test-fake-backup-key-0011"], "the main key first");
+        let shown = format!("{eff:?}");
+        assert!(!shown.contains("test-fake-backup-key-0011") && !shown.contains("test-fake-main-key-0010"));
+        rt.gemini_api_key = String::new();
+        rt.gemini_live_enabled = true;
+        assert_eq!(masked(&rt)["gemini_live_ready"], json!(true), "Live is ready on a backup key");
+        assert_eq!(masked(&rt)["summary_ready"], json!(true));
+    }
+
+    /// `{rt:?}` never prints a key, token, password or webhook address; the
+    /// other settings still show, and an empty secret shows as empty.
+    #[test]
+    fn runtime_settings_debug_masks_every_secret() {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        let fakes = [
+            "test-fake-main-key-0020",
+            "test-fake-backup-key-0021",
+            "test-fake-bot-token-0022",
+            "test-fake-mail-pass-0023",
+            "test-fake-ui-pass-0024",
+            "test-fake-mcp-token-0025",
+            "test-fake-summary-key-0026",
+            "test-fake-channel-token-0027",
+            "https://hooks.example.invalid/test-fake-0028",
+        ];
+        rt.gemini_api_key = fakes[0].into();
+        rt.gemini_api_keys_backup = vec![fakes[1].into(), String::new()];
+        rt.telegram_bot_token = fakes[2].into();
+        rt.gmail_app_password = fakes[3].into();
+        rt.ui_password = fakes[4].into();
+        rt.mcp_token = fakes[5].into();
+        rt.summary_api_key = fakes[6].into();
+        rt.openrouter_api_key = String::new();
+        rt.notify_channels = vec![crate::notify::Channel {
+            kind: "discord".into(),
+            name: "Family group".into(),
+            token: fakes[7].into(),
+            url: fakes[8].into(),
+            ..Default::default()
+        }];
+        rt.gemini_live_model = "test-visible-model".into();
+        let shown = format!("{rt:?}");
+        for f in fakes {
+            assert!(!shown.contains(f), "{f} printed: {shown}");
+        }
+        assert!(shown.contains("gemini_api_key: \"***\""), "{shown}");
+        assert!(shown.contains("openrouter_api_key: \"\""), "{shown}");
+        assert!(shown.contains("test-visible-model") && shown.contains("Family group"), "{shown}");
+        let pretty = format!("{rt:#?}");
+        assert!(fakes.iter().all(|f| !pretty.contains(f)));
     }
 
     #[test]
