@@ -265,7 +265,7 @@ MODEL_PROPS = (
     "ro.product.model",
 )
 MODEL_QUERY = "; ".join(
-    f'printf %s\\n "@@PROP {prop} $(getprop {prop})"' for prop in MODEL_PROPS)
+    f'printf "%s\\n" "@@PROP {prop} $(getprop {prop})"' for prop in MODEL_PROPS)
 # The inbox is read in two steps: which messages are new (numbers only, so the text of a
 # message can never pass for another row), then each of them on its own.
 INBOX_IDS_QUERY = "content query --uri content://sms/inbox --projection _id:date --where {where} --sort _id"

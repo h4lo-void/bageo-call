@@ -779,9 +779,10 @@ class MainActivity : Activity() {
         // reaching it is no success.
         val base = EmbeddedAgent.linkPlan(Prefs.linkKey(this))
         val plan = PhoneLinkAuth.connectPlan(base, url, BuildConfig.BRIDGE_WS_URL)
-        if (base === PhoneLinkAuth.Plan.Legacy && plan === PhoneLinkAuth.Plan.Refuse) {
+        val refusal = connectionTestRefusal(base, plan)
+        if (refusal != null) {
             showTestResult(
-                getString(R.string.test_failed, getString(R.string.test_fail_plain_no_key)),
+                getString(R.string.test_failed, getString(refusal)),
                 CheckState.MISSING,
                 null,
             )
@@ -1319,6 +1320,18 @@ class MainActivity : Activity() {
         private const val INSTANT_DENIAL_MS = 350L
     }
 }
+
+/**
+ * Refusal string for [MainActivity]'s connection test when [PhoneLinkAuth.connectPlan]
+ * will not connect: a plain non-USB address without a stored key in bridge mode, or
+ * standalone before the embedded bridge key is ready.
+ */
+internal fun connectionTestRefusal(base: PhoneLinkAuth.Plan, plan: PhoneLinkAuth.Plan): Int? =
+    if (plan === PhoneLinkAuth.Plan.Refuse) {
+        if (base === PhoneLinkAuth.Plan.Legacy) R.string.test_fail_plain_no_key else R.string.test_fail_auth
+    } else {
+        null
+    }
 
 /**
  * Handshake headers for [MainActivity]'s connection test: the same map

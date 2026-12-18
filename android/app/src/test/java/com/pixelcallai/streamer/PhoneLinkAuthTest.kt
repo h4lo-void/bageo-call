@@ -227,5 +227,17 @@ class PhoneLinkAuthTest {
         assertTrue(connectionTestPinsTls("wss://192.168.1.20:8788/ws?pin=$pin"))
         assertFalse(connectionTestPinsTls("wss://192.168.1.20:8788/ws"))
         assertFalse(connectionTestPinsTls("ws://127.0.0.1:8765"))
+        val plainTyped = "ws://192.168.1.20:8787/ws?token=k"
+        assertEquals(
+            R.string.test_fail_plain_no_key,
+            connectionTestRefusal(noKey, PhoneLinkAuth.connectPlan(noKey, plainTyped, usb)),
+        )
+        val standaloneNoKey = PhoneLinkAuth.plan(standalone = true, bridgeKey = "", storedKey = null)
+        assertEquals(
+            R.string.test_fail_auth,
+            connectionTestRefusal(standaloneNoKey, PhoneLinkAuth.connectPlan(standaloneNoKey, usb, usb)),
+        )
+        assertNull(connectionTestRefusal(noKey, PhoneLinkAuth.connectPlan(noKey, usb, usb)))
+        assertNull(connectionTestRefusal(withKey, checked))
     }
 }

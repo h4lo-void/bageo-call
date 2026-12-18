@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2131,6 +2132,22 @@ class AgentTests(Base):
         tick(fw)
         self.assertEqual(len(self.agent.sent()), attempts + 3)
         self.assertNotIn("AGENT-TEXT", self.log_text())
+
+    @unittest.skipUnless(os.path.exists("/bin/sh"), "needs POSIX /bin/sh")
+    def test_model_query_prints_one_line_per_property_in_posix_shell(self):
+        script = (
+            'getprop() { case "$1" in '
+            'ro.product.marketname) printf "%s" "Redmi K60 Ultra" ;; '
+            'ro.product.model) printf "%s" "23078PND5G" ;; '
+            'esac; }; '
+            + sf.MODEL_QUERY
+        )
+        def shell_adb(args, timeout):
+            self.assertEqual(args[:3], ["-s", P1, "shell"])
+            proc = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, check=True)
+            self.assertEqual(len(proc.stdout.splitlines()), len(sf.MODEL_PROPS))
+            return 0, proc.stdout, ""
+        self.assertEqual(sf.phone_model(shell_adb, P1), "Redmi K60 Ultra")
 
 
 if __name__ == "__main__":
