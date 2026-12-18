@@ -6364,6 +6364,7 @@ async function saveSettings() {
     if (srv) store.set("pca.srvlang", srv);
     toast(t("saved"));
     if (view === "system") renderSystem();
+    if (patch.update_check === false) { upManualLangs.clear(); upApplyState({ ok: true, kind: upState.kind, items: [] }); }
     if ("language" in patch || "notify_language" in patch || "sim_languages" in patch || "update_check" in patch) upRefresh();
     if ("update_check" in patch) lpRender();
   } catch (e) {

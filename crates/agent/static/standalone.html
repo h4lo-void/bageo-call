@@ -6459,6 +6459,7 @@ async function savePatch(patch, quietToast) {
         if ("gemini_api_keys_backup" in send || "gemini_api_keys_backup_clear" in send) refreshSecret("gemini_api_keys_backup");
         if ("summary_api_key" in send || "summary_api_key_clear" in send) refreshSecret("summary_api_key");
         if ("backup_password" in send || "backup_password_clear" in send) refreshSecret("backup_password");
+        if (send.update_check === false) { upManualLangs.clear(); upApplyState({ ok: true, kind: upState.kind, items: [] }); }
         if ("language" in send || "notify_language" in send || "sim_languages" in send || "update_check" in send) upRefresh();
         if ("update_check" in send) lpRender();
       }
