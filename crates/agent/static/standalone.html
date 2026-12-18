@@ -6257,9 +6257,11 @@ function erRenderQ(id, st) {
 }
 async function erSay(id, text, qid, btn) {
   if (btn) btn.disabled = true;
+  const st0 = erLive.get(id);
+  const qOpen = !qid && !!(st0 && st0.question && st0.question.id && st0.question.id !== st0.answered);
   try {
     await erApi(erPath(id, "/say"), jsonBody("POST", qid ? { text, question_id: qid } : { text }));
-    toast(t("er_tell_sent"));
+    toast(t(qOpen ? "m_live_note_sending" : "er_tell_sent"));
     erPoll(id);
     return true;
   } catch (e) { if (e.status !== 401) toast(erErrText(e), true); return false; }
