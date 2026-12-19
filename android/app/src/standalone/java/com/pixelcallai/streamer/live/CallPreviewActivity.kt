@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -72,6 +73,7 @@ class CallPreviewActivity : Activity() {
     private var shownPhase: LivePhase? = null
     private var started = false
     private var previewState: LiveState? = null
+    private var previewDeadlineElapsedMs = 0L
 
     /** The screen went off and has not come back on: the call's words are hidden at once. */
     private var screenOff = false
@@ -98,6 +100,12 @@ class CallPreviewActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             if (!started) return
+            if (LiveCallHub.state() == null && previewState != null) {
+                if (NotifyPolicy.isPhoneCallBusy(this@CallPreviewActivity) || SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+                    finish()
+                    return
+                }
+            }
             render(currentOrPreview(LiveCallHub.state()))
             handler.postDelayed(this, 1_000L)
         }
@@ -169,7 +177,10 @@ class CallPreviewActivity : Activity() {
             LiveCallHub.act(this, LiveAction.SetTranslate(on = s.translateDismissed))
         }
         last.setOnClickListener { unlockIfHidden() }
-        applyPreviewIntent(intent)
+        if (savedInstanceState != null) {
+            previewDeadlineElapsedMs = savedInstanceState.getLong(STATE_PREVIEW_DEADLINE, 0L)
+        }
+        applyPreviewIntent(intent, restored = savedInstanceState != null)
         // Only the lock prompt accepts a tap. The transcript itself never takes focus.
         // Kept from create to destroy: the screen going off must hide the words even while this is stopped.
         val filter = IntentFilter().apply {
@@ -180,7 +191,14 @@ class CallPreviewActivity : Activity() {
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(STATE_PREVIEW_DEADLINE, previewDeadlineElapsedMs)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(previewClose)
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: IllegalArgumentException) {
@@ -197,8 +215,26 @@ class CallPreviewActivity : Activity() {
         }
     }
 
+    private fun armPreviewClose() {
+        handler.removeCallbacks(previewClose)
+        if (LiveCallHub.state() != null || previewState == null) return
+        val remaining = previewDeadlineElapsedMs - SystemClock.elapsedRealtime()
+        if (remaining <= 0L) {
+            if (!isFinishing && !isDestroyed) finish()
+        } else {
+            handler.postDelayed(previewClose, remaining)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        if (LiveCallHub.state() == null && previewState != null) {
+            if (NotifyPolicy.isPhoneCallBusy(this) || SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+                finish()
+                return
+            }
+            armPreviewClose()
+        }
         started = true
         LiveCallHub.addListener(listener)
         if (previewState == null || LiveCallHub.state() != null) {
@@ -211,30 +247,47 @@ class CallPreviewActivity : Activity() {
     override fun onStop() {
         started = false
         handler.removeCallbacks(tick)
-        handler.removeCallbacks(previewClose)
         LiveCallHub.removeListener(listener)
         LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, false)
+        if (LiveCallHub.state() == null && previewState != null && !isChangingConfigurations && !NotifyPolicy.screenOffOrLocked(this)) {
+            finish()
+        }
         super.onStop()
     }
 
-    private fun applyPreviewIntent(i: Intent?) {
+    private fun applyPreviewIntent(i: Intent?, restored: Boolean = false) {
         if (i?.getBooleanExtra(EXTRA_PREVIEW_ONLY, false) != true) return
         if (LiveCallHub.state() != null) {
             previewState = null
+            previewDeadlineElapsedMs = 0L
+            return
+        }
+        if (NotifyPolicy.isPhoneCallBusy(this)) {
+            previewState = null
+            previewDeadlineElapsedMs = 0L
+            finish()
+            return
+        }
+        if (!restored || previewDeadlineElapsedMs <= 0L) {
+            previewDeadlineElapsedMs = SystemClock.elapsedRealtime() + LocalNotices.PREVIEW_MS
+        }
+        if (SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+            previewState = null
+            finish()
             return
         }
         val caller = i.getStringExtra(EXTRA_PREVIEW_CALLER).orEmpty().ifBlank { NotifyPreviewCodec.SAMPLE_CALLER }
         val callerName = i.getStringExtra(EXTRA_PREVIEW_NAME).orEmpty()
         val lineText = i.getStringExtra(EXTRA_PREVIEW_LINE).orEmpty()
         previewState = sampleLiveState(this, caller, callerName, lineText)
-        handler.removeCallbacks(previewClose)
-        handler.postDelayed(previewClose, LocalNotices.PREVIEW_MS)
+        armPreviewClose()
     }
 
     private fun currentOrPreview(live: LiveState?): LiveState? {
         if (live != null) {
             if (previewState != null) {
                 previewState = null
+                previewDeadlineElapsedMs = 0L
                 handler.removeCallbacks(previewClose)
                 if (started) LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, true)
             }
@@ -546,6 +599,7 @@ class CallPreviewActivity : Activity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val STATE_PREVIEW_DEADLINE = "lp_preview_deadline"
         const val EXTRA_PREVIEW_ONLY = "bageo_preview_only"
         const val EXTRA_PREVIEW_CALLER = "bageo_preview_caller"
         const val EXTRA_PREVIEW_NAME = "bageo_preview_name"

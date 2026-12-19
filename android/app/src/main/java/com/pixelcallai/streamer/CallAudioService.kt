@@ -3556,7 +3556,7 @@ class CallAudioService : Service() {
             ownerHandling = ownerHandlingCallFlag,
             callId = id,
             alertedCallId = scamAlertedCallId,
-            scamOn = NotifyPolicy.isOn(this, NotifyEvent.SCAM),
+            scamOn = NotifyPolicy.isDeliverable(this, NotifyEvent.SCAM),
         )
         if (!alert) return
         scamAlertedCallId = id
@@ -3639,7 +3639,7 @@ class CallAudioService : Service() {
                 .build()
         }
         val inAiCall = callActive && !ownerHandlingCallFlag
-        if (NotifyRules.hideAiLiveNotice(inAiCall, NotifyPolicy.isOn(this, NotifyEvent.AI_LIVE))) {
+        if (NotifyRules.hideAiLiveNotice(inAiCall, NotifyPolicy.isDeliverable(this, NotifyEvent.AI_LIVE))) {
             // "AI on call" off: the service's own silent notice, no caller, no call style, no alert.
             postedGap = AnswerReadiness.Gap.NONE
             return NotificationCompat.Builder(this, channelId)

@@ -76,7 +76,7 @@ object LocalNotices {
             NotifyPolicy.applyPending(ctx)
         } catch (_: Exception) {
         }
-        if (!NotifyPolicy.isOn(ctx, event)) return false
+        if (!NotifyPolicy.isDeliverable(ctx, event)) return false
         val body = notice.optString("body").trim()
         if (body.isBlank()) return false
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false

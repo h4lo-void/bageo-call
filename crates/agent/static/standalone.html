@@ -360,7 +360,6 @@ html.kb-tight{scroll-padding-block:calc(8px + var(--inset-top)) 8px}
 .pback .app-bar :is(.app-title,.app-back){opacity:0!important;transition:opacity .15s var(--ease)}
 .pback.pback-under .app-bar .app-title{opacity:1!important;transform:none}
 .banner.warn b{color:var(--red);font-weight:500}
-#nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
 .hero-err,.hero-fit{font-size:14px;margin-top:2px;line-height:1.45}
 .hero-err{color:var(--red)}
@@ -11212,9 +11211,6 @@ window.__bageoHandleBack = function () {
   function dlgWarning(cfg, st) {
     if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_w_blocked"), btn: t("m_nset_open_chan"), warn: true, go: () => openChan(activeEvent) };
     if ((cfg.channel_pop_blocked || cfg.effective_style === "tray") && st !== "tray") {
-      if (st === "float" && !nset.can_overlay) {
-        return { text: t("m_nset_w_overlay"), btn: t("m_nset_grant"), go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); } };
-      }
       return { text: t("m_nset_w_pop"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };
     }
     if (cfg.channel_sound_off && cfg.sound) return { text: t("m_nset_w_sound"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };

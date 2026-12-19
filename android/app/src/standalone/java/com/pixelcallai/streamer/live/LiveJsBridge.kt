@@ -208,7 +208,9 @@ class LiveJsBridge(
     @JavascriptInterface
     fun testNotify(event: String, sampleJson: String?): Boolean {
         val ev = NotifySettingsStore.eventOfKey(event.trim()) ?: return false
-        if (CallAudioService.isAnyCallBusy() || OwnerRing.isHandedToOwner()) return false
+        if (CallAudioService.isAnyCallBusy() || OwnerRing.isHandedToOwner() || NotifyPolicy.isPhoneCallBusy(appCtx)) {
+            return false
+        }
         val enabled = try {
             NotificationManagerCompat.from(appCtx).areNotificationsEnabled()
         } catch (_: Exception) {

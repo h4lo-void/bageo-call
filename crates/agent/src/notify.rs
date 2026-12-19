@@ -2468,13 +2468,15 @@ fn errand_question_message(p: &locale::Words, question: &crate::errands::OwnerQu
 pub async fn notify_ai_errand(
     http: &Client,
     settings: &Settings,
+    errand_id: &str,
     number: &str,
     serial: &str,
     headline: &str,
+    local_body: &str,
     body: &str,
 ) -> bool {
-    // The phone's own notification too (built-in Bageo only), whatever the channels.
-    crate::live_feed::local_task_notice("errand_result", "", "", number, headline, body, "errands");
+    // The phone's own notification too (built-in Bageo only), whatever the channels: no external link.
+    crate::live_feed::local_task_notice("errand_result", "", errand_id, number, headline, local_body, "errands");
     if !settings.call_notify {
         return false;
     }

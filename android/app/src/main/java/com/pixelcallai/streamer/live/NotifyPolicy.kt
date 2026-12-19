@@ -92,8 +92,31 @@ object NotifyRules {
         )
     }
 
-    /** A full-screen intent only for style `full`, with the permission. */
-    fun keepFullScreen(style: String, canFullScreen: Boolean): Boolean = style == "full" && canFullScreen
+    /** A full-screen intent only for style `full`, with the permission and a channel that still pops up. */
+    fun keepFullScreen(style: String, canFullScreen: Boolean, channelPopLow: Boolean = false): Boolean =
+        style == "full" && canFullScreen && !channelPopLow
+
+    const val CALL_STATE_IDLE = 0
+    const val AUDIO_MODE_RINGTONE = 1
+    const val AUDIO_MODE_IN_CALL = 2
+    const val AUDIO_MODE_IN_COMMUNICATION = 3
+    const val AUDIO_MODE_CALL_SCREENING = 4
+
+    /**
+     * True when the system reports any ringing, dialling, or active cellular/VoIP call — including
+     * normal-phone-mode calls where `CallAudioService` returned before setting `anyCallBusy`.
+     */
+    fun isSystemCallBusy(
+        audioMode: Int,
+        telephonyCallState: Int,
+        telecomInCall: Boolean,
+    ): Boolean =
+        telecomInCall ||
+            telephonyCallState != CALL_STATE_IDLE ||
+            audioMode == AUDIO_MODE_RINGTONE ||
+            audioMode == AUDIO_MODE_IN_CALL ||
+            audioMode == AUDIO_MODE_IN_COMMUNICATION ||
+            audioMode == AUDIO_MODE_CALL_SCREENING
 
     const val INTERRUPTION_FILTER_ALL = 1
     const val RINGER_SILENT = 0
@@ -231,31 +254,38 @@ object NotifyRules {
         screenLocked: Boolean = false,
         inCall: Boolean = false,
         dailySound: Boolean = false,
+        notifEnabled: Boolean = true,
+        channelBlocked: Boolean = false,
+        channelPopLow: Boolean = false,
+        channelSoundOff: Boolean = false,
     ): LiveAlert {
-        if (!setting.on || !firstPublish || screenShowing || ownerOnCall) return LiveAlert.NONE
-        val heads = setting.style == "full" || setting.style == "float" || setting.style == "banner"
-        if (!heads && !setting.sound && !setting.vibrate) return LiveAlert.NONE
+        if (!setting.on || !notifEnabled || channelBlocked || !firstPublish || screenShowing || ownerOnCall) {
+            return LiveAlert.NONE
+        }
+        val effectiveSound = setting.sound && !channelSoundOff
+        val pops = setting.style == "float" || ((setting.style == "full" || setting.style == "banner") && !channelPopLow)
+        if (!pops && !effectiveSound && !setting.vibrate) return LiveAlert.NONE
         val full = setting.style == "full"
         // Style full opens the live call screen itself, locked or not (unless the lock screen
-        // must hide the call); that is what sets it apart from a banner.
-        val openScreen = full && canFullScreen && !(screenLocked && setting.lock == "hidden")
+        // must hide the call or the system turned off pop-ups on the channel).
+        val openScreen = full && canFullScreen && !channelPopLow && !(screenLocked && setting.lock == "hidden")
         // The call notice is ongoing (a call-style foreground notice), and the system chip is all it
         // shows on a screen in use. So with the screen on, a short-lived second notice carries the
         // alert (banner, or full without the permission: a heads-up banner), or Bageo's floating
         // card does (float).
         val headsUp = when {
             screenLocked -> HeadsUp.NONE
-            full -> if (openScreen) HeadsUp.NONE else HeadsUp.BANNER
-            setting.style == "banner" -> HeadsUp.BANNER
+            full -> if (openScreen || channelPopLow) HeadsUp.NONE else HeadsUp.BANNER
+            setting.style == "banner" -> if (channelPopLow) HeadsUp.NONE else HeadsUp.BANNER
             setting.style == "float" -> HeadsUp.CARD
             else -> HeadsUp.NONE
         }
         // In a call Android plays only a short in-call beep for the notice, and the floating card
         // cannot ring: the app plays the notice sound once itself (when the phone is not silenced).
-        val appSound = setting.sound && dailySound && (inCall || headsUp == HeadsUp.CARD)
+        val appSound = effectiveSound && dailySound && (inCall || headsUp == HeadsUp.CARD)
         return LiveAlert(
             alert = true,
-            fullScreen = full && canFullScreen && screenLocked && setting.lock != "hidden",
+            fullScreen = full && canFullScreen && !channelPopLow && screenLocked && setting.lock != "hidden",
             // While a call is up Android drops the notice's vibration (it plays only a short in-call
             // beep) and the full-screen intent has not been seen to launch, so the app does both itself.
             launchScreen = openScreen,
@@ -512,10 +542,27 @@ object NotifyPolicy {
         return NotifySettingsStore.event(migratedKv(ctx), e).on
     }
 
+    /** True when the event is switched on in Bageo and neither app notifications nor its system channel are blocked. */
+    fun isDeliverable(ctx: Context, e: NotifyEvent): Boolean {
+        if (!BuildConfig.STANDALONE) return true
+        if (!areAppNotificationsEnabled(ctx)) return false
+        val s = NotifySettingsStore.event(migratedKv(ctx), e)
+        if (!s.on) return false
+        return !channelDiag(ctx, e, s).blocked
+    }
+
+    private fun areAppNotificationsEnabled(ctx: Context): Boolean = try {
+        NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+    } catch (_: Exception) {
+        true
+    }
+
     /** What the first post of an AI call's notice does (see [NotifyRules.liveAlert]). */
     fun liveAlert(ctx: Context, firstPublish: Boolean, screenShowing: Boolean, ownerOnCall: Boolean): LiveAlert {
         if (!BuildConfig.STANDALONE) return LiveAlert.NONE
         val s = NotifySettingsStore.event(migratedKv(ctx), NotifyEvent.AI_LIVE)
+        val notifEnabled = areAppNotificationsEnabled(ctx)
+        val diag = channelDiag(ctx, NotifyEvent.AI_LIVE, s)
         val canFull = canUseFullScreen(ctx)
         val dailySound = try {
             Prefs.isStandaloneDailySound(ctx)
@@ -524,12 +571,19 @@ object NotifyPolicy {
         }
         val plan = NotifyRules.liveAlert(
             s, firstPublish, screenShowing, ownerOnCall, canFull,
-            screenLocked = screenOffOrLocked(ctx), inCall = phoneInCall(ctx), dailySound = dailySound,
+            screenLocked = screenOffOrLocked(ctx),
+            inCall = phoneInCall(ctx),
+            dailySound = dailySound,
+            notifEnabled = notifEnabled,
+            channelBlocked = diag.blocked,
+            channelPopLow = diag.popLow,
+            channelSoundOff = diag.soundOff,
         )
         if (firstPublish) {
             Log.i(
                 "NotifyPolicy",
-                "ai_live first post: style=${s.style} canFullScreen=$canFull alert=${plan.alert} " +
+                "ai_live first post: style=${s.style} enabled=$notifEnabled chBlocked=${diag.blocked} " +
+                    "popLow=${diag.popLow} soundOff=${diag.soundOff} canFullScreen=$canFull alert=${plan.alert} " +
                     "fsi=${plan.fullScreen} launch=${plan.launchScreen} appVibrate=${plan.vibrateInCall} " +
                     "appSound=${plan.appSound} heads=${plan.headsUp} showing=$screenShowing owner=$ownerOnCall",
             )
@@ -634,10 +688,37 @@ object NotifyPolicy {
     /** Mirrors the system's own test (off-hook or an in-call audio mode) for dropping notice vibration. */
     private fun phoneInCall(ctx: Context): Boolean = try {
         val mode = ctx.getSystemService(AudioManager::class.java)?.mode
+        @Suppress("DEPRECATION")
+        val callState = ctx.getSystemService(TelephonyManager::class.java)?.callState
         mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
-            ctx.getSystemService(TelephonyManager::class.java)?.callState == TelephonyManager.CALL_STATE_OFFHOOK
+            callState == TelephonyManager.CALL_STATE_OFFHOOK
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * True when the phone has any ringing, dialling, or active cellular/VoIP call — including
+     * normal-phone-mode calls where Bageo is not the default dialer.
+     */
+    fun isPhoneCallBusy(ctx: Context): Boolean {
+        if (com.pixelcallai.streamer.SilentInCallService.hasLiveCalls()) return true
+        val audioMode = try {
+            ctx.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            AudioManager.MODE_NORMAL
+        }
+        val callState = try {
+            @Suppress("DEPRECATION")
+            ctx.getSystemService(TelephonyManager::class.java)?.callState ?: TelephonyManager.CALL_STATE_IDLE
+        } catch (_: Exception) {
+            TelephonyManager.CALL_STATE_IDLE
+        }
+        val telecomInCall = try {
+            ctx.getSystemService(android.telecom.TelecomManager::class.java)?.isInCall == true
+        } catch (_: Exception) {
+            false
+        }
+        return NotifyRules.isSystemCallBusy(audioMode, callState, telecomInCall)
     }
 
     /** One short vibration for the AI's call notice, in a call (where the system does not vibrate it). */
@@ -688,8 +769,9 @@ object NotifyPolicy {
         if (!BuildConfig.STANDALONE) return b
         val kv = NotifySettingsStore.kv(ctx)
         val s = NotifySettingsStore.event(kv, e)
+        val diag = channelDiag(ctx, e, s)
         applyVisibility(ctx, b, e)
-        if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx)) ||
+        if (!NotifyRules.keepFullScreen(s.style, canUseFullScreen(ctx), diag.popLow) ||
             (s.lock == "hidden" && screenOffOrLocked(ctx))
         ) {
             b.setFullScreenIntent(null, false)

@@ -109,7 +109,24 @@ class NotifyPolicyTest {
     fun a_full_screen_intent_only_for_style_full_with_the_permission() {
         assertTrue(NotifyRules.keepFullScreen("full", true))
         assertFalse(NotifyRules.keepFullScreen("full", false))
+        assertFalse(NotifyRules.keepFullScreen("full", true, channelPopLow = true))
         for (style in listOf("float", "banner", "tray")) assertFalse(style, NotifyRules.keepFullScreen(style, true))
+    }
+
+    @Test
+    fun system_call_busy_catches_normal_phone_ringing_in_call_and_voip_modes() {
+        assertFalse(NotifyRules.isSystemCallBusy(audioMode = 0, telephonyCallState = 0, telecomInCall = false))
+        assertTrue(NotifyRules.isSystemCallBusy(audioMode = 0, telephonyCallState = 1, telecomInCall = false))
+        assertTrue(NotifyRules.isSystemCallBusy(audioMode = 0, telephonyCallState = 2, telecomInCall = false))
+        assertTrue(NotifyRules.isSystemCallBusy(audioMode = 0, telephonyCallState = 0, telecomInCall = true))
+        for (mode in listOf(
+            NotifyRules.AUDIO_MODE_RINGTONE,
+            NotifyRules.AUDIO_MODE_IN_CALL,
+            NotifyRules.AUDIO_MODE_IN_COMMUNICATION,
+            NotifyRules.AUDIO_MODE_CALL_SCREENING,
+        )) {
+            assertTrue("mode=$mode", NotifyRules.isSystemCallBusy(audioMode = mode, telephonyCallState = 0, telecomInCall = false))
+        }
     }
 
     @Test

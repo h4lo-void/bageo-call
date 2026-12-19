@@ -198,4 +198,56 @@ class LiveAlertTest {
             assertEquals(style, LiveAlert.NONE, plan(setting(style, true, true, on = false)))
         }
     }
+
+    @Test
+    fun system_disabled_notifications_or_lowered_channels_hold_back_live_alerts() {
+        for (style in listOf("full", "float", "banner", "tray")) {
+            val s = setting(style, sound = true, vibrate = true)
+            assertEquals(
+                LiveAlert.NONE,
+                NotifyRules.liveAlert(s, true, false, false, true, inCall = true, dailySound = true, notifEnabled = false),
+            )
+            assertEquals(
+                LiveAlert.NONE,
+                NotifyRules.liveAlert(s, true, false, false, true, inCall = true, dailySound = true, channelBlocked = true),
+            )
+        }
+        val loweredFull = NotifyRules.liveAlert(
+            setting("full", sound = true, vibrate = true),
+            firstPublish = true,
+            screenShowing = false,
+            ownerOnCall = false,
+            canFullScreen = true,
+            inCall = true,
+            dailySound = true,
+            channelPopLow = true,
+        )
+        assertFalse(loweredFull.launchScreen)
+        assertFalse(loweredFull.fullScreen)
+        assertEquals(HeadsUp.NONE, loweredFull.headsUp)
+        assertTrue(loweredFull.appSound)
+
+        val silentLoweredBanner = NotifyRules.liveAlert(
+            setting("banner", sound = false, vibrate = false),
+            firstPublish = true,
+            screenShowing = false,
+            ownerOnCall = false,
+            canFullScreen = true,
+            channelPopLow = true,
+        )
+        assertEquals(LiveAlert.NONE, silentLoweredBanner)
+
+        val mutedChannel = NotifyRules.liveAlert(
+            setting("banner", sound = true, vibrate = true),
+            firstPublish = true,
+            screenShowing = false,
+            ownerOnCall = false,
+            canFullScreen = true,
+            inCall = true,
+            dailySound = true,
+            channelSoundOff = true,
+        )
+        assertFalse(mutedChannel.appSound)
+        assertTrue(mutedChannel.vibrateInCall)
+    }
 }

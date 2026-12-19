@@ -8493,7 +8493,7 @@
     "placeholders": []
   },
   "m_nset_st_float_d": {
-    "where": "Phone app, Settings > Notifications, event detail: short description shown when Floating is selected. English: Top capsule over apps; tap to view or tell AI.",
+    "where": "Phone app, Settings > Notifications, event detail: short description shown when Floating is selected (applies to incoming call cards, summaries, and AI call cards). English: Small card at the top over other apps; tap to open.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8573,7 +8573,7 @@
     "placeholders": []
   },
   "m_nset_perm_overlay_d": {
-    "where": "Phone app, Settings > Notifications banner text when floating overlay permission is missing. English: Shows a top capsule over apps; uses banners otherwise.",
+    "where": "Phone app, Settings > Notifications banner text when floating overlay permission is missing. English: Shows a small card at the top over other apps; uses banners otherwise.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9210,7 +9210,7 @@
     "placeholders": []
   },
   "m_nset_w_overlay": {
-    "where": "warning in the notification sheet: the floating window permission is missing. English: The capsule needs the floating window permission (banner for now).",
+    "where": "warning in the notification sheet: the floating window permission is missing. English: Floating card needs the overlay permission (banner for now).",
     "who": "the owner",
     "placeholders": []
   },
