@@ -839,21 +839,19 @@ dialog.acts form{padding:8px 0 0}
 
 /* <!-- batch4:notify --> */
 .nset-card{margin-bottom:20px}
-.nset-row{display:flex;align-items:center;gap:10px;width:calc(100% + 2 * var(--pad));min-height:52px;padding:10px var(--pad);margin-inline:calc(var(--pad) * -1);border:0;border-bottom:.5px solid var(--line);background:transparent;font:inherit;font-size:16px;text-align:start;cursor:pointer;transition:background-color .2s}
-.nset-row:active{background-color:var(--press);transition-duration:0s}
-.nset-row .sl{flex:0 1 auto;min-width:0}
-.nset-row .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nset-row .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
-/* a moment: its name, and under it how it notifies now */
-.nset-row .nset-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--text)}
-.nset-row .nset-txt b{font-weight:500;font-size:16px;overflow-wrap:anywhere}
+.nset-item{display:flex;align-items:stretch;width:calc(100% + 2 * var(--pad));margin-inline:calc(var(--pad) * -1);border-bottom:.5px solid var(--line)}
+.nset-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:68px;padding:12px var(--pad);border:0;background:transparent;color:var(--text);font:inherit;font-size:16px;line-height:1.42;text-align:start;cursor:pointer;transition:background-color .2s}
+.nset-main:active{background-color:var(--press);transition-duration:0s}
+.nset-main b{font-weight:500;font-size:16px;overflow-wrap:anywhere}
+.nset-main small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.nset-main small.bad{color:var(--red)}
+.nset-item[data-enabled="false"] .nset-main b{color:var(--muted)}
+.nset-sw{flex:none;display:flex;align-items:center;justify-content:center;min-width:48px;margin-block:12px;padding-inline:16px;border-inline-start:1px solid var(--line);cursor:pointer}
 #nsetRoot .gl{font-size:14px;font-weight:500;color:var(--accent);margin-block:24px 4px}
 #nsetRoot .list.bgroup{background:transparent;border:0;box-shadow:none;border-radius:0}
-#nsetRoot .nset-row{min-height:68px;border:0;padding-block:12px}
-#nsetRoot .nset-row[data-enabled="false"] .nset-txt b{color:var(--muted)}
-.nset-row .nset-txt{line-height:1.42}
-.nset-row .ic{flex:none}
-.nset-row .nset-txt small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.nset-warn{margin-block:12px 0}
+.nset-test{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:16px}
+.nset-test .help{flex:1 1 12em;min-width:0;margin:0;overflow-wrap:anywhere}
 .nset-sys{margin-top:8px}
 dialog .nset-sys{display:flex;margin-top:12px}
 .nset-adv{margin-top:20px}
@@ -1366,6 +1364,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <span class="sv" id="subStyle"></span>
           <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
+        <button type="button" class="srow" data-sub="phone">
+          <span class="sl" data-i18n="m_sg_phone"></span>
+          <span class="sv" id="subPhone"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
       </div>
       <h2 class="gl" data-i18n="m_sg_g_you"></h2>
       <div class="list bgroup">
@@ -1380,11 +1383,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <button type="button" class="srow" data-sub="notify">
           <span class="sl" data-i18n="m_sg_notify"></span>
           <span class="sv" id="subNotify"></span>
-          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
-        </button>
-        <button type="button" class="srow" data-sub="phone">
-          <span class="sl" data-i18n="m_sg_phone"></span>
-          <span class="sv" id="subPhone"></span>
           <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
         <button type="button" class="srow" data-sub="data">
@@ -1725,57 +1723,15 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
       </div>
 
-      <!-- Subpage: the phone's own notifications and do-not-disturb -->
+      <!-- Subpage: bookings and the calendar -->
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
         <div class="banner warn" id="nsetOffBanner2" hidden role="alert">
           <span class="grow"><b data-i18n="m_nset_off"></b></span>
           <span class="banner-acts"><button type="button" class="link" id="nsetOffGo2" data-i18n="m_nset_open_set"></button></span>
         </div>
-        <div class="bcard">
-          <label class="bsw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDailySound" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          <label class="bsw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpSummaryNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-        </div>
-
-        <div class="bcard">
-          <label class="bsw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDndAuto" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          <div id="mpDndExtra" hidden>
-            <label class="bsw"><span><b data-i18n="m_dnd_any"></b></span><span class="switch icon"><input type="checkbox" id="mpDndAny" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-            <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Subpage: notification channels, bookings and the summary service -->
-      <div class="spage" id="sp-notify" data-sp="notify" hidden>
-        <!-- batch4:notify -->
-        <div class="beer">
-          <div class="banner warn" id="nsetOffBanner" hidden role="alert">
-            <span class="grow"><b data-i18n="m_nset_off"></b></span>
-            <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
-          </div>
-        </div>
-        <div id="nsetRoot" class="beer" hidden>
-          <div class="banner" id="nsetPermBanner" hidden role="status">
-            <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
-            <span class="banner-acts">
-              <button type="button" class="link" id="nsetPermGo" data-i18n="m_nset_open_set"></button>
-              <button type="button" class="link" id="nsetPermLater" data-i18n="m_nset_later"></button>
-            </span>
-          </div>
-
-          <!-- One row per moment: its name and how it notifies now; the details open in a sheet -->
-          <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
-          <div class="list bgroup" id="nsetCallsTop"></div>
-          <div class="list bgroup" id="nsetCallsRest"></div>
-          <h3 class="gl" data-i18n="m_nset_g_other"></h3>
-          <div class="list bgroup" id="nsetOtherList"></div>
-          <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
-        </div>
-        <!-- /batch4:notify -->
 
         <!-- Calendar and bookings (Beer CSS): switches, drop-downs -->
         <div class="beer">
-          <h3 class="gl" data-i18n="m_nset_g_cal"></h3>
           <div class="bcard">
             <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld">
@@ -1803,56 +1759,84 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- Advanced: what few people change -->
+      <!-- Subpage: notifications. Top to bottom: what blocks them, each moment with its own switch, the phone's sound and status bar, the rest -->
+      <div class="spage" id="sp-notify" data-sp="notify" hidden>
+        <!-- batch4:notify -->
+        <div class="beer">
+          <div class="banner warn" id="nsetOffBanner" hidden role="alert">
+            <span class="grow"><b data-i18n="m_nset_off"></b></span>
+            <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
+          </div>
+        </div>
+        <div id="nsetRoot" class="beer" hidden>
+          <div class="banner warn" id="nsetPermBanner" hidden role="status">
+            <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
+            <span class="banner-acts">
+              <button type="button" class="link" id="nsetPermGo" data-i18n="m_nset_open_set"></button>
+              <button type="button" class="link" id="nsetPermLater" data-i18n="m_nset_later" hidden></button>
+            </span>
+          </div>
+
+          <!-- One row per moment: left, its name and what it really does now (opens the sheet); right, its own switch -->
+          <h3 class="gl" data-i18n="m_nset_g_urgent"></h3>
+          <div class="list bgroup" id="nsetCallsTop"></div>
+          <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
+          <div class="list bgroup" id="nsetCallsRest"></div>
+          <h3 class="gl" data-i18n="m_nset_g_after"></h3>
+          <div class="list bgroup" id="nsetOtherList"></div>
+        </div>
+
+        <div class="beer">
+          <h3 class="gl" data-i18n="m_nset_g_sound"></h3>
+          <div class="bcard">
+            <label class="bsw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDailySound" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <label class="bsw" id="nsetPersistWrap" hidden><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <label class="bsw" id="mpSummaryRow" hidden><span><b data-i18n="m_summary_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpSummaryNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          </div>
+        </div>
+        <!-- /batch4:notify -->
+
+        <!-- Few people change these -->
         <details class="fold more nset-adv" id="nsetAdv">
-          <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="adv_opts"></span></summary>
-          <div class="beer" id="nsetAdvPhone" hidden>
+          <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+          <div class="beer">
             <div class="bcard">
-              <label class="bsw">
-                <span><b data-i18n="m_nset_ring_preview"></b></span>
-                <span class="switch icon"><input type="checkbox" id="nsetRingOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
-              </label>
-              <div class="bfld nset-sub" id="nsetRingSecsBox" hidden>
-                <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
-                <div class="field border suffix">
-                  <select id="nsetRingSecs"></select>
-                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+              <div id="nsetAdvPhone" hidden>
+                <label class="bsw">
+                  <span><b data-i18n="m_nset_ring_preview"></b></span>
+                  <span class="switch icon"><input type="checkbox" id="nsetRingOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
+                </label>
+                <div class="bfld nset-sub" id="nsetRingSecsBox" hidden>
+                  <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
+                  <div class="field border suffix">
+                    <select id="nsetRingSecs"></select>
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                  </div>
                 </div>
               </div>
-              <label class="bsw"><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld">
+                <label for="f-notify_language" data-i18n="f_notify_lang"></label>
+                <div class="field border suffix"><select id="f-notify_language" data-k="notify_language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
+                <div class="help" data-i18n="f_notify_lang_h"></div>
+                <div class="pv sl-pack" id="notifyLangPackSlot" hidden></div>
+              </div>
             </div>
-          </div>
 
-          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
-          <div class="bcard">
-            <label class="bsw"><span><b data-i18n="f_notify_on"></b></span><span class="switch icon"><input type="checkbox" data-k="call_notify" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-            <div class="bfld">
-              <div class="rows" id="chanRows"></div>
-              <div class="addrow">
-                <div class="field border suffix"><select id="chanKind" data-i18n-aria="n_pick"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
-                <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
+            <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
+            <div class="bcard">
+              <label class="bsw"><span><b data-i18n="m_nset_fwd_on"></b><small data-i18n="m_nset_fwd_h"></small></span><span class="switch icon"><input type="checkbox" data-k="call_notify" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld">
+                <div class="rows" id="chanRows"></div>
+                <div class="addrow">
+                  <div class="field border suffix"><select id="chanKind" data-i18n-aria="n_pick"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
+                  <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
+                </div>
               </div>
             </div>
           </div>
-
-          <div class="bcard">
-            <div class="bfld">
-              <label for="f-summary_provider"><span data-i18n="f_sum_provider"></span><span class="tag" id="sumReady"></span></label>
-              <div class="field border suffix"><select id="f-summary_provider" data-k="summary_provider" data-t="text">
-                <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
-              </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
-              <div class="help" data-i18n="f_sum_provider_h_phone"></div>
-            </div>
-            <div id="sumOwn" hidden>
-              <div class="bfld"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
-                <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
-              <div class="bfld"><label for="f-summary_model" data-i18n="f_sum_model"></label>
-                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
-              <div class="bfld"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
-                <div data-secret="summary_api_key"></div></div>
-            </div>
-          </div>
+          <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
         </details>
       </div>
 
@@ -1874,12 +1858,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="bfld">
             <label for="langSel" data-i18n="lang_label"></label>
             <div class="field border suffix"><select id="langSel"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
-          </div>
-          <div class="bfld">
-            <label for="f-notify_language" data-i18n="f_notify_lang"></label>
-            <div class="field border suffix"><select id="f-notify_language" data-k="notify_language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
-            <div class="help" data-i18n="f_notify_lang_h"></div>
-            <div class="pv sl-pack" id="notifyLangPackSlot" hidden></div>
           </div>
           <div class="bfld">
             <label for="f-errand_identity" data-i18n="f_er_identity"></label>
@@ -1944,6 +1922,14 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
 
         <div class="bcard">
+          <label class="bsw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDndAuto" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <div id="mpDndExtra" hidden>
+            <label class="bsw"><span><b data-i18n="m_dnd_any"></b></span><span class="switch icon"><input type="checkbox" id="mpDndAny" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
+          </div>
+        </div>
+
+        <div class="bcard">
           <h3 class="gl" data-i18n="m_sims_title"></h3>
           <div class="sim-list" id="advSimsBox"></div>
           <h3 class="gl" id="lbl-simlang" data-i18n="f_simlang"></h3>
@@ -1971,6 +1957,21 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <div class="bfld"><label for="f-gemini_api_keys_backup"><span data-i18n="f_key_backup"></span><span class="tag" data-flag="gemini_api_keys_backup"></span></label>
               <div data-secret="gemini_api_keys_backup" data-secret-lines></div>
               <div class="help" data-i18n="f_key_backup_h"></div></div>
+            <div class="bfld">
+              <label for="f-summary_provider"><span data-i18n="f_sum_provider"></span><span class="tag" id="sumReady"></span></label>
+              <div class="field border suffix"><select id="f-summary_provider" data-k="summary_provider" data-t="text">
+                <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
+              </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
+              <div class="help" data-i18n="f_sum_provider_h_phone"></div>
+            </div>
+            <div id="sumOwn" hidden>
+              <div class="bfld"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
+                <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+              <div class="bfld"><label for="f-summary_model" data-i18n="f_sum_model"></label>
+                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
+              <div class="bfld"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
+                <div data-secret="summary_api_key"></div></div>
+            </div>
             <label class="bsw"><span><b data-i18n="f_prewarm"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw"><span><b data-i18n="f_barge"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_barge_h"></div></details>
@@ -2135,6 +2136,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </button>
       </div>
       <p class="help" id="nsetDlgStyleNote"></p>
+      <div class="banner warn nset-warn" id="nsetDlgWarn" hidden role="status">
+        <span class="grow" id="nsetDlgWarnT"></span>
+        <span class="banner-acts"><button type="button" class="link" id="nsetDlgWarnGo"></button></span>
+      </div>
       <h3 class="gl" data-i18n="m_nset_alert_how"></h3>
       <label class="bsw">
         <span><b data-i18n="m_nset_sound"></b></span>
@@ -2166,6 +2171,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
         <div class="help" data-i18n="m_nset_live_tr_h"></div>
       </div>
+    </div>
+    <div class="nset-test">
+      <button type="button" class="btn sm primary" id="nsetDlgTest" data-i18n="m_nset_test"></button>
+      <span class="help" id="nsetDlgTestMsg" role="status" aria-live="polite"></span>
     </div>
     <button type="button" class="link nset-sys" id="nsetDlgSys" data-i18n="m_nset_sys"></button>
     <div class="dlg-btns">
@@ -2430,15 +2439,17 @@ function openNotifSettings() {
 // With notifications off in Android, every notification control is really disabled (not only
 // grey) and its writes are refused; the button to open the system settings stays.
 function applyNotifOff() {
-  const off = notifBlocked();
+  const off = notifBlocked() || (typeof window.__nsetOff === "function" && window.__nsetOff());
   const banner = $("nsetOffBanner");
   if (banner) banner.hidden = !off;
+  // The bookings page has nothing to do with notifications: its old banner stays out of sight.
   const banner2 = $("nsetOffBanner2");
-  if (banner2) banner2.hidden = !off;
+  if (banner2) banner2.hidden = true;
   const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
-  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-row, #nsetOtherList .nset-row").forEach((b) => { b.disabled = off; });
+  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main").forEach((b) => { b.disabled = off; });
+  document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input").forEach((b) => { b.disabled = off; });
 }
 
 window.__onBageoNativeState = function (st) {
@@ -3165,8 +3176,8 @@ const SUBPAGES = {
   data: "m_sg_data",
   adv: "m_sg_adv",
 };
-// Subpages with fields to save (phone and data act at once and have nothing to save).
-const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "notify", "adv"]);
+// Subpages with fields to save (data acts at once and has nothing to save).
+const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "phone", "notify", "adv"]);
 let view = "calls";
 let settingsSub = "";
 
@@ -8395,9 +8406,10 @@ function renderSetMenuSummaries() {
 
   const on = Array.isArray(S.notify_channels) ? S.notify_channels.filter((c) => c.enabled !== false && c.kind) : [];
   const names = [...new Set(on.map((c) => kindLabel(c.kind)))];
-  $("subNotify").textContent = S.call_notify === false ? t("off") : names.join(t("list_sep"));
+  const nsum = typeof window.__nsetSummary === "function" ? window.__nsetSummary() : "";
+  $("subNotify").textContent = nsum || (S.call_notify === false ? t("off") : names.join(t("list_sep")));
 
-  $("subPhone").textContent = native.prefs && native.prefs.dnd_auto ? t("sv_dnd_ai") : "";
+  $("subPhone").textContent = t(S.appointment_mode === "confirm" ? "appt_confirm" : "appt_off");
 
   const tm = document.documentElement.dataset.themeMode || "auto";
   const tmLabel = t(tm === "dark" ? "theme_dark" : tm === "light" ? "theme_light" : "m_theme_auto");
@@ -8698,7 +8710,10 @@ function setMobilePref(k, v) {
     flashSavedBadge();
   }
 }
-$("mpDailySound").addEventListener("change", (e) => setMobilePref("daily_sound", e.target.checked));
+$("mpDailySound").addEventListener("change", (e) => {
+  setMobilePref("daily_sound", e.target.checked);
+  setTimeout(() => { if (typeof window.__nsetReload === "function") window.__nsetReload(); }, 300);
+});
 $("mpSummaryNotif").addEventListener("change", (e) => setMobilePref("summary_notif", e.target.checked));
 $("mpPersistNotif").addEventListener("change", (e) => setMobilePref("persistent_notif", e.target.checked));
 $("mpDndAuto").addEventListener("change", (e) => {
@@ -10909,9 +10924,10 @@ window.__bageoHandleBack = function () {
 
 // <!-- batch4:notify -->
 (function () {
-  const CALL_EVENTS = ["ai_live", "important_call", "urgent", "scam", "summary"];
-  // Keep saved reminder preferences, but there is no local reminder producer yet.
-  const OTHER_EVENTS = ["errand_result", "ai_question"];
+  const URGENT_EVENTS = ["important_call", "urgent", "ai_question"];
+  const IN_CALL_EVENTS = ["ai_live", "scam"];
+  const AFTER_EVENTS = ["summary", "errand_result", "reminder"];
+  const ALL_EVENTS = [...URGENT_EVENTS, ...IN_CALL_EVENTS, ...AFTER_EVENTS];
   const STYLES = ["full", "float", "banner", "tray"];
   const DEF_EVENTS = {
     ai_live: { on: true, style: "float", sound: false, vibrate: false, lock: "system" },
@@ -10923,9 +10939,10 @@ window.__bageoHandleBack = function () {
     ai_question: { on: true, style: "banner", sound: true, vibrate: true, lock: "system" },
     reminder: { on: true, style: "tray", sound: true, vibrate: false, lock: "system" },
   };
+  const SYS_FLAGS = { channel_blocked: false, channel_pop_blocked: false, channel_sound_off: false };
 
   let nset = {
-    events: JSON.parse(JSON.stringify(DEF_EVENTS)),
+    events: {},
     live_translate: "auto",
     ring_preview_on: false,
     ring_preview_secs: 6,
@@ -10935,13 +10952,35 @@ window.__bageoHandleBack = function () {
     sdk_int: 35,
   };
   let activeEvent = "";
-  let permAction = "";
-  let permDismissKey = "";
+  let permAction = null;
+  let warnAction = null;
+  let overlayLater = false;
+  let testNote = "";
   let dlgSavedTimer = 0;
+
+  function normalizeEvents(src) {
+    const out = {};
+    for (const k of ALL_EVENTS) {
+      const e = { ...DEF_EVENTS[k], ...SYS_FLAGS, ...((src && src[k]) || {}) };
+      if (!e.effective_style) e.effective_style = e.on ? e.style : "off";
+      out[k] = e;
+    }
+    return out;
+  }
+  nset.events = normalizeEvents(null);
 
   function hasNotifyBridge() {
     return !!(window.BageoLive && typeof window.BageoLive.getNotifySettings === "function");
   }
+  function liveFn(name) {
+    const lv = window.BageoLive;
+    return lv && typeof lv[name] === "function" ? (...a) => lv[name](...a) : null;
+  }
+  // The phone itself says notifications are off: the global permission, or the setting read from the bridge.
+  function nsetOff() {
+    return notifBlocked() || (hasNotifyBridge() && nset.notif_enabled === false);
+  }
+  window.__nsetOff = () => hasNotifyBridge() && nset.notif_enabled === false;
 
   function nsetLoad() {
     const root = $("nsetRoot");
@@ -10949,6 +10988,7 @@ window.__bageoHandleBack = function () {
     const supported = hasNotifyBridge();
     root.hidden = !supported;
     $("nsetAdvPhone").hidden = !supported;
+    $("nsetPersistWrap").hidden = !supported;
     // "Phone alerts" had its own switch for the summary notification: the same setting as
     // the "Call summary" row here, so only this one is shown.
     $("mpSummaryRow").hidden = supported;
@@ -10957,116 +10997,165 @@ window.__bageoHandleBack = function () {
       const raw = window.BageoLive.getNotifySettings();
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed === "object") {
-        nset = {
-          ...nset,
-          ...parsed,
-          events: { ...DEF_EVENTS, ...(parsed.events || {}) },
-        };
+        nset = { ...nset, ...parsed, events: normalizeEvents(parsed.events) };
       }
     } catch (_) {}
     nsetRender();
   }
+  window.__nsetReload = nsetLoad;
 
   function nsetWrite(ev, field, value) {
-    if (notifBlocked()) return;
+    if (nsetOff()) return;
     haptic("toggle");
-    if (hasNotifyBridge() && typeof window.BageoLive.setNotifySetting === "function") {
-      try {
-        window.BageoLive.setNotifySetting(ev, field, String(value));
-      } catch (_) {}
+    const set = liveFn("setNotifySetting");
+    let ok = false;
+    if (set) {
+      try { ok = set(ev, field, String(value)) !== false; } catch (_) { ok = false; }
     }
+    if (ev === activeEvent) testNote = "";
+    if (ok && field === "style" && value === "float") overlayLater = false;
     const dlgSaved = $("nsetDlgSaved");
-    if (!($("nsetDlg") && $("nsetDlg").open)) flashSavedBadge();
-    if (dlgSaved && $("nsetDlg").open) {
-      dlgSaved.textContent = t("m_autosaved");
+    const dlgOpen = !!($("nsetDlg") && $("nsetDlg").open);
+    if (ok) {
+      if (!dlgOpen) flashSavedBadge();
+      if (dlgSaved && dlgOpen) {
+        dlgSaved.textContent = t("m_autosaved");
+        clearTimeout(dlgSavedTimer);
+        dlgSavedTimer = setTimeout(() => { dlgSaved.textContent = ""; }, 1400);
+      }
+    } else if (dlgSaved && dlgOpen) {
+      dlgSaved.textContent = t("save_failed");
       clearTimeout(dlgSavedTimer);
-      dlgSavedTimer = setTimeout(() => { dlgSaved.textContent = ""; }, 1400);
+      dlgSavedTimer = setTimeout(() => { dlgSaved.textContent = ""; }, 2200);
+    } else {
+      toast(t("save_failed"), true);
     }
     nsetLoad();
   }
 
-  // The row's grey line: how it notifies now, in a few words ("Banner · Sound").
-  function styleSummary(evCfg) {
-    if (notifBlocked()) return t("m_nset_blocked");
-    if (!evCfg || !evCfg.on) return t("off");
-    const parts = [t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"))];
-    if (evCfg.sound) parts.push(t("m_nset_sound"));
-    if (evCfg.vibrate) parts.push(t("m_nset_vibrate"));
-    if (!evCfg.sound && !evCfg.vibrate) parts.push(t("m_nset_silent"));
-    return parts.join(" · ");
+  // The row's grey line: what really happens now, in a few words ("Banner · Sound").
+  function rowStatus(cfg) {
+    if (nsetOff()) return { text: t("m_nset_blocked"), bad: true };
+    if (!cfg || !cfg.on) return { text: t("off"), bad: false };
+    if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_sys_off"), bad: true };
+    const st = STYLES.includes(cfg.style) ? cfg.style : "tray";
+    const eff = cfg.effective_style;
+    let first;
+    if (eff === "live_chip") first = t("m_nset_st_chip");
+    else if ((eff === "tray" || cfg.channel_pop_blocked) && st !== "tray") first = t("m_nset_fb_pop");
+    else if (st === "float" && (eff === "banner" || !nset.can_overlay)) first = t("m_nset_fb_overlay");
+    else if (st === "full" && (eff === "banner" || !nset.can_full_screen_intent)) first = t("m_nset_fb_full");
+    else if (STYLES.includes(eff)) first = t("m_nset_st_" + eff);
+    else first = t("m_nset_st_" + st);
+    const parts = [first];
+    const sound = !!cfg.sound && !cfg.channel_sound_off;
+    if (sound) parts.push(t("m_nset_sound"));
+    if (cfg.vibrate) parts.push(t("m_nset_vibrate"));
+    if (!sound && !cfg.vibrate) parts.push(t("m_nset_silent"));
+    return { text: parts.join(" · "), bad: false };
   }
 
   function makeEventRow(evKey) {
-    const cfg = nset.events[evKey] || DEF_EVENTS[evKey];
-    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    chev.setAttribute("class", "ic flip");
-    chev.setAttribute("viewBox", "0 0 24 24");
-    chev.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
-    chev.appendChild(path);
-    return h("button", {
-      type: "button",
-      class: "nset-row",
-
-      "data-enabled": String(!!cfg.on),
-      onclick: () => openEventDlg(evKey),
-    },
-      h("span", { class: "nset-txt" },
-        h("b", { text: t("m_nset_evt_" + evKey) }),
-        h("small", { text: styleSummary(cfg) })),
-      chev);
+    const cfg = nset.events[evKey];
+    const name = t("m_nset_evt_" + evKey);
+    const status = rowStatus(cfg);
+    const sw = h("span", { class: "switch icon" });
+    sw.innerHTML = '<input type="checkbox" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span>';
+    const input = sw.firstChild;
+    input.checked = !!cfg.on;
+    input.disabled = nsetOff();
+    input.dataset.ev = evKey;
+    input.dataset.part = "sw";
+    input.setAttribute("aria-label", name);
+    input.addEventListener("change", (e) => nsetWrite(evKey, "on", e.target.checked ? "true" : "false"));
+    return h("div", { class: "nset-item", "data-enabled": String(!!cfg.on) },
+      h("button", {
+        type: "button",
+        class: "nset-main",
+        dataset: { ev: evKey, part: "main" },
+        onclick: () => openEventDlg(evKey),
+      },
+        h("b", { text: name }),
+        h("small", { class: status.bad ? "bad" : "", text: status.text })),
+      h("label", { class: "nset-sw" }, sw));
   }
 
-  // The always-there "AI answering is on" notification has its own switch under "more options".
-  function makePersistRow() {
-    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    chev.setAttribute("class", "ic flip");
-    chev.setAttribute("viewBox", "0 0 24 24");
-    chev.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
-    chev.appendChild(path);
-    return h("button", {
-      type: "button",
-      class: "nset-row",
-      onclick: () => {
-        haptic("tap");
-        $("nsetAdv").open = true;
-        const sw = $("mpPersistNotif");
-        sw.scrollIntoView({ block: "center", behavior: lessMotion() ? "auto" : "smooth" });
-        try { sw.focus({ preventScroll: true }); } catch (_) {}
-      },
-    },
-      h("span", { class: "nset-txt" }, h("b", { text: t("m_nset_persist") })),
-      chev);
+  // What keeps the notifications from reaching the person, in the order it matters; null when nothing does.
+  function diagnose() {
+    if (nsetOff()) return null;
+    const act = Object.entries(nset.events).filter(([, e]) => e && e.on);
+    const blocked = act.find(([, e]) => e.channel_blocked);
+    if (blocked) {
+      const ev = blocked[0];
+      return {
+        title: t("m_nset_diag_chan_t", { name: t("m_nset_evt_" + ev) }),
+        desc: "",
+        btn: t("m_nset_open_set"),
+        go: () => openChan(ev),
+      };
+    }
+    if (!nset.can_overlay && !overlayLater && act.some(([, e]) => e.style === "float" && e.effective_style !== "live_chip")) {
+      return {
+        title: t("m_nset_perm_overlay_t"),
+        desc: t("m_nset_perm_overlay_d"),
+        btn: t("m_nset_open_set"),
+        later: true,
+        go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); },
+      };
+    }
+    if (Number(nset.sdk_int) >= 36 && nset.events.ai_live && nset.events.ai_live.on && !nset.can_promote) {
+      return {
+        title: t("m_nset_perm_promo_t"),
+        desc: t("m_nset_perm_promo_d"),
+        btn: t("m_nset_open_set"),
+        go: () => { const f = liveFn("openPromotionSettings"); if (f) f(); },
+      };
+    }
+    if (!nset.can_full_screen_intent && act.some(([, e]) => e.style === "full")) {
+      return {
+        title: t("m_nset_perm_full_t"),
+        desc: t("m_nset_perm_full_d"),
+        btn: t("m_nset_open_set"),
+        go: () => { const f = liveFn("openFullScreenSettings"); if (f) f(); },
+      };
+    }
+    if (nset.ai_mode && nset.daily_sound === false && act.some(([, e]) => e.sound === true)) {
+      return {
+        title: t("m_nset_diag_daily_t"),
+        desc: t("m_nset_diag_daily_d", { name: t("m_daily_sound") }),
+        btn: t("m_nset_btn_sound_on"),
+        go: () => {
+          $("mpDailySound").checked = true;
+          if (native.prefs) native.prefs.daily_sound = true;
+          setMobilePref("daily_sound", true);
+          setTimeout(nsetLoad, 300);
+        },
+      };
+    }
+    if ((nset.dnd_blocking === true || nset.ringer_mode === "silent") && act.some(([, e]) => e.sound === true || e.vibrate === true)) {
+      return { title: t("m_nset_diag_quiet_t"), desc: t("m_nset_diag_quiet_d"), btn: "", go: null };
+    }
+    return null;
+  }
+
+  function openChan(ev) {
+    const f = liveFn("openChannelSettings");
+    if (f) { try { f(ev); return; } catch (_) {} }
+    openNotifSettings();
   }
 
   function renderPermBanner() {
     const banner = $("nsetPermBanner");
-    const evs = Object.values(nset.events || {});
-    const usesFloat = evs.some((e) => e && e.on && e.style === "float");
-    const usesFull = evs.some((e) => e && e.on && e.style === "full");
-    permAction = "";
-    permDismissKey = "";
-
-    if (usesFloat && !nset.can_overlay && !store.get("pca.dismiss_overlay_perm")) {
-      permAction = "overlay";
-      permDismissKey = "pca.dismiss_overlay_perm";
-      $("nsetPermT").textContent = t("m_nset_perm_overlay_t");
-      $("nsetPermD").textContent = t("m_nset_perm_overlay_d");
-    } else if (Number(nset.sdk_int) >= 36 && !nset.can_promote && !store.get("pca.dismiss_promo_perm")) {
-      permAction = "promo";
-      permDismissKey = "pca.dismiss_promo_perm";
-      $("nsetPermT").textContent = t("m_nset_perm_promo_t");
-      $("nsetPermD").textContent = t("m_nset_perm_promo_d");
-    } else if (usesFull && !nset.can_full_screen_intent && !store.get("pca.dismiss_full_perm")) {
-      permAction = "full";
-      permDismissKey = "pca.dismiss_full_perm";
-      $("nsetPermT").textContent = t("m_nset_perm_full_t");
-      $("nsetPermD").textContent = t("m_nset_perm_full_d");
-    }
-    banner.hidden = !permAction;
+    const d = diagnose();
+    permAction = d && d.go ? d.go : null;
+    banner.hidden = !d;
+    if (!d) return;
+    $("nsetPermT").textContent = d.title;
+    $("nsetPermD").textContent = d.desc;
+    $("nsetPermD").hidden = !d.desc;
+    $("nsetPermGo").textContent = d.btn;
+    $("nsetPermGo").hidden = !d.go;
+    $("nsetPermLater").hidden = !d.later;
   }
 
   function fillRingSecsSelect() {
@@ -11080,31 +11169,67 @@ window.__bageoHandleBack = function () {
     sel.value = String(cur);
   }
 
+  function fillList(id, keys) {
+    const box = clear($(id));
+    box.classList.toggle("nset-off", nsetOff());
+    for (const k of keys) box.append(makeEventRow(k));
+  }
+
   function nsetRender() {
     if ($("nsetRoot").hidden) return;
+    // A rebuilt row keeps the focus it had (a switch just flipped, a row just opened).
+    const was = document.activeElement && document.activeElement.dataset ? document.activeElement : null;
+    const keep = was && was.dataset.ev ? { ev: was.dataset.ev, part: was.dataset.part } : null;
     renderPermBanner();
-    const off = notifBlocked();
-    for (const id of ["nsetCallsTop", "nsetOtherList"]) $(id).classList.toggle("nset-off", off);
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
     fillRingSecsSelect();
-
-    // Every moment of a call in one list (the translation choice moved into "AI answering").
-    const top = clear($("nsetCallsTop"));
-    for (const k of CALL_EVENTS) top.append(makeEventRow(k));
-    clear($("nsetCallsRest"));
+    fillList("nsetCallsTop", URGENT_EVENTS);
+    fillList("nsetCallsRest", IN_CALL_EVENTS);
+    fillList("nsetOtherList", AFTER_EVENTS);
     $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
-
-    const other = clear($("nsetOtherList"));
-    for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
-    other.append(makePersistRow());
-
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
     applyNotifOff();
+    if (keep && !($("nsetDlg") && $("nsetDlg").open)) {
+      const el = document.querySelector('#nsetRoot [data-ev="' + keep.ev + '"][data-part="' + keep.part + '"]');
+      if (el && el !== was) { try { el.focus({ preventScroll: true }); } catch (_) {} }
+    }
+    if (typeof renderSetMenuSummaries === "function") renderSetMenuSummaries();
+  }
+
+  // The grey line of the settings home: how many moments notify, or why none can.
+  window.__nsetSummary = function () {
+    if (!hasNotifyBridge()) return "";
+    if (nsetOff()) return t("m_nset_sv_perm_off");
+    const n = ALL_EVENTS.filter((k) => nset.events[k] && nset.events[k].on).length;
+    if (n === 0) return t("off");
+    return n === ALL_EVENTS.length ? t("on") : t("m_nset_sv_count", { n });
+  };
+
+  // The notice in the sheet: what keeps this one moment from showing as picked, with a button that fixes it.
+  function dlgWarning(cfg, st) {
+    if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_w_blocked"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };
+    if ((cfg.channel_pop_blocked || cfg.effective_style === "tray") && st !== "tray") {
+      if (st === "float" && !nset.can_overlay) {
+        return { text: t("m_nset_w_overlay"), btn: t("m_nset_grant"), go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); } };
+      }
+      return { text: t("m_nset_w_pop"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };
+    }
+    if (cfg.channel_sound_off && cfg.sound) return { text: t("m_nset_w_sound"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };
+    if (st === "float" && cfg.effective_style !== "live_chip" && !nset.can_overlay) {
+      return { text: t("m_nset_w_overlay"), btn: t("m_nset_grant"), go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); } };
+    }
+    if (st === "full" && !nset.can_full_screen_intent) {
+      return { text: t("m_nset_w_full"), btn: t("m_nset_grant"), go: () => { const f = liveFn("openFullScreenSettings"); if (f) f(); } };
+    }
+    if (activeEvent === "ai_live" && st === "float" && Number(nset.sdk_int) >= 36 && !nset.can_promote) {
+      return { text: t("m_nset_perm_promo_d"), btn: t("m_nset_perm_promo_t"), go: () => { const f = liveFn("openPromotionSettings"); if (f) f(); } };
+    }
+    return null;
   }
 
   function syncEventDlg() {
-    const cfg = nset.events[activeEvent] || DEF_EVENTS[activeEvent];
+    const cfg = nset.events[activeEvent];
     if (!cfg) return;
     $("nsetDlgTitle").textContent = t("m_nset_evt_" + activeEvent);
     $("nsetDlgDesc").textContent = t("m_nset_evt_" + activeEvent + "_d");
@@ -11114,13 +11239,45 @@ window.__bageoHandleBack = function () {
     $("nsetDlgStyles").querySelectorAll(".nset-st").forEach((b) => {
       b.setAttribute("aria-checked", String(b.dataset.st === st));
     });
-    $("nsetDlgStyleNote").textContent = t("m_nset_st_" + st + "_d");
+    const chip = activeEvent === "ai_live" && st === "float" && Number(nset.sdk_int) >= 36 && !!nset.can_promote;
+    $("nsetDlgStyleNote").textContent = t(chip ? "m_nset_st_chip_d" : "m_nset_st_" + st + "_d");
+    const warn = dlgWarning(cfg, st);
+    warnAction = warn ? warn.go : null;
+    $("nsetDlgWarn").hidden = !warn;
+    if (warn) {
+      $("nsetDlgWarnT").textContent = warn.text;
+      $("nsetDlgWarnGo").textContent = warn.btn;
+    }
     $("nsetDlgSound").checked = !!cfg.sound;
     $("nsetDlgVibrate").checked = !!cfg.vibrate;
     $("nsetDlgLock").value = ["system", "full", "hidden"].includes(cfg.lock) ? cfg.lock : "system";
     $("nsetLiveTrRow").hidden = activeEvent !== "ai_live";
     $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
+    const off = nsetOff();
+    const test = $("nsetDlgTest");
+    test.parentElement.hidden = !liveFn("testNotify");
+    test.disabled = off || !cfg.on;
+    $("nsetDlgTestMsg").textContent = off ? t("m_nset_blocked") : !cfg.on ? t("m_nset_test_need_on") : testNote;
   }
+
+  function sampleFor(ev) {
+    return { title: t("m_nset_evt_" + ev), body: t("m_nset_smp_" + ev), caller: "0912-345-678", name: t("m_nset_smp_name") };
+  }
+  $("nsetDlgTest").addEventListener("click", () => {
+    const cfg = nset.events[activeEvent];
+    if (!cfg || !cfg.on || nsetOff()) return;
+    haptic("tap");
+    let ok = false;
+    const send = liveFn("testNotify");
+    if (send) {
+      try { ok = send(activeEvent, JSON.stringify(sampleFor(activeEvent))) === true; } catch (_) { ok = false; }
+    }
+    testNote = ok ? t("m_nset_test_sent") : cfg.channel_blocked ? t("m_nset_w_blocked") : t("m_nset_test_fail");
+    $("nsetDlgTestMsg").textContent = testNote;
+    // The phone may have changed something meanwhile (a channel made, a permission asked): look again.
+    setTimeout(nsetLoad, 600);
+  });
+  $("nsetDlgWarnGo").addEventListener("click", () => { haptic("tap"); if (warnAction) warnAction(); });
 
   // The sound itself and the rest Android keeps for every app: its own notification settings.
   $("nsetSys").addEventListener("click", openNotifSettings);
@@ -11132,6 +11289,7 @@ window.__bageoHandleBack = function () {
   function openEventDlg(evKey) {
     haptic("tap");
     activeEvent = evKey;
+    testNote = "";
     const d = $("nsetDlg");
     if (!d || typeof d.showModal !== "function") return;
     applyI18n(d);
@@ -11168,14 +11326,10 @@ window.__bageoHandleBack = function () {
   }
   new MutationObserver(() => fitStyles()).observe(stylesBox, { subtree: true, characterData: true, childList: true });
 
-  $("nsetPermGo").addEventListener("click", () => {
-    if (!window.BageoLive) return;
-    if (permAction === "overlay" && typeof window.BageoLive.openOverlaySettings === "function") window.BageoLive.openOverlaySettings();
-    else if (permAction === "promo" && typeof window.BageoLive.openPromotionSettings === "function") window.BageoLive.openPromotionSettings();
-    else if (permAction === "full" && typeof window.BageoLive.openFullScreenSettings === "function") window.BageoLive.openFullScreenSettings();
-  });
+  $("nsetPermGo").addEventListener("click", () => { haptic("tap"); if (permAction) permAction(); });
+  // Put aside only while this page stays open: it comes back the next time the page opens.
   $("nsetPermLater").addEventListener("click", () => {
-    if (permDismissKey) store.set(permDismissKey, "1");
+    overlayLater = true;
     $("nsetPermBanner").hidden = true;
   });
 
@@ -11209,10 +11363,12 @@ window.__bageoHandleBack = function () {
   const spNotify = $("sp-notify");
   if (spNotify) {
     new MutationObserver(() => {
-      if (!spNotify.hidden) nsetLoad();
+      if (!spNotify.hidden) { overlayLater = false; nsetLoad(); }
       else if ($("nsetDlg") && $("nsetDlg").open) $("nsetDlg").close();
     }).observe(spNotify, { attributes: true, attributeFilter: ["hidden"] });
   }
+  // The home of the settings shows the real state: read it again each time it opens.
+  new MutationObserver(() => { if (!$("setMenu").hidden) nsetLoad(); }).observe($("setMenu"), { attributes: true, attributeFilter: ["hidden"] });
   new MutationObserver(() => {
     if (hasNotifyBridge()) nsetRender();
     requestAnimationFrame(fitStyles);
@@ -11225,6 +11381,14 @@ window.__bageoHandleBack = function () {
   window.__bageoResumed = function () {
     if (prevResumedNotify) prevResumedNotify();
     if (spNotify && !spNotify.hidden) nsetLoad();
+  };
+
+  // A tap on a notification can land on a tab: any sheet or settings page open gives way to it.
+  window.__openMobileTab = function (tab) {
+    const name = TABS.includes(tab) ? tab : "calls";
+    document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch (_) {} });
+    backTo = "";
+    setHash(name);
   };
 
   nsetLoad();

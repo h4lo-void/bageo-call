@@ -127,6 +127,7 @@ object FloatSurface : LiveSurface {
             LiveCallHub.addListener(listener)
             LiveUpdateEnhancers.onPromotedChanged = { main.post { update(LiveCallHub.state()) } }
             FloatEvents.sink = { c, e -> postEvent(c, e) }
+            FloatEvents.dismissSink = { key -> main.post { if (event?.key == key) hideEvent() } }
             watchScreen(a)
             watchActivities(a)
             watchDisplay(a)
@@ -1004,13 +1005,15 @@ object FloatSurface : LiveSurface {
         val params: WindowManager.LayoutParams,
         val call: String?,
         val sticky: Boolean,
+        val key: String? = null,
     )
 
     private fun postEvent(ctx: Context, e: FloatEventCard): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) return postEventFromWorker(ctx, e)
         if (app == null) app = ctx.applicationContext ?: ctx
         val a = app ?: return false
-        if (!Settings.canDrawOverlays(a) || locked(a) || resumed > 0) return false
+        // Over Bageo itself only for the settings page's preview; real events then go to the banner.
+        if (!Settings.canDrawOverlays(a) || locked(a) || (resumed > 0 && !e.allowOverBageo)) return false
         hideEvent()
         val w = windowContext(a)
         val manager = wm ?: return false
@@ -1069,15 +1072,16 @@ object FloatSurface : LiveSurface {
             Log.w(TAG, "event card not added: ${ex.javaClass.simpleName}")
             return false
         }
-        val sticky = FloatEvents.autoDismissMs(e.event) == null
+        val dismissMs = FloatEvents.dismissAfterMs(e)
+        val sticky = dismissMs == null
         val call = LiveCallHub.state()?.takeIf { it.phase != LivePhase.ENDED }?.call
-        event = EventCard(v, lp, call, sticky)
+        event = EventCard(v, lp, call, sticky, e.key)
         if (ValueAnimator.areAnimatorsEnabled()) {
             v.alpha = 0f
             v.translationY = -12 * dp
             v.animate().alpha(1f).translationY(0f).setDuration(FADE_MS).setInterpolator(DecelerateInterpolator()).start()
         }
-        FloatEvents.autoDismissMs(e.event)?.let { ms ->
+        dismissMs?.let { ms ->
             val shown = v
             main.postDelayed({ if (event?.view === shown) hideEvent() }, ms)
         }

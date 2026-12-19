@@ -4527,11 +4527,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_persist": {
-    "where": "Notifications page, Other list row that opens the ongoing notification switch. English: Ongoing notification",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_ai_off_desc": {
     "where": "Mobile app hero card subtitle when AI answering is off. English: Calls ring as usual.",
     "who": "the owner",
@@ -4623,12 +4618,12 @@
     "placeholders": []
   },
   "m_daily_sound": {
-    "where": "Daily sound mode switch title. English: Daily sound mode",
+    "where": "a label or sentence in the console. English: Keep phone notification sounds during AI calls",
     "who": "the owner",
     "placeholders": []
   },
   "m_daily_sound_h": {
-    "where": "Daily sound mode switch help text. English: Mute calls only. Keep other sounds.",
+    "where": "a label or sentence in the console. English: Off: the whole phone stays silent while AI answers.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4683,7 +4678,7 @@
     "placeholders": []
   },
   "m_persist_notif": {
-    "where": "Ongoing notification switch title. English: Show ongoing notification while AI is active",
+    "where": "a label or sentence in the console. English: Show a status bar icon while AI answering is on",
     "who": "the owner",
     "placeholders": []
   },
@@ -4718,12 +4713,12 @@
     "placeholders": []
   },
   "m_sg_notify": {
-    "where": "Phone app, settings home row: notification channels, bookings, summary. English: Notifications & calendar",
+    "where": "a label or sentence in the console. English: Notifications",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_phone": {
-    "where": "Phone app, settings home row: the phone's own alerts and Do Not Disturb. English: Phone alerts & Do Not Disturb",
+    "where": "a label or sentence in the console. English: Appointments & calendar",
     "who": "the owner",
     "placeholders": []
   },
@@ -7992,11 +7987,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "sv_dnd_ai": {
-    "where": "Phone app, settings home: grey value of Phone alerts when Do Not Disturb turns on AI answering. Short. English: AI on Do Not Disturb",
-    "who": "the owner",
-    "placeholders": []
-  },
   "sv_fix": {
     "where": "Phone app, settings home: grey value of Permissions when something needs fixing. Short. English: Needs a look",
     "who": "the owner",
@@ -8378,17 +8368,12 @@
     "placeholders": []
   },
   "m_nset_g_calls": {
-    "where": "Phone app, Settings > Notifications: group heading for call-related notification events. English: Calls",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_nset_g_other": {
-    "where": "Phone app, Settings > Notifications: group heading for errand and reminder notification events. English: Other",
+    "where": "a label or sentence in the console. English: In calls & scam alerts",
     "who": "the owner",
     "placeholders": []
   },
   "m_nset_g_channels": {
-    "where": "Phone app, Settings > Notifications: group heading above external notification channels (Telegram, etc.). English: Notification channels",
+    "where": "a label or sentence in the console. English: Forward to chats",
     "who": "the owner",
     "placeholders": []
   },
@@ -8667,11 +8652,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_g_cal": {
-    "where": "Phone app, Settings > Notifications & calendar: heading over the calendar suggestions and appointment booking settings. Short. English: Calendar & appointments",
-    "who": "the owner",
-    "placeholders": []
-  },
   "bk_exp_has": {
     "where": "a label or sentence in the console. English: The file will contain: {list}.",
     "who": "the owner",
@@ -8695,7 +8675,7 @@
     "placeholders": []
   },
   "m_nset_off": {
-    "where": "a label or sentence in the console. English: Phone notifications are off, so these settings won't work.",
+    "where": "a label or sentence in the console. English: Bageo notifications are off on this phone, so settings below won't work.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9064,5 +9044,206 @@
     "where": "A short chip above live captions or the text box during a call, when the number is on the Stall list (same name as the Stall list tab). English: Stall list",
     "who": "the owner",
     "placeholders": []
+  },
+  "m_nset_g_urgent": {
+    "where": "heading above the notification moments that need the owner right away. English: Needs you now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_after": {
+    "where": "heading above the notification moments after a call ends and pending items. English: After the call & to-do",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_sound": {
+    "where": "heading of the card with the phone sound and status bar switches. English: Sound & status bar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_chip": {
+    "where": "grey line of a notification row: the live call capsule at the top of the screen (Android 16). English: Top live capsule",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_chip_d": {
+    "where": "one line under the notification style pictures: the live call capsule at the top of the screen. English: Shows a live call capsule in the status bar; tap to see the conversation.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_fb_overlay": {
+    "where": "grey line of a notification row: shown as a banner because the floating window permission is missing. English: Banner (floating not allowed)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_fb_full": {
+    "where": "grey line of a notification row: shown as a banner because the full-screen permission is missing. English: Banner (full screen not allowed)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_fb_pop": {
+    "where": "grey line of a notification row: only in the notification shade because the system turned pop-ups off. English: Shade only (pop-up off in system)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_sys_off": {
+    "where": "grey line of a notification row: switched off in the phone system settings. English: Off in system settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_diag_chan_t": {
+    "where": "warning banner title; {name} is the name of one notification moment, for example Call summary. English: “{name}” is off in system settings, so it won't pop up.",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "m_nset_diag_daily_t": {
+    "where": "warning banner title: notification sounds stay muted while AI answers. English: Notifications stay silent during AI calls",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_diag_daily_d": {
+    "where": "warning banner text; {name} is the label of the switch Keep phone notification sounds during AI calls. English: “{name}” is currently off.",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "m_nset_btn_sound_on": {
+    "where": "button on the warning banner that turns that sound switch on. English: Turn on sound",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_diag_quiet_t": {
+    "where": "warning banner title: the phone is in Do Not Disturb or silent mode. English: Phone is in Do Not Disturb or silent mode",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_diag_quiet_d": {
+    "where": "warning banner text under that title. English: Notifications stay silent for now.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_test": {
+    "where": "button in the notification sheet that sends a sample notification now. English: Try it",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_test_sent": {
+    "where": "short note after the sample notification was sent. English: Test notification sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_test_fail": {
+    "where": "short note when the sample notification could not be sent. English: Not sent. Check that phone notifications are on.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_test_need_on": {
+    "where": "short note shown instead of the result while the notification is switched off. English: Turn this notification on first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_name": {
+    "where": "a made-up person name used in the sample notifications. English: Alex Lee",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_ai_live": {
+    "where": "body of the sample notification for AI answering (made-up person). English: AI is answering Alex Lee's call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_important_call": {
+    "where": "body of the sample notification for an important caller (made-up person). English: Alex Lee is calling",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_urgent": {
+    "where": "body of the sample notification for an urgent call (made-up person). English: Alex Lee says it's urgent; please pick up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_ai_question": {
+    "where": "body of the sample notification for AI asks you (a restaurant booking question). English: The restaurant asks: 6 pm or 7 pm?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_scam": {
+    "where": "body of the sample notification for a suspected scam. English: Possible fake bank agent; be careful",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_summary": {
+    "where": "body of the sample notification for a call summary (made-up person). English: Alex Lee · Package left at the front desk",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_errand_result": {
+    "where": "body of the sample notification for an AI errand result (a table booked). English: Table booked tonight at 7 pm for 2",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_smp_reminder": {
+    "where": "body of the sample notification for a follow-up reminder (made-up person). English: Alex Lee wants to meet tomorrow at 3 pm",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_w_blocked": {
+    "where": "warning in the notification sheet: switched off in the system settings. English: This notification is off in system settings and won't pop up.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_w_pop": {
+    "where": "warning in the notification sheet: the system turned pop-ups off for it. English: The system blocks pop-ups; it only goes to the shade.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_w_sound": {
+    "where": "warning in the notification sheet: the system muted it. English: The system has muted this notification.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_open_chan": {
+    "where": "button in the notification sheet that opens the system settings of this one notification. English: Open this notification's system settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_w_overlay": {
+    "where": "warning in the notification sheet: the floating window permission is missing. English: The capsule needs the floating window permission (banner for now).",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_w_full": {
+    "where": "warning in the notification sheet: the full-screen alert permission is missing. English: Needs the full-screen alert permission (banner for now).",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_grant": {
+    "where": "short button that opens a system permission screen. English: Allow",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_fwd_on": {
+    "where": "switch label: also send notifications to chat apps (Telegram, Discord, Webhook). English: Also send notifications to chats",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_fwd_h": {
+    "where": "one line under that switch; the phone notifications themselves are not changed. English: Telegram, Discord, Webhook, etc. Phone notifications are not affected.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_sv_perm_off": {
+    "where": "grey value of the Notifications row on the settings home: the phone permission is off. English: Permission off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_sv_count": {
+    "where": "grey value of the Notifications row on the settings home; {n} is how many notification moments are on. English: {n} on",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
   }
 }

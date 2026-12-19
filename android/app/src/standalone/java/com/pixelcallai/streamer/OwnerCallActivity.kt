@@ -88,8 +88,12 @@ class OwnerCallActivity : Activity() {
     /** When "answer" went out ([SystemClock.uptimeMillis]); 0 = not waiting for the call to come up. */
     private var answerSentAt = 0L
     private var resumed = false
+    private var previewOnly = false
 
     private val handler = Handler(Looper.getMainLooper())
+    private val previewCloseRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && previewOnly) finish()
+    }
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
@@ -246,19 +250,26 @@ class OwnerCallActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        OwnerRing.setCallScreenShowing(shownCall)
+        if (!previewOnly) OwnerRing.setCallScreenShowing(shownCall)
         handler.removeCallbacks(tickRunnable)
         handler.post(tickRunnable)
     }
 
     override fun onPause() {
         handler.removeCallbacks(tickRunnable)
+        handler.removeCallbacks(previewCloseRunnable)
         resumed = false
-        OwnerRing.setCallScreenShowing(null)
+        if (!previewOnly) OwnerRing.setCallScreenShowing(null)
         super.onPause()
     }
 
     private fun applyIntent(i: Intent, restored: Boolean = false) {
+        previewOnly = i.getBooleanExtra(EXTRA_PREVIEW_ONLY, false) &&
+            !CallAudioService.isAnyCallBusy() && !OwnerRing.isHandedToOwner()
+        handler.removeCallbacks(previewCloseRunnable)
+        if (previewOnly) {
+            handler.postDelayed(previewCloseRunnable, com.pixelcallai.streamer.live.LocalNotices.PREVIEW_MS)
+        }
         currentMode = i.getStringExtra("mode")?.takeIf { it.isNotBlank() } ?: MODE_IN_CALL
         val call = i.getLongExtra(OwnerRing.EXTRA_CALL, 0L)
         if (call != 0L && call != shownCall) {
@@ -267,8 +278,8 @@ class OwnerCallActivity : Activity() {
             answerSentAt = 0L
             findViewById<Button>(R.id.ocBtnWlAnswer).isEnabled = true
         }
-        if (currentMode == MODE_DIALER) shownCall = 0L
-        if (resumed) OwnerRing.setCallScreenShowing(shownCall)
+        if (currentMode == MODE_DIALER || previewOnly) shownCall = 0L
+        if (resumed && !previewOnly) OwnerRing.setCallScreenShowing(shownCall)
         callerId = i.getStringExtra("caller_id").orEmpty()
         callerName = i.getStringExtra("caller_name").orEmpty()
         reason = i.getStringExtra("reason").orEmpty()
@@ -289,34 +300,36 @@ class OwnerCallActivity : Activity() {
     private fun wireButtons() {
         findViewById<Button>(R.id.ocBtnWlAnswer).setOnClickListener { v ->
             tapHaptic(v)
-            sendAnswer()
+            if (previewOnly) finish() else sendAnswer()
         }
         findViewById<Button>(R.id.ocBtnWlHandAi).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.handWhitelistToAi(this, shownCall)
+            if (!previewOnly) CallAudioService.handWhitelistToAi(this, shownCall)
             finish()
         }
         findViewById<Button>(R.id.ocBtnWlReject).setOnClickListener { v ->
             tapHaptic(v)
-            if (currentMode == MODE_INCOMING) {
-                OwnerRing.decline(this, shownCall)
-            } else {
-                CallAudioService.rejectWhitelistForOwner(this, shownCall)
+            if (!previewOnly) {
+                if (currentMode == MODE_INCOMING) {
+                    OwnerRing.decline(this, shownCall)
+                } else {
+                    CallAudioService.rejectWhitelistForOwner(this, shownCall)
+                }
             }
             finish()
         }
         findViewById<Button>(R.id.ocBtnUrgentTake).setOnClickListener { v ->
             tapHaptic(v)
-            takeOver()
+            if (previewOnly) finish() else takeOver()
         }
         findViewById<Button>(R.id.ocBtnUrgentDecline).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.declineUrgentPrompt(this, urgentId)
+            if (!previewOnly) CallAudioService.declineUrgentPrompt(this, urgentId)
             finish()
         }
         findViewById<Button>(R.id.ocBtnInCallHangup).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.hangupActiveCall(this, shownCall)
+            if (!previewOnly) CallAudioService.hangupActiveCall(this, shownCall)
             finish()
         }
         btnSpeaker.setOnClickListener { v ->
@@ -673,6 +686,11 @@ class OwnerCallActivity : Activity() {
     }
 
     private fun updateLiveState() {
+        if (previewOnly) {
+            if (!CallAudioService.isAnyCallBusy() && !OwnerRing.isHandedToOwner()) return
+            previewOnly = false
+            handler.removeCallbacks(previewCloseRunnable)
+        }
         if (currentMode == MODE_DIALER) {
             paintVerdict()
             return
@@ -786,6 +804,7 @@ class OwnerCallActivity : Activity() {
         private const val STATE_CALL = "oc_call"
         private const val STATE_ANSWER_AT = "oc_answer_at"
         private const val STATE_SUB = "oc_sub"
+        const val EXTRA_PREVIEW_ONLY = "bageo_preview_only"
         const val MODE_INCOMING_WL = "incoming_whitelist"
         const val MODE_INCOMING = OwnerRing.SCREEN_INCOMING
         const val MODE_URGENT = "urgent_prompt"

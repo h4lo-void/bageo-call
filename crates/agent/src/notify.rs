@@ -2423,14 +2423,19 @@ pub(crate) async fn notify_errand_question(
     // The phone's own notification too (built-in Bageo only), whatever the channels.
     {
         let p = locale::notify_words();
-        let body = errand_question_message(&p, question, "").body;
-        crate::live_feed::local_notice("ai_question", "", &p.n_errand_ask_title, &body);
+        let (title, body) = errand_question_local_text(&p, question);
+        crate::live_feed::local_task_notice("ai_question", "", &question.errand_id, "", &title, &body, "errands");
     }
     if settings.call_notify {
         let link = crate::errands::errand_question_url(settings, &question.errand_id);
         let msg = errand_question_message(&locale::notify_words(), question, &link);
         deliver_with_progress(http, settings, &msg, Some(delivered)).await;
     }
+}
+
+/// The phone's own notice for a question: no link, whatever the channels.
+fn errand_question_local_text(p: &locale::Words, question: &crate::errands::OwnerQuestion) -> (String, String) {
+    (p.n_errand_ask_title.clone(), errand_question_message(p, question, "").body)
 }
 
 fn errand_question_message(p: &locale::Words, question: &crate::errands::OwnerQuestion, link: &str) -> Message {
@@ -2469,7 +2474,7 @@ pub async fn notify_ai_errand(
     body: &str,
 ) -> bool {
     // The phone's own notification too (built-in Bageo only), whatever the channels.
-    crate::live_feed::local_notice("errand_result", number, headline, body);
+    crate::live_feed::local_task_notice("errand_result", "", "", number, headline, body, "errands");
     if !settings.call_notify {
         return false;
     }
@@ -2705,6 +2710,26 @@ pub fn notify_primary_backend(settings: &Settings) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_question_text_needs_no_channel_or_link() {
+        let q = crate::errands::OwnerQuestion {
+            errand_id: "errand-1".into(),
+            question_id: "q-1".into(),
+            who: "Shop".into(),
+            text: "Which day?".into(),
+            options: vec!["Mon".into(), "Tue".into()],
+            original: String::new(),
+            untranslated: false,
+            wait: crate::errands::ASK_WAIT,
+        };
+        // Built from the question alone: `call_notify` and the channels play no part.
+        let p = locale::notify_words();
+        let (title, body) = errand_question_local_text(&p, &q);
+        assert_eq!(title, p.n_errand_ask_title);
+        assert!(body.contains("Which day?") && body.contains("Mon"), "{body}");
+        assert!(!body.contains("http"), "{body}");
+    }
 
     #[test]
     fn the_owner_is_reachable_unless_notifications_are_on_with_no_channel() {

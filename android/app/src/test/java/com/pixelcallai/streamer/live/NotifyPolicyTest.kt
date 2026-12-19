@@ -380,6 +380,252 @@ class NotifyPolicyTest {
         assertEquals("1", kv.get("n.ai_live.ch_n"))
     }
 
+    private fun s(style: String, sound: Boolean = true, vibrate: Boolean = true, lock: String = "system", on: Boolean = true) =
+        EventSetting(on, style, sound, vibrate, lock)
+
+    @Test
+    fun an_urgent_prompt_switched_off_goes_back_to_the_ai_and_nothing_alerts() {
+        val p = NotifyRules.ownerAlert(urgent = true, s = s("full", on = false), screenLocked = false)
+        assertTrue(p.declineUrgent)
+        assertFalse(p.notice)
+        assertFalse(p.ring)
+        assertFalse(p.vibrate)
+        assertFalse(p.launchScreen)
+        assertFalse(p.floatCard)
+        assertFalse(p.fullScreen)
+    }
+
+    @Test
+    fun an_important_call_switched_off_keeps_one_quiet_notice_and_never_rings() {
+        for (locked in listOf(true, false)) {
+            val p = NotifyRules.ownerAlert(urgent = false, s = s("full", on = false), screenLocked = locked)
+            assertFalse(p.declineUrgent)
+            assertTrue(p.notice)
+            assertTrue(p.quietNotice)
+            assertFalse(p.ring)
+            assertFalse(p.vibrate)
+            assertFalse(p.launchScreen)
+            assertFalse(p.fullScreen)
+            assertFalse(p.floatCard)
+        }
+    }
+
+    @Test
+    fun the_owners_ring_follows_sound_and_vibrate_for_both_events() {
+        for (urgent in listOf(true, false)) {
+            for (style in listOf("full", "float", "banner", "tray")) {
+                for (sound in listOf(true, false)) {
+                    for (vibrate in listOf(true, false)) {
+                        val p = NotifyRules.ownerAlert(urgent, s(style, sound, vibrate), screenLocked = false)
+                        val what = "$urgent $style $sound $vibrate"
+                        assertEquals(what, sound, p.ring)
+                        assertEquals(what, vibrate, p.vibrate)
+                        assertFalse(what, p.declineUrgent)
+                        assertTrue(what, p.notice)
+                        assertFalse(what, p.quietNotice)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun only_style_full_opens_the_call_screen_and_only_float_draws_the_card() {
+        for (urgent in listOf(true, false)) {
+            val full = NotifyRules.ownerAlert(urgent, s("full"), screenLocked = false)
+            assertTrue(full.launchScreen)
+            assertTrue(full.fullScreen)
+            assertFalse(full.floatCard)
+            val float = NotifyRules.ownerAlert(urgent, s("float"), screenLocked = false)
+            assertFalse(float.launchScreen)
+            assertFalse(float.fullScreen)
+            assertTrue(float.floatCard)
+            for (style in listOf("banner", "tray")) {
+                val p = NotifyRules.ownerAlert(urgent, s(style), screenLocked = true)
+                assertFalse(style, p.launchScreen)
+                assertFalse(style, p.fullScreen)
+                assertFalse(style, p.floatCard)
+                assertFalse(style, p.quietNotice)
+            }
+        }
+    }
+
+    @Test
+    fun a_hidden_lock_screen_never_gets_the_full_screen_call() {
+        val locked = NotifyRules.ownerAlert(urgent = false, s = s("full", lock = "hidden"), screenLocked = true)
+        assertFalse(locked.launchScreen)
+        assertFalse(locked.fullScreen)
+        assertTrue(locked.ring)
+        assertTrue(locked.notice)
+        val open = NotifyRules.ownerAlert(urgent = false, s = s("full", lock = "hidden"), screenLocked = false)
+        assertTrue(open.launchScreen)
+        val shown = NotifyRules.ownerAlert(urgent = true, s = s("full", lock = "full"), screenLocked = true)
+        assertTrue(shown.launchScreen)
+    }
+
+    @Test
+    fun a_tray_owner_channel_does_not_pop_up() {
+        assertEquals(NotifyRules.IMPORTANCE_DEFAULT, NotifyRules.specFor(s("tray", sound = true)).importance)
+        assertEquals(NotifyRules.IMPORTANCE_LOW, NotifyRules.specFor(s("tray", sound = false, vibrate = false)).importance)
+        assertEquals(NotifyRules.IMPORTANCE_HIGH, NotifyRules.specFor(s("banner", sound = false, vibrate = false)).importance)
+    }
+
+    @Test
+    fun the_standby_notice_differs_with_the_keep_notice_switch() {
+        val kept = NotifyRules.idleNotice(persistent = true, aiMode = true)
+        assertEquals("bageo_service_idle", kept.channelId)
+        assertTrue(kept.lowChannel)
+        assertFalse(kept.minPriority)
+        assertFalse(kept.deferred)
+        assertTrue(kept.switchButton)
+        assertFalse(NotifyRules.idleNotice(persistent = true, aiMode = false).switchButton)
+        val folded = NotifyRules.idleNotice(persistent = false, aiMode = true)
+        assertEquals("call_stream_silent", folded.channelId)
+        assertFalse(folded.lowChannel)
+        assertTrue(folded.minPriority)
+        assertTrue(folded.deferred)
+        assertFalse(folded.switchButton)
+        assertNotEquals(kept, folded)
+    }
+
+    @Test
+    fun a_scam_verdict_in_a_call_alerts_once_per_call() {
+        fun alert(
+            kind: String = "scam",
+            released: Boolean = false,
+            active: Boolean = true,
+            owner: Boolean = false,
+            id: String = "rec_demo_1",
+            before: String? = null,
+            on: Boolean = true,
+        ) = NotifyRules.scamAlertInCall(kind, released, active, owner, id, before, on)
+        assertTrue(alert())
+        assertTrue(alert(kind = " Scam "))
+        assertFalse(alert(before = "rec_demo_1"))
+        assertTrue(alert(before = "rec_demo_0"))
+        assertFalse(alert(kind = "sales"))
+        assertFalse(alert(released = true))
+        assertFalse(alert(active = false))
+        assertFalse(alert(owner = true))
+        assertFalse(alert(id = " "))
+        assertFalse(alert(on = false))
+    }
+
+    @Test
+    fun the_in_call_scam_notice_and_the_scam_summary_share_one_slot() {
+        // Same tag: the summary after the call replaces the in-call notice quietly instead of ringing again.
+        val inCall = LocalNotices.summaryTag(NotifyRules.eventForKind("scam", true), "rec_demo_1")
+        val summary = LocalNotices.summaryTag(NotifyRules.eventForKind("scam_summary", true), "rec_demo_1")
+        assertEquals(inCall, summary)
+        assertNotEquals(inCall, LocalNotices.summaryTag(NotifyEvent.SUMMARY, "rec_demo_1"))
+    }
+
+    @Test
+    fun a_write_rebuilds_a_channel_the_system_changed_or_blocked() {
+        val setting = s("banner", sound = true, vibrate = false)
+        val spec = NotifyRules.specFor(setting)
+        val same = ChannelActual(spec.importance, spec.sound, spec.vibrate, spec.channelLockVisibility)
+        assertFalse(NotifyRules.healOnSet(spec, same, on = true))
+        assertTrue(NotifyRules.healOnSet(spec, same.copy(importance = 0), on = true))
+        assertTrue(NotifyRules.healOnSet(spec, same.copy(importance = NotifyRules.IMPORTANCE_DEFAULT), on = true))
+        assertTrue(NotifyRules.healOnSet(spec, same.copy(hasSound = false), on = false))
+
+        // The rebuild is a new versioned channel; the old one is queued for deletion.
+        val kv = MemoryNotifyKv()
+        assertTrue(NotifySettingsStore.set(kv, "errand_result", "vibrate", "off"))
+        val first = NotifyRules.resolve(kv, NotifyEvent.ERRAND_RESULT, event(kv, NotifyEvent.ERRAND_RESULT), false, false)
+        assertTrue(first.id.endsWith("_v1"))
+        val kept = NotifyRules.resolve(kv, NotifyEvent.ERRAND_RESULT, event(kv, NotifyEvent.ERRAND_RESULT), false, true)
+        assertFalse(kept.create)
+        val healed = NotifyRules.resolve(kv, NotifyEvent.ERRAND_RESULT, event(kv, NotifyEvent.ERRAND_RESULT), false, true, force = true)
+        assertTrue(healed.create)
+        assertTrue(healed.id.endsWith("_v2"))
+        assertEquals(listOf(first.id), healed.deleteIds)
+        assertEquals(NotifyRules.IMPORTANCE_HIGH, healed.spec.importance)
+    }
+
+    @Test
+    fun the_system_channel_is_read_back_for_the_settings_page() {
+        val banner = s("banner", sound = true)
+        val ok = NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_HIGH, true, false, banner)
+        assertEquals(ChannelDiag("ch_demo", blocked = false, popBlocked = false, soundOff = false, popLow = false), ok)
+        assertTrue(NotifyRules.channelDiag("ch_demo", 0, true, false, banner).blocked)
+        assertTrue(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_HIGH, true, true, banner).blocked)
+        val lowered = NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_DEFAULT, true, false, banner)
+        assertTrue(lowered.popBlocked)
+        assertFalse(lowered.blocked)
+        // Tray never pops up anyway; float draws its own card.
+        assertFalse(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_LOW, true, false, s("tray")).popBlocked)
+        assertFalse(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_LOW, true, false, s("float")).popBlocked)
+        assertTrue(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_LOW, true, false, s("float")).popLow)
+        assertTrue(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_HIGH, false, false, banner).soundOff)
+        assertFalse(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_HIGH, false, false, s("float")).soundOff)
+        assertFalse(NotifyRules.channelDiag("ch_demo", NotifyRules.IMPORTANCE_HIGH, false, false, s("banner", sound = false)).soundOff)
+        // Not readable: nothing is claimed.
+        assertEquals(ChannelDiag("x", false, false, false, false), NotifyRules.channelDiag("x", null, false, false, banner))
+    }
+
+    @Test
+    fun effective_style_says_what_really_happens() {
+        fun eff(
+            key: String = "summary",
+            setting: EventSetting = s("banner"),
+            enabled: Boolean = true,
+            blocked: Boolean = false,
+            pop: Boolean = false,
+            sdk: Int = 35,
+            promote: Boolean = false,
+            overlay: Boolean = true,
+            fsi: Boolean = true,
+            popLow: Boolean = pop,
+        ) = NotifyRules.effectiveStyle(key, setting, enabled, blocked, pop, sdk, promote, overlay, fsi, popLow)
+        assertEquals("banner", eff())
+        assertEquals("off", eff(setting = s("banner", on = false)))
+        assertEquals("off", eff(enabled = false))
+        assertEquals("off", eff(blocked = true))
+        assertEquals("live_chip", eff(key = "ai_live", setting = s("float"), sdk = 36, promote = true))
+        assertEquals("float", eff(key = "ai_live", setting = s("float"), sdk = 35, promote = true))
+        assertEquals("float", eff(key = "ai_live", setting = s("float"), sdk = 36, promote = false))
+        assertEquals("float", eff(key = "summary", setting = s("float"), sdk = 36, promote = true))
+        assertEquals("banner", eff(setting = s("float"), overlay = false))
+        assertEquals("tray", eff(setting = s("float"), overlay = false, popLow = true))
+        assertEquals("banner", eff(setting = s("full"), fsi = false))
+        assertEquals("tray", eff(setting = s("full"), fsi = false, pop = true))
+        assertEquals("tray", eff(setting = s("full"), pop = true))
+        assertEquals("tray", eff(setting = s("banner"), pop = true))
+        assertEquals("full", eff(setting = s("full")))
+        assertEquals("tray", eff(setting = s("tray")))
+        assertEquals("float", eff(setting = s("float")))
+    }
+
+    @Test
+    fun ringer_mode_names() {
+        assertEquals("silent", NotifyRules.ringerModeName(0))
+        assertEquals("vibrate", NotifyRules.ringerModeName(1))
+        assertEquals("normal", NotifyRules.ringerModeName(2))
+    }
+
+    @Test
+    fun a_tapped_notice_opens_its_tab_or_its_call() {
+        assertEquals(LocalNotices.OpenTarget("errands", ""), LocalNotices.openTarget(NotifyEvent.ERRAND_RESULT, "", "rec_demo_1"))
+        assertEquals(LocalNotices.OpenTarget("errands", ""), LocalNotices.openTarget(NotifyEvent.AI_QUESTION, "", ""))
+        assertEquals(LocalNotices.OpenTarget("calls", ""), LocalNotices.openTarget(NotifyEvent.REMINDER, "", ""))
+        assertEquals(LocalNotices.OpenTarget("", "rec_demo_1"), LocalNotices.openTarget(NotifyEvent.REMINDER, "", "rec_demo_1"))
+        assertEquals(LocalNotices.OpenTarget("", "rec_demo_1"), LocalNotices.openTarget(NotifyEvent.SUMMARY, " ", "rec_demo_1"))
+        assertEquals(LocalNotices.OpenTarget("calls", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, "", ""))
+        assertEquals(LocalNotices.OpenTarget("settings", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, " settings ", "rec_demo_1"))
+    }
+
+    @Test
+    fun a_preview_card_has_its_own_timeout_and_real_cards_keep_theirs() {
+        val pi: android.app.PendingIntent? = null
+        val preview = FloatEventCard(NotifyEvent.URGENT, "t", "x", emptyList(), pi, allowOverBageo = true, autoDismissMs = 8_000L)
+        assertEquals(8_000L, FloatEvents.dismissAfterMs(preview))
+        assertNull(FloatEvents.dismissAfterMs(preview.copy(autoDismissMs = null)))
+        assertEquals(9_000L, FloatEvents.dismissAfterMs(FloatEventCard(NotifyEvent.SUMMARY, "t", "x", emptyList(), pi)))
+        assertFalse(FloatEventCard(NotifyEvent.SUMMARY, "t", "x", emptyList(), pi).allowOverBageo)
+    }
+
     @Test
     fun old_channels_are_deleted_one_by_one_and_leftovers_are_remembered() {
         val kv = MemoryNotifyKv()
@@ -388,5 +634,76 @@ class NotifyPolicyTest {
         assertEquals(listOf("bageo_live_call"), NotifyRules.legacyLeft(kv))
         NotifyRules.setLegacyLeft(kv, emptyList())
         assertTrue(NotifyRules.legacyLeft(kv).isEmpty())
+    }
+
+    @Test
+    fun owner_ring_channels_stay_silent_so_only_owner_ring_plays_sound_and_vibration() {
+        for (e in listOf(NotifyEvent.IMPORTANT_CALL, NotifyEvent.URGENT)) {
+            assertTrue(NotifyRules.usesAppRing(e))
+            val high = NotifyRules.specFor(s("full", sound = true, vibrate = true), e)
+            assertEquals(NotifyRules.IMPORTANCE_HIGH, high.importance)
+            assertFalse(high.sound)
+            assertFalse(high.vibrate)
+            val tray = NotifyRules.specFor(s("tray", sound = true, vibrate = true), e)
+            assertEquals(NotifyRules.IMPORTANCE_LOW, tray.importance)
+            assertFalse(tray.sound)
+            assertFalse(tray.vibrate)
+            val diag = NotifyRules.channelDiag("ch_owner", NotifyRules.IMPORTANCE_HIGH, hasSound = false, groupBlocked = false, s("full", sound = true), e)
+            assertFalse(diag.soundOff)
+        }
+        for (e in listOf(NotifyEvent.AI_LIVE, NotifyEvent.SCAM, NotifyEvent.SUMMARY, NotifyEvent.ERRAND_RESULT, NotifyEvent.AI_QUESTION, NotifyEvent.REMINDER)) {
+            assertFalse(NotifyRules.usesAppRing(e))
+        }
+    }
+
+    @Test
+    fun blocked_or_lowered_owner_channels_match_system_diagnostics_and_preview() {
+        val blockedUrgent = NotifyRules.ownerAlert(urgent = true, s = s("full"), screenLocked = false, channelBlocked = true)
+        assertTrue(blockedUrgent.declineUrgent)
+        assertFalse(blockedUrgent.notice)
+        assertFalse(blockedUrgent.ring)
+        assertFalse(blockedUrgent.vibrate)
+        assertFalse(blockedUrgent.launchScreen)
+
+        val blockedImportant = NotifyRules.ownerAlert(urgent = false, s = s("full"), screenLocked = false, channelBlocked = true)
+        assertFalse(blockedImportant.declineUrgent)
+        assertTrue(blockedImportant.notice)
+        assertTrue(blockedImportant.quietNotice)
+        assertFalse(blockedImportant.ring)
+        assertFalse(blockedImportant.vibrate)
+        assertFalse(blockedImportant.launchScreen)
+
+        val appOffImportant = NotifyRules.ownerAlert(urgent = false, s = s("full"), screenLocked = false, notifEnabled = false)
+        assertFalse(appOffImportant.notice)
+        assertFalse(appOffImportant.ring)
+        assertFalse(appOffImportant.vibrate)
+
+        val popLowered = NotifyRules.ownerAlert(urgent = true, s = s("full"), screenLocked = false, channelPopLow = true)
+        assertTrue(popLowered.quietNotice)
+        assertFalse(popLowered.launchScreen)
+        assertFalse(popLowered.fullScreen)
+        assertTrue(popLowered.ring)
+
+        val noFsi = NotifyRules.ownerAlert(urgent = false, s = s("full"), screenLocked = false, canFullScreen = false)
+        assertFalse(noFsi.launchScreen)
+        assertFalse(noFsi.fullScreen)
+        assertFalse(noFsi.quietNotice)
+        assertTrue(noFsi.ring)
+    }
+
+    @Test
+    fun alerted_tags_keep_post_call_scam_summary_quiet_even_after_mid_call_notice_is_swiped() {
+        val seen = NotifyRules.AlertedTags(limit = 3)
+        val inCall = LocalNotices.summaryTag(NotifyRules.eventForKind("scam", true), "rec_demo_1")
+        val summary = LocalNotices.summaryTag(NotifyRules.eventForKind("scam_summary", true), "rec_demo_1")
+        assertFalse(seen.markAndWasSeen(inCall))
+        assertTrue(seen.markAndWasSeen(summary))
+        assertFalse(seen.markAndWasSeen(LocalNotices.summaryTag(NotifyEvent.SUMMARY, "rec_demo_1")))
+        assertFalse(seen.markAndWasSeen(LocalNotices.summaryTag(NotifyEvent.SCAM, "rec_demo_2")))
+        assertFalse(seen.markAndWasSeen(LocalNotices.summaryTag(NotifyEvent.SCAM, "rec_demo_3")))
+        // Oldest ("rec_demo_1" scam tag) evicted once limit=3 is exceeded.
+        assertFalse(seen.markAndWasSeen(summary))
+        assertFalse(seen.markAndWasSeen(null))
+        assertFalse(seen.markAndWasSeen(" "))
     }
 }

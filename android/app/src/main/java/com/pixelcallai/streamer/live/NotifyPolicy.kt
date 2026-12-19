@@ -22,6 +22,7 @@ import android.os.VibratorManager
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.Prefs
@@ -124,8 +125,20 @@ object NotifyRules {
         else -> VISIBILITY_PRIVATE
     }
 
-    fun specFor(s: EventSetting): ChannelSpec =
-        ChannelSpec(importanceFor(s.style, s.sound, s.vibrate), s.sound, s.vibrate, channelLockVisibility(s.lock))
+    /**
+     * `important_call` and `urgent` ring and vibrate through [com.pixelcallai.streamer.OwnerRing]
+     * (looping phone ringtone or in-ear call-waiting tone), so their notification channels stay
+     * silent (like [com.pixelcallai.streamer.OwnerRing]'s incoming channel) and never double-alert.
+     */
+    fun usesAppRing(e: NotifyEvent?): Boolean =
+        e == NotifyEvent.IMPORTANT_CALL || e == NotifyEvent.URGENT
+
+    fun specFor(s: EventSetting, event: NotifyEvent? = null): ChannelSpec {
+        val appRings = usesAppRing(event)
+        val sound = if (appRings) false else s.sound
+        val vibrate = if (appRings) false else s.vibrate
+        return ChannelSpec(importanceFor(s.style, sound, vibrate), sound, vibrate, channelLockVisibility(s.lock))
+    }
 
     /** True when the system's channel no longer matches what Bageo asked for (the user changed it). */
     fun drifted(spec: ChannelSpec, actual: ChannelActual): Boolean =
@@ -164,7 +177,7 @@ object NotifyRules {
         force: Boolean = false,
     ): ChannelResolution {
         val k = NotifyDefaults.eventKey(e)
-        val spec = specFor(setting)
+        val spec = specFor(setting, e)
         val sig = signature(setting)
         val curId = kv.get("n.$k.ch_id")
         val curSig = kv.get("n.$k.ch_sig")
@@ -217,40 +230,247 @@ object NotifyRules {
         canFullScreen: Boolean,
         screenLocked: Boolean = false,
         inCall: Boolean = false,
+        dailySound: Boolean = false,
     ): LiveAlert {
         if (!setting.on || !firstPublish || screenShowing || ownerOnCall) return LiveAlert.NONE
         val heads = setting.style == "full" || setting.style == "float" || setting.style == "banner"
         if (!heads && !setting.sound && !setting.vibrate) return LiveAlert.NONE
         val full = setting.style == "full"
+        // Style full opens the live call screen itself, locked or not (unless the lock screen
+        // must hide the call); that is what sets it apart from a banner.
+        val openScreen = full && canFullScreen && !(screenLocked && setting.lock == "hidden")
         // The call notice is ongoing (a call-style foreground notice), and the system chip is all it
         // shows on a screen in use. So with the screen on, a short-lived second notice carries the
-        // alert (banner and full: a heads-up banner), or Bageo's floating card does (float).
+        // alert (banner, or full without the permission: a heads-up banner), or Bageo's floating
+        // card does (float).
         val headsUp = when {
             screenLocked -> HeadsUp.NONE
-            setting.style == "banner" || full -> HeadsUp.BANNER
+            full -> if (openScreen) HeadsUp.NONE else HeadsUp.BANNER
+            setting.style == "banner" -> HeadsUp.BANNER
             setting.style == "float" -> HeadsUp.CARD
             else -> HeadsUp.NONE
         }
+        // In a call Android plays only a short in-call beep for the notice, and the floating card
+        // cannot ring: the app plays the notice sound once itself (when the phone is not silenced).
+        val appSound = setting.sound && dailySound && (inCall || headsUp == HeadsUp.CARD)
         return LiveAlert(
             alert = true,
             fullScreen = full && canFullScreen && screenLocked && setting.lock != "hidden",
             // While a call is up Android drops the notice's vibration (it plays only a short in-call
             // beep) and the full-screen intent has not been seen to launch, so the app does both itself.
-            launchScreen = full && canFullScreen && screenLocked && setting.lock != "hidden",
+            launchScreen = openScreen,
             vibrateInCall = setting.vibrate && inCall,
             headsUp = headsUp,
+            appSound = appSound,
+            appVibrate = appSound && !inCall && setting.vibrate,
         )
     }
+
+    /** The AI's call notice when "AI on call" is off: the plain silent service notice, no caller, no call style. */
+    fun hideAiLiveNotice(inAiCall: Boolean, aiLiveOn: Boolean): Boolean = inAiCall && !aiLiveOn
+
+    /**
+     * What the owner's ring ([NotifyEvent.IMPORTANT_CALL] for a call that rings the owner directly,
+     * [NotifyEvent.URGENT] for the urgent prompt during an AI call) does under its settings.
+     */
+    data class OwnerAlertPlan(
+        /** Urgent prompt switched off: the AI keeps the call and takes a message. */
+        val declineUrgent: Boolean = false,
+        val ring: Boolean = false,
+        val vibrate: Boolean = false,
+        /** Post the owner-call notice at all. */
+        val notice: Boolean = true,
+        /** Post it quiet (shade only, no banner, no full-screen screen). */
+        val quietNotice: Boolean = false,
+        /** The notice may carry a full-screen intent. */
+        val fullScreen: Boolean = false,
+        /** Open the call screen right away. */
+        val launchScreen: Boolean = false,
+        /** Try Bageo's floating card first (the notice goes quiet when it is drawn). */
+        val floatCard: Boolean = false,
+    )
+
+    fun ownerAlert(
+        urgent: Boolean,
+        s: EventSetting,
+        screenLocked: Boolean,
+        notifEnabled: Boolean = true,
+        channelBlocked: Boolean = false,
+        channelPopLow: Boolean = false,
+        canFullScreen: Boolean = true,
+    ): OwnerAlertPlan {
+        if (!s.on || !notifEnabled || channelBlocked) {
+            // A call that rings the owner must still be answerable when notifications are allowed: a quiet notice stays.
+            return if (urgent) {
+                OwnerAlertPlan(declineUrgent = true, notice = false)
+            } else {
+                OwnerAlertPlan(notice = notifEnabled, quietNotice = true)
+            }
+        }
+        val hideOnLock = screenLocked && s.lock == "hidden"
+        return when (s.style) {
+            "full" -> {
+                val fullOk = canFullScreen && !hideOnLock && !channelPopLow
+                OwnerAlertPlan(
+                    ring = s.sound,
+                    vibrate = s.vibrate,
+                    quietNotice = channelPopLow,
+                    fullScreen = fullOk,
+                    launchScreen = fullOk,
+                )
+            }
+            "float" -> OwnerAlertPlan(ring = s.sound, vibrate = s.vibrate, quietNotice = channelPopLow, floatCard = true)
+            else -> OwnerAlertPlan(ring = s.sound, vibrate = s.vibrate, quietNotice = channelPopLow)
+        }
+    }
+
+    /** The standby notice: [persistent] shows Bageo's icon in the status bar, otherwise it is folded away. */
+    data class IdleNotice(
+        val channelId: String,
+        val lowChannel: Boolean,
+        val minPriority: Boolean,
+        val deferred: Boolean,
+        val switchButton: Boolean,
+    )
+
+    const val IDLE_CHANNEL_ID = "bageo_service_idle"
+    const val SILENT_SERVICE_CHANNEL_ID = "call_stream_silent"
+
+    fun idleNotice(persistent: Boolean, aiMode: Boolean): IdleNotice =
+        if (persistent) {
+            IdleNotice(IDLE_CHANNEL_ID, lowChannel = true, minPriority = false, deferred = false, switchButton = aiMode)
+        } else {
+            IdleNotice(SILENT_SERVICE_CHANNEL_ID, lowChannel = false, minPriority = true, deferred = true, switchButton = false)
+        }
+
+    /** A scam verdict during the AI's call alerts once per call (the summary after the call replaces it quietly). */
+    fun scamAlertInCall(
+        kind: String,
+        released: Boolean,
+        callActive: Boolean,
+        ownerHandling: Boolean,
+        callId: String,
+        alertedCallId: String?,
+        scamOn: Boolean,
+    ): Boolean =
+        scamOn && callActive && !ownerHandling && !released && callId.isNotBlank() &&
+            kind.trim().lowercase() == "scam" && alertedCallId != callId
+
+    /**
+     * A write from the settings page rebuilds the event's channel when the system's copy no longer
+     * matches (the user changed or blocked it in Android's settings): the app setting wins again.
+     */
+    fun healOnSet(spec: ChannelSpec, actual: ChannelActual, on: Boolean): Boolean =
+        drifted(spec, actual) || (on && actual.importance == IMPORTANCE_NONE)
+
+    const val IMPORTANCE_NONE = 0
+
+    fun ringerModeName(mode: Int): String = when (mode) {
+        RINGER_SILENT -> "silent"
+        RINGER_VIBRATE -> "vibrate"
+        else -> "normal"
+    }
+
+    const val RINGER_VIBRATE = 1
+
+    /**
+     * Remembers non-preview tags that already alerted in this process (bounded FIFO), so a
+     * post-call scam summary arriving after the owner swiped away the in-call scam alert still
+     * posts quietly instead of ringing or drawing a second card for the same call.
+     */
+    class AlertedTags(private val limit: Int = 64) {
+        private val seen = LinkedHashSet<String>()
+
+        @Synchronized
+        fun markAndWasSeen(tag: String?): Boolean {
+            if (tag.isNullOrBlank()) return false
+            if (!seen.add(tag)) return true
+            while (seen.size > limit) {
+                val it = seen.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                }
+            }
+            return false
+        }
+    }
+
+    /** What the system's copy of an event's channel does to the setting (see [effectiveStyle]). */
+    fun channelDiag(
+        id: String,
+        importance: Int?,
+        hasSound: Boolean,
+        groupBlocked: Boolean,
+        s: EventSetting,
+        event: NotifyEvent? = null,
+    ): ChannelDiag {
+        val blocked = importance == IMPORTANCE_NONE || groupBlocked
+        val popLow = importance != null && importance in 1 until IMPORTANCE_HIGH
+        return ChannelDiag(
+            id = id,
+            blocked = blocked,
+            popBlocked = (s.style == "full" || s.style == "banner") && popLow,
+            soundOff = s.sound && !usesAppRing(event) && s.style != "float" && importance != null && !hasSound,
+            popLow = popLow,
+        )
+    }
+
+    /**
+     * What the owner actually gets for an event now: `off`, `live_chip` (Android 16 promoted call
+     * chip), `full`, `float`, `banner` or `tray`. [popLow]: the channel no longer pops up (a banner
+     * that falls back from a card or a full screen lands in the shade).
+     */
+    fun effectiveStyle(
+        eventKey: String,
+        s: EventSetting,
+        notifEnabled: Boolean,
+        channelBlocked: Boolean,
+        channelPopBlocked: Boolean,
+        sdkInt: Int,
+        canPromote: Boolean,
+        canOverlay: Boolean,
+        canFullScreen: Boolean,
+        popLow: Boolean = channelPopBlocked,
+    ): String = when {
+        !s.on || !notifEnabled || channelBlocked -> "off"
+        eventKey == "ai_live" && sdkInt >= 36 && canPromote && s.style == "float" -> "live_chip"
+        s.style == "float" && !canOverlay -> if (channelPopBlocked || popLow) "tray" else "banner"
+        s.style == "full" && !canFullScreen -> if (channelPopBlocked || popLow) "tray" else "banner"
+        (s.style == "full" || s.style == "banner") && channelPopBlocked -> "tray"
+        else -> s.style
+    }
 }
+
+/** The system's copy of one event's channel, for the settings page. */
+data class ChannelDiag(
+    val id: String,
+    val blocked: Boolean,
+    val popBlocked: Boolean,
+    val soundOff: Boolean,
+    val popLow: Boolean = popBlocked,
+)
+
+/** Phone-wide facts that decide whether the notify settings can take effect. */
+data class NotifyDiagnostics(
+    val notifEnabled: Boolean,
+    val dndBlocking: Boolean,
+    val ringerMode: String,
+    val dailySound: Boolean,
+    val aiMode: Boolean,
+    val channels: Map<NotifyEvent, ChannelDiag>,
+)
 
 enum class HeadsUp { NONE, BANNER, CARD }
 
 /**
  * [alert]: the post is not silenced. [fullScreen]: carry a full-screen intent.
- * [launchScreen]: also open the live call screen directly (screen off or locked, style full).
+ * [launchScreen]: also open the live call screen directly (style full, with the permission).
  * [vibrateInCall]: the app vibrates once itself, because the system does not during a call.
  * [headsUp]: the visible alert for a screen in use. With [HeadsUp.BANNER] the extra notice carries
  * the sound, so the ongoing one stays quiet ([quietOngoing]) and nothing rings twice.
+ * [appSound] / [appVibrate]: the app plays the notice sound (and, out of a call, the vibration)
+ * once itself; the ongoing notice then stays quiet too.
  */
 data class LiveAlert(
     val alert: Boolean,
@@ -258,8 +478,10 @@ data class LiveAlert(
     val launchScreen: Boolean = false,
     val vibrateInCall: Boolean = false,
     val headsUp: HeadsUp = HeadsUp.NONE,
+    val appSound: Boolean = false,
+    val appVibrate: Boolean = false,
 ) {
-    val quietOngoing: Boolean get() = headsUp == HeadsUp.BANNER
+    val quietOngoing: Boolean get() = headsUp == HeadsUp.BANNER || appSound
 
     companion object {
         val NONE = LiveAlert(alert = false, fullScreen = false)
@@ -295,22 +517,115 @@ object NotifyPolicy {
         if (!BuildConfig.STANDALONE) return LiveAlert.NONE
         val s = NotifySettingsStore.event(migratedKv(ctx), NotifyEvent.AI_LIVE)
         val canFull = canUseFullScreen(ctx)
+        val dailySound = try {
+            Prefs.isStandaloneDailySound(ctx)
+        } catch (_: Exception) {
+            false
+        }
         val plan = NotifyRules.liveAlert(
             s, firstPublish, screenShowing, ownerOnCall, canFull,
-            screenLocked = screenOffOrLocked(ctx), inCall = phoneInCall(ctx),
+            screenLocked = screenOffOrLocked(ctx), inCall = phoneInCall(ctx), dailySound = dailySound,
         )
         if (firstPublish) {
             Log.i(
                 "NotifyPolicy",
                 "ai_live first post: style=${s.style} canFullScreen=$canFull alert=${plan.alert} " +
                     "fsi=${plan.fullScreen} launch=${plan.launchScreen} appVibrate=${plan.vibrateInCall} " +
-                    "showing=$screenShowing owner=$ownerOnCall",
+                    "appSound=${plan.appSound} heads=${plan.headsUp} showing=$screenShowing owner=$ownerOnCall",
             )
         }
         return plan
     }
 
-    private fun screenOffOrLocked(ctx: Context): Boolean {
+    /** What the owner's ring does under the important-call or urgent settings ([NotifyRules.ownerAlert]). */
+    fun ownerAlert(ctx: Context, urgent: Boolean): NotifyRules.OwnerAlertPlan {
+        val e = if (urgent) NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
+        if (!BuildConfig.STANDALONE) return NotifyRules.ownerAlert(urgent, NotifyDefaults.settings().events.getValue(e), false)
+        val s = NotifySettingsStore.event(migratedKv(ctx), e)
+        val notifEnabled = try {
+            NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        } catch (_: Exception) {
+            true
+        }
+        val diag = channelDiag(ctx, e, s)
+        val canFull = canUseFullScreen(ctx)
+        val plan = NotifyRules.ownerAlert(
+            urgent = urgent,
+            s = s,
+            screenLocked = screenOffOrLocked(ctx),
+            notifEnabled = notifEnabled,
+            channelBlocked = diag.blocked,
+            channelPopLow = diag.popLow,
+            canFullScreen = canFull,
+        )
+        Log.i(
+            "NotifyPolicy",
+            "${NotifyDefaults.eventKey(e)}: on=${s.on} style=${s.style} sound=${s.sound} vibrate=${s.vibrate} " +
+                "lock=${s.lock} enabled=$notifEnabled chBlocked=${diag.blocked} popLow=${diag.popLow} canFull=$canFull -> $plan",
+        )
+        return plan
+    }
+
+    /**
+     * The settings page's check of what really takes effect: the system's switches and, per event,
+     * its channel as the system keeps it (made ready first).
+     */
+    fun diagnostics(ctx: Context, settings: NotifySettings): NotifyDiagnostics {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val notifEnabled = try {
+            NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        } catch (_: Exception) {
+            true
+        }
+        val filter = try {
+            nm?.currentInterruptionFilter ?: NotifyRules.INTERRUPTION_FILTER_ALL
+        } catch (_: Exception) {
+            NotifyRules.INTERRUPTION_FILTER_ALL
+        }
+        val ringer = try {
+            ctx.getSystemService(AudioManager::class.java)?.ringerMode ?: NotifyRules.RINGER_NORMAL
+        } catch (_: Exception) {
+            NotifyRules.RINGER_NORMAL
+        }
+        val channels = linkedMapOf<NotifyEvent, ChannelDiag>()
+        for (e in NotifyEvent.entries) {
+            val s = settings.events[e] ?: continue
+            channels[e] = channelDiag(ctx, nm, e, s)
+        }
+        return NotifyDiagnostics(
+            notifEnabled = notifEnabled,
+            dndBlocking = filter > NotificationManager.INTERRUPTION_FILTER_ALL,
+            ringerMode = NotifyRules.ringerModeName(ringer),
+            dailySound = try { Prefs.isStandaloneDailySound(ctx) } catch (_: Exception) { false },
+            aiMode = try { Prefs.isAiCallEnabled(ctx) } catch (_: Exception) { false },
+            channels = channels,
+        )
+    }
+
+    /** One event's channel as the system keeps it now. */
+    fun channelDiag(ctx: Context, e: NotifyEvent, s: EventSetting): ChannelDiag =
+        channelDiag(ctx, ctx.getSystemService(NotificationManager::class.java), e, s)
+
+    private fun channelDiag(ctx: Context, nm: NotificationManager?, e: NotifyEvent, s: EventSetting): ChannelDiag {
+        val id = try {
+            channel(ctx, e)
+        } catch (_: Exception) {
+            NotifyRules.legacyChannelId(e)
+        }
+        val ch = try {
+            nm?.getNotificationChannel(id)
+        } catch (_: Exception) {
+            null
+        }
+        val groupBlocked = try {
+            ch?.group?.let { nm?.getNotificationChannelGroup(it)?.isBlocked } == true
+        } catch (_: Exception) {
+            false
+        }
+        return NotifyRules.channelDiag(id, ch?.importance, ch?.sound != null, groupBlocked, s, e)
+    }
+
+    fun screenOffOrLocked(ctx: Context): Boolean {
         val interactive = ctx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
         val locked = ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false
         return !interactive || locked
@@ -423,7 +738,11 @@ object NotifyPolicy {
         }
     }
 
-    /** One write from the settings page; the event's channel is rebuilt right away (an `ai_live` change in a call waits). */
+    /**
+     * One write from the settings page; the event's channel is rebuilt right away (an `ai_live` change
+     * in a call waits). A channel the system changed or blocked is rebuilt too, so the page's setting
+     * takes effect again.
+     */
     fun set(ctx: Context, group: String, field: String, value: String): Boolean {
         if (!BuildConfig.STANDALONE) return false
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -434,7 +753,7 @@ object NotifyPolicy {
             val e = NotifySettingsStore.eventOfKey(group)
             if (e != null && nm != null) {
                 ensureReady(ctx, kv, nm)
-                ensureChannel(ctx, kv, nm, e)
+                ensureChannel(ctx, kv, nm, e, heal = true)
             }
             return true
         }
@@ -482,7 +801,7 @@ object NotifyPolicy {
         for (e in NotifyEvent.entries) {
             val id = kv.get("n.${NotifyDefaults.eventKey(e)}.ch_id") ?: continue
             if (nm.getNotificationChannel(id) == null) continue
-            val spec = NotifyRules.specFor(NotifySettingsStore.event(kv, e))
+            val spec = NotifyRules.specFor(NotifySettingsStore.event(kv, e), e)
             nm.createNotificationChannel(NotificationChannel(id, eventName(ctx, kv, e), spec.importance))
         }
     }
@@ -565,17 +884,29 @@ object NotifyPolicy {
         nm: NotificationManager,
         e: NotifyEvent,
         reconcile: Boolean = false,
+        heal: Boolean = false,
     ): String {
         val k = NotifyDefaults.eventKey(e)
         val setting = NotifySettingsStore.event(kv, e)
         val curId = kv.get("n.$k.ch_id")
         val existing = curId?.let { nm.getNotificationChannel(it) }
         val active = e == NotifyEvent.AI_LIVE && NotifyRules.aiLiveInUse(curId, activeChannelIds(nm))
-        val spec = NotifyRules.specFor(setting)
+        val spec = NotifyRules.specFor(setting, e)
         val sig = NotifyRules.signature(setting)
-        val force = reconcile && existing != null && kv.get("n.$k.drift_ok") != sig &&
-            NotifyRules.drifted(spec, actualOf(existing))
+        // The owner set this event in Bageo (now, or during a call that held the rebuild back).
+        val healNow = (heal || kv.get("n.$k.heal") != null) && existing != null &&
+            NotifyRules.healOnSet(spec, actualOf(existing), setting.on)
+        if (healNow) kv.remove("n.$k.drift_ok")
+        val force = healNow || (
+            reconcile && existing != null && kv.get("n.$k.drift_ok") != sig &&
+                NotifyRules.drifted(spec, actualOf(existing))
+            )
         val r = NotifyRules.resolve(kv, e, setting, active, existing != null, force)
+        if (r.deferred && healNow) {
+            kv.put("n.$k.heal", "1")
+        } else if (!r.deferred && kv.get("n.$k.heal") != null) {
+            kv.remove("n.$k.heal")
+        }
         if (r.create) {
             nm.createNotificationChannel(build(ctx, kv, e, r.id, r.spec))
             // A summary may still be in the shade when its settings change.

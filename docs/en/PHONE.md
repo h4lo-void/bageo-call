@@ -141,6 +141,7 @@ A notification is sent only in these cases: a new phone that has not been tested
 ## Day to day
 
 - While the service is running, the app shows one ongoing notification. It also starts itself after a restart.
+- In the phone-only edition, notifications are under *Settings → Notifications*. Each row has its own switch. Tap a row to set how it appears, its sound and vibration, and press *Try it* to send a sample.
 - To use the phone yourself, switch it to a [normal phone](#normal-phone-mode).
 - To stop the AI on every phone at once, turn off *AI answers calls* under *Settings → Basics* in the console (the call is answered and hung up at once).
 - A dual-SIM phone tells Bageo which SIM each call reached. The opening language follows *Languages for each SIM* under *Settings → Advanced*. A text and a call-back go out from the same SIM.

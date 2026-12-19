@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object LocalNotices {
     private const val SLOTS = 200
     private val counter = AtomicInteger(0)
+    private val alertedTags = NotifyRules.AlertedTags()
 
     // A retry updates only the same event for the same call. Keep raw IDs out of system tags.
     fun summaryTag(event: NotifyEvent, callId: String): String? {
@@ -30,29 +31,74 @@ object LocalNotices {
         return NotifyDefaults.eventKey(event) + "-" + digest.joinToString("") { "%02x".format(it) }
     }
 
+    /** Where a tap on the notice goes: the app tab, or (when no tab) the call's page. One of them at most. */
+    data class OpenTarget(val tab: String, val callId: String)
+
+    fun openTarget(event: NotifyEvent, openTab: String, callId: String): OpenTarget {
+        val tab = openTab.trim().ifBlank {
+            when {
+                event == NotifyEvent.ERRAND_RESULT || event == NotifyEvent.AI_QUESTION -> "errands"
+                callId.isBlank() -> "calls"
+                else -> ""
+            }
+        }
+        return if (tab.isNotBlank()) OpenTarget(tab, "") else OpenTarget("", callId.trim())
+    }
+
+    const val PREVIEW_MS = 10_000L
+    const val PREVIEW_CARD_MS = 8_000L
+
     fun show(ctx: Context, notice: JSONObject, replay: Boolean = false) {
         if (!BuildConfig.STANDALONE) return
         val event = NotifyRules.eventForKind(notice.optString("kind"), notice.optBoolean("scam", false))
+        post(ctx, event, notice, if (replay) Mode.REPLAY else Mode.NORMAL)
+    }
+
+    /**
+     * The settings page's "try it": the event as it really comes (style, sound, vibration, lock
+     * screen), also drawn over Bageo itself, gone again after [PREVIEW_MS]. False when nothing was posted.
+     */
+    fun showPreview(ctx: Context, event: NotifyEvent, title: String, body: String, caller: String): Boolean {
+        if (!BuildConfig.STANDALONE) return false
+        val notice = JSONObject()
+            .put("kind", NotifyDefaults.eventKey(event))
+            .put("title", title)
+            .put("body", body)
+            .put("caller_id", caller)
+            .put("scam", event == NotifyEvent.SCAM)
+        return post(ctx, event, notice, Mode.PREVIEW)
+    }
+
+    private enum class Mode { NORMAL, REPLAY, PREVIEW }
+
+    private fun post(ctx: Context, event: NotifyEvent, notice: JSONObject, mode: Mode): Boolean {
         try {
             NotifyPolicy.applyPending(ctx)
         } catch (_: Exception) {
         }
-        if (!NotifyPolicy.isOn(ctx, event)) return
+        if (!NotifyPolicy.isOn(ctx, event)) return false
         val body = notice.optString("body").trim()
-        if (body.isBlank()) return
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        if (body.isBlank()) return false
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
         val chId = NotifyPolicy.channel(ctx, event)
         val callId = notice.optString("call_id").trim()
         val callerId = notice.optString("caller_id").trim()
         val title = notice.optString("title").ifBlank { callerId.ifBlank { "AI" } }
-        val tag = if (replay) "preview-" + NotifyDefaults.eventKey(event) else summaryTag(event, callId)
+        val preview = mode == Mode.PREVIEW
+        val tag = if (mode != Mode.NORMAL) "preview-" + NotifyDefaults.eventKey(event) else summaryTag(event, callId)
         val notifId = baseId(event) + if (tag == null) counter.getAndIncrement() % SLOTS else 0
-        val replacing = tag != null && runCatching {
+        // A second "try it" alerts again: the one before goes first.
+        if (preview) runCatching { nm.cancel(tag, notifId) }
+        val replacing = !preview && tag != null && runCatching {
             nm.activeNotifications.any { it.tag == tag && it.id == notifId }
         }.getOrDefault(false)
+        val alreadyAlerted = mode == Mode.NORMAL && alertedTags.markAndWasSeen(tag)
+        val quietUpdate = replacing || alreadyAlerted
+        val target = openTarget(event, notice.optString("open_tab"), callId)
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             identifier = tag
-            if (callId.isNotBlank()) putExtra("open_call_id", callId)
+            if (target.callId.isNotBlank()) putExtra("open_call_id", target.callId)
+            if (target.tab.isNotBlank()) putExtra("open_tab", target.tab)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val openPi = PendingIntent.getActivity(
@@ -62,7 +108,8 @@ object LocalNotices {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val firstLine = body.lineSequence().firstOrNull().orEmpty()
-        val callBack: Pair<String, PendingIntent>? = if (callerId.isNotBlank()) {
+        // A preview's number is made up: no "call back" that could dial it.
+        val callBack: Pair<String, PendingIntent>? = if (callerId.isNotBlank() && !preview) {
             val labelId = ctx.resources.getIdentifier("sa_btn_callback", "string", ctx.packageName)
             val label = if (labelId != 0) com.pixelcallai.streamer.Prefs.localized(ctx).getString(labelId) else "Call back"
             val dialIntent = Intent().apply {
@@ -87,8 +134,12 @@ object LocalNotices {
         val kv = NotifySettingsStore.kv(ctx)
         val setting = NotifySettingsStore.event(kv, event)
         val category = NotifyPolicy.eventName(ctx, kv, event)
-        val cardDrawn = !replacing && setting.style == "float" &&
-            FloatEvents.post(ctx, FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi))
+        val card = FloatEventCard(
+            event, title, firstLine, listOfNotNull(callBack), openPi,
+            allowOverBageo = preview,
+            autoDismissMs = if (preview) PREVIEW_CARD_MS else null,
+        )
+        val cardDrawn = !quietUpdate && setting.style == "float" && FloatEvents.post(ctx, card)
         val delivery = NotifyRules.localDelivery(setting.sound, setting.vibrate, cardDrawn)
         val builder = NotificationCompat.Builder(ctx, chId)
             .setSmallIcon(if (event == NotifyEvent.SCAM) BageoStatusIcon.ALERT else BageoStatusIcon.NORMAL)
@@ -105,12 +156,17 @@ object LocalNotices {
         // Style "full": the full-screen intent wakes a locked or dark screen; on a screen in use
         // Android turns it into a heads-up banner by its own rule.
         NotifyPolicy.decorate(ctx, builder, event, fullScreen = openPi)
-        if (delivery.quietCopy || replacing) {
+        if (delivery.quietCopy || quietUpdate) {
             builder.setSilent(true).setOnlyAlertOnce(true).setFullScreenIntent(null, false)
         }
-        if (replay) builder.setTimeoutAfter(60_000)
+        when (mode) {
+            Mode.REPLAY -> builder.setTimeoutAfter(60_000)
+            Mode.PREVIEW -> builder.setTimeoutAfter(PREVIEW_MS)
+            Mode.NORMAL -> {}
+        }
         nm.notify(tag, notifId, builder.build())
         NotifyPolicy.alertLocal(ctx, delivery.appSound, delivery.appVibrate)
+        return true
     }
 
     /** Summary keeps the id range it always had (1000..1199); the other kinds get their own so they never replace each other. */
