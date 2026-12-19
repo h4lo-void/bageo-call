@@ -1608,20 +1608,84 @@ pub fn take_owner_notes(record_id: &str) -> Vec<OwnerNote> {
 
 /// A `local_notice` for the phone's app (an errand's result, a question for the owner).
 pub fn local_notice(kind: &str, number: &str, title: &str, body: &str) {
+    local_task_notice(kind, "", "", number, title, body, default_tab(kind));
+}
+
+fn default_tab(kind: &str) -> &'static str {
+    match kind {
+        "errand_result" | "ai_question" => "errands",
+        _ => "",
+    }
+}
+
+/// A `local_notice` that names its call and task and the tab a tap opens
+/// (`open_tab` empty: the app picks).
+pub fn local_task_notice(kind: &str, call_id: &str, task_id: &str, number: &str, title: &str, body: &str, open_tab: &str) {
     let Some(hub) = hub() else { return };
     if body.trim().is_empty() {
         return;
     }
-    hub.to_all(json!({
+    hub.to_all(notice_json(kind, call_id, task_id, number, title, body, open_tab));
+}
+
+fn notice_json(kind: &str, call_id: &str, task_id: &str, number: &str, title: &str, body: &str, open_tab: &str) -> Value {
+    let mut v = json!({
         "type": "local_notice",
         "kind": kind,
-        "call_id": "",
+        "call_id": call_id,
+        "task_id": task_id,
         "caller_id": number.trim(),
         "caller_name": "",
         "title": title,
         "body": body,
         "scam": false,
-    }));
+    });
+    if !open_tab.is_empty() {
+        v["open_tab"] = json!(open_tab);
+    }
+    v
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn task_notice_carries_ids_number_and_tab() {
+        let v = notice_json("reminder", "call-1", "task-1", " 0912345678 ", "T", "B", "calls");
+        assert_eq!(v["type"], "local_notice");
+        assert_eq!(v["kind"], "reminder");
+        assert_eq!(v["call_id"], "call-1");
+        assert_eq!(v["task_id"], "task-1");
+        assert_eq!(v["caller_id"], "0912345678");
+        assert_eq!(v["open_tab"], "calls");
+        assert_eq!(v["title"], "T");
+        assert_eq!(v["body"], "B");
+    }
+
+    #[test]
+    fn errand_kinds_open_the_errands_tab() {
+        assert_eq!(default_tab("errand_result"), "errands");
+        assert_eq!(default_tab("ai_question"), "errands");
+        assert_eq!(default_tab("summary"), "");
+    }
+
+    #[test]
+    fn no_tab_leaves_the_field_out() {
+        let v = notice_json("x", "", "", "", "T", "B", "");
+        assert!(v.get("open_tab").is_none());
+    }
+
+    #[test]
+    fn notice_reaches_every_phone_through_the_hub() {
+        let hub = Hub::new();
+        hub.to_all(notice_json("ai_question", "", "errand-9", "", "T", "B", "errands"));
+        let (out, _) = hub.poll(Instant::now());
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0].0, Target::All));
+        assert_eq!(out[0].1["open_tab"], "errands");
+        assert_eq!(out[0].1["task_id"], "errand-9");
+    }
 }
 
 // ---------------------------------------------------------------------------

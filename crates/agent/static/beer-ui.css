@@ -68,6 +68,16 @@
   .beer .nset-row .nset-txt{grid-area:t;display:flex;flex-direction:column;gap:2px;min-inline-size:0}
   .beer .nset-row .nset-txt b{font-weight:400;font-size:16px}
   .beer .nset-row .nset-txt small{color:var(--on-surface-variant);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+  .beer .list.bgroup>.nset-item{display:flex;align-items:stretch;inline-size:100%;margin:0;border:0;border-radius:4px;background:var(--surface-container);color:var(--on-surface)}
+  .beer .nset-item>.nset-main{all:unset;box-sizing:border-box;flex:1 1 auto;min-inline-size:0;display:flex;flex-direction:column;justify-content:center;gap:2px;min-block-size:64px;padding-block:12px;padding-inline:16px;background:transparent;color:var(--on-surface);font:inherit;line-height:1.4;text-align:start;cursor:pointer;transition:background-color .2s var(--b-ease)}
+  .beer .nset-item>.nset-main:active{background-color:color-mix(in srgb,var(--on-surface) 10%,var(--surface-container));transition-duration:0s}
+  .beer .nset-item>.nset-main:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+  .beer .nset-item>.nset-main:disabled{cursor:default}
+  .beer .nset-item .nset-main b{font-weight:550;font-size:16px;overflow-wrap:anywhere}
+  .beer .nset-item .nset-main small{color:var(--on-surface-variant);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+  .beer .nset-item .nset-main small.bad{color:var(--error)}
+  .beer .nset-item[data-enabled="false"] .nset-main b{color:var(--on-surface-variant)}
+  .beer .nset-item>.nset-sw{flex:0 0 auto;display:flex;align-items:center;justify-content:center;margin-block:12px;padding-inline:16px;border-inline-start:1px solid var(--b-divider);cursor:pointer}
 
   /* rows the page fills in (calls, contacts, errands, steps, bookings): tiles in rounded groups;
      a day heading starts a new group */
@@ -152,9 +162,10 @@
   .beer dialog.bottom::before{content:"";display:block;inline-size:32px;block-size:4px;margin:16px auto 0;border-radius:2px;background:var(--outline);opacity:.6;touch-action:none}
   .beer dialog.bottom[open]::backdrop{opacity:1;visibility:visible;background-color:rgba(0,0,0,.32)}
   .beer dialog.bottom>form{display:block;max-block-size:calc(100dvh - var(--b-inset-top) - 60px);margin:0;overflow:auto;overscroll-behavior:contain;padding:12px var(--b-pad) 0}
+  .beer dialog.bottom>form:has(>.dlg-head){padding-block-start:0}
   .beer dialog.bottom h2{margin:0 0 6px;font-size:22px;font-weight:500;line-height:1.3}
   .beer dialog.bottom p{margin-block-start:4px;color:var(--on-surface-variant);font-size:14px;line-height:1.45}
-  .beer dialog.bottom .dlg-head{position:sticky;inset-block-start:0;z-index:11;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px;margin-inline:calc(var(--b-pad) * -1);padding:4px var(--b-pad) 8px;background:var(--b-sheet)}
+  .beer dialog.bottom .dlg-head{position:sticky;inset-block-start:0;z-index:11;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px;margin-inline:calc(var(--b-pad) * -1);padding:16px var(--b-pad) 8px;background:var(--b-sheet)}
   .beer dialog.bottom .dlg-head>h2{margin:0}
   .beer dialog.bottom .dlg-saved{color:var(--on-surface-variant);font-size:14px}
   .beer dialog.bottom .gl{margin-inline:0}

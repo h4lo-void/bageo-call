@@ -4380,6 +4380,17 @@ pub async fn after_summary(
     if appt.status != PENDING {
         return;
     }
+    // The phone's own notification (built-in Bageo only), whatever the channels.
+    let (local_title, local_body) = card_text(rt, task, &appt, "");
+    crate::live_feed::local_task_notice(
+        "reminder",
+        &task.call_id,
+        &task.id,
+        &task.caller_id,
+        &local_title,
+        &local_body,
+        "calls",
+    );
     let p = texts();
     let (title, body) = card_text(rt, task, &appt, link);
     let _ = crate::notify::notify_pending_appointment_non_tg(
@@ -6701,6 +6712,20 @@ mod tests {
         rt.appointment_reply = "auto".into();
         let s = ApptSession::for_call(&rt, "0800000123").unwrap();
         assert_eq!(s.reply, Reply::None);
+    }
+
+    #[test]
+    fn local_card_needs_no_chat_channel_or_link() {
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.call_notify = false;
+        rt.telegram_bot_token.clear();
+        rt.telegram_chat_id.clear();
+        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "看房");
+        let task = task_for("0912345678", &a);
+        let (title, body) = card_text(&rt, &task, &a, "");
+        assert_eq!(title, "預約待確認");
+        assert!(body.contains("0912345678") && body.contains("看房"), "{body}");
+        assert!(!body.contains("http"), "{body}");
     }
 
     #[test]

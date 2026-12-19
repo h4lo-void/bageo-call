@@ -88,6 +88,8 @@ class StandaloneUi(private val activity: Activity) {
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingOpenCallId: String? = null
+    /** The tab a tapped notice asked for (`open_tab`), switched to once the page is ready. */
+    private var pendingOpenTab: String? = null
     private var pendingAutoAiAfterPerms = false
     private var pendingStarredToWhitelist = true
     private var embeddedSettingsSynced = false
@@ -576,6 +578,7 @@ class StandaloneUi(private val activity: Activity) {
                     pushNativeState()
                     injectInsets()
                     syncLook()
+                    openPendingTab()
                 }
             }
 
@@ -956,6 +959,17 @@ class StandaloneUi(private val activity: Activity) {
         val json = buildNativeStateJson().toString()
         webView.evaluateJavascript(
             "if(window.__onBageoNativeState)window.__onBageoNativeState($json);",
+            null,
+        )
+    }
+
+    /** Switch the page to the tab a tapped notice named, once the page can take it. */
+    private fun openPendingTab() {
+        val tab = pendingOpenTab ?: return
+        if (!consoleLoaded || !pageReady || !::webView.isInitialized || activity.isDestroyed) return
+        pendingOpenTab = null
+        webView.evaluateJavascript(
+            "if(window.__openMobileTab)window.__openMobileTab(${JSONObject.quote(tab)});",
             null,
         )
     }
@@ -1905,9 +1919,17 @@ class StandaloneUi(private val activity: Activity) {
     // ---------------------------------------------------------------- Permissions, System Bars & Helpers
 
     private fun handleLaunchIntent(intent: Intent?) {
-        intent?.getStringExtra("open_call_id")?.trim()?.takeIf { it.isNotBlank() }?.let { callId ->
+        val openCall = intent?.getStringExtra("open_call_id")?.trim()?.takeIf { it.isNotBlank() }
+        val openTab = intent?.getStringExtra("open_tab")?.trim()?.takeIf { it.isNotBlank() && it.length <= 32 }
+        intent?.removeExtra("open_tab")
+        openCall?.let { callId ->
             pendingOpenCallId = callId
             checkEmbeddedReady()
+        }
+        // A call's page wins over a tab (a notice names one of them only).
+        if (openCall == null && openTab != null) {
+            pendingOpenTab = openTab
+            openPendingTab()
         }
         when (intent?.action) {
             CallAudioService.ACTION_SMOKE_CONNECT,

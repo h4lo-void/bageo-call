@@ -205,13 +205,20 @@ object FloatRules {
     }
 }
 
-/** A small floating card for the other notification events (style "float"). */
+/**
+ * A small floating card for the other notification events (style "float").
+ * [allowOverBageo]: drawn also while Bageo itself is on screen (the settings page's "try it").
+ * [autoDismissMs]: overrides the event's own timeout. [key]: lets [FloatEvents.dismiss] close it.
+ */
 data class FloatEventCard(
     val event: NotifyEvent,
     val title: String,
     val text: String,
     val actions: List<Pair<String, PendingIntent>>,
     val open: PendingIntent?,
+    val allowOverBageo: Boolean = false,
+    val autoDismissMs: Long? = null,
+    val key: String? = null,
 )
 
 /**
@@ -223,11 +230,25 @@ object FloatEvents {
     @Volatile
     var sink: ((Context, FloatEventCard) -> Boolean)? = null
 
+    @Volatile
+    var dismissSink: ((String) -> Unit)? = null
+
     fun post(ctx: Context, card: FloatEventCard): Boolean = try {
         sink?.invoke(ctx, card) == true
     } catch (_: Exception) {
         false
     }
+
+    /** Close the card posted with [key], when it is still up. */
+    fun dismiss(key: String) {
+        try {
+            dismissSink?.invoke(key)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** How long a card stays: its own timeout first, then the event's. Null: until handled. */
+    fun dismissAfterMs(card: FloatEventCard): Long? = card.autoDismissMs ?: autoDismissMs(card.event)
 
     /** Passive events go away by themselves; events that need the owner stay until handled. */
     fun autoDismissMs(e: NotifyEvent): Long? = when (e) {
@@ -400,6 +421,37 @@ object LiveUpdateEnhancers {
             Log.w(TAG, "enhance failed: ${e.javaClass.simpleName}")
             Enhanced(false)
         }
+    }
+
+    /**
+     * Settings "try it" preview for `ai_live`: adds the chronometer and, on Android 16 (API 36),
+     * requests Live Updates status-bar chip promotion without touching active-call tracking.
+     */
+    fun promotePreview(ctx: Context, b: NotificationCompat.Builder, s: LiveState): Notification {
+        if (!BuildConfig.STANDALONE) return b.build()
+        val app = ctx.applicationContext ?: ctx
+        if (s.startedAtMs > 0) {
+            b.setWhen(s.startedAtMs)
+            b.setShowWhen(true)
+            b.setUsesChronometer(true)
+        }
+        b.setOngoing(true)
+        b.setColorized(false)
+        b.setGroupSummary(false)
+        if (Build.VERSION.SDK_INT >= LiveUpdateRoute.SDK_LIVE_UPDATES) {
+            val shortText = LiveChipText.shortCriticalText(
+                s,
+                aiLabel = label(app, s, "who_ai").ifBlank { "AI" },
+                scamLabel = res(app, "np_evt_scam").ifBlank { "Scam" },
+            )
+            b.addExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                    putString(EXTRA_SHORT_CRITICAL_TEXT, shortText)
+                },
+            )
+        }
+        return promoteNotification(app, b.build(), s)
     }
 
     /**

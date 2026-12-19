@@ -6444,8 +6444,7 @@ pub(crate) fn errand_question_url(settings: &Settings, id: &str) -> String {
     if page.is_empty() { String::new() } else { format!("{page}/{id}") }
 }
 
-/// The notification about an errand's end, in `lang`.
-fn notice_body(lang: Lang, e: &Errand, settings: &Settings) -> String {
+fn local_notice_body(lang: Lang, e: &Errand) -> String {
     let w = words(lang);
     let sep_held = locale::words(lang);
     let sep = sep_held.sep.as_str();
@@ -6474,11 +6473,18 @@ fn notice_body(lang: Lang, e: &Errand, settings: &Settings) -> String {
             lines.push(format!("{}{sep}{when} {}", w.when, ev.title).trim_end().to_string());
         }
     }
+    lines.join("\n")
+}
+
+/// The notification about an errand's end, in `lang`.
+fn notice_body(lang: Lang, e: &Errand, settings: &Settings) -> String {
+    let mut body = local_notice_body(lang, e);
     let link = errands_url(settings);
     if !link.is_empty() {
-        lines.push(link);
+        body.push('\n');
+        body.push_str(&link);
     }
-    lines.join("\n")
+    body
 }
 
 /// "AI 代打：<name or number>".
@@ -6490,8 +6496,19 @@ async fn notify(cb: &CallbackCtx<'_>, e: &Errand) {
     #[cfg(test)]
     tests::NOTICES.lock().unwrap_or_else(|p| p.into_inner()).push(e.id.clone());
     let lang = locale::notify_lang();
+    let local_body = local_notice_body(lang, e);
     let body = notice_body(lang, e, cb.settings);
-    let ok = crate::notify::notify_ai_errand(cb.http, cb.settings, &e.number, &e.serial, &notice_headline(lang, e), &body).await;
+    let ok = crate::notify::notify_ai_errand(
+        cb.http,
+        cb.settings,
+        &e.id,
+        &e.number,
+        &e.serial,
+        &notice_headline(lang, e),
+        &local_body,
+        &body,
+    )
+    .await;
     info!(errand = e.id.as_str(), sent = ok, "errand notice");
 }
 
@@ -6501,32 +6518,39 @@ fn notify_in_background(env: &Env<'_>, e: &Errand) {
     #[cfg(test)]
     tests::NOTICES.lock().unwrap_or_else(|p| p.into_inner()).push(e.id.clone());
     let lang = locale::notify_lang();
+    let local_body = local_notice_body(lang, e);
     let body = notice_body(lang, e, env.settings);
     let headline = notice_headline(lang, e);
     let (http, settings, id, number, serial) = (env.http.clone(), env.settings.clone(), e.id.clone(), e.number.clone(), e.serial.clone());
     tokio::spawn(async move {
-        let ok = crate::notify::notify_ai_errand(&http, &settings, &number, &serial, &headline, &body).await;
+        let ok = crate::notify::notify_ai_errand(&http, &settings, &id, &number, &serial, &headline, &local_body, &body).await;
         info!(errand = id.as_str(), sent = ok, "errand notice");
     });
+}
+
+fn local_plan_notice_body(lang: Lang, e: &Errand, line: &str, started: bool) -> String {
+    let w = plan::words(lang);
+    let sep_held = locale::words(lang);
+    let sep = sep_held.sep.as_str();
+    [
+        (if started { w.started } else { w.scheduled }).to_string(),
+        format!("{}{sep}{}", w.when, plan::stamp_label(lang, &e.scheduled_at)),
+        format!("{}{sep}{line}", w.line),
+        plan::fill_grab(if e.redial { w.grab } else { w.once }, e.grab_minutes()),
+    ]
+    .join("\n")
 }
 
 /// The notification that scheduled errand `e` was set (`started`: its time
 /// came and it dials now): when, from which line, grab mode or one call.
 fn plan_notice_body(lang: Lang, e: &Errand, line: &str, settings: &Settings, started: bool) -> String {
-    let w = plan::words(lang);
-    let sep_held = locale::words(lang);
-    let sep = sep_held.sep.as_str();
-    let mut lines = vec![
-        (if started { w.started } else { w.scheduled }).to_string(),
-        format!("{}{sep}{}", w.when, plan::stamp_label(lang, &e.scheduled_at)),
-        format!("{}{sep}{line}", w.line),
-        plan::fill_grab(if e.redial { w.grab } else { w.once }, e.grab_minutes()),
-    ];
+    let mut body = local_plan_notice_body(lang, e, line, started);
     let link = errands_url(settings);
     if !link.is_empty() {
-        lines.push(link);
+        body.push('\n');
+        body.push_str(&link);
     }
-    lines.join("\n")
+    body
 }
 
 /// Sent in the background: a slow notification service never holds up a dial.
@@ -6535,11 +6559,12 @@ fn notify_plan(env: &Env<'_>, e: &Errand, started: bool) {
     tests::PLAN_NOTICES.lock().unwrap_or_else(|p| p.into_inner()).push((e.id.clone(), started));
     let lang = locale::notify_lang();
     let line = env.store.line_label(&e.phone_asked, e.sub_id_asked);
+    let local_body = local_plan_notice_body(lang, e, &line, started);
     let body = plan_notice_body(lang, e, &line, env.settings, started);
     let headline = notice_headline(lang, e);
     let (http, settings, id, number, serial) = (env.http.clone(), env.settings.clone(), e.id.clone(), e.number.clone(), e.phone_asked.clone());
     tokio::spawn(async move {
-        let ok = crate::notify::notify_ai_errand(&http, &settings, &number, &serial, &headline, &body).await;
+        let ok = crate::notify::notify_ai_errand(&http, &settings, &id, &number, &serial, &headline, &local_body, &body).await;
         info!(errand = id.as_str(), started, sent = ok, "scheduled errand notice");
     });
 }
@@ -9564,6 +9589,32 @@ mod tests {
         let e = Errand { name: "店".into(), number: "0912345678".into(), result: Some(r), ..Default::default() };
         let body = notice_body(Lang::ZhTw, &e, &s);
         assert!(body.contains("未經對方確認：<b>4:30</b> & 5"), "{body}");
+    }
+
+    #[test]
+    fn local_errand_notice_body_needs_no_chat_channel_or_link() {
+        let mut s = Settings::from_env();
+        s.public_url = "https://console.example.test".into();
+        s.call_notify = false;
+        let r = Outcome { outcome: "done".into(), summary: "已訂位今晚 7 點 2 位".into(), ..Default::default() };
+        let e = Errand {
+            id: "er_demo_1".into(),
+            name: "餐廳".into(),
+            number: "0223456701".into(),
+            scheduled_at: "2026-12-20T19:00:00+08:00".into(),
+            result: Some(r),
+            ..Default::default()
+        };
+        let chat = notice_body(Lang::ZhTw, &e, &s);
+        let local = local_notice_body(Lang::ZhTw, &e);
+        assert!(chat.contains("https://console.example.test"), "{chat}");
+        assert!(!local.contains("http"), "{local}");
+        assert!(local.contains("已訂位今晚 7 點 2 位"), "{local}");
+
+        let chat_plan = plan_notice_body(Lang::ZhTw, &e, "SIM 1", &s, false);
+        let local_plan = local_plan_notice_body(Lang::ZhTw, &e, "SIM 1", false);
+        assert!(chat_plan.contains("https://console.example.test"), "{chat_plan}");
+        assert!(!local_plan.contains("http"), "{local_plan}");
     }
 
     #[test]

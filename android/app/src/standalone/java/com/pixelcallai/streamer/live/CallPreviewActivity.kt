@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -71,11 +72,19 @@ class CallPreviewActivity : Activity() {
     private var shownCall: String? = null
     private var shownPhase: LivePhase? = null
     private var started = false
+    private var previewState: LiveState? = null
+    private var previewDeadlineElapsedMs = 0L
 
     /** The screen went off and has not come back on: the call's words are hidden at once. */
     private var screenOff = false
 
-    private val listener: (LiveState?) -> Unit = { render(it) }
+    private val previewClose = Runnable {
+        if (!isFinishing && !isDestroyed && LiveCallHub.state() == null && previewState != null) {
+            finish()
+        }
+    }
+
+    private val listener: (LiveState?) -> Unit = { render(currentOrPreview(it)) }
 
     /** Lock and unlock switch what is shown right away, not on the next tick. */
     private val screenReceiver = object : BroadcastReceiver() {
@@ -85,13 +94,19 @@ class CallPreviewActivity : Activity() {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> screenOff = false
                 else -> return
             }
-            render(LiveCallHub.state())
+            render(currentOrPreview(LiveCallHub.state()))
         }
     }
     private val tick = object : Runnable {
         override fun run() {
             if (!started) return
-            render(LiveCallHub.state())
+            if (LiveCallHub.state() == null && previewState != null) {
+                if (NotifyPolicy.isPhoneCallBusy(this@CallPreviewActivity) || SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+                    finish()
+                    return
+                }
+            }
+            render(currentOrPreview(LiveCallHub.state()))
             handler.postDelayed(this, 1_000L)
         }
     }
@@ -152,10 +167,20 @@ class CallPreviewActivity : Activity() {
             }
         }
         translate.setOnClickListener {
-            val s = LiveCallHub.state() ?: return@setOnClickListener
+            val s = LiveCallHub.state()
+            if (s == null) {
+                val p = previewState ?: return@setOnClickListener
+                previewState = p.copy(translateDismissed = !p.translateDismissed)
+                render(previewState)
+                return@setOnClickListener
+            }
             LiveCallHub.act(this, LiveAction.SetTranslate(on = s.translateDismissed))
         }
         last.setOnClickListener { unlockIfHidden() }
+        if (savedInstanceState != null) {
+            previewDeadlineElapsedMs = savedInstanceState.getLong(STATE_PREVIEW_DEADLINE, 0L)
+        }
+        applyPreviewIntent(intent, restored = savedInstanceState != null)
         // Only the lock prompt accepts a tap. The transcript itself never takes focus.
         // Kept from create to destroy: the screen going off must hide the words even while this is stopped.
         val filter = IntentFilter().apply {
@@ -166,7 +191,14 @@ class CallPreviewActivity : Activity() {
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(STATE_PREVIEW_DEADLINE, previewDeadlineElapsedMs)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(previewClose)
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: IllegalArgumentException) {
@@ -174,12 +206,41 @@ class CallPreviewActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            applyPreviewIntent(intent)
+            if (started) render(currentOrPreview(LiveCallHub.state()))
+        }
+    }
+
+    private fun armPreviewClose() {
+        handler.removeCallbacks(previewClose)
+        if (LiveCallHub.state() != null || previewState == null) return
+        val remaining = previewDeadlineElapsedMs - SystemClock.elapsedRealtime()
+        if (remaining <= 0L) {
+            if (!isFinishing && !isDestroyed) finish()
+        } else {
+            handler.postDelayed(previewClose, remaining)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        if (LiveCallHub.state() == null && previewState != null) {
+            if (NotifyPolicy.isPhoneCallBusy(this) || SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+                finish()
+                return
+            }
+            armPreviewClose()
+        }
         started = true
         LiveCallHub.addListener(listener)
-        LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, true)
-        render(LiveCallHub.state())
+        if (previewState == null || LiveCallHub.state() != null) {
+            LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, true)
+        }
+        render(currentOrPreview(LiveCallHub.state()))
         handler.postDelayed(tick, 1_000L)
     }
 
@@ -188,7 +249,51 @@ class CallPreviewActivity : Activity() {
         handler.removeCallbacks(tick)
         LiveCallHub.removeListener(listener)
         LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, false)
+        if (LiveCallHub.state() == null && previewState != null && !isChangingConfigurations && !NotifyPolicy.screenOffOrLocked(this)) {
+            finish()
+        }
         super.onStop()
+    }
+
+    private fun applyPreviewIntent(i: Intent?, restored: Boolean = false) {
+        if (i?.getBooleanExtra(EXTRA_PREVIEW_ONLY, false) != true) return
+        if (LiveCallHub.state() != null) {
+            previewState = null
+            previewDeadlineElapsedMs = 0L
+            return
+        }
+        if (NotifyPolicy.isPhoneCallBusy(this)) {
+            previewState = null
+            previewDeadlineElapsedMs = 0L
+            finish()
+            return
+        }
+        if (!restored || previewDeadlineElapsedMs <= 0L) {
+            previewDeadlineElapsedMs = SystemClock.elapsedRealtime() + LocalNotices.PREVIEW_MS
+        }
+        if (SystemClock.elapsedRealtime() >= previewDeadlineElapsedMs) {
+            previewState = null
+            finish()
+            return
+        }
+        val caller = i.getStringExtra(EXTRA_PREVIEW_CALLER).orEmpty().ifBlank { NotifyPreviewCodec.SAMPLE_CALLER }
+        val callerName = i.getStringExtra(EXTRA_PREVIEW_NAME).orEmpty()
+        val lineText = i.getStringExtra(EXTRA_PREVIEW_LINE).orEmpty()
+        previewState = sampleLiveState(this, caller, callerName, lineText)
+        armPreviewClose()
+    }
+
+    private fun currentOrPreview(live: LiveState?): LiveState? {
+        if (live != null) {
+            if (previewState != null) {
+                previewState = null
+                previewDeadlineElapsedMs = 0L
+                handler.removeCallbacks(previewClose)
+                if (started) LiveCallHub.surfaceShown(SurfaceKind.PREVIEW, true)
+            }
+            return live
+        }
+        return previewState
     }
 
     private fun applyInsets() {
@@ -310,12 +415,16 @@ class CallPreviewActivity : Activity() {
             notice.visibility = if (n.isNullOrBlank()) View.GONE else View.VISIBLE
             notice.text = n.orEmpty()
         }
-        setAct(0, "btn_hangup", R.drawable.live_ic_phone_down, R.color.bg_bad, R.color.bg_on_bad) { LiveCallHub.act(this, LiveAction.Hangup) }
+        setAct(0, "btn_hangup", R.drawable.live_ic_phone_down, R.color.bg_bad, R.color.bg_on_bad) {
+            if (LiveCallHub.state() == null) finish() else LiveCallHub.act(this, LiveAction.Hangup)
+        }
         setAct(1, "btn_minimize", R.drawable.live_ic_minimize, R.color.bg_surface2, R.color.bg_text) {
-            LiveCallHub.act(this, LiveAction.Minimize)
+            if (LiveCallHub.state() != null) LiveCallHub.act(this, LiveAction.Minimize)
             finish()
         }
-        setAct(2, "btn_take_over", R.drawable.live_ic_phone, R.color.bg_good, R.color.bg_on_accent) { LiveCallHub.act(this, LiveAction.TakeOver) }
+        setAct(2, "btn_take_over", R.drawable.live_ic_phone, R.color.bg_good, R.color.bg_on_accent) {
+            if (LiveCallHub.state() == null) finish() else LiveCallHub.act(this, LiveAction.TakeOver)
+        }
     }
 
     private fun showLockedFeed() {
@@ -446,6 +555,11 @@ class CallPreviewActivity : Activity() {
     private fun sendNote() {
         val text = input.text?.toString().orEmpty()
         if (text.isBlank()) return
+        if (LiveCallHub.state() == null && previewState != null) {
+            input.setText("")
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
+            return
+        }
         if (LiveCallHub.act(this, LiveAction.SendNote(text))) {
             input.setText("")
             getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
@@ -483,6 +597,58 @@ class CallPreviewActivity : Activity() {
     private fun color(id: Int): Int = getColor(id)
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val STATE_PREVIEW_DEADLINE = "lp_preview_deadline"
+        const val EXTRA_PREVIEW_ONLY = "bageo_preview_only"
+        const val EXTRA_PREVIEW_CALLER = "bageo_preview_caller"
+        const val EXTRA_PREVIEW_NAME = "bageo_preview_name"
+        const val EXTRA_PREVIEW_LINE = "bageo_preview_line"
+
+        fun previewIntent(ctx: Context, caller: String, callerName: String, lineText: String): Intent =
+            Intent(ctx, CallPreviewActivity::class.java).apply {
+                putExtra(EXTRA_PREVIEW_ONLY, true)
+                putExtra(EXTRA_PREVIEW_CALLER, caller)
+                putExtra(EXTRA_PREVIEW_NAME, callerName)
+                putExtra(EXTRA_PREVIEW_LINE, lineText)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
+            }
+
+        internal fun sampleLiveState(
+            ctx: Context,
+            caller: String,
+            callerName: String,
+            lineText: String,
+            startedAtMs: Long = System.currentTimeMillis(),
+        ): LiveState = LiveState(
+            call = "preview-ai-live",
+            recordId = null,
+            instanceId = 0L,
+            phase = LivePhase.AI_ANSWERING,
+            mode = "incoming",
+            callerNumber = caller,
+            callerName = callerName,
+            region = "",
+            kind = "mobile",
+            last = null,
+            lines = if (lineText.isNotBlank()) listOf(LiveLine("p1", Who.CALLER, lineText, true, null, null, null)) else emptyList(),
+            verdict = null,
+            aiSpeaking = true,
+            startedAtMs = startedAtMs,
+            ringEndsAtMs = 0L,
+            ownerLang = com.pixelcallai.streamer.Prefs.appLanguage(ctx),
+            rtl = LiveText.isUiRtl(ctx),
+            labels = emptyMap(),
+            translateActive = false,
+            translateDismissed = false,
+            notes = emptyList(),
+            noteNotice = null,
+        )
+    }
 }
 
 /** Four bars that rise and fall while the AI speaks; still when it does not or animations are off. */

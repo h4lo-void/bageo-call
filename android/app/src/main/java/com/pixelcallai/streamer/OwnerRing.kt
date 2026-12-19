@@ -254,11 +254,19 @@ object OwnerRing {
      * prompt during an AI call: the same ring and vibration as a call handed here, as an
      * important alert ([RingHandoffRules.Kind.IMPORTANT]: it gets through the silent AI
      * mode's own silence only). Its own screen and notice stay [CallAudioService]'s.
+     * [playSound] / [vibrate]: the event's own sound and vibration settings; with neither, nothing plays.
      */
-    fun startImportantAlert(context: Context, callerId: String) {
+    fun startImportantAlert(context: Context, callerId: String, playSound: Boolean = true, vibrate: Boolean = true) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
-        onMain { startAlert(ctx, callerId, RingHandoffRules.Kind.IMPORTANT) }
+        onMain {
+            if (!playSound && !vibrate) {
+                stopAlert(ctx, keepNotification = true)
+                Log.i(TAG, "owner ring: important alert with sound and vibration off — nothing plays")
+            } else {
+                startAlert(ctx, callerId, RingHandoffRules.Kind.IMPORTANT, playSound = playSound, allowVibrate = vibrate)
+            }
+        }
     }
 
     /** Stop the ring and vibration (of [startImportantAlert], or of a call handed here). */
@@ -361,7 +369,14 @@ object OwnerRing {
      * earpiece ([RingHandoffRules.soundFor]); a ring volume Bageo set to zero is still
      * raised for an alert that passes silence (the ringtone once that call ends).
      */
-    private fun startAlert(ctx: Context, callerId: String, kind: RingHandoffRules.Kind, otherCallUp: Boolean = false) {
+    private fun startAlert(
+        ctx: Context,
+        callerId: String,
+        kind: RingHandoffRules.Kind,
+        otherCallUp: Boolean = false,
+        playSound: Boolean = true,
+        allowVibrate: Boolean = true,
+    ) {
         stopAlert(ctx, keepNotification = true)
         val ringer = when (ringerMode(ctx)) {
             AudioManager.RINGER_MODE_SILENT -> RingHandoffRules.Ringer.SILENT
@@ -380,9 +395,11 @@ object OwnerRing {
         Log.i(
             TAG,
             "owner ring: kind=$kind ringer=$ringer dnd_allows=$dndAllows ai_quiet=$aiQuiet " +
-                "sound=${alert.sound} vibrate=${alert.vibrate} pass_silence=${alert.passSilence} other_call_up=$otherCallUp",
+                "sound=${alert.sound} vibrate=${alert.vibrate} pass_silence=${alert.passSilence} other_call_up=$otherCallUp " +
+                "setting_sound=$playSound setting_vibrate=$allowVibrate",
         )
-        when (RingHandoffRules.soundFor(alert, otherCallUp)) {
+        val sound = if (playSound) RingHandoffRules.soundFor(alert, otherCallUp) else RingHandoffRules.Sound.NONE
+        when (sound) {
             RingHandoffRules.Sound.RINGTONE -> playRingtone(ctx, alert.passSilence)
             RingHandoffRules.Sound.CALL_WAITING_TONE -> {
                 if (alert.passSilence) raiseRingVolume(ctx)
@@ -390,7 +407,7 @@ object OwnerRing {
             }
             RingHandoffRules.Sound.NONE -> {}
         }
-        if (alert.vibrate) vibrate(ctx, alert.passSilence)
+        if (alert.vibrate && allowVibrate) vibrate(ctx, alert.passSilence)
     }
 
     /** The call-waiting tone in the earpiece, repeated until the alert stops (as the phone app does). */

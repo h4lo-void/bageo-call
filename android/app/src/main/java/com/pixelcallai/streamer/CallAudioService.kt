@@ -42,6 +42,8 @@ import com.pixelcallai.streamer.live.LocalNotices
 import com.pixelcallai.streamer.live.NotificationEnhancers
 import com.pixelcallai.streamer.live.NotifyEvent
 import com.pixelcallai.streamer.live.NotifyPolicy
+import com.pixelcallai.streamer.live.NotifyRules
+import com.pixelcallai.streamer.live.NotifySettingsStore
 import com.pixelcallai.streamer.live.SurfaceKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -1470,7 +1472,7 @@ class CallAudioService : Service() {
             SilentInCallService.unmuteOwnCall()
             whitelistInstance = details.instanceId.takeIf { it != NO_CALL_INSTANCE }
                 ?: SilentInCallService.ringingCallInstanceId()
-            startLocalRingtone(details.callerId)
+            // Ring, notice, card and screen as the "important caller" settings say.
             notifyAndLaunchOwnerUi(
                 mode = "incoming_whitelist",
                 callerId = details.callerId,
@@ -2410,12 +2412,15 @@ class CallAudioService : Service() {
                 }
                 if (!VerdictBanner.offer(id, tag, callActive, LiveCallHub.state()?.recordId)) {
                     Log.i(TAG, "call_verdict for another call dropped")
-                } else if (obj.has("label")) {
-                    val label = obj.optString("label")
-                    // Closed on another screen: hide here too. A later scam still shows once more.
-                    if (label.isEmpty() && tag.isNotEmpty()) VerdictBanner.dismiss(id, tag)
-                    emitLabel(id, label)
-                    LiveCallHub.refresh()
+                } else {
+                    if (obj.has("label")) {
+                        val label = obj.optString("label")
+                        // Closed on another screen: hide here too. A later scam still shows once more.
+                        if (label.isEmpty() && tag.isNotEmpty()) VerdictBanner.dismiss(id, tag)
+                        emitLabel(id, label)
+                        LiveCallHub.refresh()
+                    }
+                    if (BuildConfig.STANDALONE) alertScamInCall(id, obj)
                 }
             }
             "agent_info" -> {
@@ -2988,13 +2993,18 @@ class CallAudioService : Service() {
                         val caller = obj.optString("caller_id").ifBlank { currentCallerId() }
                         val callerName = obj.optString("caller_name")
                         val reason = obj.optString("reason")
+                        if (!NotifyPolicy.isOn(this, NotifyEvent.URGENT)) {
+                            // "Urgent call" off: no ring, no screen, no notice; the AI takes a message.
+                            Log.i(TAG, "owner_urgent_prompt id=$urgentId — urgent notices are off, the AI keeps the call")
+                            mainHandler.post { performDeclineUrgent(urgentId) }
+                            return
+                        }
                         pendingUrgentPromptId = urgentId
                         activeTakeoverCaller = caller
                         activeTakeoverCallerName = callerName
                         activeUrgentReason = reason
                         Log.i(TAG, "owner_urgent_prompt received id=$urgentId")
                         mainHandler.post {
-                            startLocalRingtone(caller)
                             notifyAndLaunchOwnerUi(
                                 mode = "urgent_prompt",
                                 callerId = caller,
@@ -3471,8 +3481,8 @@ class CallAudioService : Service() {
      * What the system does not do for the AI's call notice during a call: it drops the notice's
      * vibration (it plays only its own short in-call beep), and its full-screen intent has not been
      * seen to launch. Done here once, right after the first post: the vibration as the settings
-     * say, and, on a locked or dark screen with style `full`, the live call screen itself.
-     * Haptics only; nothing is played, so nothing reaches the call.
+     * say, and, with style `full`, the live call screen itself (screen in use or not).
+     * The sound the system holds back is the notice sound only (see [LiveAlert.appSound]).
      */
     private fun runLiveAlert() {
         val a = liveAlertToRun
@@ -3483,11 +3493,16 @@ class CallAudioService : Service() {
             HeadsUp.NONE -> {}
         }
         if (a.vibrateInCall) NotifyPolicy.vibrateLiveNotice(this)
+        // A notification sound only (USAGE_NOTIFICATION): the call's muted microphone and the
+        // earpiece volume LocalAudioGuard holds are left alone.
+        if (a.appSound || a.appVibrate) NotifyPolicy.alertLocal(this, a.appSound, a.appVibrate)
         if (a.launchScreen) {
             try {
                 startActivity(LiveIntents.previewIntent(this))
             } catch (e: Exception) {
                 Log.w(TAG, "live call screen not opened: ${e.javaClass.simpleName}")
+                // Not opened on a screen in use: the banner shows the call instead.
+                if (a.headsUp == HeadsUp.NONE && OwnerRing.screenInUse(this)) postLiveHeadsUp()
             }
         }
     }
@@ -3524,6 +3539,44 @@ class CallAudioService : Service() {
         val pi = LiveIntents.quickCardPi(this, 303)
         val card = FloatEventCard(NotifyEvent.AI_LIVE, liveHeadsUpTitle, liveHeadsUpText, emptyList(), pi)
         if (!FloatEvents.post(this, card)) Log.i(TAG, "live float card not drawn (permission, locked or app on screen)")
+    }
+
+    /** The call whose in-call scam alert went out (one per call). */
+    @Volatile private var scamAlertedCallId: String? = null
+
+    /**
+     * A scam verdict during the AI's call: one notice right away, under the "suspected scam"
+     * settings. It shares its tag with the call's scam summary, which later replaces it quietly.
+     */
+    private fun alertScamInCall(id: String, obj: org.json.JSONObject) {
+        val alert = NotifyRules.scamAlertInCall(
+            kind = obj.optString("kind"),
+            released = obj.optBoolean("released", false),
+            callActive = callActive,
+            ownerHandling = ownerHandlingCallFlag,
+            callId = id,
+            alertedCallId = scamAlertedCallId,
+            scamOn = NotifyPolicy.isDeliverable(this, NotifyEvent.SCAM),
+        )
+        if (!alert) return
+        scamAlertedCallId = id
+        val name = NotifyPolicy.eventName(this, NotifySettingsStore.kv(this), NotifyEvent.SCAM)
+        val headline = LiveCallHub.state()?.verdict?.headline.orEmpty()
+        try {
+            LocalNotices.show(
+                this,
+                org.json.JSONObject()
+                    .put("kind", "scam")
+                    .put("call_id", id)
+                    .put("caller_id", activeTakeoverCaller.ifBlank { currentCallerId() })
+                    .put("title", name)
+                    .put("body", headline.ifBlank { name })
+                    .put("scam", true),
+            )
+            Log.i(TAG, "in-call scam alert posted")
+        } catch (e: Exception) {
+            Log.w(TAG, "in-call scam alert failed: ${e.javaClass.simpleName}")
+        }
     }
 
     private fun cancelLiveHeadsUp() {
@@ -3586,6 +3639,20 @@ class CallAudioService : Service() {
                 .build()
         }
         val inAiCall = callActive && !ownerHandlingCallFlag
+        if (NotifyRules.hideAiLiveNotice(inAiCall, NotifyPolicy.isDeliverable(this, NotifyEvent.AI_LIVE))) {
+            // "AI on call" off: the service's own silent notice, no caller, no call style, no alert.
+            postedGap = AnswerReadiness.Gap.NONE
+            return NotificationCompat.Builder(this, channelId)
+                .setContentTitle(standaloneString("sa_call_idle_title", "AI answering is on"))
+                .setContentText(standaloneString("sa_call_idle_text", "AI answers your calls first"))
+                .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .build()
+        }
         // A call the owner dialed by hand (AI mode): shown like a call the owner took over.
         val ownCallUp = !inAiCall && !ownerHandlingCallFlag && enabled && SilentInCallService.isOwnCallInProgress()
         val ownerOnCall = ownerHandlingCallFlag || ownCallUp
@@ -3685,14 +3752,34 @@ class CallAudioService : Service() {
         }
         // With a heads-up notice the ongoing one stays quiet: the extra notice carries the sound.
         val ongoingAlert = liveAlert.alert && !liveAlert.quietOngoing
-        val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
+        // Standby: "keep the notice" shows Bageo's icon in the status bar (a low, silent channel of
+        // its own, with the switch to a normal phone); otherwise it is folded away at the bottom.
+        val idle = NotifyRules.idleNotice(persistentIdle, enabled)
+        val idleChannelId = if (idle.lowChannel) {
+            NotifyPolicy.legacyChannel(
+                this,
+                idle.channelId,
+                lc.getString(R.string.channel_service),
+                NotificationManager.IMPORTANCE_LOW,
+                silent = true,
+            )
+        } else {
+            channelId
+        }
+        val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else idleChannelId)
             .setContentTitle(if (inAiCall) aiFields.title else title)
             .setContentText(if (inAiCall) aiFields.contentText else contentText)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentIntent(contentPi)
             .setOngoing(true)
             .setSilent(!ongoingAlert)
-            .setPriority(if (live) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_MIN)
+            .setPriority(
+                when {
+                    live -> NotificationCompat.PRIORITY_HIGH
+                    idle.minPriority -> NotificationCompat.PRIORITY_MIN
+                    else -> NotificationCompat.PRIORITY_LOW
+                },
+            )
 
         if (live) {
             builder.setCategory(NotificationCompat.CATEGORY_CALL)
@@ -3708,7 +3795,7 @@ class CallAudioService : Service() {
             }
         }
 
-        if (!live && !persistentIdle) {
+        if (!live && idle.deferred) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
         }
 
@@ -3765,7 +3852,7 @@ class CallAudioService : Service() {
                 standaloneString("sa_btn_hangup", "Hang up"),
                 hangupPi,
             )
-        } else if (enabled && persistentIdle) {
+        } else if (idle.switchButton) {
             builder.addAction(
                 android.R.drawable.ic_menu_revert,
                 standaloneString("sa_btn_switch_normal", "Normal phone"),
@@ -4089,10 +4176,10 @@ class CallAudioService : Service() {
     /**
      * Whitelist call ringing the owner directly, and the urgent prompt: [OwnerRing]'s ring
      * and vibration as an important alert ([RingHandoffRules.Kind.IMPORTANT]: past the
-     * silent AI mode's own silence only).
+     * silent AI mode's own silence only). [playSound] / [vibrate] come from the event's settings.
      */
-    private fun startLocalRingtone(callerId: String) {
-        OwnerRing.startImportantAlert(this, callerId)
+    private fun startLocalRingtone(callerId: String, playSound: Boolean, vibrate: Boolean) {
+        OwnerRing.startImportantAlert(this, callerId, playSound = playSound, vibrate = vibrate)
     }
 
     private fun stopLocalRingtone() {
@@ -4152,6 +4239,10 @@ class CallAudioService : Service() {
         val reason: String,
         val urgentId: String,
         val instanceId: Long,
+        /** Always quiet (the event is off, or Bageo's floating card carries the alert). */
+        val forcedQuiet: Boolean = false,
+        /** The notice may carry a full-screen intent (style full). */
+        val allowFullScreen: Boolean = true,
     )
 
     /** The owner-call notice up now; null when none is. */
@@ -4159,6 +4250,13 @@ class CallAudioService : Service() {
     /** [ownerNotice] was posted quiet: the call screen shows its call. */
     @Volatile private var ownerNoticeQuiet = false
 
+    /**
+     * The owner's ring for a whitelist call ([NotifyEvent.IMPORTANT_CALL]) or the urgent prompt
+     * ([NotifyEvent.URGENT]), as its settings say ([NotifyRules.ownerAlert]): ring and vibration,
+     * then full (call screen and full-screen notice), float (Bageo's card, a quiet notice; the
+     * banner when the card is not drawn), banner, or tray. A switched-off urgent prompt goes back
+     * to the AI; a switched-off important call keeps one quiet notice so it can still be answered.
+     */
     private fun notifyAndLaunchOwnerUi(
         mode: String,
         callerId: String,
@@ -4167,14 +4265,85 @@ class CallAudioService : Service() {
         urgentId: String,
         instanceId: Long = NO_CALL_INSTANCE,
     ) {
-        val n = OwnerNotice(mode, callerId, callerName, reason, urgentId, instanceId)
-        val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
-        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
-        if (NotifyPolicy.isOn(this, ownerEvent)) {
-            ownerNotice = n
-            postOwnerNotice(n, quiet = OwnerRing.callScreenShows(instanceId))
+        val urgent = mode == "urgent_prompt"
+        val plan = NotifyPolicy.ownerAlert(this, urgent)
+        if (plan.declineUrgent) {
+            performDeclineUrgent(urgentId)
+            return
         }
-        launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+        startLocalRingtone(callerId, playSound = plan.ring, vibrate = plan.vibrate)
+        if (!plan.notice) return
+        val n = OwnerNotice(
+            mode, callerId, callerName, reason, urgentId, instanceId,
+            forcedQuiet = plan.quietNotice,
+            allowFullScreen = plan.fullScreen,
+        )
+        if (plan.floatCard && postOwnerCard(n)) {
+            val quietCopy = n.copy(forcedQuiet = true, allowFullScreen = false)
+            ownerNotice = quietCopy
+            postOwnerNotice(quietCopy, quiet = true)
+            return
+        }
+        ownerNotice = n
+        postOwnerNotice(n, quiet = n.forcedQuiet || OwnerRing.callScreenShows(instanceId))
+        if (plan.launchScreen) launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+    }
+
+    /** Bageo's floating card for the owner's ring: "take it" and "let the AI handle it"; a tap opens the call screen. */
+    private fun postOwnerCard(n: OwnerNotice): Boolean {
+        val urgent = n.mode == "urgent_prompt"
+        val (title, text) = ownerNoticeLines(n)
+        val open = PendingIntent.getActivity(
+            this,
+            200,
+            ownerCallIntent(n.mode, n.callerId, n.callerName, n.reason, n.urgentId, n.instanceId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val actions = if (urgent) {
+            listOf(
+                standaloneString("sa_btn_takeover_now", "Take over call") to
+                    takeoverScreenPi(201, n.urgentId, n.callerId, n.instanceId, n.callerName),
+                standaloneString("sa_btn_let_ai_handle", "Let AI take a message") to
+                    serviceActionPi(ACTION_DECLINE_URGENT, 202, n.urgentId),
+            )
+        } else {
+            val answer = standaloneString("sa_btn_answer", "Answer") to OwnerRing.callScreenAction(
+                this,
+                203,
+                OwnerRing.DO_ANSWER_WHITELIST,
+                n.callerId,
+                n.callerName,
+                instanceId = n.instanceId,
+                reason = n.reason,
+            )
+            val second = if (!CallScreenRules.isAiUnavailable(n.reason)) {
+                standaloneString("sa_btn_hand_ai", "Send to AI") to
+                    serviceActionPi(ACTION_WHITELIST_HAND_AI, 204, instanceId = n.instanceId)
+            } else {
+                standaloneString("sa_btn_hangup", "Hang up") to
+                    serviceActionPi(ACTION_WHITELIST_REJECT, 205, instanceId = n.instanceId)
+            }
+            listOf(answer, second)
+        }
+        val event = if (urgent) NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
+        val drawn = FloatEvents.post(this, FloatEventCard(event, title, text, actions, open, key = OWNER_CARD_KEY))
+        Log.i(TAG, "owner ring float card drawn=$drawn")
+        return drawn
+    }
+
+    /** Title and line of the owner-call card: what kind of call, then who (and the urgent reason). */
+    private fun ownerNoticeLines(n: OwnerNotice): Pair<String, String> {
+        val display = n.callerName.ifBlank {
+            if (n.callerId.isNotBlank()) LiveText.formatNumber(n.callerId, Prefs.lastSimCountry(this).ifBlank { null }) else ""
+        }.ifBlank { standaloneString("sa_incoming_title", "Incoming call") }
+        val urgent = n.mode == "urgent_prompt"
+        val title = when {
+            urgent -> standaloneString("sa_notif_urgent_title", "Urgent call")
+            CallScreenRules.isAiUnavailable(n.reason) -> Prefs.localized(this).getString(R.string.owner_ring_ai_unavailable)
+            else -> standaloneString("sa_notif_whitelist_title", "Priority call")
+        }
+        val text = if (urgent && n.reason.isNotBlank()) "$display · ${n.reason}" else display
+        return title to text
     }
 
     /**
@@ -4197,6 +4366,7 @@ class CallAudioService : Service() {
 
     private fun refreshOwnerNotice() {
         val n = ownerNotice ?: return
+        if (n.forcedQuiet) return
         val quiet = OwnerRing.callScreenShows(n.instanceId)
         if (quiet == ownerNoticeQuiet || (!quiet && !OwnerRing.screenInUse(this))) return
         postOwnerNotice(n, quiet)
@@ -4236,6 +4406,7 @@ class CallAudioService : Service() {
             callerId.isNotBlank() && callerId != display -> LiveText.formatNumber(callerId, Prefs.lastSimCountry(this).ifBlank { null })
             else -> null
         }
+        val trayStyle = NotifyPolicy.settings(this).events[ownerEvent]?.style == "tray"
         val b = NotificationCompat.Builder(this, chId)
             .setSmallIcon(if (urgent) BageoStatusIcon.ALERT else BageoStatusIcon.NORMAL)
             .setColor(if (urgent) com.pixelcallai.streamer.live.CapsuleTint.URGENT.argb else BageoStatusIcon.accent(this))
@@ -4244,13 +4415,13 @@ class CallAudioService : Service() {
             .setSubText(if (body == null) null else titlePrefix)
             .setContentText(body ?: display)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body ?: display))
-            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet || trayStyle) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(fullScreenPi)
             .setAutoCancel(false)
             .setOngoing(true)
             .setOnlyAlertOnce(quiet || relabel)
-        if (!quiet && !relabel) b.setFullScreenIntent(fullScreenPi, true)
+        if (!quiet && !relabel && n.allowFullScreen) b.setFullScreenIntent(fullScreenPi, true)
         if (mode == "urgent_prompt") {
             b.addAction(
                 android.R.drawable.ic_menu_call,
@@ -4304,6 +4475,7 @@ class CallAudioService : Service() {
     private fun cancelOwnerCallNotification() {
         ownerNotice = null
         ownerNoticeQuiet = false
+        FloatEvents.dismiss(OWNER_CARD_KEY)
         try {
             getSystemService(NotificationManager::class.java)?.cancel(NOTIF_OWNER_CALL_ID)
         } catch (_: Exception) {
@@ -4350,6 +4522,8 @@ class CallAudioService : Service() {
         private const val NOTIF_ID = 42
         private const val NOTIF_INFO_ID = 43
         private const val NOTIF_OWNER_CALL_ID = 44
+        /** The floating card of the owner's ring (style float), closed with its notice. */
+        private const val OWNER_CARD_KEY = "owner-call"
         private const val NOTIF_LIVE_HEADS_UP_ID = 49
         private const val LIVE_HEADS_UP_MS = 8_000L
         private const val LIVE_CALL_CHANNEL_ID = "bageo_live_call"
