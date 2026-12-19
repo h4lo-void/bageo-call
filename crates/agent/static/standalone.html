@@ -1771,7 +1771,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           </div>
         </div>
         <div id="nsetRoot" class="beer" hidden>
-          <div class="banner warn" id="nsetPermBanner" hidden role="status">
+          <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
             <span class="banner-acts">
               <button type="button" class="link" id="nsetPermGo" data-i18n="m_nset_open_set"></button>
@@ -2136,7 +2136,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </button>
       </div>
       <p class="help" id="nsetDlgStyleNote"></p>
-      <div class="banner warn nset-warn" id="nsetDlgWarn" hidden role="status">
+      <div class="banner nset-warn" id="nsetDlgWarn" hidden role="status">
         <span class="grow" id="nsetDlgWarnT"></span>
         <span class="banner-acts"><button type="button" class="link" id="nsetDlgWarnGo"></button></span>
       </div>
@@ -11091,6 +11091,7 @@ window.__bageoHandleBack = function () {
         title: t("m_nset_diag_chan_t", { name: t("m_nset_evt_" + ev) }),
         desc: "",
         btn: t("m_nset_open_set"),
+        warn: true,
         go: () => openChan(ev),
       };
     }
@@ -11150,6 +11151,7 @@ window.__bageoHandleBack = function () {
     permAction = d && d.go ? d.go : null;
     banner.hidden = !d;
     if (!d) return;
+    banner.classList.toggle("warn", !!d.warn);
     $("nsetPermT").textContent = d.title;
     $("nsetPermD").textContent = d.desc;
     $("nsetPermD").hidden = !d.desc;
@@ -11208,7 +11210,7 @@ window.__bageoHandleBack = function () {
 
   // The notice in the sheet: what keeps this one moment from showing as picked, with a button that fixes it.
   function dlgWarning(cfg, st) {
-    if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_w_blocked"), btn: t("m_nset_open_chan"), go: () => openChan(activeEvent) };
+    if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_w_blocked"), btn: t("m_nset_open_chan"), warn: true, go: () => openChan(activeEvent) };
     if ((cfg.channel_pop_blocked || cfg.effective_style === "tray") && st !== "tray") {
       if (st === "float" && !nset.can_overlay) {
         return { text: t("m_nset_w_overlay"), btn: t("m_nset_grant"), go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); } };
@@ -11245,6 +11247,7 @@ window.__bageoHandleBack = function () {
     warnAction = warn ? warn.go : null;
     $("nsetDlgWarn").hidden = !warn;
     if (warn) {
+      $("nsetDlgWarn").classList.toggle("warn", !!warn.warn);
       $("nsetDlgWarnT").textContent = warn.text;
       $("nsetDlgWarnGo").textContent = warn.btn;
     }
