@@ -1,3 +1,32 @@
+# Bageo v2.7.4
+
+## Calls and phone · 通話與手機 · 通话与手机
+
+- **A backup Gemini key takes over.** When the main key hits its limit or stops working, Bageo switches to the backup key and waits before trying the main one again. This covers summaries, translation, voice previews, contact import and assistant commands.
+- **備用 Gemini 金鑰會自動接手。** 主要金鑰額度用完或失效時，Bageo 會改用備用金鑰，並等一段時間才再試主要金鑰。摘要、翻譯、試聽、匯入聯絡人和助理指令都適用。
+- **备用 Gemini 密钥会自动接手。** 主要密钥额度用完或失效时，Bageo 会改用备用密钥，并等一段时间才再试主要密钥。摘要、翻译、试听、导入联系人和助理指令都适用。
+- **Callbacks are more reliable.** Callbacks and voicemail callbacks no longer collide with another dial, keep their trusted state after a reconnect, skip voicemails you already skipped, and use the same language for the booking and the notice.
+- **回電更穩。** 回電和語音留言回電不會再和別的撥號撞在一起，重新連線後仍保持信任狀態，已略過的留言不會再被回撥，預約和通知用同一種語言。
+- **回电更稳。** 回电和语音留言回电不会再和别的拨号撞在一起，重新连线后仍保持信任状态，已略过的留言不会再被回拨，预约和通知用同一种语言。
+- **Errands, pauses and chat replies are more accurate.** An older errand attempt no longer overwrites the newer record, the time of an emergency pause is counted correctly, and you can answer a confirmation card in the chat even when some details are missing.
+- **代打、暫停和聊天回覆更準確。** 舊的代打嘗試不會再蓋掉新的紀錄，緊急暫停的時間算得正確，確認卡缺少細節時也能直接在聊天室回覆。
+- **代打、暂停和聊天回复更准确。** 旧的代打尝试不会再盖掉新的记录，紧急暂停的时间算得正确，确认卡缺少细节时也能直接在聊天室回复。
+- **Android calls are steadier.** Waiting on a call no longer mutes it by mistake, and dialing and mode retries, the connection test and emergency callbacks from the bridge are safer.
+- **Android 通話更穩。** 通話等待時不會誤靜音，撥號和模式重試、連線測試以及橋接的緊急回撥都更安全。
+- **Android 通话更稳。** 通话等待时不会误静音，拨号和模式重试、连线测试以及桥接的紧急回拨都更安全。
+
+## Console and updates · 控制台與更新 · 控制台与更新
+
+- **Language pack updates keep newer parts.** Each part is applied on its own and a newer part is kept, so restarting no longer rolls it back, and a restore falls back safely.
+- **語言資料包更新會保留較新的部分。** 每個部分各自套用，較新的會保留，重新啟動不會倒退，還原時也能安全回復。
+- **语言资料包更新会保留较新的部分。** 每个部分各自套用，较新的会保留，重新启动不会倒退，还原时也能安全回复。
+- **Check for updates automatically moved to Advanced.** It connects only to GitHub, not through a third party. When it is off, no update prompt appears by itself; the manual check still works. When it is on, Bageo checks once a day when you open the console. The privacy and legal notes are updated.
+- **「自動檢查更新」移到「進階」。** 只直接連 GitHub，不經第三方。關閉後不會自己跳出任何更新提示，手動按檢查仍可用。開啟時，每次打開控制台最多每天檢查一次。隱私與法律說明也已更新。
+- **“自动检查更新”移到“高级”。** 只直接连 GitHub，不经第三方。关闭后不会自己跳出任何更新提示，手动按检查仍可用。开启时，每次打开控制台最多每天检查一次。隐私与法律说明也已更新。
+- **Smaller fixes.** Text forwarding skips standalone phones and shows the phone's model name, Telegram retries when it cannot connect at start, unlocking an encrypted backup no longer hangs when interrupted, the console question card shows a more accurate hint, and dialogs scroll smoothly.
+- **其他修正。** 簡訊轉發會自動跳過獨立版手機並顯示手機型號，Telegram 啟動時連不上會自動重試，加密備份解鎖中斷時不再卡住，控制台提問卡的提示更準確，對話框捲動更順。
+- **其他修正。** 短信转发会自动跳过独立版手机并显示手机型号，Telegram 启动时连不上会自动重试，加密备份解锁中断时不再卡住，控制台提问卡的提示更准确，对话框滚动更顺。
+
 # Bageo v2.7.3
 
 ## Phone app · 手機 App · 手机 App
