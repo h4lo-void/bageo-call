@@ -29,10 +29,14 @@
 //! - `POST /api/updates/apply` installs the data and language packs through
 //!   the downloads that already exist ([pack_update::check_now],
 //!   [extras::download_now]); a data update needs `backup_ack` until the
-//!   owner has once been reminded to back up. On a Windows setup install or a
-//!   Mac app, with a program key ([crate::update_program::offered]), a newer Bageo is
-//!   `update` too: it always needs `backup_ack` and goes last
-//!   ([crate::update_program]); anywhere else it stays a link or a how-to.
+//!   owner has once been reminded to back up. On a Windows setup install, a
+//!   Mac app or the Linux archive, with a program key
+//!   ([crate::update_program::offer]), a newer Bageo is `update` too: it
+//!   always needs `backup_ack` and goes last ([crate::update_program]);
+//!   anywhere else it stays a link or a how-to. The Linux archive also needs
+//!   the release's signed checksum list to name an archive for this computer
+//!   (read at each check) and a program folder that can be written; else the
+//!   how-to stays, saying why when the folder cannot be written.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +57,7 @@ use crate::locale::Ext;
 use crate::pack_update::{self, Fail, Source, BAGEO_LATEST_URL, PROGRAM_RELEASES};
 use crate::settings_store::RuntimeSettings;
 use crate::update_pack::{self, Versions};
+use crate::update_program::Offer;
 
 /// What the last check found, in the data folder.
 pub(crate) const CACHE_FILE: &str = "update_check.json";
@@ -202,6 +207,10 @@ struct Cache {
     data: Option<DataSeen>,
     #[serde(default)]
     langs: Vec<LangSeen>,
+    /// The Linux archive: the version whose signed checksum list names an
+    /// archive for this computer's processor (None: none, or not looked at).
+    #[serde(default)]
+    linux: Option<String>,
 }
 
 fn cache_path(data_dir: &Path) -> PathBuf {
@@ -243,34 +252,49 @@ fn due(c: &Cache, now: i64) -> bool {
 struct Sources {
     program: Source,
     data: Source,
+    /// The Linux archive: its name for this processor (`x64`, `arm64`), so
+    /// the signed checksum list is read too ([crate::update_program::linux_listed]).
+    linux: Option<&'static str>,
 }
 
 impl Sources {
     fn official() -> Self {
-        Sources { program: Source::program(), data: Source::official() }
+        Sources { program: Source::program(), data: Source::official(), linux: crate::update_program::linux_arch(install_kind()) }
     }
 }
 
-/// One check's three answers.
+/// One check's answers.
 struct Found {
     bageo: Result<String, Fail>,
     data: Result<Option<(Versions, String)>, Fail>,
     langs: Result<bageo_packs::extras::ExtrasIndex, Fail>,
+    /// The Linux archive only: the version whose signed list names one for
+    /// this computer, or why it could not be read.
+    linux: Option<Result<Option<String>, String>>,
 }
 
 impl Found {
-    fn none(f: Fail) -> Self {
-        Found { bageo: Err(f.clone()), data: Err(f.clone()), langs: Err(f) }
+    /// Nothing came through (`linux`: the archive was to be looked at too).
+    fn none(f: Fail, linux: bool) -> Self {
+        let linux = linux.then(|| Err(f.detail().to_string()));
+        Found { bageo: Err(f.clone()), data: Err(f.clone()), langs: Err(f), linux }
     }
 }
 
 async fn look(client: &reqwest::Client, src: &Sources, extras_root: &Path) -> Found {
-    let (bageo, data, langs) = tokio::join!(
+    let linux = async {
+        match src.linux {
+            Some(arch) => Some(crate::update_program::linux_listed(client, &src.program, arch, now_secs()).await),
+            None => None,
+        }
+    };
+    let (bageo, data, langs, linux) = tokio::join!(
         pack_update::latest_bageo(client, &src.program),
         pack_update::latest_data(client, &src.data),
         extras::check_index(client, &src.data, extras_root),
+        linux,
     );
-    Found { bageo, data, langs }
+    Found { bageo, data, langs, linux }
 }
 
 /// The error a manual check reports: `offline` (no connection, an error or
@@ -309,6 +333,13 @@ fn merge(prev: Cache, found: Found, now: i64) -> (Cache, Option<Fail>) {
         Err(Fail::UpdateBageo(_) | Fail::UpToDate) => c.langs.clear(),
         Err(f) => fails.push(("extras index", f)),
     }
+    match found.linux {
+        Some(Ok(v)) => c.linux = v,
+        // Only whether to offer the button: what was found before stays,
+        // and the check itself still counts.
+        Some(Err(why)) => tracing::warn!("update check: the Linux archive of the latest release was not looked at ({why})"),
+        None => c.linux = None,
+    }
     c.tried = now;
     c.failed = !fails.is_empty();
     if fails.is_empty() {
@@ -331,12 +362,13 @@ fn merge(prev: Cache, found: Found, now: i64) -> (Cache, Option<Fail>) {
 async fn check_and_keep(src: Sources, path: PathBuf, extras_root: PathBuf, now: i64, one: Held) -> (Cache, Option<Fail>) {
     let task = tokio::spawn(async move {
         let _one = one;
+        let linux = src.linux.is_some();
         let found = match pack_update::client_with(CHECK_TIMEOUT) {
             Ok(client) => match tokio::time::timeout(CHECK_TIMEOUT, look(&client, &src, &extras_root)).await {
                 Ok(found) => found,
-                Err(_) => Found::none(Fail::Offline(format!("no answer within {} s", CHECK_TIMEOUT.as_secs()))),
+                Err(_) => Found::none(Fail::Offline(format!("no answer within {} s", CHECK_TIMEOUT.as_secs())), linux),
             },
-            Err(e) => Found::none(Fail::Offline(format!("no HTTP client ({e})"))),
+            Err(e) => Found::none(Fail::Offline(format!("no HTTP client ({e})")), linux),
         };
         let (cache, fail) = merge(load(&path), found, now);
         save(&path, &cache);
@@ -373,8 +405,8 @@ enum Asker<'a> {
 /// What decides the notices besides the cache.
 struct View<'a> {
     kind: InstallKind,
-    /// This Bageo updates itself ([crate::update_program::offered]).
-    program: bool,
+    /// This Bageo updates itself ([crate::update_program::offer]).
+    program: Offer,
     asker: Asker<'a>,
     rt: &'a RuntimeSettings,
     /// The data versions the next call reads.
@@ -383,15 +415,23 @@ struct View<'a> {
     installed: &'a dyn Fn(Ext) -> u64,
 }
 
-/// A newer Bageo: updated here (`program`: [crate::update_program::offered]),
-/// else a link to the release, or how to update.
-fn bageo_item(latest: &str, kind: InstallKind, program: bool) -> Option<Value> {
+/// A newer Bageo: updated here (`program`: [crate::update_program::offer];
+/// the Linux archive also needs the release to have one for this computer,
+/// `linux`: the version whose signed list names it), else a link to the
+/// release, or how to update (on Linux with why not here, when its folder
+/// cannot be written).
+fn bageo_item(latest: &str, kind: InstallKind, program: Offer, linux: Option<&str>) -> Option<Value> {
     if !plain_version(latest) || pack_update::bageo_at_least(latest) {
         return None;
     }
     let id = format!("bageo@{latest}");
+    let archive = linux == Some(latest);
     Some(match kind {
-        InstallKind::WindowsSetup | InstallKind::MacosApp if program => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
+        InstallKind::WindowsSetup | InstallKind::MacosApp if program == Offer::Yes => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
+        InstallKind::Linux if program == Offer::Yes && archive => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
+        InstallKind::Linux if program == Offer::NotWritable && archive => {
+            json!({ "id": id, "kind": "bageo", "version": latest, "action": "howto", "howto": "linux", "reason": "not_writable" })
+        }
         InstallKind::Docker | InstallKind::Linux => {
             let howto = if kind == InstallKind::Docker { "docker" } else { "linux" };
             json!({ "id": id, "kind": "bageo", "version": latest, "action": "howto", "howto": howto })
@@ -458,7 +498,7 @@ fn offered(c: &Cache, v: &View) -> Vec<Value> {
     let mut out = Vec::new();
     match v.asker {
         Asker::Console => {
-            out.extend(c.bageo.as_deref().and_then(|ver| bageo_item(ver, v.kind, v.program)));
+            out.extend(c.bageo.as_deref().and_then(|ver| bageo_item(ver, v.kind, v.program, c.linux.as_deref())));
             out.extend(c.data.as_ref().and_then(|d| data_item(d, v.in_use)));
         }
         Asker::PhoneApp(app) => out.extend(phone_item(c.bageo.as_deref(), app)),
@@ -482,6 +522,12 @@ fn appliable(c: &Cache, v: &View, open: bool) -> Vec<String> {
         return Vec::new();
     }
     offered(c, v).iter().filter_map(|it| it["id"].as_str().map(str::to_string)).collect()
+}
+
+/// Bageo updates itself with one press here: the cache offers it as
+/// `update` (on Linux only once the release has an archive for this computer).
+fn updates_itself(c: &Cache, v: &View) -> bool {
+    offered(c, v).iter().any(|it| it["kind"] == "bageo" && it["action"] == "update")
 }
 
 /// The answer of the routes. `open`: there is a console password, or this is
@@ -532,7 +578,7 @@ fn with_view<R>(state: &CallsState, ext: &Extensions, app: Option<&str>, f: impl
     let in_app = crate::lan::in_app(ext);
     let root = extras::extras_root();
     let installed = |e: Ext| crate::locales_store::single_extra_version(&root, e);
-    let program = crate::update_program::offered(kind);
+    let program = crate::update_program::offer(kind);
     let view = View { kind, program, asker: asker_of(kind, in_app, app), rt: &rt, in_use: update_pack::versions_in_use(), installed: &installed };
     f(&view, in_app || password_set(state))
 }
@@ -787,7 +833,7 @@ async fn apply(State(state): State<CallsState>, headers: HeaderMap, ext: Extensi
         return api_error(StatusCode::CONFLICT, "busy", "busy");
     };
     let cached = load(&cache_path(Path::new(&state.settings.calls_data_dir)));
-    let (offered, program) = with_view(&state, &ext, q.app.as_deref(), |view, open| (appliable(&cached, view, open), view.program));
+    let (offered, program) = with_view(&state, &ext, q.app.as_deref(), |view, open| (appliable(&cached, view, open), updates_itself(&cached, view)));
     let results = apply_with(
         &state.settings_store,
         &req,
@@ -937,7 +983,7 @@ mod tests {
     }
 
     fn sources(s: &Server, trust: &Path) -> Sources {
-        Sources { program: Source::local_program(s.port), data: s.source().with_trust(trust.to_path_buf()) }
+        Sources { program: Source::local_program(s.port), data: s.source().with_trust(trust.to_path_buf()), linux: None }
     }
 
     /// One check of `s` into `dir`'s cache at `now`.
@@ -962,7 +1008,7 @@ mod tests {
     }
 
     fn view<'a>(kind: InstallKind, asker: Asker<'a>, rt: &'a RuntimeSettings, installed: &'a dyn Fn(Ext) -> u64) -> View<'a> {
-        View { kind, program: false, asker, rt, in_use: v0(), installed }
+        View { kind, program: Offer::No, asker, rt, in_use: v0(), installed }
     }
 
     /// The ids, sorted (the languages come in the official list's order).
@@ -1056,7 +1102,7 @@ mod tests {
     }
 
     fn items_of(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<Value> {
-        items(c, &View { kind: InstallKind::Docker, program: false, asker: Asker::Console, rt, in_use: v0(), installed })
+        items(c, &View { kind: InstallKind::Docker, program: Offer::No, asker: Asker::Console, rt, in_use: v0(), installed })
             .into_iter()
             .filter(|i| i["kind"] != "bageo")
             .collect()
@@ -1158,7 +1204,8 @@ mod tests {
     fn bageo_alone_is_not_offered_when_not_newer() {
         let this = env!("CARGO_PKG_VERSION");
         for latest in [this, "0.1.0", "99.0.0-beta", "99.0", "v99.0.0", "99.0.0/x", ""] {
-            assert!(bageo_item(latest, InstallKind::WindowsSetup, true).is_none(), "{latest}");
+            assert!(bageo_item(latest, InstallKind::WindowsSetup, Offer::Yes, None).is_none(), "{latest}");
+            assert!(bageo_item(latest, InstallKind::Linux, Offer::Yes, Some(latest)).is_none(), "{latest}");
         }
     }
 
@@ -1179,23 +1226,76 @@ mod tests {
                 json!("https://github.com/h4lo-void/bageo-call/releases/download/v99.2.3/bageo-phone-standalone-99.2.3.zip"),
             ),
         ] {
-            let it = bageo_item(ver, kind, false).unwrap();
+            let it = bageo_item(ver, kind, Offer::No, Some(ver)).unwrap();
             assert_eq!((it["id"].as_str(), it["action"].as_str()), (Some("bageo@99.2.3"), Some(action)), "{kind:?}");
             let key = if action == "howto" { "howto" } else { "url" };
             assert_eq!(it[key], extra, "{kind:?}");
             assert!(it.get(if action == "howto" { "url" } else { "howto" }).is_none(), "{kind:?}");
-            // With a program key only the Windows setup and the Mac app update themselves.
-            if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp) {
-                assert_eq!(bageo_item(ver, kind, true), Some(it), "{kind:?}");
+            assert!(it.get("reason").is_none(), "{kind:?}");
+            // With a program key the Windows setup, the Mac app and the Linux
+            // archive (with an archive for this computer) update themselves.
+            if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp | InstallKind::Linux) {
+                assert_eq!(bageo_item(ver, kind, Offer::Yes, Some(ver)), Some(it), "{kind:?}");
             }
         }
+        let update = Some(json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "update" }));
         for kind in [InstallKind::WindowsSetup, InstallKind::MacosApp] {
-            assert_eq!(
-                bageo_item(ver, kind, true),
-                Some(json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "update" })),
-                "{kind:?}"
-            );
+            assert_eq!(bageo_item(ver, kind, Offer::Yes, None), update, "{kind:?}");
         }
+        assert_eq!(bageo_item(ver, InstallKind::Linux, Offer::Yes, Some(ver)), update, "the release has this computer's archive");
+    }
+
+    /// The Linux archive: the button only once the release's signed list
+    /// names an archive for this computer (its version: the one offered) and
+    /// the program folder can be written; else the how-to, saying why when
+    /// the folder cannot be written. Kept with the check, and read back.
+    #[test]
+    fn the_linux_archive_updates_itself_only_with_its_archive_and_a_folder_it_can_write() {
+        let ver = "99.2.3";
+        let howto = json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "howto", "howto": "linux" });
+        for (what, program, linux) in [
+            ("no archive for this computer", Offer::Yes, None),
+            ("the archive of an older release", Offer::Yes, Some("99.2.2")),
+            ("no program key", Offer::No, Some(ver)),
+            ("no archive, read-only folder", Offer::NotWritable, None),
+        ] {
+            assert_eq!(bageo_item(ver, InstallKind::Linux, program, linux), Some(howto.clone()), "{what}");
+        }
+        let mut why = howto.clone();
+        why["reason"] = json!("not_writable");
+        assert_eq!(bageo_item(ver, InstallKind::Linux, Offer::NotWritable, Some(ver)), Some(why), "no button, and why");
+        // From the cache: only the `update` notice makes an apply update Bageo.
+        let rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        let none = |_: Ext| 0;
+        let mut c = Cache { bageo: Some(ver.into()), ..Cache::default() };
+        let linux = |program| View { kind: InstallKind::Linux, program, asker: Asker::Console, rt: &rt, in_use: v0(), installed: &none };
+        assert!(!updates_itself(&c, &linux(Offer::Yes)), "no archive known");
+        c.linux = Some(ver.into());
+        assert!(updates_itself(&c, &linux(Offer::Yes)));
+        assert!(!updates_itself(&c, &linux(Offer::NotWritable)));
+        let p = plan_of(&["bageo@99.2.3".to_string()], &appliable(&c, &linux(Offer::NotWritable), true), updates_itself(&c, &linux(Offer::NotWritable)));
+        assert_eq!((p.bageo, p.skipped), (None, vec!["bageo@99.2.3".to_string()]), "a how-to is never installed");
+        let d = tmp();
+        save(&cache_path(&d.0), &c);
+        assert_eq!(load(&cache_path(&d.0)).linux.as_deref(), Some(ver));
+        assert_eq!(serde_json::from_str::<Cache>(r#"{"tried":1,"bageo":"99.2.3"}"#).unwrap().linux, None, "a cache from before reads");
+    }
+
+    /// A check on the Linux archive keeps whether the release names one for
+    /// this computer; one that cannot be read keeps what was found before.
+    #[test]
+    fn a_check_keeps_the_linux_archive_it_found() {
+        let found = |linux| Found { bageo: Ok("99.2.3".into()), data: Ok(None), langs: Err(Fail::UpToDate), linux };
+        let (c, fail) = merge(Cache::default(), found(Some(Ok(Some("99.2.3".into())))), NOW);
+        assert!(fail.is_none());
+        assert_eq!(c.linux.as_deref(), Some("99.2.3"));
+        let (c, fail) = merge(c, found(Some(Err("offline".into()))), NOW);
+        assert!(fail.is_none(), "only the button depends on it");
+        assert_eq!(c.linux.as_deref(), Some("99.2.3"), "kept");
+        let (c, _) = merge(c, found(Some(Ok(None))), NOW);
+        assert_eq!(c.linux, None);
+        let (c, _) = merge(Cache { linux: Some("1.0.0".into()), ..c }, found(None), NOW);
+        assert_eq!(c.linux, None, "not the Linux archive");
     }
 
     /// The phone app on a computer's Bageo gets the phone module (when its
@@ -1628,7 +1728,7 @@ mod tests {
     }
 
     fn ids_shown(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<String> {
-        ids(&items(c, &View { kind: InstallKind::WindowsSetup, program: false, asker: Asker::Console, rt, in_use: v0(), installed }))
+        ids(&items(c, &View { kind: InstallKind::WindowsSetup, program: Offer::No, asker: Asker::Console, rt, in_use: v0(), installed }))
     }
 
     #[tokio::test]

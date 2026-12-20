@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! Updating Bageo itself with one press: the Windows setup install and
-//! `Bageo.app` on a Mac ([mac]), only when the owner asks
-//! (`POST /api/updates/apply`, [crate::updates]). Any other install is
-//! [Outcome::Unsupported] and keeps the link to the release.
+//! Updating Bageo itself with one press: the Windows setup install,
+//! `Bageo.app` on a Mac ([mac]) and the Linux archive with `start.sh`
+//! ([linux]), only when the owner asks (`POST /api/updates/apply`,
+//! [crate::updates]). Any other install is [Outcome::Unsupported] and keeps
+//! the link to the release.
 //!
 //! The rules, each with its test below:
 //! - Before anything is asked: a Windows setup install, a console password,
@@ -76,6 +77,9 @@ use crate::updates::InstallKind;
 
 #[path = "update_program_mac.rs"]
 mod mac;
+
+#[path = "update_program_linux.rs"]
+mod linux;
 
 /// The checksum list of Bageo's release, signed in `<it>.sig2`.
 pub(crate) const SUMS_NAME: &str = "SHA256SUMS.txt";
@@ -271,8 +275,26 @@ fn setup_name(ver: &str) -> String {
 
 /// The version of a setup file name, when it is one (`x.y.z`, [signing::program_seq]).
 fn setup_version(name: &str) -> Option<&str> {
-    let ver = name.strip_prefix("bageo-call-")?.strip_suffix("-windows-x64-setup.exe")?;
+    released_version(name, "-windows-x64-setup.exe")
+}
+
+/// The version of a release file `bageo-call-<x.y.z><tail>`, when it is one
+/// (a release number, [signing::program_seq]: no candidate build or beta).
+fn released_version<'a>(name: &'a str, tail: &str) -> Option<&'a str> {
+    let ver = name.strip_prefix("bageo-call-")?.strip_suffix(tail)?;
     signing::program_seq(ver).map(|_| ver)
+}
+
+/// The one file of a kind (`what`) a checksum list names, by `version_of`:
+/// (version, file, sha256).
+fn file_in_sums(text: &str, what: &str, version_of: impl Fn(&str) -> Option<&str>) -> Result<(String, String, String), String> {
+    let lines = parse_sums(text).ok_or("the checksum list does not read")?;
+    let mut found = lines.into_iter().filter_map(|(sha, name)| version_of(&name).map(|v| (v.to_string(), name.clone(), sha)));
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => Err(format!("the checksum list names no {what}")),
+        (Some(_), Some(_)) => Err(format!("the checksum list names more than one {what}")),
+    }
 }
 
 /// The lines of a checksum list as `sha256sum` writes them: 64 lowercase hex
@@ -292,13 +314,7 @@ fn parse_sums(text: &str) -> Option<Vec<(String, String)>> {
 
 /// The one Windows setup a checksum list names: (version, file, sha256).
 fn setup_in_sums(text: &str) -> Result<(String, String, String), String> {
-    let lines = parse_sums(text).ok_or("the checksum list does not read")?;
-    let mut found = lines.into_iter().filter_map(|(sha, name)| setup_version(&name).map(|v| (v.to_string(), name.clone(), sha)));
-    match (found.next(), found.next()) {
-        (Some(one), None) => Ok(one),
-        (None, _) => Err("the checksum list names no Windows setup".into()),
-        (Some(_), Some(_)) => Err("the checksum list names more than one Windows setup".into()),
-    }
+    file_in_sums(text, "Windows setup", setup_version)
 }
 
 /// The latest release's checksum list and signature, checked; the setup it
@@ -317,6 +333,25 @@ async fn fetch_signed_with(client: &reqwest::Client, src: &Source, now: i64, pic
         return Err(stop(Outcome::Unsigned, "this Bageo has no program key"));
     }
     pack_update::refresh_key_list(client, src).await.map_err(from_fail)?;
+    let (raw, sig, hops) = fetch_sums(client, src).await?;
+    let checked = update_trust::update(&trust, |t| -> Result<(String, String, String), Stop> {
+        let found = check_sums(src, t, &raw, &sig, now, &pick)?;
+        if pack_update::bageo_at_least(&found.0) {
+            return Err(stop(Outcome::UpToDate, format!("Bageo {} is not newer than {BAGEO_VERSION}", found.0)));
+        }
+        if let Some(seq) = signing::program_seq(&found.0) {
+            t.see(PROGRAM, seq);
+        }
+        Ok(found)
+    });
+    let (version, file, sha256) = checked.map_err(|e| stop(Outcome::Failed, e.to_string()))??;
+    let url = src.release_file_url(&hops, SUMS_NAME, &file).ok_or_else(|| stop(Outcome::Failed, "the setup's name is not a file name"))?;
+    Ok(Signed { version, file, sha256, url })
+}
+
+/// The latest release's [SUMS_NAME] and its `.sig2`, as they come (nothing
+/// checked yet), and the addresses asked on the way.
+async fn fetch_sums(client: &reqwest::Client, src: &Source) -> Result<(Vec<u8>, Vec<u8>, Vec<Url>), Stop> {
     let url = Url::parse(&src.index_url_named(SUMS_NAME)).map_err(|e| stop(Outcome::Failed, e.to_string()))?;
     let (mut resp, hops) = pack_update::open(client, src, url).await.map_err(from_fail)?;
     let mut raw = Vec::new();
@@ -330,37 +365,44 @@ async fn fetch_signed_with(client: &reqwest::Client, src: &Source, now: i64, pic
         .await
         .map_err(from_fail)?
         .ok_or_else(|| stop(Outcome::Unsigned, "the release has no signature for its checksums"))?;
-    let checked = update_trust::update(&trust, |t| -> Result<(String, String, String), Stop> {
-        let stamp = signing::verify_program_file(SUMS_NAME, &raw, &sig, &src.program_keys(t.statement()))
-            .map_err(|e| stop(Outcome::Unsigned, format!("{SUMS_NAME}: {e}")))?;
-        signing::check_program_stamp(&stamp, now, t.seen(PROGRAM)).map_err(|e| match e {
-            SigError::Expired => stop(Outcome::Stale, format!("{SUMS_NAME}: {e}")),
-            e => stop(Outcome::Unsigned, format!("{SUMS_NAME}: {e} (release {}, highest used {})", stamp.seq, t.seen(PROGRAM))),
-        })?;
-        let text = std::str::from_utf8(&raw).map_err(|_| stop(Outcome::Failed, "the checksum list is not text"))?;
-        let found = pick(text).map_err(|e| stop(Outcome::Failed, e))?;
-        if signing::program_seq(&found.0) != Some(stamp.seq) {
-            return Err(stop(Outcome::Unsigned, format!("the signature is for release {}, the list for Bageo {}", stamp.seq, found.0)));
-        }
-        if pack_update::bageo_at_least(&found.0) {
-            return Err(stop(Outcome::UpToDate, format!("Bageo {} is not newer than {BAGEO_VERSION}", found.0)));
-        }
-        t.see(PROGRAM, stamp.seq);
-        Ok(found)
-    });
-    let (version, file, sha256) = checked.map_err(|e| stop(Outcome::Failed, e.to_string()))??;
-    let url = src.release_file_url(&hops, SUMS_NAME, &file).ok_or_else(|| stop(Outcome::Failed, "the setup's name is not a file name"))?;
-    Ok(Signed { version, file, sha256, url })
+    Ok((raw, sig, hops))
+}
+
+/// The checksum list `raw` checked with its signature `sig` against the
+/// program keys `t` leaves (not expired, not a release lower than one used),
+/// and the file `pick` finds in it, of the release the signature carries.
+/// Nothing is remembered here.
+fn check_sums(src: &Source, t: &update_trust::Trust, raw: &[u8], sig: &[u8], now: i64, pick: &impl Fn(&str) -> Result<(String, String, String), String>) -> Result<(String, String, String), Stop> {
+    let stamp = signing::verify_program_file(SUMS_NAME, raw, sig, &src.program_keys(t.statement())).map_err(|e| stop(Outcome::Unsigned, format!("{SUMS_NAME}: {e}")))?;
+    signing::check_program_stamp(&stamp, now, t.seen(PROGRAM)).map_err(|e| match e {
+        SigError::Expired => stop(Outcome::Stale, format!("{SUMS_NAME}: {e}")),
+        e => stop(Outcome::Unsigned, format!("{SUMS_NAME}: {e} (release {}, highest used {})", stamp.seq, t.seen(PROGRAM))),
+    })?;
+    let text = std::str::from_utf8(raw).map_err(|_| stop(Outcome::Failed, "the checksum list is not text"))?;
+    let found = pick(text).map_err(|e| stop(Outcome::Failed, e))?;
+    if signing::program_seq(&found.0) != Some(stamp.seq) {
+        return Err(stop(Outcome::Unsigned, format!("the signature is for release {}, the list for Bageo {}", stamp.seq, found.0)));
+    }
+    Ok(found)
+}
+
+/// A file can be made in `dir` (what is in it can be renamed there).
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".bageo-write-check-{}", std::process::id()));
+    let _ = std::fs::remove_file(&probe);
+    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 /// Downloads the setup into `{data}/updates/incoming-<ver>.exe` (a Mac's
-/// disk image: `.dmg`): counted,
+/// disk image: `.dmg`, the Linux archive: `.tar.gz`): counted,
 /// hashed and checked as it comes in, at most `place.max_bytes`, with three
 /// times its size free on the disk. Nothing stays behind when it fails.
 async fn download(client: &reqwest::Client, src: &Source, s: &Signed, place: &Place) -> Result<PathBuf, Stop> {
     let dir = place.updates();
     std::fs::create_dir_all(&dir).map_err(|e| stop(Outcome::Failed, format!("cannot make {UPDATES_DIR}: {e}")))?;
-    let ext = if s.file.ends_with(".dmg") { "dmg" } else { "exe" };
+    let ext = ["dmg", "tar.gz"].into_iter().find(|x| s.file.ends_with(&format!(".{x}"))).unwrap_or("exe");
     let done = dir.join(format!("{INCOMING_PREFIX}{}.{ext}", s.version));
     let part = dir.join(format!("{INCOMING_PREFIX}{}.{ext}.part", s.version));
     let _ = std::fs::remove_file(&part);
@@ -570,21 +612,29 @@ pub(crate) async fn gone() {
     CLOSING.gone().await
 }
 
-/// What ends Bageo for its update: the swap program to start (Windows) or
-/// the swap that waits for Bageo (Mac).
+/// What ends Bageo for its update: the swap program to start (Windows), the
+/// swap that waits for Bageo (Mac), or the swap Bageo makes itself before it
+/// starts again (Linux).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Leave {
     Windows { app: PathBuf, updates: PathBuf, version: String },
     Mac { updates: PathBuf, copy: Option<PathBuf> },
+    Linux(linux::Plan),
 }
 
 static LEAVE: std::sync::Mutex<Option<Leave>> = std::sync::Mutex::new(None);
 
 /// Once Bageo closes for its update, every way in still open: the calls are
 /// looked at once more. True when Bageo ends now (the swap program started);
-/// false when it stays, the update called off.
+/// false when it stays, the update called off. On Linux, Bageo then puts the
+/// new version in place and starts it in this process ([linux::swap_and_restart]):
+/// this returns only when that cannot be done.
 pub(crate) async fn leave(state: &CallsState) -> bool {
     let plan = LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let linux = match &plan {
+        Some(Leave::Linux(p)) => Some(p.clone()),
+        _ => None,
+    };
     let spawn = |app: PathBuf, updates: PathBuf, version: String| async move {
         let started = tokio::task::spawn_blocking(move || crate::update_swap::spawn_apply(&app, &updates, &version)).await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
         started.map(|mut child| {
@@ -595,7 +645,13 @@ pub(crate) async fn leave(state: &CallsState) -> bool {
         })
     };
     let busy = || async { crate::calls_http::busy_with_calls(state).await || dial_soon(state) };
-    leave_in(&CLOSING, SETTLE, plan, spawn, busy).await
+    let ends = leave_in(&CLOSING, SETTLE, plan, spawn, busy).await;
+    if let (true, Some(p)) = (ends, linux) {
+        // A few renames, then this process becomes the new Bageo: nothing
+        // else is left to run on this runtime.
+        linux::swap_and_restart(&p);
+    }
+    ends
 }
 
 /// Stops the swap program [leave] started, before it moved anything.
@@ -649,6 +705,9 @@ fn leave_with(closing: &Closing, plan: Option<Leave>, started: Option<std::io::R
         Some(Leave::Windows { app, updates, .. }) => crate::update_swap::give_up(&app, &updates),
         Some(Leave::Mac { updates, copy }) => {
             close_or_stay(true, false, &updates, copy.as_deref());
+        }
+        Some(Leave::Linux(p)) => {
+            close_or_stay(true, false, &p.updates, Some(&p.stage));
         }
         None => {}
     }
@@ -975,14 +1034,45 @@ pub(crate) fn launch_setup(_exe: &Path, _log: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "only the Windows setup updates itself"))
 }
 
-/// Whether this Bageo offers to update itself: a Windows setup install or a
-/// Mac app, with a program key that is not revoked.
-pub(crate) fn offered(kind: InstallKind) -> bool {
-    if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp) {
-        return false;
+/// Whether this Bageo updates itself ([offer]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offer {
+    /// It does, with one press.
+    Yes,
+    /// The Linux archive's folder cannot be written: how to update by hand,
+    /// and why.
+    NotWritable,
+    /// Not here: the release page or how to update.
+    No,
+}
+
+/// Whether this Bageo offers to update itself: a Windows setup install, a
+/// Mac app or the Linux archive on a processor a release is built for (and
+/// its folder can be written), with a program key that is not revoked.
+pub(crate) fn offer(kind: InstallKind) -> Offer {
+    if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp | InstallKind::Linux) {
+        return Offer::No;
     }
     let src = Source::program();
-    update_trust::load(&src.trust_file()).is_ok_and(|t| !src.program_keys(t.statement()).is_empty())
+    if !update_trust::load(&src.trust_file()).is_ok_and(|t| !src.program_keys(t.statement()).is_empty()) {
+        return Offer::No;
+    }
+    if kind == InstallKind::Linux {
+        return linux::offer_here();
+    }
+    Offer::Yes
+}
+
+/// The Linux archive: the name its release files give this processor
+/// (`x64`, `arm64`); None for any other install or processor.
+pub(crate) fn linux_arch(kind: InstallKind) -> Option<&'static str> {
+    (kind == InstallKind::Linux).then(|| linux::tar_arch(std::env::consts::ARCH)).flatten()
+}
+
+/// The version whose signed checksum list (the latest release's) names a
+/// Linux archive for `arch` ([linux::listed]); None when it names none.
+pub(crate) async fn linux_listed(client: &reqwest::Client, src: &Source, arch: &str, now: i64) -> Result<Option<String>, String> {
+    linux::listed(client, src, arch, now).await
 }
 
 /// A call-back or errand is due within [DIAL_SOON] (or overdue).
@@ -994,9 +1084,15 @@ fn dial_soon(state: &CallsState) -> bool {
 /// `POST /api/updates/apply` for `bageo@…`: one program update, in a task of
 /// its own so it finishes even when the page stops waiting.
 pub(crate) async fn start(state: &CallsState) -> Answer {
-    let on_mac = crate::updates::install_kind() == InstallKind::MacosApp;
+    let kind = crate::updates::install_kind();
+    let on_mac = kind == InstallKind::MacosApp;
+    let mut linux_plan = None;
     let answer = if on_mac {
         mac::start(state).await
+    } else if kind == InstallKind::Linux {
+        let (answer, plan) = linux::start(state).await;
+        linux_plan = plan;
+        answer
     } else {
         let state = state.clone();
         let state = state.clone();
@@ -1011,7 +1107,7 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
         });
         task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed))
     };
-    if answer.outcome == Outcome::Started && !on_mac {
+    if answer.outcome == Outcome::Started && !on_mac && linux_plan.is_none() {
         // The setup writes the stage; Bageo runs on until the swap.
         STAGING.store(true, Ordering::SeqCst);
         let after = state.clone();
@@ -1038,14 +1134,24 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     } else if answer.outcome == Outcome::Started {
         let after = state.clone();
         let updates = whole_path(Path::new(&after.settings.calls_data_dir)).join(UPDATES_DIR);
-        let mac_copy = if on_mac { mac::copy_of_this_app() } else { None };
+        // The new app beside the app (Mac), or the new version unpacked in
+        // the program folder (Linux): it goes when Bageo stays.
+        let new_copy = match &linux_plan {
+            Some(p) => Some(p.stage.clone()),
+            None if on_mac => mac::copy_of_this_app(),
+            None => None,
+        };
         tokio::spawn(async move {
             tokio::time::sleep(CLOSE_AFTER).await;
-            let ended = setup_ended();
+            let ended = if linux_plan.is_some() { None } else { setup_ended() };
             let busy = crate::calls_http::busy_with_calls(&after).await || dial_soon(&after);
-            if close_or_stay(busy, ended.is_some(), &updates, mac_copy.as_deref()) {
+            if close_or_stay(busy, ended.is_some(), &updates, new_copy.as_deref()) {
                 tracing::info!("program update: Bageo closes for its update");
-                *LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Leave::Mac { updates: updates.clone(), copy: mac_copy.clone() });
+                let plan = match linux_plan {
+                    Some(p) => Leave::Linux(p),
+                    None => Leave::Mac { updates: updates.clone(), copy: new_copy.clone() },
+                };
+                *LEAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(plan);
                 CLOSING.close();
             } else if let Some(code) = ended {
                 tracing::warn!("program update: the update ended before Bageo closed ({code}); nothing was replaced, Bageo stays");
@@ -1057,21 +1163,23 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     answer
 }
 
-/// Right before a Mac's Bageo closes for its update (and in [leave] when a
-/// call keeps it); nothing has stopped Bageo before this, and nothing does
-/// after: the swap only waits for it to end. A call that began since the
+/// Right before a Mac's or a Linux Bageo closes for its update (and in
+/// [leave] when a call keeps it); nothing has stopped Bageo before this, and
+/// nothing does after: the swap only waits for it to end (Linux: Bageo swaps
+/// once it ends, [linux::swap_and_restart]). A call that began since the
 /// update started keeps Bageo running: its [CLOSING_FILE] goes, so the
-/// status app keeps Bageo too. On a Mac (`mac_copy`, the new app beside the app)
+/// status app keeps Bageo too. With a new copy (`new_copy`: the new app
+/// beside the app, or the Linux version unpacked in the program folder)
 /// `pending.json` goes too, which calls the swap off, and so does the new
 /// copy. A setup or swap that already ended (whatever its exit code: it ends
 /// early only when it fails) keeps Bageo too, and its download and
 /// `pending.json` go. True when Bageo is to close.
-fn close_or_stay(busy: bool, setup_ended: bool, updates: &Path, mac_copy: Option<&Path>) -> bool {
+fn close_or_stay(busy: bool, setup_ended: bool, updates: &Path, new_copy: Option<&Path>) -> bool {
     if !busy && !setup_ended {
         return true;
     }
     let _ = std::fs::remove_file(updates.join(CLOSING_FILE));
-    if let Some(copy) = mac_copy {
+    if let Some(copy) = new_copy {
         let _ = std::fs::remove_file(updates.join(PENDING_FILE));
         if let Err(e) = mac::clear_path(copy) {
             tracing::warn!("program update: cannot remove {} ({e})", copy.display());
@@ -1115,6 +1223,7 @@ pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
     }
     crate::update_swap::clear_at_start(app_dir, &dir);
     mac::clear_at_start(data_dir, app_dir, chrono::Utc::now().timestamp());
+    linux::clear_at_start(data_dir, app_dir, chrono::Utc::now().timestamp());
 }
 
 #[cfg(test)]
@@ -1623,9 +1732,10 @@ mod tests {
         assert_eq!(a.result_json("bageo@99.1.0")["url"], BAGEO_LATEST_URL);
         assert!(s.hits.lock().unwrap().is_empty(), "nothing asked");
         nothing_left(&t.place, &launched, "no key");
-        assert!(!offered(InstallKind::Other) && !offered(InstallKind::Linux) && !offered(InstallKind::Docker));
-        assert_eq!(offered(InstallKind::WindowsSetup), !pack_update::PROGRAM_KEYS.is_empty());
-        assert_eq!(offered(InstallKind::MacosApp), !pack_update::PROGRAM_KEYS.is_empty());
+        assert_eq!((offer(InstallKind::Other), offer(InstallKind::Docker), offer(InstallKind::PhoneStandalone)), (Offer::No, Offer::No, Offer::No));
+        let with_key = if pack_update::PROGRAM_KEYS.is_empty() { Offer::No } else { Offer::Yes };
+        assert_eq!(offer(InstallKind::WindowsSetup), with_key);
+        assert_eq!(offer(InstallKind::MacosApp), with_key);
     }
 
     /// A signature by another key, the data's index signature, a broken or
