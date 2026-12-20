@@ -19,11 +19,17 @@
 //!   entry, a file or the whole larger than [LIMITS], or more entries: the
 //!   update stops and what was unpacked goes. Then the new version is
 //!   checked ([check_stage]): its `agent` is a program for this processor,
-//!   `start.sh` and `assets` are there.
+//!   `start.sh` and `assets` are there, and the system's loader finds what
+//!   it needs to start here ([loads]; a library missing, a C library too
+//!   old: nothing is replaced).
+//! - [WORK_DIR] is Bageo's own before anything is put in it ([own_work_dir]):
+//!   a folder of this user only it can enter (0700), never a link.
 //! - `pending.json` as on the other systems, then Bageo closes as on a Mac,
 //!   only after a last look for calls ([super::close_or_stay], [super::leave]).
 //!   A call that keeps Bageo removes `pending.json` and the new version.
-//! - Once Bageo has stopped listening, it swaps the files itself
+//! - Once Bageo has stopped listening, it checks the new version again
+//!   ([verify_stage]: each file a plain one, with one name, as it was
+//!   unpacked) and swaps the files itself
 //!   ([swap_and_restart]): each file of the new version takes the place of
 //!   the old one (a rename over it, so `agent` is never missing), the old one
 //!   kept in [WORK_DIR]`/old` (one version kept); folders are gone through
@@ -37,12 +43,20 @@
 //!   folder, so `./start.sh` in a terminal and a service both run on. The
 //!   path is read before the swap (afterwards `/proc/self/exe` names the old
 //!   file). When it cannot start, the old files go back and the old Bageo
-//!   starts again. The folder keeps its name, version and all.
+//!   starts again. The folder keeps its name, version and all. A new Bageo
+//!   that starts and then ends on its own is not put back: the version from
+//!   before stays in [WORK_DIR]`/old` until the next update.
+//! - An update that ends without the new version says why in
+//!   `{data}/updates/`[ENDED_FILE], for the page that waits ([super::program_ended]).
 //! - Every path is a whole one; no shell is run.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
 
 use super::{
     check_sums, download, fetch_signed_with, fetch_sums, file_in_sums, mac::clear_path, pending_fresh, released_version, stop, writable, write_pending, Answer, Offer,
@@ -57,6 +71,14 @@ pub(super) const WORK_DIR: &str = ".bageo-update";
 const NEW_DIR: &str = "new";
 const OLD_DIR: &str = "old";
 const JOURNAL: &str = "swap.journal";
+/// A larger [JOURNAL] is not read: a swap notes two lines a file.
+const MAX_JOURNAL_BYTES: u64 = 4 * 1024 * 1024;
+/// In `{data}/updates`: how the last update ended when the new version did
+/// not take the place of this one ([note_ended]).
+pub(super) const ENDED_FILE: &str = "ended.json";
+const MAX_ENDED_BYTES: u64 = 4 * 1024;
+/// How long the system's loader may take to look at the new Bageo ([loads]).
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// At the top of the program folder, never replaced, moved or removed: the
 /// owner's settings, the adb download, the data folder (`data/calls` from
 /// `start.sh`) and the update's own folder.
@@ -124,6 +146,126 @@ fn runs_here(path: &Path, arch: &str) -> bool {
     let mut head = [0u8; 20];
     let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head));
     read.is_ok() && head[..4] == *b"\x7fELF" && head[4] == 2 && head[5] == 1 && elf_machine(arch) == Some(u16::from_le_bytes([head[18], head[19]]))
+}
+
+/// The loader (`PT_INTERP`) the 64-bit, little-endian program at `path`
+/// names; None for one that needs none.
+fn elf_interp(path: &Path) -> io::Result<Option<PathBuf>> {
+    use std::io::{Seek, SeekFrom};
+    const PT_INTERP: u32 = 3;
+    let le16 = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+    let le64 = |b: &[u8], at: usize| b[at..at + 8].iter().rev().fold(0u64, |n, x| (n << 8) | u64::from(*x));
+    let mut f = std::fs::File::open(path)?;
+    let mut h = [0u8; 64];
+    f.read_exact(&mut h)?;
+    let (phoff, phentsize, phnum) = (le64(&h, 32), u64::from(le16(&h, 54)), le16(&h, 56));
+    if phnum == 0 {
+        return Ok(None);
+    }
+    if phentsize < 56 || phnum > 256 {
+        return Err(bad("program headers that do not read"));
+    }
+    for i in 0..u64::from(phnum) {
+        let mut ph = [0u8; 56];
+        f.seek(SeekFrom::Start(phoff.checked_add(i * phentsize).ok_or_else(|| bad("program headers that do not read"))?))?;
+        f.read_exact(&mut ph)?;
+        if u32::from_le_bytes([ph[0], ph[1], ph[2], ph[3]]) != PT_INTERP {
+            continue;
+        }
+        let (at, size) = (le64(&ph, 8), le64(&ph, 32));
+        if size == 0 || size > 4096 {
+            return Err(bad("a loader name that does not read"));
+        }
+        f.seek(SeekFrom::Start(at))?;
+        let mut name = vec![0u8; size as usize];
+        f.read_exact(&mut name)?;
+        let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+        let name = std::str::from_utf8(&name[..end]).map_err(|_| bad("a loader name that is not UTF-8"))?;
+        return Ok(Some(PathBuf::from(name)));
+    }
+    Ok(None)
+}
+
+/// A program file still held open for writing a moment ago, by a program
+/// another thread was starting (Linux: `ETXTBSY`): tried again.
+fn text_busy(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        e.raw_os_error() == Some(libc::ETXTBSY)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = e;
+        false
+    }
+}
+
+/// Starts `cmd`, tried again for a moment while its program file is busy ([text_busy]).
+fn spawn_retrying(cmd: &mut std::process::Command) -> io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if text_busy(&e) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            started => return started,
+        }
+    }
+}
+
+/// What `child` wrote, once it ended within `limit`; after that it is stopped.
+fn output_within(child: std::process::Child, limit: Duration) -> io::Result<std::process::Output> {
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(out) => out,
+        Err(_) => {
+            #[cfg(unix)]
+            {
+                if let Ok(pid) = libc::pid_t::try_from(pid) {
+                    // SAFETY: only a signal to the process started above, which
+                    // is not reaped yet (its thread still waits for it).
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = pid;
+            Err(io::Error::new(io::ErrorKind::TimedOut, format!("no answer within {} s", limit.as_secs())))
+        }
+    }
+}
+
+/// The new Bageo `exe` can start on this computer: the loader it names
+/// lists the libraries it needs (`--list`; nothing of Bageo runs) and finds
+/// each, in a version this system has. A program that names no loader needs
+/// none. Why not, when it cannot.
+fn loads(exe: &Path) -> Result<(), String> {
+    let name = exe.file_name().map_or_else(|| exe.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let Some(interp) = elf_interp(exe).map_err(|e| format!("the new {name} does not read ({e})"))? else { return Ok(()) };
+    if !interp.is_absolute() {
+        return Err(format!("the new {name} names a loader that is not a whole path ({})", interp.display()));
+    }
+    // The system's loader is often a link: followed.
+    if !std::fs::metadata(&interp).is_ok_and(|m| m.is_file()) {
+        return Err(format!("the new {name} needs {}, which this computer does not have", interp.display()));
+    }
+    let mut cmd = std::process::Command::new(&interp);
+    cmd.arg("--list").arg(exe).env_clear().env("LC_ALL", "C");
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let out = spawn_retrying(&mut cmd).and_then(|c| output_within(c, LOAD_TIMEOUT)).map_err(|e| format!("the loader of the new {name} did not answer ({e})"))?;
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if let Some(line) = text.lines().find(|l| l.contains("not found")) {
+        return Err(format!("the new {name} cannot start on this computer: {}", line.trim()));
+    }
+    if !out.status.success() {
+        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        return Err(format!("the new {name} cannot start on this computer ({}): {first}", out.status));
+    }
+    Ok(())
 }
 
 /// Whether the Linux archive in `dir` updates itself: a processor a release
@@ -207,11 +349,20 @@ impl Restart {
     }
 }
 
-/// This process becomes the program [Restart] names; only an error comes back.
+/// This process becomes the program [Restart] names; only an error comes
+/// back. A program file busy a moment ([text_busy]) is tried again.
 #[cfg(unix)]
 fn restart(r: &Restart) -> io::Error {
     use std::os::unix::process::CommandExt;
-    r.command().exec()
+    let mut tries = 0;
+    loop {
+        let e = r.command().exec();
+        if !text_busy(&e) || tries >= 20 {
+            return e;
+        }
+        tries += 1;
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[cfg(not(unix))]
@@ -226,6 +377,9 @@ pub(crate) struct Plan {
     pub(super) install: PathBuf,
     /// The new version, unpacked in [WORK_DIR].
     pub(super) stage: PathBuf,
+    /// Each file of `stage` (relative to it) with its SHA-256 as it was
+    /// unpacked ([verify_stage]).
+    pub(super) files: BTreeMap<PathBuf, String>,
     /// `{data}/updates`.
     pub(super) updates: PathBuf,
     /// Names at the top of the program folder never touched ([keep_names]).
@@ -396,9 +550,28 @@ fn new_file(path: &Path, mode: u64) -> io::Result<std::fs::File> {
     o.open(path)
 }
 
+/// Writes to a file and keeps the SHA-256 of what was written.
+struct Hashing {
+    file: std::fs::File,
+    sha: Sha256,
+}
+
+impl io::Write for Hashing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(buf)?;
+        self.sha.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Unpacks the gzip'd tar `archive` into `into` (a new, empty folder): the
 /// contents of its one folder `top`, files and folders only ([unpack_from]).
-pub(super) fn unpack(archive: &Path, into: &Path, top: &str, lim: &Limits) -> io::Result<()> {
+/// Each file unpacked (relative to `into`) with its SHA-256.
+pub(super) fn unpack(archive: &Path, into: &Path, top: &str, lim: &Limits) -> io::Result<BTreeMap<PathBuf, String>> {
     let f = std::fs::File::open(archive)?;
     unpack_from(&mut flate2::read::GzDecoder::new(io::BufReader::new(f)), into, top, lim)
 }
@@ -407,16 +580,17 @@ pub(super) fn unpack(archive: &Path, into: &Path, top: &str, lim: &Limits) -> io
 /// one made new (a name given twice stops it); links, devices and anything
 /// else stop it, and so does a file or the whole larger than `lim`. What
 /// was unpacked stays for the caller to remove.
-fn unpack_from(r: &mut impl Read, into: &Path, top: &str, lim: &Limits) -> io::Result<()> {
+fn unpack_from(r: &mut impl Read, into: &Path, top: &str, lim: &Limits) -> io::Result<BTreeMap<PathBuf, String>> {
     let mut block = [0u8; 512];
     let (mut entries, mut total) = (0usize, 0u64);
+    let mut files = BTreeMap::new();
     let (mut long_name, mut pax_path, mut pax_size): (Option<String>, Option<String>, Option<u64>) = (None, None, None);
     loop {
         if !read_block(r, &mut block)? {
             return Err(bad("the archive ends without its end"));
         }
         if block.iter().all(|b| *b == 0) {
-            return if total == 0 { Err(bad("the archive has no file")) } else { Ok(()) };
+            return if total == 0 { Err(bad("the archive has no file")) } else { Ok(files) };
         }
         entries += 1;
         if entries > lim.entries {
@@ -469,12 +643,13 @@ fn unpack_from(r: &mut impl Read, into: &Path, top: &str, lim: &Limits) -> io::R
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                let mut out = new_file(&path, octal(&block[100..108])?)?;
+                let mut out = Hashing { file: new_file(&path, octal(&block[100..108])?)?, sha: Sha256::new() };
                 let got = io::copy(&mut r.by_ref().take(size), &mut out)?;
                 if got != size {
                     return Err(bad("the archive is cut off"));
                 }
-                out.sync_all()?;
+                out.file.sync_all()?;
+                files.insert(rel, format!("{:x}", out.sha.finalize()));
                 skip(r, pad(size))?;
             }
             (b'1' | b'2', _) => return Err(bad(format!("a link: {name:?}"))),
@@ -544,15 +719,168 @@ enum Step {
     Put(PathBuf),
 }
 
-/// [JOURNAL]: this process, then one step a line.
+/// The process that swaps, told apart from a later one given the same
+/// number: the system's boot and when the process started (Linux; empty
+/// and 0 where there is none to read).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Owner {
+    pid: u32,
+    boot: String,
+    start: u64,
+}
+
+impl Owner {
+    fn of(pid: u32) -> Self {
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default();
+        // The 22nd field of `/proc/<pid>/stat`, after the name in brackets.
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let start = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(19)).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Owner { pid, boot, start }
+    }
+
+    fn this() -> Self {
+        Owner::of(std::process::id())
+    }
+
+    fn line(&self) -> String {
+        format!("pid\t{}\t{}\t{}", self.pid, self.boot, self.start)
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let mut f = line.split('\t');
+        if f.next()? != "pid" {
+            return None;
+        }
+        let owner = Owner { pid: f.next()?.parse().ok()?, boot: f.next()?.to_string(), start: f.next()?.parse().ok()? };
+        f.next().is_none().then_some(owner)
+    }
+}
+
+/// A file or folder of this user (the effective one).
+#[cfg(unix)]
+fn owned(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid only reads this process's user.
+    m.uid() == unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+fn owned(_m: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// A folder (no link) of this user that nobody else can write into.
+#[cfg(unix)]
+fn trusted_dir(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    m.file_type().is_dir() && owned(m) && m.mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+fn trusted_dir(m: &std::fs::Metadata) -> bool {
+    m.file_type().is_dir()
+}
+
+/// A new folder only this user can enter (0700).
+fn make_private_dir(p: &Path) -> io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(p)
+}
+
+/// Makes [WORK_DIR] Bageo's own before anything goes in it: a folder of
+/// this user only it can enter (0700). A link or a file there goes (the
+/// link itself, never what it points to), and so does a folder others
+/// could write into, with all in it; another user's folder is refused.
+fn own_work_dir(work: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(work) {
+        Ok(m) if trusted_dir(&m) => {}
+        Ok(m) if m.file_type().is_dir() && !owned(&m) => return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is another user's", work.display()))),
+        Ok(_) => {
+            clear_path(work)?;
+            make_private_dir(work)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => make_private_dir(work)?,
+        Err(e) => return Err(e),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if std::fs::symlink_metadata(work)?.mode() & 0o777 != 0o700 {
+            std::fs::set_permissions(work, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    if std::fs::symlink_metadata(work).is_ok_and(|m| trusted_dir(&m)) {
+        Ok(())
+    } else {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} cannot be made Bageo's own", work.display())))
+    }
+}
+
+/// [WORK_DIR] of `install` is a folder Bageo can trust ([trusted_dir]).
+fn work_trusted(install: &Path) -> bool {
+    std::fs::symlink_metadata(install.join(WORK_DIR)).is_ok_and(|m| trusted_dir(&m))
+}
+
+/// Removes the new version unpacked at `stage`, only while the folder it is
+/// in is Bageo's own ([trusted_dir]): never through a link put in its place.
+pub(super) fn clear_stage(stage: &Path) -> io::Result<()> {
+    match stage.parent().map(std::fs::symlink_metadata) {
+        Some(Ok(m)) if trusted_dir(&m) => clear_path(stage),
+        Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not in Bageo's own folder", stage.display()))),
+    }
+}
+
+/// Makes sure what was written to `dir` (a new name in it) is on the disk.
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a [Journal] was put on the disk (tests).
+    static SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [JOURNAL]: this process ([Owner]), then one step a line, each on the disk
+/// before its step is made. Only this user can read or write it (0600).
 struct Journal(std::fs::File);
 
 impl Journal {
     fn create(path: &Path) -> io::Result<Self> {
         let _ = std::fs::remove_file(path);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-        writeln!(f, "pid\t{}", std::process::id())?;
-        Ok(Journal(f))
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut j = Journal(o.open(path)?);
+        writeln!(j.0, "{}", Owner::this().line())?;
+        j.sync()?;
+        if let Some(dir) = path.parent() {
+            sync_dir(dir)?;
+        }
+        Ok(j)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.0.sync_data()?;
+        #[cfg(test)]
+        SYNCS.with(|s| s.set(s.get() + 1));
+        Ok(())
     }
 
     fn note(&mut self, step: &Step) -> io::Result<()> {
@@ -561,26 +889,62 @@ impl Journal {
             Step::Put(r) => ("put", r),
         };
         let rel = rel.to_str().ok_or_else(|| bad("a name that is not UTF-8"))?;
-        writeln!(self.0, "{k}\t{rel}")
+        writeln!(self.0, "{k}\t{rel}")?;
+        self.sync()
     }
 }
 
-/// The process and the steps a journal names.
-fn read_journal(path: &Path) -> io::Result<(u32, Vec<Step>)> {
-    let text = std::fs::read_to_string(path)?;
-    let mut lines = text.lines();
-    let pid = lines.next().and_then(|l| l.strip_prefix("pid\t")).and_then(|p| p.parse().ok()).ok_or_else(|| bad("the swap's note does not read"))?;
-    let mut steps = Vec::new();
-    for l in lines {
-        let step = match l.split_once('\t') {
-            Some(("keep", r)) => Step::Keep(PathBuf::from(r)),
-            Some(("put", r)) => Step::Put(PathBuf::from(r)),
-            // A last line cut short: its step was not made.
-            _ => break,
-        };
-        steps.push(step);
+/// `rel` names something inside a folder: names only (no whole path, `..`,
+/// `.` or empty part).
+fn plain_rel(rel: &Path) -> bool {
+    let Some(s) = rel.to_str() else { return false };
+    !s.is_empty() && !s.contains('\0') && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..") && rel.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// The process and the steps a journal names. Only a plain file of this
+/// user (never through a link), up to [MAX_JOURNAL_BYTES], whose every
+/// path is [plain_rel]; anything else is an error and nothing is put back
+/// from it. A last line cut short (no line end): its step was not made.
+fn read_journal(path: &Path) -> io::Result<(Owner, Vec<Step>)> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
     }
-    Ok((pid, steps))
+    let f = o.open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() || !owned(&m) {
+        return Err(bad("the swap's note is not a file of this user"));
+    }
+    if m.len() > MAX_JOURNAL_BYTES {
+        return Err(bad("the swap's note is larger than it can be"));
+    }
+    let mut text = String::new();
+    f.take(MAX_JOURNAL_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_JOURNAL_BYTES {
+        return Err(bad("the swap's note is larger than it can be"));
+    }
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines.pop();
+    let mut lines = lines.into_iter();
+    let owner = lines.next().and_then(Owner::parse).ok_or_else(|| bad("the swap's note does not read"))?;
+    let steps = lines
+        .map(|l| {
+            let (k, r) = l.split_once('\t').ok_or_else(|| bad(format!("a line of the swap's note that does not read: {l:?}")))?;
+            let r = PathBuf::from(r);
+            if !plain_rel(&r) {
+                return Err(bad(format!("a path in the swap's note that is not plain: {r:?}")));
+            }
+            match k {
+                "keep" => Ok(Step::Keep(r)),
+                "put" => Ok(Step::Put(r)),
+                _ => Err(bad(format!("a line of the swap's note that does not read: {l:?}"))),
+            }
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok((owner, steps))
 }
 
 /// Where the swap keeps its files: `new`, `old` and the journal.
@@ -618,10 +982,72 @@ fn same_file(_a: &Path, _b: &Path) -> bool {
     false
 }
 
-/// Puts the new version in place, step by step ([Step]); the steps made.
+/// The stage holds exactly the files `files` names, each a plain file (no
+/// link, one name) with the SHA-256 it was unpacked with, and nothing but
+/// folders besides: what is put in place is what was checked.
+fn verify_stage(stage: &Path, files: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+    fn walk(stage: &Path, rel: &Path, files: &BTreeMap<PathBuf, String>, seen: &mut usize) -> Result<(), String> {
+        let rd = std::fs::read_dir(stage.join(rel)).map_err(|e| format!("{}: {e}", stage.join(rel).display()))?;
+        for e in rd {
+            let e = e.map_err(|e| e.to_string())?;
+            let r = rel.join(e.file_name());
+            let m = std::fs::symlink_metadata(e.path()).map_err(|e| format!("{}: {e}", r.display()))?;
+            if m.file_type().is_dir() {
+                walk(stage, &r, files, seen)?;
+                continue;
+            }
+            if !m.file_type().is_file() {
+                return Err(format!("{} is a link or not a file", r.display()));
+            }
+            let Some(want) = files.get(&r) else { return Err(format!("{} was not unpacked by Bageo", r.display())) };
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.custom_flags(libc::O_NOFOLLOW);
+            }
+            let mut f = o.open(e.path()).map_err(|e| format!("{}: {e}", r.display()))?;
+            let m = f.metadata().map_err(|e| format!("{}: {e}", r.display()))?;
+            #[cfg(unix)]
+            let names = {
+                use std::os::unix::fs::MetadataExt;
+                m.nlink()
+            };
+            #[cfg(not(unix))]
+            let names = 1u64;
+            if !m.is_file() || names != 1 {
+                return Err(format!("{} is not a file with one name", r.display()));
+            }
+            let mut sha = Sha256::new();
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                match f.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => sha.update(&buf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(format!("{}: {e}", r.display())),
+                }
+            }
+            if format!("{:x}", sha.finalize()) != *want {
+                return Err(format!("{} changed since it was unpacked", r.display()));
+            }
+            *seen += 1;
+        }
+        Ok(())
+    }
+    let mut seen = 0;
+    walk(stage, Path::new(""), files, &mut seen)?;
+    if seen != files.len() {
+        return Err(format!("{} of the {} files unpacked are gone", files.len() - seen, files.len()));
+    }
+    Ok(())
+}
+
+/// Puts the new version in place, step by step ([Step]), into `steps`.
 /// `stop_after` (tests): that many steps, then stop as a computer that went
 /// off would, the journal left as it is.
-fn swap_steps(w: &Work, keep: &[OsString], stop_after: Option<usize>) -> io::Result<Vec<Step>> {
+fn swap_steps(w: &Work, keep: &[OsString], stop_after: Option<usize>, steps: &mut Vec<Step>) -> io::Result<()> {
     fn walk(w: &Work, rel: &Path, keep: &[OsString], j: &mut Journal, steps: &mut Vec<Step>, stop_after: Option<usize>) -> io::Result<()> {
         let mut names: Vec<OsString> = std::fs::read_dir(w.stage.join(rel))?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
         names.sort();
@@ -662,20 +1088,46 @@ fn swap_steps(w: &Work, keep: &[OsString], stop_after: Option<usize>) -> io::Res
         Ok(())
     }
     clear_path(&w.old)?;
-    std::fs::create_dir_all(&w.old)?;
+    make_private_dir(&w.old)?;
     let mut j = Journal::create(&w.journal)?;
-    let mut steps = Vec::new();
-    walk(w, Path::new(""), keep, &mut j, &mut steps, stop_after)?;
+    walk(w, Path::new(""), keep, &mut j, steps, stop_after)?;
     j.0.sync_all()?;
-    Ok(steps)
+    Ok(())
+}
+
+/// The folders on the way to `rel` under `root`, as far as they are there,
+/// are folders and no link: what is put back or removed stays in `root`.
+fn no_link_under(root: &Path, rel: &Path) -> bool {
+    let mut at = root.to_path_buf();
+    for c in rel.parent().map(Path::components).into_iter().flatten() {
+        at.push(c);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if !m.file_type().is_dir() => return false,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    true
 }
 
 /// Undoes `steps` (as far as each was made), last first: a new entry goes
 /// unless the old one is renamed back over it; what was kept goes back.
-/// Every step is tried; the first error is returned.
+/// A step whose path is not [plain_rel], or leads through a link
+/// ([no_link_under]), is left as it is. Every step is tried; the first
+/// error is returned.
 fn roll_back(w: &Work, steps: &[Step]) -> io::Result<()> {
     let mut first = Ok(());
     for s in steps.iter().rev() {
+        let r = match s {
+            Step::Keep(r) | Step::Put(r) => r,
+        };
+        if !plain_rel(r) || ![&w.install, &w.old, &w.stage].iter().all(|root| no_link_under(root, r)) {
+            tracing::error!("program update: {} is not put back: its path is not plain or leads through a link", r.display());
+            if first.is_ok() {
+                first = Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} leads through a link", r.display())));
+            }
+            continue;
+        }
         let done = match s {
             // Not made while the new entry is still in `new`.
             Step::Put(r) if there(&w.stage.join(r)) || there(&w.old.join(r)) => Ok(()),
@@ -705,43 +1157,105 @@ fn roll_back(w: &Work, steps: &[Step]) -> io::Result<()> {
 /// back and the error comes back. Done: the journal and `new` are gone, the
 /// steps are returned (to put them back when the new Bageo does not start).
 fn swap(w: &Work, keep: &[OsString]) -> io::Result<Vec<Step>> {
-    match swap_steps(w, keep, None) {
-        Ok(steps) => {
-            let _ = std::fs::remove_file(&w.journal);
-            let _ = clear_path(&w.stage);
-            Ok(steps)
+    let mut steps = Vec::new();
+    let done = swap_steps(w, keep, None, &mut steps);
+    if let Err(e) = &done {
+        tracing::warn!("program update: a step of the swap failed ({e}); the {} made go back", steps.len());
+        if let Err(back) = roll_back(w, &steps) {
+            // Its note stays: the next start puts back what it can
+            // ([clear_at_start]), and no update writes over it ([run]).
+            tracing::error!("program update: the files from before did not all go back ({back}); the swap's note is kept");
+            return done.map(|()| steps);
         }
-        Err(e) => {
-            let steps = read_journal(&w.journal).map(|(_, s)| s).unwrap_or_default();
-            if let Err(back) = roll_back(w, &steps) {
-                tracing::error!("program update: the files from before did not all go back ({back})");
-            }
-            let _ = std::fs::remove_file(&w.journal);
-            let _ = clear_path(&w.stage);
-            Err(e)
-        }
+    }
+    let _ = std::fs::remove_file(&w.journal);
+    let _ = clear_stage(&w.stage);
+    done.map(|()| steps)
+}
+
+/// The update to `p.version` ends without it: the new version and
+/// `pending.json` go, and [ENDED_FILE] says why (`why`).
+fn give_up(p: &Plan, why: Outcome) {
+    // A swap's note left (not all put back): what it names stays for the next start.
+    if !there(&p.install.join(WORK_DIR).join(JOURNAL)) {
+        let _ = clear_stage(&p.stage);
+    }
+    let _ = std::fs::remove_file(p.updates.join(PENDING_FILE));
+    note_ended(&p.updates, &p.version, why);
+}
+
+/// Notes in `updates` that the update to `to` ended without it, and why
+/// ([Outcome::code]): the page that waits for the new version says so.
+pub(super) fn note_ended(updates: &Path, to: &str, why: Outcome) {
+    let path = updates.join(ENDED_FILE);
+    let _ = std::fs::remove_file(&path);
+    let body = serde_json::json!({ "to": to, "result": why.code() }).to_string();
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).and_then(|mut f| f.write_all(body.as_bytes()));
+    if let Err(e) = written {
+        tracing::warn!("program update: cannot write {ENDED_FILE} ({e})");
     }
 }
 
-/// Once Bageo has stopped listening for its update ([super::leave]): the
-/// new version goes in place ([swap]) and starts in this process. When the
-/// swap fails, or the new Bageo cannot start, the version from before is
-/// put back and starts again; when even that cannot start, Bageo ends with
-/// an error (a service starts it again).
-pub(super) fn swap_and_restart(p: &Plan) -> ! {
-    let w = Work::of(&p.install, &p.stage);
-    match swap(&w, &p.keep) {
-        Ok(steps) => {
-            tracing::info!("program update: Bageo {} is in place; it starts now", p.version);
-            let e = restart(&p.restart);
-            tracing::error!("program update: Bageo {} did not start ({e}); the version from before goes back", p.version);
-            if let Err(e) = roll_back(&w, &steps) {
-                tracing::error!("program update: the files from before did not all go back ({e})");
-            }
-        }
-        Err(e) => tracing::warn!("program update: Bageo {} could not be put in place ({e}); the version from before stays", p.version),
+/// [note_ended]: the version and why, when it reads.
+pub(super) fn ended(updates: &Path) -> Option<(String, String)> {
+    let path = updates.join(ENDED_FILE);
+    let m = std::fs::symlink_metadata(&path).ok()?;
+    if !m.is_file() || m.len() > MAX_ENDED_BYTES {
+        return None;
     }
-    let _ = std::fs::remove_file(p.updates.join(PENDING_FILE));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    Some((v["to"].as_str()?.to_string(), v["result"].as_str()?.to_string()))
+}
+
+/// Before Bageo starts again ([swap_and_restart]): [WORK_DIR] still Bageo's
+/// own with no other swap noted, the new version exactly as it was
+/// unpacked ([verify_stage]), then the swap ([swap]). The steps made; when
+/// anything is wrong nothing is replaced (or all is put back), the update
+/// is given up ([give_up]) and why comes back.
+fn put_in_place(p: &Plan) -> Result<Vec<Step>, Outcome> {
+    let w = Work::of(&p.install, &p.stage);
+    let ready = if !work_trusted(&p.install) {
+        Err(format!("{} is not Bageo's own folder", p.install.join(WORK_DIR).display()))
+    } else if there(&w.journal) {
+        Err("another swap is noted".to_string())
+    } else {
+        verify_stage(&p.stage, &p.files)
+    };
+    let done = match ready {
+        Err(why) => {
+            tracing::warn!("program update: Bageo {} is not put in place ({why}); nothing was replaced", p.version);
+            Err(Outcome::Failed)
+        }
+        Ok(()) => swap(&w, &p.keep).map_err(|e| {
+            tracing::warn!("program update: Bageo {} could not be put in place ({e}); the version from before stays", p.version);
+            if e.kind() == io::ErrorKind::PermissionDenied {
+                Outcome::NotWritable
+            } else {
+                Outcome::Failed
+            }
+        }),
+    };
+    if let Err(why) = done {
+        give_up(p, why);
+    }
+    done
+}
+
+/// Once Bageo has stopped listening for its update ([super::leave]): the
+/// new version goes in place ([put_in_place]) and starts in this process.
+/// When the swap fails, or the new Bageo cannot start, the version from
+/// before is put back and starts again; when even that cannot start, Bageo
+/// ends with an error (a service starts it again).
+pub(super) fn swap_and_restart(p: &Plan) -> ! {
+    if let Ok(steps) = put_in_place(p) {
+        tracing::info!("program update: Bageo {} is in place; it starts now", p.version);
+        let e = restart(&p.restart);
+        tracing::error!("program update: Bageo {} did not start ({e}); the version from before goes back", p.version);
+        if let Err(e) = roll_back(&Work::of(&p.install, &p.stage), &steps) {
+            tracing::error!("program update: the files from before did not all go back ({e})");
+        }
+        give_up(p, Outcome::Failed);
+    }
     let e = restart(&p.restart);
     tracing::error!("program update: Bageo could not start again ({e})");
     std::process::exit(1)
@@ -773,8 +1287,16 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
     if pending_fresh(&updates, now) {
         return refuse(Outcome::Busy);
     }
+    let _ = std::fs::remove_file(updates.join(ENDED_FILE));
     let work = install.join(WORK_DIR);
     let stage = work.join(NEW_DIR);
+    // A swap stopped halfway and not put back (its note does not read, or
+    // its Bageo still runs): the version from before is in `old`, and
+    // nothing writes over it or its note.
+    if std::fs::symlink_metadata(&work).is_ok_and(|m| m.file_type().is_dir()) && there(&work.join(JOURNAL)) {
+        tracing::warn!("program update: a swap was stopped before it ended and is not put back; {} is left as it is", work.display());
+        return refuse(Outcome::Failed);
+    }
     let keep = keep_names(&install, &place.data_dir);
     let result = async {
         let client = pack_update::client_with(DOWNLOAD_TIMEOUT).map_err(|e| stop(Outcome::Offline, format!("no HTTP client ({e})")))?;
@@ -790,7 +1312,7 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
         let fail_after = |s: Stop| {
             let _ = std::fs::remove_file(&archive);
             let _ = std::fs::remove_file(updates.join(PENDING_FILE));
-            let _ = clear_path(&stage);
+            let _ = clear_stage(&stage);
             s
         };
         if busy().await {
@@ -800,26 +1322,29 @@ pub(super) async fn run<B: std::future::Future<Output = bool>>(here: &Here, src:
         if crate::backup::free_space(&install).is_some_and(|free| free < size.saturating_mul(4)) {
             return Err(fail_after(stop(Outcome::NoSpace, format!("{} bytes free needed in the program folder", size.saturating_mul(4)))));
         }
-        let fresh = clear_path(&stage).and_then(|_| std::fs::create_dir_all(&work)).and_then(|_| std::fs::create_dir(&stage));
+        let fresh = own_work_dir(&work).and_then(|_| clear_path(&stage)).and_then(|_| make_private_dir(&stage));
         fresh.map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot make {}: {e}", stage.display()))))?;
         let top = signed.file.strip_suffix(".tar.gz").unwrap_or(&signed.file).to_string();
         let (from, into) = (archive.clone(), stage.clone());
         let unpacked = tokio::task::spawn_blocking(move || unpack(&from, &into, &top, &LIMITS)).await.unwrap_or_else(|e| Err(io::Error::other(e)));
         let _ = std::fs::remove_file(&archive);
-        unpacked.map_err(|e| fail_after(stop(Outcome::Failed, format!("the archive cannot be used: {e}"))))?;
+        let files = unpacked.map_err(|e| fail_after(stop(Outcome::Failed, format!("the archive cannot be used: {e}"))))?;
         check_stage(&stage, &exe, arch).map_err(|e| fail_after(stop(Outcome::Failed, e)))?;
+        let new_exe = stage.join(&exe);
+        let loaded = tokio::task::spawn_blocking(move || loads(&new_exe)).await.unwrap_or_else(|e| Err(e.to_string()));
+        loaded.map_err(|e| fail_after(stop(Outcome::Failed, e)))?;
         if let Some(dir) = not_writable_in(&install, &stage, &keep) {
             return Err(fail_after(stop(Outcome::NotWritable, format!("{} cannot be written", dir.display()))));
         }
         let pending = Pending { from: BAGEO_VERSION.into(), to: version.clone(), at: now, sha256: signed.sha256.clone(), file: signed.file.clone() };
         write_pending(&updates, &pending).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot write {PENDING_FILE}: {e}"))))?;
-        Ok::<String, Stop>(version)
+        Ok::<(String, BTreeMap<PathBuf, String>), Stop>((version, files))
     }
     .await;
     match result {
-        Ok(version) => {
+        Ok((version, files)) => {
             tracing::info!("program update: Bageo {version} is unpacked beside this one; Bageo closes and comes back as {version}");
-            let plan = Plan { install, stage, updates, keep, version: version.clone(), restart: here.restart.clone() };
+            let plan = Plan { install, stage, files, updates, keep, version: version.clone(), restart: here.restart.clone() };
             (Answer { outcome: Outcome::Started, version: Some(version) }, Some(plan))
         }
         Err(Stop(outcome, why)) => {
@@ -850,49 +1375,69 @@ pub(super) async fn start(state: &CallsState) -> (Answer, Option<Plan>) {
     task.await.unwrap_or_else(|_| (Answer::of(Outcome::Failed), None))
 }
 
-/// Process `pid` is still there.
+/// The process that noted a swap still runs: a process of this user with
+/// its number, started in this boot when it did ([Owner]). The system's
+/// first process, or one of another user, is not a Bageo that swaps.
 #[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 sends nothing; it only asks whether the process is there.
-    let there = unsafe { libc::kill(pid, 0) } == 0;
-    there || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+fn alive(o: &Owner) -> bool {
+    if o.pid <= 1 {
+        return false;
+    }
+    let Ok(pid) = libc::pid_t::try_from(o.pid) else { return false };
+    // SAFETY: signal 0 sends nothing; it only asks whether the process is
+    // there and this user may signal it (another user's: EPERM, not ours).
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    *o == Owner::of(o.pid)
 }
 
 #[cfg(not(unix))]
-fn alive(_pid: u32) -> bool {
+fn alive(_o: &Owner) -> bool {
     false
 }
 
 /// At start-up: a swap stopped halfway (its journal is there, its process
 /// gone) is put back, so the version from before runs whole; the new
 /// version unpacked goes unless an update was started a moment ago. The
-/// version kept from before stays.
+/// version kept from before stays. A [WORK_DIR] that is not Bageo's own
+/// ([trusted_dir]), a journal that does not read, or a swap not wholly put
+/// back is left as it is (and no update starts over it, [run]).
 pub(super) fn clear_at_start(data_dir: &Path, app_dir: &Path, now: i64) {
     let updates = data_dir.join(UPDATES_DIR);
-    if !is_real_dir(&app_dir.join(WORK_DIR)) {
-        return;
+    let work = app_dir.join(WORK_DIR);
+    match std::fs::symlink_metadata(&work) {
+        Ok(m) if trusted_dir(&m) => {}
+        Ok(_) => {
+            tracing::error!("program update: {} is not a folder of Bageo's own; it is left as it is", work.display());
+            return;
+        }
+        Err(_) => return,
     }
-    let w = Work::of(app_dir, &app_dir.join(WORK_DIR).join(NEW_DIR));
+    let w = Work::of(app_dir, &work.join(NEW_DIR));
     if there(&w.journal) {
         match read_journal(&w.journal) {
-            Ok((pid, _)) if pid != std::process::id() && alive(pid) => return,
+            Ok((o, _)) if o != Owner::this() && alive(&o) => return,
             Ok((_, steps)) => {
+                let to = super::read_pending(&updates).map(|p| p.to).unwrap_or_default();
                 match roll_back(&w, &steps) {
-                    Ok(()) => tracing::warn!("program update: a swap was stopped halfway; the version from before is back"),
-                    Err(e) => tracing::error!("program update: a swap was stopped halfway and not all its files went back ({e})"),
+                    Ok(()) => {
+                        tracing::warn!("program update: a swap was stopped halfway; the version from before is back");
+                        let _ = std::fs::remove_file(&w.journal);
+                        let _ = clear_stage(&w.stage);
+                    }
+                    Err(e) => tracing::error!("program update: a swap was stopped halfway and not all its files went back ({e}); its note and the files it names are left"),
                 }
-                let _ = std::fs::remove_file(&w.journal);
                 let _ = std::fs::remove_file(updates.join(PENDING_FILE));
-                let _ = clear_path(&w.stage);
+                note_ended(&updates, &to, Outcome::Failed);
                 return;
             }
-            Err(e) => tracing::error!("program update: the note of a swap does not read ({e}); it is left as it is"),
+            Err(e) => tracing::error!("program update: the note of a swap does not read ({e}); nothing is put back from it and it is left as it is"),
         }
         return;
     }
     if !pending_fresh(&updates, now) {
-        let _ = clear_path(&w.stage);
+        let _ = clear_stage(&w.stage);
     }
 }
 
@@ -992,10 +1537,15 @@ mod tests {
     /// The release's archive for `arch`: Bageo, start.sh, assets, docs, a
     /// `.env` and `platform-tools` of its own (never taken), and a long name.
     fn release_tar(arch: &str) -> Vec<u8> {
+        release_tar_of(arch, &elf(arch, "new agent"))
+    }
+
+    /// [release_tar] with `agent` as Bageo.
+    fn release_tar_of(arch: &str, agent: &[u8]) -> Vec<u8> {
         let t = top(arch);
         let mut b = Vec::new();
         entry(&mut b, &format!("{t}/"), b'5', b"", "", 0o755);
-        entry(&mut b, &format!("{t}/agent"), b'0', &elf(arch, "new agent"), "", 0o755);
+        entry(&mut b, &format!("{t}/agent"), b'0', agent, "", 0o755);
         entry(&mut b, &format!("{t}/start.sh"), b'0', b"#!/bin/sh\necho new\n", "", 0o755);
         entry(&mut b, &format!("{t}/assets/"), b'5', b"", "", 0o755);
         file(&mut b, &format!("{t}/assets/hold.wav"), b"new hold");
@@ -1289,7 +1839,7 @@ mod tests {
         }
     }
 
-    fn unpack_bytes(tar: &[u8], lim: &Limits) -> (Dir, io::Result<()>) {
+    fn unpack_bytes(tar: &[u8], lim: &Limits) -> (Dir, io::Result<BTreeMap<PathBuf, String>>) {
         let d = tmp();
         let into = d.0.join("new");
         std::fs::create_dir_all(&into).unwrap();
@@ -1425,7 +1975,9 @@ mod tests {
         let d = tmp();
         let into = d.0.join("new");
         std::fs::create_dir_all(&into).unwrap();
-        unpack_from(&mut io::Cursor::new(release_tar("x64")), &into, &top("x64"), &LIMITS).unwrap();
+        let files = unpack_from(&mut io::Cursor::new(release_tar("x64")), &into, &top("x64"), &LIMITS).unwrap();
+        assert_eq!(files.get(Path::new("assets/hold.wav")), Some(&sha(b"new hold")), "each file with its SHA-256");
+        assert_eq!(files.len(), 8);
         assert_eq!(read(&into.join("assets/hold.wav")), "new hold");
         assert_eq!(read(&into.join(format!("docs/en/{}.md", "a-long-name-".repeat(8)))), "long");
         #[cfg(unix)]
@@ -1533,7 +2085,7 @@ mod tests {
             let before = tree(&t.install);
             let plan = staged(&t).await;
             let w = Work::of(&plan.install, &plan.stage);
-            assert!(swap_steps(&w, &plan.keep, Some(n)).is_err());
+            assert!(swap_steps(&w, &plan.keep, Some(n), &mut Vec::new()).is_err());
             // One step: `agent` only has a second name in `old` yet.
             assert_eq!(tree(&t.install) != before, n > 1, "{n}: halfway");
             clear_at_start(&t.place.data_dir, &t.install, now());
@@ -1545,14 +2097,21 @@ mod tests {
         let t = setup();
         let plan = staged(&t).await;
         let w = Work::of(&plan.install, &plan.stage);
-        assert!(swap_steps(&w, &plan.keep, Some(3)).is_err());
+        assert!(swap_steps(&w, &plan.keep, Some(3), &mut Vec::new()).is_err());
         let mut other = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
-        let text = read(&w.journal).replacen(&format!("pid\t{}", std::process::id()), &format!("pid\t{}", other.id()), 1);
-        std::fs::write(&w.journal, text).unwrap();
+        owned_by(&w.journal, &Owner::of(other.id()));
         clear_at_start(&t.place.data_dir, &t.install, now());
         let _ = other.kill();
         let _ = other.wait();
         assert!(w.journal.exists() && w.stage.exists(), "left for the Bageo that swaps");
+    }
+
+    /// The journal at `path` names `o` as the process that swaps.
+    #[cfg(unix)]
+    fn owned_by(path: &Path, o: &Owner) {
+        let text = read(path);
+        let (_, steps) = text.split_once('\n').unwrap();
+        std::fs::write(path, format!("{}\n{steps}", o.line())).unwrap();
     }
 
     /// At start-up with no swap noted: the unpacked copy goes (unless an
@@ -1581,12 +2140,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn bageo_starts_again_as_it_was_started() {
-        use std::os::unix::fs::PermissionsExt;
         let d = tmp();
         let exe = d.0.join("agent");
         let out = d.0.join("out");
-        std::fs::write(&exe, format!("#!/bin/sh\n{{ echo \"$0\"; echo \"$@\"; echo \"$BAGEO_T\"; echo \"${{HOME:-none}}\"; pwd; }} > '{}'\n", out.display())).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script(&exe, &format!("{{ echo \"$0\"; echo \"$@\"; echo \"$BAGEO_T\"; echo \"${{HOME:-none}}\"; pwd; }} > '{}'", out.display()));
         let cwd = d.0.join("wd");
         std::fs::create_dir_all(&cwd).unwrap();
         let r = Restart {
@@ -1598,7 +2155,7 @@ mod tests {
         };
         let cmd = r.command();
         assert_eq!(cmd.get_program(), exe.as_os_str());
-        assert!(r.command().status().unwrap().success());
+        assert!(spawn_retrying(&mut r.command()).unwrap().wait().unwrap().success());
         let got = read(&out);
         let lines: Vec<&str> = got.lines().collect();
         assert_eq!(lines[1..4], ["--console --no-browser", "kept", "none"], "only its own environment (no HOME of this process)");
@@ -1607,5 +2164,386 @@ mod tests {
         assert!(!dbg.contains("kept"), "no environment value in the log: {dbg}");
         let this = Restart::of_this(exe);
         assert_eq!(this.args, std::env::args_os().skip(1).collect::<Vec<_>>());
+    }
+
+    /// A shell script at `path`, written whole and closed before it is run.
+    #[cfg(unix)]
+    fn script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut f = std::fs::File::create(path).unwrap();
+        f.write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn mode_of(p: &Path) -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(p).unwrap().mode() & 0o777
+    }
+
+    /// [elf] that names `interp` as its loader (`PT_INTERP`).
+    #[cfg(unix)]
+    fn elf_loader(arch: &str, interp: &str) -> Vec<u8> {
+        let mut b = elf(arch, "");
+        b.truncate(64);
+        b[32..40].copy_from_slice(&64u64.to_le_bytes());
+        b[54..56].copy_from_slice(&56u16.to_le_bytes());
+        b[56..58].copy_from_slice(&1u16.to_le_bytes());
+        let mut ph = [0u8; 56];
+        ph[0..4].copy_from_slice(&3u32.to_le_bytes());
+        ph[8..16].copy_from_slice(&120u64.to_le_bytes());
+        ph[32..40].copy_from_slice(&(interp.len() as u64 + 1).to_le_bytes());
+        b.extend_from_slice(&ph);
+        b.extend_from_slice(interp.as_bytes());
+        b.push(0);
+        b
+    }
+
+    /// The x64 archive `tar`, signed by `k`.
+    #[cfg(unix)]
+    fn serve_x64(k: &Key, tar: &[u8]) -> Server {
+        let x64 = gz(tar);
+        let s = sums(&x64, None);
+        release(s.clone(), Some(sign(k, &s, NEW)), vec![(tar_name(NEW, "x64"), x64)])
+    }
+
+    /// A (the old one): `.bageo-update` a link to another folder, or a folder
+    /// others can write into with a link planted in it: nothing is written
+    /// through the link; the folder is made anew, 0700, this user's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_work_folder_is_bageos_own_never_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = setup();
+        let outside = t.d.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, t.install.join(WORK_DIR)).unwrap();
+        let plan = staged(&t).await;
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing through the link");
+        assert!(std::fs::symlink_metadata(t.install.join(WORK_DIR)).unwrap().is_dir());
+        assert_eq!((mode_of(&t.install.join(WORK_DIR)), mode_of(&plan.stage)), (0o700, 0o700));
+        assert!(runs_here(&plan.stage.join("agent"), "x64"));
+        // Others could write into it: what is in it goes.
+        let t = setup();
+        let work = t.install.join(WORK_DIR);
+        std::fs::create_dir_all(work.join(OLD_DIR)).unwrap();
+        std::fs::write(work.join(OLD_DIR).join("agent"), "planted").unwrap();
+        std::os::unix::fs::symlink(&outside, work.join(NEW_DIR)).unwrap();
+        std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let plan = staged(&t).await;
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing through the planted link");
+        assert_eq!(mode_of(&work), 0o700);
+        assert!(!work.join(OLD_DIR).exists(), "nothing others could have put there stays");
+        assert!(std::fs::symlink_metadata(&plan.stage).unwrap().is_dir());
+        // Bageo's own folder (0755): made 0700, what it kept stays.
+        let t = setup();
+        let work = t.install.join(WORK_DIR);
+        std::fs::create_dir_all(work.join(OLD_DIR)).unwrap();
+        std::fs::write(work.join(OLD_DIR).join("agent"), "kept").unwrap();
+        std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = staged(&t).await;
+        assert_eq!(mode_of(&work), 0o700);
+        assert_eq!(read(&work.join(OLD_DIR).join("agent")), "kept");
+        // At start-up, a link in its place is left alone: nothing through it.
+        let t = setup();
+        let inside = outside.join(NEW_DIR);
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("x"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, t.install.join(WORK_DIR)).unwrap();
+        clear_at_start(&t.place.data_dir, &t.install, now() + super::super::PENDING_FRESH_SECS + 1);
+        assert_eq!(read(&inside.join("x")), "x");
+    }
+
+    /// A (the new version changed between its unpacking and the swap): a
+    /// file changed, added, gone, a link in its place or a second name for
+    /// it: nothing is replaced, the update is given up and says why (F).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_version_changed_after_it_was_unpacked_is_not_put_in_place() {
+        type Tamper = fn(&Path, &Path);
+        let cases: [(&str, Tamper); 5] = [
+            ("changed", |stage, _| std::fs::write(stage.join("start.sh"), "#!/bin/sh\necho other\n").unwrap()),
+            ("added", |stage, _| std::fs::write(stage.join("assets").join("extra.wav"), "x").unwrap()),
+            ("gone", |stage, _| std::fs::remove_file(stage.join("docs/en/README.md")).unwrap()),
+            ("a link", |stage, out| {
+                std::fs::write(out.join("elsewhere"), "#!/bin/sh\necho new\n").unwrap();
+                std::fs::remove_file(stage.join("start.sh")).unwrap();
+                std::os::unix::fs::symlink(out.join("elsewhere"), stage.join("start.sh")).unwrap();
+            }),
+            ("a second name", |stage, out| std::fs::hard_link(stage.join("start.sh"), out.join("second")).unwrap()),
+        ];
+        for (what, tamper) in cases {
+            let t = setup();
+            let before = tree(&t.install);
+            let plan = staged(&t).await;
+            tamper(&plan.stage, &t.d.0);
+            assert_eq!(put_in_place(&plan).map(|_| ()), Err(Outcome::Failed), "{what}");
+            assert_eq!(tree(&t.install), before, "{what}: nothing replaced");
+            assert!(!plan.stage.exists() && !t.install.join(WORK_DIR).join(JOURNAL).exists(), "{what}");
+            assert!(!t.place.updates().join(PENDING_FILE).exists(), "{what}");
+            assert_eq!(super::super::program_ended(&t.place.data_dir), Some((NEW.to_string(), "failed".to_string())), "{what}: the page says so");
+        }
+        // As it was unpacked: in place, and nothing says it ended.
+        let t = setup();
+        let plan = staged(&t).await;
+        assert_eq!(super::super::program_ended(&t.place.data_dir), None, "under way");
+        assert!(!put_in_place(&plan).unwrap().is_empty());
+        assert!(runs_here(&t.install.join("agent"), "x64"));
+        assert_eq!(ended(&t.place.updates()), None);
+    }
+
+    /// B: a journal with a path that is not plain (a whole path, `..`, `.`,
+    /// empty), through a link, or too large: nothing is put back from it,
+    /// nothing outside is touched, and it stays.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_journal_that_does_not_read_puts_nothing_back() {
+        let lines = |victim: &Path| {
+            [
+                format!("keep\t{}", victim.display()),
+                "put\t../outside".to_string(),
+                "keep\tassets/../../outside".to_string(),
+                "keep\t.".to_string(),
+                "put\t".to_string(),
+                "keep\tassets/./hold.wav".to_string(),
+                "keep".to_string(),
+            ]
+        };
+        for n in 0..lines(Path::new("/x")).len() + 2 {
+            let t = setup();
+            let victim = t.d.0.join("victim");
+            std::fs::write(&victim, "mine").unwrap();
+            let plan = staged(&t).await;
+            let w = Work::of(&plan.install, &plan.stage);
+            assert!(swap_steps(&w, &plan.keep, Some(5), &mut Vec::new()).is_err());
+            assert_eq!((mode_of(&w.journal), mode_of(&t.install.join(WORK_DIR))), (0o600, 0o700), "only this user");
+            let halfway = tree(&t.install);
+            let what = if let Some(l) = lines(&victim).get(n) {
+                let text = read(&w.journal);
+                std::fs::write(&w.journal, format!("{text}{l}\nput\tagent\n")).unwrap();
+                l.clone()
+            } else if n == lines(&victim).len() {
+                let real = t.d.0.join("journal");
+                std::fs::rename(&w.journal, &real).unwrap();
+                std::os::unix::fs::symlink(&real, &w.journal).unwrap();
+                "a link".to_string()
+            } else {
+                let text = read(&w.journal);
+                std::fs::write(&w.journal, format!("{text}{}", "keep\tdocs\n".repeat((MAX_JOURNAL_BYTES / 10 + 1) as usize))).unwrap();
+                "too large".to_string()
+            };
+            assert!(read_journal(&w.journal).is_err(), "{what}");
+            clear_at_start(&t.place.data_dir, &t.install, now());
+            assert_eq!(read(&victim), "mine", "{what}");
+            assert!(!t.d.0.join("outside").exists(), "{what}");
+            assert_eq!(tree(&t.install), halfway, "{what}: nothing put back");
+            assert!(std::fs::symlink_metadata(&w.journal).is_ok(), "{what}: left as it is");
+        }
+    }
+
+    /// B: putting back never goes through a link put in place of a folder
+    /// of the program folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn putting_back_never_goes_through_a_link() {
+        let t = setup();
+        let plan = staged(&t).await;
+        let w = Work::of(&plan.install, &plan.stage);
+        std::fs::create_dir_all(w.old.join("assets")).unwrap();
+        std::fs::write(w.old.join("assets").join("hold.wav"), "kept").unwrap();
+        let outside = t.d.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("mine.wav"), "mine").unwrap();
+        std::fs::remove_dir_all(t.install.join("assets")).unwrap();
+        std::os::unix::fs::symlink(&outside, t.install.join("assets")).unwrap();
+        let steps = [Step::Put(PathBuf::from("assets/mine.wav")), Step::Keep(PathBuf::from("assets/hold.wav"))];
+        assert!(roll_back(&w, &steps).is_err());
+        assert!(!outside.join("hold.wav").exists(), "nothing put through the link");
+        assert_eq!(read(&outside.join("mine.wav")), "mine", "nothing removed through the link");
+        assert_eq!(read(&w.old.join("assets").join("hold.wav")), "kept");
+    }
+
+    /// C: the swapping process is told by its number, this boot and its
+    /// start; the system's first process or one of another user is not it.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_bageo_that_swaps_is_alive() {
+        assert!(!alive(&Owner { pid: 0, boot: String::new(), start: 0 }));
+        assert!(!alive(&Owner::of(1)), "the system's first process (another user's: EPERM)");
+        assert!(alive(&Owner::this()));
+        let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        let o = Owner::of(child.id());
+        assert_eq!(Owner::parse(&o.line()), Some(o.clone()));
+        assert_eq!(Owner::parse(&format!("pid\t{}", o.pid)), None, "a note without its boot and start");
+        assert!(alive(&o));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(o.start > 0 && !o.boot.is_empty());
+            assert!(!alive(&Owner { start: o.start + 1, ..o.clone() }), "another process given the same number");
+            assert!(!alive(&Owner { boot: "another-boot".into(), ..o.clone() }), "before the computer started again");
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!alive(&o));
+    }
+
+    /// C: a journal of a process given the same number later (Linux), or of
+    /// the system's first process: its swap is put back at start-up.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_journal_of_a_process_that_is_not_the_swapping_one_is_put_back() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        let o = Owner::of(child.id());
+        let mut owners = vec![Owner::of(1)];
+        if cfg!(target_os = "linux") {
+            owners.push(Owner { start: o.start + 1, ..o.clone() });
+        }
+        for owner in owners {
+            let t = setup();
+            let before = tree(&t.install);
+            let plan = staged(&t).await;
+            let w = Work::of(&plan.install, &plan.stage);
+            assert!(swap_steps(&w, &plan.keep, Some(5), &mut Vec::new()).is_err());
+            owned_by(&w.journal, &owner);
+            clear_at_start(&t.place.data_dir, &t.install, now());
+            assert_eq!(tree(&t.install), before, "{owner:?}: put back");
+            assert!(!w.journal.exists(), "{owner:?}");
+            assert_eq!(ended(&t.place.updates()), Some((NEW.to_string(), "failed".to_string())));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// C: while a swap is noted and not put back, no update starts: nothing
+    /// is downloaded and the version kept from before and its note stay.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_update_starts_over_a_swap_not_put_back() {
+        let t = setup();
+        let plan = staged(&t).await;
+        let w = Work::of(&plan.install, &plan.stage);
+        assert!(swap_steps(&w, &plan.keep, Some(5), &mut Vec::new()).is_err());
+        std::fs::remove_file(t.place.updates().join(PENDING_FILE)).unwrap();
+        let (journal, old) = (read(&w.journal), tree(&w.old));
+        let k = key();
+        let s = good(&k);
+        let (a, again) = press(&here("x86_64", &t.install), &src(&s, &k, &t.trust), &t.place, false).await;
+        assert_eq!((a.outcome, again), (Outcome::Failed, None));
+        assert!(s.hits.lock().unwrap().is_empty(), "nothing asked");
+        assert_eq!((read(&w.journal), tree(&w.old)), (journal, old));
+    }
+
+    /// D: the system's loader is asked (`--list`) whether the new Bageo can
+    /// start here: a library missing, a C library too old, a loader that
+    /// fails or is not there stop it; a program that names none needs none.
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_says_whether_the_new_bageo_can_start_here() {
+        let d = tmp();
+        let asked = d.0.join("asked");
+        let ld = |name: &str, body: &str| {
+            let p = d.0.join(name);
+            script(&p, body);
+            p
+        };
+        let ok = ld("ld-ok", &format!("echo \"$@\" > '{}'\necho '  libc.so.6 => /lib/libc.so.6 (0x00007f00)'", asked.display()));
+        let missing = ld("ld-missing", "echo '  libbageo.so.9 => not found'\necho '  libc.so.6 => /lib/libc.so.6 (0x00007f00)'");
+        let old_libc = ld("ld-old", "echo 'agent: /lib/libc.so.6: version GLIBC_2.99 not found (required by agent)' >&2\nexit 1");
+        let fails = ld("ld-fails", "echo 'cannot load' >&2\nexit 127");
+        let agent = |name: &str, interp: &str| {
+            let p = d.0.join(name);
+            std::fs::write(&p, elf_loader("x64", interp)).unwrap();
+            p
+        };
+        let a = agent("a-ok", ok.to_str().unwrap());
+        assert_eq!(loads(&a), Ok(()));
+        assert_eq!(read(&asked).trim(), format!("--list {}", a.display()), "only listed, nothing of Bageo run");
+        assert!(loads(&agent("a-missing", missing.to_str().unwrap())).unwrap_err().contains("libbageo.so.9 => not found"));
+        assert!(loads(&agent("a-old", old_libc.to_str().unwrap())).unwrap_err().contains("GLIBC_2.99"));
+        assert!(loads(&agent("a-fails", fails.to_str().unwrap())).unwrap_err().contains("cannot load"));
+        assert!(loads(&agent("a-none", "/nonexistent/ld-linux.so.2")).unwrap_err().contains("does not have"));
+        assert!(loads(&agent("a-relative", "ld-linux.so.2")).is_err());
+        let fixed = d.0.join("a-static");
+        std::fs::write(&fixed, elf("x64", "static")).unwrap();
+        assert_eq!(loads(&fixed), Ok(()), "no loader to ask");
+        #[cfg(target_os = "linux")]
+        assert_eq!(loads(&std::env::current_exe().unwrap()), Ok(()), "this test program, with the system's loader");
+    }
+
+    /// D: a new Bageo whose libraries this computer lacks: the press fails,
+    /// nothing is unpacked or kept, nothing replaced.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_bageo_that_cannot_start_here_is_not_taken() {
+        let d = tmp();
+        let ld = d.0.join("ld-missing");
+        script(&ld, "echo '  libbageo.so.9 => not found'");
+        let k = key();
+        let s = serve_x64(&k, &release_tar_of("x64", &elf_loader("x64", ld.to_str().unwrap())));
+        let t = setup();
+        let before = tree(&t.install);
+        let (a, plan) = press(&here("x86_64", &t.install), &src(&s, &k, &t.trust), &t.place, false).await;
+        assert_eq!((a.outcome, plan), (Outcome::Failed, None));
+        nothing_left(&t, &before, "a library missing");
+    }
+
+    /// E: the journal is on the disk with who swaps before the first step,
+    /// and each step's line before the step is made.
+    #[tokio::test]
+    async fn every_step_is_on_the_disk_before_it_is_made() {
+        let t = setup();
+        let plan = staged(&t).await;
+        let w = Work::of(&plan.install, &plan.stage);
+        SYNCS.with(|s| s.set(0));
+        let mut steps = Vec::new();
+        assert!(swap_steps(&w, &plan.keep, Some(4), &mut steps).is_err());
+        assert_eq!(steps.len(), 4);
+        assert_eq!(SYNCS.with(std::cell::Cell::get), 1 + 4, "who swaps, then each step");
+    }
+
+    /// F: a call that keeps Bageo as it was to close ends the update, and
+    /// the page is told why.
+    #[tokio::test]
+    async fn a_call_that_keeps_bageo_says_why_the_update_ended() {
+        let t = setup();
+        let plan = staged(&t).await;
+        let stays = !super::super::leave_with(&super::super::Closing::new(), Some(super::super::Leave::Linux(plan.clone())), None, true);
+        assert!(stays);
+        assert!(!plan.stage.exists() && !t.place.updates().join(PENDING_FILE).exists());
+        assert_eq!(super::super::program_ended(&t.place.data_dir), Some((NEW.to_string(), "busy_call".to_string())));
+        // The next press starts over: what the last one left is not said again.
+        let k = key();
+        let (a, _) = press(&here("x86_64", &t.install), &src(&good(&k), &k, &t.trust), &t.place, false).await;
+        assert_eq!(a.outcome, Outcome::Started);
+        assert_eq!(ended(&t.place.updates()), None);
+    }
+
+    /// G: a program file another thread held open for writing a moment ago
+    /// (Linux: ETXTBSY) starts once it is free.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_file_busy_a_moment_starts_once_free() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp();
+        let exe = d.0.join("busy");
+        let f = std::fs::File::create(&exe).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (&f).write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+        match std::process::Command::new(&exe).spawn() {
+            // A kernel that lets a file open for writing run: nothing to wait for.
+            Ok(mut c) => {
+                let _ = c.wait();
+                return;
+            }
+            Err(e) => assert!(text_busy(&e), "{e}"),
+        }
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(f);
+        });
+        assert!(spawn_retrying(&mut std::process::Command::new(&exe)).unwrap().wait().unwrap().success());
+        held.join().unwrap();
     }
 }

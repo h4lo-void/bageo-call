@@ -597,13 +597,25 @@ struct UpdatesQuery {
 
 /// `GET /api/updates[?app=<phone app version>]`: what the last check found
 /// for this asker, closed notices left out; `due` when the page should ask
-/// for a check now.
+/// for a check now; `program_ended` (`{to, result}`) when the last update of
+/// Bageo itself ended without its version ([with_program_ended]).
 async fn status(State(state): State<CallsState>, headers: HeaderMap, ext: Extensions, Query(q): Query<UpdatesQuery>) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
     }
     let c = load(&cache_path(Path::new(&state.settings.calls_data_dir)));
-    Json(answer_for(&state, &ext, q.app.as_deref(), &c, now_secs(), false)).into_response()
+    let body = answer_for(&state, &ext, q.app.as_deref(), &c, now_secs(), false);
+    Json(with_program_ended(body, Path::new(&state.settings.calls_data_dir))).into_response()
+}
+
+/// `body` with `program_ended`: the version the last update of Bageo itself
+/// was for and why it ended without it, once nothing is under way
+/// ([crate::update_program::program_ended]).
+fn with_program_ended(mut body: Value, data_dir: &Path) -> Value {
+    if let (Some(o), Some((to, result))) = (body.as_object_mut(), crate::update_program::program_ended(data_dir)) {
+        o.insert("program_ended".into(), json!({ "to": to, "result": result }));
+    }
+    body
 }
 
 #[derive(Deserialize, Default)]
@@ -1279,6 +1291,21 @@ mod tests {
         save(&cache_path(&d.0), &c);
         assert_eq!(load(&cache_path(&d.0)).linux.as_deref(), Some(ver));
         assert_eq!(serde_json::from_str::<Cache>(r#"{"tried":1,"bageo":"99.2.3"}"#).unwrap().linux, None, "a cache from before reads");
+    }
+
+    /// The answer says how the last update of Bageo itself ended without its
+    /// version, once nothing is under way; the page waiting for it says so.
+    #[test]
+    fn the_answer_says_why_the_last_update_of_bageo_ended() {
+        let d = tmp();
+        let updates = d.0.join(crate::update_program::UPDATES_DIR);
+        std::fs::create_dir_all(&updates).unwrap();
+        let body = || with_program_ended(json!({ "items": [] }), &d.0);
+        assert_eq!(body(), json!({ "items": [] }), "nothing ended");
+        std::fs::write(updates.join("ended.json"), r#"{"to":"99.2.3","result":"busy_call"}"#).unwrap();
+        assert_eq!(body()["program_ended"], json!({ "to": "99.2.3", "result": "busy_call" }));
+        std::fs::write(updates.join(crate::update_program::PENDING_FILE), "{}").unwrap();
+        assert_eq!(body().get("program_ended"), None, "an update under way");
     }
 
     /// A check on the Linux archive keeps whether the release names one for

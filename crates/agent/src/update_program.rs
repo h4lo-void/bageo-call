@@ -708,6 +708,7 @@ fn leave_with(closing: &Closing, plan: Option<Leave>, started: Option<std::io::R
         }
         Some(Leave::Linux(p)) => {
             close_or_stay(true, false, &p.updates, Some(&p.stage));
+            linux::note_ended(&p.updates, &p.version, Outcome::BusyCall);
         }
         None => {}
     }
@@ -1075,6 +1076,18 @@ pub(crate) async fn linux_listed(client: &reqwest::Client, src: &Source, arch: &
     linux::listed(client, src, arch, now).await
 }
 
+/// How the last update of the Linux archive ended when the new version did
+/// not take this one's place: that version and why ([Outcome::code]). The
+/// page waiting for the new Bageo says so at once. None while an update is
+/// under way (`pending.json`).
+pub(crate) fn program_ended(data_dir: &Path) -> Option<(String, String)> {
+    let updates = data_dir.join(UPDATES_DIR);
+    if updates.join(PENDING_FILE).exists() {
+        return None;
+    }
+    linux::ended(&updates)
+}
+
 /// A call-back or errand is due within [DIAL_SOON] (or overdue).
 fn dial_soon(state: &CallsState) -> bool {
     let soon = chrono::Utc::now() + chrono::Duration::seconds(i64::try_from(DIAL_SOON.as_secs()).unwrap_or(600));
@@ -1145,6 +1158,9 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
             tokio::time::sleep(CLOSE_AFTER).await;
             let ended = if linux_plan.is_some() { None } else { setup_ended() };
             let busy = crate::calls_http::busy_with_calls(&after).await || dial_soon(&after);
+            if let (true, Some(p)) = (busy, &linux_plan) {
+                linux::note_ended(&p.updates, &p.version, Outcome::BusyCall);
+            }
             if close_or_stay(busy, ended.is_some(), &updates, new_copy.as_deref()) {
                 tracing::info!("program update: Bageo closes for its update");
                 let plan = match linux_plan {
@@ -1181,7 +1197,10 @@ fn close_or_stay(busy: bool, setup_ended: bool, updates: &Path, new_copy: Option
     let _ = std::fs::remove_file(updates.join(CLOSING_FILE));
     if let Some(copy) = new_copy {
         let _ = std::fs::remove_file(updates.join(PENDING_FILE));
-        if let Err(e) = mac::clear_path(copy) {
+        // The Linux version unpacked goes only from Bageo's own folder.
+        let in_work_dir = copy.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(linux::WORK_DIR));
+        let cleared = if in_work_dir { linux::clear_stage(copy) } else { mac::clear_path(copy) };
+        if let Err(e) = cleared {
             tracing::warn!("program update: cannot remove {} ({e})", copy.display());
         }
     }

@@ -7628,6 +7628,8 @@ function upResultNote(r) {
 // After Bageo starts its setup it closes and opens again: /health every 3 s
 // for up to 10 minutes. A new version reloads the page, which then says
 // "Updated" once; back at the old one after a gap, the setup did not go through.
+// The same version with the update over (Linux puts the old one back at once,
+// with no gap) says why at once.
 const UP_RESTART_EVERY_MS = 3000;
 const UP_RESTART_MAX_MS = 10 * 60 * 1000;
 const UP_DONE_KEY = "bageo_up_done";
@@ -7640,6 +7642,15 @@ async function upHealthVersion() {
     return String((d && d.version) || "");
   } catch (_) {
     return "";
+  }
+}
+// Why the update to `target` ended without it, once Bageo says it did.
+async function upEndedNote(target) {
+  try {
+    const e = (await api("/updates")).program_ended;
+    return e && String(e.to || "") === target ? upResultNote({ result: e.result, url: UP_RELEASES }) : null;
+  } catch (_) {
+    return null;
   }
 }
 async function upWaitRestart(id, target) {
@@ -7659,6 +7670,8 @@ async function upWaitRestart(id, target) {
       location.reload();
       return;
     }
+    const ended = await upEndedNote(target);
+    if (ended) { note = ended; break; }
     if (gone) { note = { text: t("up_failed"), url: UP_RELEASES }; break; }
     from = v;
   }

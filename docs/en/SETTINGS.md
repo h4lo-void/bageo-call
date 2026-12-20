@@ -176,6 +176,10 @@ Files are downloaded straight from GitHub. Local data is not updated on its own.
 | Local data | Press **Check for data updates**. One update file is downloaded, with ways of speaking, everyday habits, and scam data for each place. The next call is the first to use it. To go back, press **Restore the built-in version**. |
 | Other languages | Press **Manage languages** to download console and notification text for other languages. |
 
+The Linux archive can update itself too: press **Update** next to the new Bageo. Bageo closes and comes back as the new version. This needs a program folder Bageo can write to; if it can't, the page says to download the new version instead.
+
+The version from before stays in `.bageo-update/old` in the program folder. If the new version can't run on this computer, it isn't installed. If it can't be put in place or doesn't start, the version from before comes back by itself. If the new version starts and then stops on its own, Bageo doesn't switch back: copy the files from `.bageo-update/old` back into the program folder.
+
 ## Advanced
 
 Most people never need the settings here.
