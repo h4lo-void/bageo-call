@@ -1,6 +1,9 @@
 // The errand card before dialing, driven in the real page (run_card_tests.py).
 // Each case is a reported failure replayed, with the normal path beside it.
 // Numbers, names and the id are made up.
+// Both pages run these cases (--page selects calls.html or standalone.html).
+// The phone page has no scheduled call and no computer phone list; those are not cases here.
+// A case that needs a control this page does not have is skipped with the reason.
 (async () => {
   const T = window.__T;
   const out = [];
@@ -12,6 +15,9 @@
   const check = (name, cond, detail) => {
     if (cond) { passed++; out.push("ok   " + name); } else { failed++; out.push("FAIL " + name + " :: " + JSON.stringify(detail === undefined ? null : detail)); }
   };
+  // A case this page cannot run. Printed, not failed. The phone page runs every case below:
+  // it has the same card, and these cases do not use a scheduled call or a computer phone list.
+  const skip = (name, why) => { out.push("SKIP " + name + " :: " + why); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
   const posts = () => T.calls.filter((c) => c[0] === "errands").map((c) => c[1]);
@@ -49,9 +55,10 @@
   async function reset() {
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
     if (lang !== "en") setLang("en");
-    erPreHide(false);
-    erResetForm();
-    erFormErr("");
+    if (typeof erPreHide === "function") erPreHide(false);
+    if (typeof erResetForm === "function") erResetForm();
+    if (typeof erFormErr === "function") erFormErr("");
+    else if ($("erErr")) { $("erErr").textContent = ""; $("erErr").hidden = true; }
     T.pre = null;
     T.post = null;
     await sleep(800);
@@ -69,7 +76,8 @@
   }
 
   await sleep(300);
-  showView("errands");
+  if (typeof showView !== "function") skip("showView", "this page has no showView; cases still run against the card it does have");
+  else showView("errands");
   await sleep(100);
 
   // P0: the number changes while the create request is out; the refusal for another country comes back.
@@ -403,11 +411,16 @@
     })());
   });
 
-  await reset();
+  try { await reset(); } catch (e) { check("final reset", false, String((e && e.stack) || e)); }
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");
   const pre = document.createElement("pre");
   pre.id = "cardTestOut";
   pre.textContent = out.join("\n");
   document.body.append(pre);
-})();
+})().catch((e) => {
+  const pre = document.createElement("pre");
+  pre.id = "cardTestOut";
+  pre.textContent = "FAIL suite :: " + String((e && e.stack) || e) + "\nDONE 0 passed, 1 failed";
+  document.body.append(pre);
+});
