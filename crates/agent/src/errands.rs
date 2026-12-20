@@ -1659,190 +1659,307 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path, what: &str)
 
 // ---------------------------------------------------------------- words
 
-/// What the owner reads about errands, in their language.
+/// What the owner reads about errands, in their language. The lines are the
+/// `er_*` keys of the errand language file ([crate::locales_store::texts]):
+/// a core language's built-in file, an extra language's pack laid over
+/// English key by key.
 struct Words {
-    title: &'static str,
+    title: String,
     /// In the order of [`OUTCOMES`].
-    outcomes: [&'static str; 7],
-    details: &'static str,
-    next: &'static str,
-    decide: &'static str,
-    when: &'static str,
+    outcomes: [String; 7],
+    details: String,
+    next: String,
+    decide: String,
+    when: String,
     /// `{}` = the questions the owner did not answer.
-    unconfirmed: &'static str,
+    unconfirmed: String,
     /// Before the key details the other side did not confirm.
-    not_confirmed: &'static str,
-    no_phone: &'static str,
-    send_failed: &'static str,
-    failed: &'static str,
-    phone_busy: &'static str,
-    restarted: &'static str,
-    keypad: &'static str,
+    not_confirmed: String,
+    no_phone: String,
+    send_failed: String,
+    failed: String,
+    phone_busy: String,
+    restarted: String,
+    keypad: String,
     /// `{}` = what the recording said.
-    carrier: &'static str,
-    no_result: &'static str,
-    wrong_sim: &'static str,
-    number_busy: &'static str,
+    carrier: String,
+    no_result: String,
+    wrong_sim: String,
+    number_busy: String,
     /// AI answering is off or has no Gemini key: nothing dialed.
-    no_ai: &'static str,
+    no_ai: String,
     /// Which SIM to dial with is not known.
-    sim_unknown: &'static str,
+    sim_unknown: String,
     /// No SIM can call that number's country.
-    no_sim_for_country: &'static str,
-    dialing: &'static str,
-    picked_up: &'static str,
+    no_sim_for_country: String,
+    dialing: String,
+    picked_up: String,
     /// `{}` = the question.
-    asking: &'static str,
-    ended: &'static str,
-    queued: &'static str,
-    same_number: &'static str,
-    cancelled: &'static str,
+    asking: String,
+    ended: String,
+    queued: String,
+    same_number: String,
+    cancelled: String,
 }
 
-/// [`Words`] from its parts: the title, the outcomes, the six labels, the
-/// thirteen reasons and the seven live lines.
-fn words_of(title: &'static str, outcomes: [&'static str; 7], labels: [&'static str; 6], reasons: [&'static str; 13], live: [&'static str; 7]) -> Words {
-    let [details, next, decide, when, unconfirmed, not_confirmed] = labels;
-    let [no_phone, send_failed, failed, phone_busy, restarted, keypad, carrier, no_result, wrong_sim, number_busy, no_ai, sim_unknown, no_sim_for_country] = reasons;
-    let [dialing, picked_up, asking, ended, queued, same_number, cancelled] = live;
+/// The errand language file of `lang` (English when an extra language has no pack).
+fn errand_text(lang: Lang) -> crate::locale::Held<crate::locales_store::Texts> {
+    crate::locales_store::texts(crate::locales_store::TextFile::Errand, lang)
+}
+
+fn line_of(t: &crate::locales_store::Texts, key: &str) -> String {
+    t.get(key).unwrap_or_else(|| panic!("errand language file is missing {key}")).to_string()
+}
+
+fn words_from(t: &crate::locales_store::Texts) -> Words {
+    let s = |k: &str| line_of(t, k);
     Words {
-        title,
-        outcomes,
-        details,
-        next,
-        decide,
-        when,
-        unconfirmed,
-        not_confirmed,
-        no_phone,
-        send_failed,
-        failed,
-        phone_busy,
-        restarted,
-        keypad,
-        carrier,
-        no_result,
-        wrong_sim,
-        number_busy,
-        no_ai,
-        sim_unknown,
-        no_sim_for_country,
-        dialing,
-        picked_up,
-        asking,
-        ended,
-        queued,
-        same_number,
-        cancelled,
+        title: s("er_title"),
+        outcomes: [
+            s("er_outcome_done"),
+            s("er_outcome_partial"),
+            s("er_outcome_not_done"),
+            s("er_outcome_need_owner"),
+            s("er_outcome_no_answer"),
+            s("er_outcome_voicemail"),
+            s("er_outcome_failed"),
+        ],
+        details: s("er_label_details"),
+        next: s("er_label_next"),
+        decide: s("er_label_decide"),
+        when: s("er_label_when"),
+        unconfirmed: s("er_label_unconfirmed"),
+        not_confirmed: s("er_label_not_confirmed"),
+        no_phone: s("er_reason_no_phone"),
+        send_failed: s("er_reason_send_failed"),
+        failed: s("er_reason_failed"),
+        phone_busy: s("er_reason_phone_busy"),
+        restarted: s("er_reason_restarted"),
+        keypad: s("er_reason_keypad"),
+        carrier: s("er_reason_carrier"),
+        no_result: s("er_reason_no_result"),
+        wrong_sim: s("er_reason_wrong_sim"),
+        number_busy: s("er_reason_number_busy"),
+        no_ai: s("er_reason_no_ai"),
+        sim_unknown: s("er_reason_sim_unknown"),
+        no_sim_for_country: s("er_reason_no_sim_for_country"),
+        dialing: s("er_live_dialing"),
+        picked_up: s("er_live_picked_up"),
+        asking: s("er_live_asking"),
+        ended: s("er_live_ended"),
+        queued: s("er_live_queued"),
+        same_number: s("er_live_same_number"),
+        cancelled: s("er_live_cancelled"),
     }
 }
 
-fn words(lang: Lang) -> Words {
-    match lang {
-        Lang::ZhTw => words_of(
-            "AI 代打",
-            ["辦好了", "辦好一部分", "沒辦成", "要你決定", "對方沒接", "進了語音信箱，已留言", "沒打通"],
-            ["細節", "接下來", "要你決定", "約定時間", "AI 在你沒回答的問題上先做了決定（{}），請確認；不行要打回去改", "未經對方確認"],
-            ["沒有可以撥號的手機連線", "撥號指令送不到手機", "電話撥不出去", "手機一直在通話中，排隊超過 10 分鐘沒撥出去", "agent 重新啟動，這通沒打完", "需要按鍵的語音選單", "電信語音：{}", "結果沒有自動整理出來，請看逐字稿", "手機用了別張 SIM 卡撥出（可能換過卡），已立刻掛斷；先打給這支手機一通讓系統重新認卡再試", "打給同一個號碼的前一通電話太久沒結束，排隊超過 25 分鐘沒撥出去", "沒有撥出：「由 AI 接聽來電」沒開，或沒有 Gemini API 金鑰；先到設定補上再試", "不知道該用哪張 SIM 撥", "沒有能打這個國家的 SIM"],
-            ["撥號中", "對方接起", "AI 在問你：{}", "通話結束", "等手機空出來再撥", "等打給同一個號碼的前一通電話結束再撥", "已取消"],
-        ),
-        Lang::ZhCn => words_of(
-            "AI 代打",
-            ["办好了", "办好一部分", "没办成", "要你决定", "对方没接", "进了语音信箱，已留言", "没打通"],
-            ["细节", "接下来", "要你决定", "约定时间", "AI 在你没回答的问题上先做了决定（{}），请确认；不行要打回去改", "未经对方确认"],
-            ["没有可以拨号的手机连线", "拨号指令送不到手机", "电话拨不出去", "手机一直在通话中，排队超过 10 分钟没拨出去", "agent 重新启动，这通没打完", "需要按键的语音菜单", "电信语音：{}", "结果没有自动整理出来，请看逐字稿", "手机用了别的 SIM 卡拨出（可能换过卡），已立刻挂断；先打给这部手机一通让系统重新识别卡再试", "拨给同一个号码的前一通电话太久没结束，排队超过 25 分钟没拨出去", "没有拨出：“由 AI 接听来电”没开，或没有 Gemini API 密钥；先到设置补上再试", "不知道该用哪张 SIM 拨", "没有能打这个国家的 SIM"],
-            ["拨号中", "对方接起", "AI 在问你：{}", "通话结束", "等手机空出来再拨", "等拨给同一个号码的前一通电话结束再拨", "已取消"],
-        ),
-        Lang::En | Lang::Ext(_) => words_of(
-            "AI errand call",
-            ["Done", "Partly done", "Not done", "Your decision", "No answer", "Voicemail: message left", "Didn't get through"],
-            ["Details", "Next", "Your decision", "Agreed time", "The AI settled something you didn't answer ({}); check it, and call back to change it if it doesn't suit", "Not confirmed by the other side"],
-            ["No phone connected that can dial", "The dial request didn't reach the phone", "The call couldn't be placed", "The phone stayed busy; waited over 10 minutes without dialing", "The agent restarted; this call didn't finish", "A voice menu that needs key presses", "Carrier message: {}", "No result was written; see the transcript", "The phone dialed from another SIM (maybe it was swapped); the call was hung up at once. Call that phone once so its SIMs are learned again, then try again", "The earlier call to this number went on too long; waited over 25 minutes without dialing", "Not dialed: “AI answers calls” is off or there is no Gemini API key; set it in Settings and try again", "Don't know which SIM to dial with", "No SIM that can call this country"],
-            ["Dialing", "They picked up", "The AI is asking you: {}", "Call ended", "Waiting for the phone to be free", "Waiting for the earlier call to this number to end", "Cancelled"],
-        ),
-        Lang::Ja => words_of(
-            "AI 代理電話",
-            ["完了", "一部完了", "できませんでした", "ご判断ください", "応答なし", "留守電にメッセージを残しました", "つながりませんでした"],
-            ["詳細", "次にすること", "ご判断ください", "約束の日時", "あなたが答えていない件（{}）を AI が先に決めました。確認して、だめなら電話して変更してください", "相手の確認なし"],
-            ["発信できるスマホが接続されていません", "発信の指示がスマホに届きませんでした", "発信できませんでした", "スマホが通話中のまま、10 分以上待っても発信できませんでした", "エージェントが再起動したため、この通話は完了していません", "ボタン操作が必要な音声ガイダンス", "通信会社のアナウンス：{}", "結果を自動でまとめられませんでした。文字起こしをご覧ください", "スマホが別の SIM で発信したため（SIM を入れ替えた可能性）、すぐに切りました。このスマホに一度電話をかけて SIM を覚え直させてから、もう一度お試しください", "同じ番号への前の通話が長引き、25 分以上待っても発信できませんでした", "発信していません：「AI が電話に出る」がオフか、Gemini API キーがありません。設定で直してからお試しください", "どの SIM でかけるかわかりません", "この国にかけられる SIM がありません"],
-            ["発信中", "相手が出ました", "AI からの質問：{}", "通話終了", "スマホが空くのを待っています", "同じ番号への前の通話が終わるのを待っています", "キャンセルしました"],
-        ),
-        Lang::Ko => words_of(
-            "AI 대리 전화",
-            ["완료", "일부 완료", "처리 못 함", "결정이 필요해요", "받지 않음", "음성사서함에 메시지 남김", "연결 안 됨"],
-            ["세부 내용", "다음 할 일", "결정이 필요해요", "약속 시간", "답하지 않은 질문({})을 AI가 먼저 정했습니다. 확인하고, 안 되면 다시 전화해서 바꾸세요", "상대방 확인 안 됨"],
-            ["전화를 걸 수 있는 휴대폰이 연결되어 있지 않습니다", "발신 요청이 휴대폰에 전달되지 않았습니다", "전화를 걸 수 없었습니다", "휴대폰이 계속 통화 중이라 10분 넘게 기다렸지만 걸지 못했습니다", "에이전트가 다시 시작되어 이 통화를 마치지 못했습니다", "버튼을 눌러야 하는 음성 안내", "통신사 안내: {}", "결과를 자동으로 정리하지 못했습니다. 녹취록을 확인하세요", "휴대폰이 다른 SIM으로 발신해서(SIM을 바꿨을 수 있음) 바로 끊었습니다. 이 휴대폰으로 한 번 전화해 SIM을 다시 알게 한 뒤 다시 시도하세요", "같은 번호로 건 앞 통화가 너무 길어져 25분 넘게 기다렸지만 걸지 못했습니다", "전화를 걸지 않았습니다: “AI가 전화 받기”가 꺼져 있거나 Gemini API 키가 없습니다. 설정에서 고친 뒤 다시 시도하세요", "어느 SIM으로 걸지 모릅니다", "이 나라에 걸 수 있는 SIM이 없습니다"],
-            ["거는 중", "상대방이 받음", "AI의 질문: {}", "통화 종료", "휴대폰이 비기를 기다리는 중", "같은 번호로 건 앞 통화가 끝나기를 기다리는 중", "취소됨"],
-        ),
-        Lang::Es => words_of(
-            "Llamada de la IA por ti",
-            ["Hecho", "Hecho en parte", "No se pudo", "Decides tú", "No contestaron", "Buzón de voz: mensaje dejado", "No se pudo comunicar"],
-            ["Detalles", "Siguiente paso", "Decides tú", "Hora acordada", "La IA decidió algo que no respondiste ({}); revísalo y, si no te va, llama para cambiarlo", "Sin confirmar por la otra parte"],
-            ["No hay ningún teléfono conectado que pueda llamar", "La orden de llamar no llegó al teléfono", "No se pudo hacer la llamada", "El teléfono siguió ocupado; más de 10 minutos esperando sin llamar", "El agente se reinició; esta llamada no terminó", "Un menú de voz que pide pulsar teclas", "Mensaje de la operadora: {}", "No se escribió el resultado; mira la transcripción", "El teléfono llamó desde otra SIM (quizá se cambió) y se colgó enseguida; llama una vez a ese teléfono para que vuelva a conocer sus SIM y vuelve a intentarlo", "La llamada anterior a este número se alargó; más de 25 minutos esperando sin llamar", "No se llamó: «La IA contesta las llamadas» está desactivada o falta la clave de API de Gemini; corrígelo en Ajustes y vuelve a intentarlo", "No se sabe con qué SIM llamar", "No hay ninguna SIM que pueda llamar a este país"],
-            ["Llamando", "Contestaron", "La IA te pregunta: {}", "Llamada terminada", "Esperando a que el teléfono quede libre", "Esperando a que termine la llamada anterior a este número", "Cancelada"],
-        ),
-        Lang::Fr => words_of(
-            "Appel de l'IA pour toi",
-            ["Fait", "Fait en partie", "Pas fait", "À toi de décider", "Pas de réponse", "Messagerie : message laissé", "Appel non abouti"],
-            ["Détails", "Prochaine étape", "À toi de décider", "Heure convenue", "L'IA a tranché une question à laquelle tu n'as pas répondu ({}) ; vérifie et rappelle pour changer si ça ne va pas", "Non confirmé par l'interlocuteur"],
-            ["Aucun téléphone connecté ne peut appeler", "La demande d'appel n'est pas arrivée au téléphone", "L'appel n'a pas pu être passé", "Le téléphone est resté occupé ; plus de 10 minutes d'attente sans appel", "L'agent a redémarré ; cet appel n'est pas allé au bout", "Un menu vocal qui demande d'appuyer sur des touches", "Message de l'opérateur : {}", "Le résultat n'a pas été rédigé ; vois la transcription", "Le téléphone a appelé avec une autre SIM (peut-être changée) ; l'appel a été coupé aussitôt. Appelle ce téléphone une fois pour qu'il réapprenne ses SIM, puis réessaie", "L'appel précédent vers ce numéro a trop duré ; plus de 25 minutes d'attente sans appel", "Pas d'appel : « L'IA répond aux appels » est désactivé ou il manque la clé API Gemini ; corrige-le dans les Réglages et réessaie", "On ne sait pas quelle SIM utiliser pour appeler", "Aucune SIM ne peut appeler ce pays"],
-            ["Appel en cours", "Ils ont décroché", "L'IA te demande : {}", "Appel terminé", "En attente que le téléphone se libère", "En attente de la fin de l'appel précédent vers ce numéro", "Annulé"],
-        ),
-        Lang::De => words_of(
-            "KI-Anruf für dich",
-            ["Erledigt", "Teilweise erledigt", "Nicht erledigt", "Du entscheidest", "Niemand ging ran", "Mailbox: Nachricht hinterlassen", "Kam nicht durch"],
-            ["Details", "Nächster Schritt", "Du entscheidest", "Vereinbarte Zeit", "Die KI hat etwas entschieden, worauf du nicht geantwortet hast ({}); prüf es und ruf zurück, um es zu ändern, falls es nicht passt", "Nicht vom Gegenüber bestätigt"],
-            ["Kein verbundenes Telefon kann anrufen", "Der Wählauftrag kam nicht beim Telefon an", "Der Anruf konnte nicht aufgebaut werden", "Das Telefon war ständig besetzt; über 10 Minuten gewartet, ohne zu wählen", "Der Agent wurde neu gestartet; dieser Anruf wurde nicht beendet", "Ein Sprachmenü, das Tastendruck verlangt", "Ansage des Netzbetreibers: {}", "Kein Ergebnis erstellt; siehe Transkript", "Das Telefon hat mit einer anderen SIM gewählt (vielleicht getauscht); der Anruf wurde sofort beendet. Ruf das Telefon einmal an, damit seine SIMs neu gelernt werden, und versuch es dann noch einmal", "Der vorige Anruf an diese Nummer dauerte zu lange; über 25 Minuten gewartet, ohne zu wählen", "Nicht gewählt: „KI nimmt Anrufe an“ ist aus oder der Gemini-API-Schlüssel fehlt; richte es in den Einstellungen ein und versuch es erneut", "Unklar, mit welcher SIM gewählt werden soll", "Keine SIM kann dieses Land anrufen"],
-            ["Wählt", "Abgenommen", "Die KI fragt dich: {}", "Anruf beendet", "Wartet, bis das Telefon frei ist", "Wartet auf das Ende des vorigen Anrufs an diese Nummer", "Abgebrochen"],
-        ),
-        Lang::Pt => words_of(
-            "Ligação da IA por você",
-            ["Feito", "Feito em parte", "Não deu certo", "Você decide", "Ninguém atendeu", "Caixa postal: recado deixado", "Não completou"],
-            ["Detalhes", "Próximo passo", "Você decide", "Horário combinado", "A IA decidiu algo que você não respondeu ({}); confira e, se não servir, ligue de volta para mudar", "Não confirmado pela outra parte"],
-            ["Nenhum celular conectado pode ligar", "O pedido de ligação não chegou ao celular", "Não foi possível fazer a ligação", "O celular ficou ocupado; mais de 10 minutos esperando sem ligar", "O agente reiniciou; esta ligação não terminou", "Um menu de voz que pede para apertar teclas", "Mensagem da operadora: {}", "O resultado não foi escrito; veja a transcrição", "O celular ligou de outro chip (talvez trocado); a ligação foi encerrada na hora. Ligue uma vez para esse celular para ele reconhecer os chips de novo e tente outra vez", "A ligação anterior para este número demorou demais; mais de 25 minutos esperando sem ligar", "Não ligou: “A IA atende as chamadas” está desligado ou falta a chave de API do Gemini; ajuste em Configurações e tente de novo", "Não se sabe qual chip usar para ligar", "Nenhum chip pode ligar para este país"],
-            ["Ligando", "Atenderam", "A IA pergunta: {}", "Ligação encerrada", "Esperando o celular ficar livre", "Esperando terminar a ligação anterior para este número", "Cancelada"],
-        ),
+fn words(lang: Lang) -> crate::locale::Held<Words> {
+    if matches!(lang, Lang::Ext(_)) {
+        return crate::locale::Held::Snap(Arc::new(words_from(&errand_text(lang))));
     }
+    static CACHE: [OnceLock<Words>; 9] = [const { OnceLock::new() }; 9];
+    let i = locale::ALL.iter().position(|c| *c == lang).unwrap_or(0);
+    crate::locale::Held::Builtin(CACHE[i].get_or_init(|| words_from(&errand_text(locale::ALL[i]))))
 }
+
 
 /// The owner did not answer questions (`{}`) and the call left them open: not
 /// "the AI settled it".
-fn still_open_words(lang: Lang) -> &'static str {
-    match lang {
-        Lang::ZhTw => "這些還沒定，要你決定：{}",
-        Lang::ZhCn => "这些还没定，要你决定：{}",
-        Lang::En | Lang::Ext(_) => "Still open, for you to decide: {}",
-        Lang::Ja => "まだ決まっていません。ご判断ください：{}",
-        Lang::Ko => "아직 정해지지 않았어요. 결정해 주세요: {}",
-        Lang::Es => "Sigue pendiente, decides tú: {}",
-        Lang::Fr => "Encore en suspens, à toi de décider : {}",
-        Lang::De => "Noch offen, du entscheidest: {}",
-        Lang::Pt => "Ainda em aberto, você decide: {}",
-    }
+fn still_open_words(lang: Lang) -> String {
+    line_of(&errand_text(lang), "er_still_open")
 }
 
 /// What the owner reads about "Redial until answered": try {n} did not get
 /// through, the next at {time}; {n} tries in {min} minutes and none got
 /// through; voicemail, no message.
 struct RedialWords {
-    wait: &'static str,
-    gave_up: &'static str,
-    voicemail: &'static str,
+    wait: String,
+    gave_up: String,
+    voicemail: String,
 }
 
 fn redial_words(lang: Lang) -> RedialWords {
-    let (wait, gave_up, voicemail) = match lang {
-        Lang::ZhTw => ("撥到通：第 {n} 次沒打進去，{time} 再撥", "{min} 分鐘內撥了 {n} 次，都沒打進去", "進了語音信箱，沒留言"),
-        Lang::ZhCn => ("拨到通：第 {n} 次没打进去，{time} 再拨", "{min} 分钟内拨了 {n} 次，都没打进去", "进了语音信箱，没留言"),
-        Lang::En | Lang::Ext(_) => ("Redial until answered: try {n} didn't get through, calling again at {time}", "Called {n} times in {min} minutes and never got through", "Voicemail: no message left"),
-        Lang::Ja => ("つながるまでかけ直す：{n} 回目もつながりませんでした。{time} にかけ直します", "{min} 分間に {n} 回かけましたが、つながりませんでした", "留守電でした（メッセージは残していません）"),
-        Lang::Ko => ("연결될 때까지 다시 걸기: {n}번째도 연결되지 않아 {time}에 다시 겁니다", "{min}분 동안 {n}번 걸었지만 연결되지 않았습니다", "음성사서함이라 메시지를 남기지 않았습니다"),
-        Lang::Es => ("Llamar hasta que contesten: el intento {n} no entró, vuelve a llamar a las {time}", "Llamó {n} veces en {min} minutos y no logró comunicar", "Buzón de voz: no se dejó mensaje"),
-        Lang::Fr => ("Rappeler jusqu’à ce qu’on décroche : l’essai {n} n’est pas passé, nouvel appel à {time}", "{n} appels en {min} minutes, aucun n’est passé", "Messagerie : aucun message laissé"),
-        Lang::De => ("Anrufen, bis jemand abnimmt: Versuch {n} kam nicht durch, nächster Anruf um {time}", "{n}-mal in {min} Minuten angerufen, nie durchgekommen", "Mailbox: keine Nachricht hinterlassen"),
-        Lang::Pt => ("Ligar até atenderem: a tentativa {n} não completou, liga de novo às {time}", "Ligou {n} vezes em {min} minutos e não conseguiu completar", "Caixa postal: nenhum recado deixado"),
-    };
-    RedialWords { wait, gave_up, voicemail }
+    let t = errand_text(lang);
+    RedialWords {
+        wait: line_of(&t, "er_redial_wait"),
+        gave_up: line_of(&t, "er_redial_gave_up"),
+        voicemail: line_of(&t, "er_redial_voicemail"),
+    }
+}
+
+#[cfg(test)]
+mod errand_words_moved {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// Every moved line, key order matching a byte sort, for the before/after diff.
+    fn lines(lang: Lang) -> BTreeMap<&'static str, String> {
+        let w = words(lang);
+        let p = plan::words(lang);
+        let r = redial_words(lang);
+        BTreeMap::from([
+            ("er_title", w.title.clone()),
+            ("er_outcome_done", w.outcomes[0].clone()),
+            ("er_outcome_partial", w.outcomes[1].clone()),
+            ("er_outcome_not_done", w.outcomes[2].clone()),
+            ("er_outcome_need_owner", w.outcomes[3].clone()),
+            ("er_outcome_no_answer", w.outcomes[4].clone()),
+            ("er_outcome_voicemail", w.outcomes[5].clone()),
+            ("er_outcome_failed", w.outcomes[6].clone()),
+            ("er_label_details", w.details.clone()),
+            ("er_label_next", w.next.clone()),
+            ("er_label_decide", w.decide.clone()),
+            ("er_label_when", w.when.clone()),
+            ("er_label_unconfirmed", w.unconfirmed.clone()),
+            ("er_label_not_confirmed", w.not_confirmed.clone()),
+            ("er_reason_no_phone", w.no_phone.clone()),
+            ("er_reason_send_failed", w.send_failed.clone()),
+            ("er_reason_failed", w.failed.clone()),
+            ("er_reason_phone_busy", w.phone_busy.clone()),
+            ("er_reason_restarted", w.restarted.clone()),
+            ("er_reason_keypad", w.keypad.clone()),
+            ("er_reason_carrier", w.carrier.clone()),
+            ("er_reason_no_result", w.no_result.clone()),
+            ("er_reason_wrong_sim", w.wrong_sim.clone()),
+            ("er_reason_number_busy", w.number_busy.clone()),
+            ("er_reason_no_ai", w.no_ai.clone()),
+            ("er_reason_sim_unknown", w.sim_unknown.clone()),
+            ("er_reason_no_sim_for_country", w.no_sim_for_country.clone()),
+            ("er_live_dialing", w.dialing.clone()),
+            ("er_live_picked_up", w.picked_up.clone()),
+            ("er_live_asking", w.asking.clone()),
+            ("er_live_ended", w.ended.clone()),
+            ("er_live_queued", w.queued.clone()),
+            ("er_live_same_number", w.same_number.clone()),
+            ("er_live_cancelled", w.cancelled.clone()),
+            ("er_still_open", still_open_words(lang)),
+            ("er_redial_wait", r.wait),
+            ("er_redial_gave_up", r.gave_up),
+            ("er_redial_voicemail", r.voicemail),
+            ("plan_scheduled", p.scheduled.to_string()),
+            ("plan_started", p.started.to_string()),
+            ("plan_when", p.when.to_string()),
+            ("plan_line", p.line.to_string()),
+            ("plan_line_auto", p.line_auto.to_string()),
+            ("plan_grab", p.grab.to_string()),
+            ("plan_once", p.once.to_string()),
+            ("plan_status", p.status.to_string()),
+            ("plan_missed", p.missed.to_string()),
+            ("plan_not_open", p.not_open.to_string()),
+            ("plan_queue_long", p.queue_long.to_string()),
+            ("plan_e_bad_time", p.e_bad_time.to_string()),
+            ("plan_e_past_time", p.e_past_time.to_string()),
+            ("plan_e_too_far", p.e_too_far.to_string()),
+            ("plan_e_need_line", p.e_need_line.to_string()),
+            ("plan_e_line_taken", p.e_line_taken.to_string()),
+            ("plan_e_line_reserved", p.e_line_reserved.to_string()),
+            ("plan_e_not_scheduled", p.e_not_scheduled.to_string()),
+            ("plan_e_number_taken", p.e_number_taken.to_string()),
+            ("plan_e_too_many_open", p.e_too_many_open.to_string()),
+            ("plan_e_time_skipped", p.e_time_skipped.to_string()),
+            ("plan_e_bad_grab_min", p.e_bad_grab_min.to_string()),
+            ("plan_e_grab_needs_time", p.e_grab_needs_time.to_string()),
+            ("plan_restored", p.restored.to_string()),
+        ])
+    }
+
+    /// SHA-256 of `code NUL key NUL value NUL` for the nine languages, keys in
+    /// byte order. The same digest the lines had in the code before they moved.
+    const MOVED: &str = "f37148a6b25f928cbcaace7604ba5777c32758c865dc6fbb247f6a9f872e58c4";
+
+    #[test]
+    fn errand_words_core_lines_match_the_moved_file() {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for lang in locale::ALL {
+            let code = lang.code();
+            for (k, v) in lines(lang) {
+                hasher.update(code.as_bytes());
+                hasher.update([0]);
+                hasher.update(k.as_bytes());
+                hasher.update([0]);
+                hasher.update(v.as_bytes());
+                hasher.update([0]);
+            }
+        }
+        let got = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(got, MOVED);
+        if let Ok(dir) = std::env::var("ERRAND_WORDS_DUMP") {
+            std::fs::create_dir_all(&dir).unwrap();
+            for lang in locale::ALL {
+                let mut body = String::new();
+                for (k, v) in lines(lang) {
+                    body.push_str(k);
+                    body.push('\n');
+                    body.push_str(&v);
+                    body.push_str("\n---\n");
+                }
+                std::fs::write(std::path::Path::new(&dir).join(format!("{}.txt", lang.code())), body).unwrap();
+            }
+        }
+    }
+
+    /// A made-up language pack: a key it has is read, a key it omits and a key
+    /// whose placeholders differ read English, and a language with no pack reads English.
+    #[test]
+    fn errand_words_extra_pack_hits_and_falls_back() {
+        struct Back(std::path::PathBuf);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                crate::locales_store::testing::use_builtin();
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("bageo-c3-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _back = Back(dir.clone());
+        let en = words(Lang::En);
+        let th = locale::Ext::from_code("th").unwrap();
+        assert_eq!(words(Lang::Ext(th)).title, en.title, "no pack: English");
+        let ar = locale::Ext::from_code("ar").unwrap();
+        let builtin = crate::locales_store::builtin();
+        let loc = builtin.get(ar).expect("ar is a shipped language");
+        let pack = serde_json::json!({
+            "format": bageo_packs::extras::EXTRAS_FORMAT,
+            "code": "ar",
+            "version": 2026122001u64,
+            "built_at": "2026-12-20T08:00:00Z",
+            "source_commit": "test",
+            "names": serde_json::to_value(&loc.names).unwrap(),
+            "status": "ai_checked",
+            "notify": crate::locales_store::testing::notify(&loc.names.native, &[]),
+            "errand": { "strings": {
+                "er_title": "مكالمة",
+                "er_label_unconfirmed": "ناقص {1}",
+                "plan_once": "مرة",
+                "plan_grab": "فجوة {gap}"
+            } },
+        });
+        let gz = {
+            use flate2::{write::GzEncoder, Compression};
+            use std::io::Write;
+            let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&serde_json::to_vec(&pack).unwrap()).unwrap();
+            enc.finish().unwrap()
+        };
+        let staged = dir.join("staged.json.gz");
+        std::fs::write(&staged, gz).unwrap();
+        let table = crate::locales_store::install_extra_lang_in(&dir, &staged, ar, None, None)
+            .unwrap_or_else(|e| panic!("{}", e[0]));
+        crate::call_snap::publish(|s| s.locales = table);
+        let w = words(Lang::Ext(ar));
+        let p = plan::words(Lang::Ext(ar));
+        assert_eq!(w.title.as_str(), "مكالمة", "a pack key is read");
+        assert_eq!(w.outcomes[0].as_str(), en.outcomes[0].as_str(), "a missing key reads English");
+        assert_eq!(w.unconfirmed.as_str(), en.unconfirmed.as_str(), "placeholders that differ: the whole line reads English");
+        assert_eq!(p.once.as_ref(), "مرة");
+        assert_eq!(p.grab.as_ref(), en_plan_grab(), "a plan line with other placeholders reads English");
+        assert_eq!(words(Lang::Ext(th)).title.as_str(), en.title.as_str(), "a language with no pack still reads English");
+    }
+
+    fn en_plan_grab() -> String {
+        plan::words(Lang::En).grab.to_string()
+    }
 }
 
 /// "Redial until answered: try 3 didn't get through, calling again at
@@ -1879,32 +1996,30 @@ pub fn owner_status(e: &Errand) -> String {
         DIALING => w.dialing.to_string(),
         ON_CALL => w.picked_up.to_string(),
         CANCELLED => w.cancelled.to_string(),
-        _ => locale::fill(code_reason(&w, &e.call_code), "").trim_end_matches(['：', ':', ' ']).to_string(),
+        _ => locale::fill(&code_reason(&w, &e.call_code), "").trim_end_matches(['：', ':', ' ']).to_string(),
     }
 }
 
-fn outcome_label(w: &Words, outcome: &str) -> &'static str {
-    OUTCOMES
-        .iter()
-        .position(|o| *o == outcome)
-        .map_or(w.outcomes[6], |i| w.outcomes[i])
+fn outcome_label<'a>(w: &'a Words, outcome: &str) -> &'a str {
+    let i = OUTCOMES.iter().position(|o| *o == outcome).unwrap_or(6);
+    w.outcomes[i].as_str()
 }
 
 /// Why a dial never got going, in the owner's words.
-fn code_reason(w: &Words, code: &str) -> &'static str {
+fn code_reason(w: &Words, code: &str) -> String {
     match code {
-        "no_phone" => w.no_phone,
-        "send_failed" => w.send_failed,
-        "phone_busy" => w.phone_busy,
-        "agent_restarted" => w.restarted,
-        "keypad_menu" => w.keypad,
-        "wrong_sim" => w.wrong_sim,
-        "number_busy" => w.number_busy,
-        "no_ai" => w.no_ai,
-        "sim_unknown" => w.sim_unknown,
-        "no_sim_for_country" => w.no_sim_for_country,
-        "missed" => plan::words(locale::notify_lang()).missed,
-        _ => w.failed,
+        "no_phone" => w.no_phone.clone(),
+        "send_failed" => w.send_failed.clone(),
+        "phone_busy" => w.phone_busy.clone(),
+        "agent_restarted" => w.restarted.clone(),
+        "keypad_menu" => w.keypad.clone(),
+        "wrong_sim" => w.wrong_sim.clone(),
+        "number_busy" => w.number_busy.clone(),
+        "no_ai" => w.no_ai.clone(),
+        "sim_unknown" => w.sim_unknown.clone(),
+        "no_sim_for_country" => w.no_sim_for_country.clone(),
+        "missed" => plan::words(locale::notify_lang()).missed.to_string(),
+        _ => w.failed.clone(),
     }
 }
 
@@ -2199,11 +2314,12 @@ impl ErrandStore {
         let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
         let mut list = file.unwrap_or_default().errands;
         let w = words(locale::notify_lang());
-        let restored = plan::words(locale::notify_lang()).restored;
+        let plan_w = plan::words(locale::notify_lang());
+        let restored = plan_w.restored.as_ref();
         for e in list.iter_mut().filter(|e| !e.is_final()) {
             // A scheduled one is cancelled, and says so.
             let (status, code, summary) =
-                if e.status == SCHEDULED { (CANCELLED, "restored", restored) } else { (FAILED, "agent_restarted", w.restarted) };
+                if e.status == SCHEDULED { (CANCELLED, "restored", restored) } else { (FAILED, "agent_restarted", w.restarted.as_str()) };
             e.status = status.to_string();
             e.call_code = code.to_string();
             e.queued_at.clear();
@@ -2737,8 +2853,8 @@ impl ErrandStore {
         l.say = None;
         l.pending = None;
         l.close();
-        if l.lines.back().map_or(true, |x| x.text != w.ended) {
-            l.line("system", w.ended);
+        if l.lines.back().map_or(true, |x| x.text != w.ended.as_str()) {
+            l.line("system", &w.ended);
         }
     }
 
@@ -2863,7 +2979,7 @@ impl CallHooks {
             })
             .is_some();
         if changed {
-            self.store.line(&self.errand_id, "system", w.picked_up);
+            self.store.line(&self.errand_id, "system", &w.picked_up);
             self.store.persist_later();
         }
     }
@@ -3011,7 +3127,7 @@ impl CallHooks {
             }
             l.asks += 1;
             let qid = format!("q{}", l.asks);
-            l.line("system", &locale::fill(w.asking, &question));
+            l.line("system", &locale::fill(&w.asking, &question));
             let owner_question = OwnerQuestion {
                 errand_id: self.errand_id.clone(),
                 question_id: qid.clone(),
@@ -5826,7 +5942,8 @@ fn settle_unanswered(r: &mut Outcome, e: &Errand, w: &Words) {
     if r.outcome != "need_owner" {
         // Only a call that got the matter done went past the open question;
         // one that did not left it open, and says so.
-        let said = if r.outcome == "done" { w.unconfirmed } else { still_open_words(locale::notify_lang()) };
+        let still = still_open_words(locale::notify_lang());
+        let said = if r.outcome == "done" { w.unconfirmed.as_str() } else { still.as_str() };
         r.outcome = "need_owner".to_string();
         let line = locale::fill(said, &open.join(" / "));
         r.follow_up = if r.follow_up.trim().is_empty() { line } else { format!("{line}\n{}", r.follow_up.trim()) };
@@ -6141,12 +6258,12 @@ pub async fn after_call(
     let w = words(locale::notify_lang());
     let (result, code, case) = match store.cause(id) {
         Some(EndCause::Menu) => (
-            Outcome { outcome: "failed".into(), summary: w.keypad.into(), details: w.keypad.into(), ..Default::default() },
+            Outcome { outcome: "failed".into(), summary: w.keypad.clone(), details: w.keypad.clone(), ..Default::default() },
             "keypad_menu",
             plan::GrabCase::KeypadMenu,
         ),
         Some(EndCause::Carrier(said)) => {
-            let line = locale::fill(w.carrier, &said);
+            let line = locale::fill(&w.carrier, &said);
             let case = if busy_message(&said) {
                 plan::GrabCase::BusyMessage
             } else if carrier_worth_redialing(&said) {
@@ -6158,13 +6275,13 @@ pub async fn after_call(
         }
         Some(EndCause::Voicemail) => {
             let said = redial_words(locale::notify_lang()).voicemail;
-            (Outcome { outcome: "no_answer".into(), summary: said.into(), ..Default::default() }, "voicemail", plan::GrabCase::Voicemail)
+            (Outcome { outcome: "no_answer".into(), summary: said, ..Default::default() }, "voicemail", plan::GrabCase::Voicemail)
         }
         Some(EndCause::Queue) => {
-            let said = plan::words(locale::notify_lang()).queue_long;
-            (Outcome { outcome: "no_answer".into(), summary: said.into(), ..Default::default() }, "queue_wait", plan::GrabCase::QueueTooLong)
+            let said = plan::words(locale::notify_lang()).queue_long.to_string();
+            (Outcome { outcome: "no_answer".into(), summary: said, ..Default::default() }, "queue_wait", plan::GrabCase::QueueTooLong)
         }
-        None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].into(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
+        None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
         None => {
             let (mut r, claims) = read_result(cb.http, cb.settings, &e, dialogue, call_summary).await;
             settle_unanswered(&mut r, &e, &w);
@@ -6175,8 +6292,8 @@ pub async fn after_call(
                 (r, "voicemail", plan::GrabCase::Voicemail)
             } else if e.redial && !matches!(r.outcome.as_str(), "done" | "partial") && not_open_yet(&store.callee_tail(id, NOT_OPEN_LINES)) {
                 // Not open yet: the AI ended politely; the next try goes in seconds.
-                let said = plan::words(locale::notify_lang()).not_open;
-                let r = Outcome { outcome: "not_done".into(), summary: said.into(), details: r.summary, ..Default::default() };
+                let said = plan::words(locale::notify_lang()).not_open.to_string();
+                let r = Outcome { outcome: "not_done".into(), summary: said, details: r.summary, ..Default::default() };
                 (r, "not_open", plan::GrabCase::NotOpenYet)
             } else {
                 (r, "answered", plan::GrabCase::PickedUp)
@@ -6252,7 +6369,7 @@ async fn last_try(store: &ErrandStore, id: &str, mut result: Outcome, code: &str
         result = Outcome {
             outcome: "no_answer".into(),
             summary: redial_words(locale::notify_lang()).gave_up.replace("{n}", &e.redial_try().to_string()).replace("{min}", &minutes),
-            details: if last == w.outcomes[4] { String::new() } else { last },
+            details: if last == w.outcomes[4].as_str() { String::new() } else { last },
             ..Default::default()
         };
     }
@@ -6308,7 +6425,7 @@ async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: O
 /// A dial that never got going (`code`: why).
 async fn fail(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, code: &str) {
     let w = words(locale::notify_lang());
-    let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code).into(), ..Default::default() };
+    let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code), ..Default::default() };
     finish(cb, store, id, result, code, None).await;
 }
 
@@ -6388,7 +6505,7 @@ pub async fn outbound_over(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, 
             if e.is_some_and(|e| e.redial) {
                 store.wake();
             }
-            store.line(id, "system", w.queued);
+            store.line(id, "system", &w.queued);
             store.persist().await;
         }
         "answered" | "no_answer" | "done" => {
@@ -6396,7 +6513,7 @@ pub async fn outbound_over(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, 
             let result = if spoke {
                 fallback_result("")
             } else {
-                Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].into(), ..Default::default() }
+                Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }
             };
             let case = if spoke { plan::GrabCase::PickedUp } else { plan::GrabCase::NoAnswer };
             end_try(cb, store, id, result, if spoke { "answered" } else { "no_answer" }, plan::dials_again(case), None).await;
@@ -6404,7 +6521,7 @@ pub async fn outbound_over(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, 
         // The call ended before it was connected (a busy line, declined):
         // failed, or (redialing) dialed again.
         "ended_early" => {
-            let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, "failed").into(), ..Default::default() };
+            let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, "failed"), ..Default::default() };
             end_try(cb, store, id, result, "failed", plan::dials_again(plan::GrabCase::EndedEarly), None).await;
         }
         other => fail(cb, store, id, other).await,
@@ -6421,7 +6538,7 @@ pub async fn outbound_dialing(store: &ErrandStore, id: &str) {
         e.queued_at.clear();
     });
     if dialing.is_some() {
-        store.line(id, "system", w.dialing);
+        store.line(id, "system", &w.dialing);
         store.persist().await;
     }
 }
@@ -6659,7 +6776,7 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
                 env.store.wake();
             }
             if !already {
-                env.store.line(id, "system", w.queued);
+                env.store.line(id, "system", &w.queued);
                 env.store.persist().await;
                 info!(errand = id, serial = pick.serial.as_str(), "errand waits for its phone");
             }
@@ -6731,7 +6848,7 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
         // Cancelled while it was sent: its call is hung up as it starts.
         "dialing" if !wanted => {}
         "dialing" => {
-            env.store.line(id, "system", w.dialing);
+            env.store.line(id, "system", &w.dialing);
             env.store.persist().await;
         }
         "queued" if !wanted => {
@@ -6747,11 +6864,11 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
                     e.queued_at = now_stamp();
                 },
             );
-            env.store.line(id, "system", w.same_number);
+            env.store.line(id, "system", &w.same_number);
             env.store.persist().await;
         }
         code @ ("no_phone" | "send_failed") => {
-            let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code).into(), ..Default::default() };
+            let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code), ..Default::default() };
             end_try(&env.cb(), env.store, id, result, code, plan::dials_again(plan::GrabCase::PhoneTrouble), None).await;
         }
         other => fail(&env.cb(), env.store, id, other).await,
@@ -7049,7 +7166,7 @@ pub async fn cancel(env: &Env<'_>, id: &str) -> Result<Errand, &'static str> {
         let l = all.entry(id.to_string()).or_default();
         l.cancel = true;
         l.pending = None;
-        l.line("system", w.cancelled);
+        l.line("system", &w.cancelled);
     }
     // Waiting its turn: forgotten; dialing: the phone and the number are free
     // for the next call now (should its call still start, it is hung up).
@@ -7274,9 +7391,13 @@ async fn redial_due(env: &Env<'_>, home: &str) -> Vec<String> {
         let paused_ms = utc_of(&e.grab_since)
             .map_or(0, |since| crate::emergency_pause::paused_ms_between(&e.serial, since.timestamp_millis(), now.timestamp_millis()));
         if e.grab_over(now - chrono::Duration::milliseconds(paused_ms)) {
-            let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown" | "no_sim_for_country") { code_reason(&w, &e.call_code) } else { w.outcomes[4] };
+            let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown" | "no_sim_for_country") {
+                code_reason(&w, &e.call_code)
+            } else {
+                w.outcomes[4].clone()
+            };
             warn!(errand = e.id.as_str(), code = e.call_code.as_str(), "errand: its window is over");
-            let result = Outcome { outcome: "no_answer".into(), summary: why.into(), ..Default::default() };
+            let result = Outcome { outcome: "no_answer".into(), summary: why, ..Default::default() };
             if let Some(result) = last_try(env.store, &e.id, result, "no_answer", true, None).await {
                 if let Some(over) = close(env.store, &e.id, result, "no_answer", None).await {
                     notify_in_background(env, &over);
@@ -7395,7 +7516,7 @@ async fn start_scheduled(env: &Env<'_>, id: &str) {
         env.store.persist().await;
         return;
     }
-    env.store.line(id, "system", w.started);
+    env.store.line(id, "system", w.started.as_ref());
     info!(errand = id, at = e.scheduled_at.as_str(), "scheduled errand: its time came");
     match pick_phone_abroad(&env.phones, &e.number, &e.phone_asked, e.sub_id_asked, &home_region(env.rt), e.abroad_ok) {
         Ok(pick) => {
@@ -8079,7 +8200,7 @@ mod tests {
             let env = rig.env(vec![phone("pixel-errand-nokey", &[(3, "tw")])]);
             let e = create(&env, &json!({"number": "02-2345-6880", "task": "Book a table for 4 at 19:00 tonight under Alex, 0912345678"})).await.unwrap();
             assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "no_ai"), "{live} {key:?}");
-            assert_eq!(e.result.as_ref().map(|r| r.summary.as_str()), Some(words(locale::notify_lang()).no_ai));
+            assert_eq!(e.result.as_ref().map(|r| r.summary.as_str()), Some(words(locale::notify_lang()).no_ai.as_str()));
             // Calling it again does not dial either.
             let again = retry(&env, &e.id).await.unwrap();
             assert_eq!((again.status.as_str(), again.call_code.as_str()), (FAILED, "no_ai"));
@@ -8938,7 +9059,8 @@ mod tests {
         let e = rig.store.get("e-rd-vm").unwrap();
         assert_eq!((e.status.as_str(), e.attempts), (QUEUED, 2));
         let tried = e.history[0].result.clone().unwrap();
-        assert_eq!((tried.outcome.as_str(), tried.summary.as_str()), ("no_answer", redial_words(locale::notify_lang()).voicemail));
+        let vm = redial_words(locale::notify_lang());
+        assert_eq!((tried.outcome.as_str(), tried.summary.as_str()), ("no_answer", vm.voicemail.as_str()));
         assert_eq!(notices("e-rd-vm"), 0);
         // Its next try starts with nothing of the last one's end.
         assert_eq!(rig.store.cause("e-rd-vm"), None);
@@ -9561,11 +9683,11 @@ mod tests {
         assert!(body.contains("細節：取餐：下午 4:30\n未經對方確認：取餐：下午 4:30"), "{body}");
         for l in locale::ALL {
             let w = words(l);
-            assert!(!w.not_confirmed.is_empty() && notice_body(l, &e, &s).contains(w.not_confirmed), "{l:?}");
+            assert!(!w.not_confirmed.is_empty() && notice_body(l, &e, &s).contains(w.not_confirmed.as_str()), "{l:?}");
         }
         // All confirmed: no such line.
         e.result.as_mut().unwrap().unconfirmed.clear();
-        assert!(!notice_body(Lang::ZhTw, &e, &s).contains(words(Lang::ZhTw).not_confirmed));
+        assert!(!notice_body(Lang::ZhTw, &e, &s).contains(words(Lang::ZhTw).not_confirmed.as_str()));
     }
 
     #[test]
@@ -10864,7 +10986,7 @@ mod tests {
         let mut r = Outcome { outcome: "done".into(), summary: "訂好 7 點半".into(), follow_up: "準時到".into(), ..Default::default() };
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "need_owner");
-        assert!(r.follow_up.starts_with(&locale::fill(w.unconfirmed, "7點沒位子，7點半可以嗎？")) && r.follow_up.ends_with("準時到"), "{}", r.follow_up);
+        assert!(r.follow_up.starts_with(&locale::fill(&w.unconfirmed, "7點沒位子，7點半可以嗎？")) && r.follow_up.ends_with("準時到"), "{}", r.follow_up);
         let input = result_input(&e, "對方：7點半可以\n接聽：好，那就7點半", "tw");
         assert!(input.contains("7點沒位子，7點半可以嗎？ -> (NOT ANSWERED by the owner)") && input.contains("they are still open, and outcome is never \"done\"") && input.contains("no acceptance, and then never write that the AI accepted"), "{input}");
         // Only then: a call with every question answered (or none) is read as usual.
@@ -11148,8 +11270,8 @@ mod tests {
         assert_eq!(errands_url(&s), "");
         for l in locale::ALL {
             let w = words(l);
-            let all = [w.title, w.details, w.next, w.decide, w.when, w.not_confirmed, w.no_phone, w.send_failed, w.failed, w.phone_busy, w.restarted, w.keypad, w.no_result, w.dialing, w.picked_up, w.ended, w.queued, w.same_number, w.cancelled];
-            assert!(all.iter().chain(w.outcomes.iter()).all(|t| !t.is_empty() && !t.contains('{')), "{l:?}");
+            let all = [&w.title, &w.details, &w.next, &w.decide, &w.when, &w.not_confirmed, &w.no_phone, &w.send_failed, &w.failed, &w.phone_busy, &w.restarted, &w.keypad, &w.no_result, &w.dialing, &w.picked_up, &w.ended, &w.queued, &w.same_number, &w.cancelled];
+            assert!(all.into_iter().chain(w.outcomes.iter()).all(|t| !t.is_empty() && !t.contains('{')), "{l:?}");
             assert!(w.carrier.contains("{}") && w.asking.contains("{}"), "{l:?}");
         }
     }
@@ -13795,7 +13917,7 @@ mod tests {
         rig.store.reload();
         let back = rig.store.get(&e.id).unwrap();
         assert_eq!((back.status.as_str(), back.call_code.as_str()), (CANCELLED, "restored"));
-        assert_eq!(back.result.unwrap().summary, plan::words(locale::notify_lang()).restored);
+        assert_eq!(back.result.unwrap().summary.as_str(), plan::words(locale::notify_lang()).restored.as_ref());
         assert_eq!(rig.store.next_due(), None);
     }
 
@@ -13840,7 +13962,7 @@ mod tests {
         due(&rig.env(vec![busy])).await;
         let over = rig.store.get(&e.id).unwrap();
         assert_eq!(over.status, NO_ANSWER);
-        assert!(over.result.unwrap().details.contains(code_reason(&words(locale::notify_lang()), "phone_busy")));
+        assert!(over.result.unwrap().details.contains(code_reason(&words(locale::notify_lang()), "phone_busy").as_str()));
         assert_eq!(notices(&e.id), 1);
     }
 
@@ -13887,20 +14009,20 @@ mod tests {
             let details = over.result.as_ref().map(|r| r.details.clone()).unwrap_or_default();
             let body = notice_body(lang, &over, &rig.eff);
             assert_eq!(notices(&id), 1, "{code}");
-            got.push(format!("{code}={details}|notice={}", body.contains(own) && !body.contains(words(lang).failed)));
+            got.push(format!("{code}={details}|notice={}", body.contains(own) && !body.contains(words(lang).failed.as_str())));
             want.push(format!("{code}={own}|notice=true"));
         }
         assert_eq!(got, want);
         for lang in locale::ALL {
             let w = words(lang);
             let (unknown, country) = phrases(lang);
-            assert_eq!(code_reason(&w, "sim_unknown"), unknown, "{lang:?}");
-            assert_eq!(code_reason(&w, "no_sim_for_country"), country, "{lang:?}");
-            assert_ne!(unknown, w.failed, "{lang:?}");
-            assert_ne!(country, w.failed, "{lang:?}");
+            assert_eq!(code_reason(&w, "sim_unknown").as_str(), unknown, "{lang:?}");
+            assert_eq!(code_reason(&w, "no_sim_for_country").as_str(), country, "{lang:?}");
+            assert_ne!(unknown, w.failed.as_str(), "{lang:?}");
+            assert_ne!(country, w.failed.as_str(), "{lang:?}");
             assert_ne!(unknown, country, "{lang:?}");
-            assert_ne!(unknown, w.outcomes[4], "{lang:?}");
-            assert_ne!(country, w.outcomes[4], "{lang:?}");
+            assert_ne!(unknown, w.outcomes[4].as_str(), "{lang:?}");
+            assert_ne!(country, w.outcomes[4].as_str(), "{lang:?}");
         }
     }
 
