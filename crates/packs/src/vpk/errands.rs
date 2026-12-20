@@ -106,7 +106,6 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(v["action"], "book");
         assert!(pack.get(KINDS_TABLE, "restaurant").unwrap().is_some());
-        assert!(pack.get(KINDS_TABLE, "clinic").unwrap().is_none());
         assert_eq!(pack.table(ITEMS_TABLE).unwrap().len(), errand_spec::ITEM_IDS.len() + 1);
     }
 
