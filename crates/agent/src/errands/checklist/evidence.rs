@@ -735,11 +735,18 @@ fn day_said(text: &str, lang: Lang, today: Option<NaiveDate>) -> DaySaid {
     }
 }
 
+/// The `YYYY-MM-DD...` of a norm: its local time, its range's or stay's
+/// start, or the day of a bare hour kept as both readings (§14.0).
+fn day_text(norm: &Value) -> Option<&str> {
+    local_of(norm)
+        .or_else(|| norm.get("from").and_then(local_of))
+        .or_else(|| norm.get("in").and_then(local_of))
+        .or_else(|| norm.get("date").and_then(Value::as_str))
+}
+
 /// The day of an owner value, when it has one.
 fn owner_day(item: &ItemState) -> Option<NaiveDate> {
-    let norm = &item.owner.as_ref()?.norm;
-    let local = local_of(norm).or_else(|| norm.get("from").and_then(local_of)).or_else(|| norm.get("in").and_then(local_of))?;
-    let d = local.get(..10)?;
+    let d = day_text(&item.owner.as_ref()?.norm)?.get(..10)?;
     NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()
 }
 
@@ -1158,7 +1165,7 @@ impl Walk {
             } else {
                 other.extend(said);
             }
-            if let Some(local) = local_of(&owner.norm).or_else(|| owner.norm.get("from").and_then(local_of)) {
+            if let Some(local) = day_text(&owner.norm) {
                 if let Some((y, m, d)) = ymd_of(local) {
                     other.extend([y, m, d]);
                 }
@@ -1506,6 +1513,13 @@ fn theirs_at(item: &ItemState, t: Option<(u32, u32)>) -> Val {
     let day = owner_day(item).map(|d| d.format("%Y-%m-%d").to_string());
     let norm = match &owner.norm {
         Value::String(s) if s.contains('T') => Value::String(format!("{}T{hhmm}", &s[..s.find('T').unwrap_or(0)])),
+        Value::Object(o) if o.contains_key("from") || o.contains_key("ambiguous_ampm") => {
+            let tz = o.get("tz").or_else(|| o.get("from").and_then(|f| f.get("tz"))).cloned().unwrap_or(Value::Null);
+            match day {
+                Some(d) => serde_json::json!({"local": format!("{d}T{hhmm}"), "tz": tz}),
+                None => Value::String(hhmm.clone()),
+            }
+        }
         Value::Object(o) if o.contains_key("local") => {
             let mut o = o.clone();
             if let Some(local) = o.get("local").and_then(Value::as_str).map(str::to_string) {
@@ -1513,13 +1527,6 @@ fn theirs_at(item: &ItemState, t: Option<(u32, u32)>) -> Val {
                 o.insert("local".into(), Value::String(format!("{d}T{hhmm}")));
             }
             Value::Object(o)
-        }
-        Value::Object(o) if o.contains_key("from") => {
-            let tz = o.get("from").and_then(|f| f.get("tz")).cloned().unwrap_or(Value::Null);
-            match day {
-                Some(d) => serde_json::json!({"local": format!("{d}T{hhmm}"), "tz": tz}),
-                None => Value::String(hhmm.clone()),
-            }
         }
         _ => Value::String(hhmm.clone()),
     };

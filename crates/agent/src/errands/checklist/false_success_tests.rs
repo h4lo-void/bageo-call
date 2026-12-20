@@ -261,6 +261,25 @@ fn checklist_evidence_false_success_bare_hour_of_the_owner() {
 }
 
 #[test]
+fn checklist_evidence_false_success_parsed_bare_hour() {
+    // The parser's own reading of the owner's "明天七點": both readings, a day.
+    let owner = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap().and_hms_opt(9, 0, 0).unwrap().and_utc().fixed_offset();
+    let dest = Destination::from_clock(&crate::errands::CallClock { owner, theirs: None, day_unknown: false }, "", "");
+    let v = parse::parse_value(ValueType::Datetime, "明天七點", lang("zh-TW"), &dest);
+    assert_eq!(v.norm["ambiguous_ampm"], json!(true), "{}", v.norm);
+    let mut c = book_at(v.norm.clone());
+    run(&mut c, &["a:你好，我想訂位", "t:明天七點兩位，幫您訂好了"], "zh-TW");
+    assert_ne!(st(&c, "time"), State::Confirmed);
+    let mut c = book_at(v.norm.clone());
+    run(&mut c, &["a:你好，我想訂位", "t:後天晚上七點兩位，幫您訂好了"], "zh-TW");
+    assert_ne!(st(&c, "time"), State::Confirmed);
+    let mut c = book_at(v.norm);
+    run(&mut c, &["a:你好，我想訂位", "t:明天晚上七點兩位，幫您訂好了"], "zh-TW");
+    assert_eq!(st(&c, "time"), State::Confirmed);
+    assert_eq!(c.item("time").unwrap().theirs.as_ref().unwrap().norm["local"], "2026-12-16T19:00");
+}
+
+#[test]
 fn checklist_evidence_false_success_taken_back() {
     let mut c = book();
     run(&mut c, &["a:明天晚上七點兩位", "t:好，沒問題，請問貴姓", "a:姓王", "t:啊抱歉那天客滿"], "zh-TW");

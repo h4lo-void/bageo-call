@@ -652,4 +652,19 @@ mod tests {
         assert!(!c.keep_note(Note { attempt: 2, item: "booking_ref".into(), event: "they_said".into(), ..Note::default() }));
         assert_eq!(c.notes.len(), 1);
     }
+
+    #[test]
+    fn checklist_state_notes_keep_no_private_words() {
+        let mut c = book();
+        c.items.push(ItemState { id: "birth_date".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Date, ..ItemState::default() });
+        let id = Note { attempt: 1, item: "id_number".into(), event: "i_gave".into(), value: "Z000000001".into(), norm: "Z000000001".into(), their_words: "Z000000001".into() };
+        let born = Note { attempt: 1, item: "birth_date".into(), event: "they_asked".into(), value: "1990-01-02".into(), their_words: "1990-01-02?".into(), ..Note::default() };
+        let other = Note { attempt: 1, item: "booking_ref".into(), event: "they_said".into(), value: "XY77".into(), their_words: "XY77".into(), ..Note::default() };
+        assert!(c.keep_note(id) && c.keep_note(born) && c.keep_note(other));
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("Z000000001") && !saved.contains("1990-01-02"), "{saved}");
+        assert!(saved.contains("XY77"));
+        assert_eq!(c.notes[0].item, "id_number");
+        assert!(c.private_item("id_number") && c.private_item("birth_date") && !c.private_item("booking_ref"));
+    }
 }
