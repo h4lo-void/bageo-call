@@ -13,6 +13,7 @@
 //!
 //! Times are the owner's local time: Bageo's clock in its `TZ`.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
@@ -1094,23 +1095,95 @@ impl crate::core_pack::export::ToWord for Words {
         })
     }
 }
-pub fn words(lang: Lang) -> &'static Words {
-    match lang {
-        Lang::ZhTw => &ZH_TW,
-        Lang::ZhCn => &ZH_CN,
-        Lang::Ja => &JA,
-        Lang::Ko => &KO,
-        Lang::Es => &ES,
-        Lang::Fr => &FR,
-        Lang::De => &DE,
-        Lang::Pt => &PT,
-        Lang::En | Lang::Ext(_) => &EN,
+/// The `plan_*` lines of the errand language file. `'static` so a caller can
+/// take one field (`words(lang).grab`) without holding the file. An extra
+/// language reads its pack; a missing key is the English line.
+#[derive(Clone, Copy)]
+pub struct OwnerWords {
+    pub scheduled: &'static str,
+    pub started: &'static str,
+    pub when: &'static str,
+    pub line: &'static str,
+    pub line_auto: &'static str,
+    pub grab: &'static str,
+    pub once: &'static str,
+    pub status: &'static str,
+    pub missed: &'static str,
+    pub not_open: &'static str,
+    pub queue_long: &'static str,
+    pub e_bad_time: &'static str,
+    pub e_past_time: &'static str,
+    pub e_too_far: &'static str,
+    pub e_need_line: &'static str,
+    pub e_line_taken: &'static str,
+    pub e_line_reserved: &'static str,
+    pub e_not_scheduled: &'static str,
+    pub e_number_taken: &'static str,
+    pub e_too_many_open: &'static str,
+    pub e_time_skipped: &'static str,
+    pub e_bad_grab_min: &'static str,
+    pub e_grab_needs_time: &'static str,
+    pub restored: &'static str,
+}
+
+fn plan_line(t: &crate::locales_store::Texts, key: &str) -> &'static str {
+    let s = t.get(key).unwrap_or_else(|| panic!("errand language file is missing {key}"));
+    // Built-in files are `'static`. A pack is not: keep each distinct line for
+    // the life of the process so a caller can take one field and drop the file.
+    static KEPT: std::sync::Mutex<Option<std::collections::HashMap<String, &'static str>>> = std::sync::Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let map = kept.get_or_insert_with(std::collections::HashMap::new);
+    if let Some(found) = map.get(s) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(s.to_string().into_boxed_str());
+    map.insert(leaked.to_string(), leaked);
+    leaked
+}
+
+fn plan_from(t: &crate::locales_store::Texts) -> OwnerWords {
+    let s = |k: &str| plan_line(t, k);
+    OwnerWords {
+        scheduled: s("plan_scheduled"),
+        started: s("plan_started"),
+        when: s("plan_when"),
+        line: s("plan_line"),
+        line_auto: s("plan_line_auto"),
+        grab: s("plan_grab"),
+        once: s("plan_once"),
+        status: s("plan_status"),
+        missed: s("plan_missed"),
+        not_open: s("plan_not_open"),
+        queue_long: s("plan_queue_long"),
+        e_bad_time: s("plan_e_bad_time"),
+        e_past_time: s("plan_e_past_time"),
+        e_too_far: s("plan_e_too_far"),
+        e_need_line: s("plan_e_need_line"),
+        e_line_taken: s("plan_e_line_taken"),
+        e_line_reserved: s("plan_e_line_reserved"),
+        e_not_scheduled: s("plan_e_not_scheduled"),
+        e_number_taken: s("plan_e_number_taken"),
+        e_too_many_open: s("plan_e_too_many_open"),
+        e_time_skipped: s("plan_e_time_skipped"),
+        e_bad_grab_min: s("plan_e_bad_grab_min"),
+        e_grab_needs_time: s("plan_e_grab_needs_time"),
+        restored: s("plan_restored"),
     }
 }
 
+pub fn words(lang: Lang) -> OwnerWords {
+    let load = |l: Lang| plan_from(&crate::locales_store::texts(crate::locales_store::TextFile::Errand, l));
+    if matches!(lang, Lang::Ext(_)) {
+        return load(lang);
+    }
+    static CACHE: [OnceLock<OwnerWords>; 9] = [const { OnceLock::new() }; 9];
+    let i = crate::locale::ALL.iter().position(|c| *c == lang).unwrap_or(0);
+    *CACHE[i].get_or_init(|| load(crate::locale::ALL[i]))
+}
+
 /// `template` with `{gap}` from [GRAB] and `{min}`: the errand's minutes.
-pub fn fill_grab(template: &str, min: u32) -> String {
-    template.replace("{gap}", &GRAB.gap.as_secs().to_string()).replace("{min}", &min.to_string())
+pub fn fill_grab(template: impl AsRef<str>, min: u32) -> String {
+    template.as_ref().replace("{gap}", &GRAB.gap.as_secs().to_string()).replace("{min}", &min.to_string())
 }
 
 /// The lines a chat's confirmation card shows for a scheduled call: when
@@ -1123,24 +1196,6 @@ pub fn card_lines(lang: Lang, label: &str, line: &str, min: u32) -> String {
     let line = w.line_auto.replace("{line}", line);
     format!("{}{sep}{label}\n{}{sep}{line}\n{}", w.when, w.line, fill_grab(w.grab, min))
 }
-
-use crate::core_pack::words::errand_plan::ZH_TW;
-
-use crate::core_pack::words::errand_plan::ZH_CN;
-
-use crate::core_pack::words::errand_plan::EN;
-
-use crate::core_pack::words::errand_plan::JA;
-
-use crate::core_pack::words::errand_plan::KO;
-
-use crate::core_pack::words::errand_plan::ES;
-
-use crate::core_pack::words::errand_plan::FR;
-
-use crate::core_pack::words::errand_plan::DE;
-
-use crate::core_pack::words::errand_plan::PT;
 
 /// The owner's words for an error code of a scheduled errand (`{who}` and
 /// `{when}` left for the caller); None for other codes.
