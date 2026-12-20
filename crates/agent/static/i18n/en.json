@@ -1799,15 +1799,19 @@
     "er_ck_col_value": "Value",
     "er_ck_st_confirmed": "Confirmed",
     "er_ck_st_heard": "They said",
-    "er_ck_st_unconfirmed": "Not confirmed by them",
+    "er_ck_st_unconfirmed": "Not confirmed by the other side",
     "er_ck_st_missing": "Still missing",
-    "er_ck_st_decide": "Needs your decision",
+    "er_ck_st_decide": "Your decision needed",
     "er_ck_st_not_talked": "Not discussed",
     "er_ck_st_declined": "They said no",
     "er_ck_st_refused": "The AI declined",
     "er_ck_warn_ai_number": "The AI said a number you didn't give. Please check.",
     "er_ck_warn_ai_answered": "The AI answered without asking you: {item}. Please check.",
     "er_ck_warn_ai_out_of_range": "The AI agreed to {item} outside what you allowed. Please check.",
-    "er_ck_warn_role_swap": "The AI asked them for {item}, which was yours to give. Please check."
+    "er_ck_warn_role_swap": "The AI asked them for {item}, which was yours to give. Please check.",
+    "er_ck_warn_ai_answered_plain": "The AI answered without asking you. Please check.",
+    "er_ck_warn_ai_out_of_range_plain": "The AI agreed to something outside what you allowed. Please check.",
+    "er_ck_warn_role_swap_plain": "The AI asked them for a detail you were to give. Please check.",
+    "er_ck_warn_other": "This call has something to check. See the transcript."
   }
 }

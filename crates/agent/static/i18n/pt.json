@@ -1798,16 +1798,20 @@
     "er_ck_col_status": "Estado",
     "er_ck_col_value": "Valor",
     "er_ck_st_confirmed": "Confirmado",
-    "er_ck_st_heard": "Eles disseram",
-    "er_ck_st_unconfirmed": "Não confirmado por eles",
-    "er_ck_st_missing": "Ainda falta",
-    "er_ck_st_decide": "Você decide",
-    "er_ck_st_not_talked": "Não foi falado",
+    "er_ck_st_heard": "Disseram",
+    "er_ck_st_unconfirmed": "Não confirmado pela outra parte",
+    "er_ck_st_missing": "Falta",
+    "er_ck_st_decide": "Você precisa decidir",
+    "er_ck_st_not_talked": "Não se falou",
     "er_ck_st_declined": "Eles disseram que não",
     "er_ck_st_refused": "A IA recusou",
     "er_ck_warn_ai_number": "A IA disse um número que você não deu. Confira.",
     "er_ck_warn_ai_answered": "A IA respondeu sem perguntar a você: {item}. Confira.",
     "er_ck_warn_ai_out_of_range": "A IA aceitou {item} fora do que você permitiu. Confira.",
-    "er_ck_warn_role_swap": "A IA pediu a eles {item}, que era você quem deveria informar. Confira."
+    "er_ck_warn_role_swap": "A IA pediu a eles {item}, que cabia a você informar. Confira.",
+    "er_ck_warn_ai_answered_plain": "A IA respondeu sem perguntar a você. Confira.",
+    "er_ck_warn_ai_out_of_range_plain": "A IA aceitou algo fora do que você permitiu. Confira.",
+    "er_ck_warn_role_swap_plain": "A IA pediu a eles um dado que cabia a você informar. Confira.",
+    "er_ck_warn_other": "Esta ligação tem algo a conferir. Veja a transcrição."
   }
 }

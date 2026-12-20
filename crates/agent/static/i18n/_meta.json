@@ -2218,7 +2218,7 @@
     "placeholders": []
   },
   "er_ck_st_decide": {
-    "where": "result table status: the owner has to decide this item. The value is what to decide. English: Needs your decision",
+    "where": "result table status: the owner has to decide this item. The value is what to decide. English: Your decision needed",
     "who": "the owner",
     "placeholders": []
   },
@@ -2248,7 +2248,7 @@
     "placeholders": []
   },
   "er_ck_st_unconfirmed": {
-    "where": "result table status: heard, not confirmed by the other side. English: Not confirmed by them",
+    "where": "result table status: heard, not confirmed by the other side. English: Not confirmed by the other side",
     "who": "the owner",
     "placeholders": []
   },
@@ -2256,6 +2256,11 @@
     "where": "top of the result: the AI answered an item without asking. {item} is the item name, never a value. English: The AI answered without asking you: {item}. Please check.",
     "who": "the owner",
     "placeholders": ["{item}"]
+  },
+  "er_ck_warn_ai_answered_plain": {
+    "where": "top of the result: the AI answered without asking, and this result has no name for that item. No item code. English: The AI answered without asking you. Please check.",
+    "who": "the owner",
+    "placeholders": []
   },
   "er_ck_warn_ai_number": {
     "where": "top of the result: the AI said a number the owner did not give. No number in the text. English: The AI said a number you didn't give. Please check.",
@@ -2267,10 +2272,25 @@
     "who": "the owner",
     "placeholders": ["{item}"]
   },
+  "er_ck_warn_ai_out_of_range_plain": {
+    "where": "top of the result: the AI agreed outside the owner's range, and this result has no name for that item. No item code. English: The AI agreed to something outside what you allowed. Please check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_other": {
+    "where": "top of the result: a warning this page does not name. Shown once. No code. English: This call has something to check. See the transcript.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "er_ck_warn_role_swap": {
     "where": "top of the result: the AI asked them for a detail the owner was to give. {item} is the item name, never a value. English: The AI asked them for {item}, which was yours to give. Please check.",
     "who": "the owner",
     "placeholders": ["{item}"]
+  },
+  "er_ck_warn_role_swap_plain": {
+    "where": "top of the result: the AI asked them for a detail the owner was to give, and this result has no name for it. No item code. English: The AI asked them for a detail you were to give. Please check.",
+    "who": "the owner",
+    "placeholders": []
   },
   "er_clear": {
     "where": "a label or sentence in the console. English: Clear",

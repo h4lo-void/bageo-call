@@ -1807,7 +1807,11 @@
     "er_ck_st_refused": "AI 已婉拒",
     "er_ck_warn_ai_number": "AI 說了一個你沒給的號碼，請確認。",
     "er_ck_warn_ai_answered": "AI 沒先問你就回答了：{item}，請確認。",
-    "er_ck_warn_ai_out_of_range": "AI 答應了你範圍外的 {item}，請確認。",
-    "er_ck_warn_role_swap": "AI 向對方要了該由你給的 {item}，請確認。"
+    "er_ck_warn_ai_out_of_range": "AI 答應了你範圍外的{item}，請確認。",
+    "er_ck_warn_role_swap": "AI 向對方要了該由你給的{item}，請確認。",
+    "er_ck_warn_ai_answered_plain": "AI 沒先問你就回答了，請確認。",
+    "er_ck_warn_ai_out_of_range_plain": "AI 答應了你範圍外的事，請確認。",
+    "er_ck_warn_role_swap_plain": "AI 向對方要了該由你給的資料，請確認。",
+    "er_ck_warn_other": "這通電話有需要確認的項目，請看逐字稿。"
   }
 }

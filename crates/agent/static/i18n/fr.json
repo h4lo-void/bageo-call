@@ -1798,16 +1798,20 @@
     "er_ck_col_status": "État",
     "er_ck_col_value": "Valeur",
     "er_ck_st_confirmed": "Confirmé",
-    "er_ck_st_heard": "Ils l'ont dit",
-    "er_ck_st_unconfirmed": "Pas confirmé par eux",
-    "er_ck_st_missing": "Encore manquant",
+    "er_ck_st_heard": "Ils ont dit",
+    "er_ck_st_unconfirmed": "Non confirmé par l'interlocuteur",
+    "er_ck_st_missing": "Il manque",
     "er_ck_st_decide": "À vous de décider",
     "er_ck_st_not_talked": "Pas abordé",
     "er_ck_st_declined": "Ils ont refusé",
     "er_ck_st_refused": "L'IA a refusé",
     "er_ck_warn_ai_number": "L'IA a dit un numéro que vous n'avez pas donné. Vérifiez.",
     "er_ck_warn_ai_answered": "L'IA a répondu sans vous demander : {item}. Vérifiez.",
-    "er_ck_warn_ai_out_of_range": "L'IA a accepté {item} en dehors de ce que vous aviez permis. Vérifiez.",
-    "er_ck_warn_role_swap": "L'IA leur a demandé {item}, que vous deviez donner. Vérifiez."
+    "er_ck_warn_ai_out_of_range": "L'IA a accepté {item} hors de ce que vous permettiez. Vérifiez.",
+    "er_ck_warn_role_swap": "L'IA leur a demandé {item}, alors que c'était à vous de le donner. Vérifiez.",
+    "er_ck_warn_ai_answered_plain": "L'IA a répondu sans vous demander. Vérifiez.",
+    "er_ck_warn_ai_out_of_range_plain": "L'IA a accepté quelque chose hors de ce que vous permettiez. Vérifiez.",
+    "er_ck_warn_role_swap_plain": "L'IA leur a demandé un détail que c'était à vous de donner. Vérifiez.",
+    "er_ck_warn_other": "Cet appel a un point à vérifier. Voyez la transcription."
   }
 }
