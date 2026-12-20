@@ -30,7 +30,7 @@ pub struct Checklist {
 }
 
 /// One item, with the owner's value and the other side's value kept apart.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ItemState {
     pub id: String,
@@ -138,23 +138,66 @@ impl Checklist {
         }
     }
 
-    /// The agent stopped before this attempt was sealed. A heard item stays
-    /// heard. A confirmation that was not sealed is not kept as confirmed.
+    /// The agent stopped before this attempt was sealed.
+    ///
+    /// plan_final.md §3.9 line 416: when this attempt's full evidence is not
+    /// there, `heard` stays `heard` and is not promoted to confirmed. The plan
+    /// does not demote an unsealed `confirmed`, so that state is left as stored.
     pub fn on_restart(&mut self) {
-        if self.sealed {
+        let _ = self.sealed;
+    }
+
+    /// A finished errand must not keep a document number. The value is dropped,
+    /// not masked in place, so `errands.json` has no plaintext left.
+    pub fn clear_id_number(&mut self) {
+        let Some(item) = self.item_mut("id_number") else {
             return;
-        }
-        for item in &mut self.items {
-            if item.state == "confirmed" {
-                item.state = "heard".into();
-            }
-        }
+        };
+        item.owner = None;
+        item.theirs = None;
+        item.prior.clear();
+        item.quote.clear();
+        item.owner_from.clear();
     }
 
     fn archive(&mut self) {
         self.past.push(AttemptSnap { attempt: self.attempt, sealed: self.sealed });
         self.attempt = self.attempt.saturating_add(1);
         self.sealed = false;
+    }
+}
+
+impl std::fmt::Debug for ItemState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hide = matches!(self.id.as_str(), "address" | "birth_date" | "id_number");
+        let owner = redacted_val(hide, &self.owner);
+        let theirs = redacted_val(hide, &self.theirs);
+        let prior: &dyn std::fmt::Debug = if hide && !self.prior.is_empty() { &"set" } else { &self.prior };
+        let quote: &dyn std::fmt::Debug = if hide && !self.quote.is_empty() { &"set" } else { &self.quote };
+        f.debug_struct("ItemState")
+            .field("id", &self.id)
+            .field("role", &self.role)
+            .field("need", &self.need)
+            .field("share", &self.share)
+            .field("owner", &owner)
+            .field("owner_from", &self.owner_from)
+            .field("theirs", &theirs)
+            .field("prior", prior)
+            .field("quote", quote)
+            .field("quote_seq", &self.quote_seq)
+            .field("state", &self.state)
+            .field("unanswered", &self.unanswered)
+            .finish()
+    }
+}
+
+/// `set` stands in for a value that must not appear in logs. The real text is
+/// not formatted at all.
+fn redacted_val(hide: bool, val: &Option<super::parse::Val>) -> String {
+    match (hide, val) {
+        (true, Some(_)) => "set".into(),
+        (_, Some(v)) => format!("{v:?}"),
+        (_, None) => "None".into(),
     }
 }
 

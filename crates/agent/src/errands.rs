@@ -2270,6 +2270,7 @@ impl ErrandStore {
             e.updated_at = now_stamp();
             if let Some(c) = e.checklist.as_mut() {
                 c.on_restart();
+                c.clear_id_number();
             }
             for q in e.questions.iter_mut().filter(|q| q.answered_by.is_none()) {
                 q.answered_by = Some("timeout".to_string());
@@ -6425,6 +6426,9 @@ async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: O
             e.call_code = code.to_string();
             e.queued_at.clear();
             e.result = Some(result);
+            if let Some(c) = e.checklist.as_mut() {
+                c.clear_id_number();
+            }
         },
     )?;
     store.end_live(id);
@@ -6923,25 +6927,46 @@ pub async fn create(env: &Env<'_>, body: &Value) -> Result<Errand, &'static str>
     create_with(env, body).await.map_err(|r| r.code)
 }
 
+/// The longest `spec` string accepted, in characters. Real codes are shorter.
+const SPEC_MAX_CHARS: usize = 64;
+
+/// `spec` as the client sent it. A missing or empty field is none. An object,
+/// a number, or a string past [SPEC_MAX_CHARS] is `bad_spec`, before any lookup.
+fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
+    match body.get("spec") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                Ok(None)
+            } else if s.chars().count() > SPEC_MAX_CHARS {
+                Err("bad_spec".into())
+            } else {
+                Ok(Some(s.to_string()))
+            }
+        }
+        Some(_) => Err("bad_spec".into()),
+    }
+}
+
 /// The snapshot for a new errand, or none when the hidden setting leaves it
-/// on the old path. `bad_spec` when `spec` is not a known code. `need_reference`
+/// on the old path. The old path does not touch `answers`. `bad_spec` when
+/// `spec` is not a string, is too long, or is not a known code. `spec_mismatch`
+/// when the task's action is not the action the client sent. `need_reference`
 /// when a cancel or a reschedule does not name the booking already made.
 async fn checklist_for(
     env: &Env<'_>,
     number: &str,
     task: &str,
-    answers: &BTreeMap<String, String>,
-    each_time: &BTreeMap<String, String>,
+    answers: &mut BTreeMap<String, String>,
     body: &Value,
     earlier: Option<&Errand>,
 ) -> Result<Option<checklist::Checklist>, Refusal> {
+    let spec_field = read_spec_field(body)?;
     let setting = env.rt.errand_checklist.trim().to_string();
-    let asked_owned = body_str(body, "spec");
-    let asked = asked_owned.trim();
-    let asked_id = if asked.is_empty() {
-        None
-    } else {
-        Some(checklist::spec_of(asked).ok_or_else(|| Refusal::from("bad_spec"))?)
+    let asked_id = match spec_field.as_deref() {
+        Some(code) => Some(checklist::spec_of(code).ok_or_else(|| Refusal::from("bad_spec"))?),
+        None => None,
     };
     let carried = earlier.and_then(|e| e.checklist.as_ref());
     let id = if let Some(id) = asked_id {
@@ -6973,7 +6998,8 @@ async fn checklist_for(
     let Some(id) = id else {
         return Ok(None);
     };
-    if checklist::spec(id).is_none() {
+    let use_snapshot = carried.is_some_and(|c| c.spec == format!("{}.{}", id.place, id.action));
+    if !use_snapshot && checklist::spec(id).is_none() {
         return Ok(None);
     }
     let lang = match body_str(body, "lang").trim() {
@@ -6982,22 +7008,48 @@ async fn checklist_for(
     };
     let home = home_region(env.rt);
     let clock = CallClock::for_number(number, &home);
+    // The client named an action. The task is read again; a different action is refused.
+    if spec_field.is_some() {
+        if let Some(judged) = checklist::kind_of(task, lang).spec {
+            if judged.action != id.action {
+                return Err("spec_mismatch".into());
+            }
+        }
+    }
     if checklist::moves_booking(id) && !checklist::has_reference(task, answers, carried, lang, &clock, number, &home) {
         return Err("need_reference".into());
     }
+    // Only the new path pulls each_time values out of the map the script reads.
+    let each_time = checklist::take_each_time(answers);
     let region = crate::place_habits::for_number(number, &home);
+    let owner = checklist::OwnerFacts { name: &env.rt.owner_name };
+    let frozen = now_stamp();
+    if use_snapshot {
+        return Ok(Some(checklist::build_from_snapshot(
+            carried.unwrap(),
+            task,
+            answers,
+            &each_time,
+            &owner,
+            &clock,
+            number,
+            &home,
+            lang,
+            &frozen,
+        )));
+    }
     Ok(checklist::build(
         id,
         region.as_deref(),
         task,
         answers,
-        each_time,
-        &checklist::OwnerFacts { name: &env.rt.owner_name },
+        &each_time,
+        &owner,
         &clock,
         number,
         &home,
         lang,
-        &now_stamp(),
+        &frozen,
         carried,
     ))
 }
@@ -7052,7 +7104,6 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
         return Err("task_too_long".into());
     }
     let mut answers = crate::preflight::sanitize_answers(body.get("answers"));
-    let each_time = checklist::take_each_time(&mut answers);
     let identity = match body_str(body, "identity").trim() {
         "assistant" => "assistant".to_string(),
         "owner" => "owner".to_string(),
@@ -7114,7 +7165,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
         cross: None,
     })?;
     let stamp = now_stamp();
-    let checklist = checklist_for(env, &number, &task, &answers, &each_time, body, earlier.as_ref()).await?;
+    let checklist = checklist_for(env, &number, &task, &mut answers, body, earlier.as_ref()).await?;
     let mut e = Errand {
         id: new_id(),
         created_at: stamp.clone(),
@@ -7737,8 +7788,41 @@ fn refused(state: &CallsState, headers: &HeaderMap, q: &ApiQuery, id: Option<&st
 /// `{ok, errand}`, or the error of an `…/errands/{id}…` action.
 fn errand_answer(r: Result<Errand, &'static str>) -> Response {
     match r {
-        Ok(e) => Json(json!({"ok": true, "errand": e})).into_response(),
+        Ok(e) => Json(json!({"ok": true, "errand": errand_json(&e)})).into_response(),
         Err(code) => bad_for_id(code),
+    }
+}
+
+/// The errand as a client sees it. Address, date of birth and document number
+/// are not returned in plaintext.
+fn errand_json(e: &Errand) -> Value {
+    let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+    redact_popup_values(&mut v);
+    v
+}
+
+fn redact_popup_values(v: &mut Value) {
+    let Some(items) = v.pointer_mut("/checklist/items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        if !matches!(id, "address" | "birth_date" | "id_number") {
+            continue;
+        }
+        for key in ["owner", "theirs"] {
+            if item.get(key).is_some_and(|x| !x.is_null()) {
+                item[key] = json!({"set": true});
+            }
+        }
+        if let Some(obj) = item.as_object_mut() {
+            if obj.get("prior").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                obj.insert("prior".into(), json!(""));
+            }
+            if obj.get("quote").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                obj.insert("quote".into(), json!(""));
+            }
+        }
     }
 }
 
@@ -7783,7 +7867,8 @@ async fn list_errands(State(state): State<CallsState>, headers: HeaderMap, Query
     if let Some(r) = refused(&state, &headers, &q, None) {
         return r;
     }
-    Json(json!({"ok": true, "errands": state.errands.list(), "grab": grab_json()})).into_response()
+    let errands: Vec<Value> = state.errands.list().iter().map(errand_json).collect();
+    Json(json!({"ok": true, "errands": errands, "grab": grab_json()})).into_response()
 }
 
 async fn create_errand(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<ApiQuery>, body: Bytes) -> Response {
@@ -7799,7 +7884,7 @@ async fn create_errand(State(state): State<CallsState>, headers: HeaderMap, Quer
     let now = now_of(&state).await;
     // A contact or earlier errand that is not there is a bad request here (400).
     match create_with(&env_of(&state, &now), &body).await {
-        Ok(e) => Json(json!({"ok": true, "errand": e})).into_response(),
+        Ok(e) => Json(json!({"ok": true, "errand": errand_json(&e)})).into_response(),
         Err(r) => refusal(r, false),
     }
 }
@@ -7816,7 +7901,7 @@ async fn schedule_errand(State(state): State<CallsState>, headers: HeaderMap, Qu
     };
     let now = now_of(&state).await;
     match reschedule(&env_of(&state, &now), &id, &body).await {
-        Ok(e) => Json(json!({"ok": true, "errand": e})).into_response(),
+        Ok(e) => Json(json!({"ok": true, "errand": errand_json(&e)})).into_response(),
         Err(r) => refusal(r, true),
     }
 }
@@ -7884,7 +7969,7 @@ async fn retry_errand(State(state): State<CallsState>, headers: HeaderMap, Query
     let abroad_ok = body.get("abroad_ok").and_then(Value::as_bool).unwrap_or(false);
     let now = now_of(&state).await;
     match retry_with(&env_of(&state, &now), &id, abroad_ok).await {
-        Ok(e) => Json(json!({"ok": true, "errand": e})).into_response(),
+        Ok(e) => Json(json!({"ok": true, "errand": errand_json(&e)})).into_response(),
         Err(r) => refusal(r, true),
     }
 }
@@ -7983,18 +8068,26 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         "region": region, "ladder": v.ladder, "source": v.source, "ms": v.ms, "unverified": v.unverified,
     });
     let home = home_region(&rt);
+    let owner = checklist::OwnerFacts { name: &rt.owner_name };
+    let clock = CallClock::for_number(&number, &home);
     if let Some(card) = checklist::card(
         guess,
         &setting,
         known.region.as_deref(),
         &task,
-        &checklist::OwnerFacts { name: &rt.owner_name },
-        &CallClock::for_number(&number, &home),
+        &owner,
+        &clock,
         &number,
         &home,
         &rt.country_code,
         lang,
     ) {
+        if let Some(id) = guess.spec {
+            if let Some((missing, optional)) = checklist::asked(id, known.region.as_deref(), &task, &owner, &clock, &number, &home, lang) {
+                body["missing"] = json!(missing);
+                body["optional"] = json!(optional);
+            }
+        }
         body["checklist"] = card;
     }
     Json(body).into_response()
@@ -8218,6 +8311,159 @@ mod tests {
         assert!(!held.answers.values().any(|v| v.contains("SYNTH-ID-9K2")));
         let logged = format!("errand created id={}", held.id);
         assert!(!logged.contains("SYNTH-ID-9K2"));
+    }
+
+    /// Flag empty, flag off, spec not enabled, and an unknown kind keep the
+    /// address the baseline path (`sanitize_answers` only) would store and say.
+    #[tokio::test]
+    async fn checklist_legacy_when_off_matches_the_baseline_bytes() {
+        let address = "SYNTH-ADDR-9K2 路 1 號";
+        let cases = [
+            ("", "restaurant.book", "訂位 明晚七點"),
+            ("off", "restaurant.book", "訂位 明晚七點"),
+            ("clinic.book", "restaurant.book", "訂位 明晚七點"),
+            ("restaurant.book", "", "hello"),
+        ];
+        for (i, (setting, spec, task)) in cases.iter().enumerate() {
+            let mut rig = Rig::new();
+            rig.rt.errand_checklist = (*setting).into();
+            let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
+            let mut body = json!({
+                "number": "0223456789",
+                "task": task,
+                "serial": "pixel-legacy",
+                "sub_id": 1,
+                "scheduled_at": in_minutes(90 + i as i64),
+                "answers": {"address": address, "note": "請用王先生"},
+            });
+            if !spec.is_empty() {
+                body["spec"] = json!(spec);
+            }
+            let made = create_with(&rig.env(phones), &body).await.unwrap_or_else(|e| panic!("{setting}: {}", e.code));
+            assert!(made.checklist.is_none(), "{setting}");
+            let baseline_answers = crate::preflight::sanitize_answers(body.get("answers"));
+            assert_eq!(made.answers, baseline_answers, "{setting}");
+            let mut baseline = made.clone();
+            baseline.answers = baseline_answers;
+            baseline.checklist = None;
+            let saved = serde_json::to_string(&made).unwrap();
+            assert_eq!(saved, serde_json::to_string(&baseline).unwrap(), "{setting}");
+            assert!(saved.contains(address), "{setting}");
+            let script = build_script(&rig.env(vec![]), &made, "tw").await;
+            let old_script = build_script(&rig.env(vec![]), &baseline, "tw").await;
+            assert_eq!(script, old_script, "{setting}");
+            assert!(script.contains(address), "{setting}");
+        }
+    }
+
+    #[tokio::test]
+    async fn checklist_submit_rejects_a_mismatched_action_and_a_move_without_a_reference() {
+        let open = "restaurant.book,restaurant.cancel,restaurant.reschedule";
+        let mut codes = Vec::new();
+        for (task, spec, lang) in [
+            ("訂餐廳 明晚七點 兩位", "restaurant.cancel", "zh-TW"),
+            ("cancel my restaurant booking", "restaurant.cancel", "en"),
+            ("餐廳改到明天晚上七點", "restaurant.reschedule", "zh-TW"),
+            ("レストランの予約変更、明日の7時", "restaurant.reschedule", "ja"),
+        ] {
+            let mut rig = Rig::new();
+            rig.rt.errand_checklist = open.into();
+            let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
+            let body = json!({
+                "number": "0223456789",
+                "task": task,
+                "spec": spec,
+                "lang": lang,
+                "serial": "pixel-legacy",
+                "sub_id": 1,
+                "scheduled_at": in_minutes(120),
+            });
+            codes.push(create_with(&rig.env(phones), &body).await.unwrap_err().code);
+        }
+        assert_eq!(codes, vec!["spec_mismatch", "need_reference", "need_reference", "need_reference"]);
+    }
+
+    #[tokio::test]
+    async fn checklist_bad_spec_rejects_a_non_string_and_a_long_value() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
+        let base = |spec: Value| {
+            json!({
+                "number": "0223456789",
+                "task": "訂位",
+                "spec": spec,
+                "serial": "pixel-legacy",
+                "sub_id": 1,
+                "scheduled_at": in_minutes(130),
+            })
+        };
+        let env = rig.env(phones);
+        assert_eq!(create_with(&env, &base(json!({"place": "restaurant"}))).await.unwrap_err().code, "bad_spec");
+        assert_eq!(create_with(&env, &base(json!(12))).await.unwrap_err().code, "bad_spec");
+        assert_eq!(create_with(&env, &base(json!("x".repeat(65)))).await.unwrap_err().code, "bad_spec");
+    }
+
+    #[test]
+    fn checklist_create_view_hides_popup_values() {
+        let mut each = BTreeMap::new();
+        each.insert("address".into(), "SYNTH-ADDR-9K2 路 1 號".into());
+        each.insert("birth_date".into(), "1990-01-02".into());
+        each.insert("id_number".into(), "SYNTH-ID-9K2".into());
+        let clock = CallClock::for_number_at(chrono::DateTime::parse_from_rfc3339("2026-12-20T10:00:00+08:00").unwrap(), "+886212345678", "tw");
+        let checklist = checklist::build(
+            checklist::SpecId { place: "clinic", action: "book" },
+            None,
+            "掛診所",
+            &BTreeMap::new(),
+            &each,
+            &checklist::OwnerFacts { name: "" },
+            &clock,
+            "+886212345678",
+            "tw",
+            Lang::ZhTw,
+            "2026-12-20T10:00:00+08:00",
+            None,
+        );
+        let e = Errand { id: "e-view".into(), checklist, ..Default::default() };
+        let dumped = format!("{e:?}");
+        assert!(!dumped.contains("SYNTH-ID-9K2"), "{dumped}");
+        assert!(!dumped.contains("SYNTH-ADDR-9K2"), "{dumped}");
+        assert!(!dumped.contains("1990-01-02"), "{dumped}");
+        let view = errand_json(&e).to_string();
+        assert!(!view.contains("SYNTH-ID-9K2"), "{view}");
+        assert!(!view.contains("SYNTH-ADDR-9K2"), "{view}");
+        assert!(!view.contains("1990-01-02"), "{view}");
+        assert!(view.contains("\"set\":true") || view.contains("\"set\": true"), "{view}");
+    }
+
+    #[tokio::test]
+    async fn checklist_close_drops_the_id_number_from_the_store_file() {
+        let rig = Rig::new();
+        rig.on_call("e-id");
+        let mut each = BTreeMap::new();
+        each.insert("id_number".into(), "SYNTH-ID-9K2".into());
+        let clock = CallClock::for_number_at(chrono::DateTime::parse_from_rfc3339("2026-12-20T10:00:00+08:00").unwrap(), "+886212345678", "tw");
+        let checklist = checklist::build(
+            checklist::SpecId { place: "clinic", action: "book" },
+            None,
+            "掛診所",
+            &BTreeMap::new(),
+            &each,
+            &checklist::OwnerFacts { name: "" },
+            &clock,
+            "+886212345678",
+            "tw",
+            Lang::ZhTw,
+            "2026-12-20T10:00:00+08:00",
+            None,
+        );
+        rig.store.update("e-id", |e| e.checklist = checklist);
+        let env = rig.env(vec![]);
+        after_call(&env.cb(), &rig.store, "e-id", "rec-1", "", "", false).await;
+        let saved = std::fs::read_to_string(rig.store.path()).unwrap();
+        assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
+        assert!(rig.store.get("e-id").unwrap().is_final());
     }
 
     #[tokio::test]

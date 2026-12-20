@@ -223,10 +223,10 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | `grab_min` | 可空 | 「撥到通」要打幾分鐘。1 到 120 的整數，預設 30。其他值回 `bad_grab_min`。立刻打的代打帶 `redial:true` 也能設。MCP 和聊天室的名字是 `grab_minutes`，而且只能跟指定時間一起用。 |
 | `abroad_ok` | 可空 | 跨國撥號已確認。沒確認回 `sim_other_country`。 |
 | `answers` | 可空 | 撥出前補問的答案。鍵是項目代碼（和 `note`）。只給這一筆的值（地址、生日、醫療類的證件號）只存在這一筆，不寫進設定，也不進 `note`、摘要、通知、log。 |
-| `spec` | 可空 | `place.action`，例如 `restaurant.book`。不是已知種類回 `bad_spec`。取消或改期沒有單號或原時間回 `need_reference`。 |
+| `spec` | 可空 | `place.action`，例如 `restaurant.book`。不是字串、超過 64 字、或不是已知種類回 `bad_spec`。交辦的動作跟這個欄位的動作不同回 `spec_mismatch`。取消或改期沒有原單號（`reference_no`、`booking_ref`）或明確標成原時間的值回 `need_reference`；只有新時間不算。 |
 | `follow_up_of` | 可空 | 接上一筆再打。找不到回 `not_found`。 |
 
-其他常見錯誤：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`need_reference`。緊急電話、短碼、加值付費號碼不撥。
+其他常見錯誤：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`。緊急電話、短碼、加值付費號碼不撥。
 
 有 `checklist` 時：
 
@@ -240,13 +240,13 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | `give` | 主人已給的 `{item, label, value}`。只給這一筆的值不在這裡。 |
 | `warn` | 最多兩行提醒。 |
 | `popup` | 只給這一筆、可填可不填的 `{item, label}`（地址、生日、醫療類證件號）。預設不填。不算進那三題。 |
-| `time_choices` | 只有時間沒標上午或下午時才有。`{item, candidates}`，例如 `{"item":"time","candidates":["07:00","19:00"]}`。卡片顯示兩個，請主人選。 |
+| `time_choices` | 只有時間沒標上午或下午時才有。陣列，元素是 `{item: string, candidates: string[]}`，例如 `[{"item":"time","candidates":["07:00","19:00"]}]`。卡片顯示兩個，請主人選。 |
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清單。保留最新 500 筆。還沒結束的（含指定時間）最多 50 筆。 |
 | POST | `/calls/api/errands` | 新增一筆。見上表。 |
-| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 與 `optional` 每項是 `{key, question}`。隱藏設定 `errand_checklist` 有開這一種時，同一個回應另外有 `checklist`（見下）。設定是空的或 `off`、種類不明、或規格不在清單裡時，沒有 `checklist`，其他欄位與現在相同。 |
+| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 與 `optional` 每項是 `{key, question}`。隱藏設定 `errand_checklist` 有開這一種時，同一個回應另外有 `checklist`（見下）。`missing` 與 `optional` 仍是 `{key, question}`，內容改由該規格來（缺的必問項前三題、地區選填，詢問則是題目或整句）。設定是空的或 `off`、種類不明、或規格不在清單裡時，沒有 `checklist`，其他欄位與現在相同。 |
 | GET | `/calls/api/errands/lines` | 可以選的手機與 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 刪除紀錄。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消還沒打完的。 |
