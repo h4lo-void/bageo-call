@@ -147,6 +147,10 @@ pub struct Place {
     pub usually_asked: Vec<String>,
     pub may_come_up: Vec<Situation>,
     pub sensitive_asked: Vec<Situation>,
+    /// Checklist overlay from `places/<region>.json`. Kept as JSON so a bad
+    /// value drops a key instead of the whole region. Absent on older files.
+    /// Read with [overlay_of].
+    pub checklist: Option<serde_json::Value>,
 }
 
 /// Something that may come up on the call and how to handle it.
@@ -318,6 +322,187 @@ pub fn names_owner_id(what: &str) -> bool {
 /// AI will not give. No region: never.
 pub fn asks_owner_id(region: Option<&Region>, kind: &str) -> bool {
     place(region, kind).is_some_and(|p| p.sensitive_asked.iter().any(|s| s.handle == "owner_only" && names_owner_id(&s.what)))
+}
+
+/// How often this kind of place asks for an identity number.
+///
+/// `Usually` is only a value here. Later reminder text reads it: for `clinic`
+/// it asks, before dialing, whether to give the number provided for this
+/// errand; for every other kind it says the AI will not give one. This module
+/// does not write that text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdAsked {
+    Never,
+    Sometimes,
+    Usually,
+}
+
+/// How often a deposit comes up. It never lets the AI agree to pay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DepositHabit {
+    Rare,
+    Sometimes,
+    Common,
+}
+
+/// How a name is written there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameForm {
+    AsSet,
+    FamilyFirst,
+    Kana,
+    TwoSurnames,
+    LatinAndNative,
+}
+
+/// Whether a local phone number is wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalPhone {
+    No,
+    Preferred,
+    Required,
+}
+
+/// A region's checklist overlay for one kind of place, after unknown values
+/// are dropped and a newer schema is ignored.
+///
+/// Missing keys use the plan's defaults: [IdAsked] from [asks_owner_id],
+/// deposit rare, name form as set, local phone no, and no optional adds.
+/// `derived` is true when no checklist object was applied (missing, not an
+/// object, or a schema newer than this program). `schema` is 0 in that case.
+/// A places file has no separate version; the caller that picked `region`
+/// knows which pack it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChecklistOverlay {
+    pub id_asked: IdAsked,
+    pub deposit: DepositHabit,
+    pub name_form: NameForm,
+    pub local_phone: LocalPhone,
+    /// Item ids from the allowed list, first occurrence kept.
+    pub optional_add: Vec<&'static str>,
+    pub derived: bool,
+    pub schema: u32,
+}
+
+/// The checklist overlay for `place` in `region`, for a later `resolve`.
+///
+/// Unknown enum values drop that key. A `schema` newer than this program, or
+/// a checklist that is not an object, drops the whole section. With no
+/// checklist, or a key left out, `id_asked` comes from [asks_owner_id]
+/// (`usually` when that is true, otherwise `never`). A missing `schema` on an
+/// otherwise readable object is still applied (the checker will not ship it).
+///
+/// Pass the hot-updated region ([regions]) for a pre-dial reminder, or the
+/// built-in one ([builtin_for_number]) when the value goes into a call script.
+/// This function does not choose.
+pub fn overlay_of(region: Option<&Region>, place: &str) -> ChecklistOverlay {
+    let mut out = ChecklistOverlay {
+        id_asked: derived_id_asked(region, place),
+        deposit: DepositHabit::Rare,
+        name_form: NameForm::AsSet,
+        local_phone: LocalPhone::No,
+        optional_add: Vec::new(),
+        derived: true,
+        schema: 0,
+    };
+    let Some(raw) = self::place(region, place).and_then(|p| p.checklist.as_ref()) else {
+        return out;
+    };
+    let Some(obj) = raw.as_object() else {
+        return out;
+    };
+    match obj.get("schema") {
+        None => {}
+        Some(v) => match v.as_u64() {
+            Some(s) if s > u64::from(bageo_packs::errand_spec::SCHEMA) => return out,
+            Some(_) => {}
+            None => return out,
+        },
+    }
+    out.derived = false;
+    out.schema = obj
+        .get("schema")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|s| u32::try_from(s).ok())
+        .unwrap_or(bageo_packs::errand_spec::SCHEMA);
+    if let Some(v) = obj.get("id_asked").and_then(IdAsked::parse) {
+        out.id_asked = v;
+    }
+    if let Some(v) = obj.get("deposit").and_then(DepositHabit::parse) {
+        out.deposit = v;
+    }
+    if let Some(v) = obj.get("name_form").and_then(NameForm::parse) {
+        out.name_form = v;
+    }
+    if let Some(v) = obj.get("local_phone").and_then(LocalPhone::parse) {
+        out.local_phone = v;
+    }
+    if let Some(items) = obj.get("optional_add").and_then(serde_json::Value::as_array) {
+        for item in items {
+            let Some(s) = item.as_str() else { continue };
+            if let Some(id) = bageo_packs::errand_spec::OVERLAY_OPTIONAL_ADD.iter().copied().find(|id| *id == s) {
+                if !out.optional_add.contains(&id) {
+                    out.optional_add.push(id);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn derived_id_asked(region: Option<&Region>, place: &str) -> IdAsked {
+    if asks_owner_id(region, place) { IdAsked::Usually } else { IdAsked::Never }
+}
+
+fn one_of<'a>(v: &serde_json::Value, allowed: &'a [&str]) -> Option<&'a str> {
+    let s = v.as_str()?;
+    allowed.iter().copied().find(|a| *a == s)
+}
+
+impl IdAsked {
+    fn parse(v: &serde_json::Value) -> Option<Self> {
+        match one_of(v, &bageo_packs::errand_spec::OVERLAY_ID_ASKED)? {
+            "never" => Some(Self::Never),
+            "sometimes" => Some(Self::Sometimes),
+            "usually" => Some(Self::Usually),
+            _ => None,
+        }
+    }
+}
+
+impl DepositHabit {
+    fn parse(v: &serde_json::Value) -> Option<Self> {
+        match one_of(v, &bageo_packs::errand_spec::OVERLAY_DEPOSIT)? {
+            "rare" => Some(Self::Rare),
+            "sometimes" => Some(Self::Sometimes),
+            "common" => Some(Self::Common),
+            _ => None,
+        }
+    }
+}
+
+impl NameForm {
+    fn parse(v: &serde_json::Value) -> Option<Self> {
+        match one_of(v, &bageo_packs::errand_spec::OVERLAY_NAME_FORM)? {
+            "as_set" => Some(Self::AsSet),
+            "family_first" => Some(Self::FamilyFirst),
+            "kana" => Some(Self::Kana),
+            "two_surnames" => Some(Self::TwoSurnames),
+            "latin_and_native" => Some(Self::LatinAndNative),
+            _ => None,
+        }
+    }
+}
+
+impl LocalPhone {
+    fn parse(v: &serde_json::Value) -> Option<Self> {
+        match one_of(v, &bageo_packs::errand_spec::OVERLAY_LOCAL_PHONE)? {
+            "no" => Some(Self::No),
+            "preferred" => Some(Self::Preferred),
+            "required" => Some(Self::Required),
+            _ => None,
+        }
+    }
 }
 
 /// Worth a word to the owner before dialing even when nothing is missing:
@@ -1186,5 +1371,111 @@ mod tests {
         let mut expected = std::collections::BTreeMap::new();
         expected.insert("OWNER_ID_WORDS".to_string(), crate::core_pack::export::entry(&OLD));
         assert_eq!(crate::core_pack::export::render(&expected), file);
+    }
+
+    fn region_of(kind: &str, checklist: Option<Value>, asks_id: bool) -> Region {
+        let mut place = Place { checklist, ..Place::default() };
+        if asks_id {
+            place.sensitive_asked.push(Situation { what: "id number".into(), handle: "owner_only".into() });
+        }
+        let mut region = Region { region: "zz".into(), ..Region::default() };
+        region.types.insert(kind.to_string(), place);
+        region
+    }
+
+    /// No checklist: defaults, and `id_asked` from [asks_owner_id]. A readable
+    /// overlay is kept; an unknown value drops that key; a newer schema drops
+    /// the section. `usually` on clinic is the value only, not reminder text.
+    #[test]
+    fn checklist_overlay_reads_defaults_and_drops_bad_values() {
+        let plain = region_of("restaurant", None, false);
+        let o = overlay_of(Some(&plain), "restaurant");
+        assert!(o.derived && o.schema == 0);
+        assert_eq!(o.id_asked, IdAsked::Never);
+        assert_eq!(o.deposit, DepositHabit::Rare);
+        assert_eq!(o.name_form, NameForm::AsSet);
+        assert_eq!(o.local_phone, LocalPhone::No);
+        assert!(o.optional_add.is_empty());
+
+        let derived = region_of("clinic", None, true);
+        assert!(asks_owner_id(Some(&derived), "clinic"));
+        assert_eq!(overlay_of(Some(&derived), "clinic").id_asked, IdAsked::Usually);
+        assert_eq!(overlay_of(None, "clinic").id_asked, IdAsked::Never);
+
+        let read = region_of(
+            "restaurant",
+            Some(serde_json::json!({
+                "schema": 1,
+                "id_asked": "sometimes",
+                "deposit": "common",
+                "name_form": "kana",
+                "local_phone": "preferred",
+                "optional_add": ["name_kana", "email", "name_kana"]
+            })),
+            false,
+        );
+        let o = overlay_of(Some(&read), "restaurant");
+        assert!(!o.derived && o.schema == 1);
+        assert_eq!(o.id_asked, IdAsked::Sometimes);
+        assert_eq!(o.deposit, DepositHabit::Common);
+        assert_eq!(o.name_form, NameForm::Kana);
+        assert_eq!(o.local_phone, LocalPhone::Preferred);
+        assert_eq!(o.optional_add, ["name_kana", "email"]);
+
+        // Unknown value drops that key (id_asked falls back to the derivation).
+        // An item not on the list is left out. The other keys stay.
+        let dropped = region_of(
+            "restaurant",
+            Some(serde_json::json!({
+                "schema": 1,
+                "id_asked": "always",
+                "deposit": "common",
+                "optional_add": ["time", "allergy"],
+                "note": "x"
+            })),
+            false,
+        );
+        let o = overlay_of(Some(&dropped), "restaurant");
+        assert!(!o.derived);
+        assert_eq!(o.id_asked, IdAsked::Never);
+        assert_eq!(o.deposit, DepositHabit::Common);
+        assert_eq!(o.name_form, NameForm::AsSet);
+        assert_eq!(o.optional_add, ["allergy"]);
+
+        // A schema newer than this program drops the whole section.
+        let newer = region_of("clinic", Some(serde_json::json!({"schema": 9, "id_asked": "never", "deposit": "common"})), true);
+        let o = overlay_of(Some(&newer), "clinic");
+        assert!(o.derived && o.schema == 0);
+        assert_eq!(o.id_asked, IdAsked::Usually);
+        assert_eq!(o.deposit, DepositHabit::Rare);
+
+        // Not an object: same as missing. The rest of the place still reads.
+        let raw = serde_json::json!({
+            "region": "zz",
+            "types": { "clinic": { "must_have": ["time"], "checklist": "no" } }
+        });
+        let region: Region = serde_json::from_value(raw).unwrap();
+        assert_eq!(region.types["clinic"].must_have, ["time"]);
+        assert!(overlay_of(Some(&region), "clinic").derived);
+
+        // Clinic `usually` is stored as the value. This ticket writes no reminder text.
+        let clinic = region_of("clinic", Some(serde_json::json!({"schema": 1, "id_asked": "usually"})), false);
+        assert_eq!(overlay_of(Some(&clinic), "clinic").id_asked, IdAsked::Usually);
+    }
+
+    #[test]
+    fn checklist_overlay_builtin_regions_without_a_checklist_derive() {
+        for r in regions() {
+            for kind in TYPES {
+                let o = overlay_of(Some(&r), kind);
+                if r.types.get(kind).and_then(|p| p.checklist.as_ref()).is_none() {
+                    assert!(o.derived, "{} {kind}", r.region);
+                    let want = if asks_owner_id(Some(&r), kind) { IdAsked::Usually } else { IdAsked::Never };
+                    assert_eq!(o.id_asked, want, "{} {kind}", r.region);
+                    assert_eq!(o.deposit, DepositHabit::Rare);
+                    assert!(o.optional_add.is_empty());
+                }
+            }
+        }
     }
 }
