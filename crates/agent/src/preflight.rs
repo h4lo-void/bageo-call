@@ -1513,7 +1513,17 @@ pub struct Answer {
 }
 
 pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
-    let task: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    request_body_for(task, l, known, lang, &[])
+}
+
+/// [request_body], plus the checklist codes the model may pick when `specs`
+/// is not empty. An empty list is that request unchanged: the checklist is
+/// off, and the task is not rewritten. A non-empty list redacts a birthday,
+/// an address, an id number and a phone from the task before it is sent, and
+/// adds the `spec` field the model must fill from the list.
+pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang, specs: &[&str]) -> Value {
+    let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    let task = if specs.is_empty() { raw } else { redact_for_model(&raw) };
     let place = match known.region.as_deref() {
         Some(r) => format!("The number called is in {} ({}).", r.region_name, r.countries.join(", ")),
         None => "The number called is in no region with local notes: use the general needs below.".to_string(),
@@ -1532,7 +1542,7 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
     );
     let mut types: Vec<&str> = crate::place_habits::TYPES.to_vec();
     types.push("contact");
-    json!({
+    let mut body = json!({
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT.get()}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {
@@ -1550,7 +1560,235 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
                 "required": ["type", "missing", "note"]
             }
         }
-    })
+    });
+    if specs.is_empty() {
+        return body;
+    }
+    if let Some(text) = body["contents"][0]["parts"][0]["text"].as_str() {
+        let extra = format!("\n\nChecklist spec codes to choose from, or an empty string if none fits: {}.", specs.join(", "));
+        body["contents"][0]["parts"][0]["text"] = Value::String(format!("{text}{extra}"));
+    }
+    let mut enums = vec![""];
+    enums.extend(specs.iter().copied());
+    body["generationConfig"]["responseSchema"]["properties"]["spec"] = json!({"type": "STRING", "enum": enums});
+    body
+}
+
+/// The task with a birthday, an address, an id number and a phone taken out,
+/// so a checklist model request does not carry them. A reservation time is
+/// left: a date is removed only next to a birthday word, and a short number
+/// is not a phone.
+pub(crate) fn redact_for_model(task: &str) -> String {
+    let task = mask_phones(task);
+    let task = mask_ids(&task);
+    let task = mask_after(&task, BIRTH_KEYS, date_tail);
+    let task = mask_after(&task, ADDR_KEYS, clause_tail);
+    mask_after(&task, ID_KEYS, token_tail)
+}
+
+const BIRTH_KEYS: &[&str] = &[
+    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "생일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
+];
+const ADDR_KEYS: &[&str] = &["地址", "住址", "address", "住所", "주소", "dirección", "adresse", "endereço", "عنوان", "адрес", "ที่อยู่", "पता", "địa chỉ", "alamat"];
+const ID_KEYS: &[&str] = &["證件號", "证件号", "證件", "证件", "身分證", "身份证", "護照", "护照", "passport", "id number", "マイナンバー", "주민등록"];
+
+fn mask_phones(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if !phone_digit(chars[i]) && chars[i] != '+' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        let mut groups = Vec::new();
+        let mut cur = 0usize;
+        while j < chars.len() && (phone_digit(chars[j]) || phone_sep(chars[j])) {
+            if phone_digit(chars[j]) {
+                cur += 1;
+            } else if cur > 0 {
+                groups.push(cur);
+                cur = 0;
+            }
+            j += 1;
+        }
+        if cur > 0 {
+            groups.push(cur);
+        }
+        let digits: usize = groups.iter().sum();
+        let date = matches!(groups.as_slice(), [4, 2, 2] | [2, 2, 4]);
+        if (8..=15).contains(&digits) && !date {
+            blank[start..j].fill(true);
+        }
+        i = j.max(start + 1);
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+fn phone_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
+}
+
+fn phone_sep(c: char) -> bool {
+    matches!(c, ' ' | '-' | '(' | ')' | '.' | '+' | '－' | '．' | '（' | '）')
+}
+
+fn mask_ids(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i + 10 <= chars.len() {
+        let letter = chars[i].is_ascii_alphabetic();
+        let marker = chars[i + 1] == '1' || chars[i + 1] == '2';
+        let rest = (2..10).all(|k| chars[i + k].is_ascii_digit());
+        let before = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
+        let after = i + 10 == chars.len() || !chars[i + 10].is_ascii_alphanumeric();
+        if letter && marker && rest && before && after {
+            blank[i..i + 10].fill(true);
+            i += 10;
+            continue;
+        }
+        i += 1;
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+fn mask_after(s: &str, keys: &[&str], tail: fn(&str) -> usize) -> String {
+    let mut out = s.to_string();
+    for _ in 0..16 {
+        let Some((at, key_len, take)) = find_span(&out, keys, tail) else {
+            break;
+        };
+        out.replace_range(at..at + key_len + take, "…");
+    }
+    out
+}
+
+fn find_span(s: &str, keys: &[&str], tail: fn(&str) -> usize) -> Option<(usize, usize, usize)> {
+    let lower = s.to_ascii_lowercase();
+    let mut best: Option<(usize, usize)> = None;
+    for key in keys {
+        let found = if key.is_ascii() {
+            lower.find(&key.to_ascii_lowercase()).map(|i| (i, key.len()))
+        } else {
+            s.find(key).map(|i| (i, key.len()))
+        };
+        if let Some(hit) = found {
+            if best.is_none_or(|b| hit.0 < b.0) {
+                best = Some(hit);
+            }
+        }
+    }
+    let (at, key_len) = best?;
+    let take = tail(&s[at + key_len..]);
+    Some((at, key_len, take))
+}
+
+fn date_tail(after: &str) -> usize {
+    let mut n = 0;
+    let mut started = false;
+    for c in after.chars() {
+        if !started && (c.is_whitespace() || c == ':' || c == '：') {
+            n += c.len_utf8();
+            continue;
+        }
+        let date_char = c.is_ascii_digit() || c.is_ascii_alphabetic() || matches!(c, '-' | '/' | '年' | '月' | '日' | ' ');
+        if date_char && n < 40 {
+            started = true;
+            n += c.len_utf8();
+            continue;
+        }
+        break;
+    }
+    n
+}
+
+fn clause_tail(after: &str) -> usize {
+    let mut n = 0;
+    let mut started = false;
+    for c in after.chars() {
+        if !started && (c.is_whitespace() || c == ':' || c == '：') {
+            n += c.len_utf8();
+            continue;
+        }
+        if matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '\n' | ';' | '；' | '，' | ',') {
+            break;
+        }
+        if n >= 48 {
+            break;
+        }
+        started = true;
+        n += c.len_utf8();
+    }
+    n
+}
+
+fn token_tail(after: &str) -> usize {
+    let mut n = 0;
+    let mut started = false;
+    for c in after.chars() {
+        if !started && (c.is_whitespace() || c == ':' || c == '：') {
+            n += c.len_utf8();
+            continue;
+        }
+        if c.is_ascii_alphanumeric() {
+            started = true;
+            n += c.len_utf8();
+            continue;
+        }
+        break;
+    }
+    n
+}
+
+/// The `spec` code in a generateContent body, if the model wrote one.
+pub(crate) fn spec_code_of(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    let text: String = v
+        .pointer("/candidates/0/content/parts")?
+        .as_array()?
+        .iter()
+        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect();
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    if end <= start {
+        return None;
+    }
+    let answer: Value = serde_json::from_str(&text[start..=end]).ok()?;
+    let spec = answer.get("spec")?.as_str()?.trim();
+    if spec.is_empty() { None } else { Some(spec.to_string()) }
+}
+
+/// The spec code from one generateContent call, or [None] on timeout, a
+/// refused connection, or an answer that does not name one. `specs` empty:
+/// no call. The literal read does not wait on this.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn model_spec_code(
+    http: &Client,
+    base: &str,
+    key: &str,
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> Option<String> {
+    if specs.is_empty() || key.trim().is_empty() {
+        return None;
+    }
+    let call = async {
+        let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+        let resp = http.post(&url).header("x-goog-api-key", key).json(&request_body_for(task, l, known, lang, specs)).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        spec_code_of(&resp.text().await.ok()?)
+    };
+    tokio::time::timeout(limit, call).await.ok().flatten()
 }
 
 /// One clean line of at most [LOCAL_NOTE_MAX_CHARS] characters.
@@ -1614,7 +1852,9 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
     let resp = http
         .post(&url)
         .header("x-goog-api-key", key)
-        .json(&request_body(task, l, known, lang))
+        // Checklist specs are not open on this path (the setting is read by the
+        // next ticket). An empty list is [request_body], so the answer is unchanged.
+        .json(&request_body_for(task, l, known, lang, &[]))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("preflight request: {}", e.without_url()))?;
@@ -2264,6 +2504,10 @@ mod tests {
         assert!(cut.chars().count() <= LOCAL_NOTE_MAX_CHARS && cut.ends_with('…') && !cut.contains(" num…"), "{cut}");
         assert_eq!(question_for(Lang::ZhTw, "party", "transport"), "幾位？（幾大幾小）");
         assert_eq!(question_for(Lang::ZhTw, "party", "restaurant"), "幾位用餐？（幾大幾小）");
+        // Checklist off: the request is the one above, and the response has no spec.
+        let off = request_body_for("訂餐廳", &local("訂餐廳"), &none, Lang::ZhTw, &[]);
+        assert_eq!(body.to_string(), off.to_string());
+        assert!(body["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"contact","missing":["time"]}"#), &none).map(|a| a.missing), Some(vec![]));
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"cooking","missing":[]}"#), &none), None);
         // The owner's name is the booking name, but not where whose matter it is counts.
@@ -2273,6 +2517,28 @@ mod tests {
         let hk = Known { owner_named: true, region: crate::place_habits::for_country("hk") };
         let ride = parse_answer(&gemini_json(r#"{"type":"transport","missing":["name","phone"]}"#), &hk).unwrap();
         assert_eq!(ride.missing, ["name", "phone"]);
+    }
+
+    /// The checklist flag is off (no spec list). The model request and the
+    /// verdict the console reads stay the ones this look already returned.
+    #[tokio::test]
+    async fn the_preflight_response_is_unchanged_when_the_checklist_is_off() {
+        let task = "Book a table at Luigi's tomorrow, 7 pm";
+        let known = Known { owner_named: false, region: crate::place_habits::for_country("us") };
+        let l = local_with(task, &known);
+        let plain = request_body(task, &l, &known, Lang::En);
+        let off = request_body_for(task, &l, &known, Lang::En, &[]);
+        assert_eq!(plain.to_string(), off.to_string());
+        assert!(plain["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
+        let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":["party"],"note":"Busy."}"#)).await;
+        let v = check(&Client::new(), &base, "key", task, &known, Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!((v.source, v.kind, v.place.as_str(), v.missing.clone(), v.note.as_str()), ("model", Kind::Restaurant, "restaurant", vec!["party"], "Busy."));
+        let response = json!({
+            "ok": true, "kind": v.kind.as_str(), "type": v.place, "missing": v.missing, "note": v.note,
+            "remind": v.remind, "source": v.source, "unverified": v.unverified,
+        });
+        let text = response.to_string();
+        assert!(!text.contains("checklist") && !text.contains("\"spec\""));
     }
 
     #[test]
