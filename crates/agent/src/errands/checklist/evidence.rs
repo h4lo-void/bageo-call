@@ -269,6 +269,10 @@ fn spans(low: &str, w: &str) -> Vec<(usize, usize)> {
     let (Some(first), Some(last)) = (w.chars().next(), w.chars().last()) else {
         return Vec::new();
     };
+    // Most words of a list are not in a line: a look for their first letter is cheaper.
+    if !low.contains(first) {
+        return Vec::new();
+    }
     low.match_indices(w)
         .filter(|(i, _)| {
             let before = low[..*i].chars().next_back();
@@ -287,7 +291,16 @@ fn opens_with(t: &str, w: &str) -> bool {
 type Table = [(&'static str, &'static [&'static str])];
 
 fn spans_of(low: &str, words: impl Iterator<Item = &'static str>) -> Vec<(usize, usize)> {
-    words.flat_map(|w| spans(low, &w.to_lowercase())).collect()
+    words.flat_map(|w| spans(low, &lower(w))).collect()
+}
+
+/// `w` in lower case; no copy when it already is (most words of the lists).
+fn lower(w: &str) -> std::borrow::Cow<'_, str> {
+    let same = w.chars().all(|c| {
+        let mut l = c.to_lowercase();
+        l.next() == Some(c) && l.next().is_none()
+    });
+    if same { std::borrow::Cow::Borrowed(w) } else { std::borrow::Cow::Owned(w.to_lowercase()) }
 }
 
 fn every(table: &Table) -> impl Iterator<Item = &'static str> + '_ {
@@ -333,6 +346,61 @@ fn ack_only(text: &str) -> bool {
 /// acknowledgements only.
 fn ai_filler(text: &str) -> bool {
     fold(text).chars().count() <= 3 || ack_only(text)
+}
+
+// ---------------------------------------------------------------- lines read before
+
+/// What a line was read as, kept by a hash of its words and of what it was
+/// read with (never the words): the attempt's lines are read again after
+/// every turn, and a line reads the same each time.
+type Memo<T> = std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, T>>>;
+
+/// Lines kept per kind of reading, at most; then they are read anew.
+const MEMO_MAX: usize = 8192;
+
+static CUES: Memo<Cues> = std::sync::LazyLock::new(Default::default);
+static SAID: Memo<Said> = std::sync::LazyLock::new(Default::default);
+static QUESTIONS: Memo<bool> = std::sync::LazyLock::new(Default::default);
+
+fn memo_key(text: &str, with: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(text, &mut h);
+    std::hash::Hash::hash(&with, &mut h);
+    h.finish()
+}
+
+fn memo<T: Clone>(m: &Memo<T>, key: u64, read: impl FnOnce() -> T) -> T {
+    if let Some(v) = m.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return v.clone();
+    }
+    let v = read();
+    let mut kept = m.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() >= MEMO_MAX {
+        kept.clear();
+    }
+    kept.insert(key, v.clone());
+    v
+}
+
+/// [cues], read once per line, language and act.
+fn cues_kept(text: &str, lang: Lang, act: Act) -> Cues {
+    memo(&CUES, memo_key(text, (lang.code(), act as u8)), || cues(text, lang, act))
+}
+
+/// [is_question], read once per text.
+fn is_question_kept(text: &str) -> bool {
+    memo(&QUESTIONS, memo_key(text, ()), || is_question(text))
+}
+
+/// `quote` cut into its parts ("…"), each folded, for [said_in_folded].
+fn quote_parts(quote: &str) -> Vec<String> {
+    quote.split(['…', '⋯']).flat_map(|p| p.split("...")).map(fold).filter(|p| !p.is_empty()).collect()
+}
+
+/// [said_in] with the quote's parts and the text already folded.
+fn said_in_folded(parts: &[String], folded: &str) -> bool {
+    !parts.is_empty() && parts.iter().all(|p| folded.contains(p.as_str()))
 }
 
 // ---------------------------------------------------------------- numbers
@@ -1033,6 +1101,7 @@ impl Act {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Cues {
     /// A yes that commits to the act: see the module docs.
     yes: bool,
@@ -1540,6 +1609,7 @@ fn ref_tokens(low: &str) -> Vec<String> {
 // ---------------------------------------------------------------- plans
 
 /// What a line says: its times, its other numbers and its day.
+#[derive(Clone)]
 struct Said {
     clocks: Vec<Clock>,
     rest: Vec<u64>,
@@ -1716,7 +1786,12 @@ impl Walk {
         self
     }
 
+    /// [Walk::said_now], once per line, language and day it is read from.
     fn said(&self, text: &str) -> Said {
+        memo(&SAID, memo_key(text, (self.lang.code(), self.today)), || self.said_now(text))
+    }
+
+    fn said_now(&self, text: &str) -> Said {
         let low = norm_text(text);
         let nums = nums_at(&low, self.lang);
         let (mut clocks, used) = clocks_of(&low, &nums, self.lang);
@@ -1957,7 +2032,7 @@ impl Walk {
 
     /// Reads their turn. True when they named payment terms.
     fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>, terms_taken: bool) -> bool {
-        let k = cues(text, self.lang, self.act);
+        let k = cues_kept(text, self.lang, self.act);
         if k.filler {
             // §14.0: a bare "好", "OK" to a plan is heard, never taken; the plan stays put to them.
             if let Some(p) = pending.as_ref() {
@@ -2178,10 +2253,11 @@ fn theirs_at(item: &ItemState, t: Option<(u32, u32)>) -> Val {
 // ---------------------------------------------------------------- the model's reports
 
 fn apply_notes(c: &mut Checklist, evs: &[Ev], lang: Lang, once: Option<&Note>) {
-    let theirs: Vec<(u64, &str)> = evs
+    // Their turns folded once, not once per report.
+    let theirs: Vec<(u64, &str, String)> = evs
         .iter()
         .filter_map(|e| match e {
-            Ev::Them(seq, t) => Some((*seq, t.as_str())),
+            Ev::Them(seq, t) => Some((*seq, t.as_str(), fold(t))),
             Ev::Ai(..) => None,
         })
         .collect();
@@ -2200,7 +2276,7 @@ fn apply_notes(c: &mut Checklist, evs: &[Ev], lang: Lang, once: Option<&Note>) {
     }
 }
 
-fn apply_note(c: &mut Checklist, n: &Note, theirs: &[(u64, &str)], ai: &[&str], commit: Option<&str>, lang: Lang) {
+fn apply_note(c: &mut Checklist, n: &Note, theirs: &[(u64, &str, String)], ai: &[&str], commit: Option<&str>, lang: Lang) {
     let Some(item) = c.item(&n.item) else { return };
     let (role, state, ty) = (item.role, item.state, item.ty);
     if n.event == "i_gave" {
@@ -2215,11 +2291,14 @@ fn apply_note(c: &mut Checklist, n: &Note, theirs: &[(u64, &str)], ai: &[&str], 
         return;
     }
     let words = n.their_words.trim();
-    if words.is_empty() || is_question(words) {
+    if words.is_empty() || is_question_kept(words) {
         return;
     }
     // Their words, said in this attempt, as an answer and not a question back.
-    let Some((seq, part)) = theirs.iter().find_map(|(seq, t)| answer_in(words, t).map(|p| (*seq, p))) else { return };
+    let parts = quote_parts(words);
+    let Some((seq, part)) = theirs.iter().filter(|(_, _, f)| said_in_folded(&parts, f)).find_map(|(seq, t, _)| answer_in(words, t).map(|p| (*seq, p))) else {
+        return;
+    };
     if state != State::Open {
         return;
     }
