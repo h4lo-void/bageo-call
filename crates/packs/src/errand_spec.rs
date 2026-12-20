@@ -213,6 +213,10 @@ pub struct MergedDone {
     pub calendar: bool,
 }
 
+/// SHA-256 of [content_digest] for the specs shipped with this version.
+/// A change to `data/errands` must update `items.json`'s `version` and this.
+pub const SPEC_DIGEST: &str = "5a83da62459fdfc37d15329c87f1852f645c841826091a14fa1ddc877a2837d8";
+
 /// The checked source tree: ready to be written as the three tables.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecTree {
@@ -223,6 +227,38 @@ pub struct SpecTree {
     pub actions: BTreeMap<String, Value>,
     /// Place → the kind file.
     pub kinds: BTreeMap<String, Value>,
+}
+
+/// SHA-256 of the checked tree: items, actions and kinds, each in order
+/// (maps are sorted by key). Spacing in the source files does not count.
+/// A content change changes this even when `version` was left as it was.
+pub fn content_digest(tree: &SpecTree) -> String {
+    let mut buf = Vec::new();
+    put(&mut buf, "items");
+    put(&mut buf, &tree.schema.to_string());
+    put(&mut buf, &tree.version.to_string());
+    for (id, def) in &tree.items {
+        put(&mut buf, id);
+        put(&mut buf, &def.ty);
+        put(&mut buf, &def.share);
+        put(&mut buf, &def.model);
+    }
+    put(&mut buf, "actions");
+    for (name, value) in &tree.actions {
+        put(&mut buf, name);
+        put(&mut buf, &serde_json::to_string(value).unwrap_or_default());
+    }
+    put(&mut buf, "kinds");
+    for (place, value) in &tree.kinds {
+        put(&mut buf, place);
+        put(&mut buf, &serde_json::to_string(value).unwrap_or_default());
+    }
+    crate::sha256_hex(&buf)
+}
+
+fn put(buf: &mut Vec<u8>, part: &str) {
+    buf.extend_from_slice(&(part.len() as u64).to_le_bytes());
+    buf.extend_from_slice(part.as_bytes());
 }
 
 /// The 49 `(place, action)` pairs.
@@ -816,7 +852,6 @@ mod tests {
         assert_eq!(tree.version, 2026122001);
         assert_eq!(tree.actions.len(), 8);
         assert!(tree.kinds.contains_key("restaurant"));
-        assert!(!tree.kinds.contains_key("clinic"), "later batches add the other kind files");
         let kind = tree.kinds["restaurant"]["actions"].as_object().unwrap();
         let (items, done) = merge_spec(&tree.actions["book"], &kind["book"]).unwrap();
         assert!(items.iter().any(|i| i.id == "party" && i.role == "request" && i.need == "before_dial" && i.order == 2));
@@ -827,6 +862,12 @@ mod tests {
         let party = items.iter().find(|i| i.id == "party").unwrap();
         assert_eq!(party.role, "give");
         assert_eq!(party.need, "if_asked");
+    }
+
+    #[test]
+    fn the_spec_files_match_their_digest() {
+        let digest = content_digest(&tree());
+        assert_eq!(digest, SPEC_DIGEST, "errand specs changed: set items.json version and SPEC_DIGEST to {digest}");
     }
 
     #[test]
