@@ -101,7 +101,7 @@ use crate::tasks::{TaskRecord, TaskStatus};
 
 use command::{Action, CallQuery, Only, Parsed};
 use confirm::{Confirmations, Job};
-use words::{words, Words};
+use words::{for_lang, Words};
 
 /// The environment's Telegram bot (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID), as
 /// the notifications name it.
@@ -695,7 +695,7 @@ impl Controller {
             warn!(chat = grant.chat.as_str(), "chat over its messages-per-minute limit: no answer");
             return None;
         }
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let out = match &m.body {
             Body::Button(data) => self.on_button(&rt, &grant.chat, m, data, w).await?,
             Body::Text(text) => self.on_text(&rt, &grant.chat, m, text, w).await?,
@@ -955,7 +955,7 @@ impl Controller {
         if !self.limits.allow_message(&key, per_minute) {
             return Err(ApiRefused::TooMany);
         }
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         if caller == ApiCaller::Mcp {
             let out = self.mcp_text(&rt, text, w).await;
             return Ok(self.scrub(&rt, out));
@@ -993,7 +993,7 @@ impl Controller {
         if !self.limits.allow_message(&key, rt.control_commands_per_minute) {
             return Err(ApiRefused::TooMany);
         }
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let o = self.settle(&rt, &key, sender, Some(code.trim()), yes).await;
         Ok(self.scrub(&rt, reply(&o, w)))
     }
@@ -1715,7 +1715,7 @@ impl Controller {
         // Each request counts, answered or not: a client cannot flood the
         // owner's chats with cards.
         self.limits.note_errand(origin);
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let ask = words::ask_errand(w, &who, &number, &task);
         let known = errand_known(&now.rt, &number);
         let gaps = crate::preflight::chat_gaps(&task, &known);
@@ -1797,7 +1797,7 @@ impl Controller {
         if !self.limits.action_room(crate::mcp::MCP_CHAT, cap) {
             return Outcome::TooMany { limit: cap };
         }
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let (job, summary) = match self.prepare(rt, crate::mcp::MCP_CHAT, action, w).await {
             Ok(pair) => pair,
             Err(o) => return o,
@@ -1851,7 +1851,7 @@ impl Controller {
         if chats.is_empty() || self.pushes.receiver_count() == 0 {
             return false;
         }
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         // A translated question comes again, with the words the AI asked in under it.
         let asked = if q.original.trim().is_empty() { String::new() } else { format!("\n{}", q.original.trim()) };
         // Its own line, in the owner's language, so a right-to-left question does not swallow the mark.
@@ -2299,7 +2299,7 @@ mod p1_11_tests {
         let rig = LocalRig::new();
         let c = Controller::new(rig.state.clone());
         let chat_key = access::chat_key(ENV_TELEGRAM, "42");
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let body = json!({"number": "0912345678", "task": "訂位", "preflight_gaps": true, CARD_KEY: ["打給 0912345678：訂位", ""]});
         let old = c.confirms.ask(&chat_key, confirm::ANY_SENDER, Job::Errand { body }).unwrap();
         let out = c.handle(&reply_msg("不要打了")).await.unwrap();
@@ -2332,7 +2332,7 @@ mod p1_11_tests {
         let rig = LocalRig::new();
         let c = Controller::new(rig.state.clone());
         let api_chat = "api|42";
-        let w = words(locale::notify_lang());
+        let w = for_lang(locale::notify_lang());
         let card = confirm_card(&c.confirms.ask(api_chat, "42", Job::Decide { task_id: "t-api".into(), confirm: false }).unwrap(), "x".into(), w);
         let code = confirm_code_of(&card).unwrap();
         assert!(c.confirms.has_live_owner(api_chat), "the chat waits on it");
