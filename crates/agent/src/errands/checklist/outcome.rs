@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::locale::{self, Lang};
 
+use super::evidence::{Line, Side};
 use super::parse::Val;
 use super::state::{Checklist, ItemState, State, SCHEMA};
 use super::{Need, Role, Share, ValueType};
@@ -122,7 +123,9 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     let refused = c.items.iter().any(|i| i.state == State::Declined && (i.role == Role::Request || Some(i.id.as_str()) == commit));
     let offered = matches!(state("alt_offer"), Some(State::Heard | State::Asked | State::Decided));
     if refused && !offered && !committed {
-        k.reason = text(lang, "ek_out_full");
+        // "Full" is a booking's word; a cancel, a hold or a repair is just turned down.
+        let action = c.spec.rsplit('.').next().unwrap_or("");
+        k.reason = text(lang, if matches!(action, "book" | "reschedule") { "ek_out_full" } else { "ek_out_refused" });
         return k;
     }
     // 2b: only through their website or app.
@@ -135,8 +138,9 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
             }
         }
     }
-    // 3: waits on the owner.
-    let decide = c.items.iter().any(|i| i.role == Role::Decide && matches!(i.state, State::Asked | State::Heard));
+    // 3: waits on the owner: a choice heard, or any question to the owner
+    // still unanswered (a request item's included).
+    let decide = k.lines.iter().any(|l| l.status == DECIDE);
     let missing = k.lines.iter().any(|l| l.status == MISSING);
     let blocked = !c.blocked.is_empty() && !committed;
     let offer_unanswered = state("alt_offer") == Some(State::Decided) && !committed;
@@ -166,7 +170,9 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     k
 }
 
-/// Rule 4 of [compute]: the spec's `done` holds.
+/// Rule 4 of [compute]: the spec's `done` holds. Every accept group holds,
+/// one of its items being enough (`[["reference_no", "orig_time"]]`); an
+/// item the checklist does not have holds nothing.
 fn done_holds(c: &Checklist, commit: Option<&str>, committed: bool) -> bool {
     let d = &c.done;
     if d.accept.is_empty() && d.heard.is_empty() {
@@ -174,10 +180,10 @@ fn done_holds(c: &Checklist, commit: Option<&str>, committed: bool) -> bool {
     }
     let state = |id: &str| c.item(id).map(|i| i.state);
     let said = |id: &str| matches!(state(id), Some(State::Heard | State::Confirmed));
+    let holds = |id: &String| c.item(id).is_some_and(|i| i.role != Role::Request || i.state == State::Confirmed);
     let accept = d.accept.is_empty()
         || d.or_heard.iter().any(|id| said(id))
-        || ((commit.is_none() || committed)
-            && d.accept.iter().flatten().all(|id| c.item(id).is_none_or(|i| i.role != Role::Request || i.state == State::Confirmed)));
+        || ((commit.is_none() || committed) && d.accept.iter().all(|group| group.iter().any(holds)));
     // An answer counts when there was a question for it.
     let asked: Vec<&String> = d.heard.iter().filter(|id| c.item(id).is_some_and(|i| i.owner.is_some() || i.state != State::Open)).collect();
     let heard = d.heard.is_empty() || (!asked.is_empty() && asked.iter().all(|id| said(id)));
@@ -213,6 +219,10 @@ fn lines_of(c: &Checklist, lang: Lang, w: &Where<'_>) -> Vec<CheckLine> {
         };
         out.push(CheckLine { item: i.id.clone(), label: item_label(lang, &i.id), value, status: status.to_string(), state: i.state.name().to_string() });
     }
+    // With their yes all the same, a refused detail held nothing up: nothing is missing.
+    if commit.is_some_and(|id| c.item(id).is_some_and(|i| i.state == State::Confirmed)) {
+        return out;
+    }
     for b in &c.blocked {
         let item = match b.code.as_str() {
             "blocked_card" => "card",
@@ -247,12 +257,23 @@ fn value_of(c: &Checklist, i: &ItemState, lang: Lang, w: &Where<'_>) -> String {
 fn wall_time(v: &Val, w: &Where<'_>) -> Option<(NaiveDateTime, Option<chrono::FixedOffset>)> {
     let local = v.norm.as_str().or_else(|| v.norm.get("local").and_then(Value::as_str))?;
     let at = NaiveDateTime::parse_from_str(local.trim(), "%Y-%m-%dT%H:%M").ok()?;
-    let t = chrono::Utc.from_utc_datetime(&at).timestamp();
-    let off = match v.norm.get("tz").and_then(Value::as_str) {
-        Some(tz) => crate::errands::zone_offset(tz, w.number, w.home, t),
-        None => None,
-    };
+    let off = v.norm.get("tz").and_then(Value::as_str).and_then(|tz| local_offset(&at, |t| crate::errands::zone_offset(tz, w.number, w.home, t)));
     Some((at, off))
+}
+
+/// The offset of a zone (`at_utc`: its offset at a UTC second) at the wall
+/// time `at`. The wall time read as UTC is off by the offset itself, which
+/// lands on the other side of a clock change for a few hours around one: the
+/// offset there is looked up again at the moment it gives, and kept when
+/// the wall time read with it gives that same offset.
+fn local_offset(at: &NaiveDateTime, at_utc: impl Fn(i64) -> Option<chrono::FixedOffset>) -> Option<chrono::FixedOffset> {
+    let wall = chrono::Utc.from_utc_datetime(at).timestamp();
+    let first = at_utc(wall)?;
+    let second = at_utc(wall - i64::from(first.local_minus_utc()))?;
+    if second == first {
+        return Some(first);
+    }
+    Some(if at_utc(wall - i64::from(second.local_minus_utc())) == Some(second) { second } else { first })
 }
 
 /// "12月16日 19:00", with "（你的時間 18:00）" when the owner's clock shows another time.
@@ -402,18 +423,19 @@ pub fn todo_text(lang: Lang, outcome: &str, lines: &[CheckLine], follow_up: &str
 }
 
 /// `summary` with its "to do" line (`label` then `sep`) set to `todo`; one is
-/// added when it has none. False when it already said so.
+/// added when it has none. A line the model wrote with other spacing, an
+/// ASCII or full-width colon, or in bold counts as that line; a second one
+/// goes. False when it already said so.
 pub fn set_todo_line(summary: &mut String, label: &str, sep: &str, todo: &str) -> bool {
-    let head = format!("{label}{sep}");
-    let line = format!("{head}{todo}");
+    let line = format!("{label}{sep}{todo}");
     let mut found = false;
     let mut out: Vec<String> = Vec::new();
     for l in summary.lines() {
-        if !found && l.trim_start().starts_with(&head) {
+        if todo_after(l, label).is_none() {
+            out.push(l.to_string());
+        } else if !found {
             found = true;
             out.push(line.clone());
-        } else {
-            out.push(l.to_string());
         }
     }
     if !found {
@@ -425,6 +447,117 @@ pub fn set_todo_line(summary: &mut String, label: &str, sep: &str, todo: &str) -
     }
     *summary = new;
     true
+}
+
+/// What `summary`'s "to do" line says, read as [set_todo_line] reads it.
+pub fn todo_of(summary: &str, label: &str) -> Option<String> {
+    summary.lines().find_map(|l| todo_after(l, label)).map(str::to_string)
+}
+
+/// A summary written again (`new`) after the result set its "to do" line
+/// in `old`: the result's line stays (plan §6.2). False when `old` has none.
+pub fn keep_todo_line(old: &str, new: &mut String, label: &str, sep: &str) -> bool {
+    match todo_of(old, label) {
+        Some(todo) => {
+            set_todo_line(new, label, sep, &todo);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The text after `label` and its colon when `line` is a "to do" line:
+/// spaces and bold marks around the label, its case and an ASCII or
+/// full-width colon do not matter.
+fn todo_after<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    let marks = |c: char| c.is_whitespace() || c == '*' || c == '_';
+    let label = label.trim();
+    if label.is_empty() {
+        return None;
+    }
+    let s = line.trim_start_matches(marks);
+    let n = label.chars().count();
+    let end = s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
+    if s.chars().count() < n || s[..end].to_lowercase() != label.to_lowercase() {
+        return None;
+    }
+    let rest = s[end..].trim_start_matches(marks);
+    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('：'))?;
+    Some(rest.trim_start_matches(marks).trim_end())
+}
+
+/// Reports of the summary model after the call kept, at most.
+const MODEL_ITEMS_MAX: usize = 12;
+
+/// What the summary model is asked for on a checklist besides its result
+/// (plan §6.1): what the other side said on each detail they give that the
+/// checklist has not heard yet (an answer with its question). Empty when
+/// there is none.
+pub fn model_items_ask(c: &Checklist) -> String {
+    let open: Vec<String> = c
+        .items
+        .iter()
+        .filter(|i| i.role == Role::Get && i.state == State::Open && !COMMITS.contains(&i.id.as_str()) && !c.private_item(&i.id))
+        .map(|i| match i.owner.as_ref().map(|v| v.text.trim()).filter(|t| !t.is_empty()) {
+            Some(q) => format!("- {} (the answer to: {q})", i.id),
+            None => format!("- {}", i.id),
+        })
+        .collect();
+    if open.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nAlso put \"items\" in the JSON: one {{\"item\": its code, \"value\": what the other side said, \"their_words\": their exact words in the transcript}} for each of these the other side said, none for one they did not say:\n{}\n",
+        open.join("\n")
+    )
+}
+
+/// The summary model's `items` after the call (plan §6.1): each `{item,
+/// value, their_words}` on a detail the other side gives (not their yes) is
+/// read by the evidence rules of a report made during the call
+/// ([super::evidence::note]) against `dialogue`, on a copy, and takes only
+/// that item from open to heard; nothing else in `c` changes. A value it
+/// gives against one the checklist already has is returned as "label
+/// value", for the owner to check: the checklist's stands.
+/// `call`: the call's language, as the rules read it; `lang`: the owner's.
+pub fn merge_model_items(c: &mut Checklist, items: &[Value], dialogue: &str, call: Lang, lang: Lang) -> Vec<String> {
+    let said: Vec<(Side, &str)> = dialogue
+        .lines()
+        .filter_map(|l| l.strip_prefix("對方：").map(|t| (Side::Them, t)).or_else(|| l.strip_prefix("接聽：").map(|t| (Side::Ai, t))))
+        .collect();
+    let lines: Vec<Line<'_>> = said.iter().zip(1u64..).map(|((who, text), seq)| Line { seq, who: *who, text }).collect();
+    let mut disputed = Vec::new();
+    for m in items.iter().take(MODEL_ITEMS_MAX) {
+        let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let (id, value) = (s("item"), s("value"));
+        let Some(item) = c.item(&id) else { continue };
+        if item.role != Role::Get || COMMITS.contains(&id.as_str()) || c.private_item(&id) || value.is_empty() {
+            continue;
+        }
+        match item.state {
+            State::Open => {
+                let mut trial = c.clone();
+                let args = serde_json::json!({"item": id, "event": "they_said", "value": value, "their_words": s("their_words")});
+                let attempt = trial.attempt;
+                super::evidence::note(&mut trial, attempt, &args, &lines, call);
+                if let Some(after) = trial.item(&id).filter(|i| i.state == State::Heard).cloned() {
+                    if let Some(i) = c.item_mut(&id) {
+                        *i = after;
+                    }
+                }
+            }
+            State::Heard | State::Confirmed => {
+                let theirs = super::evidence::fold(item.theirs.as_ref().map_or("", |v| v.text.as_str()));
+                let model = super::evidence::fold(&value);
+                if !theirs.is_empty() && !model.is_empty() && !theirs.contains(&model) && !model.contains(&theirs) {
+                    let shown = c.redact_for_model(&crate::errands::take_graphemes(&value, super::state::QUOTE_MAX));
+                    disputed.push(format!("{} {shown}", item_label(lang, &id)));
+                }
+            }
+            _ => {}
+        }
+    }
+    disputed
 }
 
 /// The owner's words of a result-only key (`ek_out_*`, `ek_rv_*`).

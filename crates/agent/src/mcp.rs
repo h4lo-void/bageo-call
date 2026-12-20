@@ -647,21 +647,20 @@ pub async fn call_tool(ctrl: &Controller, rt: &RuntimeSettings, name: &str, args
     };
     if name == "list_errands" {
         let mut data = ctrl.outcome_json(rt, &o);
-        with_checklists(ctrl.errand_store(), &mut data);
+        with_checklists(|id| ctrl.errand_checklist_brief(id), &mut data);
         return wrap(data, is_error(&o));
     }
     result(ctrl, rt, &o)
 }
 
-/// Each errand of a list with a result on a checklist gets `checklist`:
-/// every item code and where it stands, no value (plan §6.2).
-fn with_checklists(store: &crate::errands::ErrandStore, data: &mut Value) {
+/// Each errand of a list with a result on a checklist gets `checklist`
+/// (`brief`): every item code and where it stands, no value (plan §6.2).
+fn with_checklists(brief: impl Fn(&str) -> Option<Value>, data: &mut Value) {
     let Some(list) = data.get_mut("errands").and_then(Value::as_array_mut) else { return };
     for row in list {
         let Some(id) = row.get("id").and_then(Value::as_str) else { continue };
-        let lines = store.get(id).and_then(|e| e.result).map(|r| r.checklist_lines).unwrap_or_default();
-        if !lines.is_empty() {
-            row["checklist"] = crate::errands::checklist::brief(&lines);
+        if let Some(b) = brief(id) {
+            row["checklist"] = b;
         }
     }
 }
@@ -703,7 +702,7 @@ mod checklist_list_tests {
         std::fs::write(root.join("errands.json"), file.to_string()).unwrap();
         let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
         let mut data = json!({"kind": "errands", "errands": [{"id": "e-ck", "state": "x"}, {"id": "e-old", "state": "y"}, {"id": "gone"}]});
-        with_checklists(&store, &mut data);
+        with_checklists(|id| crate::errands::checklist_brief(&store, id), &mut data);
         assert_eq!(
             data["errands"][0]["checklist"],
             json!([{"item": "time", "status": "confirmed"}, {"item": "birth_date", "status": "heard"}, {"item": "phone", "status": "missing"}])

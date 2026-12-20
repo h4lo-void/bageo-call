@@ -24,7 +24,9 @@ pub use reply::{parse_reply, parse_reply_for, Choice, Filled, Offered};
 #[allow(unused_imports)]
 pub use data::{each_time_ids, enabled, spec, DoneRule, Need, Resolved, Role, Share, SpecId, SpecItem, ValueType};
 pub use evidence::{note, on_their_turn, replay, Change, Line, Side};
-pub use outcome::{applies, brief, compute, notice_lines, set_todo_line, todo_text, words as outcome_words, CheckLine, NoticeLabels, Where};
+pub use outcome::{
+    applies, brief, compute, keep_todo_line, merge_model_items, model_items_ask, notice_lines, set_todo_line, todo_text, words as outcome_words, CheckLine, NoticeLabels, Where, MASK,
+};
 pub use review::{apply as apply_review, review};
 #[allow(unused_imports)]
 pub use parse::Val;

@@ -140,6 +140,8 @@
     "ek_rv_time": "Uhrzeit",
     "ek_rv_condition": "Bedingungen",
     "ek_rv_cancel": "Stornierung",
+    "ek_rv_unreviewed": "Dieses Ergebnis wurde nicht vom Modell nachgeprüft",
+    "ek_out_refused": "Laut Gegenüber nicht möglich",
     "ek_res_item_accepted": "Ihre Zusage",
     "ek_res_item_cancel_ok": "Stornierung bestätigt",
     "ek_res_item_held": "Zurückgelegt",

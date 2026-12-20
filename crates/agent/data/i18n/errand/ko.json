@@ -140,6 +140,8 @@
     "ek_rv_time": "시간",
     "ek_rv_condition": "조건",
     "ek_rv_cancel": "취소",
+    "ek_rv_unreviewed": "이번 결과는 모델의 재확인을 거치지 않았어요",
+    "ek_out_refused": "처리할 수 없다고 해요",
     "ek_res_item_accepted": "상대방 승낙",
     "ek_res_item_cancel_ok": "취소 확인",
     "ek_res_item_held": "보관",

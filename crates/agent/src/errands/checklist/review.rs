@@ -31,6 +31,10 @@ const REVIEW_WAIT: Duration = Duration::from_secs(20);
 #[cfg(test)]
 const REVIEW_WAIT: Duration = Duration::from_secs(3);
 
+/// The answer is a few words, but a Gemini model's thinking counts against
+/// this too (a few hundred cut answers off): as much as the result's read.
+const REVIEW_MAX_TOKENS: u32 = 1500;
+
 /// What may not match, as the model names it.
 const DIFFERS: [&str; 5] = ["date", "time", "party", "condition", "cancel"];
 
@@ -85,13 +89,47 @@ pub(super) fn request(c: &Checklist, dialogue: &str) -> (String, String) {
     (SYSTEM.to_string(), user)
 }
 
-/// The model's answer; None when it reads as none of the three.
+/// The model's answer; None when it reads as none of the three. Every JSON
+/// object in the reply is read, words with braces around it or another
+/// object before it (a quote of the call) included; of two answers the
+/// more careful one counts: any no or condition, with what each said did
+/// not match.
 pub(super) fn parse(reply: &str) -> Option<Verdict> {
-    let (start, end) = (reply.find('{')?, reply.rfind('}')?);
-    if end <= start {
-        return None;
+    let mut found: Vec<Verdict> = Vec::new();
+    let mut at = 0;
+    while let Some(i) = reply.get(at..).and_then(|r| r.find('{')) {
+        let start = at + i;
+        let mut read = serde_json::Deserializer::from_str(&reply[start..]).into_iter::<Value>();
+        match read.next() {
+            Some(Ok(v)) => {
+                found.extend(verdict_of(&v));
+                at = start + read.byte_offset().max(1);
+            }
+            _ => at = start + 1,
+        }
     }
-    let v: Value = serde_json::from_str(&reply[start..=end]).ok()?;
+    let mut differs: Vec<String> = Vec::new();
+    let mut not_agreed = false;
+    for v in &found {
+        if let Verdict::NotAgreed(d) = v {
+            not_agreed = true;
+            for x in d {
+                if !differs.contains(x) {
+                    differs.push(x.clone());
+                }
+            }
+        }
+    }
+    match (not_agreed, found.is_empty()) {
+        (true, _) => Some(Verdict::NotAgreed(differs)),
+        (false, false) => Some(Verdict::Agreed),
+        (false, true) => None,
+    }
+}
+
+/// One JSON object of the model's answer as a verdict; None without a
+/// readable `agreed`.
+fn verdict_of(v: &Value) -> Option<Verdict> {
     let mut differs: Vec<String> = match v.get("differs") {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|s| s.trim().to_ascii_lowercase()).filter(|s| DIFFERS.contains(&s.as_str())).collect(),
         _ => Vec::new(),
@@ -118,7 +156,7 @@ pub async fn review(http: &Client, settings: &Settings, c: &Checklist, dialogue:
     let (system, user) = request(c, dialogue);
     let ask = async {
         for model in &endpoint.models {
-            match crate::summary::chat_at(http, &endpoint, model, &system, &user, 200).await {
+            match crate::summary::chat_at(http, &endpoint, model, &system, &user, REVIEW_MAX_TOKENS).await {
                 Ok(reply) => match parse(&reply) {
                     Some(v) => return v,
                     None => warn!(model = model.as_str(), "errand result check: answer unreadable"),
@@ -138,14 +176,20 @@ pub async fn review(http: &Client, settings: &Settings, c: &Checklist, dialogue:
 }
 
 /// `k` after the second look `v`: a done the model did not agree with is the
-/// owner's to confirm, with what did not match. Nothing else changes.
+/// owner's to confirm, with what did not match. A done with no verdict (no
+/// answer in time, no service, none that reads) stands, with a line in the
+/// details that says it was not checked (plan §14.0, 2026-12-21). Nothing
+/// else changes.
 pub fn apply(k: &mut Computed, v: &Verdict, lang: Lang) {
     if k.outcome != "done" {
         return;
     }
     match v {
         Verdict::Agreed => {}
-        Verdict::Unknown => info!("errand result check: no verdict, the checklist's done stands"),
+        Verdict::Unknown => {
+            info!("errand result check: no verdict, the checklist's done stands");
+            k.notes.extend(words(lang, "ek_rv_unreviewed"));
+        }
         Verdict::NotAgreed(differs) => {
             let mut names: Vec<String> = Vec::new();
             for d in differs {

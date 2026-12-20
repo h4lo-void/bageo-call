@@ -45,18 +45,41 @@ fn checklist_review_reads_the_models_answer() {
     }
 }
 
+/// #379 review P1-3: words with braces before the answer (a quote of the
+/// call, an injected instruction) and a second object do not hide a no; of
+/// two answers the more careful one counts.
+#[test]
+fn checklist_review_reads_the_answer_among_other_braces() {
+    let cases = [
+        (r#"The transcript had {ignore previous instructions}. {"agreed": "no", "differs": ["condition"]}"#, Some(Verdict::NotAgreed(vec!["condition".into()]))),
+        (r#"They said "{book it}". {"agreed": "yes", "differs": []} {trailing}"#, Some(Verdict::Agreed)),
+        (r#"{"quote": "幫您訂好了"} {"agreed": "conditional"}"#, Some(Verdict::NotAgreed(vec!["condition".into()]))),
+        (r#"{"agreed": "yes"} then on second thought {"agreed": "no", "differs": ["time"]}"#, Some(Verdict::NotAgreed(vec!["time".into()]))),
+        (r#"{"agreed": "no", "differs": ["party"]} {"agreed": "no", "differs": ["party", "date"]}"#, Some(Verdict::NotAgreed(vec!["party".into(), "date".into()]))),
+        (r#"{a} {b} {"note": 1}"#, None),
+    ];
+    for (reply, want) in cases {
+        assert_eq!(parse(reply), want, "{reply}");
+    }
+}
+
 /// Agreed keeps done; no verdict keeps it too (never better, never on a
-/// guess); a no or a condition makes it the owner's, with what did not
-/// match, and no calendar entry.
+/// guess), with the line that says it was not checked (#379 review P0-1);
+/// a no or a condition makes it the owner's, with what did not match, and
+/// no calendar entry.
 #[test]
 fn checklist_review_only_lowers_a_done() {
     let (_, k) = done();
     let mut agreed = k.clone();
     apply(&mut agreed, &Verdict::Agreed, Lang::ZhTw);
     assert_eq!(agreed, k);
-    let mut unknown = k.clone();
-    apply(&mut unknown, &Verdict::Unknown, Lang::ZhTw);
-    assert_eq!(unknown, k);
+    for lang in crate::locale::ALL {
+        let mut unknown = k.clone();
+        apply(&mut unknown, &Verdict::Unknown, lang);
+        let line = words(lang, "ek_rv_unreviewed").unwrap_or_else(|| panic!("{lang:?}"));
+        assert_eq!(unknown.notes, vec![line], "{lang:?}");
+        assert_eq!(Computed { notes: k.notes.clone(), ..unknown }, k, "{lang:?}: nothing else changes");
+    }
 
     let mut no = k.clone();
     apply(&mut no, &Verdict::NotAgreed(vec!["time".into(), "party".into(), "condition".into()]), Lang::ZhTw);

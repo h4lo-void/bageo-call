@@ -140,6 +140,8 @@
     "ek_rv_time": "Time",
     "ek_rv_condition": "Conditions",
     "ek_rv_cancel": "Cancellation",
+    "ek_rv_unreviewed": "This result wasn't double-checked by the model",
+    "ek_out_refused": "They said they can't do it",
     "ek_res_item_accepted": "Their yes",
     "ek_res_item_cancel_ok": "Cancellation confirmed",
     "ek_res_item_held": "Item held",

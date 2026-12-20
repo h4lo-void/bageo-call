@@ -283,6 +283,190 @@ fn checklist_outcome_todo_line_says_what_the_result_says() {
     assert_eq!(bare, "事情：訂位\n要處理：不用");
 }
 
+fn confirmed(c: &mut Checklist, ids: &[&str]) {
+    for id in ids {
+        c.item_mut(id).unwrap().state = State::Confirmed;
+    }
+}
+
+const LABELS: NoticeLabels<'static> = NoticeLabels { sep: "：", not_confirmed: "未經對方確認", decide: "要你決定" };
+
+/// #379 review P1-2, rule 3: a request item asked of the owner and not
+/// answered waits on the owner, as a choice does; confirmed, it is done.
+#[test]
+fn checklist_outcome_rv_request_asked_of_the_owner_waits_on_the_owner() {
+    let mut c = book();
+    confirmed(&mut c, &["time", "accepted"]);
+    c.item_mut("party").unwrap().state = State::Asked;
+    let k = run(&c);
+    assert_eq!((k.outcome, status(&k, "party")), ("need_owner", Some(DECIDE)), "{k:?}");
+    confirmed(&mut c, &["party"]);
+    assert_eq!(run(&c).outcome, "done", "the control");
+}
+
+/// #379 review P1-2, rule 4: an accept item the checklist does not have
+/// holds nothing, an empty group neither; one item of a group is enough.
+#[test]
+fn checklist_outcome_rv_accept_groups_need_one_item_each() {
+    let mut c = book();
+    confirmed(&mut c, &["time", "party", "accepted"]);
+    assert_eq!(run(&c).outcome, "done", "the control");
+    c.items.retain(|i| i.id != "time");
+    assert_eq!(run(&c).outcome, "partial", "no time item: {:?}", run(&c));
+
+    let group = || vec![vec!["time".to_string(), "party".to_string()]];
+    let mut one = book();
+    one.done.accept = group();
+    confirmed(&mut one, &["time", "accepted"]);
+    assert_eq!(run(&one).outcome, "done", "{:?}", run(&one));
+    let mut none = book();
+    none.done.accept = group();
+    confirmed(&mut none, &["accepted"]);
+    assert_ne!(run(&none).outcome, "done");
+    let mut empty = book();
+    empty.done.accept = vec![Vec::new()];
+    confirmed(&mut empty, &["time", "party", "accepted"]);
+    assert_ne!(run(&empty).outcome, "done");
+}
+
+/// #379 review P2-1: a wall time takes the offset in force at it, not the
+/// one at the same digits read as UTC, across a clock change.
+#[test]
+fn checklist_outcome_rv_wall_time_takes_the_offset_in_force_then() {
+    // -5 until 07:00 UTC on 8 March 2026, -4 from then (New York).
+    let change = chrono::NaiveDate::from_ymd_opt(2026, 3, 8).unwrap().and_hms_opt(7, 0, 0).unwrap().and_utc().timestamp();
+    let zone = |t: i64| chrono::FixedOffset::west_opt((if t >= change { 4 } else { 5 }) * 3600);
+    let wall = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    let west = |h: i32| chrono::FixedOffset::west_opt(h * 3600);
+    assert_eq!(local_offset(&wall("2026-03-08T03:00"), zone), west(4));
+    assert_eq!(local_offset(&wall("2026-03-08T01:30"), zone), west(5));
+    assert_eq!(local_offset(&wall("2026-03-08T12:00"), zone), west(4));
+    assert_eq!(local_offset(&wall("2026-03-07T23:00"), zone), west(5));
+    // Through the zone data: a table in New York at 03:00 that day.
+    let mut c = book();
+    c.item_mut("time").unwrap().set_owner(val("03:00", json!({"local": "2026-03-08T03:00", "tz": "America/New_York"})), "task");
+    confirmed(&mut c, &["time", "party", "accepted"]);
+    let k = compute(&c, Lang::ZhTw, &Where { number: "+12125550123", home: "us", owner: &taipei, who: "NYC" });
+    assert_eq!(k.event.map(|e| e.0).as_deref(), Some("2026-03-08T03:00:00-04:00"));
+}
+
+/// #379 review P3-2: "full" is a booking's word; a cancel turned down is
+/// "they can't".
+#[test]
+fn checklist_outcome_rv_turned_down_says_full_only_for_a_booking() {
+    assert_eq!(run(&said("不好意思，我們客滿了")).reason, Some(word("ek_out_full")), "the control");
+    let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "cancel" }).expect("restaurant.cancel"));
+    c.item_mut("cancel_ok").unwrap().state = State::Declined;
+    let k = run(&c);
+    assert_eq!((k.outcome, k.reason.clone()), ("not_done", Some(word("ek_out_refused"))), "{k:?}");
+}
+
+/// #379 review P3-2: with their yes, a card they asked for and did not get
+/// held nothing up: not "missing"; without the yes it is.
+#[test]
+fn checklist_outcome_rv_a_refused_detail_is_not_missing_after_their_yes() {
+    let missing = format!("{}：{}", word("ek_line_missing"), item_label(Lang::ZhTw, "card"));
+    let mut c = said("好，沒問題，請問貴姓？");
+    c.blocked.push(Blocked { code: "blocked_card".into(), at: String::new() });
+    let k = run(&c);
+    assert_eq!(k.outcome, "done");
+    let lines = notice_lines(Lang::ZhTw, &k.lines, &k.warnings, &[], &LABELS);
+    assert!(!lines.iter().any(|l| l.starts_with(&word("ek_line_missing"))), "{lines:?}");
+    let mut c = book();
+    c.blocked.push(Blocked { code: "blocked_card".into(), at: String::new() });
+    let k = run(&c);
+    assert!(notice_lines(Lang::ZhTw, &k.lines, &k.warnings, &[], &LABELS).contains(&missing), "the control: {k:?}");
+}
+
+/// #379 review P2-2: the summary's "to do" line is found however the model
+/// spaced it, with an ASCII or full-width colon, in bold or another case; a
+/// second one goes. A line that only starts with the same word is not it.
+#[test]
+fn checklist_outcome_rv_todo_line_found_however_the_model_wrote_it() {
+    for (summary, label, sep) in [
+        ("Appelant : X\nÀ faire: Rien", "À faire", " : "),
+        ("Appelant : X\nÀ faire : Rien", "À faire", " : "),
+        ("對方：王記\n要處理: 不用", "要處理", "："),
+        ("對方：王記\n  **要處理**：不用", "要處理", "："),
+        ("Caller: X\nto do:Nothing", "To do", ": "),
+        ("Caller: X\nTo do: Nothing\nTo do: Nothing", "To do", ": "),
+    ] {
+        let mut s = summary.to_string();
+        assert!(set_todo_line(&mut s, label, sep, "TODO-X"), "{summary}");
+        assert_eq!(s.lines().filter(|l| l.to_lowercase().contains(&label.to_lowercase())).count(), 1, "{s}");
+        assert!(s.ends_with(&format!("{label}{sep}TODO-X")), "{s}");
+        assert!(!s.contains("Rien") && !s.contains("不用") && !s.contains("Nothing"), "{s}");
+    }
+    let mut s = "要處理事項：三件".to_string();
+    assert!(set_todo_line(&mut s, "要處理", "：", "不用"));
+    assert_eq!(s, "要處理事項：三件\n要處理：不用");
+}
+
+/// #379 review P2-3: a summary written again later keeps the result's
+/// "to do" line; with none set before, it stays as written.
+#[test]
+fn checklist_outcome_rv_summary_written_again_keeps_the_results_todo() {
+    let old = "對方：王記\n事情：訂位\nAI 回覆：說好\n要處理：要你決定：訂金";
+    let mut new = "對方：王記\n事情：訂位\nAI 回覆：訂好了\n要處理：不用".to_string();
+    assert!(keep_todo_line(old, &mut new, "要處理", "："));
+    assert_eq!(new, "對方：王記\n事情：訂位\nAI 回覆：訂好了\n要處理：要你決定：訂金");
+    let mut again = "要處理：不用".to_string();
+    assert!(!keep_todo_line("對方：王記", &mut again, "要處理", "："));
+    assert_eq!(again, "要處理：不用");
+}
+
+/// #379 review P2-4 (plan §6.1): the summary model's `items` take a detail
+/// the other side gives from open to heard only when their words are in the
+/// call; never their yes, never a request, never confirmed. A value against
+/// the checklist's leaves the checklist's and is listed.
+#[test]
+fn checklist_outcome_rv_model_items_fill_only_what_they_said() {
+    let dialogue = "接聽：明天晚上七點兩位，麻煩幫我訂位\n對方：好的，訂位編號是 R-5521，營業到十點。";
+    let items = vec![
+        json!({"item": "booking_ref", "value": "R-5521", "their_words": "訂位編號是 R-5521"}),
+        json!({"item": "fee_terms", "value": "不收訂金", "their_words": "我們不收訂金"}),
+        json!({"item": "accepted", "value": "yes", "their_words": "好的"}),
+        json!({"item": "time", "value": "19:00", "their_words": "好的"}),
+    ];
+    let mut c = book();
+    assert!(merge_model_items(&mut c, &items, dialogue, Lang::ZhTw, Lang::ZhTw).is_empty());
+    let r = c.item("booking_ref").unwrap();
+    assert_eq!(r.state, State::Heard, "{r:?}");
+    assert!(r.theirs.as_ref().is_some_and(|v| v.text.contains("R-5521")), "{r:?}");
+    for (id, why) in [("fee_terms", "words they never said"), ("accepted", "never their yes"), ("time", "never a request")] {
+        assert_eq!(c.item(id).unwrap().state, State::Open, "{id}: {why}");
+    }
+    let k = run(&c);
+    assert_eq!(status(&k, "booking_ref"), Some(HEARD));
+    assert_ne!(k.outcome, "done");
+    let again = vec![json!({"item": "booking_ref", "value": "Z-0001", "their_words": "Z-0001"})];
+    let disputed = merge_model_items(&mut c, &again, dialogue, Lang::ZhTw, Lang::ZhTw);
+    assert!(c.item("booking_ref").unwrap().theirs.as_ref().is_some_and(|v| v.text.contains("R-5521")));
+    assert_eq!(disputed, vec![format!("{} Z-0001", item_label(Lang::ZhTw, "booking_ref"))]);
+}
+
+/// The summary model is asked only about what the other side gives that the
+/// checklist has not heard; an answer with its question.
+#[test]
+fn checklist_outcome_rv_model_is_asked_only_for_what_they_give() {
+    let ask = model_items_ask(&book());
+    let listed = |ask: &str, id: &str| ask.lines().any(|l| l == format!("- {id}") || l.starts_with(&format!("- {id} (")));
+    for id in ["booking_ref", "fee_terms", "channel"] {
+        assert!(listed(&ask, id), "{id}: {ask}");
+    }
+    for id in ["accepted", "time", "party", "phone", "deposit"] {
+        assert!(!listed(&ask, id), "{id}: {ask}");
+    }
+    let mut c = book();
+    for i in c.items.iter_mut().filter(|i| i.role == Role::Get) {
+        i.state = State::Heard;
+    }
+    assert_eq!(model_items_ask(&c), "");
+    let mut q = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "ask" }).expect("restaurant.ask"));
+    q.item_mut("answer_1").unwrap().owner = Some(val("有沒有停車位", json!("有沒有停車位")));
+    assert!(model_items_ask(&q).contains("- answer_1 (the answer to: 有沒有停車位)"));
+}
+
 /// A checklist this build cannot read for a result goes the old way.
 #[test]
 fn checklist_legacy_outcome_needs_a_known_checklist() {
@@ -320,6 +504,8 @@ fn checklist_outcome_words_in_nine_languages() {
         ("ek_rv_time", false),
         ("ek_rv_condition", false),
         ("ek_rv_cancel", false),
+        ("ek_rv_unreviewed", false),
+        ("ek_out_refused", false),
     ];
     let items = bageo_packs::errand_spec::ITEM_IDS;
     for lang in locale::ALL {

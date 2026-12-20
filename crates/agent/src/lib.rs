@@ -10078,14 +10078,19 @@ impl summary_retry::Redo for SummaryRedo {
         let state = &self.state;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
+        // An errand's result on a checklist set the summary's "to do" line: it stays (plan §6.2).
+        let todo_words = errands::on_checklist(&state.errands, &p.call_id).then(|| {
+            let w = locale::notify_words();
+            (w.s_todo.to_string(), w.sep.to_string())
+        });
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
-                n.summary = if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary.replacen(&p.stand_in, text, 1)
-                } else {
-                    text.to_string()
-                };
+                let old = std::mem::take(&mut n.summary);
+                n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
+                if let Some((label, sep)) = &todo_words {
+                    errands::checklist::keep_todo_line(&old, &mut n.summary, label, sep);
+                }
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
                 n.updated_at = now;

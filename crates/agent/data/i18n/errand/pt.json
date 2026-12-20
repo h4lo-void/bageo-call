@@ -140,6 +140,8 @@
     "ek_rv_time": "Horário",
     "ek_rv_condition": "Condições",
     "ek_rv_cancel": "Cancelamento",
+    "ek_rv_unreviewed": "Este resultado não passou pela revisão do modelo",
+    "ek_out_refused": "Disseram que não é possível",
     "ek_res_item_accepted": "O sim deles",
     "ek_res_item_cancel_ok": "Cancelamento confirmado",
     "ek_res_item_held": "Reservado",

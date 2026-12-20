@@ -979,9 +979,10 @@ impl Controller {
         self.state.settings_store.snapshot()
     }
 
-    /// The errands ([crate::mcp]'s list adds where each one's checklist stands).
-    pub fn errand_store(&self) -> &errands::ErrandStore {
-        &self.state.errands
+    /// Where errand `id`'s result stands on its checklist, item codes and
+    /// states only ([crate::mcp]'s list adds it). None without one.
+    pub(crate) fn errand_checklist_brief(&self, id: &str) -> Option<serde_json::Value> {
+        errands::checklist_brief(&self.state.errands, id)
     }
 
     /// Messages the agent starts (the AI's questions during a call).

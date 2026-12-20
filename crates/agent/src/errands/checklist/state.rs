@@ -522,37 +522,44 @@ impl Checklist {
         private_values(&self.items)
     }
 
-    /// `text` as a model may read it (plan §14.0 question 4): the owner's
-    /// address, birth date, document number and phone number, and any value
-    /// given only for this errand, masked where written as given (a number
-    /// also with spaces or dashes in it); a line that still carries one in
-    /// another form (a date said another way) is masked whole.
-    pub(super) fn redact_for_model(&self, text: &str) -> String {
+    /// `text` as a model may read it, and as a model's words about the call
+    /// are kept (plan §14.0 question 4): the owner's address, birth date,
+    /// document number and phone number, and any value given only for this
+    /// errand, masked where written as given (a number also with spaces or
+    /// dashes in it, a phone number also with or without its country code or
+    /// trunk 0); a line that still carries one in another form (a date said
+    /// another way) is masked whole.
+    pub fn redact_for_model(&self, text: &str) -> String {
         const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
-        let hidden: Vec<ItemState> = self
-            .items
-            .iter()
-            .filter(|i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
-            .map(|i| ItemState { share: Share::EachTime, ..i.clone() })
-            .collect();
+        self.redact_where(text, |i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
+    }
+
+    /// `text` as an errand that is over keeps it: [Checklist::redact_for_model]
+    /// of the values given only for this errand ([Checklist::private_item]).
+    pub fn redact_private(&self, text: &str) -> String {
+        self.redact_where(text, |i| self.private_item(&i.id))
+    }
+
+    fn redact_where(&self, text: &str, hide: impl Fn(&ItemState) -> bool) -> String {
+        let hidden: Vec<ItemState> = self.items.iter().filter(|i| hide(i)).map(|i| ItemState { share: Share::EachTime, ..i.clone() }).collect();
         let private = private_values(&hidden);
         if private.is_empty() {
             return text.to_string();
         }
-        let raws: Vec<&str> = hidden
+        let raws: Vec<(&str, bool)> = hidden
             .iter()
-            .filter_map(|i| i.owner.as_ref())
-            .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)))
-            .map(str::trim)
-            .filter(|s| s.chars().count() >= 2)
+            .flat_map(|i| {
+                let phone = i.id == "phone" || i.ty == ValueType::Phone;
+                i.owner.iter().flat_map(move |v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)).map(move |s| (s.trim(), phone)))
+            })
+            .filter(|(s, _)| s.chars().count() >= 2)
             .collect();
         text.lines()
             .map(|line| {
                 let mut out = line.to_string();
-                for raw in &raws {
+                for (raw, phone) in &raws {
                     out = replace_folded_case(&out, raw);
-                    let digits: String = raw.chars().filter_map(super::parse::digit).filter_map(|d| char::from_digit(d, 10)).collect();
-                    if digits.len() >= 4 {
+                    for digits in digit_keys(raw, *phone) {
                         out = mask_digit_runs(&out, &digits);
                     }
                 }
@@ -931,6 +938,32 @@ fn replace_folded_case(text: &str, raw: &str) -> String {
         at = start + want.len();
     }
     out.push_str(text.get(at..).unwrap_or(""));
+    out
+}
+
+/// The digits a value is found by in a run of digits: all of them (four or
+/// more); for a phone number also without its trunk 0 and, written with a
+/// country code (`+`, `00`), without a code of one to three digits, so
+/// "0900 123 987" and "+886 900 123 987" find each other (seven or more).
+fn digit_keys(raw: &str, phone: bool) -> Vec<String> {
+    let digits: String = raw.chars().filter_map(super::parse::digit).filter_map(|d| char::from_digit(d, 10)).collect();
+    if digits.len() < 4 {
+        return Vec::new();
+    }
+    let mut out = vec![digits.clone()];
+    if phone {
+        let body = digits.strip_prefix("00").unwrap_or(&digits);
+        let coded = raw.trim_start().starts_with('+') || digits.starts_with("00");
+        let mut keys = vec![digits.trim_start_matches('0').to_string()];
+        if coded {
+            keys.extend((1..=3).filter_map(|cc| body.get(cc..)).map(|rest| rest.trim_start_matches('0').to_string()));
+        }
+        for k in keys {
+            if k.len() >= 7 && !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
     out
 }
 
@@ -1348,6 +1381,42 @@ mod tests {
         assert!(out.contains("OK, 7 pm for two is fine."), "{out}");
         assert!(out.contains("The number is"), "a line keeps what is not private: {out}");
         assert_eq!(out.lines().count(), 4);
+    }
+
+    /// #379 review P1-1: the owner's phone number written with its country
+    /// code is found by the local one, and the other way round; another
+    /// number (theirs) stays.
+    #[test]
+    fn checklist_review_redacts_a_phone_number_with_or_without_its_country_code() {
+        for (given, said) in [
+            ("0900-123-987", "AI: 電話是 +886 900 123 987。"),
+            ("0900-123-987", "AI: phone 00886-900-123-987"),
+            ("+886-900-123-987", "AI: 電話是 0900 123 987。"),
+            ("+886 900123987", "AI: 電話是 0900-123-987"),
+            ("+81 90-1234-5678", "AI: 090 1234 5678 です"),
+        ] {
+            let mut c = clinic_with_private();
+            c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+            c.item_mut("phone").unwrap().set_owner(val(given, json!(given)), "answers");
+            let text = format!("{said}\nOther side: 我們的電話是 02 2345 6789，另一支 +886 900 555 111");
+            let out = c.redact_for_model(&text);
+            for secret in ["900 123 987", "900-123-987", "123 987", "123-987", "1234 5678", "1234-5678"] {
+                assert!(!out.contains(secret), "{given} / {secret}: {out}");
+            }
+            assert!(out.contains("02 2345 6789") && out.contains("+886 900 555 111"), "their numbers stay: {out}");
+        }
+    }
+
+    /// What an errand that is over keeps of a text: no value given only for
+    /// it, the owner's saved phone number left as it is.
+    #[test]
+    fn checklist_outcome_redact_private_hides_only_this_errands_values() {
+        let mut c = clinic_with_private();
+        c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+        c.item_mut("phone").unwrap().set_owner(val("0912-000-111", json!("0912000111")), "answers");
+        let out = c.redact_private("生日 1990-01-02，證件 SYNTH-ID-9K2\n電話 0912 000 111\n好的");
+        assert!(!out.contains("1990") && !out.contains("SYNTH-ID-9K2"), "{out}");
+        assert!(out.contains("0912 000 111") && out.ends_with("好的"), "{out}");
     }
 
     #[test]

@@ -140,6 +140,8 @@
     "ek_rv_time": "时间",
     "ek_rv_condition": "条件",
     "ek_rv_cancel": "取消",
+    "ek_rv_unreviewed": "这次结果没有经过模型复核",
+    "ek_out_refused": "对方说办不了",
     "ek_res_item_accepted": "对方答应",
     "ek_res_item_cancel_ok": "取消确认",
     "ek_res_item_held": "留货",

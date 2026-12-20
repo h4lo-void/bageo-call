@@ -140,6 +140,8 @@
     "ek_rv_time": "時間",
     "ek_rv_condition": "條件",
     "ek_rv_cancel": "取消",
+    "ek_rv_unreviewed": "這次結果沒經過模型複核",
+    "ek_out_refused": "對方說沒辦法",
     "ek_res_item_accepted": "對方答應",
     "ek_res_item_cancel_ok": "取消確認",
     "ek_res_item_held": "留貨",
