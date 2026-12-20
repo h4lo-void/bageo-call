@@ -268,8 +268,8 @@ impl ItemState {
 
     /// Payment terms they said. Other terms than the ones the owner answered
     /// take the answer away: the owner is asked again. The same terms said
-    /// another way ([same_terms]) keep it, and a mention without an amount
-    /// keeps the amount heard.
+    /// another way ([same_terms]) keep it; a mention without an amount after
+    /// one with an amount is other terms.
     fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
         let same = self.theirs.as_ref().is_some_and(|t| same_terms(t, &terms));
         if !same {
@@ -663,16 +663,31 @@ pub(super) fn amount_of(terms: &Val) -> Option<u64> {
     terms.norm.get("amount").and_then(Value::as_str)?.split('.').next()?.trim().parse().ok()
 }
 
-/// Payment terms said again are the same terms: the same amount (and
-/// currency, when both name one), or a later mention with no amount.
-/// Another amount, or an amount where there was none, is new terms.
+/// The amount of payment terms in cents (`{"amount": "50.99"}` is 5099).
+fn cents_of(terms: &Val) -> Option<u64> {
+    let amount = terms.norm.get("amount").and_then(Value::as_str)?.trim();
+    let (whole, part) = amount.split_once('.').unwrap_or((amount, ""));
+    let part = format!("{part:0<2}");
+    if part.len() > 2 || !part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    whole.parse::<u64>().ok()?.checked_mul(100)?.checked_add(part.parse().ok()?)
+}
+
+/// Payment terms said again are the same terms: the same amount to the cent
+/// (and currency, when both name one), or two mentions with no amount.
+/// Another amount, an amount where there was none, or a later mention whose
+/// amount was not read ("eighty dollars", "$80" said with the time) is new
+/// terms, and so is a kind of term the first did not name ("in full", "a
+/// cancellation fee", "a card on file"): the owner is asked again.
 pub(super) fn same_terms(heard: &Val, again: &Val) -> bool {
     let currency = |v: &Val| v.norm.get("currency").and_then(Value::as_str).map(str::to_ascii_uppercase);
-    match (amount_of(heard), amount_of(again)) {
-        (_, None) => true,
-        (None, Some(_)) => false,
+    let amount = match (cents_of(heard), cents_of(again)) {
+        (None, None) => true,
         (Some(a), Some(b)) => a == b && (currency(heard).is_none() || currency(again).is_none() || currency(heard) == currency(again)),
-    }
+        _ => false,
+    };
+    amount && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
 }
 
 /// The owner's answer to payment terms is a yes.
@@ -731,8 +746,11 @@ fn private_values(items: &[ItemState]) -> Vec<Private> {
 }
 
 /// The ways a date `YYYY-MM-DD` is said, folded: digits in each order with
-/// and without leading zeros, the month's English name, and the CJK forms
-/// with the year as written, of the Republic of China, or of the Japanese era.
+/// and without leading zeros, the month's English name with the day as a
+/// number or an ordinal ("May 2nd", "2nd of May", "May 02"), and the CJK
+/// forms with the year as written, of the Republic of China ("79/05/12" too)
+/// or of the Japanese era, the day with 日 or 號, in digits or in CJK
+/// numerals ("一九九零年五月十二日", "民國七十九年五月十二號").
 fn date_forms(s: &str) -> Vec<String> {
     let t = s.trim();
     let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
@@ -741,20 +759,66 @@ fn date_forms(s: &str) -> Vec<String> {
         return Vec::new();
     }
     const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const DAY_MARKS: [&str; 3] = ["日", "號", "号"];
     let name = MONTHS[(m - 1) as usize];
     let short = &name[..3];
+    let ordinal = match d {
+        1 | 21 | 31 => "st",
+        2 | 22 => "nd",
+        3 | 23 => "rd",
+        _ => "th",
+    };
+    let roc = y.checked_sub(1911).filter(|r| *r > 0);
     let mut v = Vec::new();
     for (mm, dd) in [(format!("{m:02}"), format!("{d:02}")), (m.to_string(), d.to_string())] {
-        v.extend([format!("{y}{mm}{dd}"), format!("{mm}{dd}{y}"), format!("{dd}{mm}{y}"), format!("{y}年{mm}月{dd}日"), format!("{y}년{mm}월{dd}일")]);
+        v.extend([format!("{y}{mm}{dd}"), format!("{mm}{dd}{y}"), format!("{dd}{mm}{y}"), format!("{y}년{mm}월{dd}일")]);
+        for mark in DAY_MARKS {
+            v.push(format!("{y}年{mm}月{dd}{mark}"));
+            v.extend(roc.map(|r| format!("{r}年{mm}月{dd}{mark}")));
+        }
+        v.extend(roc.map(|r| format!("{r}{mm}{dd}")));
     }
-    for n in [name, short] {
-        v.extend([format!("{n}{d}{y}"), format!("{d}{n}{y}"), format!("{n}{d}th{y}"), format!("{d}th{n}{y}")]);
+    for n in [name, short, "sept"].into_iter().take(if m == 9 { 3 } else { 2 }) {
+        for day in [d.to_string(), format!("{d:02}")] {
+            for o in ["", ordinal, "th"] {
+                v.extend([format!("{n}{day}{o}{y}"), format!("{day}{o}{n}{y}"), format!("{day}{o}of{n}{y}")]);
+            }
+        }
     }
-    let roc = y.checked_sub(1911).filter(|r| *r > 0);
-    let era = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from).map(|(from, e)| format!("{e}{}年{m}月{d}日", y - from + 1));
-    v.extend(roc.map(|r| format!("{r}年{m}月{d}日")));
-    v.extend(era);
+    if let Some((from, e)) = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from) {
+        v.push(format!("{e}{}年{m}月{d}日", y - from + 1));
+    }
+    let (cm, cd) = (cjk_number(m), cjk_number(d));
+    let mut years: Vec<String> = ['〇', '零'].iter().map(|zero| y.to_string().chars().map(|c| cjk_digit(c, *zero)).collect()).collect();
+    years.extend(roc.map(cjk_number));
+    for cy in years {
+        for mark in DAY_MARKS {
+            v.push(format!("{cy}年{cm}月{cd}{mark}"));
+        }
+    }
     v.into_iter().map(|f| super::evidence::fold(&f)).collect()
+}
+
+/// A digit as a CJK numeral, `zero` for 0.
+fn cjk_digit(c: char, zero: char) -> char {
+    match c.to_digit(10) {
+        Some(0) => zero,
+        Some(n) => ['一', '二', '三', '四', '五', '六', '七', '八', '九'][n as usize - 1],
+        None => c,
+    }
+}
+
+/// A number in CJK numerals: 五, 十二, 七十九; 100 and more digit by digit (一一五).
+fn cjk_number(n: u32) -> String {
+    let digit = |k: u32| cjk_digit(char::from_digit(k, 10).unwrap_or('0'), '〇');
+    match n {
+        0..=9 => digit(n).to_string(),
+        10 => "十".into(),
+        11..=19 => format!("十{}", digit(n - 10)),
+        100.. => n.to_string().chars().map(|c| cjk_digit(c, '〇')).collect(),
+        _ if n.is_multiple_of(10) => format!("{}十", digit(n / 10)),
+        _ => format!("{}十{}", digit(n / 10), digit(n % 10)),
+    }
 }
 
 /// The words of `text`, Latin letters and digits apart from other scripts:

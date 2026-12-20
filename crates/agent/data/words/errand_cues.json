@@ -313,13 +313,13 @@
     "value": [
       ["zh-TW", ["營業到", "開到", "只開到", "營業時間到", "最後點餐", "最後點餐時間", "打烊時間", "關門時間"]],
       ["zh-CN", ["营业到", "开到", "只开到", "营业时间到", "最后点餐", "最后点餐时间", "打烊时间", "关门时间"]],
-      ["en", ["close at", "closes at", "closing at", "closing time is", "close by", "open until", "open till", "opens at", "open at", "open from", "until", "till", "last order", "last orders", "last call", "kitchen closes at", "seating ends at"]],
+      ["en", ["close at", "closes at", "closing at", "closing time is", "close by", "open until", "open till", "open til", "opens at", "open at", "open from", "here until", "here till", "serve until", "serving until", "last order", "last orders", "last call", "kitchen closes at", "seating ends at"]],
       ["ja", ["ラストオーダー", "営業時間は", "閉店は", "閉店時間は", "開店は"]],
       ["ko", ["라스트 오더", "마감은", "영업시간은"]],
-      ["es", ["cerramos a las", "cierra a las", "abrimos a las", "hasta las", "última orden", "ultima orden"]],
-      ["fr", ["nous fermons à", "on ferme à", "fermeture à", "ouvre à", "jusqu'à", "jusqu'a", "dernière commande", "derniere commande"]],
-      ["de", ["schließen um", "schliessen um", "öffnen um", "bis", "letzte bestellung"]],
-      ["pt", ["fechamos às", "fechamos as", "abrimos às", "abrimos as", "até às", "até as", "ate as", "último pedido", "ultimo pedido"]]
+      ["es", ["cerramos a las", "cierra a las", "abrimos a las", "abierto hasta las", "abiertos hasta las", "abrimos hasta las", "última orden", "ultima orden"]],
+      ["fr", ["nous fermons à", "on ferme à", "fermeture à", "ouvre à", "ouvert jusqu'à", "ouvert jusqu'a", "ouverts jusqu'à", "ouverts jusqu'a", "dernière commande", "derniere commande"]],
+      ["de", ["schließen um", "schliessen um", "öffnen um", "geöffnet bis", "offen bis", "haben bis", "letzte bestellung"]],
+      ["pt", ["fechamos às", "fechamos as", "abrimos às", "abrimos as", "aberto até", "abertos até", "aberto ate", "funcionamos até", "último pedido", "ultimo pedido"]]
     ]
   },
   "NOT_BOOKING_TIME_TAILS": {
@@ -328,8 +328,8 @@
       ["zh-TW", ["打烊", "關門", "關店", "閉店", "結束營業", "截止", "為止", "最後點餐"]],
       ["zh-CN", ["打烊", "关门", "关店", "闭店", "结束营业", "截止", "为止", "最后点餐"]],
       ["en", ["is our last order", "is last order", "is last call", "is closing time"]],
-      ["ja", ["まで", "閉店", "ラストオーダー"]],
-      ["ko", ["까지", "마감"]]
+      ["ja", ["まで営業", "までの営業", "まで開いて", "まで営業しております", "閉店", "ラストオーダー"]],
+      ["ko", ["까지 영업", "까지만 영업", "까지 운영", "마감"]]
     ]
   },
   "DAY_PART_AM": {
@@ -473,8 +473,8 @@
   "NEXT_STEP_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["請問貴姓", "貴姓呢", "怎麼稱呼您", "請問怎麼稱呼", "訂位大名是", "留個電話", "留一支手機", "手機幾號", "電話幾號", "方便留一下手機", "手機電話是", "幫您留位", "幫您保留", "幫您登記", "留一下電話", "留電話", "留一下手機", "聯絡電話", "電話號碼", "留一下大名"]],
-      ["zh-CN", ["请问您贵姓", "请问贵姓", "怎么称呼", "订位名字是", "贵姓呢", "电话多少", "留个电话", "手机号多少", "联系电话是", "方便留个手机", "帮您留位", "帮您保留", "帮您登记", "留一下电话", "留电话", "留一下手机", "电话号码"]],
+      ["zh-TW", ["請問貴姓", "貴姓呢", "貴姓", "怎麼稱呼您", "請問怎麼稱呼", "訂位大名是", "留個電話", "留一支手機", "手機幾號", "電話幾號", "方便留一下手機", "手機電話是", "幫您留位", "幫您保留", "幫您登記", "留一下電話", "留電話", "留一下手機", "聯絡電話", "電話號碼", "留一下大名"]],
+      ["zh-CN", ["请问您贵姓", "请问贵姓", "贵姓", "怎么称呼", "订位名字是", "贵姓呢", "电话多少", "留个电话", "手机号多少", "联系电话是", "方便留个手机", "帮您留位", "帮您保留", "帮您登记", "留一下电话", "留电话", "留一下手机", "电话号码"]],
       ["en", ["may i have your name", "your name please", "under what name", "name for the reservation", "what name is the booking under", "a phone number where i can reach", "phone number where i can reach", "may i have a number", "can i have your phone number", "may i have your phone number", "number to reach you", "contact number please", "i'll put you down", "let me put you down", "can i have your name", "could i have your name", "can i get your name", "what's your name", "whats your name", "what is your name", "what's your phone number", "whats your phone number", "what is your phone number", "could i have your phone number", "can i get your phone number", "your phone number please"]],
       ["ja", ["お名前を伺って", "お名前をお願い", "ご予約名は", "お名前は何", "どのお名前で", "お電話番号を", "お電話番号もお願い", "ご連絡のつくお電話", "電話番号を伺って", "当日ご連絡のつく", "お名前を教えて", "お名前をいただけ", "お名前を頂戴"]],
       ["ko", ["성함이 어떻게", "성함 좀", "예약자분 성함", "성함을 여쭤", "이름이 어떻게", "전화번호 좀", "연락처도 부탁", "전화번호 알 수 있", "연락 가능한 번호", "핸드폰 번호 좀"]],

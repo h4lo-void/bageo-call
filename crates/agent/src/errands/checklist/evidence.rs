@@ -48,7 +48,9 @@
 //! Hold-on and waitlist words set the turn aside: their next turn answers.
 //! A payment term ("pending a deposit", "a card to hold it") is a condition:
 //! no yes, and the terms are kept on `deposit` for the owner. Terms the owner
-//! agreed to, once the AI took them up, are no new condition. Walk-ins only,
+//! agreed to, once the AI said it agrees to them, are no new condition; the
+//! same terms with another amount, an amount not read or a new kind of term
+//! are. "不用訂金" or a card to pay with there is no term. Walk-ins only,
 //! first come first served or closed that day is no yes either. After a yes,
 //! another time, day or count they say takes it back to heard, corrected or
 //! not; so do a negation of a value or the booked day, a waitlist, new
@@ -526,24 +528,47 @@ const CHILD_UNITS: &[&str] = &[
 /// when adults, children or people follow it: "one child", "一小", "one
 /// person". "a" and "an" count adults and children only ("a child").
 const ONE_WORDS: &[&str] = &["one", "un", "une", "uno", "una", "ein", "eine", "um", "uma", "一", "a", "an"];
-/// Words right before a number that count the whole party: "table for seven", "party of 7".
-const COUNT_LEADS: &[&str] = &["table for", "tables for", "table of", "party of", "group of", "seats for", "mesa para", "table pour", "tisch für", "tavolo per"];
+/// Words right before a number that count the whole party: "table for seven",
+/// "party of 7", "reservation for 7", "we have you down for 4".
+const COUNT_LEADS: &[&str] = &[
+    "table for", "tables for", "table of", "party of", "group of", "seats for", "reservation for", "reservations for", "booking for", "booked for", "down for",
+    "mesa para", "table pour", "tisch für", "tavolo per",
+];
 /// A measure word between a CJK number and whom it counts: "兩位大人", "兩個小孩".
 const MEASURE_WORDS: &[&str] = &["位", "名", "個", "个"];
+/// Words that join "a child" to the count before it: "two adults and a child".
+const COUNT_JOINS: &[&str] = &["and", "plus", "with", "&", "+"];
 
 /// Whom the counting word `t` opens with counts (the longest one). "분" counts
 /// people only after a Korean number word ("두 분"; "30분" is minutes); "小時"
 /// is an hour and "一大早" early in the morning. After a measure word, the
-/// adults or children named: "位大人" counts adults.
+/// adults or children named: "位大人" counts adults, "個人" the whole party.
 fn count_word(t: &str, hangul_number: bool) -> Option<Who> {
     for m in MEASURE_WORDS {
         if let Some((who, w)) = t.strip_prefix(m).and_then(|r| unit_of(r.trim_start(), false)) {
-            if who != Who::All && !matches!(w, "大" | "小") {
+            if (who != Who::All && !matches!(w, "大" | "小")) || (w == "人" && matches!(*m, "個" | "个")) {
                 return Some(who);
             }
         }
     }
     unit_of(t, hangul_number).map(|(who, _)| who)
+}
+
+/// A bare "for" right before the number at `s..e` that counts people: closing
+/// what is said after a time ("7 pm for one", "7 pm for 3 tomorrow"), or
+/// before "at" ("for four at 7"). "for 7" alone may be the hour.
+fn for_lead(low: &str, s: usize, e: usize, time_before: bool) -> bool {
+    let before = low[..s].trim_end();
+    let bare = before.strip_suffix("for").is_some_and(|b| !b.chars().next_back().is_some_and(latin));
+    let (_, t) = ahead(low, e);
+    let closes = t.is_empty() || t.starts_with(|c: char| CLAUSE_ENDS.contains(c)) || ["please", "tomorrow", "tonight", "today", "on", "then"].iter().any(|w| starts_word(t, w));
+    bare && ((time_before && closes) || starts_word(t, "at"))
+}
+
+/// `low` ends at `s` with one of `words`, as a word of its own.
+fn ends_with_word(low: &str, s: usize, words: &[&str]) -> bool {
+    let before = low[..s].trim_end();
+    words.iter().any(|w| before.ends_with(w) && !(w.chars().next().is_some_and(latin) && before[..before.len() - w.len()].chars().next_back().is_some_and(latin)))
 }
 
 fn unit_of(t: &str, hangul_number: bool) -> Option<(Who, &'static str)> {
@@ -588,17 +613,18 @@ fn count_word_before(low: &str, s: usize) -> Option<Who> {
 /// word after them.
 fn counts_of(low: &str, nums: &[Num], used: &[bool]) -> Vec<(Who, u64)> {
     let mut out = Vec::new();
+    let time_before = |s: usize| nums.iter().zip(used).any(|(m, u)| *u && m.e <= s);
     for (n, _) in nums.iter().zip(used).filter(|(n, u)| !**u && !n.half && !measured(low, n)) {
         let (_, t) = ahead(low, n.e);
         let hangul = low[n.s..].chars().next().is_some_and(is_hangul);
         if let Some(who) = count_word(t, hangul) {
             let who = if who == Who::All { count_word_before(low, n.s).unwrap_or(Who::All) } else { who };
             out.push((who, n.v));
-        } else if count_lead_before(low, n.s) {
+        } else if count_lead_before(low, n.s) || for_lead(low, n.s, n.e, time_before(n.s)) {
             out.push((Who::All, n.v));
         }
     }
-    // "a child" counts only along with another count ("two adults and a child"), not in "a child seat".
+    // "a child" counts only joined to another count ("two adults and a child"), not in "a child seat".
     let mut with_article = Vec::new();
     for w in ONE_WORDS {
         let article = matches!(*w, "a" | "an");
@@ -608,10 +634,14 @@ fn counts_of(low: &str, nums: &[Num], used: &[bool]) -> Vec<(Who, u64)> {
             }
             let (_, t) = ahead(low, e);
             match count_word(t, false) {
-                Some(who @ (Who::Adults | Who::Children)) if article => with_article.push((who, 1)),
+                Some(who @ (Who::Adults | Who::Children)) if article => {
+                    if ends_with_word(low, s, COUNT_JOINS) {
+                        with_article.push((who, 1));
+                    }
+                }
                 Some(who @ (Who::Adults | Who::Children)) => out.push((who, 1)),
                 Some(Who::All) if !article => out.push((Who::All, 1)),
-                None if !article && *w != "一" && count_lead_before(low, s) => out.push((Who::All, 1)),
+                None if !article && *w != "一" && (count_lead_before(low, s) || for_lead(low, s, e, time_before(s))) => out.push((Who::All, 1)),
                 _ => {}
             }
         }
@@ -879,6 +909,9 @@ fn not_booking_time(low: &str, (s, e): (usize, usize), lang: Lang) -> bool {
         || spans_of(low, of_lang_en(&NOT_BOOKING_TIME_TAILS, lang)).iter().any(|&(a, _)| a >= e && near(&low[e..a], 2))
 }
 
+/// Words between the two ends of a span of hours: "from 5 pm to 11 pm", "17時～23時".
+const RANGE_JOINS: &[&str] = &["to", "-", "–", "~", "～", "到", "至", "until", "till", "and", "bis", "à", "a", "hasta", "até", "から"];
+
 /// Units that make a number something else than a value of the plan:
 /// "15 minutes", "a 90-minute limit", "the 3rd floor", "2時間", "3樓".
 const MEASURE_UNITS: &[&str] = &["minutes", "minute", "mins", "min", "hours", "hour", "hrs", "floor", "分鐘", "分钟", "分", "小時", "小时", "時間", "樓", "楼", "階"];
@@ -1049,10 +1082,15 @@ const PLAN_WORDS: &[&str] = &[
     "오늘", "내일", "posible", "möglich", "possível", "reservar", "réserver", "reservieren",
 ];
 
+/// Words right after a negation that make it about having the plan: "we don't
+/// have 7 pm", "not for 2", "not at 7".
+const PLAN_LEADS: &[&str] = &["have", "want", "need", "for", "at", "on", "until", "before", "after", "要", "想"];
+
 /// An AI line that puts no plan to them: it takes one back or gives an
 /// example ("scratch that", "例如"), or negates a part that has numbers in it
-/// ("We cannot do 7 pm for 2", "七點兩位不能訂"). "No, two people at 7" and
-/// "two people at 7 with no smoking" still put one.
+/// ("We cannot do 7 pm for 2", "七點兩位不能訂"). "No, two people at 7",
+/// "two people at 7 with no smoking if possible" and "No smoking for two
+/// people at 7" still put one: the word right after the negation is a wish.
 fn no_offer(text: &str, lang: Lang) -> bool {
     let low = norm_text(text);
     if !spans_of(&low, of_lang_en(&NON_OFFER_PHRASES, lang)).is_empty() {
@@ -1060,11 +1098,19 @@ fn no_offer(text: &str, lang: Lang) -> bool {
     }
     let neg = negations(&low);
     clauses(&low).iter().filter(|q| !nums_at(&low[q.s..q.e], lang).is_empty()).any(|q| {
-        neg.iter().filter(|&&(s, _)| q.s <= s && s < q.e).any(|&(_, e)| {
-            let after = &low[e.min(q.e)..q.e];
-            after.trim().is_empty() || !nums_at(after, lang).is_empty() || !spans_of(after, PLAN_WORDS.iter().copied()).is_empty()
-        })
+        neg.iter().filter(|&&(s, _)| q.s <= s && s < q.e).any(|&(_, e)| about_plan(low[e.min(q.e)..q.e].trim_start(), lang))
     })
+}
+
+/// What follows a negation is about the plan: nothing (it ends the part), a
+/// number, or a word of the plan or of having it, right after it.
+fn about_plan(head: &str, lang: Lang) -> bool {
+    let Some(first) = head.chars().next() else { return true };
+    if first.is_ascii_digit() || CJK_NUMERALS.contains(first) {
+        return true;
+    }
+    let word = if latin(first) { &head[..head.find(|c: char| !latin(c)).unwrap_or(head.len())] } else { head };
+    (latin(first) && !nums_at(word, lang).is_empty()) || PLAN_WORDS.iter().chain(PLAN_LEADS).any(|w| opens_with(word, w))
 }
 
 /// Letters and digits a question after a commitment may have and still only
@@ -1074,6 +1120,51 @@ const TAG_MAX: usize = 7;
 const FINAL_PARTICLES: &str = "喔哦囉啰唷呦啦ねよ";
 /// An if in the clause of a cancellation: "if you need to cancel your reservation, call us".
 const IF_WORDS: &[&str] = &["if", "in case", "如果", "要是", "假如", "的話", "的话", "場合", "なら", "でしたら", "경우", "으면", "si", "falls", "wenn", "caso"];
+/// How to cancel, said in the clause of a cancellation: the rule, not a
+/// cancellation ("you can cancel up to 24 hours in advance", "如需取消請提前一天通知").
+const CANCEL_RULE_WORDS: &[&str] = &[
+    "you can cancel", "you may cancel", "you can always cancel", "can be cancelled", "can be canceled", "free cancellation", "cancellation policy",
+    "hours in advance", "hours before", "hours notice", "hours' notice", "如需", "如要", "若需", "若要", "請提前", "请提前", "需提前", "提前一天", "提前通知",
+    "提前告知", "可以取消", "可免費取消", "可免费取消", "欲取消", "前日まで", "までにご連絡", "キャンセルの場合", "キャンセルポリシー", "취소하시려면",
+];
+/// A question back after a commitment, however long: "It's confirmed, is that right?".
+const TAG_PHRASES: &[&str] = &[
+    "is that right", "is that correct", "is it right", "is that ok", "did i get that right", "對嗎", "对吗", "對不對", "对不对", "是嗎", "是吗", "對吧", "对吧",
+    "沒錯吧", "没错吧", "確認嗎", "确认吗", "でよろしいですか", "よろしいですか", "ですよね", "맞죠", "맞나요", "맞습니까",
+];
+/// Right before or after a payment word, it is waived: "不用訂金", "免訂金",
+/// "沒有收訂金", "デポジットは不要".
+const NO_PAY_WORDS: &[&str] = &["不用", "不需要", "不需", "不必", "不收", "免", "沒有收", "没有收", "沒收", "没收", "無需", "无需", "毋須", "毋须", "沒有", "没有", "不要", "なし", "いりません"];
+/// A card word that only says how to pay there: "現場可以刷卡", "we accept credit cards at the restaurant".
+const CARD_WORDS: &[&str] = &["刷卡", "信用卡", "credit card", "credit cards", "クレジットカード", "신용카드"];
+const PAY_THERE_WORDS: &[&str] = &[
+    "現場", "现场", "當天", "当天", "到店", "店內", "店内", "結帳", "结账", "買單", "买单", "可以刷卡", "可刷卡", "接受刷卡", "能刷卡", "on site", "on-site",
+    "at the restaurant", "when you arrive", "at the table", "pay there", "we accept", "we take", "当日", "店頭", "お会計",
+];
+/// The AI agrees to payment terms: "is fine", "we accept", "那就付".
+const TERMS_AGREE_WORDS: &[&str] = &[
+    "fine", "agree", "agreed", "accept", "we'll pay", "we will pay", "go ahead", "sounds good", "同意", "接受", "那就付", "就付", "會付", "会付", "沒問題", "没问题",
+    "可以", "お支払いします", "大丈夫です", "承知しました", "괜찮습니다",
+];
+/// The AI only goes to ask or check about payment terms: "Let me ask the owner", "我問一下".
+const TERMS_ASK_WORDS: &[&str] = &[
+    "ask", "check", "get back to you", "let you know", "confirm with", "not sure", "問一下", "問問", "问一下", "问问", "確認一下", "确认一下", "稍等", "等一下",
+    "回覆您", "回复您", "再跟您說", "再跟您说", "確認して", "聞いて", "伺って", "확인해",
+];
+/// Kinds of payment terms: one said later that was not in the terms the
+/// owner agreed to is a new term ("prepayment in full", "a cancellation fee",
+/// "a card on file").
+const TERM_KINDS: &[&[&str]] = &[
+    &["in full", "full prepayment", "full payment", "pay the full", "the full amount", "全額", "全额", "全款", "全部先付"],
+    &["cancellation fee", "cancellation charge", "no-show fee", "no show fee", "取消費", "取消费", "手續費", "手续费", "違約金", "违约金", "キャンセル料"],
+    &["card on file", "card to hold", "card details", "credit card", "刷卡", "信用卡", "卡號", "卡号", "クレジットカード", "カード情報"],
+];
+
+/// `again` names a kind of payment term `agreed` did not.
+pub(super) fn new_kind_of_terms(agreed: &str, again: &str) -> bool {
+    let (a, b) = (norm_text(agreed), norm_text(again));
+    TERM_KINDS.iter().any(|kind| spans_of(&a, kind.iter().copied()).is_empty() && !spans_of(&b, kind.iter().copied()).is_empty())
+}
 
 /// §14.0: a whole commitment said alone ("Confirmed.", "Yes confirmed",
 /// "訂好了喔"), or going on with what it is for ("Confirmed for 7 pm").
@@ -1092,6 +1183,19 @@ fn alone_commitment(part: &str, lang: Lang) -> bool {
         })
 }
 
+/// The payment word at `s..e` is waived right before or after it, in the same
+/// clause: "不用訂金", "沒有收訂金", "訂金不用付".
+fn waived(low: &str, (s, e): (usize, usize)) -> bool {
+    let near = |part: &str| !part.chars().any(|c| CLAUSE_ENDS.contains(c));
+    NO_PAY_WORDS.iter().any(|w| {
+        let n = w.chars().count() + 2;
+        let from = low[..s].char_indices().rev().take(n).last().map_or(s, |(i, _)| i);
+        let to = low[e..].char_indices().nth(n).map_or(low.len(), |(i, _)| e + i);
+        let (before, after) = (&low[from..s], &low[e..to]);
+        before.rfind(w).is_some_and(|i| near(&before[i..])) || after.find(w).is_some_and(|i| near(&after[..i]))
+    })
+}
+
 fn cues(text: &str, lang: Lang, act: Act) -> Cues {
     let low = norm_text(text);
     let negs = negations(&low);
@@ -1099,11 +1203,13 @@ fn cues(text: &str, lang: Lang, act: Act) -> Cues {
     let clauses = clauses(&low);
     let clause_at = |pos: usize| clauses.iter().position(|q| q.s <= pos && pos <= q.e);
     let question_at = |pos: usize| clauses.iter().any(|q| q.question && q.s <= pos && pos <= q.e);
-    // "It's confirmed, right?": a commitment asked back is none.
+    // "It's confirmed, right?", "..., is that right?": a commitment asked back is none.
     let tagged = |i: usize| {
         clauses.get(i + 1).is_some_and(|q| {
             let part = &low[q.s..q.e];
-            q.question && fold(part).chars().count() <= TAG_MAX && spans_of(part, of_lang(&NEXT_STEP_PHRASES, lang)).is_empty()
+            q.question
+                && (fold(part).chars().count() <= TAG_MAX || !spans_of(part, TAG_PHRASES.iter().copied()).is_empty())
+                && spans_of(part, of_lang(&NEXT_STEP_PHRASES, lang)).is_empty()
         })
     };
     let asks_numbers = clauses.iter().any(|q| q.question && !numbers(&low[q.s..q.e], lang).is_empty());
@@ -1118,14 +1224,22 @@ fn cues(text: &str, lang: Lang, act: Act) -> Cues {
     let other_act = act != Act::Cancel && !cancelled.is_empty();
     let hedge = !spans_of(&low, of_lang_en(&HEDGE_PHRASES, lang)).is_empty();
     let in_clause = |pos: usize, found: &[(usize, usize)]| clause_at(pos).is_some_and(|i| found.iter().any(|&(a, _)| clauses[i].s <= a && a < clauses[i].e));
-    // "No deposit needed" is no payment term.
-    let deposit = spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, lang)).iter().any(|&(s, _)| !in_clause(s, &negs));
+    // "No deposit needed", "不用訂金" are no payment term, nor is "現場可以刷卡".
+    let cards = spans_of(&low, CARD_WORDS.iter().copied());
+    let pay_there = spans_of(&low, PAY_THERE_WORDS.iter().copied());
+    let deposit = spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, lang))
+        .iter()
+        .any(|&span| !in_clause(span.0, &negs) && !waived(&low, span) && !(inside(span, &cards) && in_clause(span.0, &pay_there)));
     let condition = !spans_of(&low, of_lang_en(&CONDITION_PHRASES, lang)).is_empty();
     let limit = !spans_of(&low, of_lang_en(&RESTRICTION_PHRASES, lang)).is_empty();
     let ifs = spans_of(&low, IF_WORDS.iter().copied());
+    let rules = spans_of(&low, CANCEL_RULE_WORDS.iter().copied());
     // A booking cancelled, not asked about or told how to: "we have to cancel your reservation", "幫您取消了".
     let withdrawn = act == Act::Book
-        && spans_of(&low, of_lang_en(&WITHDRAWAL_PHRASES, lang)).iter().chain(&cancelled).any(|&(s, _)| !question_at(s) && !in_clause(s, &ifs));
+        && spans_of(&low, of_lang_en(&WITHDRAWAL_PHRASES, lang))
+            .iter()
+            .chain(&cancelled)
+            .any(|&(s, _)| !question_at(s) && !in_clause(s, &ifs) && !in_clause(s, &rules));
     let check = hits(&low, &CHECK_PHRASES);
     Cues {
         yes: (strong || context) && !asks_numbers && !other_act && !hedge && !condition && !limit && !withdrawn,
@@ -1606,7 +1720,14 @@ impl Walk {
         let low = norm_text(text);
         let nums = nums_at(&low, self.lang);
         let (mut clocks, used) = clocks_of(&low, &nums, self.lang);
-        clocks.retain(|k| !not_booking_time(&low, k.span, self.lang));
+        // "open from 5 pm to 11 pm": the end of hours left out is left out too.
+        let mut left_out: Option<usize> = None;
+        clocks.retain(|k| {
+            let joined = left_out.is_some_and(|e| e <= k.span.0 && RANGE_JOINS.contains(&low[e..k.span.0].trim()));
+            let out = joined || not_booking_time(&low, k.span, self.lang);
+            left_out = out.then_some(k.span.1);
+            !out
+        });
         let rest = nums.iter().zip(&used).filter(|(n, u)| !**u && !measured(&low, n)).map(|(n, _)| n.v).collect();
         let counts = counts_of(&low, &nums, &used);
         Said { clocks, rest, day: day_said(text, self.lang, self.today), counts }
@@ -1820,13 +1941,18 @@ impl Walk {
     }
 
     /// The AI takes up the payment terms the owner said yes to: it names them
-    /// or their amount, with no negation and not as a question.
+    /// or their amount and says it agrees ("The USD 50 deposit is fine", "好的，
+    /// 那就付訂金"), with no negation, no maybe, not as a question and not
+    /// going to ask or check first ("Let me ask the owner about the deposit").
     fn takes_terms(&self, text: &str) -> bool {
         let Some(paid) = self.paid.as_ref() else { return false };
         let low = norm_text(text);
         let named = !spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, self.lang)).is_empty()
             || amount_of(paid).is_some_and(|n| numbers(&low, self.lang).contains(&n));
-        named && negations(&low).is_empty() && !is_question(text)
+        let agrees = !spans_of(&low, TERMS_AGREE_WORDS.iter().copied().chain(of_lang_en(&ACCEPT_PHRASES, self.lang)).chain(of_lang_en(&ACCEPT_CONTEXT_PHRASES, self.lang)))
+            .is_empty();
+        let asks = !spans_of(&low, TERMS_ASK_WORDS.iter().copied().chain(of_lang_en(&HEDGE_PHRASES, self.lang)).chain(every(&CHECK_PHRASES))).is_empty();
+        named && agrees && !asks && negations(&low).is_empty() && !is_question(text)
     }
 
     /// Reads their turn. True when they named payment terms.
@@ -1840,7 +1966,8 @@ impl Walk {
             return false;
         }
         let terms = k.deposit.then(|| Val { text: text.trim().to_string(), norm: parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm });
-        // The terms the owner said yes to, said again after the AI took them up, are no new condition.
+        // The terms the owner said yes to, said again after the AI took them up, are no new condition;
+        // another amount, none read, or a new kind of term (in full, a fee, a card) is.
         let fresh = terms.as_ref().is_some_and(|t| !(terms_taken && self.paid.as_ref().is_some_and(|p| same_terms(p, t))));
         if let Some(t) = terms {
             c.deposit_terms(t, text, seq);
@@ -1860,8 +1987,8 @@ impl Walk {
             let moved = other_time || self.day_differs(said.day) || wrong_ref || count_off;
             let rest_differs = said.rest.iter().any(|n| !a.allowed.contains(n));
             let nothing = said.rest.is_empty() && said.clocks.is_empty();
-            if k.withdrawn && !k.strong {
-                // "Sorry, the reservation is cancelled."
+            if k.withdrawn {
+                // "Sorry, the reservation is cancelled.", even with "I said you're all set" in it.
                 self.set(c, &a.ids, State::Declined, seq, text);
                 *standing = None;
             } else if (k.neg || k.full) && (names || (nothing && k.full)) {

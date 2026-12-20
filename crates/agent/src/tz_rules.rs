@@ -130,35 +130,47 @@ pub(crate) fn prefix_rule(e164: &str) -> Option<Option<ZoneRule>> {
     // Only selected geographic ranges. An unlisted area or a mobile number
     // cannot be placed by the country's largest city. Length includes the code.
     let in_area = |areas: &str| areas.split_ascii_whitespace().any(|p| digits.starts_with(p));
-    let (name, rule) = match digits.len() {
-        11 if in_area("34822 34828 34922 34928") => ("Atlantic/Canary", "WET0WEST,M3.5.0/1,M10.5.0"),
-        11 if in_area("3491 3493 34815") => ("Europe/Madrid", "CET-1CEST,M3.5.0,M10.5.0/3"),
-        12 if in_area("351292 351295 351296") => ("Atlantic/Azores", "<-01>1<+00>,M3.5.0/0,M10.5.0/1"),
-        12 if in_area("35121 35122") => ("Europe/Lisbon", "WET0WEST,M3.5.0/1,M10.5.0"),
-        12 if in_area("351291") => ("Atlantic/Madeira", "WET0WEST,M3.5.0/1,M10.5.0"),
-        11 if in_area("7495 7499 7812") => ("Europe/Moscow", "MSK-3"),
-        11 if in_area("7423") => ("Asia/Vladivostok", "<+10>-10"),
-        12 if in_area("8610 8620 8621 8622 8623 8624 8625 8627 8628 8629") => ("Asia/Shanghai", "CST-8"),
-        13 if in_area("86755") => ("Asia/Shanghai", "CST-8"),
-        // +64, a one-digit area and seven digits (the North Island's land lines).
-        10 if in_area("644 646 647 649") => ("Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"),
-        11..=13 if in_area("6221 6231") => ("Asia/Jakarta", "WIB-7"),
-        11..=12 if in_area("62361") => ("Asia/Makassar", "WITA-8"),
-        12 if in_area("5255 5233 5281") => ("America/Mexico_City", "CST6"),
-        12 if in_area("5511 5521 5561") => ("America/Sao_Paulo", "<-03>3"),
-        11 if in_area("5932 5933 5934 5936 5937") => ("America/Guayaquil", "<-05>5"),
-        11 if in_area("97611 97621") => ("Asia/Ulaanbaatar", "<+08>-8"),
-        _ => return None,
-    };
-    Some(Some(ZoneRule { name, rule }))
+    AREA_ZONES
+        .iter()
+        .find(|(lengths, areas, _)| lengths.contains(&digits.len()) && in_area(areas))
+        .map(|&(_, _, zone)| Some(zone))
 }
 
-/// The built-in rule of a zone name ("America/New_York", "Asia/Taipei"): an
-/// area code's clock or a one-clock country's. None for any other zone.
+/// Geographic ranges of countries with more than one clock: the number's
+/// length (country code included), its prefixes and their zone. The first that
+/// fits is taken.
+const AREA_ZONES: &[(std::ops::RangeInclusive<usize>, &str, ZoneRule)] = &[
+    (11..=11, "34822 34828 34922 34928", ZoneRule { name: "Atlantic/Canary", rule: "WET0WEST,M3.5.0/1,M10.5.0" }),
+    (11..=11, "3491 3493 34815", ZoneRule { name: "Europe/Madrid", rule: "CET-1CEST,M3.5.0,M10.5.0/3" }),
+    (12..=12, "351292 351295 351296", ZoneRule { name: "Atlantic/Azores", rule: "<-01>1<+00>,M3.5.0/0,M10.5.0/1" }),
+    (12..=12, "35121 35122", ZoneRule { name: "Europe/Lisbon", rule: "WET0WEST,M3.5.0/1,M10.5.0" }),
+    (12..=12, "351291", ZoneRule { name: "Atlantic/Madeira", rule: "WET0WEST,M3.5.0/1,M10.5.0" }),
+    (11..=11, "7495 7499 7812", ZoneRule { name: "Europe/Moscow", rule: "MSK-3" }),
+    (11..=11, "7423", ZoneRule { name: "Asia/Vladivostok", rule: "<+10>-10" }),
+    (12..=12, "8610 8620 8621 8622 8623 8624 8625 8627 8628 8629", ZoneRule { name: "Asia/Shanghai", rule: "CST-8" }),
+    (13..=13, "86755", ZoneRule { name: "Asia/Shanghai", rule: "CST-8" }),
+    // +64, a one-digit area and seven digits (the North Island's land lines).
+    (10..=10, "644 646 647 649", ZoneRule { name: "Pacific/Auckland", rule: "NZST-12NZDT,M9.5.0,M4.1.0/3" }),
+    (11..=13, "6221 6231", ZoneRule { name: "Asia/Jakarta", rule: "WIB-7" }),
+    (11..=12, "62361", ZoneRule { name: "Asia/Makassar", rule: "WITA-8" }),
+    (12..=12, "5255 5233 5281", ZoneRule { name: "America/Mexico_City", rule: "CST6" }),
+    (12..=12, "5511 5521 5561", ZoneRule { name: "America/Sao_Paulo", rule: "<-03>3" }),
+    (11..=11, "5932 5933 5934 5936 5937", ZoneRule { name: "America/Guayaquil", rule: "<-05>5" }),
+    (11..=11, "97611 97621", ZoneRule { name: "Asia/Ulaanbaatar", rule: "<+08>-8" }),
+];
+
+/// The built-in rule of a zone name ("America/New_York", "Asia/Taipei",
+/// "Europe/Madrid"): an area code's clock, a geographic range's of a country
+/// with more than one, or a one-clock country's. None for any other zone.
 pub(crate) fn rule_by_zone(name: &str) -> Option<ZoneRule> {
     const NAMED: [ZoneRule; 15] =
         [EAST, CENTRAL, MOUNTAIN, PACIFIC, ARIZONA, ALASKA, HAWAII, ATLANTIC, NEWFOUNDLAND, SASKATCHEWAN, BRITISH_COLUMBIA, ALBERTA, MANITOBA, SYDNEY, BRISBANE];
-    NAMED.iter().copied().chain(single::SINGLE.iter().map(|&(_, name, rule)| ZoneRule { name, rule })).find(|r| r.name == name)
+    NAMED
+        .iter()
+        .copied()
+        .chain(AREA_ZONES.iter().map(|&(_, _, zone)| zone))
+        .chain(single::SINGLE.iter().map(|&(_, name, rule)| ZoneRule { name, rule }))
+        .find(|r| r.name == name)
 }
 
 /// The one clock of a country, from the built-in table. None when the country
@@ -174,5 +186,26 @@ pub(crate) fn single_rule(iso: &str) -> Option<ZoneRule> {
         .iter()
         .find(|&&(cc, _, _)| cc.eq_ignore_ascii_case(iso))
         .map(|&(_, name, rule)| ZoneRule { name, rule })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every zone a number is placed in by its prefix is found again by name,
+    /// with the same rule.
+    #[test]
+    fn tz_rule_by_zone_knows_every_zone_a_prefix_gives() {
+        for number in ["+12125550100", "+61212345678", "+61712345678", "+34912345678", "+862112345678", "+351212345678", "+525512345678", "+551112345678", "+6491234567", "+74951234567", "+622112345678"] {
+            let Some(Some(zone)) = prefix_rule(number) else { panic!("{number}") };
+            let found = rule_by_zone(zone.name).unwrap_or_else(|| panic!("{}", zone.name));
+            assert_eq!(found.rule, zone.rule, "{number}");
+        }
+        for (_, _, zone) in AREA_ZONES {
+            assert_eq!(rule_by_zone(zone.name).map(|r| r.rule), Some(zone.rule), "{}", zone.name);
+        }
+        assert_eq!(rule_by_zone("Asia/Taipei").map(|r| r.rule), single_rule("tw").map(|r| r.rule));
+        assert!(rule_by_zone("Mars/Olympus_Mons").is_none());
+    }
 }
 
