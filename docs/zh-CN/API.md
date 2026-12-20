@@ -246,7 +246,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清单。保留最新 500 笔。还没结束的（含指定时间）最多 50 笔。 |
 | POST | `/calls/api/errands` | 添加一笔。见上表。 |
-| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。`missing` 与 `optional` 每项变成 `{key, item, type, question}`（`key`、`question` 照旧，`item` 是项目代码，`type` 是值的类型，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 题：规格的必问项依序，再来是当地需要的项目；放不下的、规格的选填、地区加的选填都在 `optional`（更多信息，主人可不填）。选填只列主人要提供或要求的；对方提出的替代、加收费用、订金、候补这类要主人决定的，通话中再问，不在拨号前列。这个语言没有题目文字的项目不列，不会显示代码。只给这一笔的项目（地址、生日、证件号）只在 `popup`，规格没有的就不问。原单号和原时间有其一，另一个移到 `optional`。询问则是题目或整句。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。 |
+| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。`missing` 与 `optional` 每项变成 `{key, item, type, question}`（`key`、`question` 照旧，`item` 是项目代码，`type` 是值的类型，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 题：规格的必问项依序，再来是当地需要的项目；放不下的、规格的选填、地区加的选填都在 `optional`（更多信息，主人可不填）。主人可先决定的（候补、缺货替代、备案、预算）也列在选填，由主人决定要不要加；订金只在当地常收或交办有提到时才列。对方自己提出的替代、加收费用，通话中再问。这个语言没有题目文字的项目不列，不会显示代码。只给这一笔的项目（地址、生日、证件号）只在 `popup`，规格没有的就不问。原单号和原时间有其一，另一个移到 `optional`。询问则是题目或整句。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。 |
 | GET | `/calls/api/errands/lines` | 可以选的手机与 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 删除记录。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消还没打完的。 |
@@ -255,7 +255,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/errands/{id}/live` | 通话中的即时内容。`?after=` 带上次拿到的最后一句的序号，只回之后的。回 `{status, lines, question, watching}`。 |
 | POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成这通电话的语言，再由 AI 用自己的话转述。翻不出来就照你打的。 |
 
-`call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算）。
+`call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算；用对方所在时区的时间判断，时区不明时用该号码国家最西边的时区）。
 
 通话中 AI 可以问主人（`ask_owner`）。你开着这笔代打的即时画面（最近 6 秒内有读取），问题才出现在控制台；开了可下指令的聊天室，也会送到那里。有一边问到了才等，最多 40 秒，一通最多 5 次。两边都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
 

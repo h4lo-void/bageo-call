@@ -162,7 +162,7 @@ pub fn parse_whole(ty: ValueType, text: &str, lang: Lang, dest: &Destination) ->
 /// is read on its own.
 pub fn datetime_answer(answer: &str, context: &str, lang: Lang, dest: &Destination) -> Val {
     let own = parse_value(ValueType::Datetime, answer, lang, dest);
-    if one_day(answer, lang, dest).is_some() || crate::preflight::names_date(answer) || invalid_calendar_date(answer, base_day(dest).0) {
+    if one_day(answer, lang, dest).is_some() || crate::preflight::names_date(answer) || bad_date(answer, base_day(dest).0).is_some() {
         return own;
     }
     let Some((day, relative)) = one_day(context, lang, dest) else { return own };
@@ -594,10 +594,8 @@ fn clocks_in(text: &str) -> Vec<Clock> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < c.len() {
-        // Never retry a suffix of a rejected numeric token, including its minutes.
-        if digit(c[i]).is_some() && i > 0
-            && (digit(c[i - 1]).is_some() || (matches!(c[i - 1], ':' | '：') && i >= 2 && digit(c[i - 2]).is_some()))
-        {
+        // Never retry a suffix of a rejected number, its minutes included.
+        if inside_number(&c, i) {
             i += 1;
             continue;
         }
@@ -611,6 +609,26 @@ fn clocks_in(text: &str) -> Vec<Clock> {
         }
     }
     out
+}
+
+/// `i` is inside a number begun before it: after a digit, after the `:` or
+/// `.` of "25:30" or "25.08", or inside a CJK number ("二十五" is not "十五").
+fn inside_number(c: &[char], i: usize) -> bool {
+    if i == 0 {
+        return false;
+    }
+    let prev = c[i - 1];
+    if digit(c[i]).is_some() {
+        return digit(prev).is_some() || (matches!(prev, ':' | '：' | '.') && i >= 2 && digit(c[i - 2]).is_some());
+    }
+    if !cjk_numeral(c[i]) || !cjk_numeral(prev) {
+        return false;
+    }
+    let mut start = i - 1;
+    while start > 0 && cjk_numeral(c[start - 1]) {
+        start -= 1;
+    }
+    read_cjk(c, start).is_some_and(|(_, n)| start + n > i)
 }
 
 fn clock_at(c: &[char], i: usize) -> Option<(Clock, usize)> {
@@ -1230,92 +1248,161 @@ fn has_word_at(low: &str, word: &str) -> Option<usize> {
 }
 
 fn absolute_dates(text: &str, base: NaiveDate) -> Vec<(NaiveDate, bool)> {
-    let mut out = Vec::new();
-    let c: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < c.len() {
-        if let Some((d, len, rel)) = abs_at(&c, i, base) {
-            out.push((d, rel));
-            i += len;
-        } else {
-            i += 1;
-        }
-    }
+    let mut out: Vec<(NaiveDate, bool)> = date_runs(text, base).into_iter().filter_map(|r| match r {
+        DateRun::Day(day, no_year) => Some((day, no_year)),
+        DateRun::Bad { .. } => None,
+    }).collect();
     out.sort();
     out.dedup();
     out
 }
 
-fn abs_at(c: &[char], i: usize, base: NaiveDate) -> Option<(NaiveDate, usize, bool)> {
-    // YYYY-MM-DD or YYYY/MM/DD.
-    if let Some((y, n)) = read_digits(c, i, 4) {
-        if n == 4 && (1900..2200).contains(&y) && matches!(c.get(i + 4), Some('-' | '/' | '.')) {
-            let sep = c[i + 4];
-            if let Some((mo, mn)) = read_digits(c, i + 5, 2) {
-                if (1..=12).contains(&mo) && c.get(i + 5 + mn) == Some(&sep) {
-                    if let Some((d, dn)) = read_digits(c, i + 6 + mn, 2) {
-                        if (1..=31).contains(&d) {
-                            if let Some(day) = NaiveDate::from_ymd_opt(y as i32, mo as u32, d as u32) {
-                                return Some((day, 6 + mn + dn, false));
-                            }
-                        }
-                    }
+/// A date written in digits or as N月D日, read whole.
+enum DateRun {
+    /// A calendar day; true when no year was written.
+    Day(NaiveDate, bool),
+    /// Shaped as a date but no day. `sure` when every part is in range
+    /// ("2026-02-30", "11/31"); not when it may be a number of another kind
+    /// ("13/15", "2026-99-01", an order number).
+    Bad { sure: bool },
+}
+
+/// Digit groups joined by one of `/ - .`, the same one throughout ("2026-12-21",
+/// "11/31", "25.12.2026"): each group's value and digit count.
+struct NumRun {
+    start: usize,
+    end: usize,
+    sep: Option<char>,
+    groups: Vec<(u64, usize)>,
+}
+
+fn num_runs(c: &[char]) -> Vec<NumRun> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if digit(c[i]).is_none() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut sep = None;
+        let mut groups = Vec::new();
+        loop {
+            let (mut v, mut n) = (0u64, 0usize);
+            while let Some(d) = c.get(i).copied().and_then(digit) {
+                v = v.saturating_mul(10).saturating_add(u64::from(d));
+                n += 1;
+                i += 1;
+            }
+            groups.push((v, n));
+            match (c.get(i).copied(), c.get(i + 1).copied().and_then(digit)) {
+                (Some(s @ ('/' | '-' | '.')), Some(_)) if sep.is_none_or(|p| p == s) => {
+                    sep = Some(s);
+                    i += 1;
                 }
+                _ => break,
             }
         }
+        out.push(NumRun { start, end: i, sep, groups });
     }
-    // D.M.YYYY ("25.12.2026"). Not a clock: the third segment is a year.
-    if let Some((d, dn)) = read_digits(c, i, 2) {
-        if (1..=31).contains(&d) && c.get(i + dn) == Some(&'.') && !c.get(i + dn + 1).is_some_and(|ch| digit(*ch).is_none()) {
-            if let Some((mo, mn)) = read_digits(c, i + dn + 1, 2) {
-                if (1..=12).contains(&mo) && c.get(i + dn + 1 + mn) == Some(&'.') {
-                    if let Some((y, yn)) = read_digits(c, i + dn + 2 + mn, 4) {
-                        if yn == 4 && (1900..2200).contains(&y) {
-                            if let Some(day) = NaiveDate::from_ymd_opt(y as i32, mo as u32, d as u32) {
-                                return Some((day, dn + mn + yn + 2, false));
-                            }
-                        }
-                    }
-                }
+    out
+}
+
+/// The run goes on past a date: a letter, or its own joiner, right before
+/// it, a letter right after it, or its joiner and more ("SN-2026-02-15",
+/// "2026-02-15-A", "2/3rds"). "2026-12-21T19:00" still ends at the T, and
+/// "12/20-12/22" is two dates.
+fn run_extended(c: &[char], r: &NumRun) -> bool {
+    let before = r.start.checked_sub(1).map(|k| c[k]);
+    let after = c.get(r.end).copied();
+    let next = c.get(r.end + 1).copied();
+    let joiner = |ch: char| Some(ch) == r.sep || matches!(ch, '#' | '_' | '+');
+    let iso_t = matches!(after, Some('T' | 't')) && next.is_some_and(|n| digit(n).is_some());
+    before.is_some_and(|ch| ch.is_ascii_alphanumeric() || joiner(ch))
+        || (after.is_some_and(|ch| ch.is_ascii_alphabetic()) && !iso_t)
+        || (after.is_some_and(joiner) && next.is_some_and(char::is_alphanumeric))
+}
+
+/// Month and day of "A/B": the one over 12 is the day. Both 12 or less is not a guess.
+fn month_day(a: u64, b: u64) -> Option<(u64, u64)> {
+    match (a > 12, b > 12) {
+        (false, false) => None,
+        (true, false) => Some((b, a)),
+        _ => Some((a, b)),
+    }
+}
+
+fn judge_date(base: NaiveDate, year: Option<i32>, month: u64, day: u64) -> DateRun {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return DateRun::Bad { sure: false };
+    }
+    match date_with_year(base, month as u32, day as u32, year) {
+        Some(d) => DateRun::Day(d, year.is_none()),
+        None => DateRun::Bad { sure: true },
+    }
+}
+
+fn date_run(c: &[char], r: &NumRun, base: NaiveDate) -> Option<DateRun> {
+    let sep = r.sep?;
+    if run_extended(c, r) {
+        return None;
+    }
+    let year = |(v, n): (u64, usize)| (n == 4 && (1900..2200).contains(&v)).then_some(v as i32);
+    let small = |(_, n): (u64, usize)| (1..=2).contains(&n);
+    match *r.groups.as_slice() {
+        // YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD.
+        [y, m, d] if year(y).is_some() && small(m) && small(d) => Some(judge_date(base, year(y), m.0, d.0)),
+        // D.M.YYYY: with dots the day comes first.
+        [d, m, y] if sep == '.' && small(d) && small(m) && year(y).is_some() => Some(judge_date(base, year(y), m.0, d.0)),
+        // A/B/YYYY, A-B-YYYY.
+        [a, b, y] if small(a) && small(b) && year(y).is_some() => month_day(a.0, b.0).map(|(m, d)| judge_date(base, year(y), m, d)),
+        // A/B. Both over 31 is no date ("50/50").
+        [a, b] if sep == '/' && small(a) && small(b) && (a.0 <= 31 || b.0 <= 31) => month_day(a.0, b.0).map(|(m, d)| judge_date(base, None, m, d)),
+        // MM-DD that is no day ("02-30", "11-31"). One that is stays unread:
+        // "10-12" is as likely a range.
+        [m, d] if sep == '-' && m.1 == 2 && d.1 == 2 && (1..=12).contains(&m.0) && (1..=31).contains(&d.0) => {
+            NaiveDate::from_ymd_opt(2028, m.0 as u32, d.0 as u32).is_none().then_some(DateRun::Bad { sure: false })
+        }
+        _ => None,
+    }
+}
+
+fn cjk_numeral(ch: char) -> bool {
+    cjk_digit(ch).is_some() || matches!(ch, '十' | '百' | '千' | '万' | '萬')
+}
+
+/// N月D日 / N月D號 at `i`, read from the start of its number only. No year,
+/// and already past, means next year.
+fn cjk_month_day(c: &[char], i: usize, base: NaiveDate) -> Option<(DateRun, usize)> {
+    if i > 0 && (digit(c[i - 1]).is_some() || cjk_numeral(c[i - 1])) {
+        return None;
+    }
+    let (mo, mn) = read_number(c, i)?;
+    if c.get(i + mn) != Some(&'月') {
+        return None;
+    }
+    let (d, dn) = read_number(c, i + mn + 1)?;
+    if !matches!(c.get(i + mn + 1 + dn), Some('日' | '號' | '号')) {
+        return None;
+    }
+    Some((judge_date(base, None, mo, d), mn + dn + 2))
+}
+
+/// Every date in `text`, each read whole: never a shorter one from inside it.
+fn date_runs(text: &str, base: NaiveDate) -> Vec<DateRun> {
+    let c: Vec<char> = text.chars().collect();
+    let mut out: Vec<DateRun> = num_runs(&c).iter().filter_map(|r| date_run(&c, r, base)).collect();
+    let mut i = 0;
+    while i < c.len() {
+        match cjk_month_day(&c, i, base) {
+            Some((run, len)) => {
+                out.push(run);
+                i += len;
             }
+            None => i += 1,
         }
     }
-    // 12/25 or 25/12, optional year. Both <= 12 is not a guess.
-    if let Some((a, an)) = read_digits(c, i, 2) {
-        if (1..=31).contains(&a) && c.get(i + an) == Some(&'/') {
-            if let Some((b, bn)) = read_digits(c, i + an + 1, 2) {
-                if (1..=31).contains(&b) && (a > 12 || b > 12) && (a <= 12 || b <= 12) {
-                    let (month, day) = if a > 12 { (b, a) } else { (a, b) };
-                    let mut len = an + bn + 1;
-                    let mut year = None;
-                    if c.get(i + len) == Some(&'/') {
-                        if let Some((y, yn)) = read_digits(c, i + len + 1, 4) {
-                            if yn == 4 && (1900..2200).contains(&y) {
-                                year = Some(y as i32);
-                                len += 1 + yn;
-                            }
-                        }
-                    }
-                    if let Some(found) = date_with_year(base, month as u32, day as u32, year) {
-                        return Some((found, len, year.is_none()));
-                    }
-                }
-            }
-        }
-    }
-    // N月D日 / N月D號. No year, and already past, means next year.
-    if let Some((mo, mn)) = read_number(c, i) {
-        if (1..=12).contains(&mo) && c.get(i + mn) == Some(&'月') {
-            if let Some((d, dn)) = read_number(c, i + mn + 1) {
-                if (1..=31).contains(&d) && matches!(c.get(i + mn + 1 + dn), Some('日' | '號' | '号')) {
-                    if let Some(day) = date_with_year(base, mo as u32, d as u32, None) {
-                        return Some((day, mn + dn + 2, true));
-                    }
-                }
-            }
-        }
-    }
-    None
+    out
 }
 
 /// A calendar day. With no year, a day already before `base` is next year.
@@ -1544,31 +1631,22 @@ fn parse_date(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
     Some(date_norm(day, dest, relative))
 }
 
-// Reject a malformed year-first date before looking for shorter dates
-// inside it or falling back to the current day.
-fn invalid_calendar_date(text: &str, base: NaiveDate) -> bool {
-    let c: Vec<_> = text.chars().collect();
-    (0..c.len()).any(|i| {
-        if i > 0 && digit(c[i - 1]).is_some() {
-            return false;
-        }
-        let Some((year, 4)) = read_digits(&c, i, 4) else { return false };
-        // A year as [abs_at] reads one: "0912-34-5678" is a phone, not a date.
-        if !(1900..2200).contains(&year) {
-            return false;
-        }
-        let Some(&sep @ ('-' | '/' | '.')) = c.get(i + 4) else { return false };
-        let Some((_, n)) = read_digits(&c, i + 5, 2) else { return false };
-        if c.get(i + 5 + n) != Some(&sep) || !c.get(i + 6 + n).is_some_and(|ch| digit(*ch).is_some()) {
-            return false;
-        }
-        abs_at(&c, i, base).is_none_or(|(_, len, _)| c.get(i + len).is_some_and(|ch| digit(*ch).is_some()))
+/// A date in `text` that is no day ([DateRun::Bad]): `Some(true)` when one
+/// has every part in range ("2026-02-30", "11/31"), `Some(false)` when each
+/// may be a number of another kind ("13/15", "單號 2026-99-01"). Such text is
+/// never read as a shorter date inside it, nor as today.
+fn bad_date(text: &str, base: NaiveDate) -> Option<bool> {
+    date_runs(text, base).into_iter().fold(None, |worst, r| match r {
+        DateRun::Bad { sure } => Some(worst.unwrap_or(false) || sure),
+        DateRun::Day(..) => worst,
     })
 }
 
 fn one_day(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, bool)> {
     let (base, _) = base_day(dest);
-    if invalid_calendar_date(text, base) {
+    // A day that does not exist is no day; one that may be an order number
+    // leaves a day named beside it ("單號 2026-99-01 明天").
+    if bad_date(text, base) == Some(true) {
         return None;
     }
     let mut hits: Vec<DayHit> = Vec::new();
@@ -1621,7 +1699,7 @@ fn day_for(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, boo
     if let Some(hit) = one_day(text, lang, dest) {
         return Some(hit);
     }
-    if crate::preflight::names_date(text) || invalid_calendar_date(text, base_day(dest).0) {
+    if crate::preflight::names_date(text) || bad_date(text, base_day(dest).0).is_some() {
         return None;
     }
     let (base, _) = base_day(dest);
@@ -1663,31 +1741,132 @@ fn parse_datetime(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
 
 /// The time named in `text`, on `day`.
 fn datetime_on(text: &str, day: NaiveDate, relative: bool, dest: &Destination) -> Option<Value> {
-    let clocks = clocks_in(text);
-    if let [first, second] = clocks.as_slice() {
-        let lower = text.to_lowercase();
-        if ["或", " or ", " ou ", " o ", " oder ", "または", "또는"].iter().any(|sep| {
-            lower.split_once(sep).is_some_and(|(l, r)| !clocks_in(l).is_empty() && !clocks_in(r).is_empty())
-        }) {
-            let mut other = *second;
-            if !first.ambiguous && other.ambiguous && first.h >= 12 {
-                other.h += 12;
-                other.ambiguous = false;
-            }
-            if !first.ambiguous && !other.ambiguous && first.day_off == other.day_off {
-                let readings = [first, &other].map(|c| clock_value(day, c, dest, relative));
-                let times = [hhmm(first.h, first.m), hhmm(other.h, other.m)];
-                return Some(json!({
-                    "date": ymd(add_days(day, first.day_off)?), "tz": readings[0]["tz"],
-                    "alternatives": times, "candidates": times, "readings": readings,
-                    "ambiguous": readings.iter().any(|v| v["ambiguous"] == true)
-                }));
-            }
-        }
+    if let Some(options) = option_clocks(text) {
+        return options_value(&options, day, relative, dest);
     }
-    let clock = clocks.into_iter().next().or_else(|| range_hours(text).map(|(a, _)| a))?;
+    let clock = clocks_in(text).into_iter().next().or_else(|| range_hours(text).map(|(a, _)| a))?;
     let value = clock_value(day, &clock, dest, relative);
     (!value.is_null()).then_some(value)
+}
+
+/// Words between times the owner takes any one of.
+const OR_WORDS: &[&str] = &["或", " or ", " ou ", " o ", " oder ", "または", "또는"];
+
+/// Two or more times the owner takes any one of ("七點或八點", "7 or 9 pm",
+/// "七點、八點或九點"). A bare hour takes the part of the day of the time
+/// before it, else of the one after it ("7 or 9 pm" is 19:00 or 21:00); with
+/// none marked each stays two readings. None when fewer than two of the
+/// parts around "or" name a time ("at 7 pm, two or three people").
+fn option_clocks(text: &str) -> Option<Vec<Clock>> {
+    let lower = text.to_lowercase();
+    OR_WORDS.iter().filter(|sep| lower.contains(**sep)).find_map(|sep| {
+        let pieces: Vec<&str> = lower.split(sep).collect();
+        let mut out: Vec<Clock> = Vec::new();
+        let mut parts = 0;
+        for (k, piece) in pieces.iter().enumerate() {
+            let mut found = clocks_in(piece);
+            if found.is_empty() {
+                let bare = if k + 1 < pieces.len() {
+                    let next: Vec<char> = pieces[k + 1].trim_start().chars().collect();
+                    clock_at(&next, 0).and(bare_hour_at_end(piece))
+                } else {
+                    bare_hour_alone(piece)
+                };
+                found.extend(bare);
+            }
+            if !found.is_empty() {
+                parts += 1;
+            }
+            for c in found {
+                if !out.iter().any(|o: &Clock| (o.raw, o.h, o.m) == (c.raw, c.h, c.m)) {
+                    out.push(c);
+                }
+            }
+        }
+        (parts >= 2 && out.len() >= 2).then(|| settle_options(out)).flatten()
+    })
+}
+
+/// A bare hour, 1 to 12, the words end on ("tomorrow at 7 ").
+fn bare_hour_at_end(piece: &str) -> Option<Clock> {
+    let c: Vec<char> = piece.trim_end().chars().collect();
+    let mut start = c.len();
+    while start > 0 && (digit(c[start - 1]).is_some() || cjk_numeral(c[start - 1])) {
+        start -= 1;
+    }
+    if start == c.len() || (start > 0 && matches!(c[start - 1], ':' | '：' | '.' | '/' | '-')) {
+        return None;
+    }
+    let (h, n) = read_number(&c, start)?;
+    if start + n != c.len() || !(1..=12).contains(&h) {
+        return None;
+    }
+    finish_clock(h as u32, 0, marker_before(&c, start), false)
+}
+
+/// The last option written as a bare hour and nothing else ("7 or 9").
+fn bare_hour_alone(piece: &str) -> Option<Clock> {
+    let t = piece.trim().trim_end_matches(['.', '!', '?', '。', '！', '？']).trim_end();
+    let c: Vec<char> = t.chars().collect();
+    let (h, n) = read_number(&c, 0)?;
+    (n == c.len() && (1..=12).contains(&h)).then(|| finish_clock(h as u32, 0, None, false)).flatten()
+}
+
+/// Each bare hour takes the part of the day of the nearest marked option,
+/// the one before it first. The options must fall on one day.
+fn settle_options(mut out: Vec<Clock>) -> Option<Vec<Clock>> {
+    let marked: Vec<usize> = (0..out.len()).filter(|k| !out[*k].ambiguous).collect();
+    for k in 0..out.len() {
+        if !out[k].ambiguous {
+            continue;
+        }
+        let Some(&r) = marked.iter().rev().find(|m| **m < k).or_else(|| marked.iter().find(|m| **m > k)) else { continue };
+        let by = out[r];
+        let raw = out[k].raw;
+        out[k].h = if by.h >= 12 && raw < 12 { raw + 12 } else { raw };
+        out[k].day_off = by.day_off;
+        out[k].ambiguous = false;
+    }
+    let mut seen: Vec<(u32, u32)> = Vec::new();
+    out.retain(|c| {
+        let fresh = !seen.contains(&(c.h, c.m));
+        seen.push((c.h, c.m));
+        fresh
+    });
+    (out.len() >= 2 && out.iter().all(|c| c.day_off == out[0].day_off)).then_some(out)
+}
+
+/// The norm of options: each time and its reading, or with no part of the
+/// day named, both readings of each, to pick from.
+fn options_value(options: &[Clock], day: NaiveDate, relative: bool, dest: &Destination) -> Option<Value> {
+    let date = ymd(add_days(day, options[0].day_off)?);
+    let picked: Vec<Clock> = if options.iter().all(|c| !c.ambiguous) {
+        options.to_vec()
+    } else {
+        let mut both: Vec<Clock> = options.iter().flat_map(|c| [c.h, c.h + 12].map(|h| Clock { h, ambiguous: false, ..*c })).collect();
+        both.sort_by_key(|c| (c.h, c.m));
+        both
+    };
+    let readings: Vec<Value> = picked.iter().map(|c| clock_value(day, c, dest, relative)).collect();
+    let times: Vec<String> = picked.iter().map(|c| hhmm(c.h, c.m)).collect();
+    let ambiguous = readings.iter().any(|v| v["ambiguous"] == true);
+    let tz = readings[0]["tz"].clone();
+    if options.iter().all(|c| !c.ambiguous) {
+        return Some(json!({
+            "date": date, "tz": tz, "alternatives": times, "candidates": times, "readings": readings, "ambiguous": ambiguous
+        }));
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("local".into(), Value::Null);
+    obj.insert("tz".into(), tz);
+    obj.insert("date".into(), json!(date));
+    obj.insert("ambiguous_ampm".into(), json!(true));
+    obj.insert("candidates".into(), json!(times));
+    obj.insert("readings".into(), json!(readings));
+    if ambiguous {
+        obj.insert("ambiguous".into(), json!(true));
+    }
+    Some(Value::Object(obj))
 }
 
 fn datetime_norm(local: &str, dest: &Destination, relative: bool, wall: NaiveDateTime) -> Value {
@@ -1737,8 +1916,13 @@ fn parse_party(text: &str, lang: Lang) -> Option<Value> {
         return None;
     }
     let party = party_parts(text, lang)?;
-    (party["adults"].as_u64().unwrap_or(0) > 0 || party["children"].as_u64().unwrap_or(0) > 0).then_some(party)
+    let total = party["adults"].as_u64().unwrap_or(0).saturating_add(party["children"].as_u64().unwrap_or(0));
+    // A phone number or an order number put in the people field is no party.
+    (1..=PARTY_MAX).contains(&total).then_some(party)
 }
+
+/// The most people one booking holds; more is a number of another kind.
+const PARTY_MAX: u64 = 999;
 
 fn party_parts(text: &str, lang: Lang) -> Option<Value> {
     if let Some((a, c)) = big_small(text) {
@@ -1855,6 +2039,16 @@ fn latin_word_ending_at(c: &[char], i: usize) -> Option<u64> {
     latin_number(&word).map(u64::from)
 }
 
+/// The words right after a number make it a time ("pm", "p.m.", "am",
+/// "o'clock", "點", "時", ":30"), not a count of people.
+fn clock_mark_after(rest: &str) -> bool {
+    let r = rest.trim_start().to_lowercase();
+    let word = |w: &str| r.strip_prefix(w).is_some_and(|s| !s.starts_with(|ch: char| ch.is_alphabetic()));
+    ["pm", "p.m", "am", "a.m", "o'clock", "o’clock", "oclock"].iter().any(|w| word(w))
+        || r.starts_with(['點', '点', '時', '时', '시'])
+        || (r.starts_with([':', '：']) && r.chars().nth(1).is_some_and(|ch| digit(ch).is_some()))
+}
+
 fn generic_party(text: &str, lang: Lang) -> Option<u64> {
     let units = [
         "位", "人", "名", "명", "인", "people", "persons", "person", "personas", "persona", "pessoas", "pessoa", "pax", "guests", "guest",
@@ -1875,9 +2069,11 @@ fn generic_party(text: &str, lang: Lang) -> Option<u64> {
         return Some(n);
     }
     if let Some((_, tail)) = t.split_once("table for ") {
-        let mut words = tail.split_whitespace();
-        let token = words.next()?.trim_end_matches([',', '.', '!', '?']);
-        if !matches!(words.next(), Some("am" | "pm" | "a.m." | "p.m.")) {
+        let tail = tail.trim_start();
+        let raw = tail.split_whitespace().next()?;
+        let token = raw.trim_end_matches([',', '.', '!', '?', ';']);
+        // "table for 7 pm.", "Table for 7 p.m., please", "table for 7 o'clock": a time.
+        if !clock_mark_after(&tail[token.len()..]) {
             return party_number(token);
         }
     }
@@ -2178,20 +2374,33 @@ fn parse_ref(text: &str) -> Option<String> {
 /// name none the preflight look reads ([crate::preflight::names_name]), or
 /// more than one: the card asks instead.
 pub fn name_in_task(text: &str) -> Option<Val> {
-    if !crate::preflight::names_name(text) {
-        return None;
-    }
     let mut found: Vec<String> = Vec::new();
     let c: Vec<char> = text.chars().collect();
     let surname = |ch: char| crate::core_pack::words::preflight::SURNAMES.contains(ch);
     let han = |ch: char| ('\u{4E00}'..='\u{9FFF}').contains(&ch);
+    // 我叫王小明, 名字是王小明: the whole run of Han after it, when that is a name.
+    for lead in ["我叫", "名字是", "名字叫"] {
+        for (at, _) in text.match_indices(lead) {
+            let run: String = text[at + lead.len()..].chars().take_while(|ch| han(*ch)).collect();
+            if (2..=3).contains(&run.chars().count()) && run.chars().next().is_some_and(surname) {
+                found.push(run);
+            }
+        }
+    }
+    if !crate::preflight::names_name(text) && found.is_empty() {
+        return None;
+    }
+    const TITLES: [&str; 4] = ["先生", "小姐", "太太", "女士"];
     for i in 0..c.len() {
-        // 姓王 (not 姓名; 姓王先生 is the title's).
-        if c[i] == '姓' && c.get(i + 1).is_some_and(|ch| surname(*ch)) && !c.get(i + 2).is_some_and(|ch| han(*ch) && *ch != '的') {
-            found.push(c[i + 1].to_string());
+        // 姓王, 我姓王明晚七點 (not 姓名; 姓王先生 is the title's).
+        if c[i] == '姓' && c.get(i + 1).is_some_and(|ch| surname(*ch)) {
+            let after: String = c[(i + 2).min(c.len())..].iter().take(2).collect();
+            if !TITLES.iter().any(|t| after.starts_with(t)) {
+                found.push(c[i + 1].to_string());
+            }
         }
         // 王先生, 王小姐.
-        for title in ["先生", "小姐", "太太", "女士"] {
+        for title in TITLES {
             let t: Vec<char> = title.chars().collect();
             if surname(c[i]) && c.get(i + 1..i + 3) == Some(&t[..]) {
                 found.push(format!("{}{title}", c[i]));
@@ -2239,9 +2448,24 @@ fn latin_name_after(text: &str) -> Vec<String> {
         let name: Vec<&str> = words.iter().skip(start).take(2).take_while(|w| titled(w)).copied().collect();
         if !name.is_empty() {
             out.push(name.join(" "));
+        } else if low == "under" && i > 0 && ["book", "booked", "booking", "reserve", "reserved", "reservation"].contains(&words[i - 1].to_lowercase().as_str()) {
+            // "book under wang": one word written small, right after a booking.
+            if let Some(w) = words.get(start).filter(|w| plain_name(w)) {
+                out.push((*w).to_string());
+            }
         }
     }
     out
+}
+
+/// A word in small letters that may be a name: not a little word, a day or a word that is no name.
+fn plain_name(w: &str) -> bool {
+    let low = w.to_lowercase();
+    w.chars().count() >= 2
+        && w.chars().all(char::is_alphabetic)
+        && !["the", "a", "an", "my", "his", "her", "our", "their", "your", "name", "someone", "today", "tonight", "tomorrow"].contains(&low.as_str())
+        && !crate::core_pack::words::preflight::NOT_NAMES.contains(&low.as_str())
+        && !crate::core_pack::words::preflight::DAY_WORDS.contains(&low.as_str())
 }
 
 /// One phone number to call back, written in the task ("電話 0912-345-678",
@@ -2251,7 +2475,12 @@ pub fn phone_in_task(text: &str, dest: &Destination) -> Option<Val> {
     if !crate::preflight::names_phone(text) {
         return None;
     }
-    let tokens: Vec<&str> = text.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，' | '、' | '。' | ';' | '；' | ':' | '：')).filter(|t| !t.is_empty()).collect();
+    let phone_char = |ch: char| digit(ch).is_some() || matches!(ch, '+' | '-' | '－' | '(' | ')');
+    // Words of a script without spaces end a number too ("電話0912345678");
+    // a Latin letter does not ("AB12345678" is no phone).
+    let gap = |ch: char| !phone_char(ch) && (ch.is_whitespace() || matches!(ch, ',' | '，' | '、' | '。' | ';' | '；' | ':' | '：') || u32::from(ch) >= 0x2E80);
+    let tokens: Vec<&str> = text.split(gap).filter(|t| !t.is_empty()).collect();
+    let nanp = dest.phone_region.as_deref().and_then(crate::phone_region::calling_code) == Some("1");
     let phoneish = |t: &str| t.chars().any(|ch| digit(ch).is_some()) && t.chars().all(|ch| digit(ch).is_some() || matches!(ch, '+' | '-' | '－' | '(' | ')'));
     let digits = |t: &str| t.chars().filter(|ch| digit(*ch).is_some()).count();
     let date_shaped = |t: &str| {
@@ -2267,6 +2496,16 @@ pub fn phone_in_task(text: &str, dest: &Destination) -> Option<Val> {
             continue;
         }
         let leads = t.starts_with(['+', '0', '(']);
+        // "212 555 0199": a North American number written in three groups.
+        let plain = |t: &&str| t.chars().all(|ch| digit(ch).is_some());
+        if nanp && !leads && tokens.len() >= i + 3 && tokens[i..i + 3].iter().all(plain) && tokens[i..i + 3].iter().map(|t| t.chars().count()).eq([3, 3, 4]) {
+            let run = tokens[i..i + 3].join(" ");
+            if let Some(e164) = parse_phone(&run, dest.phone_region.as_deref()).filter(|p| dest.called.as_deref() != Some(p.as_str())) {
+                found.push((e164, run));
+            }
+            i += 3;
+            continue;
+        }
         if !leads && digits(t) < 8 {
             i += 1;
             continue;
@@ -2486,6 +2725,117 @@ mod tests {
         assert!(parse_value(ValueType::Date, "2026-02-30", Lang::En, &taipei()).norm.is_null());
         assert_eq!(parse_value(ValueType::Date, "2026-12-21", Lang::En, &taipei()).norm, "2026-12-21");
         assert_eq!(parse_value(ValueType::Datetime, "0912-34-5678 明天 19:00", Lang::ZhTw, &taipei()).norm["local"], "2026-12-21T19:00");
+    }
+
+    /// PR #378 review, P1-1: a month and day that is no day is no date: not a
+    /// shorter one read from inside it, and not today. An order number or a
+    /// house number shaped like a date does not hide the day said beside it.
+    #[test]
+    fn checklist_parse_no_such_month_day_is_no_date() {
+        for s in ["11/31 19:00", "13/15 19:00", "32.02.2026 19:00", "2/32 19:00", "02-30 19:00", "11-31 19:00", "2/30 19:00", "30.02.2026 19:00", "2月30日 19:00", "11月31日 19:00"] {
+            let val = parse_value(ValueType::Datetime, s, Lang::ZhTw, &taipei());
+            assert!(val.norm.is_null(), "{s}: {}", val.norm);
+            assert_eq!(val.text, s);
+            assert!(parse_value(ValueType::Date, &s[..s.rfind(' ').unwrap()], Lang::ZhTw, &taipei()).norm.is_null(), "{s}");
+        }
+        // The controls: the same shapes that are days.
+        for (s, local) in [
+            ("11/30 19:00", "2027-11-30T19:00"),
+            ("12/25 19:00", "2026-12-25T19:00"),
+            ("25/12 19:00", "2026-12-25T19:00"),
+            ("31.01.2027 19:00", "2027-01-31T19:00"),
+            ("12月25日 19:00", "2026-12-25T19:00"),
+            ("2028-02-29 19:00", "2028-02-29T19:00"),
+        ] {
+            assert_eq!(parse_value(ValueType::Datetime, s, Lang::ZhTw, &taipei()).norm["local"], local, "{s}");
+        }
+        // An order or house number: the day said beside it still reads.
+        for s in ["單號 2026-02-0001 明天 19:00", "單號 2026-02-1501 明天 19:00", "單號 2026-99-01 明天 19:00", "門牌 1988-15-02 明天 19:00", "訂單 SN-2026-02-30 明天 19:00"] {
+            assert_eq!(parse_value(ValueType::Datetime, s, Lang::ZhTw, &taipei()).norm["local"], "2026-12-21T19:00", "{s}");
+        }
+        // But a day that cannot be is not overruled by another.
+        assert!(parse_value(ValueType::Datetime, "2026-02-30 明天 19:00", Lang::ZhTw, &taipei()).norm.is_null());
+        // A picked time on the task's day: an answer with a bad date keeps none.
+        let tw = taipei();
+        assert!(datetime_answer("2/32 19:00", "幫我訂餐廳，明天七點兩位", Lang::ZhTw, &tw).norm.is_null());
+        assert_eq!(datetime_answer("2026-12-25 19:00", "幫我訂餐廳，明天七點兩位", Lang::ZhTw, &tw).norm["local"], "2026-12-25T19:00");
+        assert!(datetime_answer("25:00", "幫我訂餐廳，明天七點兩位", Lang::ZhTw, &tw).norm.is_null());
+    }
+
+    /// PR #378 review, P1-2 and P3: a time after "table for" is no party,
+    /// and a phone number in the people field is no party.
+    #[test]
+    fn checklist_parse_a_time_after_table_for_is_no_party() {
+        for s in ["Book a table for 7 pm.", "Book a table for 7 pm, tomorrow", "Table for 7 p.m., please", "Table for 7 o'clock", "table for 7 am", "table for 7:30"] {
+            assert!(parse_whole(ValueType::Party, s, Lang::En, &taipei()).norm.is_null(), "{s}");
+        }
+        for (s, n) in [("Book a table for 7, at 8 pm", 7), ("Table for 2 at 7 pm.", 2), ("table for two tomorrow", 2), ("Table for 4.", 4)] {
+            assert_eq!(parse_whole(ValueType::Party, s, Lang::En, &taipei()).norm, json!({"adults": n}), "{s}");
+        }
+        for s in ["0912345678", "12345"] {
+            assert!(parse_value(ValueType::Party, s, Lang::ZhTw, &taipei()).norm.is_null(), "{s}");
+        }
+        for (s, party) in [("兩", json!({"adults": 2})), ("两", json!({"adults": 2})), ("2大人 1小孩", json!({"adults": 2, "children": 1})), ("120", json!({"adults": 120}))] {
+            assert_eq!(parse_value(ValueType::Party, s, Lang::ZhTw, &taipei()).norm, party, "{s}");
+        }
+    }
+
+    /// PR #378 review, P2 (#14): no hour is read from inside a number that is no hour.
+    #[test]
+    fn checklist_parse_no_hour_from_inside_a_bad_one() {
+        for s in ["2026-12-20 二十五點", "2026-12-20 25.08 pm", "2026-12-20 三十點"] {
+            assert!(parse_value(ValueType::Datetime, s, Lang::ZhTw, &taipei()).norm.is_null(), "{s}");
+        }
+        for (s, local) in [("2026-12-20 十五點", "2026-12-20T15:00"), ("2026-12-20 19.30", "2026-12-20T19:30"), ("2026-12-20 晚上八點", "2026-12-20T20:00")] {
+            assert_eq!(parse_value(ValueType::Datetime, s, Lang::ZhTw, &taipei()).norm["local"], local, "{s}");
+        }
+        assert_eq!(parse_value(ValueType::Time, "兩三點", Lang::ZhTw, &taipei()).norm["candidates"], json!(["03:00", "15:00"]), "the second of two numbers still reads");
+    }
+
+    /// PR #378 review, P2 (#34): every time the owner may take is kept.
+    #[test]
+    fn checklist_parse_every_option_is_kept() {
+        let tw = taipei();
+        for (s, times) in [
+            ("tomorrow at 7 or 9 pm", vec!["19:00", "21:00"]),
+            ("明天早上9點或10點都可以", vec!["09:00", "10:00"]),
+            ("明晚七點、八點或九點都可以", vec!["19:00", "20:00", "21:00"]),
+            ("明晚七點或八點都可以", vec!["19:00", "20:00"]),
+        ] {
+            let norm = parse_value(ValueType::Datetime, s, Lang::En, &tw).norm;
+            assert_eq!(norm["alternatives"], json!(times), "{s}: {norm}");
+            assert_eq!(norm["date"], "2026-12-21", "{s}");
+            assert_eq!(norm["readings"].as_array().map(Vec::len), Some(times.len()), "{s}");
+        }
+        // No part of the day named for either: both readings of each, to pick from.
+        let bare = parse_value(ValueType::Datetime, "明天七點或八點都可以", Lang::ZhTw, &tw).norm;
+        assert_eq!(bare["ambiguous_ampm"], true, "{bare}");
+        assert_eq!(bare["candidates"], json!(["07:00", "08:00", "19:00", "20:00"]));
+        assert!(bare["alternatives"].is_null());
+        // The controls: one time, a range, and an "or" between counts of people.
+        for s in ["tomorrow at 7 pm", "7 pm to 9 pm", "at 7 pm, two or three people", "2 or 3 people at 7pm"] {
+            let norm = parse_value(ValueType::Datetime, s, Lang::En, &tw).norm;
+            assert!(norm["alternatives"].is_null() && norm["candidates"].is_null(), "{s}: {norm}");
+        }
+    }
+
+    /// PR #378 review, P2 (#30): names and phones written without a gap.
+    #[test]
+    fn checklist_parse_name_and_phone_written_close() {
+        let tw = taipei();
+        let name = |s: &str| name_in_task(s).map(|v| v.text);
+        assert_eq!(name("我姓王明晚七點兩位").as_deref(), Some("王"));
+        assert_eq!(name("訂位，我叫王小明，明晚七點兩位").as_deref(), Some("王小明"));
+        assert_eq!(name("book under wang tomorrow at 7 pm").as_deref(), Some("wang"));
+        assert_eq!(name("姓王小姐").as_deref(), Some("王小姐"), "the title's, once");
+        assert_eq!(name("book under the window tomorrow"), None);
+        assert_eq!(name("a table under budget"), None);
+        let phone = |s: &str, d: &Destination| phone_in_task(s, d).map(|v| v.norm);
+        assert_eq!(phone("明晚七點兩位，姓王，電話0912345678", &tw), Some(json!("+886912345678")));
+        assert_eq!(phone("單號AB12345678 明晚七點", &tw), None, "letters and digits are a code");
+        let us = dest_of("2026-12-20T10:00:00+08:00", "+12125550100");
+        assert_eq!(phone("call back 212 555 0199", &us), Some(json!("+12125550199")));
+        assert_eq!(phone("table for 2 at 7 pm", &us), None);
     }
 
     #[test]

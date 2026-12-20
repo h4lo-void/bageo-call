@@ -169,7 +169,7 @@ fn has_reference_at(task: &str, answers: &BTreeMap<String, String>, carried: Opt
         return true;
     }
     if let Some(c) = carried {
-        if c.items.iter().any(|i| REFERENCE_KEYS.contains(&i.id.as_str()) && i.owner.as_ref().is_some_and(|v| !v.norm.is_null())) {
+        if c.items.iter().any(|i| REFERENCE_KEYS.contains(&i.id.as_str()) && i.owner.as_ref().is_some_and(|v| names_booking(&i.id, &v.text, lang, dest))) {
             return true;
         }
     }
@@ -177,7 +177,10 @@ fn has_reference_at(task: &str, answers: &BTreeMap<String, String>, carried: Opt
 }
 
 /// Words a reference number field holds when the owner has none ("unknown", "n/a").
-const NO_REFERENCE: &[&str] = &["unknown", "none", "null", "na", "nil", "tbd", "idk", "notsure", "dontknow", "noidea"];
+const NO_REFERENCE: &[&str] = &[
+    "unknown", "none", "null", "na", "nil", "tbd", "idk", "notsure", "dontknow", "noidea", "forgot", "iforgot", "forgotten", "unsure", "nothing", "noclue",
+    "donthave", "idonthave", "dunno", "noref", "missing", "notknown", "unknow",
+];
 
 /// The answer names the booking already made: an original time that reads as
 /// a day or a time, or a booking number. The words are kept either way; only
@@ -576,7 +579,7 @@ pub fn asked(
         more.extend(later);
         (keys.iter().filter_map(|key| entry(lang, key, id.place)).collect(), more)
     };
-    let optional = optional_of(&resolved.items, &overlay, &missing, more, lang, id.place);
+    let optional = optional_of(&resolved.items, &overlay, task, &missing, more, lang, id.place);
     Some((missing, optional))
 }
 
@@ -626,10 +629,22 @@ fn type_of(key: &str) -> &'static str {
 }
 
 /// The details the owner may add: the questions that did not fit, then the
-/// region's additions, then what the other side may ask for. Only what the
-/// owner gives or asks for: what to decide on an offer, a fee or a deposit
-/// they make on the call is asked then (plan §14.0), not answered ahead.
-fn optional_of(spec_items: &[SpecItem], overlay: &place_habits::ChecklistOverlay, missing: &[Value], more: Vec<String>, lang: Lang, place: &str) -> Vec<Value> {
+/// region's additions, then what the other side may ask for, choices to make
+/// ahead included (a waiting list, a substitute: plan §4.1 point 5, §14.0),
+/// for the owner to add or not. A deposit only where the region usually
+/// asks for one or the task names it. A choice with no question in
+/// the owner's language (their other offer, an extra fee) is not listed: it
+/// is asked on the call.
+fn optional_of(
+    spec_items: &[SpecItem],
+    overlay: &place_habits::ChecklistOverlay,
+    task: &str,
+    missing: &[Value],
+    more: Vec<String>,
+    lang: Lang,
+    place: &str,
+) -> Vec<Value> {
+    let deposit_ok = overlay.deposit == DepositHabit::Common || mentions_deposit(task);
     let already = |key: &str| missing.iter().any(|v| v.get("key").and_then(Value::as_str) == Some(key));
     let mut keys = more;
     for id in &overlay.optional_add {
@@ -638,7 +653,10 @@ fn optional_of(spec_items: &[SpecItem], overlay: &place_habits::ChecklistOverlay
         }
     }
     for item in spec_items {
-        if item.need != Need::IfAsked || item.share == Share::EachTime || !matches!(item.role, Role::Give | Role::Request) {
+        if item.need != Need::IfAsked || item.share == Share::EachTime || item.role == Role::Get {
+            continue;
+        }
+        if item.id == "deposit" && !deposit_ok {
             continue;
         }
         if !already(&item.id) && !keys.iter().any(|k: &String| k == &item.id) {
@@ -646,6 +664,14 @@ fn optional_of(spec_items: &[SpecItem], overlay: &place_habits::ChecklistOverlay
         }
     }
     keys.into_iter().filter_map(|key| entry(lang, &key, place)).collect()
+}
+
+/// The task names a deposit.
+fn mentions_deposit(task: &str) -> bool {
+    let low = task.to_lowercase();
+    ["訂金", "定金", "订金", "deposit", "手付", "内金", "예약금", "보증금", "arrhes", "acompte", "anzahlung", "sinal", "depósito", "deposito"]
+        .iter()
+        .any(|w| low.contains(w))
 }
 
 /// The question for `key` in `lang`, or the item's name; None when neither
@@ -681,12 +707,20 @@ fn time_choices_of(items: &[ItemState]) -> Vec<Value> {
 /// The time the errand books is over on the destination's clock (plan
 /// §3.5): every reading of it, both of a bare hour, each alternative and a
 /// range's end. False while any reading is still ahead, and when the time
-/// cannot be placed on a day or a clock.
-pub fn time_passed(c: &Checklist, clock: &crate::errands::CallClock) -> bool {
+/// cannot be placed on a day. `clock` gives only now; `number` (read as
+/// `home` reads it) places a time frozen without a zone.
+pub fn time_passed(c: &Checklist, clock: &crate::errands::CallClock, number: &str, home: &str) -> bool {
     let times = c.items.iter().filter(|i| {
         i.role == Role::Request && matches!(i.ty, ValueType::Datetime | ValueType::Date | ValueType::TimeRange | ValueType::CheckinOut)
     });
-    times.filter_map(|i| latest_of(&i.owner.as_ref()?.norm)).any(|(at, tz)| over(at, tz.as_deref(), clock))
+    let now = clock.owner;
+    let t = now.timestamp();
+    let zone = |name: &str| {
+        // The call's own clock when it is that zone, else the zone's rules.
+        clock.theirs.as_ref().filter(|(_, z)| z == name).map(|(at, _)| *at.offset()).or_else(|| crate::errands::zone_offset(name, number, home, t))
+    };
+    let west = || crate::errands::latest_offset(number, home, t);
+    times.filter_map(|i| latest_of(&i.owner.as_ref()?.norm)).any(|(at, tz)| over(at, tz.as_deref(), now, &zone, &west))
 }
 
 /// The last moment a frozen time names, and its zone.
@@ -716,19 +750,24 @@ fn moment(local: &str) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDate::parse_from_str(local, "%Y-%m-%d").ok()?.and_hms_opt(23, 59, 0)
 }
 
-/// `at` in zone `tz` is over now. On the shop's clock when it is that zone's;
-/// a zone not known is over only once no clock on earth still has it ahead.
-fn over(at: chrono::NaiveDateTime, tz: Option<&str>, clock: &crate::errands::CallClock) -> bool {
-    if !clock.day_unknown {
-        // No `theirs`: the shop keeps the owner's time.
-        let same_zone = tz.is_none_or(|z| clock.theirs.as_ref().is_none_or(|(_, zone)| zone == z));
-        if same_zone {
-            let now = clock.theirs.as_ref().map_or_else(|| clock.owner.naive_local(), |(t, _)| t.naive_local());
-            return now > at;
-        }
+/// `at`, a wall time in zone `tz`, is over at `now`. A frozen zone is read
+/// on its own clock, never the owner's: the owner may have moved since, and
+/// the call's clock may now be another zone's (a different home region reads
+/// the number apart) — the zone frozen with the time is the one it was meant
+/// in. With no zone (or one this build cannot place), the latest clock the
+/// called number's country keeps (`west`: Hawaii for +1); with not even a
+/// country, half a day after the owner's own clock reaches it.
+fn over(
+    at: chrono::NaiveDateTime,
+    tz: Option<&str>,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    zone: &dyn Fn(&str) -> Option<chrono::FixedOffset>,
+    west: &dyn Fn() -> Option<chrono::FixedOffset>,
+) -> bool {
+    match tz.and_then(zone).or_else(west) {
+        Some(off) => now.with_timezone(&off).naive_local() > at,
+        None => now.naive_local() - chrono::Duration::hours(12) > at,
     }
-    // UTC-12 is the last place a wall time comes.
-    clock.owner.naive_utc() - chrono::Duration::hours(12) > at
 }
 
 fn warn_of(id: SpecId, region: Option<&place_habits::Region>, items: &[ItemState], number: &str, home: &str, owner_cc: &str, lang: Lang) -> Vec<String> {
@@ -1181,8 +1220,10 @@ mod tests {
         for key in ["allergy", "kids_detail", "seating_pref", "customization"] {
             assert!(keys.contains(&key), "every detail the other side may ask the owner gives is offered: {keys:?}");
         }
-        // What to decide on their offer is asked on the call (plan §14.0), not answered ahead.
-        for key in ["waitlist", "alt_offer", "deposit", "extra_fee"] {
+        // A choice the owner may make ahead is offered to add (plan §4.1 point 5, §14.0).
+        assert!(keys.contains(&"waitlist"), "{keys:?}");
+        // Their other offer and an extra fee have no question: asked on the call. No deposit named, none.
+        for key in ["alt_offer", "extra_fee", "deposit"] {
             assert!(!keys.contains(&key), "{key}: {keys:?}");
         }
     }
@@ -1193,11 +1234,13 @@ mod tests {
         list.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).map(str::to_string).collect()
     }
 
-    /// Audit #27: every spec shipped, in the nine languages, with and without
-    /// a region: every question has words (never its code), and none asks the
-    /// owner to decide ahead what the other side may offer.
+    /// Audit #27 and PR #378 review P1-4: every spec shipped, in the nine
+    /// languages, with and without a region: every question has words (never
+    /// its code). A choice to make ahead with words (a waiting list) is among
+    /// the details the owner may add; one with none (their other offer, an
+    /// extra fee) is not, nor a deposit the task does not name.
     #[test]
-    fn checklist_card_questions_have_words_and_only_what_the_owner_gives() {
+    fn checklist_card_questions_have_words_and_choices_with_words_are_offered() {
         let tw = place_habits::for_country("tw");
         let mut cards = 0;
         for (place, action) in bageo_packs::errand_spec::spec_ids() {
@@ -1213,16 +1256,23 @@ mod tests {
                         assert!(!q.trim().is_empty() && q != key, "{place}.{action} {lang:?}: {key} shows {q:?}");
                         // An `ask`'s own question is the task, as its `answer_1`.
                         if let Some(item) = resolved.items.iter().find(|i| i.id == key && !key.starts_with("answer_")) {
-                            assert!(matches!(item.role, Role::Give | Role::Request), "{place}.{action}: {key} is {:?}", item.role);
+                            assert!(item.role != Role::Get, "{place}.{action}: {key} is {:?}", item.role);
                         }
                     }
-                    for key in ["alt_offer", "extra_fee", "deposit", "waitlist", "substitute"] {
+                    for key in ["alt_offer", "extra_fee", "deposit"] {
                         assert!(!keys_of(&optional).iter().any(|k| k == key), "{place}.{action} {lang:?}: {key}");
                     }
                 }
             }
         }
         assert!(cards >= 36 * 9, "{cards}");
+        // The control: a restaurant booking offers the waiting list, in words, in every one of the nine.
+        for lang in NINE {
+            let (_, optional) = asked(book(), None, "訂餐廳", &owner(), &clock(), "+886212345678", "tw", lang).unwrap();
+            let waitlist = optional.iter().find(|v| v["key"] == "waitlist").unwrap_or_else(|| panic!("{lang:?}: {optional:?}"));
+            let q = waitlist["question"].as_str().unwrap();
+            assert!(!q.trim().is_empty() && q != "waitlist", "{lang:?}: {q:?}");
+        }
     }
 
     /// Audit #23: a region's must-have given only for one errand (an address)
@@ -1276,6 +1326,15 @@ mod tests {
         assert!(!with("orig_time", "不知道"));
         assert!(!with("reference_no", "unknown"));
         assert!(!with("booking_ref", "n/a"));
+        // PR #378 review P2 (#22): an owner's "forgot" in English is no number either.
+        for none in ["forgot", "I forgot", "unsure", "No clue", "missing"] {
+            assert!(!with("reference_no", none), "{none}");
+        }
+        assert!(with("reference_no", "123"));
+        // Carried from an earlier errand: the same check.
+        let carried = |value: &str| reschedule(task, &BTreeMap::from([("reference_no".to_string(), value.to_string())]), lang());
+        assert!(!has_reference("餐廳訂位改到後天", &BTreeMap::new(), Some(&carried("unknown")), lang(), &clk, "+886212345678", "tw"));
+        assert!(has_reference("餐廳訂位改到後天", &BTreeMap::new(), Some(&carried("AB123")), lang(), &clk, "+886212345678", "tw"));
         assert!(with("orig_time", "今晚六點"));
         assert!(with("orig_time", "12/21"));
         assert!(with("reference_no", "AB123"));
@@ -1359,15 +1418,57 @@ mod tests {
     /// Audit #12: the time booked is over only once every reading of it is.
     #[test]
     fn checklist_time_passed_counts_every_reading() {
-        let at = |s: &str| crate::errands::CallClock::for_number_at(chrono::DateTime::parse_from_rfc3339(s).unwrap(), "+886212345678", "tw");
-        let fixed = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
-        assert!(!time_passed(&fixed, &at("2026-12-21T18:59:00+08:00")));
-        assert!(time_passed(&fixed, &at("2026-12-21T19:01:00+08:00")));
-        let bare = build(book(), None, "訂餐廳 明天7點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
-        assert!(!time_passed(&bare, &at("2026-12-21T10:00:00+08:00")), "19:00 is still ahead");
-        assert!(time_passed(&bare, &at("2026-12-21T19:30:00+08:00")));
-        let none = build(book(), None, "訂餐廳 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
-        assert!(!time_passed(&none, &at("2030-01-01T00:00:00+08:00")), "no time frozen: nothing to check");
+        let number = "+886212345678";
+        let at = |s: &str| crate::errands::CallClock::for_number_at(chrono::DateTime::parse_from_rfc3339(s).unwrap(), number, "tw");
+        let passed = |c: &Checklist, s: &str| time_passed(c, &at(s), number, "tw");
+        let fixed = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), number, "tw", lang(), None).unwrap();
+        assert!(!passed(&fixed, "2026-12-21T18:59:00+08:00"));
+        assert!(passed(&fixed, "2026-12-21T19:01:00+08:00"));
+        let bare = build(book(), None, "訂餐廳 明天7點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), number, "tw", lang(), None).unwrap();
+        assert!(!passed(&bare, "2026-12-21T10:00:00+08:00"), "19:00 is still ahead");
+        assert!(passed(&bare, "2026-12-21T19:30:00+08:00"));
+        let options = build(book(), None, "訂餐廳 明晚七點或八點都可以 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), number, "tw", lang(), None).unwrap();
+        assert!(!passed(&options, "2026-12-21T19:30:00+08:00"), "20:00 is still ahead");
+        assert!(passed(&options, "2026-12-21T20:01:00+08:00"));
+        let none = build(book(), None, "訂餐廳 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), number, "tw", lang(), None).unwrap();
+        assert!(!passed(&none, "2030-01-01T00:00:00+08:00"), "no time frozen: nothing to check");
+    }
+
+    /// PR #378 review P1-3: a time frozen with its zone is read on that
+    /// zone's clock, wherever the owner is now and whatever the call's clock
+    /// says; one frozen with no zone on the latest clock of the number's country.
+    #[test]
+    fn checklist_time_passed_reads_the_frozen_zone() {
+        let number = "02-2345-6789";
+        let c = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), number, "tw", lang(), None).unwrap();
+        assert_eq!(owner_norm(&c, "time").unwrap(), json!({"local": "2026-12-21T19:00", "tz": "Asia/Taipei"}));
+        let moment = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap();
+        let away = |s: &str, theirs: Option<(&str, &str)>| crate::errands::CallClock {
+            owner: moment(s),
+            theirs: theirs.map(|(t, z)| (moment(t), z.to_string())),
+            day_unknown: false,
+        };
+        // The owner moved to Los Angeles: 4 hours past in Taipei. To Auckland: 5 hours ahead.
+        assert!(time_passed(&c, &away("2026-12-21T07:00:00-08:00", None), number, "tw"), "4 hours late");
+        assert!(!time_passed(&c, &away("2026-12-21T19:00:00+13:00", None), number, "tw"), "5 hours early");
+        // The call's clock now another zone's (New York): the frozen zone is the one meant.
+        let ny = away("2026-12-21T23:00:00+08:00", Some(("2026-12-21T10:00:00-05:00", "America/New_York")));
+        assert!(time_passed(&c, &ny, number, "tw"), "4 hours late in Taipei");
+        let ny_early = away("2026-12-21T18:00:00+08:00", Some(("2026-12-21T05:00:00-05:00", "America/New_York")));
+        assert!(!time_passed(&c, &ny_early, number, "tw"), "an hour ahead in Taipei");
+        // No zone frozen (a +1 toll-free number): the latest clock of the United States, Hawaii's.
+        let toll = "+18005550199";
+        let toll_at = |s: &str| crate::errands::CallClock::for_number_at(moment(s), toll, "tw");
+        let made = toll_at("2026-12-20T10:00:00+08:00");
+        assert!(made.day_unknown);
+        let unknown = build(book(), None, "訂餐廳 2026-12-20 19:00 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &made, toll, "tw", lang(), None).unwrap();
+        assert!(owner_norm(&unknown, "time").unwrap()["tz"].is_null(), "{:?}", owner_norm(&unknown, "time"));
+        assert!(time_passed(&unknown, &toll_at("2026-12-21T14:59:00+08:00"), toll, "tw"), "past in Hawaii (19:00 HST is 13:00 in Taipei the next day)");
+        assert!(!time_passed(&unknown, &toll_at("2026-12-21T12:59:00+08:00"), toll, "tw"), "still ahead in Hawaii");
+        // Not even a country: half a day past the owner's own clock.
+        let nowhere = Checklist { items: unknown.items.clone(), ..Checklist::default() };
+        assert!(!time_passed(&nowhere, &toll_at("2026-12-21T06:59:00+08:00"), "", "tw"));
+        assert!(time_passed(&nowhere, &toll_at("2026-12-21T07:01:00+08:00"), "", "tw"));
     }
 
     #[test]

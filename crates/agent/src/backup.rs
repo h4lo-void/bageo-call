@@ -3819,6 +3819,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&rb);
     }
 
+    /// PR #378 review P2 (#17): a private value repeated in another item's
+    /// words, and a report on a private detail the items no longer list, stay
+    /// out of the backup too; the other words stay in.
+    #[test]
+    fn a_backup_keeps_no_private_value_repeated_elsewhere() {
+        let mut v = errand_with_private_details();
+        let items = v["errands"][0]["checklist"]["items"].as_array_mut().unwrap();
+        items.retain(|i| i["id"] != "birth_date");
+        items.push(json!({"id": "accepted", "role": "get", "need": "required", "share": "normal", "ty": "bool",
+                          "theirs": {"text": "yes, with ID SYNTH-ID-9K2", "norm": true}, "quote": "ok, under SYNTH-ID-9K2", "state": "heard"}));
+        items.push(json!({"id": "party", "role": "request", "need": "before_dial", "share": "normal", "ty": "party",
+                          "owner": {"text": "2", "norm": {"adults": 2}}, "theirs": {"text": "two people", "norm": {"adults": 2}}, "quote": "two people", "state": "heard"}));
+        let raw = serde_json::to_vec(&v).unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("1990-01-02"), "the control: the orphan report has it");
+        let kept = String::from_utf8(crate::errands::backup_copy(&raw).expect("errands")).unwrap();
+        for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!kept.contains(private), "{private}: {kept}");
+        }
+        assert!(kept.contains("two people") && kept.contains("Synth Wang"), "the other words stay: {kept}");
+        assert!(crate::errands::backup_copy(b"{not json").is_none(), "a broken file is left out");
+    }
+
     #[test]
     fn item_lists_are_checked() {
         assert_eq!(parse_items(&["contacts", "settings", "contacts"]), Some(vec!["settings", "contacts"]));

@@ -2243,27 +2243,62 @@ struct ErrandFileRef<'a> {
 /// when `raw` does not read as errands.
 pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
     let mut list = serde_json::from_slice::<ErrandFile>(raw).ok()?.errands;
+    // Every code of such a detail, whether this errand's items still list it or not.
+    let mut codes = checklist::each_time_ids();
+    codes.push("id_number".to_string());
     for c in list.iter_mut().filter_map(|e| e.checklist.as_mut()) {
         let private: Vec<String> = c.items.iter().filter(|i| c.private_item(&i.id)).map(|i| i.id.clone()).collect();
-        let hidden = |id: &str, share: checklist::Share| id == "id_number" || share == checklist::Share::EachTime || private.iter().any(|p| p == id);
-        for item in c.items.iter_mut().filter(|i| hidden(&i.id, i.share)) {
-            item.clear_owner();
-            item.theirs = None;
-            item.quote.clear();
+        let hidden = |id: &str, share: checklist::Share| share == checklist::Share::EachTime || private.iter().chain(&codes).any(|p| p == id);
+        // Their values, as written and read, wherever else they were repeated.
+        let mut values: Vec<String> = Vec::new();
+        let items = c.items.iter().chain(c.past.iter().flat_map(|p| p.items.iter()));
+        for item in items.filter(|i| hidden(&i.id, i.share)) {
+            for v in [&item.owner, &item.range, &item.theirs].into_iter().flatten() {
+                values.push(fold_private(&v.text));
+                values.extend(v.norm.as_str().map(fold_private));
+            }
         }
-        for item in c.past.iter_mut().flat_map(|p| p.items.iter_mut()).filter(|i| hidden(&i.id, i.share)) {
-            item.owner = None;
-            item.range = None;
-            item.theirs = None;
-            item.quote.clear();
+        for note in c.notes.iter().filter(|n| private.iter().chain(&codes).any(|p| *p == n.item)) {
+            values.extend([&note.value, &note.norm, &note.their_words].map(|s| fold_private(s)));
         }
-        for note in c.notes.iter_mut().filter(|n| private.contains(&n.item) || n.item == "id_number") {
-            note.value.clear();
-            note.norm.clear();
-            note.their_words.clear();
+        values.retain(|v| v.chars().count() >= 4);
+        let leaks = |s: &str| !s.is_empty() && {
+            let f = fold_private(s);
+            values.iter().any(|v| f.contains(v.as_str()))
+        };
+        for item in c.items.iter_mut() {
+            if hidden(&item.id, item.share) || item.owner.as_ref().is_some_and(|v| leaks(&v.text)) {
+                item.clear_owner();
+            }
+            if hidden(&item.id, item.share) || item.theirs.as_ref().is_some_and(|v| leaks(&v.text)) || leaks(&item.quote) {
+                item.theirs = None;
+                item.quote.clear();
+            }
+        }
+        for item in c.past.iter_mut().flat_map(|p| p.items.iter_mut()) {
+            if hidden(&item.id, item.share) || [&item.owner, &item.range].into_iter().flatten().any(|v| leaks(&v.text)) {
+                item.owner = None;
+                item.range = None;
+            }
+            if hidden(&item.id, item.share) || item.theirs.as_ref().is_some_and(|v| leaks(&v.text)) || leaks(&item.quote) {
+                item.theirs = None;
+                item.quote.clear();
+            }
+        }
+        for note in c.notes.iter_mut() {
+            if private.iter().chain(&codes).any(|p| *p == note.item) || [&note.value, &note.norm, &note.their_words].into_iter().any(|s| leaks(s)) {
+                note.value.clear();
+                note.norm.clear();
+                note.their_words.clear();
+            }
         }
     }
     serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+}
+
+/// Letters and digits only, lower-case: a value found again however it was spaced.
+fn fold_private(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// The errands (oldest first) and their live state.
@@ -4993,6 +5028,18 @@ impl CallClock {
     }
 }
 
+/// The offset zone `zone` keeps at `t` (seconds since 1970), for a call to
+/// `number` (read as `home` reads it). None when this build cannot place it.
+pub(crate) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::zone_offset(zone, number, home, t)
+}
+
+/// The latest clock `number` (read as `home` reads it) may keep at `t`: its
+/// own, else the one furthest west in its country. None with no country.
+pub(crate) fn latest_offset(number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::latest_offset(number, home, t)
+}
+
 /// How many days, today's first, the script lists with their weekdays: as far
 /// as "next Sunday" reaches.
 const CLOCK_DAYS: i64 = 14;
@@ -5321,6 +5368,60 @@ mod zones {
             None => Hit::Unknown,
         }
     }
+
+    /// The offset zone `zone` ("Asia/Taipei") keeps at `t`: the called number's
+    /// clock when it is that zone, else the system data when no older than the
+    /// built-in rules, else the built-in rule of the country with that one clock.
+    pub(super) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, name) = hit_for_number(number, home, t) {
+            if name == zone {
+                return Some(off);
+            }
+        }
+        if let Some(off) = Source::find().and_then(|s| s.current_offset(zone, t)).and_then(FixedOffset::east_opt) {
+            return Some(off);
+        }
+        crate::phone_region::countries()
+            .filter_map(crate::tz_rules::single_rule)
+            .find(|r| r.name == zone)
+            .and_then(|r| posix_offset(r.rule, t))
+            .and_then(FixedOffset::east_opt)
+    }
+
+    /// The latest clock a number may keep at `t`: its own when the number
+    /// places one, else the one furthest west in its country ([WEST_MOST] for a
+    /// country of many clocks). None when not even the country is known.
+    pub(super) fn latest_offset(number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, _) = hit_for_number(number, home, t) {
+            return Some(off);
+        }
+        let country = crate::phone_region::errand_destination(number, Some(home))?.country;
+        if let Some(&(_, mins)) = WEST_MOST.iter().find(|(cc, _)| cc.eq_ignore_ascii_case(country)) {
+            return FixedOffset::east_opt(mins * 60);
+        }
+        crate::tz_rules::single_rule(country).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
+    }
+
+    /// The countries of many clocks ([crate::tz_rules::is_multizone]): the
+    /// standard offset, minutes east of UTC, of their zone furthest west,
+    /// where a wall time comes last.
+    const WEST_MOST: &[(&str, i32)] = &[
+        ("us", -600), // Honolulu
+        ("ca", -420), // Whitehorse, Vancouver
+        ("mx", -480), // Tijuana
+        ("br", -300), // Rio Branco
+        ("cl", -360), // Easter Island
+        ("ec", -360), // Galápagos
+        ("gl", -240), // Thule
+        ("pt", -60),  // Azores
+        ("es", 0),    // Canary Islands
+        ("ru", 120),  // Kaliningrad
+        ("ua", 120),  // Kyiv
+        ("cn", 360),  // Urumqi
+        ("id", 420),  // Jakarta
+        ("au", 480),  // Perth
+        ("nz", 720),  // Auckland
+    ];
 
     /// Where the zone data is.
     pub(super) enum Source {
@@ -6800,7 +6901,8 @@ async fn stop_if_time_passed(env: &Env<'_>, id: &str) -> bool {
     let Some(e) = env.store.get(id).filter(|e| e.status == QUEUED) else {
         return false;
     };
-    let over = e.checklist.as_ref().is_some_and(|c| checklist::time_passed(c, &CallClock::for_number(&e.number, &home_region(env.rt))));
+    let home = home_region(env.rt);
+    let over = e.checklist.as_ref().is_some_and(|c| checklist::time_passed(c, &CallClock::for_number(&e.number, &home), &e.number, &home));
     if !over {
         return false;
     }
