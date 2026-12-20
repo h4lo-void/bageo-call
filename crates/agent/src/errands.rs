@@ -2081,6 +2081,11 @@ struct Pending {
     answer: Option<oneshot::Sender<Reply>>,
     /// Dropping this sender cancels any notification that is still in flight.
     cancel_notification: Option<oneshot::Sender<()>>,
+    /// The checklist item it is about; `other` for none.
+    item: String,
+    /// Fired by the first poll of the page that returns this question: the
+    /// proof an open page gives that it reached the owner ([`ErrandStore::live_view`]).
+    seen: Option<oneshot::Sender<()>>,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2962,6 +2967,10 @@ impl ErrandStore {
         let l = all.entry(id.to_string()).or_default();
         l.last_poll = Some(Instant::now());
         l.tick();
+        // This poll carries the question: the page that asked has it now.
+        if let Some(seen) = l.pending.as_mut().and_then(|p| p.seen.take()) {
+            let _ = seen.send(());
+        }
         let lines: Vec<&LiveLine> = l.lines.iter().filter(|x| x.seq > after).collect();
         let question = l.pending.as_ref().map(|p| {
             json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "untranslated": p.untranslated, "asked_at": p.asked_at, "expires_at": p.expires_at})
@@ -3041,6 +3050,12 @@ impl ErrandStore {
             check_read: Mutex::new(()),
             check_wanted: std::sync::atomic::AtomicBool::new(false),
             check_jobs: Mutex::new(Vec::new()),
+            id_said: std::sync::atomic::AtomicBool::new(false),
+            ask_queue: Mutex::new(Vec::new()),
+            ask_turns: std::sync::atomic::AtomicU64::new(0),
+            auto_asked: Mutex::new(Vec::new()),
+            model_asked: Mutex::new(Vec::new()),
+            check_seen: Mutex::new(checklist::Seen::default()),
         })
     }
 
@@ -3141,7 +3156,21 @@ pub struct CallHooks {
     check_wanted: std::sync::atomic::AtomicBool,
     /// The reads started off the call's task, awaited when the call ends.
     check_jobs: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The ID number was said on this call: never again ([`CallHooks::checklist_ask`]).
+    id_said: std::sync::atomic::AtomicBool,
+    /// Questions for the owner waiting their turn, first first: (turn, item).
+    ask_queue: Mutex<Vec<(u64, String)>>,
+    ask_turns: std::sync::atomic::AtomicU64,
+    /// Items the program asked the owner about itself on this call.
+    auto_asked: Mutex<Vec<String>>,
+    /// Items the model called ask_owner about on this call.
+    model_asked: Mutex<Vec<String>>,
+    /// What the checks after the AI's turns found on this call.
+    check_seen: Mutex<checklist::Seen>,
 }
+
+/// How often a question waiting its turn looks whether the owner is free.
+const ASK_QUEUE_POLL: Duration = Duration::from_millis(200);
 
 /// Times a read of the checklist is made again when something else changed
 /// the checklist while it was read; the last one is made under the list lock.
@@ -3422,6 +3451,244 @@ impl CallHooks {
         checklist::status_note(&c)
     }
 
+    /// The owner as this call's notes name them, and what the AI says when
+    /// they cannot answer now.
+    fn owner_words(&self, as_owner: bool) -> (String, String) {
+        let lang = self.script_lang();
+        let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+        let said = owner_as_said(lang, &owner);
+        let get_back = by_identity(as_owner, &said, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
+        (said, get_back)
+    }
+
+    /// The items with the owner now or waiting their turn on this call
+    /// (`other` for a question about none).
+    fn ask_waiting_items(&self) -> Vec<String> {
+        let pending = self.store.live().get(&self.errand_id).and_then(|l| l.pending.as_ref()).map(|p| p.item.clone());
+        let mut out: Vec<String> = pending.into_iter().collect();
+        out.extend(self.ask_queue.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, i)| i.clone()));
+        out
+    }
+
+    /// This attempt's lines as they stand, the open one too: their last
+    /// turn, the AI's turn after it (empty while they speak), and every line
+    /// of theirs.
+    fn turns_now(&self) -> (String, String, String) {
+        use checklist::Side;
+        let all = self.store.live();
+        let Some(l) = all.get(&self.errand_id) else { return Default::default() };
+        let mut lines: Vec<(Side, &str)> = l.check_lines.iter().map(|x| (x.side, x.text.as_str())).collect();
+        if let Some(o) = l.open.as_ref() {
+            let side = match o.who {
+                "ai" => Some(Side::Ai),
+                "callee" if l.check_menu || l.check_open_menu => Some(Side::Menu),
+                "callee" => Some(Side::Them),
+                _ => None,
+            };
+            lines.extend(side.map(|s| (s, o.text.as_str())));
+        }
+        let ai_n = lines.iter().rev().take_while(|(s, _)| *s == Side::Ai).count();
+        let (rest, ai) = lines.split_at(lines.len() - ai_n);
+        let mut their: Vec<&str> = rest.iter().rev().take_while(|(s, _)| *s != Side::Ai).filter(|(s, _)| *s == Side::Them).map(|(_, t)| *t).collect();
+        their.reverse();
+        let ai: Vec<&str> = ai.iter().map(|(_, t)| *t).collect();
+        let theirs: Vec<&str> = lines.iter().filter(|(s, _)| *s == Side::Them).map(|(_, t)| *t).collect();
+        (their.join("\n"), ai.join(" "), theirs.join("\n"))
+    }
+
+    /// Where an `ask_owner` call goes on an errand with a checklist (plan
+    /// §5.4). None without one. An answer given at once is logged by its
+    /// item only: an ID number goes to the model once and nowhere else.
+    pub fn checklist_ask(&self, args: &Value) -> Option<checklist::AskRoute> {
+        let attempt = self.checklist?;
+        let e = self.store.get(&self.errand_id)?;
+        let as_owner = e.identity == "owner";
+        let who = e.who().to_string();
+        let c = e.checklist.filter(|c| c.attempt == attempt)?;
+        let waiting = self.ask_waiting_items();
+        let (owner, get_back) = self.owner_words(as_owner);
+        let id_said = self.id_said.load(std::sync::atomic::Ordering::Relaxed);
+        let cx = checklist::AskCtx { owner: &owner, as_owner, get_back: &get_back, id_said, waiting: &waiting };
+        let (their, _, _) = self.turns_now();
+        let route = checklist::on_ask(&c, args, &cx, locale::notify_lang(), &who, &their);
+        let (item, how) = match &route {
+            checklist::AskRoute::Answer(a) => {
+                if a.id {
+                    self.id_said.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                (a.item.as_str(), "answered at once, nobody asked")
+            }
+            checklist::AskRoute::Same { item, .. } => (item.as_str(), "already with the owner"),
+            checklist::AskRoute::Queued { item, .. } => (item.as_str(), "waits its turn"),
+            checklist::AskRoute::ToOwner { item, .. } => (item.as_str(), "to the owner"),
+            checklist::AskRoute::Legacy => ("other", "as without a checklist"),
+        };
+        if item != "other" {
+            let mut by_model = self.model_asked.lock().unwrap_or_else(|e| e.into_inner());
+            if !by_model.iter().any(|i| i == item) {
+                by_model.push(item.to_string());
+            }
+        }
+        info!(errand = %self.errand_id, "errand checklist ask_owner item={item}: {how}");
+        Some(route)
+    }
+
+    /// A question joins the line for the owner (plan §5.4): its turn.
+    pub fn ask_queue_join(&self, item: &str) -> u64 {
+        let turn = self.ask_turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.ask_queue.lock().unwrap_or_else(|e| e.into_inner()).push((turn, item.to_string()));
+        turn
+    }
+
+    /// The question of `turn` left the line (sent, or given up).
+    pub fn ask_queue_leave(&self, turn: u64) {
+        self.ask_queue.lock().unwrap_or_else(|e| e.into_inner()).retain(|(t, _)| *t != turn);
+    }
+
+    /// Waits until no question is with the owner and `turn` is first in
+    /// line; it stays in line until [`CallHooks::ask_queue_leave`], so no
+    /// other question goes first meanwhile. False when the call is over or
+    /// it waited twice [`ASK_WAIT`]: it left the line then.
+    pub async fn ask_turn(&self, turn: u64) -> bool {
+        let until = tokio::time::Instant::now() + ASK_WAIT.saturating_mul(2);
+        loop {
+            let on_call = self.store.live().get(&self.errand_id).is_some_and(|l| {
+                !l.cancel && l.say.as_ref().is_some_and(|tx| self.line.upgrade().is_some_and(|s| tx.same_channel(&s)))
+            });
+            if !on_call || tokio::time::Instant::now() >= until {
+                self.ask_queue_leave(turn);
+                return false;
+            }
+            let first = self.ask_queue.lock().unwrap_or_else(|e| e.into_inner()).first().map(|(t, _)| *t) == Some(turn);
+            if first && !self.question_open() {
+                return true;
+            }
+            tokio::time::sleep(ASK_QUEUE_POLL).await;
+        }
+    }
+
+    /// The answer of a question asked off the model's call that never
+    /// reached the owner.
+    pub fn ask_unreached_response(&self, asked: &str) -> Value {
+        json!({
+            "answer": Value::Null,
+            "owner_available": false,
+            "instruction": unreachable_instruction(self.as_owner(), &owner_in_ask_instruction(), asked),
+        })
+    }
+
+    /// Their turn asks for a detail of the owner's the owner did not give
+    /// (`their`: its words): the program asks the owner itself, not waiting
+    /// for the AI (plan §5.4). None in a language without ask phrases, while
+    /// a recording plays, or for one asked on this call already.
+    pub fn checklist_their_ask(&self, their: &str) -> Option<(Value, u64, String)> {
+        let attempt = self.checklist?;
+        if self.store.live().get(&self.errand_id).is_some_and(|l| l.check_menu) {
+            return None;
+        }
+        let c = self.store.get(&self.errand_id)?.checklist.filter(|c| c.attempt == attempt)?;
+        let mut skip = self.ask_waiting_items();
+        skip.extend(self.auto_asked.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+        let item = checklist::auto_ask(&c, their, self.script_lang(), &skip)?;
+        self.checklist_auto_ask(&item, Some(their))
+    }
+
+    /// The program asks the owner about `item` itself: once an item a call,
+    /// never one already with the owner, waiting or asked, and in line
+    /// behind any other question. Its arguments for
+    /// [`CallHooks::ask_send`], its turn, and the item as the AI's notes name it.
+    pub fn checklist_auto_ask(&self, item: &str, their: Option<&str>) -> Option<(Value, u64, String)> {
+        let attempt = self.checklist?;
+        let e = self.store.get(&self.errand_id)?;
+        let who = e.who().to_string();
+        let c = e.checklist.filter(|c| c.attempt == attempt)?;
+        let waiting = self.ask_waiting_items();
+        {
+            let mut asked = self.auto_asked.lock().unwrap_or_else(|e| e.into_inner());
+            let before = asked.iter().any(|a| a == item) || waiting.iter().any(|w| w == item) || c.item(item).is_none_or(|i| !i.qid.is_empty());
+            if before || asked.len() >= ASKS_PER_CALL_MAX as usize {
+                return None;
+            }
+            asked.push(item.to_string());
+        }
+        let their = match their {
+            Some(t) => t.to_string(),
+            None => self.turns_now().0,
+        };
+        let args = checklist::owner_question(&c, item, locale::notify_lang(), &who, &their);
+        let turn = self.ask_queue_join(item);
+        info!(errand = %self.errand_id, "errand checklist: the program asks the owner itself item={item}");
+        Some((args, turn, checklist::item_words(&c, item)))
+    }
+
+    /// The note after a question the program asked itself: with the owner
+    /// now (`reached`), or not reached (the AI says nobody is asked).
+    pub fn checklist_auto_note(&self, item: &str, reached: bool) -> Option<String> {
+        let attempt = self.checklist?;
+        let e = self.store.get(&self.errand_id)?;
+        let as_owner = e.identity == "owner";
+        let c = e.checklist.filter(|c| c.attempt == attempt)?;
+        let (owner, _) = self.owner_words(as_owner);
+        Some(context_note(&checklist::auto_note(&c, item, &owner, as_owner, reached)))
+    }
+
+    /// The AI's turn is over: a number the owner never gave, an answer for
+    /// the owner, the AI asking them for the owner's detail (plan §5.6). The
+    /// notes for its next turn (context only) and the items the program
+    /// asks the owner itself. Nothing while a recording plays. Warnings stay
+    /// with the checklist; the log names only what was found.
+    pub fn checklist_after_ai_turn(&self) -> Vec<checklist::Nudge> {
+        let Some(attempt) = self.checklist else { return Vec::new() };
+        if self.store.live().get(&self.errand_id).is_some_and(|l| l.check_menu) {
+            return Vec::new();
+        }
+        let Some(e) = self.store.get(&self.errand_id) else { return Vec::new() };
+        let (their, ai, theirs) = self.turns_now();
+        if ai.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut asked = self.ask_waiting_items();
+        asked.extend(self.auto_asked.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+        if let Some(c) = e.checklist.as_ref() {
+            asked.extend(c.items.iter().filter(|i| !i.qid.is_empty()).map(|i| i.id.clone()));
+        }
+        let given: Vec<&str> = [e.task.as_str(), e.number.as_str()]
+            .into_iter()
+            .chain(e.answers.values().map(String::as_str))
+            .chain(e.owner_instructions.iter().map(String::as_str))
+            .collect();
+        let given = given.join("\n");
+        let as_owner = e.identity == "owner";
+        let (owner, _) = self.owner_words(as_owner);
+        let by_model = self.model_asked.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let cx = checklist::TurnCtx { owner: &owner, as_owner, lang: self.script_lang(), asked: &asked, by_model: &by_model, given_words: &given };
+        let mut nudges = Vec::new();
+        {
+            let mut seen = self.check_seen.lock().unwrap_or_else(|e| e.into_inner());
+            self.store.update(&self.errand_id, |e| {
+                if let Some(c) = e.checklist.as_mut().filter(|c| c.attempt == attempt) {
+                    nudges = checklist::after_ai_turn(c, &their, &ai, &theirs, &cx, &mut seen);
+                }
+            });
+        }
+        if !nudges.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
+            self.store.persist_later();
+        }
+        nudges
+            .into_iter()
+            .map(|n| match n {
+                checklist::Nudge::Note(text) => {
+                    info!(errand = %self.errand_id, "errand checklist: a note after the AI's turn");
+                    checklist::Nudge::Note(context_note(&text))
+                }
+                checklist::Nudge::AutoAsk { item } => {
+                    info!(errand = %self.errand_id, "errand checklist: the AI's turn needs the owner item={item}");
+                    checklist::Nudge::AutoAsk { item }
+                }
+            })
+            .collect()
+    }
+
     /// What the call's script speaks when it is not the language it is written
     /// in (Cantonese, when the owner chose it); None otherwise.
     pub fn spoken(&self) -> Option<&'static str> {
@@ -3575,6 +3842,8 @@ impl CallHooks {
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
             return Err(json!({"error": "unavailable"}));
         }
+        // The checklist item it is about (plan §5.4); other for none.
+        let item = args.get("item").and_then(Value::as_str).map(str::trim).filter(|i| !i.is_empty()).unwrap_or("other").to_string();
         let options: Vec<String> = args
             .get("options")
             .and_then(Value::as_array)
@@ -3604,7 +3873,7 @@ impl CallHooks {
         // Read before the live lock: elsewhere the list lock is taken before it.
         let who = self.store.get(&self.errand_id).map(|e| e.who().to_string()).unwrap_or_default();
         let hook = self.store.question_hook();
-        let (owner_question, rx, notification, background) = {
+        let (owner_question, rx, notification, polled) = {
             let mut all = self.store.live();
             let Some(l) = all.get_mut(&self.errand_id).filter(|l| !l.cancel
                 && l.say.as_ref().is_some_and(|tx| self.line.upgrade().is_some_and(|s| tx.same_channel(&s))))
@@ -3630,13 +3899,21 @@ impl CallHooks {
                 wait,
             };
             let pushed = hook.is_some_and(|h| h(&owner_question));
-            let reached = l.watching() || pushed;
-            // An errand page open on a screen is no proof anyone reads it (a
-            // phone left on that page): unless a chat that answers took the
-            // question, it goes to the owner's notifications too, and the
-            // call does not wait on that send.
+            // Reached only on proof (plan §5.5): a chat that answers took it
+            // at once. An errand page open on a screen is no proof anyone
+            // reads it (a phone left on that page): the question reaches the
+            // owner once a poll of that page returns it, or the owner's
+            // notifications take it, whichever comes first; the AI says it
+            // is asking only then.
+            let reached = pushed;
+            let watching = !pushed && l.watching();
             let notify = if pushed { None } else { self.store.question_notifier() };
-            let background = reached && notify.is_some();
+            let (seen, polled) = if watching {
+                let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
             let (cancel_notification, notification) = match notify {
                 Some(notify) => {
                     let (cancel, cancelled) = oneshot::channel();
@@ -3644,7 +3921,7 @@ impl CallHooks {
                 }
                 None => (None, None),
             };
-            let rx = if reached || notification.is_some() {
+            let rx = if reached || notification.is_some() || polled.is_some() {
                 let (tx, rx) = oneshot::channel();
                 let wait = if reached { wait } else { wait.saturating_add(ASK_NOTIFY_WAIT) };
                 l.pending = Some(Pending {
@@ -3658,13 +3935,16 @@ impl CallHooks {
                     update_chats: reached,
                     answer: Some(tx),
                     cancel_notification,
+                    item: item.clone(),
+                    seen,
                 });
                 Some(rx)
             } else {
                 None
             };
-            (owner_question, rx, notification, background)
+            (owner_question, rx, notification, polled)
         };
+        let watching = polled.is_some();
         let qid = owner_question.question_id.clone();
         self.store.update(&self.errand_id, |e| {
             e.questions.push(Question {
@@ -3687,8 +3967,8 @@ impl CallHooks {
             crate::call_snap::spawn_in_scope(async move {
                 let id = owner_question.errand_id.clone();
                 let qid = owner_question.question_id.clone();
-                // Nothing waits on a send in the background: it has the question's time.
-                let window = if background { wait } else { ASK_NOTIFY_WAIT };
+                // With the page open the poll may prove it first: the send keeps the question's time.
+                let window = if watching { wait } else { ASK_NOTIFY_WAIT };
                 let send = tokio::time::timeout(window, async { notify(owner_question, sent).await });
                 tokio::select! {
                     biased;
@@ -3702,18 +3982,22 @@ impl CallHooks {
             });
             delivery
         });
-        // Already reached on the console: the send goes on by itself, and
-        // what it reports back is only taken in.
-        let delivery = match delivery {
-            Some(d) if background => {
-                tokio::spawn(async move {
-                    let _ = d.await;
-                });
-                None
-            }
-            other => other,
+        let notified = delivery.is_some();
+        // The page open: the first of its poll and the send is the proof.
+        let delivery = match (delivery, polled) {
+            (Some(sent), Some(seen)) => Some(first_proof(sent, seen)),
+            (None, Some(seen)) => Some(first_proof_within(seen, ASK_NOTIFY_WAIT)),
+            (sent, None) => sent,
         };
-        Ok(AskTicket { qid, question, rx, wait, delivery })
+        if self.checklist.is_some() && item != "other" {
+            let attempt = self.checklist;
+            self.store.update(&self.errand_id, |e| {
+                if let Some(c) = e.checklist.as_mut().filter(|c| Some(c.attempt) == attempt) {
+                    checklist::mark_asked(c, &item, &qid);
+                }
+            });
+        }
+        Ok(AskTicket { qid, question, rx, wait, delivery, notified })
     }
 
     /// The question `qid` (with its choices) translated into `owner` on a task
@@ -3757,9 +4041,10 @@ impl CallHooks {
     /// Wait for the answer. Report background delivery to the call as soon as
     /// a notification channel took the question.
     pub async fn ask_wait_with_delivery(&self, ticket: AskTicket, on_delivery: impl FnOnce()) -> Value {
-        let AskTicket { qid, question, rx, wait, delivery } = ticket;
+        let AskTicket { qid, question, rx, wait, delivery, notified } = ticket;
         let owner = owner_in_ask_instruction();
-        let used_notification = delivery.is_some();
+        let used_notification = notified;
+        let attempt = self.checklist;
         let mut reached = rx.is_some() && !used_notification;
         let reply = match (rx, delivery) {
             (Some(mut rx), Some(delivery)) => tokio::select! {
@@ -3809,6 +4094,10 @@ impl CallHooks {
                 q.answer = answer.as_deref().map(mask_id_numbers);
                 q.answered_by = Some(by.to_string());
                 q.callback_needed = used_notification && matches!(by, "absent" | "timeout") && !leaving;
+            }
+            // The owner's answer is this question's item's value on this attempt only (plan §5.4).
+            if let Some(c) = e.checklist.as_mut().filter(|c| Some(c.attempt) == attempt && !superseded) {
+                checklist::answered(c, &qid, answer.as_deref());
             }
         });
         self.store.persist_later();
@@ -4008,6 +4297,8 @@ pub struct AskTicket {
     rx: Option<oneshot::Receiver<Reply>>,
     wait: Duration,
     delivery: Option<oneshot::Receiver<()>>,
+    /// The owner's notifications took part in the delivery.
+    notified: bool,
 }
 
 impl AskTicket {
@@ -4020,6 +4311,53 @@ impl AskTicket {
 fn question_expiry(wait: Duration) -> String {
     let expires = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::seconds(40));
     expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// The first proof that a question reached the owner (plan §5.5): their
+/// notifications took it (`sent`) or the open page's poll returned it
+/// (`seen`). A failed send still waits for the poll; nothing within
+/// [`ASK_NOTIFY_WAIT`] is no proof.
+fn first_proof(sent: oneshot::Receiver<()>, seen: oneshot::Receiver<()>) -> oneshot::Receiver<()> {
+    let (tx, rx) = oneshot::channel();
+    crate::call_snap::spawn_in_scope(async move {
+        let either = async move {
+            tokio::pin!(sent, seen);
+            let (mut sent_over, mut seen_over) = (false, false);
+            loop {
+                tokio::select! {
+                    r = &mut sent, if !sent_over => {
+                        if r.is_ok() {
+                            return true;
+                        }
+                        sent_over = true;
+                    }
+                    r = &mut seen, if !seen_over => {
+                        if r.is_ok() {
+                            return true;
+                        }
+                        seen_over = true;
+                    }
+                    else => return false,
+                }
+            }
+        };
+        if tokio::time::timeout(ASK_NOTIFY_WAIT, either).await.unwrap_or(false) {
+            let _ = tx.send(());
+        }
+    });
+    rx
+}
+
+/// The open page's poll returned the question within `window` (no
+/// notifications to send it to).
+fn first_proof_within(seen: oneshot::Receiver<()>, window: Duration) -> oneshot::Receiver<()> {
+    let (tx, rx) = oneshot::channel();
+    crate::call_snap::spawn_in_scope(async move {
+        if matches!(tokio::time::timeout(window, seen).await, Ok(Ok(()))) {
+            let _ = tx.send(());
+        }
+    });
+    rx
 }
 
 /// `answered_by` of a question the model asked again before it was answered:
@@ -4452,6 +4790,18 @@ pub fn still_asking_context(as_owner: bool, lang: Lang, questions: &[&str]) -> S
         ("get_back", &get_back),
         ("call_language", &CALL_LANGUAGE),
     ]);
+    serde_json::json!({
+        "clientContent": {
+            "turns": [{ "role": "user", "parts": [{ "text": text }] }],
+            "turnComplete": false
+        }
+    })
+    .to_string()
+}
+
+/// A note to the model that asks for no reply (`turnComplete` false), read
+/// with the other side's next words: a checklist note during the call.
+fn context_note(text: &str) -> String {
     serde_json::json!({
         "clientContent": {
             "turns": [{ "role": "user", "parts": [{ "text": text }] }],
@@ -5187,7 +5537,8 @@ fn errand_prompt_checked(s: &Script, redial: bool, spoken: Option<&str>, clock: 
     let details = match checklist {
         Some(c) => {
             let note = s.answers.iter().find(|(k, _)| k == "note").map_or("", |(_, v)| v.as_str());
-            checklist::prompt_block(c, &checklist::ScriptCtx { owner: &owner, as_owner: !assistant, get_back: &get_back, note })
+            let extra = checklist::extra_answers(c, s.answers);
+            checklist::prompt_block(c, &checklist::ScriptCtx { owner: &owner, as_owner: !assistant, get_back: &get_back, note, extra: &extra })
         }
         None => owner_details(s, &owner, &get_back),
     };
@@ -6633,6 +6984,30 @@ impl ErrandStore {
         self.update(id, |e| {
             e.status = ON_CALL.to_string();
         });
+    }
+
+    /// The owner gave `item` of errand `id`'s checklist as `text`.
+    pub(crate) fn replay_set_owner(&self, id: &str, item: &str, text: &str) {
+        self.update(id, |e| {
+            if let Some(i) = e.checklist.as_mut().and_then(|c| c.item_mut(item)) {
+                i.set_owner(checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+            }
+        });
+    }
+
+    /// The questions errand `id` sent the owner: text and who answered.
+    pub(crate) fn replay_questions(&self, id: &str) -> Vec<(String, Option<String>)> {
+        self.get(id).map(|e| e.questions.into_iter().map(|q| (q.text, q.answered_by)).collect()).unwrap_or_default()
+    }
+
+    /// The warnings on errand `id`'s checklist, as `code item`.
+    pub(crate) fn replay_warnings(&self, id: &str) -> Vec<String> {
+        self.get(id).and_then(|e| e.checklist).map(|c| c.warnings.into_iter().map(|w| format!("{} {}", w.code, w.item)).collect()).unwrap_or_default()
+    }
+
+    /// Errand `id`'s script is written in `lang`.
+    pub(crate) fn replay_script_lang(&self, id: &str, lang: Lang) {
+        self.live().entry(id.to_string()).or_default().script_lang = Some(lang);
     }
 }
 
@@ -9599,6 +9974,218 @@ mod tests {
         assert_eq!(checklist_state(&rig, "e-lock", "accepted"), "confirmed");
     }
 
+    fn ck_val(text: &str) -> checklist::Val {
+        checklist::Val { text: text.into(), norm: json!(text) }
+    }
+
+    /// plan §5.4 through the call's hooks: a detail given is answered at once
+    /// (no question to the owner), one not given goes with the owner's fixed
+    /// question and their words, another waits its turn and the same one is
+    /// not asked twice; the owner's answer is the item's value on this attempt.
+    #[tokio::test]
+    async fn checklist_ask_hooks_route_queue_and_answer() {
+        let rig = Rig::new();
+        let mut c = checklist_book("2026-12-15T09:00:00+08:00");
+        c.item_mut("phone").unwrap().set_owner(ck_val("0912345678"), "answers");
+        let h = checklist_call(&rig, "e-ck-ask", c);
+        checklist_say(&h, true, "請問有沒有過敏？");
+        let Some(checklist::AskRoute::Answer(a)) = h.checklist_ask(&json!({"question": "電話？", "item": "phone"})) else { panic!("answered at once") };
+        assert_eq!(a.response["answer"], "0912345678");
+        assert!(rig.store.get("e-ck-ask").unwrap().questions.is_empty(), "nobody asked");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "Any allergies?", "item": "allergy"})) else { panic!("to the owner") };
+        assert!(args["question"].as_str().unwrap().contains("請問有沒有過敏"), "{args}");
+        rig.store.set_question_hook(Arc::new(|_| true));
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        assert!(t.reached_owner());
+        assert_eq!(checklist_state(&rig, "e-ck-ask", "allergy"), "asked");
+        assert!(matches!(h.checklist_ask(&json!({"question": "Deposit?", "item": "deposit"})), Some(checklist::AskRoute::Queued { .. })), "never in its place");
+        assert!(matches!(h.checklist_ask(&json!({"question": "Allergy?", "item": "allergy"})), Some(checklist::AskRoute::Same { .. })));
+        let turn = h.ask_queue_join("deposit");
+        let h2 = h.clone();
+        let next = tokio::spawn(async move { h2.ask_turn(turn).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!next.is_finished(), "waits while the first is with the owner");
+        h.picked_up();
+        assert_eq!(say(&rig.store, "e-ck-ask", "對花生過敏", Some("q1")), Ok(()));
+        assert!(h.ask_wait(t).await["answer"].is_string());
+        let c = rig.store.get("e-ck-ask").unwrap().checklist.unwrap();
+        let allergy = c.item("allergy").unwrap();
+        assert_eq!((allergy.owner.as_ref().map(|v| v.text.as_str()), allergy.owner_from.as_str(), allergy.state.name()), (Some("對花生過敏"), "ask_owner", "given"));
+        assert!(next.await.unwrap(), "its turn once the first is answered");
+        assert!(matches!(h.checklist_ask(&json!({"question": "Seat?", "item": "seating_pref"})), Some(checklist::AskRoute::Queued { .. })), "first in line: nothing goes before it");
+        h.ask_queue_leave(turn);
+        // No checklist: no route.
+        assert_eq!(rig.on_call("e-ck-plain").checklist_ask(&json!({"question": "x", "item": "phone"})), None);
+    }
+
+    /// An ID number given for this errand (plan §14.0 question 3) goes to the
+    /// model once a call, from the tool only: the log names the item, never
+    /// the value; no question, note, warning or earlier attempt keeps it.
+    #[tokio::test]
+    async fn checklist_ask_hooks_id_number_once_and_never_logged() {
+        #[derive(Clone, Default)]
+        struct Buf(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::TRACE).with_writer(move || writer.clone()).finish();
+        let rig = Rig::new();
+        let r = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let call = |id: &str| {
+            let mut c = checklist::Checklist::from_spec(&r);
+            c.owner_frozen_at = "2026-12-15T09:00:00+08:00".into();
+            c.item_mut("id_number").unwrap().set_owner(ck_val("SYNTH-ID-7Q4"), "answers");
+            checklist_call(&rig, id, c)
+        };
+        let talk = |h: &CallHooks| -> (Value, Value) {
+            checklist_say(h, true, "請問身分證字號多少？");
+            let ask = || match h.checklist_ask(&json!({"question": "身分證字號？", "item": "id_number"})) {
+                Some(checklist::AskRoute::Answer(a)) => a.response,
+                other => panic!("{other:?}"),
+            };
+            let first = ask();
+            checklist_say(h, false, "身分證字號是 SYNTH-ID-7Q4");
+            let _ = h.checklist_after_ai_turn();
+            (first, ask())
+        };
+        let h = call("e-ck-id");
+        let mut said = (Value::Null, Value::Null);
+        tracing::subscriber::with_default(subscriber, || {
+            talk(&call("e-ck-id-first"));
+            tracing::callsite::rebuild_interest_cache();
+            buf.0.lock().unwrap().clear();
+            said = talk(&h);
+        });
+        let logged = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(said.0["answer"], "SYNTH-ID-7Q4");
+        assert!(said.1["answer"].is_null() && !said.1.to_string().contains("SYNTH"), "once a call: {}", said.1);
+        assert!(logged.contains("item=id_number"), "{logged}");
+        assert!(!logged.contains("SYNTH-ID-7Q4"), "{logged}");
+        let e = rig.store.get("e-ck-id").unwrap();
+        assert!(e.questions.is_empty(), "the owner is not asked");
+        let c = e.checklist.unwrap();
+        let kept = serde_json::to_string(&(&c.notes, &c.warnings, &c.past)).unwrap();
+        assert!(!kept.contains("SYNTH"), "{kept}");
+        assert!(!script_with_checklist_for_test(Lang::ZhTw, "assistant", &c).contains("SYNTH-ID-7Q4"));
+        // The next call may say it once again (still this errand's).
+        let again = rig.store.attach_call("e-ck-id", "rec-2");
+        assert!(matches!(again.checklist_ask(&json!({"item": "id_number"})), Some(checklist::AskRoute::Answer(a)) if a.id));
+    }
+
+    /// Their turn asks for a detail not given: the program asks the owner
+    /// itself, once an item a call; the model's own ask about it then is the
+    /// same question. Unreached, the item is left unanswered and the note says
+    /// nobody is asked.
+    #[tokio::test]
+    async fn checklist_ask_hooks_program_asks_itself_once() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-auto", checklist_book("2026-12-15T09:00:00+08:00"));
+        assert!(h.checklist_their_ask("好的，明天晚上七點兩位").is_none());
+        let (args, turn, label) = h.checklist_their_ask("Any allergies? 有沒有過敏").expect("asked itself");
+        assert_eq!(args["item"], "allergy");
+        assert!(label.contains("allerg"), "{label}");
+        assert!(h.checklist_their_ask("Any allergies?").is_none(), "once an item a call");
+        assert!(matches!(h.checklist_ask(&json!({"question": "Allergies?", "item": "allergy"})), Some(checklist::AskRoute::Same { .. })));
+        assert!(h.ask_turn(turn).await);
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        h.ask_queue_leave(turn);
+        assert!(!t.reached_owner());
+        let r = h.ask_wait(t).await;
+        assert_eq!(r["owner_available"], false);
+        let c = rig.store.get("e-ck-auto").unwrap().checklist.unwrap();
+        assert!(c.item("allergy").unwrap().unanswered);
+        let asked: Value = serde_json::from_str(&h.checklist_auto_note("allergy", true).unwrap()).unwrap();
+        let unreached: Value = serde_json::from_str(&h.checklist_auto_note("allergy", false).unwrap()).unwrap();
+        assert_eq!((asked["clientContent"]["turnComplete"].as_bool(), unreached["clientContent"]["turnComplete"].as_bool()), (Some(false), Some(false)));
+        assert!(asked.to_string().contains("being asked") && unreached.to_string().contains("Do not say anyone is being asked"), "{asked} {unreached}");
+        // A recording asks nothing of the owner.
+        let rec = checklist_call(&rig, "e-ck-auto-menu", checklist_book("2026-12-15T09:00:00+08:00"));
+        rec.checklist_menu(true);
+        assert!(rec.checklist_their_ask("Any allergies?").is_none());
+    }
+
+    /// After the AI's turn (plan §5.6): a number the owner never gave has the
+    /// owner asked, a role swap gets one note (context only), each once; a
+    /// recording gets nothing.
+    #[tokio::test]
+    async fn checklist_ask_hooks_after_ai_turn() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-num", checklist_book("2026-12-15T09:00:00+08:00"));
+        checklist_say(&h, true, "請問電話幾號？");
+        checklist_say(&h, false, "電話是 0987 654 321");
+        assert_eq!(h.checklist_after_ai_turn(), vec![checklist::Nudge::AutoAsk { item: "phone".into() }]);
+        let (args, _, _) = h.checklist_auto_ask("phone", None).expect("the owner is asked");
+        assert!(args["question"].as_str().unwrap().contains("電話幾號"), "{args}");
+        assert!(h.checklist_auto_ask("phone", None).is_none(), "once");
+        checklist_say(&h, true, "好的");
+        checklist_say(&h, false, "請問貴姓？");
+        let n = h.checklist_after_ai_turn();
+        let [checklist::Nudge::Note(note)] = &n[..] else { panic!("{n:?}") };
+        let v: Value = serde_json::from_str(note).unwrap();
+        assert_eq!(v["clientContent"]["turnComplete"], false);
+        assert!(v.to_string().contains("never ask them for it"), "{v}");
+        assert!(h.checklist_after_ai_turn().is_empty(), "once an item");
+        let w = rig.store.get("e-ck-num").unwrap().checklist.unwrap().warnings;
+        assert!(w.iter().any(|w| w.code == "ai_number") && w.iter().any(|w| w.code == "role_swap" && w.item == "name"), "{w:?}");
+        h.checklist_menu(true);
+        checklist_say(&h, false, "電話是 0911 222 333");
+        assert!(h.checklist_after_ai_turn().is_empty(), "nothing to a recording");
+    }
+
+    /// The delivery contract (plan §5.5): an open page is no proof; its poll
+    /// that returns the question is, and so are the owner's notifications,
+    /// whichever comes first. A page nobody polls after the question, with
+    /// no notification, is not reached: the AI is told the owner cannot answer.
+    #[tokio::test(start_paused = true)]
+    async fn checklist_ask_delivery_needs_a_proof() {
+        // Open but not polled again: not reached, never delivered.
+        let rig = Rig::new();
+        let h = rig.on_call("e-dl-idle");
+        rig.store.live_view("e-dl-idle", 0).unwrap();
+        let t = h.ask_send(&json!({"question": "Inside or outside?"}), ASK_WAIT).unwrap();
+        assert!(!t.reached_owner());
+        let r = h.ask_wait_with_delivery(t, || panic!("no proof came")).await;
+        assert_eq!(r["owner_available"], false);
+        assert_eq!(rig.store.get("e-dl-idle").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
+        // The notification service fails at once; the page's poll still proves it.
+        let rig = Rig::new();
+        let h = rig.on_call("e-dl-poll");
+        rig.store.set_question_notifier(Arc::new(|_, sent| Box::pin(async move { drop(sent) })));
+        rig.store.live_view("e-dl-poll", 0).unwrap();
+        let t = h.ask_send(&json!({"question": "Bar seats?"}), ASK_WAIT).unwrap();
+        let (delivered, ack) = oneshot::channel();
+        let h2 = h.clone();
+        let waiting = tokio::spawn(async move { h2.ask_wait_with_delivery(t, || { let _ = delivered.send(()); }).await });
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(rig.store.live_view("e-dl-poll", 0).unwrap()["question"]["id"], "q1");
+        ack.await.unwrap();
+        assert_eq!(say(&rig.store, "e-dl-poll", "Yes", Some("q1")), Ok(()));
+        assert_eq!(waiting.await.unwrap()["answer"], "Yes");
+        // The page open but not polled; the notifications took it: delivered.
+        let rig = Rig::new();
+        let h = rig.on_call("e-dl-notify");
+        rig.store.set_question_notifier(Arc::new(|_, sent| Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let _ = sent.send(());
+        })));
+        rig.store.live_view("e-dl-notify", 0).unwrap();
+        let t = h.ask_send(&json!({"question": "Terrace?"}), Duration::from_secs(1)).unwrap();
+        let (delivered, ack) = oneshot::channel();
+        let h2 = h.clone();
+        let waiting = tokio::spawn(async move { h2.ask_wait_with_delivery(t, || { let _ = delivered.send(()); }).await });
+        ack.await.unwrap();
+        assert_eq!(waiting.await.unwrap()["owner_available"], false);
+        assert_eq!(rig.store.get("e-dl-notify").unwrap().questions[0].answered_by.as_deref(), Some("timeout"), "delivered, then no answer in time");
+    }
+
     /// What the call's checklist logs: item names and states, never a value
     /// given for this errand or their words (synthetic values searched for).
     #[tokio::test]
@@ -11700,7 +12287,11 @@ mod tests {
         assert!(away["instruction"].as_str().unwrap().ends_with(&*CALL_LANGUAGE.get()), "{away}");
         assert_eq!(rig.store.get("e-ask-2").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
         rig.store.live_view("e-ask-2", 0).unwrap();
-        let late = hooks.ask_within(&json!({"question": "要包廂嗎？"}), Duration::from_millis(80)).await;
+        // The page's poll returned it (plan §5.5), then no answer in time.
+        let ticket = hooks.ask_send(&json!({"question": "要包廂嗎？"}), Duration::from_millis(80)).unwrap();
+        assert!(!ticket.reached_owner(), "an open page is no proof until its poll returns the question");
+        rig.store.live_view("e-ask-2", 0).unwrap();
+        let late = hooks.ask_wait(ticket).await;
         assert_eq!(late["owner_available"].as_bool(), Some(false));
         let e = rig.store.get("e-ask-2").unwrap();
         assert_eq!((e.questions[1].id.as_str(), e.questions[1].answered_by.as_deref()), ("q2", Some("timeout")));
@@ -13850,13 +14441,15 @@ mod tests {
         assert!(!t.reached_owner());
         let r = hooks.ask_wait(t).await;
         assert_eq!(r["owner_available"], false);
-        // Watching: reached at once, and the answer comes when they give it.
+        // Watching: reached once the page's poll returns it (plan §5.5), and the answer comes when they give it.
         rig.store.live_view("e-send-1", 0).unwrap();
         let t = hooks.ask_send(&json!({"question": "要坐吧台嗎？"}), Duration::from_secs(5)).unwrap();
-        assert!(t.reached_owner());
-        assert_eq!(rig.store.live_view("e-send-1", 0).unwrap()["question"]["id"], "q2");
+        assert!(!t.reached_owner());
+        let (delivered, ack) = oneshot::channel();
         let h = hooks.clone();
-        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
+        let waiting = tokio::spawn(async move { h.ask_wait_with_delivery(t, || { let _ = delivered.send(()); }).await });
+        assert_eq!(rig.store.live_view("e-send-1", 0).unwrap()["question"]["id"], "q2");
+        ack.await.unwrap();
         assert_eq!(say(&rig.store, "e-send-1", "不要", Some("q2")), Ok(()));
         assert_eq!(waiting.await.unwrap()["answer"], "不要");
         assert_eq!(ask_sent_response(), json!({"sent": true}));
@@ -13898,8 +14491,8 @@ mod tests {
     }
 
     /// The console's errand page open on a screen is no proof anyone reads it
-    /// (a phone left on that page): the question reaches it at once, and goes
-    /// to the owner's notifications as well, without the call waiting on that.
+    /// (a phone left on that page): the question goes to the owner's
+    /// notifications as well, and reaches them by the first proof (plan §5.5).
     #[tokio::test(start_paused = true)]
     async fn a_question_shown_on_an_open_console_is_also_notified() {
         let rig = Rig::new();
@@ -13915,7 +14508,7 @@ mod tests {
         }));
         rig.store.live_view(id, 0).unwrap();
         let ticket = hooks.ask_send(&json!({"question": "Inside or outside?", "options": ["Inside", "Outside"]}), ASK_WAIT).unwrap();
-        assert!(ticket.reached_owner());
+        assert!(!ticket.reached_owner(), "not before a proof");
         let notice = published.recv().await.unwrap();
         assert_eq!((notice.errand_id.as_str(), notice.question_id.as_str()), (id, "q1"));
         let h = hooks.clone();
@@ -14018,16 +14611,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_watcher_or_a_command_chat_uses_no_general_notification() {
+    async fn a_command_chat_uses_no_general_notification_and_a_watcher_waits_for_its_poll() {
         let rig = Rig::new();
-        rig.store.set_question_notifier(Arc::new(|_, _| panic!("already reached the owner")));
         let args = json!({"question": "¿Prefieres dentro?"});
         let watched = rig.on_call("e-watching");
         rig.store.live_view("e-watching", 0).unwrap();
         let ticket = watched.ask_send(&args, ASK_WAIT).unwrap();
-        assert!(ticket.reached_owner());
+        assert!(!ticket.reached_owner(), "an open page is no proof (plan §5.5)");
+        assert_eq!(rig.store.live_view("e-watching", 0).unwrap()["question"]["id"], "q1");
         assert_eq!(say(&rig.store, "e-watching", "Sí", Some("q1")), Ok(()));
         assert_eq!(watched.ask_wait(ticket).await["answer"], "Sí");
+        rig.store.set_question_notifier(Arc::new(|_, _| panic!("already reached the owner")));
 
         let chat = rig.on_call("e-chat");
         rig.store.set_question_hook(Arc::new(|_| true));
@@ -14382,7 +14976,8 @@ mod tests {
             let hooks = call_in(&rig, &id, *lang);
             rig.store.live_view(&id, 0).unwrap();
             let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
-            assert!(t.reached_owner(), "{name}");
+            assert!(!t.reached_owner(), "{name}: not before the page's poll");
+            assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], "q1", "{name}");
             let h = hooks.clone();
             let waiting = tokio::spawn(async move { h.ask_wait(t).await });
             let before = asked.lock().unwrap().len();
@@ -14405,7 +15000,8 @@ mod tests {
         let hooks = call_in(&rig, "e-typed-from-en", Lang::Ja);
         rig.store.live_view("e-typed-from-en", 0).unwrap();
         let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
-        assert!(t.reached_owner());
+        assert!(!t.reached_owner());
+        rig.store.live_view("e-typed-from-en", 0).unwrap();
         let h = hooks.clone();
         let waiting = tokio::spawn(async move { h.ask_wait(t).await });
         assert_eq!(say(&rig.store, "e-typed-from-en", en, Some("q1")), Ok(()));
@@ -14748,7 +15344,8 @@ mod tests {
             rig.store.live_view(&id, 0).unwrap();
             // Already in the owner's language, so asking does not itself translate.
             let t = hooks.ask_send(&json!({"question": "要包廂還是大廳？", "options": ["大廳", "包廂"]}), Duration::from_secs(5)).unwrap();
-            assert!(t.reached_owner(), "{seen}");
+            assert!(!t.reached_owner(), "{seen}");
+            assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], "q1", "{seen}");
             rig.store.update(&id, |e| {
                 let q = e.questions.last_mut().unwrap();
                 q.original = q.text.clone();
@@ -14787,7 +15384,8 @@ mod tests {
         let hooks = call_in(&rig, "e-ct-ask", Lang::Ja);
         rig.store.live_view("e-ct-ask", 0).unwrap();
         let t = hooks.ask_send(&json!({"question": "要包廂還是大廳？"}), Duration::from_secs(5)).unwrap();
-        assert!(t.reached_owner());
+        assert!(!t.reached_owner());
+        rig.store.live_view("e-ct-ask", 0).unwrap();
         let h = hooks.clone();
         let waiting = tokio::spawn(async move { h.ask_wait(t).await });
         assert_eq!(say(&rig.store, "e-ct-ask", zh, Some("q1")), Ok(()));

@@ -50,6 +50,31 @@ crate::prompt_book::prompt_texts! {
     EN_CHECKLIST_BEFORE_BYE = "en/errands_checklist_before_bye";
     EN_CHECKLIST_STATUS = "en/errands_checklist_status";
     EN_CHECKLIST_NONE = "en/errands_checklist_none";
+    /// The owner's other answers for this call ([ScriptCtx::extra]).
+    EN_CHECKLIST_EXTRA = "en/errands_checklist_extra";
+    EN_CHECKLIST_EXTRA_OWNER = "en/errands_checklist_extra_owner";
+    /// `ask_owner` answered at once ([super::ask]).
+    pub(super) EN_CHECKLIST_GIVEN = "en/errands_checklist_given";
+    pub(super) EN_CHECKLIST_GIVEN_OWNER = "en/errands_checklist_given_owner";
+    pub(super) EN_CHECKLIST_ID_ONCE = "en/errands_checklist_id_once";
+    pub(super) EN_CHECKLIST_ID_SAID = "en/errands_checklist_id_said";
+    pub(super) EN_CHECKLIST_ID_SAID_OWNER = "en/errands_checklist_id_said_owner";
+    pub(super) EN_CHECKLIST_ID_NONE = "en/errands_checklist_id_none";
+    pub(super) EN_CHECKLIST_ID_NONE_OWNER = "en/errands_checklist_id_none_owner";
+    pub(super) EN_CHECKLIST_QUEUED = "en/errands_checklist_queued";
+    pub(super) EN_CHECKLIST_QUEUED_OWNER = "en/errands_checklist_queued_owner";
+    pub(super) EN_CHECKLIST_SAME = "en/errands_checklist_same";
+    pub(super) EN_CHECKLIST_SAME_OWNER = "en/errands_checklist_same_owner";
+    /// The notes of a question the program asked itself.
+    pub(super) EN_CHECKLIST_AUTO_ASKED = "en/errands_checklist_auto_asked";
+    pub(super) EN_CHECKLIST_AUTO_ASKED_OWNER = "en/errands_checklist_auto_asked_owner";
+    pub(super) EN_CHECKLIST_AUTO_UNREACHED = "en/errands_checklist_auto_unreached";
+    pub(super) EN_CHECKLIST_AUTO_UNREACHED_OWNER = "en/errands_checklist_auto_unreached_owner";
+    /// The notes after the AI's turn ([super::detect]).
+    pub(super) EN_CHECKLIST_NUMBER_FIX = "en/errands_checklist_number_fix";
+    pub(super) EN_CHECKLIST_NUMBER_FIX_OWNER = "en/errands_checklist_number_fix_owner";
+    pub(super) EN_CHECKLIST_ROLE_SWAP = "en/errands_checklist_role_swap";
+    pub(super) EN_CHECKLIST_ROLE_SWAP_OWNER = "en/errands_checklist_role_swap_owner";
 }
 
 /// The function the model reports what it heard with.
@@ -76,6 +101,37 @@ pub struct ScriptCtx<'a> {
     /// The owner's own words added to the errand that fill no item (its
     /// `note` answer): given with their details, as the old list gave it.
     pub note: &'a str,
+    /// The owner's other answers for this errand that are no item of the
+    /// spec, as (label, value) ([extra_answers]): on a line of their own.
+    pub extra: &'a [(String, String)],
+}
+
+/// The owner's answers the script carries on the "also from the owner" line:
+/// every one that is no item of `c`, not the note (on the details line) and
+/// not one given for this errand only (an address, a birth date, an ID
+/// number: those are items, or not said at all). In the order of the
+/// details' labels, then the rest; labelled like the old details list.
+pub fn extra_answers(c: &Checklist, answers: &[(String, String)]) -> Vec<(String, String)> {
+    let private = super::each_time_ids();
+    let skip = |k: &str| k == "note" || k == ID_NUMBER || c.item(k).is_some() || c.private_item(k) || private.iter().any(|p| p == k);
+    let label = |k: &str| crate::preflight::detail_labels().find(|(key, _)| *key == k).map_or_else(|| k.replace('_', " "), |(_, l)| l.to_string());
+    let mut keys: Vec<&str> = crate::preflight::detail_labels().map(|(k, _)| k).collect();
+    keys.extend(answers.iter().map(|(k, _)| k.as_str()).filter(|k| !crate::preflight::detail_labels().any(|(d, _)| d == *k)));
+    let mut out = Vec::new();
+    for k in keys {
+        if skip(k) || out.iter().any(|(key, _): &(String, String)| key == k) {
+            continue;
+        }
+        if let Some((_, v)) = answers.iter().find(|(key, v)| key == k && !v.trim().is_empty()) {
+            out.push((k.to_string(), v.clone()));
+        }
+    }
+    out.into_iter().map(|(k, v)| (label(&k), v)).collect()
+}
+
+/// What the script calls item `id` of `c`: the spec's words for the model.
+pub fn item_words(c: &Checklist, id: &str) -> String {
+    Labels::of(c).get(id)
 }
 
 /// The item names each function takes on this call ([tool_items]).
@@ -209,9 +265,11 @@ struct Parts {
     decided: Vec<String>,
     learn: Vec<String>,
     worth: Vec<String>,
+    /// The owner's other answers ([ScriptCtx::extra]).
+    extra: Vec<String>,
 }
 
-fn parts(c: &Checklist, labels: &Labels, max: usize, note: &str) -> Parts {
+fn parts(c: &Checklist, labels: &Labels, max: usize, note: &str, extra: &[(String, String)]) -> Parts {
     let mut p = Parts {
         agree: Vec::new(),
         give: Vec::new(),
@@ -223,6 +281,7 @@ fn parts(c: &Checklist, labels: &Labels, max: usize, note: &str) -> Parts {
         decided: Vec::new(),
         learn: Vec::new(),
         worth: Vec::new(),
+        extra: Vec::new(),
     };
     for item in &c.items {
         let label = labels.get(&item.id);
@@ -253,6 +312,12 @@ fn parts(c: &Checklist, labels: &Labels, max: usize, note: &str) -> Parts {
     if !note.is_empty() {
         let label = crate::preflight::detail_labels().find(|(k, _)| *k == "note").map_or("note", |(_, l)| l);
         p.give.push(format!("{label}: {note}"));
+    }
+    for (label, value) in extra {
+        let value = crate::errands::prompt_safe(value, max);
+        if !value.is_empty() {
+            p.extra.push(format!("{}: {value}", crate::errands::prompt_safe(label, max)));
+        }
     }
     if p.agree.is_empty() {
         if let Some(commit) = c.commit_item() {
@@ -293,6 +358,9 @@ fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut, owner_max: usize) -> String {
         give.extend(p.give_if_asked.iter().cloned());
     }
     line(if s.as_owner { &EN_CHECKLIST_GIVE_OWNER } else { &EN_CHECKLIST_GIVE }, &give);
+    if !must {
+        line(if s.as_owner { &EN_CHECKLIST_EXTRA_OWNER } else { &EN_CHECKLIST_EXTRA }, &p.extra);
+    }
     line(if s.as_owner { &EN_CHECKLIST_ON_ASK_OWNER } else { &EN_CHECKLIST_ON_ASK }, &p.on_ask);
     line(if s.as_owner { &EN_CHECKLIST_ID_LATER_OWNER } else { &EN_CHECKLIST_ID_LATER }, &p.id_later);
     line(if s.as_owner { &EN_CHECKLIST_NOT_GIVEN_OWNER } else { &EN_CHECKLIST_NOT_GIVEN }, &p.not_given);
@@ -356,7 +424,7 @@ pub fn prompt_block(c: &Checklist, s: &ScriptCtx<'_>) -> String {
     ];
     for (short, max, cut, owner_max) in steps {
         labels.1 = short;
-        block = render(&parts(c, &labels, max, s.note), s, cut, owner_max);
+        block = render(&parts(c, &labels, max, s.note, s.extra), s, cut, owner_max);
         if block.chars().count() <= BLOCK_MAX {
             break;
         }
@@ -440,7 +508,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn ctx(as_owner: bool) -> ScriptCtx<'static> {
-        ScriptCtx { owner: "Wang", as_owner, get_back: "that Wang will get back to them", note: "" }
+        ScriptCtx { owner: "Wang", as_owner, get_back: "that Wang will get back to them", note: "", extra: &[] }
     }
 
     fn val(text: &str, norm: Value) -> Val {
@@ -504,7 +572,7 @@ mod tests {
                 }
                 for as_owner in [false, true] {
                     for name in ["Wang", owner.as_str()] {
-                        let s = ScriptCtx { owner: name, as_owner, get_back: "that they will get back to them", note: "" };
+                        let s = ScriptCtx { owner: name, as_owner, get_back: "that they will get back to them", note: "", extra: &[] };
                         let block = prompt_block(&c, &s);
                         let top = head(&block);
                         let n = top.chars().count();
@@ -535,7 +603,7 @@ mod tests {
         // A name of hundreds of letters: cut at the length, its rule kept.
         let c = Checklist::from_spec(&spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book"));
         let huge = "W".repeat(2000);
-        let top = prompt_block(&c, &ScriptCtx { owner: &huge, as_owner: false, get_back: "later", note: "" });
+        let top = prompt_block(&c, &ScriptCtx { owner: &huge, as_owner: false, get_back: "later", note: "", extra: &[] });
         let top = head(&top);
         assert!(top.chars().count() <= BLOCK_MAX && top.ends_with(&*EN_CHECKLIST_NOTE_RULE.get()), "{}", top.chars().count());
     }
@@ -561,10 +629,10 @@ mod tests {
                 for as_owner in [false, true] {
                     for n in [74, 120, 150, 400, 2000] {
                         let name = "W".repeat(n);
-                        let block = prompt_block(&c, &ScriptCtx { owner: &name, as_owner, get_back: "later", note: "" });
+                        let block = prompt_block(&c, &ScriptCtx { owner: &name, as_owner, get_back: "later", note: "", extra: &[] });
                         let top = head(&block);
                         assert!(top.chars().count() <= BLOCK_MAX, "{place}.{action} fill={fill} name={n}: {}", top.chars().count());
-                        let p = parts(&c, &Labels::of(&c), VALUE_MAX, "");
+                        let p = parts(&c, &Labels::of(&c), VALUE_MAX, "", &[]);
                         let musts = [
                             (!p.agree.is_empty(), EN_CHECKLIST_AGREE.get()),
                             (!p.not_given.is_empty(), if as_owner { EN_CHECKLIST_NOT_GIVEN_OWNER.get() } else { EN_CHECKLIST_NOT_GIVEN.get() }),
@@ -589,12 +657,52 @@ mod tests {
             item.set_owner(val(&long, Value::Null), "answers");
         }
         let name = "N".repeat(150);
-        let top = prompt_block(&c, &ScriptCtx { owner: &name, as_owner: false, get_back: "later", note: "" });
+        let top = prompt_block(&c, &ScriptCtx { owner: &name, as_owner: false, get_back: "later", note: "", extra: &[] });
         let top = head(&top);
         let decide = EN_CHECKLIST_DECIDE.get();
         let has_decide = top.lines().any(|l| l.starts_with(decide.split('{').next().unwrap_or("")));
         eprintln!("CHECKLIST_PROMPT rv_e15b_p2 name_len=150 top_chars={} has_decide={has_decide}", top.chars().count());
         assert!(has_decide, "{top}");
+    }
+
+    /// The owner's answers that are no item of the spec (an allergy for a
+    /// clinic, other times for a table) go on a line of their own; an item's
+    /// answer, the note, and a detail given for this errand only never do.
+    #[test]
+    fn checklist_prompt_extra_answers_line() {
+        let a = |pairs: &[(&str, &str)]| -> Vec<(String, String)> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let answers = a(&[
+            ("backup", "20:00 也可以"),
+            ("note", "靠窗"),
+            ("allergy", "花生"),
+            ("birth_date", "1990-01-02"),
+            ("address", "台北市信義路"),
+            ("id_number", "SYNTH-ID-9K2"),
+            ("budget", "  "),
+            ("custom_x", "請帶健保卡"),
+        ]);
+        let clinic = Checklist::from_spec(&spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book"));
+        let extra = extra_answers(&clinic, &answers);
+        let keys: Vec<&str> = extra.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["backup", "allergies", "custom x"], "{extra:?}");
+        for as_owner in [false, true] {
+            let s = ScriptCtx { owner: "Wang", as_owner, get_back: "later", note: "靠窗", extra: &extra };
+            let block = prompt_block(&clinic, &s);
+            let lead = if as_owner { EN_CHECKLIST_EXTRA_OWNER.get() } else { EN_CHECKLIST_EXTRA.get() };
+            let lead = lead.split('{').next().unwrap_or("").to_string();
+            let line = block.lines().find(|l| l.starts_with(&lead)).unwrap_or_else(|| panic!("{block}"));
+            assert!(line.contains("allergies: 花生") && line.contains("backup: 20:00 也可以") && line.contains("請帶健保卡"), "{line}");
+            assert!(!block.contains("台北市") && !block.contains("SYNTH-ID-9K2") && !block.contains("1990-01-02"), "{block}");
+            assert_eq!(block.matches("靠窗").count(), 1, "the note once, on the details line: {block}");
+            assert!(head(&block).chars().count() <= BLOCK_MAX);
+        }
+        // restaurant.book has an allergy item: its answer is that item's, not on the line.
+        let extra = extra_answers(&book(), &answers);
+        assert!(!extra.iter().any(|(k, _)| k == "allergies"), "{extra:?}");
+        assert!(extra.iter().any(|(k, _)| k == "backup"), "{extra:?}");
+        // Nothing else to say: no line.
+        let block = prompt_block(&book(), &ctx(false));
+        assert!(!block.contains(EN_CHECKLIST_EXTRA.get().split('{').next().unwrap_or("")), "{block}");
     }
 
     /// The last resort keeps every line and both ends of the block.
@@ -657,7 +765,7 @@ mod tests {
         clinic.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "answers");
         let mut table = book();
         table.item_mut("deposit").unwrap().set_owner(val("up to 500", json!({"amount": "500"})), "answers");
-        let as_ = |as_owner: bool| ScriptCtx { owner: "OWNERLABEL", as_owner, get_back: "later", note: "" };
+        let as_ = |as_owner: bool| ScriptCtx { owner: "OWNERLABEL", as_owner, get_back: "later", note: "", extra: &[] };
         for (c, lead) in [(&clinic, EN_CHECKLIST_ON_ASK_OWNER.get()), (&table, EN_CHECKLIST_DECIDED_OWNER.get())] {
             let mine = prompt_block(c, &as_(true));
             let top = head(&mine);

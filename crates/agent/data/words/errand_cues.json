@@ -725,5 +725,189 @@
       ["id", ["daftar tunggu", "waiting list", "kalau ada yang batal"]],
       ["it", ["lista d'attesa", "lista dattesa", "lista di attesa", "lo metto in coda", "la metto in coda"]]
     ]
+  },
+  "ASK_PHRASES_NAME": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["貴姓", "怎麼稱呼", "請問大名", "什麼名字", "名字是什麼", "訂位人姓名", "留個名字", "留一下名字"]],
+      ["zh-CN", ["贵姓", "怎么称呼", "请问大名", "什么名字", "名字是什么", "留个名字", "留一下名字", "预订人姓名"]],
+      ["en", ["your name", "what name", "under what name", "what's the name", "whats the name", "may i have the name", "can i get a name", "who is the reservation for", "under whose name"]],
+      ["ja", ["お名前を", "お名前は", "お名前よろしい", "お名前伺", "お名前頂戴", "お名前をお願い"]],
+      ["ko", ["성함이 어떻게", "성함을 알려", "성함 부탁", "이름이 어떻게 되", "성함 좀"]],
+      ["es", ["a nombre de quién", "a nombre de quien", "su nombre", "me dice su nombre", "me da un nombre", "cómo se llama", "como se llama"]],
+      ["fr", ["à quel nom", "a quel nom", "votre nom", "c'est à quel nom", "c'est a quel nom", "sous quel nom"]],
+      ["de", ["auf welchen namen", "ihr name", "wie ist ihr name", "ihren namen", "unter welchem namen"]],
+      ["pt", ["em nome de quem", "seu nome", "qual o nome", "qual é o nome", "qual e o nome"]]
+    ]
+  },
+  "ASK_PHRASES_PHONE": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["電話幾號", "電話多少", "留個電話", "留一下電話", "聯絡電話多少", "手機號碼多少", "手機幾號", "請問電話", "留個聯絡方式"]],
+      ["zh-CN", ["电话多少", "电话几号", "留个电话", "留一下电话", "手机号多少", "手机号码是多少", "请问电话", "联系电话是多少", "留个联系方式"]],
+      ["en", ["your phone number", "your number", "a contact number", "a number to reach you", "what's your number", "whats your number", "can i get a number", "best number to reach", "a callback number"]],
+      ["ja", ["お電話番号を", "お電話番号は", "お電話番号よろしい", "ご連絡先を", "連絡先を教えて", "ご連絡先は"]],
+      ["ko", ["전화번호가 어떻게", "전화번호 알려", "연락처 좀", "연락처를 알려", "연락처 남겨", "번호 좀 알려"]],
+      ["es", ["su número de teléfono", "su numero de telefono", "su teléfono", "su telefono", "un número de contacto", "un teléfono de contacto", "me da un teléfono", "me deja un teléfono"]],
+      ["fr", ["votre numéro de téléphone", "votre numéro", "un numéro où vous joindre", "un numéro pour vous joindre", "vous laisser un numéro", "me laisser un numéro"]],
+      ["de", ["ihre telefonnummer", "eine telefonnummer", "unter welcher nummer", "eine rückrufnummer", "ihre nummer"]],
+      ["pt", ["seu telefone", "seu número de telefone", "seu numero de telefone", "um telefone para contato", "número para contato", "numero para contato"]]
+    ]
+  },
+  "ASK_PHRASES_EMAIL": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["email是多少", "信箱是多少", "留個信箱", "留一下email", "電子信箱多少", "電子郵件地址"]],
+      ["zh-CN", ["邮箱是多少", "留个邮箱", "留一下邮箱", "电子邮件地址是多少", "邮箱地址是多少"]],
+      ["en", ["your email", "an email address", "email address please", "what's the email", "whats the email"]],
+      ["ja", ["メールアドレスを", "メールアドレスは", "メールアドレスを教えて", "メールアドレスをお願い"]],
+      ["ko", ["이메일 주소 알려", "이메일 주소가 어떻게", "메일 주소를", "이메일 좀"]],
+      ["es", ["su correo", "un correo electrónico", "un correo electronico", "me da un email", "su email"]],
+      ["fr", ["votre adresse mail", "votre e-mail", "votre email", "une adresse e-mail", "une adresse mail"]],
+      ["de", ["ihre e-mail", "ihre email", "ihre e-mail-adresse", "eine e-mail-adresse"]],
+      ["pt", ["seu e-mail", "seu email", "um e-mail para contato", "um email para contato"]]
+    ]
+  },
+  "ASK_PHRASES_ALLERGY": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["有沒有過敏", "有過敏嗎", "對什麼過敏", "有什麼過敏", "有沒有忌口", "有什麼忌口", "有沒有不吃的", "有什麼不吃的"]],
+      ["zh-CN", ["有没有过敏", "有过敏吗", "对什么过敏", "有什么过敏", "有没有忌口", "有什么忌口", "有没有不吃的"]],
+      ["en", ["any allergies", "allergic to anything", "any dietary restrictions", "any food allergies", "anything you can't eat", "anything you cant eat"]],
+      ["ja", ["アレルギーはございますか", "アレルギーはありますか", "アレルギーなどございますか", "アレルギーなどは", "苦手な食材", "食べられないもの"]],
+      ["ko", ["알레르기 있으", "알레르기가 있으", "알러지 있으", "못 드시는", "가리시는 음식"]],
+      ["es", ["alguna alergia", "alérgico a algo", "alergico a algo", "alérgica a algo", "tiene alguna restricción", "tiene alguna restriccion"]],
+      ["fr", ["avez-vous des allergies", "des allergies alimentaires", "allergique à quelque chose", "allergique a quelque chose", "des allergies ou", "un régime particulier"]],
+      ["de", ["haben sie allergien", "irgendwelche allergien", "allergisch gegen etwas", "haben sie unverträglichkeiten", "irgendwelche unverträglichkeiten"]],
+      ["pt", ["alguma alergia", "alergia a algo", "alérgico a algo", "alergico a algo", "tem alguma restrição", "tem alguma restricao"]],
+      ["th", ["แพ้อาหารอะไรไหม", "แพ้อะไรไหม", "มีอาการแพ้", "ทานอะไรไม่ได้"]]
+    ]
+  },
+  "ASK_PHRASES_KIDS_DETAIL": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["有小朋友嗎", "有沒有小朋友", "有沒有小孩", "需要兒童椅嗎", "要兒童椅嗎", "幾位小朋友", "小朋友幾歲"]],
+      ["zh-CN", ["有小朋友吗", "有没有小朋友", "有没有小孩", "需要儿童椅吗", "要宝宝椅吗", "几位小朋友", "小朋友几岁"]],
+      ["en", ["any children", "any kids", "will there be children", "how many children", "how old are the children"]],
+      ["ja", ["お子様はいらっしゃいますか", "お子様連れ", "お子様は何名", "お子様用の椅子はご利用", "子供用の椅子は必要"]],
+      ["ko", ["아이 있으세요", "아이가 있으", "아기 의자 필요하세요", "어린이 있으", "아이는 몇 명"]],
+      ["es", ["viene algún niño", "viene algun niño", "vienen niños", "necesita trona", "cuántos niños", "cuantos niños"]],
+      ["fr", ["avec des enfants", "des enfants avec vous", "besoin d'une chaise haute", "combien d'enfants"]],
+      ["de", ["kommen kinder mit", "kinder dabei", "brauchen sie einen kinderstuhl", "wie viele kinder"]],
+      ["pt", ["vai ter criança", "vai ter crianca", "alguma criança", "alguma crianca", "precisa de cadeirinha", "quantas crianças", "quantas criancas"]]
+    ]
+  },
+  "ASK_PHRASES_SEATING_PREF": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["要坐哪裡", "室內還是戶外", "室內還是室外", "要不要包廂", "要包廂嗎", "吧台還是", "有指定座位嗎", "座位有沒有指定"]],
+      ["zh-CN", ["要坐哪里", "室内还是户外", "室内还是室外", "要不要包间", "要包间吗", "吧台还是", "有指定座位吗"]],
+      ["en", ["inside or outside", "indoor or outdoor", "any seating preference", "where would you like to sit", "a booth or", "bar or a table"]],
+      ["ja", ["テーブル席とカウンター", "お席のご希望", "カウンター席でもよろしい", "個室をご希望", "テーブル席かカウンター"]],
+      ["ko", ["좌석 선호", "자리 원하시는", "룸으로 하시", "창가 자리 원하", "홀 자리"]],
+      ["es", ["dentro o fuera", "interior o terraza", "alguna preferencia de mesa", "dónde prefieren sentarse", "donde prefieren sentarse"]],
+      ["fr", ["intérieur ou terrasse", "interieur ou terrasse", "en terrasse ou", "une préférence de table", "où souhaitez-vous être placés"]],
+      ["de", ["drinnen oder draußen", "drinnen oder draussen", "innen oder außen", "terrasse oder", "einen bestimmten platz"]],
+      ["pt", ["dentro ou fora", "área interna ou externa", "alguma preferência de mesa", "alguma preferencia de mesa", "onde preferem sentar"]]
+    ]
+  },
+  "ASK_PHRASES_INSURANCE": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["有健保卡嗎", "有沒有健保", "用健保嗎", "自費還是健保", "有保險嗎", "有沒有保險"]],
+      ["zh-CN", ["有医保吗", "用医保吗", "自费还是医保", "有保险吗", "有没有医保"]],
+      ["en", ["do you have insurance", "insurance provider", "what insurance", "any insurance", "covered by insurance"]],
+      ["ja", ["保険証はお持ち", "保険証をお持ち", "保険証はございますか", "健康保険はお持ち"]],
+      ["ko", ["보험 있으", "보험 적용 받으", "건강보험 있으", "의료보험 있으"]],
+      ["es", ["tiene seguro", "qué seguro", "que seguro", "seguro médico tiene", "tiene cobertura médica"]],
+      ["fr", ["avez-vous une mutuelle", "votre carte vitale", "êtes-vous assuré", "etes-vous assure"]],
+      ["de", ["sind sie versichert", "welche krankenkasse", "gesetzlich oder privat"]],
+      ["pt", ["tem plano de saúde", "tem plano de saude", "tem convênio", "tem convenio", "qual convênio", "qual convenio"]]
+    ]
+  },
+  "ASK_PHRASES_BIRTH_DATE": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["出生年月日", "生日幾號", "生日是哪一天", "生日是幾月幾號", "請問生日"]],
+      ["zh-CN", ["出生日期是多少", "生日是哪天", "生日是几月几号", "请问生日", "出生年月日"]],
+      ["en", ["what's the date of birth", "whats the date of birth", "what is the date of birth", "can i have the date of birth", "date of birth please", "when were you born"]],
+      ["ja", ["生年月日をお願い", "生年月日を教えて", "生年月日を伺", "生年月日をお伺い", "お誕生日を"]],
+      ["ko", ["생년월일이 어떻게", "생년월일 알려", "생년월일을 말씀", "생일이 어떻게"]],
+      ["es", ["cuál es la fecha de nacimiento", "cual es la fecha de nacimiento", "me da la fecha de nacimiento", "fecha de nacimiento por favor"]],
+      ["fr", ["quelle est la date de naissance", "votre date de naissance", "la date de naissance s'il vous plaît"]],
+      ["de", ["wie ist das geburtsdatum", "ihr geburtsdatum", "geburtsdatum bitte"]],
+      ["pt", ["qual a data de nascimento", "qual é a data de nascimento", "qual e a data de nascimento", "data de nascimento por favor"]]
+    ]
+  },
+  "ASK_PHRASES_ADDRESS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["地址是哪裡", "地址在哪", "住哪裡", "請問地址", "地址是多少"]],
+      ["zh-CN", ["地址是哪里", "请问地址", "住哪里", "地址在哪", "地址是多少"]],
+      ["en", ["what's the address", "whats the address", "your address", "the address please", "where are you located"]],
+      ["ja", ["ご住所を", "住所を教えて", "ご住所は", "ご住所をお願い"]],
+      ["ko", ["주소가 어떻게", "주소 알려", "주소를 말씀"]],
+      ["es", ["cuál es la dirección", "cual es la direccion", "su dirección", "su direccion", "me da la dirección"]],
+      ["fr", ["quelle est l'adresse", "votre adresse", "l'adresse s'il vous plaît"]],
+      ["de", ["wie ist die adresse", "ihre adresse", "die adresse bitte"]],
+      ["pt", ["qual o endereço", "qual é o endereço", "qual e o endereco", "seu endereço", "seu endereco"]]
+    ]
+  },
+  "ANSWER_PHRASES_ALLERGY": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["沒有過敏", "不會過敏", "沒過敏", "沒什麼過敏", "沒有忌口", "都可以吃", "都能吃"]],
+      ["zh-CN", ["没有过敏", "不过敏", "没过敏", "没什么过敏", "没有忌口", "都可以吃", "都能吃"]],
+      ["en", ["no allergies", "not allergic", "no dietary restrictions", "no food allergies", "nobody is allergic", "is allergic to", "no allergy", "don't have any allergies", "dont have any allergies", "no dietary"]],
+      ["ja", ["アレルギーはありません", "アレルギーはございません", "アレルギーは特にない", "アレルギーは特にありません", "アレルギーなし", "何でも食べられます", "食べられないものはありません", "食べられないものはない"]],
+      ["ko", ["알레르기 없", "알러지 없", "다 먹을 수 있", "가리는 음식 없", "알레르기는 없", "못 드시는 음식은 없"]],
+      ["es", ["no tiene alergias", "no tenemos alergias", "sin alergias", "ninguna alergia", "no es alérgico", "no es alergico"]],
+      ["fr", ["pas d'allergie", "aucune allergie", "pas allergique", "aucun régime particulier"]],
+      ["de", ["keine allergien", "nicht allergisch", "keine unverträglichkeiten"]],
+      ["pt", ["sem alergias", "nenhuma alergia", "não tem alergia", "nao tem alergia", "não é alérgico", "nao e alergico"]],
+      ["th", ["ไม่แพ้อะไร", "ไม่มีอาการแพ้", "ไม่แพ้อาหาร"]]
+    ]
+  },
+  "ANSWER_PHRASES_KIDS_DETAIL": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["沒有小孩", "沒有小朋友", "不用兒童椅", "不需要兒童椅", "需要兒童椅", "都是大人"]],
+      ["zh-CN", ["没有小孩", "没有小朋友", "不用儿童椅", "不需要儿童椅", "需要儿童椅", "都是大人"]],
+      ["en", ["no children", "no kids", "no high chair", "need a high chair", "just adults", "only adults"]],
+      ["ja", ["子供はいません", "お子様はいません", "大人だけ", "大人のみ", "子供用の椅子は不要"]],
+      ["ko", ["아이는 없", "어른만", "아기 의자는 필요 없", "아기 의자 필요해요"]],
+      ["es", ["sin niños", "no hay niños", "solo adultos", "no necesitamos trona", "necesitamos una trona"]],
+      ["fr", ["pas d'enfant", "pas d'enfants", "que des adultes", "seulement des adultes", "pas besoin de chaise haute"]],
+      ["de", ["keine kinder", "nur erwachsene", "keinen kinderstuhl", "einen kinderstuhl bitte"]],
+      ["pt", ["sem crianças", "sem criancas", "não há crianças", "só adultos", "so adultos", "precisamos de cadeirinha"]]
+    ]
+  },
+  "ANSWER_PHRASES_SEATING_PREF": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["坐室內", "坐戶外", "要包廂", "不用包廂", "坐哪都可以", "哪裡都可以", "坐吧台"]],
+      ["zh-CN", ["坐室内", "坐户外", "要包间", "不用包间", "坐哪都可以", "哪里都可以", "坐吧台"]],
+      ["en", ["inside is fine", "outside please", "we'd like a booth", "anywhere is fine", "no preference", "no seating preference"]],
+      ["ja", ["どこでも大丈夫", "テーブル席でお願い", "カウンター席でお願い", "個室でお願い", "希望はありません"]],
+      ["ko", ["아무 데나", "창가로 주세요", "룸으로 주세요", "자리는 상관없"]],
+      ["es", ["dentro está bien", "dentro esta bien", "en la terraza", "donde sea", "sin preferencia", "nos da igual"]],
+      ["fr", ["en terrasse s'il vous plaît", "à l'intérieur s'il vous plaît", "peu importe", "pas de préférence", "pas de preference"]],
+      ["de", ["drinnen bitte", "draußen bitte", "draussen bitte", "egal wo", "keine präferenz", "keine vorliebe"]],
+      ["pt", ["dentro está bom", "dentro esta bom", "lá fora", "la fora", "tanto faz", "sem preferência", "sem preferencia"]]
+    ]
+  },
+  "ANSWER_PHRASES_INSURANCE": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["有健保", "沒有健保", "用健保", "要自費", "沒有保險"]],
+      ["zh-CN", ["有医保", "没有医保", "用医保", "要自费", "没有保险"]],
+      ["en", ["no insurance", "has insurance", "is insured", "not insured", "pay out of pocket"]],
+      ["ja", ["保険証はあります", "保険証はありません", "保険証を持って", "自費でお願い"]],
+      ["ko", ["보험 있어요", "보험 없어요", "보험 적용해", "비보험으로"]],
+      ["es", ["no tiene seguro", "sí tiene seguro", "si tiene seguro", "sin seguro", "pago particular"]],
+      ["fr", ["pas de mutuelle", "il a une mutuelle", "elle a une mutuelle", "pas d'assurance"]],
+      ["de", ["gesetzlich versichert", "privat versichert", "nicht versichert", "selbstzahler"]],
+      ["pt", ["sem convênio", "sem convenio", "tem convênio", "tem convenio", "não tem plano", "nao tem plano"]]
+    ]
   }
 }
