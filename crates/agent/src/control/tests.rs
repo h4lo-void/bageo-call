@@ -1094,6 +1094,93 @@ fn chat_head(key: &str) -> String {
     crate::locales_store::texts(crate::locales_store::TextFile::Chat, lang).get(key).unwrap_or("").split("{1}").next().unwrap_or("").to_string()
 }
 
+fn shows_redacted_set(text: &str) -> bool {
+    text.contains("{\"set\"") || text.contains("{set") || text.contains("\"set\": true") || text.contains("\"set\":true")
+}
+
+#[tokio::test]
+async fn checklist_reply_error_codes_are_chat_text() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book,restaurant.cancel"}));
+    phone_for(&rig, "pixel-ck-err").await;
+    let c = rig.controller();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let cases = [
+        ("bad_spec", "ck_bad_spec", "0223459821", "訂餐廳", "not.a.spec"),
+        ("spec_mismatch", "ck_spec_mismatch", "0223459822", "訂餐廳 明晚七點 兩位", "restaurant.cancel"),
+        ("need_reference", "ck_need_reference", "0223459823", "cancel my restaurant booking", "restaurant.cancel"),
+    ];
+    for (code, key, number, task, spec) in cases {
+        let body = json!({"number": number, "task": task, "spec": spec});
+        let token = c.confirms.ask(&chat_key, "42", Job::Errand { body }).expect(code);
+        let out = c.handle(&press(&format!("k:{token}:y"))).await.unwrap();
+        assert!(!out.text.contains(code), "{code}: {}", out.text);
+        assert!(!out.text.contains("bad_spec") && !out.text.contains("spec_mismatch") && !out.text.contains("need_reference"), "{}", out.text);
+        assert!(out.text.contains(chat_head(key).trim()), "{code}: {}", out.text);
+        assert!(rig.state.errands.list().iter().all(|e| e.number != number), "{code} must not dial");
+    }
+    for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+        let texts = crate::locales_store::texts(crate::locales_store::TextFile::Chat, lang);
+        for key in ["ck_bad_spec", "ck_spec_mismatch", "ck_need_reference"] {
+            let line = texts.get(key).unwrap_or("");
+            assert!(!line.is_empty(), "{lang:?} {key}");
+            assert!(!line.contains("bad_spec") && !line.contains("spec_mismatch") && !line.contains("need_reference"), "{lang:?} {key}: {line}");
+        }
+    }
+}
+
+#[test]
+fn checklist_reply_redacted_set_is_not_shown_as_a_value() {
+    let marker = r#"{"set": true}"#;
+    let view = json!({
+        "spec": "restaurant.book",
+        "label": "Book",
+        "confirm": ["time"],
+        "popup": [{"item": "address", "label": "Address"}],
+        "time_choices": [{"item": "time", "candidates": [marker, "19:00"]}],
+        "warn": [marker]
+    });
+    let offer = super::offer_of(Lang::En, &view, &[], &[]);
+    assert!(!shows_redacted_set(&offer.text), "{}", offer.text);
+    assert!(offer.text.contains("19:00"), "{}", offer.text);
+    let mut answers = std::collections::BTreeMap::new();
+    answers.insert("time".into(), marker.into());
+    let mut each_time = std::collections::BTreeMap::new();
+    each_time.insert("address".into(), marker.into());
+    let filled = crate::errands::checklist::Filled { answers, each_time, left_over: marker.into() };
+    let echo = super::filled_echo(Lang::En, &filled);
+    assert!(!shows_redacted_set(&echo), "{echo}");
+    assert!(!echo.is_empty(), "{echo}");
+}
+
+#[tokio::test]
+async fn checklist_reply_redacted_set_is_not_stored_or_echoed() {
+    let marker = r#"{"set": true}"#;
+    let rig = Rig::with_env_bot();
+    let c = rig.controller();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let body = json!({
+        "number": "0223459824",
+        "task": "訂餐廳",
+        "preflight_gaps": true,
+        "ck_on": true,
+        "ck_missing": ["time"],
+        "ck_again": [],
+        "ck_choices": [{"item": "time", "candidates": [marker, "19:00"]}],
+        "ck_popup": ["address"],
+        CARD_KEY: ["ask", ""]
+    });
+    c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
+    let out = c.handle(&reply_owner(marker)).await.unwrap();
+    assert!(!shows_redacted_set(&out.text), "{}", out.text);
+    let code = confirm_code_of(&out).expect(&out.text);
+    let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", out.text) };
+    let answers = body.get("answers").cloned().unwrap_or_else(|| json!({}));
+    assert!(!shows_redacted_set(&answers.to_string()), "{answers}");
+    assert!(answers.get("address").is_none(), "{answers}");
+    assert!(answers.get("time").is_none(), "{answers}");
+}
+
 #[tokio::test]
 async fn checklist_reply_flag_off_card_and_note_match_the_old_bytes() {
     let rig = Rig::with_env_bot();

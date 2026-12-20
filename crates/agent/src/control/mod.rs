@@ -535,16 +535,31 @@ fn join_labels(lang: locale::Lang, labels: &[String]) -> String {
     labels.join(sep)
 }
 
+/// `{"set": true}` is how the API hides an address, a birthday or an id number.
+/// It is not a value to show, store or echo.
+fn hidden_marker(text: &str) -> bool {
+    let t = text.trim();
+    if !t.starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<Value>(t).ok().is_some_and(|v| v.get("set").and_then(Value::as_bool) == Some(true) && v.get("text").is_none())
+}
+
+fn shown_piece(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || hidden_marker(t) { None } else { Some(t.to_string()) }
+}
+
 fn filled_echo(lang: locale::Lang, filled: &crate::errands::checklist::Filled) -> String {
-    let mut parts: Vec<String> = filled.answers.values().cloned().collect();
+    let mut parts: Vec<String> = filled.answers.values().filter_map(|v| shown_piece(v)).collect();
     if !filled.each_time.is_empty() {
         let got = chat_phrase(lang, "ck_card_received");
         if !got.is_empty() {
             parts.push(got);
         }
     }
-    if !filled.left_over.trim().is_empty() {
-        parts.push(filled.left_over.clone());
+    if let Some(left) = shown_piece(&filled.left_over) {
+        parts.push(left);
     }
     parts.join("\n")
 }
@@ -567,7 +582,9 @@ fn again_block(lang: locale::Lang, ids: &[String], choices: &[crate::errands::ch
             continue;
         }
         for (i, cand) in choice.candidates.iter().enumerate().take(2) {
-            lines.push(format!("{}. {cand}", i + 1));
+            if let Some(shown) = shown_piece(cand) {
+                lines.push(format!("{}. {shown}", i + 1));
+            }
         }
     }
     lines.join("\n")
@@ -582,7 +599,21 @@ struct Offer {
     gaps: bool,
 }
 
-fn offer_of(lang: locale::Lang, view: &Value, built: &crate::errands::checklist::Checklist) -> Offer {
+/// `{key, question}` rows from the spec-derived preflight fields.
+fn asked_pairs(rows: &[Value]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter_map(|row| {
+            let key = row.get("key").and_then(Value::as_str)?.trim().to_string();
+            if key.is_empty() || hidden_marker(&key) {
+                return None;
+            }
+            let question = row.get("question").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            Some((key, question))
+        })
+        .collect()
+}
+
+fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_rows: &[Value]) -> Offer {
     let spec = view.get("spec").and_then(Value::as_str).unwrap_or("").to_string();
     let confirm = json_strings(view.get("confirm"));
     let popup: Vec<String> = view
@@ -591,17 +622,11 @@ fn offer_of(lang: locale::Lang, view: &Value, built: &crate::errands::checklist:
         .map(|a| a.iter().filter_map(|v| v.get("item").and_then(Value::as_str).map(str::to_string)).collect())
         .unwrap_or_default();
     let choices = view.get("time_choices").cloned().unwrap_or_else(|| json!([]));
-    let missing: Vec<String> = built
-        .items
-        .iter()
-        .filter(|i| i.need == "before_dial" && i.share != "each_time" && i.owner.is_none())
-        .filter(|i| i.role == "request" || i.role == "give")
-        .take(crate::preflight::MISSING_MAX)
-        .map(|i| i.id.clone())
-        .collect();
+    let asked = asked_pairs(missing_rows);
+    let missing: Vec<String> = asked.iter().map(|(key, _)| key.clone()).collect();
     let mut lines = Vec::new();
-    if let Some(label) = view.get("label").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        lines.push(label.to_string());
+    if let Some(label) = view.get("label").and_then(Value::as_str).and_then(|s| shown_piece(s)) {
+        lines.push(label);
     }
     if !confirm.is_empty() {
         let head = chat_phrase(lang, "ck_card_confirm");
@@ -609,27 +634,41 @@ fn offer_of(lang: locale::Lang, view: &Value, built: &crate::errands::checklist:
             lines.push(words::fmt(&head, &[&join_labels(lang, &confirm)]));
         }
     }
-    for id in &missing {
-        lines.push(format!("- {}", item_label(lang, id)));
+    for (id, question) in &asked {
+        let line = shown_piece(question).unwrap_or_else(|| item_label(lang, id));
+        if !hidden_marker(&line) {
+            lines.push(format!("- {line}"));
+        }
     }
     if let Some(rows) = choices.as_array() {
         for row in rows {
             for (i, cand) in json_strings(row.get("candidates")).iter().enumerate().take(2) {
-                lines.push(format!("{}. {cand}", i + 1));
+                if let Some(shown) = shown_piece(cand) {
+                    lines.push(format!("{}. {shown}", i + 1));
+                }
             }
         }
     }
+    for (id, question) in asked_pairs(optional_rows) {
+        if missing.iter().any(|k| k == &id) || popup.iter().any(|k| k == &id) {
+            continue;
+        }
+        let line = shown_piece(&question).unwrap_or_else(|| item_label(lang, &id));
+        if !hidden_marker(&line) {
+            lines.push(format!("- {line}"));
+        }
+    }
     if !popup.is_empty() {
-        let labels: Vec<String> = popup.iter().map(|id| item_label(lang, id)).collect();
+        let labels: Vec<String> = popup.iter().map(|id| item_label(lang, id)).filter(|s| !hidden_marker(s)).collect();
         let head = chat_phrase(lang, "ck_card_optional");
-        if !head.is_empty() {
+        if !head.is_empty() && !labels.is_empty() {
             lines.push(words::fmt(&head, &[&join_labels(lang, &labels)]));
         }
     }
     if let Some(warns) = view.get("warn").and_then(Value::as_array) {
         for warn in warns {
-            if let Some(line) = warn.as_str().filter(|s| !s.is_empty()) {
-                lines.push(line.to_string());
+            if let Some(line) = warn.as_str().and_then(shown_piece) {
+                lines.push(line);
             }
         }
     }
@@ -653,7 +692,7 @@ fn checklist_list_state(e: &Errand) -> Option<String> {
     let open: Vec<String> = list
         .items
         .iter()
-        .filter(|i| i.need == "before_dial" && i.share != "each_time" && i.owner.is_none())
+        .filter(|i| i.need == crate::errands::checklist::Need::BeforeDial && i.share != crate::errands::checklist::Share::EachTime && i.owner.is_none())
         .map(|i| item_label(lang, &i.id))
         .collect();
     let shown = if open.is_empty() { spec_label(lang, &list.spec) } else { join_labels(lang, &open) };
@@ -673,7 +712,24 @@ fn errand_line_listed(e: &Errand) -> ErrandLine {
 }
 
 fn reply(o: &Outcome, w: &Words) -> Outbound {
+    if let Some(text) = checklist_fail_text(o) {
+        return Outbound { text, ..Default::default() };
+    }
     Outbound { text: words::render(o, w), ..Default::default() }
+}
+
+/// A checklist refusal the chat room received. The owner sees the chat line,
+/// never the English code.
+fn checklist_fail_text(o: &Outcome) -> Option<String> {
+    let Outcome::Failed { code } = o else { return None };
+    let key = match code.as_str() {
+        "bad_spec" => "ck_bad_spec",
+        "spec_mismatch" => "ck_spec_mismatch",
+        "need_reference" => "ck_need_reference",
+        _ => return None,
+    };
+    let text = chat_phrase(locale::notify_lang(), key);
+    (!text.is_empty()).then_some(text)
 }
 
 /// [nlu::read] with several Gemini keys (the main key, then the backup keys):
@@ -1210,21 +1266,8 @@ impl Controller {
         let clock = errands::CallClock::for_number(number, &home);
         let owner = crate::errands::checklist::OwnerFacts { name: &rt.owner_name };
         let view = crate::errands::checklist::card(guess, &rt.errand_checklist, known.region.as_deref(), task, &owner, &clock, number, &home, &rt.country_code, lang)?;
-        let built = crate::errands::checklist::build(
-            id,
-            known.region.as_deref(),
-            task,
-            &std::collections::BTreeMap::new(),
-            &std::collections::BTreeMap::new(),
-            &owner,
-            &clock,
-            number,
-            &home,
-            lang,
-            "",
-            None,
-        )?;
-        let offer = offer_of(lang, &view, &built);
+        let (missing, optional) = crate::errands::checklist::asked(id, known.region.as_deref(), task, &owner, &clock, number, &home, lang).unwrap_or_default();
+        let offer = offer_of(lang, &view, &missing, &optional);
         body["spec"] = json!(offer.spec);
         if offer.gaps {
             body["ck_on"] = json!(true);

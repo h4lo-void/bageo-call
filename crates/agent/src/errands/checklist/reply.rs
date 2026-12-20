@@ -94,19 +94,37 @@ fn fits(ty: ValueType, text: &str, lang: Lang, dest: &Destination) -> bool {
     !parse_value(ty, text, lang, dest).norm.is_null()
 }
 
+/// The API hides an address, a birthday or an id number as `{"set": true}`.
+/// That object is not a value to store, note or echo.
+fn hidden_marker(text: &str) -> bool {
+    let t = text.trim();
+    if !t.starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(t)
+        .ok()
+        .is_some_and(|v| v.get("set").and_then(serde_json::Value::as_bool) == Some(true) && v.get("text").is_none())
+}
+
 fn pick_choice(text: &str, choices: &[Choice]) -> Option<(String, String)> {
     let index = match text.trim() {
         "1" | "１" => 0,
         "2" | "２" => 1,
         _ => return None,
     };
-    choices.iter().find_map(|c| c.candidates.get(index).map(|v| (c.item.clone(), v.clone())))
+    choices.iter().find_map(|c| {
+        let value = c.candidates.get(index)?;
+        (!hidden_marker(value)).then(|| (c.item.clone(), value.clone()))
+    })
 }
 
 fn fill_lines(lines: &[&str], missing: &[String], choices: &[Choice], popup: &[String], lang: Lang, dest: &Destination) -> Filled {
     let mut answers = BTreeMap::new();
     let mut spare = Vec::new();
     for (i, line) in lines.iter().enumerate() {
+        if hidden_marker(line) {
+            continue;
+        }
         if let Some(id) = missing.get(i) {
             if take_item(id, line, lang, dest) {
                 answers.insert(id.clone(), (*line).to_string());
@@ -123,6 +141,11 @@ fn fill_lines(lines: &[&str], missing: &[String], choices: &[Choice], popup: &[S
 fn fill_chunks(chunks: &[String], missing: &[String], choices: &[Choice], popup: &[String], lang: Lang, dest: &Destination) -> Filled {
     let mut answers = BTreeMap::new();
     let mut used = vec![false; chunks.len()];
+    for (i, chunk) in chunks.iter().enumerate() {
+        if hidden_marker(chunk) {
+            used[i] = true;
+        }
+    }
     let one = chunks.len() == 1;
     for id in missing {
         let Some(ty) = type_of(id).filter(|ty| structured(*ty)) else { continue };
@@ -230,7 +253,7 @@ fn absorb_choices(answers: &mut BTreeMap<String, String>, spare: &[String], choi
             continue;
         }
         let Some(ty) = type_of(&choice.item) else { continue };
-        if let Some(piece) = spare.iter().find(|c| fits(ty, c, lang, dest)) {
+        if let Some(piece) = spare.iter().find(|c| !hidden_marker(c) && fits(ty, c, lang, dest)) {
             answers.insert(choice.item.clone(), piece.clone());
         }
     }
@@ -242,7 +265,7 @@ fn take_popup(spare: &[String], popup: &[String], answers: &BTreeMap<String, Str
     let mut left = Vec::new();
     let mut n = 0;
     for piece in spare {
-        if answers.values().any(|v| v == piece) {
+        if hidden_marker(piece) || answers.values().any(|v| v == piece) {
             continue;
         }
         if let Some(id) = popup.get(n) {
