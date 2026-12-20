@@ -160,6 +160,12 @@ pub fn spec(id: SpecId) -> Option<Resolved> {
     Some(Resolved { spec: id, version: tables.version, items, done: map_done(done) })
 }
 
+/// How an item id is parsed, from the items table. None when the pack has no such id.
+pub fn value_type(id: &str) -> Option<ValueType> {
+    let tables = TABLES.as_ref()?;
+    ValueType::parse(&tables.items.get(id)?.ty)
+}
+
 /// Item ids whose saved value may be said only for the errand it was given on.
 pub fn each_time_ids() -> Vec<String> {
     let Some(tables) = TABLES.as_ref() else {

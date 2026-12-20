@@ -223,10 +223,10 @@ Body of `POST /calls/api/errands`:
 | `grab_min` | Optional | How many minutes "Redial until answered" should keep trying. A whole number from 1 to 120, default 30. Anything else returns `bad_grab_min`. An errand that calls now can set it too, with `redial:true`. MCP and chat use the name `grab_minutes`, and only together with a set time. |
 | `abroad_ok` | Optional | An international call already confirmed. Not confirmed returns `sim_other_country`. |
 | `answers` | Optional | Answers to the questions asked before dialing. Keys are the item codes (and `note`). A value the owner gives only for this call (`address`, `birth_date`, and a medical `id_number`) is kept on that errand only. It is not saved in settings, and it is not put in `note`, the summary, the notification, or the log. |
-| `spec` | Optional | `place.action`, such as `restaurant.book`. A code that is not a known kind returns `bad_spec`. Cancel or reschedule without a reference number or the original time returns `need_reference`. |
+| `spec` | Optional | `place.action`, such as `restaurant.book`. A value that is not a string, longer than 64 characters, or not a known kind returns `bad_spec`. When the task's action is not this field's action, the response is `spec_mismatch`. Cancel or reschedule without a reference (`reference_no`, `booking_ref`) or a value marked as the original time returns `need_reference`. A new time alone does not count. |
 | `follow_up_of` | Optional | Call again, following an earlier errand. Not found returns `not_found`. |
 
-Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `need_reference`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `spec_mismatch`, `need_reference`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
 
 `checklist`, when present:
 
@@ -240,13 +240,13 @@ Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line
 | `give` | `{item, label, value}` the owner already gave, except values given only for this call. |
 | `warn` | At most two reminder lines. |
 | `popup` | `{item, label}` the owner may fill for this call only (`address`, `birth_date`, and a medical `id_number`). Empty by default. Not one of the three questions. |
-| `time_choices` | Present only when a time had no morning or evening. `{item, candidates}`, for example `{"item":"time","candidates":["07:00","19:00"]}`. The card shows both so the owner can pick. |
+| `time_choices` | Present only when a time had no morning or evening. An array of `{item: string, candidates: string[]}`, for example `[{"item":"time","candidates":["07:00","19:00"]}]`. The card shows both so the owner can pick. |
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/calls/api/errands` | The errand list. The latest 500 are kept. At most 50 are still open (including ones set for a time). |
 | POST | `/calls/api/errands` | Adds one. See the table above. |
-| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`. Each item in `missing` and `optional` is `{key, question}`. When the hidden setting `errand_checklist` names this kind, the same response also has `checklist` (below). When that setting is empty or `off`, the kind is unknown, or the spec is not in the list, `checklist` is absent and the other fields are unchanged. |
+| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`. Each item in `missing` and `optional` is `{key, question}`. When the hidden setting `errand_checklist` names this kind, the same response also has `checklist` (below). `missing` and `optional` stay `{key, question}`; their content then comes from that spec (the first three required items still missing, the region's optional additions, and for an ask the question or the whole sentence). When that setting is empty or `off`, the kind is unknown, or the spec is not in the list, `checklist` is absent and the other fields are unchanged. |
 | GET | `/calls/api/errands/lines` | Phones and SIMs you can pick. |
 | DELETE | `/calls/api/errands/{id}` | Deletes the record. |
 | POST | `/calls/api/errands/{id}/cancel` | Cancels one that has not finished. |
