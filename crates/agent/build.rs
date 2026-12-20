@@ -55,6 +55,11 @@ fn main() {
     let out_dir = Path::new(&out_dir);
     write_slim_meta(&dir.join(CONSOLE_META_REL), &out_dir.join("console_meta_slim.json"));
     write_slim_meta(&dir.join(NOTIFY_META_REL), &out_dir.join("notify_meta_slim.json"));
+    // The chat replies' and errand text's notes, slimmed the same way (locales_store).
+    for (rel, slim) in [("data/i18n/chat/_meta.json", "chat_meta_slim.json"), ("data/i18n/errand/_meta.json", "errand_meta_slim.json")] {
+        println!("cargo:rerun-if-changed={rel}");
+        write_slim_meta(&dir.join(rel), &out_dir.join(slim));
+    }
     // (The agent's tests compile this file without the pack builder.)
     #[cfg(not(test))]
     core_pack(dir, out_dir);
