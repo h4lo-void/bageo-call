@@ -87,6 +87,189 @@ fn case(name: &'static str, lang: &'static str, c: Checklist, script: &'static [
 
 const BOOKED: &[&str] = &["accepted", "time", "party"];
 
+const PLAN: &str = "a:Two people at 7 pm tomorrow, please.";
+const YES: &str = "t:You're all set.";
+
+#[test]
+fn checklist_audit_party_uses_its_own_count() {
+    for (code, plan, reply) in [
+        ("en", PLAN, "t:You're all set for seven people."),
+        ("zh-TW", "a:明天晚上七點兩位", "t:沒問題，七位幫您訂好了"),
+        ("en", PLAN, "t:Confirmed for sixteen guests on December 16."),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Heard, "{reply}");
+        assert_eq!(st(&c, "alt_offer"), State::Heard, "{reply}");
+    }
+    for plan in ["a:At 7 pm on February 2, please.", PLAN, "a:Two adults at 7 pm tomorrow, please."] {
+        let mut c = book();
+        c.item_mut("party").unwrap().set_owner(val("2 adults and 1 child", json!({"adults": 2, "children": 1})), "task");
+        run(&mut c, &[plan, YES], "en");
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{plan}");
+        run(&mut c, &["a:Two adults and one child at 7 pm tomorrow, please.", YES], "en");
+        assert_eq!(st(&c, "accepted"), State::Confirmed);
+    }
+    for norm in [Value::Null, json!({"adults": 0}), json!({"adults": -2, "children": 2}), json!({"adults": 2, "children": null})] {
+        let mut c = book();
+        c.item_mut("party").unwrap().set_owner(val("2", norm), "answers");
+        run(&mut c, &[PLAN, YES], "en");
+        assert_ne!(st(&c, "accepted"), State::Confirmed);
+    }
+    run(&mut book(), &[PLAN, "t:Confirmed for two people at 7 pm."], "en");
+}
+
+#[test]
+fn checklist_audit_negative_or_example_ai_lines_are_not_offers() {
+    for (code, plan, yes) in [
+        ("zh-TW", "a:明天晚上七點兩位不要訂", "t:沒問題"),
+        ("en", "a:We cannot do tomorrow at 7 pm for 2.", "t:No problem."),
+        ("en", "a:For example, two people at 7 pm tomorrow.", YES),
+        ("en", "a:Never mind, two people at 7 pm tomorrow.", YES),
+    ] {
+        let mut c = book();
+        run(&mut c, &[PLAN, plan, yes], code);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{plan}");
+    }
+    let mut c = book();
+    run(&mut c, &[PLAN, YES], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+}
+
+#[test]
+fn checklist_audit_last_shop_word_can_withdraw_confirmation() {
+    for (line, state, alt) in [
+        ("t:Actually, 8 pm instead.", State::Heard, State::Heard),
+        ("t:Sorry, the reservation is cancelled.", State::Declined, State::Open),
+        ("t:We have put you on the waiting list.", State::Heard, State::Heard),
+        ("t:No, tomorrow is impossible.", State::Heard, State::Open),
+        ("t:Actually, it's a table for four.", State::Heard, State::Heard),
+        ("t:Actually, yes, tomorrow at 7 pm.", State::Confirmed, State::Open),
+        ("t:No parking is available.", State::Confirmed, State::Open),
+    ] {
+        let mut c = book();
+        run(&mut c, &[PLAN, YES, "a:Thank you very much.", line], "en");
+        for id in BOOKED {
+            assert_eq!(st(&c, id), state, "{id}: {line}");
+        }
+        assert_eq!(st(&c, "alt_offer"), alt, "{line}");
+    }
+}
+
+#[test]
+fn checklist_audit_conditions_precede_acceptance() {
+    let mut c = book();
+    let terms = "t:You're all set pending a deposit of USD 50 by noon, refundable until Friday.";
+    run(&mut c, &[PLAN, terms], "en");
+    assert_ne!(st(&c, "accepted"), State::Confirmed);
+    let deposit = c.item("deposit").unwrap();
+    assert_eq!(deposit.state, State::Heard);
+    assert_eq!(deposit.quote, &terms[2..]);
+    assert_eq!(deposit.theirs.as_ref().unwrap().norm["amount"], "50");
+    for reply in ["t:No problem, we only accept walk-ins.", "t:No problem, can I check first?", "t:You're all set subject to availability."] {
+        run(&mut c, &[PLAN, reply], "en");
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{reply}");
+    }
+    run(&mut c, &[PLAN, "t:No problem, may I have your name?"], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+}
+
+#[test]
+fn checklist_audit_deposit_consent_expires_with_terms_or_attempt() {
+    let mut c = book();
+    c.item_mut("deposit").unwrap().set_owner(val("USD 50", json!({"currency": "USD", "amount": "50"})), "answers");
+    assert_eq!(st(&c, "deposit"), State::Open);
+    let terms = "t:You're all set pending a deposit of USD 50 by noon.";
+    run(&mut c, &[PLAN, terms], "en");
+    c.item_mut("deposit").unwrap().set_owner(val("yes", json!("yes")), "ask_owner");
+    assert_eq!(st(&c, "deposit"), State::Decided);
+    run(&mut c, &[PLAN, terms], "en");
+    assert_eq!(st(&c, "deposit"), State::Decided);
+    let mut changed = c.clone();
+    run(&mut changed, &[PLAN, terms, "a:Let me ask the owner.", "t:We require a deposit of USD 55."], "en");
+    assert_eq!(st(&changed, "deposit"), State::Heard);
+    for retry in [Checklist::begin_redial, Checklist::begin_retry] {
+        let mut next = c.clone();
+        retry(&mut next);
+        assert_eq!(st(&next, "deposit"), State::Open);
+        let d = next.item("deposit").unwrap();
+        assert_eq!(d.owner.as_ref().unwrap().norm["amount"], "50");
+    }
+}
+
+#[test]
+fn checklist_audit_matches_explicit_year() {
+    for line in ["a:Two people at 7 pm on 2027-12-16.", "a:Two people at 7 pm on December 16 2027.", "a:Two people at 7 pm on 16.12.2027."] {
+        let mut c = book();
+        run(&mut c, &[line, YES], "en");
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{line}");
+    }
+    for line in ["a:Two people at 7 pm on 2026-12-16.", "a:Two people at 7 pm on December 16."] {
+        let mut c = book();
+        run(&mut c, &[line, YES], "en");
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{line}");
+    }
+}
+
+#[test]
+fn checklist_audit_checks_wall_time_after_selecting_candidate() {
+    for (date, h, m, choices, line, state) in [
+        ("2026-03-08", 2, 30, ["02:30", "14:30"], "a:Two people at 2:30 am on 2026-03-08.", State::Heard),
+        ("2026-11-01", 1, 30, ["01:30", "13:30"], "a:Two people at 1:30 am on 2026-11-01.", State::Heard),
+        ("2026-03-08", 2, 30, ["02:30", "14:30"], "a:Two people at 2:30 pm on 2026-03-08.", State::Confirmed),
+    ] {
+        let mut c = book_at(json!({"date": date, "h": h, "m": m, "ambiguous_ampm": true, "candidates": choices, "tz": "America/New_York"}));
+        run(&mut c, &[line, YES], "en");
+        assert_eq!(st(&c, "accepted"), state, "{line}");
+    }
+}
+
+#[test]
+fn checklist_audit_short_commitment_and_phone_next_step() {
+    for (reply, accepted) in [
+        ("t:Confirmed.", true),
+        ("t:OK, can I have your phone number?", true),
+        ("t:Not confirmed.", false),
+        ("t:Confirmed?", false),
+        ("t:OK.", false),
+        ("t:Can I have your phone number?", false),
+        ("t:I'll tell you once it's confirmed.", false),
+    ] {
+        let mut c = book();
+        run(&mut c, &[PLAN, reply], "en");
+        assert_eq!(st(&c, "accepted") == State::Confirmed, accepted, "{reply}");
+    }
+}
+
+#[test]
+fn checklist_audit_quotes_hide_private_values_before_save_and_in_history() {
+    let mut c = Checklist::from_spec(&spec(SpecId { place: "clinic", action: "book" }).unwrap());
+    c.owner_frozen_at = book().owner_frozen_at;
+    c.item_mut("time").unwrap().set_owner(val("19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
+    c.item_mut("item").unwrap().set_owner(val("dental", json!("dental")), "task");
+    c.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "answers");
+    let reply = "t:You're all set. That was ＳＹＮＴＨ ID 9K2.";
+    run(&mut c, &["a:Dental tomorrow at 7 pm, please.", reply], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    let accepted = c.item("accepted").unwrap();
+    assert!(!accepted.quote.contains("9K2"));
+    assert!(!accepted.theirs.as_ref().unwrap().text.contains("9K2"));
+    assert!(!format!("{c:?}").contains("9K2"));
+    for seal_first in [false, true] {
+        let mut saved = c.clone();
+        // Evidence persisted by an earlier version before redaction.
+        saved.item_mut("accepted").unwrap().quote = reply[2..].into();
+        saved.item_mut("accepted").unwrap().theirs.as_mut().unwrap().text = reply[2..].into();
+        if seal_first {
+            saved.seal();
+        }
+        saved.begin_retry();
+        assert!(!serde_json::to_string(&saved).unwrap().contains("9K2"));
+    }
+    run(&mut c, &["a:Dental tomorrow at 7 pm, please.", YES], "en");
+    assert_eq!(c.item("accepted").unwrap().quote, &YES[2..]);
+}
+
 fn cases() -> Vec<Case> {
     let mut v = vec![
         // 1. The plan's values: day, part of the day, minutes, choices.

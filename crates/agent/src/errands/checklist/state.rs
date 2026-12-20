@@ -135,6 +135,9 @@ pub struct ItemState {
     /// `task`, `answers`, `ask_owner`, `say` or `earlier`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub owner_from: String,
+    /// The owner's reply to payment terms quoted during this attempt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deposit_reply: Option<Val>,
     /// What else the owner accepts ("7 to 8 is fine").
     #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
     pub range: Option<Val>,
@@ -164,6 +167,7 @@ impl Default for ItemState {
             ty: ValueType::Text,
             owner: None,
             owner_from: String::new(),
+            deposit_reply: None,
             range: None,
             theirs: None,
             quote: String::new(),
@@ -200,6 +204,18 @@ impl ItemState {
     /// owner makes becomes [State::Decided]; a request keeps its state until
     /// they answer it.
     pub fn set_owner(&mut self, value: Val, from: &str) {
+        if self.id == "deposit" {
+            if from == "ask_owner" {
+                if self.theirs.is_some() && matches!(self.state, State::Heard | State::Asked | State::Decided) {
+                    self.deposit_reply = Some(value);
+                    self.state = State::Decided;
+                }
+            } else {
+                self.owner = Some(value);
+                self.owner_from = from.to_string();
+            }
+            return;
+        }
         self.owner = Some(value);
         self.owner_from = from.to_string();
         let to = match self.role {
@@ -232,6 +248,7 @@ impl ItemState {
     /// the owner and whether that went unanswered go; so does "the AI said
     /// it". The owner's values stay.
     fn begin_attempt(&mut self) {
+        self.clear_deposit_reply();
         self.reset_evidence();
         self.qid.clear();
         self.unanswered = false;
@@ -242,6 +259,38 @@ impl ItemState {
                 (Role::Decide, true) => State::Decided,
                 _ => State::Open,
             };
+        }
+    }
+
+    pub(super) fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
+        if self.theirs.as_ref() != Some(&terms) || self.quote_seq != seq {
+            self.clear_deposit_reply();
+        }
+        self.hear(terms, quote, seq);
+        if !matches!(self.state, State::Asked | State::Decided) {
+            self.state = State::Heard;
+        }
+    }
+
+    pub(super) fn restore_deposit_reply(&mut self, before: &Self) {
+        if self.theirs.is_some() && self.theirs == before.theirs && self.quote_seq == before.quote_seq {
+            self.deposit_reply.clone_from(&before.deposit_reply);
+            if self.deposit_reply.is_some() {
+                self.state = State::Decided;
+            }
+        }
+    }
+
+    pub(super) fn clear_deposit_reply(&mut self) {
+        self.deposit_reply = None;
+        if self.id == "deposit" {
+            // Old snapshots used the owner field for both terms and consent.
+            if self.owner_from == "ask_owner" {
+                self.clear_owner();
+            }
+            if self.state == State::Decided {
+                self.state = State::Open;
+            }
         }
     }
 
@@ -446,15 +495,18 @@ impl Checklist {
 
     /// The owner's values of the [Checklist::private_item]s, folded to
     /// lower-case letters and digits; short ones are left out.
-    fn private_values(&self) -> Vec<String> {
-        self.items
-            .iter()
-            .filter(|i| self.private_item(&i.id))
-            .filter_map(|i| i.owner.as_ref())
-            .flat_map(|v| [v.text.clone(), v.norm.as_str().map(str::to_string).unwrap_or_default()])
-            .map(|s| fold_private(&s))
-            .filter(|s| s.chars().count() >= 4)
-            .collect()
+    pub(super) fn private_values(&self) -> Vec<String> {
+        private_values(&self.items)
+    }
+
+    pub(super) fn hear(&mut self, id: &str, mut value: Val, quote: &str, seq: u64) {
+        let private = self.private_values();
+        redact_value(&mut value, &private);
+        let quote = if carries_private(quote, &private) { "" } else { quote };
+        if let Some(item) = self.item_mut(id) {
+            value.text = crate::errands::take_graphemes(value.text.trim(), QUOTE_MAX);
+            item.hear(value, quote, seq);
+        }
     }
 
     /// Keeps a model report of this attempt. One of another attempt is dropped.
@@ -466,15 +518,8 @@ impl Checklist {
             return false;
         }
         let private = self.private_values();
-        let leaks = [&note.value, &note.norm, &note.their_words].iter().any(|s| {
-            let f = fold_private(s);
-            private.iter().any(|p| f.contains(p.as_str()))
-        });
-        if leaks || self.private_item(&note.item) {
-            note.value.clear();
-            note.norm.clear();
-            note.their_words.clear();
-        }
+        let private_item = self.private_item(&note.item);
+        redact_note(&mut note, &private, private_item);
         self.notes.push(note);
         true
     }
@@ -532,18 +577,23 @@ impl Checklist {
     /// document number, in this attempt, in an earlier one or in a report;
     /// an earlier attempt keeps no value of a detail given only for this errand.
     pub fn seal(&mut self) {
+        let private = self.private_values();
+        scrub_items(&mut self.items, &private);
+        if let Some(deposit) = self.item_mut("deposit") {
+            deposit.clear_deposit_reply();
+        }
         if let Some(item) = self.item_mut("id_number") {
             item.clear_owner();
             item.mask_values();
         }
         for note in &mut self.notes {
-            if note.item == "id_number" {
-                note.value.clear();
-                note.norm.clear();
-                note.their_words.clear();
-            }
+            let private_item = note.item == "id_number";
+            redact_note(note, &private, private_item);
         }
         for past in &mut self.past {
+            let mut private = private.clone();
+            private.extend(private_values(&past.items));
+            scrub_items(&mut past.items, &private);
             for item in &mut past.items {
                 if item.id == "id_number" || item.share == Share::EachTime {
                     item.mask_values();
@@ -554,7 +604,9 @@ impl Checklist {
 
     fn archive_attempt(&mut self) {
         let mut items = self.items.clone();
+        scrub_items(&mut items, &self.private_values());
         for item in &mut items {
+            item.clear_deposit_reply();
             if self.private_item(&item.id) {
                 item.mask_values();
             }
@@ -571,8 +623,58 @@ impl Checklist {
     }
 }
 
-fn fold_private(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
+    match value {
+        Value::String(s) => Box::new(std::iter::once(s.as_str())),
+        Value::Object(o) => Box::new(o.values().flat_map(norm_strings)),
+        Value::Array(a) => Box::new(a.iter().flat_map(norm_strings)),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+fn private_values(items: &[ItemState]) -> Vec<String> {
+    items.iter()
+        .filter(|i| i.id == "id_number" || i.share == Share::EachTime)
+        .filter_map(|i| i.owner.as_ref())
+        .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)))
+        .map(super::evidence::fold)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn carries_private(text: &str, private: &[String]) -> bool {
+    !private.is_empty() && {
+        let folded = super::evidence::fold(text);
+        private.iter().any(|p| folded.contains(p))
+    }
+}
+
+fn redact_value(value: &mut Val, private: &[String]) {
+    if carries_private(&value.text, private) {
+        value.text.clear();
+    }
+    if norm_strings(&value.norm).any(|s| carries_private(s, private)) {
+        value.norm = Value::Null;
+    }
+}
+
+fn redact_note(note: &mut Note, private: &[String], private_item: bool) {
+    if private_item || [&note.value, &note.norm, &note.their_words].iter().any(|s| carries_private(s, private)) {
+        note.value.clear();
+        note.norm.clear();
+        note.their_words.clear();
+    }
+}
+
+fn scrub_items(items: &mut [ItemState], private: &[String]) {
+    for item in items {
+        if carries_private(&item.quote, private) {
+            item.quote.clear();
+        }
+        if let Some(value) = &mut item.theirs {
+            redact_value(value, private);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- names in the saved errand

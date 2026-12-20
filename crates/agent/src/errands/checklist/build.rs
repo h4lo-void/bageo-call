@@ -196,7 +196,8 @@ pub fn build_from_snapshot(
     let mut items = Vec::with_capacity(prev.items.len());
     for prev_item in &prev.items {
         let spec_item = spec_item_from(prev_item);
-        items.push(fill_item(&spec_item, &text, answers, each_time, owner, false, lang, &dest, Some(prev)));
+        let carry = (prev_item.id != "deposit" || prev_item.owner_from == "answers").then_some(prev);
+        items.push(fill_item(&spec_item, &text, answers, each_time, owner, false, lang, &dest, carry));
     }
     Checklist {
         schema: SCHEMA,
