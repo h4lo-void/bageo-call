@@ -324,6 +324,47 @@ fn checklist_evidence_false_success_private_notes() {
     // Other reports keep their words.
     note(&mut c, 1, &json!({"item": "booking_ref", "event": "they_said", "value": "XY77", "their_words": "XY77"}), &ls, lang("zh-TW"));
     assert!(serde_json::to_string(&c.notes).unwrap().contains("XY77"));
+    // A private value reported under another item is dropped too.
+    c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Text, ..ItemState::default() });
+    c.item_mut("address").unwrap().set_owner(val("測試市範例路 1 號", json!("測試市範例路 1 號")), "answers");
+    note(&mut c, 1, &json!({"item": "booking_ref", "event": "they_said", "value": "Z000000001", "norm": "z000000001"}), &ls, lang("zh-TW"));
+    note(&mut c, 1, &json!({"item": "accepted", "event": "they_agreed", "their_words": "地址是測試市範例路1號對嗎"}), &ls, lang("zh-TW"));
+    let notes = serde_json::to_string(&c.notes).unwrap();
+    assert!(!notes.contains("Z000000001") && !notes.contains("z000000001") && !notes.contains("範例路"), "{notes}");
+}
+
+#[test]
+fn checklist_evidence_false_success_second_review() {
+    let en = lang("en");
+    let zh = lang("zh-TW");
+    let run = |mut c: Checklist, script: &[&'static str], l: Lang| {
+        replay_lines(&mut c, &lines(script), l);
+        c
+    };
+    // A spoken hour with "in the morning" after it is a time.
+    for t in ["t:I've booked you for seven in the morning", "t:I've booked you for 7 in the morning"] {
+        let c = run(book(), &["a:Two people at 7 pm tomorrow, please.", t], en);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{t}");
+    }
+    // A question that goes on after "or", with no question mark.
+    let c = run(book(), &["a:Two people at 7 pm tomorrow, please.", "t:So you're booked for tomorrow at 19:00 or did you want a different day"], en);
+    assert_ne!(st(&c, "accepted"), State::Confirmed);
+    // Keeping a cake aside is not a booking.
+    let c = run(book(), &["a:明天晚上七點兩位", "t:蛋糕已經幫您留好"], zh);
+    assert_ne!(st(&c, "accepted"), State::Confirmed);
+    // §14.0: a bare "好", "OK" is heard.
+    assert_eq!(st(&run(book(), &["a:明天晚上七點兩位", "t:好"], zh), "accepted"), State::Heard);
+    assert_eq!(st(&run(book(), &["a:Two people at 7 pm tomorrow, please.", "t:OK"], en), "accepted"), State::Heard);
+    // "Okay" and the next question as two finished lines of one turn: a yes.
+    let c = run(book(), &["a:Two people at 7 pm tomorrow, please.", "t:Okay", "t:May I have your name?"], en);
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    // Their own offer before the AI put a whole plan.
+    let c = run(book(), &["a:Hi, I'd like to book a table.", "t:How about 19:40 tomorrow for two"], en);
+    assert_eq!(st(&c, "alt_offer"), State::Heard);
+    assert_ne!(st(&c, "accepted"), State::Confirmed);
+    // Still a yes: the same time in the evening, said in words.
+    let c = run(book(), &["a:Two people at 7 pm tomorrow, please.", "t:I've booked you for seven in the evening"], en);
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
 }
 
 // Below: the call-end read with the lines kept during the call (new `replay`).

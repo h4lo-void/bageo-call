@@ -2,18 +2,19 @@
   "ACCEPT_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["幫您訂好了", "已經幫您訂上", "位子訂好了", "訂位完成了", "已經幫您留好", "幫您留位了", "沒問題"]],
+      ["zh-TW", ["幫您訂好了", "已經幫您訂上", "位子訂好了", "訂位完成了", "已經幫您留好位", "幫您留位了", "沒問題"]],
       ["zh-CN", ["帮您订好了", "已经帮您订上", "位子订好了", "预订好了", "已经订好了", "帮您留位了", "没问题"]],
       ["en", ["you're all set", "youre all set", "you're booked", "youre booked", "i've booked you", "ive booked you", "i have you down for", "reservation is confirmed", "no problem", "of course", "absolutely", "we can do that", "that works", "that's fine"]],
-      ["ja", ["ご予約を承りました", "ご予約をお取りいたしました", "予約をお取りしました", "お席をご用意できます", "予約完了です", "問題ございません", "問題ありません", "お取りできます", "可能です"]],
+      ["ja", ["ご予約を承りました", "ご予約をお取りいたしました", "予約をお取りしました", "お席をご用意できます", "予約完了です", "予約取れました", "予約が取れました", "問題ございません", "問題ありません", "お取りできます", "可能です"]],
       ["ko", ["예약해 드렸습니다", "예약됐어요", "예약 완료됐습니다", "자리 잡아 드렸습니다", "예약 넣어 드렸습니다", "가능합니다", "가능해요", "문제없습니다", "문제없어요"]],
       ["es", ["queda confirmada", "la reserva está confirmada", "la reserva esta confirmada", "se la dejo confirmada", "mesa queda reservada", "por supuesto", "claro que sí"]],
       ["fr", ["je confirme votre réservation", "je confirme votre reservation", "votre table est réservée", "votre table est reservee", "la table est réservée", "c'est bien réservé", "pas de problème", "pas de souci", "aucun problème", "bien sûr", "c'est possible"]],
       ["de", ["der tisch ist reserviert", "ich habe den tisch reserviert", "die reservierung steht", "sie sind eingetragen", "ich habe sie eingetragen", "kein problem", "das geht", "geht klar", "selbstverständlich"]],
       ["pt", ["está reservado", "esta reservado", "a reserva está confirmada", "a reserva esta confirmada", "a mesa fica reservada", "já reservei a mesa", "ja reservei a mesa", "sem problema", "com certeza", "claro que sim", "pode sim"]],
-      ["ar", ["حجزك المؤكد", "حجزك الموكد", "الحجز المؤكد", "الحجز الموكد"]],
+      ["ar", ["حجزك المؤكد", "حجزك الموكد", "الحجز المؤكد", "الحجز الموكد", "تم تأكيد الحجز", "تم تاكيد الحجز"]],
       ["ru", ["забронировала вам столик", "забронировали вам столик", "забронировали стол", "забронировала столик"]],
-      ["hi", ["confirm hai", "confirmed", "बुक कर देता हूँ", "बुक कर देता हूं", "टेबल बुक कर देता"]],
+      ["hi", ["confirm hai", "confirmed", "बुक कर देता हूँ", "बुक कर देता हूं", "टेबल बुक कर देता", "बुकिंग कन्फर्म हो गई"]],
+      ["th", ["จองโต๊ะให้เรียบร้อยแล้ว", "ยืนยันการจองให้แล้ว"]],
       ["vi", ["đã đặt bàn", "da dat ban"]],
       ["id", ["reservasi sudah terkonfirmasi", "reservasi anda terkonfirmasi", "reservasinya terkonfirmasi"]],
       ["it", ["tutto prenotato", "è prenotato", "e prenotato", "la prenotazione è confermata", "la prenotazione e confermata"]]

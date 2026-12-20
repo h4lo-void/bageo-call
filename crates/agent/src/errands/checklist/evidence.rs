@@ -174,7 +174,8 @@ fn events(lines: &[Line<'_>]) -> Vec<Ev> {
                 }
                 match cur.as_mut() {
                     Some((_, text)) => {
-                        text.push(' ');
+                        // Two finished lines are two clauses: "Okay" then "May I have your name?".
+                        text.push('\n');
                         text.push_str(l.text.trim());
                     }
                     None => cur = Some((l.seq, l.text.trim().to_string())),
@@ -609,6 +610,23 @@ fn part_after(low: &str, e: usize) -> Option<Part> {
     None
 }
 
+/// A part of the day joined to a bare number by a word that only a time
+/// takes: "seven in the morning", "7 de la tarde". Not "two this evening",
+/// which is as likely a party of two.
+fn part_led_after(low: &str, e: usize) -> Option<Part> {
+    let (_, t) = ahead(low, e);
+    for l in ["in the ", "de la ", "del ", "della ", "du ", "da ", "di ", "en la ", "por la "] {
+        let Some(r) = t.strip_prefix(l) else { continue };
+        if DAY_PART_PM.iter().any(|w| starts_word(r, w)) {
+            return Some(Part::Pm);
+        }
+        if DAY_PART_AM.iter().any(|w| starts_word(r, w)) {
+            return Some(Part::Am);
+        }
+    }
+    None
+}
+
 /// The part of the day said last before `s` in the same clause: "晚上七點", "tomorrow morning at 7".
 fn part_before(low: &str, from: usize, s: usize) -> Option<Part> {
     let seg = &low[from..s];
@@ -665,7 +683,7 @@ fn clocks_of(low: &str, nums: &[Num], lang: Lang) -> (Vec<Clock>, Vec<bool>) {
                     end = Some(e2);
                     took_next = took;
                 }
-            } else if n.half || lead_before(low, n.s) || ampm_after(low, n.e, lang).is_some() {
+            } else if n.half || lead_before(low, n.s) || ampm_after(low, n.e, lang).is_some() || part_led_after(low, n.e).is_some() {
                 end = Some(n.e);
                 if let Some(e2) = half_after(low, n.e) {
                     m = 30;
@@ -869,7 +887,14 @@ fn clauses(low: &str) -> Vec<Clause> {
     let asks = |s: usize, e: usize| {
         let part = &low[s..e];
         let opening = part.trim_start_matches(|c: char| !c.is_alphanumeric());
-        !spans_of(part, every(&QUESTION_ENDINGS)).is_empty() || QUESTION_OPENERS.iter().any(|w| opens_with(opening, w))
+        // "... at 19:00 or did you want another day": a question goes on after "or".
+        let after_or = ["or", "o", "ou", "oder", "of", "или", "або", "atau", "hay"].iter().any(|w| {
+            spans(part, w).iter().any(|&(_, e)| {
+                let rest = part[e..].trim_start();
+                QUESTION_OPENERS.iter().any(|q| opens_with(rest, q))
+            })
+        });
+        !spans_of(part, every(&QUESTION_ENDINGS)).is_empty() || QUESTION_OPENERS.iter().any(|w| opens_with(opening, w)) || after_or
     };
     let mut out = Vec::new();
     let mut s = 0;
@@ -1222,6 +1247,17 @@ impl Walk {
         Said { clocks, rest, day: day_said(text, self.lang, self.today) }
     }
 
+    /// They named a time none of whose readings the owner's time takes.
+    fn outside_owner(&self, said: &Said) -> bool {
+        let Some(a) = self.groups.iter().flatten().find_map(|(_, r, f)| match f {
+            Form::Clock(a) if *r == Role::Request => Some(a),
+            _ => None,
+        }) else {
+            return false;
+        };
+        said.clocks.iter().any(|k| !k.times().iter().any(|t| a.allows(*t)))
+    }
+
     /// A day said that is not the owner's.
     fn day_differs(&self, day: DaySaid) -> bool {
         match (day, self.day) {
@@ -1363,6 +1399,10 @@ impl Walk {
     fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>) {
         let k = cues(text, self.lang, self.act);
         if k.filler {
+            // §14.0: a bare "好", "OK" to a plan is heard, never taken; the plan stays put to them.
+            if let Some(p) = pending.as_ref() {
+                self.set(c, &p.ids(), State::Heard, seq, text);
+            }
             return;
         }
         let said = self.said(text);
@@ -1386,6 +1426,10 @@ impl Walk {
                 hear(c, "waitlist", State::Heard, text, seq);
             }
             return;
+        }
+        if pending.is_none() && !k.yes && self.outside_owner(&said) {
+            // Their own offer before any full plan: "How about 19:40 tomorrow for two".
+            self.alt(c, seq, text);
         }
         if let Some(p) = pending.take() {
             let differs = said.rest.iter().any(|n| !p.allowed.contains(n)) || p.other_time(&said) || self.day_differs(said.day) || wrong_ref;
@@ -1811,8 +1855,8 @@ mod tests {
         let mut c = book();
         run(&mut c, &[ai("明天晚上七點兩位"), them("請稍等"), ai("好"), them("可以喔，請問貴姓")], zh());
         assert_eq!(st(&c, "accepted"), State::Confirmed);
-        // Only an acknowledgement: not a yes.
-        assert_eq!(st(&agreed("明天晚上七點兩位", "好的", zh()), "accepted"), State::Open);
+        // Only an acknowledgement: heard, not a yes (§14.0).
+        assert_eq!(st(&agreed("明天晚上七點兩位", "好的", zh()), "accepted"), State::Heard);
         // §14.0: an acknowledgement that goes on to the next step is a yes.
         assert_eq!(st(&agreed("明天晚上七點兩位", "好的，請問貴姓", zh()), "accepted"), State::Confirmed);
         // "不可以" holds "可以"; "沒問題嗎" is a question.
@@ -1984,8 +2028,9 @@ mod tests {
         let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "cancel" }).expect("restaurant.cancel"));
         c.item_mut("reference_no").unwrap().set_owner(val("AB123", json!("AB123")), "task");
         assert_eq!(c.commit_item(), Some("cancel_ok"));
+        // A bare "好的": heard, not cancelled (§14.0).
         run(&mut c, &[ai("我要取消訂位，訂位代號 AB123"), them("好的"), ai("謝謝")], zh());
-        assert_eq!(st(&c, "cancel_ok"), State::Open);
+        assert_eq!(st(&c, "cancel_ok"), State::Heard);
         run(&mut c, &[ai("我要取消訂位，訂位代號 AB123"), them("好的，幫您取消了")], zh());
         assert_eq!(st(&c, "cancel_ok"), State::Confirmed);
         assert_eq!(st(&c, "reference_no"), State::Given);

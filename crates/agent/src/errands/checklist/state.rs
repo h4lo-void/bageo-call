@@ -360,14 +360,33 @@ impl Checklist {
         id == "id_number" || self.item(id).is_some_and(|i| i.share == Share::EachTime)
     }
 
+    /// The owner's values of the [Checklist::private_item]s, folded to
+    /// lower-case letters and digits; short ones are left out.
+    fn private_values(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|i| self.private_item(&i.id))
+            .filter_map(|i| i.owner.as_ref())
+            .flat_map(|v| [v.text.clone(), v.norm.as_str().map(str::to_string).unwrap_or_default()])
+            .map(|s| fold_private(&s))
+            .filter(|s| s.chars().count() >= 4)
+            .collect()
+    }
+
     /// Keeps a model report of this attempt. One of another attempt is dropped.
-    /// A report on a [Checklist::private_item] is kept without its value and
+    /// A report on a [Checklist::private_item], or one whose words carry such
+    /// an item's value under another item, is kept without its value and
     /// words: `notes` is saved with the errand as it is.
     pub fn keep_note(&mut self, mut note: Note) -> bool {
         if note.attempt != self.attempt || self.notes.len() >= NOTES_MAX {
             return false;
         }
-        if self.private_item(&note.item) {
+        let private = self.private_values();
+        let leaks = [&note.value, &note.norm, &note.their_words].iter().any(|s| {
+            let f = fold_private(s);
+            private.iter().any(|p| f.contains(p.as_str()))
+        });
+        if leaks || self.private_item(&note.item) {
             note.value.clear();
             note.norm.clear();
             note.their_words.clear();
@@ -382,6 +401,10 @@ impl Checklist {
             self.warnings.push(Warning { code: code.to_string(), item: item.to_string() });
         }
     }
+}
+
+fn fold_private(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 // ---------------------------------------------------------------- names in the saved errand
