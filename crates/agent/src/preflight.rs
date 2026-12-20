@@ -1513,7 +1513,17 @@ pub struct Answer {
 }
 
 pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
-    let task: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    request_body_for(task, l, known, lang, &[])
+}
+
+/// [request_body], plus the checklist codes the model may pick when `specs`
+/// is not empty. An empty list is that request unchanged: the checklist is
+/// off, and the task is not rewritten. A non-empty list redacts a birthday,
+/// an address, an id number and a phone from the task before it is sent, and
+/// adds the `spec` field the model must fill from the list.
+pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang, specs: &[&str]) -> Value {
+    let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    let task = if specs.is_empty() { raw } else { redact_for_model(&raw) };
     let place = match known.region.as_deref() {
         Some(r) => format!("The number called is in {} ({}).", r.region_name, r.countries.join(", ")),
         None => "The number called is in no region with local notes: use the general needs below.".to_string(),
@@ -1532,7 +1542,7 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
     );
     let mut types: Vec<&str> = crate::place_habits::TYPES.to_vec();
     types.push("contact");
-    json!({
+    let mut body = json!({
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT.get()}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {
@@ -1550,7 +1560,505 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
                 "required": ["type", "missing", "note"]
             }
         }
-    })
+    });
+    if specs.is_empty() {
+        return body;
+    }
+    if let Some(text) = body["contents"][0]["parts"][0]["text"].as_str() {
+        let extra = format!("\n\nChecklist spec codes to choose from, or an empty string if none fits: {}.", specs.join(", "));
+        body["contents"][0]["parts"][0]["text"] = Value::String(format!("{text}{extra}"));
+    }
+    let mut enums = vec![""];
+    enums.extend(specs.iter().copied());
+    body["generationConfig"]["responseSchema"]["properties"]["spec"] = json!({"type": "STRING", "enum": enums});
+    body
+}
+
+/// The task with a birthday, an address, an id number and a phone taken out,
+/// so a checklist model request does not carry them. A reservation time and
+/// a party size stay. A date is removed only when it sits next to a birth
+/// word (before it, or after a connector such as 是), not out of "birthday
+/// dinner" or "慶生". An address runs to the end of the sentence. A short
+/// number, a date, and a clock are not a phone.
+pub(crate) fn redact_for_model(task: &str) -> String {
+    let task = mask_phones(task);
+    let task = mask_ids(&task);
+    let task = mask_keyed(&task, BIRTH_KEYS, birth_span);
+    let task = mask_keyed(&task, ADDR_KEYS, address_span);
+    mask_keyed(&task, ID_KEYS, id_span)
+}
+
+const BIRTH_KEYS: &[&str] = &[
+    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "誕生日", "생일", "생년월일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
+];
+const ADDR_KEYS: &[&str] = &[
+    "地址", "住址", "住在", "送到", "address", "住所", "주소", "dirección", "adresse", "endereço", "عنوان", "адрес", "ที่อยู่", "पता", "địa chỉ", "alamat",
+];
+const ID_KEYS: &[&str] = &[
+    "證件號", "证件号", "證件", "证件", "身分證", "身份证", "護照", "护照", "護照號碼", "护照号码", "駕照", "驾照", "駕駛執照", "驾驶证", "passport", "driver license", "driving licence", "driving license", "id number", "マイナンバー", "주민등록",
+];
+
+fn mask_phones(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if !phone_digit(chars[i]) && chars[i] != '+' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        let mut groups = Vec::new();
+        let mut cur = 0usize;
+        while j < chars.len() && (phone_digit(chars[j]) || phone_sep(chars[j])) {
+            if phone_digit(chars[j]) {
+                cur += 1;
+            } else if cur > 0 {
+                groups.push(cur);
+                cur = 0;
+            }
+            j += 1;
+        }
+        if cur > 0 {
+            groups.push(cur);
+        }
+        if looks_like_phone(&chars, start, j, &groups) {
+            blank[start..j].fill(true);
+        }
+        i = j.max(start + 1);
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+/// A phone, not a date or a clock. A leading `+` or `0`, or parentheses, is
+/// enough. A spaced number needs phone-shaped groups: a space must not join
+/// `2026-12-25` to `19:00`, or `Dec 25 2026` to `7 30`.
+fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize]) -> bool {
+    let digits: usize = groups.iter().sum();
+    if !(8..=15).contains(&digits) || groups.is_empty() {
+        return false;
+    }
+    if groups.len() >= 3 && ((groups[0] == 4 && groups[1] == 2 && groups[2] == 2) || (groups[0] == 2 && groups[1] == 2 && groups[2] == 4)) {
+        return false;
+    }
+    if groups_have_year(chars, start, end) {
+        return false;
+    }
+    let starts_plus = chars[start] == '+';
+    let starts_zero = digit_val(chars[start]) == Some(0);
+    let has_paren = chars[start..end].iter().any(|c| matches!(c, '(' | ')' | '（' | '）'));
+    if starts_plus || starts_zero || has_paren {
+        return true;
+    }
+    groups.len() >= 2 && groups.iter().all(|g| *g >= 3)
+}
+
+fn groups_have_year(chars: &[char], start: usize, end: usize) -> bool {
+    let mut i = start;
+    while i < end {
+        if digit_val(chars[i]).is_none() {
+            i += 1;
+            continue;
+        }
+        let g0 = i;
+        let mut n = 0u32;
+        while i < end && digit_val(chars[i]).is_some() {
+            n = n.saturating_mul(10).saturating_add(digit_val(chars[i]).unwrap_or(0));
+            i += 1;
+        }
+        if i - g0 == 4 && (1900..=2099).contains(&n) {
+            return true;
+        }
+    }
+    false
+}
+
+fn digit_val(c: char) -> Option<u32> {
+    if c.is_ascii_digit() {
+        Some(c as u32 - '0' as u32)
+    } else if ('０'..='９').contains(&c) {
+        Some(c as u32 - '０' as u32)
+    } else {
+        None
+    }
+}
+
+fn phone_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
+}
+
+fn phone_sep(c: char) -> bool {
+    matches!(c, ' ' | '-' | '(' | ')' | '.' | '+' | '－' | '．' | '（' | '）')
+}
+
+fn mask_ids(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i + 10 <= chars.len() {
+        let letter = chars[i].is_ascii_alphabetic();
+        let marker = chars[i + 1] == '1' || chars[i + 1] == '2';
+        let rest = (2..10).all(|k| chars[i + k].is_ascii_digit());
+        let before = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
+        let after = i + 10 == chars.len() || !chars[i + 10].is_ascii_alphanumeric();
+        if letter && marker && rest && before && after {
+            blank[i..i + 10].fill(true);
+            i += 10;
+            continue;
+        }
+        i += 1;
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+fn mask_keyed(s: &str, keys: &[&str], span: fn(&str, usize, usize) -> Option<(usize, usize)>) -> String {
+    let mut out = s.to_string();
+    for _ in 0..16 {
+        let mut found = None;
+        for (at, end) in key_hits(&out, keys) {
+            if let Some(hit) = span(&out, at, end) {
+                found = Some(hit);
+                break;
+            }
+        }
+        let Some((a, b)) = found else {
+            break;
+        };
+        if a >= b || b > out.len() {
+            break;
+        }
+        out.replace_range(a..b, "…");
+    }
+    out
+}
+
+/// Earliest key first. A longer key at the same start wins (`出生日期` over
+/// `出生`). An ASCII key, including `dob`, is a whole word, so it does not
+/// match inside `Dobson's`.
+fn key_hits(s: &str, keys: &[&str]) -> Vec<(usize, usize)> {
+    let lower = s.to_ascii_lowercase();
+    let mut hits = Vec::new();
+    for key in keys {
+        if key.is_ascii() {
+            let key_l = key.to_ascii_lowercase();
+            if key_l.is_empty() {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(i) = lower[from..].find(&key_l) {
+                let at = from + i;
+                let end = at + key_l.len();
+                if whole_word(&lower, at, end) {
+                    hits.push((at, end));
+                }
+                from = at + 1;
+            }
+        } else {
+            let mut from = 0;
+            while let Some(i) = s[from..].find(key) {
+                let at = from + i;
+                hits.push((at, at + key.len()));
+                from = at + key.len();
+            }
+        }
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut out = Vec::new();
+    for hit in hits {
+        if out.last().is_none_or(|prev: &(usize, usize)| prev.0 != hit.0) {
+            out.push(hit);
+        }
+    }
+    out
+}
+
+fn whole_word(lower: &str, at: usize, end: usize) -> bool {
+    let before = lower[..at].chars().next_back();
+    let after = lower.get(end..).and_then(|rest| rest.chars().next());
+    !before.is_some_and(word_char) && !after.is_some_and(word_char)
+}
+
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}'
+}
+
+fn birth_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let after = date_tail_len(&s[end..]);
+    let before = date_head_len(&s[..at]);
+    if after == 0 && before == 0 {
+        return None;
+    }
+    Some((at - before, end + after))
+}
+
+fn address_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let skipped = skip_connectors(&s[end..]);
+    let body = &s[end + skipped..];
+    let take = address_len(body);
+    if take == 0 {
+        return None;
+    }
+    if loose_addr(&s[at..end]) && !looks_like_address(&body[..take]) {
+        return None;
+    }
+    Some((at, end + skipped + take))
+}
+
+fn id_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let skipped = skip_connectors(&s[end..]);
+    let token = id_token_len(&s[end + skipped..]);
+    if token == 0 {
+        return None;
+    }
+    Some((at, end + skipped + token))
+}
+
+fn loose_addr(key: &str) -> bool {
+    matches!(key, "住在" | "送到")
+}
+
+/// `住在` / `送到` name an address only when a number or a place unit follows.
+/// `送到餐廳` is the task, not a street.
+fn looks_like_address(s: &str) -> bool {
+    if s.chars().any(|c| c.is_ascii_digit() || ('０'..='９').contains(&c)) {
+        return true;
+    }
+    let lower = s.to_ascii_lowercase();
+    const UNITS: &[&str] = &["路", "街", "號", "号", "巷", "弄", "樓", "楼", "室", "區", "区", "市", "縣", "县", "段", "street", "road", "avenue", "lane", "floor", "apt", "blvd"];
+    UNITS.iter().any(|u| if u.is_ascii() { lower.contains(u) } else { s.contains(u) })
+}
+
+fn address_len(body: &str) -> usize {
+    let mut n = 0;
+    for (i, c) in body.chars().enumerate() {
+        if matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '\n' | ';' | '；') || i >= 96 {
+            break;
+        }
+        n += c.len_utf8();
+    }
+    n
+}
+
+fn id_token_len(body: &str) -> usize {
+    let mut n = 0;
+    let mut chars = 0;
+    let mut digits = 0;
+    for c in body.chars() {
+        if !c.is_ascii_alphanumeric() {
+            break;
+        }
+        if c.is_ascii_digit() {
+            digits += 1;
+        }
+        chars += 1;
+        n += c.len_utf8();
+        if chars > 24 {
+            break;
+        }
+    }
+    if chars >= 5 && digits >= 3 { n } else { 0 }
+}
+
+/// Connectors between a keyword and the value it names: 是／為／：／number／號碼／no.
+fn skip_connectors(s: &str) -> usize {
+    let mut n = 0;
+    loop {
+        let rest = &s[n..];
+        if rest.is_empty() {
+            break;
+        }
+        let ws = rest.chars().take_while(|c| c.is_whitespace() || matches!(c, ':' | '：' | '是' | '為' | '为' | 'は' | 'が' | '은' | '는')).map(char::len_utf8).sum::<usize>();
+        if ws > 0 {
+            n += ws;
+            continue;
+        }
+        let lower = rest.to_ascii_lowercase();
+        let mut advanced = false;
+        for w in ["number", "no.", "no", "num", "號碼", "号码", "編號", "编号", "is", "on"] {
+            if starts_word(&lower, rest, w) {
+                n += w.len();
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    n
+}
+
+fn starts_word(lower: &str, raw: &str, w: &str) -> bool {
+    if w.is_ascii() {
+        lower.starts_with(w) && raw[w.len()..].chars().next().is_none_or(|c| !word_char(c))
+    } else {
+        // CJK writes the connector against the value: 號碼TK1234567.
+        raw.starts_with(w)
+    }
+}
+
+fn date_tail_len(after: &str) -> usize {
+    let skipped = skip_connectors(after);
+    let take = date_body_len(&after[skipped..]);
+    if take == 0 { 0 } else { skipped + take }
+}
+
+/// A date sitting immediately before the birth word (`1990年1月15日出生`).
+fn date_head_len(before: &str) -> usize {
+    let trimmed = before.trim_end();
+    let ws = before.len() - trimmed.len();
+    let floor = floor_char(trimmed, trimmed.len().saturating_sub(48));
+    let window = &trimmed[floor..];
+    for (i, _) in window.char_indices() {
+        let take = date_body_len(&window[i..]);
+        if take > 0 && take == window.len() - i {
+            return window.len() - i + ws;
+        }
+    }
+    0
+}
+
+fn floor_char(s: &str, i: usize) -> usize {
+    if i >= s.len() || s.is_char_boundary(i) {
+        return i.min(s.len());
+    }
+    let mut j = i;
+    while j > 0 && !s.is_char_boundary(j) {
+        j -= 1;
+    }
+    j
+}
+
+const MONTHS: &[&str] = &[
+    "september", "february", "november", "december", "january", "october", "august", "march", "april", "june", "july", "sept", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "may",
+];
+
+/// Digits, 年月日, and a month name. A space continues only into another date
+/// token, never into an ordinary English word (`birthday dinner`). A clock
+/// (`7pm`) is not a date: a year, 年月日, or a month name has to be there.
+fn date_body_len(body: &str) -> usize {
+    let lower = body.to_ascii_lowercase();
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let mut ci = 0;
+    let mut digits = 0;
+    let mut run = 0u32;
+    let mut run_len = 0;
+    let mut year = false;
+    let mut cjk = false;
+    let mut month = false;
+    while ci < chars.len() && ci < 40 {
+        let (byte_i, c) = chars[ci];
+        if let Some(d) = digit_val(c) {
+            digits += 1;
+            run = run.saturating_mul(10).saturating_add(d);
+            run_len += 1;
+            if run_len == 4 && (1900..=2099).contains(&run) {
+                year = true;
+            }
+            ci += 1;
+            continue;
+        }
+        run = 0;
+        run_len = 0;
+        if matches!(c, '年' | '月' | '日' | '号' | '號' | '년' | '월' | '일') {
+            cjk = true;
+            ci += 1;
+            continue;
+        }
+        if matches!(c, '-' | '/' | '.') {
+            ci += 1;
+            continue;
+        }
+        if c == ' ' || c == ',' {
+            let next = chars.get(ci + 1).map(|x| x.0).unwrap_or(body.len());
+            if ci > 0 && next_is_date_token(&body[next..]) {
+                ci += 1;
+                continue;
+            }
+            break;
+        }
+        if let Some(mlen) = month_len(&lower[byte_i..]) {
+            month = true;
+            let mut left = mlen;
+            while left > 0 && ci < chars.len() {
+                left -= chars[ci].1.len_utf8();
+                ci += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    if digits == 0 || !(year || cjk || month) {
+        return 0;
+    }
+    chars.get(ci).map(|x| x.0).unwrap_or(body.len())
+}
+
+fn next_is_date_token(s: &str) -> bool {
+    let s = s.trim_start_matches(' ');
+    let c = s.chars().next();
+    c.is_some_and(|ch| digit_val(ch).is_some() || matches!(ch, '年' | '月' | '日' | '号' | '號')) || month_len(&s.to_ascii_lowercase()).is_some()
+}
+
+fn month_len(lower_rest: &str) -> Option<usize> {
+    let mut best = None;
+    for m in MONTHS {
+        if let Some(rest) = lower_rest.strip_prefix(m) {
+            if rest.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) {
+                best = Some(best.unwrap_or(0).max(m.len()));
+            }
+        }
+    }
+    best
+}
+
+/// The `spec` code in a generateContent body, if the model wrote one.
+pub(crate) fn spec_code_of(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    let text: String = v
+        .pointer("/candidates/0/content/parts")?
+        .as_array()?
+        .iter()
+        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect();
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    if end <= start {
+        return None;
+    }
+    let answer: Value = serde_json::from_str(&text[start..=end]).ok()?;
+    let spec = answer.get("spec")?.as_str()?.trim();
+    if spec.is_empty() { None } else { Some(spec.to_string()) }
+}
+
+/// The spec code from one generateContent call, or [None] on timeout, a
+/// refused connection, or an answer that does not name one. `specs` empty:
+/// no call. The literal read does not wait on this.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn model_spec_code(
+    http: &Client,
+    base: &str,
+    key: &str,
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> Option<String> {
+    if specs.is_empty() || key.trim().is_empty() {
+        return None;
+    }
+    let call = async {
+        let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+        let resp = http.post(&url).header("x-goog-api-key", key).json(&request_body_for(task, l, known, lang, specs)).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        spec_code_of(&resp.text().await.ok()?)
+    };
+    tokio::time::timeout(limit, call).await.ok().flatten()
 }
 
 /// One clean line of at most [LOCAL_NOTE_MAX_CHARS] characters.
@@ -1614,7 +2122,9 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
     let resp = http
         .post(&url)
         .header("x-goog-api-key", key)
-        .json(&request_body(task, l, known, lang))
+        // Checklist specs are not open on this path (the setting is read by the
+        // next ticket). An empty list is [request_body], so the answer is unchanged.
+        .json(&request_body_for(task, l, known, lang, &[]))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("preflight request: {}", e.without_url()))?;
@@ -2264,6 +2774,10 @@ mod tests {
         assert!(cut.chars().count() <= LOCAL_NOTE_MAX_CHARS && cut.ends_with('…') && !cut.contains(" num…"), "{cut}");
         assert_eq!(question_for(Lang::ZhTw, "party", "transport"), "幾位？（幾大幾小）");
         assert_eq!(question_for(Lang::ZhTw, "party", "restaurant"), "幾位用餐？（幾大幾小）");
+        // Checklist off: the request is the one above, and the response has no spec.
+        let off = request_body_for("訂餐廳", &local("訂餐廳"), &none, Lang::ZhTw, &[]);
+        assert_eq!(body.to_string(), off.to_string());
+        assert!(body["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"contact","missing":["time"]}"#), &none).map(|a| a.missing), Some(vec![]));
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"cooking","missing":[]}"#), &none), None);
         // The owner's name is the booking name, but not where whose matter it is counts.
@@ -2273,6 +2787,28 @@ mod tests {
         let hk = Known { owner_named: true, region: crate::place_habits::for_country("hk") };
         let ride = parse_answer(&gemini_json(r#"{"type":"transport","missing":["name","phone"]}"#), &hk).unwrap();
         assert_eq!(ride.missing, ["name", "phone"]);
+    }
+
+    /// The checklist flag is off (no spec list). The model request and the
+    /// verdict the console reads stay the ones this look already returned.
+    #[tokio::test]
+    async fn the_preflight_response_is_unchanged_when_the_checklist_is_off() {
+        let task = "Book a table at Luigi's tomorrow, 7 pm";
+        let known = Known { owner_named: false, region: crate::place_habits::for_country("us") };
+        let l = local_with(task, &known);
+        let plain = request_body(task, &l, &known, Lang::En);
+        let off = request_body_for(task, &l, &known, Lang::En, &[]);
+        assert_eq!(plain.to_string(), off.to_string());
+        assert!(plain["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
+        let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":["party"],"note":"Busy."}"#)).await;
+        let v = check(&Client::new(), &base, "key", task, &known, Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!((v.source, v.kind, v.place.as_str(), v.missing.clone(), v.note.as_str()), ("model", Kind::Restaurant, "restaurant", vec!["party"], "Busy."));
+        let response = json!({
+            "ok": true, "kind": v.kind.as_str(), "type": v.place, "missing": v.missing, "note": v.note,
+            "remind": v.remind, "source": v.source, "unverified": v.unverified,
+        });
+        let text = response.to_string();
+        assert!(!text.contains("checklist") && !text.contains("\"spec\""));
     }
 
     #[test]

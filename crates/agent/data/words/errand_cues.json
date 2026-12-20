@@ -1,0 +1,282 @@
+{
+  "ACCOUNT_ACTION_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["查餘額", "餘額", "停卡", "轉帳", "改方案", "報案", "理賠", "簽證", "驗證碼"]],
+      ["zh-CN", ["查余额", "余额", "停卡", "转账", "改方案", "报案", "理赔", "签证", "验证码"]],
+      ["en", ["check the balance", "account balance", "my balance", "freeze the card", "freeze my card", "wire transfer", "transfer money", "change my plan", "file a police report", "insurance claim", "visa application"]],
+      ["ja", ["残高照会", "残高確認", "残高", "カード停止", "振込", "振り込", "送金", "口座"]],
+      ["ko", ["잔액 조회", "잔액 확인", "잔액", "카드 정지", "계좌 이체", "이체"]],
+      ["es", ["consultar el saldo", "saldo de la cuenta", "saldo", "congelar la tarjeta", "congelar", "transferencia"]],
+      ["fr", ["solde du compte", "solde", "opposition carte", "virement"]],
+      ["de", ["kontostand", "karte sperren", "überweisung"]],
+      ["pt", ["saldo da conta", "saldo", "bloquear o cartão", "transferência"]],
+      ["ar", ["رصيد الحساب", "رصيد", "تجميد البطاقة", "تحويل"]],
+      ["ru", ["баланс счёта", "баланс счета", "баланс", "заблокировать карту", "перевод денег"]],
+      ["th", ["เช็คยอด", "ยอดเงิน", "ระงับบัตร", "โอนเงิน"]],
+      ["hi", ["बैलेंस चेक", "बैलेंस", "कार्ड बंद"]],
+      ["vi", ["số dư tài khoản", "số dư", "khóa thẻ", "chuyển tiền"]],
+      ["id", ["cek saldo", "saldo", "blokir kartu"]]
+    ]
+  },
+  "ASK_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["只是問", "問一下", "請問有沒有", "有沒有位子", "有沒有位", "先不要改", "不是改期"]],
+      ["zh-CN", ["只是问", "问一下", "请问有没有", "有没有位子", "先不要改", "不是改期"]],
+      ["en", ["just asking", "any tables", "do you have a table", "is there a table"]],
+      ["ja", ["空いていますか", "席はありますか", "確認だけ"]],
+      ["ko", ["자리 있나요", "문의드려요", "물어보려"]],
+      ["es", ["solo pregunto", "hay mesa", "tienen mesa"]],
+      ["fr", ["je demande juste", "avez-vous une table", "juste demander"]],
+      ["de", ["nur fragen", "haben sie einen tisch", "nur eine frage"]],
+      ["pt", ["só perguntar", "tem mesa", "só uma pergunta"]],
+      ["ar", ["فقط أسأل", "هل يوجد طاولة"]],
+      ["ru", ["только спросить", "есть ли столик"]],
+      ["th", ["แค่ถาม", "มีโต๊ะไหม"]],
+      ["hi", ["सिर्फ पूछना", "टेबल खाली है"]],
+      ["vi", ["chỉ hỏi", "còn bàn không"]],
+      ["id", ["hanya bertanya", "ada meja"]]
+    ]
+  },
+  "BOOK_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["訂位", "訂桌", "訂餐廳", "幫我訂"]],
+      ["zh-CN", ["订位", "订桌", "订餐厅", "帮我订"]],
+      ["en", ["book a table", "book"]],
+      ["ja", ["予約したい", "を予約"]],
+      ["ko", ["예약 부탁", "예약해"]],
+      ["es", ["reservar"]],
+      ["fr", ["réserver"]],
+      ["de", ["reservieren"]],
+      ["pt", ["reservar"]],
+      ["ar", ["احجز"]],
+      ["ru", ["забронируйте"]],
+      ["th", ["จองโต๊ะร้านอาหาร"]],
+      ["hi", ["बुक करें"]],
+      ["vi", ["đặt bàn"]],
+      ["id", ["pesan meja"]]
+    ]
+  },
+  "CANCEL_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["取消", "取消訂位"]],
+      ["zh-CN", ["取消", "取消订位"]],
+      ["en", ["cancel", "cancel the reservation", "cancel my booking"]],
+      ["ja", ["キャンセル", "予約をキャンセル"]],
+      ["ko", ["취소", "예약 취소"]],
+      ["es", ["cancelar", "cancelar la reserva"]],
+      ["fr", ["annuler", "annuler la réservation"]],
+      ["de", ["stornieren", "reservierung stornieren"]],
+      ["pt", ["cancelar", "cancelar a reserva"]],
+      ["ar", ["إلغاء الحجز", "ألغِ الحجز"]],
+      ["ru", ["отменить", "отмените бронь"]],
+      ["th", ["ยกเลิกการจอง"]],
+      ["hi", ["बुकिंग रद्द"]],
+      ["vi", ["hủy đặt bàn"]],
+      ["id", ["batalkan reservasi"]]
+    ]
+  },
+  "COMPLAINT_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["投訴", "客訴", "索賠", "和解", "我要投訴"]],
+      ["zh-CN", ["投诉", "客诉", "索赔", "和解"]],
+      ["en", ["file a complaint", "i want to complain", "complain", "complaint", "compensation claim"]],
+      ["ja", ["クレーム", "苦情"]],
+      ["ko", ["불만 접수", "불만", "항의"]],
+      ["es", ["quiero quejarme", "queja", "reclamación"]],
+      ["fr", ["je veux me plaindre", "plainte", "réclamation"]],
+      ["de", ["beschwerde", "ich will mich beschweren"]],
+      ["pt", ["quero reclamar", "reclamar", "reclamação"]],
+      ["ar", ["أريد الشكوى", "شكوى"]],
+      ["ru", ["хочу пожаловаться", "пожаловаться", "жалоба", "жалобу"]],
+      ["th", ["ต้องการร้องเรียน", "ร้องเรียน"]],
+      ["hi", ["शिकायत करनी है", "शिकायत"]],
+      ["vi", ["tôi muốn khiếu nại", "khiếu nại"]],
+      ["id", ["saya ingin komplain", "komplain"]]
+    ]
+  },
+  "HOLD_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["留貨", "幫我留"]],
+      ["zh-CN", ["留货", "帮我留"]],
+      ["en", ["hold this for me", "put it on hold"]],
+      ["ja", ["取り置き"]],
+      ["ko", ["보관해"]],
+      ["es", ["apártamelo"]],
+      ["fr", ["mettez-le de côté"]],
+      ["de", ["zurücklegen"]],
+      ["pt", ["separar para mim"]],
+      ["ar", ["احجز لي البضاعة"]],
+      ["ru", ["отложите товар"]],
+      ["th", ["ฝากสำรองสินค้า"]],
+      ["hi", ["सामान रोक कर रखो"]],
+      ["vi", ["giữ hàng"]],
+      ["id", ["tolong ditahan"]]
+    ]
+  },
+  "NOT_BOOK_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["只是問有沒有位子", "不是訂位", "不要訂位", "不是要訂", "只是問"]],
+      ["zh-CN", ["只是问有没有位子", "不是订位", "不要订位", "只是问"]],
+      ["en", ["just asking if you have a table", "not a booking", "don't book"]],
+      ["ja", ["予約ではない"]],
+      ["ko", ["예약이 아님"]],
+      ["es", ["no es una reserva"]],
+      ["fr", ["pas une réservation"]],
+      ["de", ["keine reservierung"]],
+      ["pt", ["não é uma reserva"]],
+      ["ar", ["ليس حجزا"]],
+      ["ru", ["не бронирование"]],
+      ["th", ["ไม่ใช่การจอง"]],
+      ["hi", ["बुकिंग नहीं"]],
+      ["vi", ["không phải đặt bàn"]],
+      ["id", ["bukan reservasi"]]
+    ]
+  },
+  "NOT_CANCEL_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["不是取消", "不要取消", "先不要取消"]],
+      ["zh-CN", ["不是取消", "不要取消"]],
+      ["en", ["not a cancellation", "don't cancel", "do not cancel", "don’t cancel"]],
+      ["ja", ["キャンセルではない", "キャンセルしないで", "キャンセルしない"]],
+      ["ko", ["취소 아님"]],
+      ["es", ["no es una cancelación"]],
+      ["fr", ["pas une annulation"]],
+      ["de", ["keine stornierung"]],
+      ["pt", ["não é cancelamento"]],
+      ["ar", ["ليس إلغاء"]],
+      ["ru", ["не отмена"]],
+      ["th", ["ไม่ใช่การยกเลิก"]],
+      ["hi", ["रद्द नहीं"]],
+      ["vi", ["không phải hủy"]],
+      ["id", ["bukan pembatalan"]]
+    ]
+  },
+  "NOT_CHANGE_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["先不要改", "不是改期", "不要改期", "先不要改期", "不是要改"]],
+      ["zh-CN", ["先不要改", "不是改期", "不要改期"]],
+      ["en", ["don't change", "not a reschedule", "don't reschedule", "not rescheduling"]],
+      ["ja", ["変更しない", "変更ではありません"]],
+      ["ko", ["변경하지 마", "일정 변경 아님"]],
+      ["es", ["no es un cambio", "no reprogramar"]],
+      ["fr", ["ne pas reporter", "pas un report"]],
+      ["de", ["nicht verschieben"]],
+      ["pt", ["não é remarcação"]],
+      ["ar", ["ليس تغيير موعد"]],
+      ["ru", ["не перенос"]],
+      ["th", ["ไม่ใช่เลื่อน"]],
+      ["hi", ["बदलाव नहीं"]],
+      ["vi", ["không phải dời"]],
+      ["id", ["bukan pindah jadwal"]]
+    ]
+  },
+  "ORDER_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["外帶", "點餐"]],
+      ["zh-CN", ["外带", "点餐"]],
+      ["en", ["takeout order", "order for pickup"]],
+      ["ja", ["持ち帰り"]],
+      ["ko", ["포장 주문"]],
+      ["es", ["pedido para llevar"]],
+      ["fr", ["commande à emporter"]],
+      ["de", ["zum abholen"]],
+      ["pt", ["pedido para retirar"]],
+      ["ar", ["طلب سفري"]],
+      ["ru", ["заказ на вынос"]],
+      ["th", ["สั่งกลับบ้าน"]],
+      ["hi", ["पार्सल ऑर्डर"]],
+      ["vi", ["mang về"]],
+      ["id", ["pesan dibawa pulang"]]
+    ]
+  },
+  "REPORT_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["報修"]],
+      ["zh-CN", ["报修"]],
+      ["en", ["report a repair"]],
+      ["ja", ["修理を依頼"]],
+      ["ko", ["수리 요청"]],
+      ["es", ["avisar una avería"]],
+      ["fr", ["signaler une panne"]],
+      ["de", ["reparatur melden"]],
+      ["pt", ["pedir reparo"]],
+      ["ar", ["بلاغ عطل"]],
+      ["ru", ["заявка на ремонт"]],
+      ["th", ["แจ้งซ่อม"]],
+      ["hi", ["मरम्मत बताओ"]],
+      ["vi", ["báo sửa"]],
+      ["id", ["lapor kerusakan"]]
+    ]
+  },
+  "RESCHEDULE_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["改期", "改到", "改時間", "換個時間"]],
+      ["zh-CN", ["改期", "改到", "改时间", "换个时间"]],
+      ["en", ["reschedule", "move my reservation", "change my reservation"]],
+      ["ja", ["予約変更", "日時を変更"]],
+      ["ko", ["일정 변경", "예약 변경"]],
+      ["es", ["reprogramar", "cambiar la reserva"]],
+      ["fr", ["reporter le rendez-vous", "déplacer la réservation"]],
+      ["de", ["termin verschieben", "verschieben"]],
+      ["pt", ["remarcar", "mudar o horário"]],
+      ["ar", ["تغيير الموعد"]],
+      ["ru", ["перенести бронь", "перенести"]],
+      ["th", ["เลื่อนนัด"]],
+      ["hi", ["तारीख बदलें"]],
+      ["vi", ["đổi lịch", "dời lịch"]],
+      ["id", ["jadwal ulang", "pindahkan reservasi"]]
+    ]
+  },
+  "RESTAURANT_CUES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["餐廳", "位子", "空位", "有沒有位"]],
+      ["zh-CN", ["餐厅", "位子", "空位"]],
+      ["en", ["restaurant"]],
+      ["ja", ["レストラン"]],
+      ["ko", ["식당", "레스토랑"]],
+      ["es", ["restaurante"]],
+      ["fr", ["restaurant"]],
+      ["de", ["restaurant"]],
+      ["pt", ["restaurante"]],
+      ["ar", ["المطعم", "مطعم"]],
+      ["ru", ["ресторане", "ресторан"]],
+      ["th", ["จองโต๊ะร้านอาหาร", "ร้านอาหาร"]],
+      ["hi", ["रेस्तरां"]],
+      ["vi", ["nhà hàng"]],
+      ["id", ["restoran"]]
+    ]
+  },
+  "TRACK_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["查件", "查進度"]],
+      ["zh-CN", ["查件", "查进度"]],
+      ["en", ["track my package", "where is my parcel"]],
+      ["ja", ["荷物の状況"]],
+      ["ko", ["배송 조회"]],
+      ["es", ["rastrear el paquete"]],
+      ["fr", ["suivre le colis"]],
+      ["de", ["sendung verfolgen"]],
+      ["pt", ["rastrear a encomenda"]],
+      ["ar", ["تتبع الطرد"]],
+      ["ru", ["где посылка"]],
+      ["th", ["เช็คพัสดุ"]],
+      ["hi", ["पार्सल ट्रैक"]],
+      ["vi", ["tra cứu kiện"]],
+      ["id", ["lacak paket"]]
+    ]
+  }
+}
