@@ -7,8 +7,10 @@
 //! [data::DEFAULT_SPECS] is empty, so a setting left empty still runs every
 //! errand on the old path.
 
+mod ask;
 mod build;
 mod data;
+mod detect;
 mod evidence;
 mod outcome;
 mod parse;
@@ -18,7 +20,9 @@ mod resolve;
 mod review;
 mod state;
 
+pub use ask::{answer_void, answered, asked_terms, auto_ask, auto_note, deposit_moved, deposit_terms, mark_asked, on_ask, owner_question, unclear_response, void_response, AskCtx, AskRoute};
 pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, time_passed, OwnerFacts};
+pub use detect::{after_ai_turn, Nudge, Seen, TurnCtx};
 #[allow(unused_imports)]
 pub use reply::{parse_reply, parse_reply_for, Choice, Filled, Offered};
 #[allow(unused_imports)]
@@ -33,8 +37,8 @@ pub use parse::Val;
 #[cfg(test)]
 pub(crate) use prompt::ALL_TEXTS as PROMPT_TEXTS;
 pub use prompt::{
-    ask_item_property, before_bye, note_item_declaration, note_item_response, prompt_block, status_note, tool_items, without_note_item, ScriptCtx, ToolItems, NOTE_EVENTS, NOTE_ITEM,
+    ask_item_property, before_bye, extra_answers, item_words, note_item_declaration, note_item_response, prompt_block, status_note, tool_items, without_note_item, ScriptCtx, ToolItems, NOTE_EVENTS, NOTE_ITEM,
 };
 #[allow(unused_imports)]
 pub use resolve::{clashes, forbidden, kind_alongside, kind_of, open_codes, KindGuess};
-pub use state::Checklist;
+pub use state::{terms_complete, Checklist};

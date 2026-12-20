@@ -140,6 +140,10 @@ pub struct ItemState {
     /// owner gave before dialling is `owner` and agrees to nothing.
     #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
     pub(super) deposit_reply: Option<Val>,
+    /// `deposit` only: the payment terms the owner was last asked about on
+    /// this attempt. Their answer holds only while the terms heard are these.
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub(super) asked_terms: Option<Val>,
     /// What else the owner accepts ("7 to 8 is fine").
     #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
     pub range: Option<Val>,
@@ -170,6 +174,7 @@ impl Default for ItemState {
             owner: None,
             owner_from: String::new(),
             deposit_reply: None,
+            asked_terms: None,
             range: None,
             theirs: None,
             quote: String::new(),
@@ -210,6 +215,11 @@ impl ItemState {
     pub fn set_owner(&mut self, value: Val, from: &str) {
         if self.id == "deposit" {
             if from == "ask_owner" {
+                // The terms asked about stand for the ones heard when their
+                // words named none the program reads (plan §5.4).
+                if self.theirs.is_none() {
+                    self.theirs.clone_from(&self.asked_terms);
+                }
                 if self.theirs.is_some() && matches!(self.state, State::Heard | State::Asked | State::Decided) {
                     self.deposit_reply = Some(value);
                     self.state = State::Decided;
@@ -253,6 +263,7 @@ impl ItemState {
     /// it". The owner's values stay.
     fn begin_attempt(&mut self) {
         self.clear_deposit_reply();
+        self.asked_terms = None;
         self.reset_evidence();
         self.qid.clear();
         self.unanswered = false;
@@ -268,15 +279,16 @@ impl ItemState {
 
     /// Payment terms they said. Other terms than the ones the owner answered
     /// take the answer away: the owner is asked again. The same terms said
-    /// another way ([same_terms]) keep it; a mention without an amount after
-    /// one with an amount is other terms.
+    /// another way ([same_terms]) keep it, and keep the words that said them
+    /// whole (when to pay, a refund); a mention without an amount after one
+    /// with an amount is other terms.
     fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
         let same = self.theirs.as_ref().is_some_and(|t| same_terms(t, &terms));
         if !same {
             self.clear_deposit_reply();
         }
         let terms = match self.theirs.take() {
-            Some(old) if same && amount_of(&terms).is_none() => old,
+            Some(old) if same => old,
             _ => terms,
         };
         self.hear(terms, quote, seq);
@@ -299,6 +311,25 @@ impl ItemState {
     /// them was a yes.
     pub(super) fn agreed_terms(&self) -> Option<Val> {
         self.deposit_reply.as_ref().filter(|r| says_yes(r)).and(self.theirs.clone())
+    }
+
+    /// The payment terms heard now are other than the ones the owner was
+    /// last asked about: an answer to that question is for terms that no
+    /// longer stand.
+    pub fn terms_moved(&self) -> bool {
+        matches!((&self.asked_terms, &self.theirs), (Some(asked), Some(now)) if !same_terms(asked, now))
+    }
+
+    /// After their words are read again: terms asked about whose words the
+    /// program reads as none stay the terms heard, so the owner's answer to
+    /// them stands ([ItemState::restore_deposit_reply]).
+    pub(super) fn keep_asked_terms(&mut self) {
+        if self.theirs.is_none() && self.asked_terms.is_some() {
+            self.theirs.clone_from(&self.asked_terms);
+            if self.state == State::Open {
+                self.state = State::Heard;
+            }
+        }
     }
 
     /// The owner's answer to payment terms goes: a new attempt, other terms,
@@ -348,6 +379,7 @@ impl std::fmt::Debug for ItemState {
             .field("ty", &self.ty)
             .field("owner", &redacted(hide, &self.owner))
             .field("owner_from", &self.owner_from)
+            .field("asked_terms", &redacted(hide, &self.asked_terms))
             .field("range", &redacted(hide, &self.range))
             .field("theirs", &redacted(hide, &self.theirs))
             .field("quote", &redacted_text(hide, &self.quote))
@@ -374,6 +406,9 @@ fn redacted_text(hide: bool, text: &str) -> String {
 
 /// Graphemes of their words kept with an item.
 pub const QUOTE_MAX: usize = 80;
+
+/// Graphemes of their words kept with payment terms.
+pub const TERMS_MAX: usize = 400;
 
 /// A refused detail (card, code, ID) and when.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -567,24 +602,35 @@ impl Checklist {
     /// [Checklist::private_values] in them: a quote that carries one is not
     /// kept, nor is the value's text or norm that does (plan §14.0).
     pub(super) fn hear(&mut self, id: &str, value: Val, quote: &str, seq: u64) {
-        let (value, quote) = self.unprivate(value, quote);
+        let (value, quote) = self.unprivate(value, quote, QUOTE_MAX);
         if let Some(item) = self.item_mut(id) {
             item.hear(value, &quote, seq);
         }
     }
 
-    /// Payment terms they said, kept on `deposit` like [Checklist::hear].
+    /// Payment terms they said, kept on `deposit` like [Checklist::hear]; their
+    /// words whole up to [TERMS_MAX] (when to pay and what a cancellation
+    /// costs come last, plan §14.0 question 2).
     pub(super) fn deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
-        let (terms, quote) = self.unprivate(terms, quote);
+        let (terms, quote) = self.unprivate(terms, quote, TERMS_MAX);
         if let Some(item) = self.item_mut("deposit") {
             item.record_deposit_terms(terms, &quote, seq);
         }
     }
 
-    fn unprivate(&self, mut value: Val, quote: &str) -> (Val, String) {
+    /// The payment terms the owner is asked about now (`terms`, their words
+    /// when the program read none), kept with `deposit` for this attempt.
+    pub fn ask_terms(&mut self, terms: Val) {
+        let (terms, _) = self.unprivate(terms, "", TERMS_MAX);
+        if let Some(item) = self.item_mut("deposit") {
+            item.asked_terms = Some(terms);
+        }
+    }
+
+    fn unprivate(&self, mut value: Val, quote: &str, max: usize) -> (Val, String) {
         let private = self.private_values();
         redact_value(&mut value, &private);
-        value.text = crate::errands::take_graphemes(value.text.trim(), QUOTE_MAX);
+        value.text = crate::errands::take_graphemes(value.text.trim(), max);
         let quote = if carries_private(quote, &private) { String::new() } else { quote.to_string() };
         (value, quote)
     }
@@ -609,6 +655,15 @@ impl Checklist {
         if !self.warnings.iter().any(|w| w.code == code && w.item == item) {
             self.warnings.push(Warning { code: code.to_string(), item: item.to_string() });
         }
+    }
+
+    /// A refused detail ([Blocked]) once an attempt; true when it is new.
+    pub fn block(&mut self, code: &str, at: &str) -> bool {
+        if self.blocked.iter().any(|b| b.code == code) {
+            return false;
+        }
+        self.blocked.push(Blocked { code: code.to_string(), at: at.to_string() });
+        true
     }
 
     /// The time this attempt's call went out, RFC 3339 in the destination's
@@ -720,19 +775,50 @@ fn cents_of(terms: &Val) -> Option<u64> {
 }
 
 /// Payment terms said again are the same terms: the same amount to the cent
-/// (and currency, when both name one), or two mentions with no amount.
-/// Another amount, an amount where there was none, or a later mention whose
-/// amount was not read ("eighty dollars", "$80" said with the time) is new
-/// terms, and so is a kind of term the first did not name ("in full", "a
-/// cancellation fee", "a card on file"): the owner is asked again.
+/// (and currency, when the first named one), or two mentions with no amount.
+/// Another amount, an amount where there was none, a currency where there
+/// was none, or a later mention whose amount was not read ("eighty
+/// dollars", "$80" said with the time) is new terms, and so is a kind of
+/// term the first did not name ("in full", "a cancellation fee", "a card on
+/// file", "non-refundable"): the owner is asked again.
 pub(super) fn same_terms(heard: &Val, again: &Val) -> bool {
     let currency = |v: &Val| v.norm.get("currency").and_then(Value::as_str).map(str::to_ascii_uppercase);
+    // A currency named where there was none ("500" then "500 USD") is new terms;
+    // the same amount said again without one is not.
     let amount = match (cents_of(heard), cents_of(again)) {
         (None, None) => true,
-        (Some(a), Some(b)) => a == b && (currency(heard).is_none() || currency(again).is_none() || currency(heard) == currency(again)),
+        (Some(a), Some(b)) => {
+            a == b
+                && match (currency(heard), currency(again)) {
+                    (Some(x), Some(y)) => x == y,
+                    (None, Some(_)) => false,
+                    _ => true,
+                }
+        }
         _ => false,
     };
-    amount && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
+    // When to pay: a later mention that says it otherwise ("今天付款", then
+    // "明天中午前付款"), or says it where the first did not, is new terms; one
+    // that does not say it again leaves it as it was.
+    let when_same = match (pay_when_of(heard), pay_when_of(again)) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(a), Some(b)) => a == b,
+    };
+    amount && when_same && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
+}
+
+/// When payment terms say to pay ([super::evidence::pay_when]), None when they do not.
+fn pay_when_of(terms: &Val) -> Option<Vec<&str>> {
+    let when: Vec<&str> = terms.norm.get("when")?.as_array()?.iter().filter_map(Value::as_str).collect();
+    (!when.is_empty()).then_some(when)
+}
+
+/// Payment terms the owner can decide on (plan §14.0 question 2): how much
+/// and by when are said. Without either they are not asked: the AI asks
+/// them first, and an answer to such terms decides nothing.
+pub fn terms_complete(terms: &Val) -> bool {
+    cents_of(terms).is_some() && pay_when_of(terms).is_some()
 }
 
 /// The owner's answer to payment terms is a yes.

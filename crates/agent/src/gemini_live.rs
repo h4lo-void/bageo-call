@@ -4572,6 +4572,77 @@ fn delivered_questions<'a>(
     v
 }
 
+/// The bookkeeping of the questions to the owner the model no longer waits
+/// on ([`start_owner_ask`]).
+struct OwnerAsks<'a> {
+    waiting: &'a mut std::collections::HashSet<String>,
+    questions: &'a mut std::collections::HashMap<String, String>,
+    /// Kept with the ones the model dropped: its answer comes as a note.
+    dropped: &'a mut std::collections::HashSet<String>,
+    not_delivered: &'a mut std::collections::HashSet<String>,
+    /// The program's own questions: their item.
+    program: &'a mut std::collections::HashMap<String, String>,
+}
+
+/// A question to the owner off the model's call (plan §5.4): one that waits
+/// its `turn` behind another, or one the program asks itself (`program`:
+/// its item). It goes when the owner is free; that it reached them comes as
+/// [`ToolEvent::AskDelivered`], its answer as [`ToolEvent::Done`], which
+/// the model no longer waits on: a note. `asked`: the question as the
+/// still-asking notes name it.
+#[allow(clippy::too_many_arguments)]
+fn start_owner_ask(
+    e: &std::sync::Arc<crate::errands::CallHooks>,
+    args: Value,
+    turn: u64,
+    asked: String,
+    program: Option<String>,
+    gen: u32,
+    tx: &mpsc::UnboundedSender<ToolEvent>,
+    tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+    asks: &mut OwnerAsks<'_>,
+) {
+    let key = format!("owner-ask-{turn}");
+    asks.waiting.insert(key.clone());
+    asks.questions.insert(key.clone(), asked.clone());
+    asks.dropped.insert(key.clone());
+    asks.not_delivered.insert(key.clone());
+    if let Some(item) = program {
+        asks.program.insert(key.clone(), item);
+    }
+    let (e, tx) = (e.clone(), tx.clone());
+    tasks.retain(|h| !h.is_finished());
+    tasks.push(crate::call_snap::spawn_in_scope(async move {
+        let response = if e.ask_turn(turn).await {
+            let sent = e.ask_send(&args, crate::errands::ASK_WAIT);
+            e.ask_queue_leave(turn);
+            match sent {
+                Ok(ticket) => {
+                    if ticket.reached_owner() {
+                        let _ = tx.send(ToolEvent::AskDelivered { gen, key: key.clone(), id: key.clone() });
+                    }
+                    e.ask_wait_with_delivery(ticket, || {
+                        let _ = tx.send(ToolEvent::AskDelivered { gen, key: key.clone(), id: key.clone() });
+                    })
+                    .await
+                }
+                Err(_) => e.ask_unreached_response(&asked),
+            }
+        } else {
+            e.ask_unreached_response(&asked)
+        };
+        let _ = tx.send(ToolEvent::Done(ToolDone {
+            gen,
+            key: key.clone(),
+            id: key,
+            name: crate::errands::ASK_OWNER.to_string(),
+            response,
+            blocking: true,
+            after_speech: None,
+        }));
+    }));
+}
+
 /// The AI's words in a turn while a question it told the other side it is
 /// asking still waits (`told`), say it again or run on ([`crate::errands::waiting_turn_overrun`]):
 /// the rest of the turn is cut, once per turn (`cut`). Not a closing line: it
@@ -7079,6 +7150,13 @@ pub async fn run_session(
     let mut owner_answered: crate::errands::OwnerAnswered = None;
     // The question of each errand ask_owner call, by call.
     let mut ask_questions: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // An errand's checklist: questions the program asked the owner itself
+    // (its key, the item), with their own notes (plan §5.4).
+    let mut ask_program: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // An errand's ask_owner calls the same as a question not yet shown to the
+    // owner (sent and waiting for proof, or in line): no second question. They
+    // are answered with that one's news (its key: their keys and call ids).
+    let mut ask_alias: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -7741,6 +7819,7 @@ pub async fn run_session(
                             tool_open.clear();
                             tool_bg.clear();
                         }
+                        ask_alias.clear();
                         tool_answer_at = None;
                         // The new socket has no reply under way: nothing of the old one's
                         // turn is still streaming, muted, being cut or held back.
@@ -9221,13 +9300,92 @@ pub async fn run_session(
                                             }
                                             let question =
                                                 call.args.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+                                            // An errand's checklist (plan §5.4): a detail the owner
+                                            // gave is answered at once (an ID number once a call,
+                                            // never logged), one already with the owner is not
+                                            // asked twice, one behind another waits its turn.
+                                            let route = e.checklist_ask(&call.args);
+                                            // A question without an item the same as one with the
+                                            // owner now, or one sent and not yet shown to them, or
+                                            // one in line, is that one, not a second one in line.
+                                            let dup_of = if matches!(route.as_ref(), Some(crate::errands::checklist::AskRoute::Queued { item, .. }) if item == "other") {
+                                                ask_questions.iter()
+                                                    .filter(|(k, _)| ask_waiting.contains(*k))
+                                                    .find(|(_, q)| crate::errands::same_question(q, &question))
+                                                    .map(|(k, _)| k.clone())
+                                            } else {
+                                                None
+                                            };
+                                            if let Some(first) = dup_of.as_ref().filter(|k| ask_not_delivered.contains(*k)) {
+                                                // Its answer waits for that one's proof that the owner has it (plan §5.5).
+                                                model_turn_pending = true;
+                                                reply_clock.disarm();
+                                                tool_open.insert(key.clone());
+                                                ask_alias.entry(first.clone()).or_default().push((key.clone(), call.id.clone()));
+                                                info!("Gemini Live toolCall serial={serial} name={} id={key} — the same as {first}, not yet with the owner: one question", call.name);
+                                                continue;
+                                            }
+                                            let same_other = dup_of.is_some();
+                                            let at_once = match route.as_ref() {
+                                                _ if same_other => None,
+                                                Some(crate::errands::checklist::AskRoute::Answer(a)) => Some((a.response.clone(), true)),
+                                                Some(crate::errands::checklist::AskRoute::Same { response, .. }) => Some((response.clone(), false)),
+                                                Some(crate::errands::checklist::AskRoute::Queued { item, args, response }) => {
+                                                    let turn = e.ask_queue_join(item);
+                                                    start_owner_ask(
+                                                        &e,
+                                                        args.clone(),
+                                                        turn,
+                                                        question.clone(),
+                                                        None,
+                                                        live_gen,
+                                                        &tool_tx,
+                                                        &mut tool_tasks,
+                                                        &mut OwnerAsks {
+                                                            waiting: &mut ask_waiting,
+                                                            questions: &mut ask_questions,
+                                                            dropped: &mut ask_cancelled,
+                                                            not_delivered: &mut ask_not_delivered,
+                                                            program: &mut ask_program,
+                                                        },
+                                                    );
+                                                    Some((response.clone(), false))
+                                                }
+                                                _ => None,
+                                            };
+                                            if let Some((response, answered)) = at_once {
+                                                let msg = crate::errands::ask_response(&call.id, response, true);
+                                                match send_text_before_deadline(
+                                                    &mut sink,
+                                                    msg.to_string(),
+                                                    now + API_SEND_TIMEOUT,
+                                                    "gemini toolResponse send",
+                                                )
+                                                .await
+                                                {
+                                                    Ok(()) => {
+                                                        if answered {
+                                                            ask_answer_in = Some(tokio::time::Instant::now());
+                                                        }
+                                                        info!("Gemini Live toolCall serial={serial} name={} id={key} — answered by the errand checklist", call.name)
+                                                    }
+                                                    Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
+                                                }
+                                                continue;
+                                            }
                                             // Asked again: answered from what the owner said or
                                             // is still being asked, not asked twice.
                                             let waiting = ask_questions.iter()
                                                 .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
                                                 .map(|(_, q)| q);
-                                            let again =
-                                                crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question);
+                                            // A checklist item to the owner was matched by item
+                                            // already (a deposit on new terms replaces the old question).
+                                            let by_item = matches!(route, Some(crate::errands::checklist::AskRoute::ToOwner { .. }));
+                                            let again = if by_item {
+                                                None
+                                            } else {
+                                                crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question)
+                                            };
                                             if let Some((response, why)) = again {
                                                 let msg = crate::errands::ask_response(&call.id, response, true);
                                                 match send_text_before_deadline(
@@ -9249,7 +9407,12 @@ pub async fn run_session(
                                                 }
                                                 continue;
                                             }
-                                            let ticket = match e.ask_send(&call.args, crate::errands::ASK_WAIT) {
+                                            // A checklist item goes with the owner's fixed question.
+                                            let args = match route {
+                                                Some(crate::errands::checklist::AskRoute::ToOwner { args, .. }) => args,
+                                                _ => call.args.clone(),
+                                            };
+                                            let ticket = match e.ask_send(&args, crate::errands::ASK_WAIT) {
                                                 Ok(t) => t,
                                                 Err(refused) => {
                                                     let msg = crate::errands::ask_response(&call.id, refused, true);
@@ -10574,6 +10737,31 @@ pub async fn run_session(
                                         info!(
                                             "Gemini Live new model turn after caller serial={serial} (clear recap STT window)"
                                         );
+                                        // An errand's checklist: their turn asked for a detail the
+                                        // owner did not give. The program asks the owner now, not
+                                        // waiting for the AI (plan §5.4); not to a recording.
+                                        if let Some(e) = errand.as_ref().filter(|e| e.checklist_on() && errand_menu_since.is_none() && errand_vm_at.is_none()) {
+                                            if let Some((args, turn, asked)) = e.checklist_their_ask(&caller_turn) {
+                                                let item = args.get("item").and_then(Value::as_str).unwrap_or("other").to_string();
+                                                start_owner_ask(
+                                                    e,
+                                                    args,
+                                                    turn,
+                                                    asked,
+                                                    Some(item),
+                                                    live_gen,
+                                                    &tool_tx,
+                                                    &mut tool_tasks,
+                                                    &mut OwnerAsks {
+                                                        waiting: &mut ask_waiting,
+                                                        questions: &mut ask_questions,
+                                                        dropped: &mut ask_cancelled,
+                                                        not_delivered: &mut ask_not_delivered,
+                                                        program: &mut ask_program,
+                                                    },
+                                                );
+                                            }
+                                        }
                                         // The caller's turn is over. A look put off until now (they
                                         // had only said who they were, the answer was unsure or did
                                         // not come) goes again; a look still under way saw only
@@ -10929,6 +11117,54 @@ pub async fn run_session(
                                             ),
                                         }
                                     }
+                                    // An errand's checklist after the AI's turn (plan §5.6): a
+                                    // number the owner never gave, an answer for the owner, the
+                                    // AI asking them for the owner's detail. Found after the
+                                    // words are out: a note for its next turn, or the owner is
+                                    // asked. Not to a recording, nor once they said goodbye.
+                                    let checks = errand
+                                        .as_ref()
+                                        .filter(|e| e.checklist_on() && errand_menu_since.is_none() && errand_vm_at.is_none() && !bye_meanwhile)
+                                        .map(|e| (e.clone(), e.checklist_after_ai_turn()));
+                                    if let Some((e, nudges)) = checks {
+                                        for nudge in nudges {
+                                            match nudge {
+                                                crate::errands::checklist::Nudge::Note(note) => {
+                                                    if let Err(err) = send_text_before_deadline(
+                                                        &mut sink,
+                                                        note,
+                                                        tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                                                        "gemini errand checklist note send",
+                                                    )
+                                                    .await
+                                                    {
+                                                        warn!("Gemini Live errand checklist note send failed serial={serial}: {err:#}");
+                                                    }
+                                                }
+                                                crate::errands::checklist::Nudge::AutoAsk { item } => {
+                                                    if let Some((args, turn, asked)) = e.checklist_auto_ask(&item, None) {
+                                                        start_owner_ask(
+                                                            &e,
+                                                            args,
+                                                            turn,
+                                                            asked,
+                                                            Some(item),
+                                                            live_gen,
+                                                            &tool_tx,
+                                                            &mut tool_tasks,
+                                                            &mut OwnerAsks {
+                                                                waiting: &mut ask_waiting,
+                                                                questions: &mut ask_questions,
+                                                                dropped: &mut ask_cancelled,
+                                                                not_delivered: &mut ask_not_delivered,
+                                                                program: &mut ask_program,
+                                                            },
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));
                                     pcm_at_turn_start = downlink_pcm_bytes;
                                     if cb_once {
@@ -11243,9 +11479,33 @@ pub async fn run_session(
                         if gen != live_gen || !ask_waiting.contains(&key) {
                             continue;
                         }
+                        // The same question asked again before this one was with the owner: its news too.
+                        for (dup_key, dup_id) in ask_alias.remove(&key).unwrap_or_default() {
+                            if tool_open.remove(&dup_key) {
+                                let msg = crate::errands::ask_response(&dup_id, crate::errands::ask_sent_response(), true);
+                                if let Err(e) = send_text_before_deadline(&mut sink, msg.to_string(), tokio::time::Instant::now() + API_SEND_TIMEOUT, "gemini toolResponse send").await {
+                                    warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}");
+                                }
+                            }
+                        }
                         ask_told = false;
                         ask_note_owed = true;
-                        if ask_cancelled.contains(&key) {
+                        // The program's own question is with the owner now: the AI may say so (plan §5.4).
+                        let program_note = ask_program.get(&key).and_then(|item| errand.as_ref().and_then(|e| e.checklist_auto_note(item, true)));
+                        if let Some(note) = program_note {
+                            match send_text_before_deadline(
+                                &mut sink,
+                                note,
+                                tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                                "gemini errand checklist asked note send",
+                            ).await {
+                                Ok(()) => {
+                                    still_asking_at_eou = local_eou_sent;
+                                    info!(id = key.as_str(), "Gemini Live errand checklist: the program's question reached the owner");
+                                }
+                                Err(_) => warn!(id = key.as_str(), "Gemini Live errand checklist asked note send failed"),
+                            }
+                        } else if ask_cancelled.contains(&key) {
                             let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
                             if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, &mut still_asking_reminders).await {
                                 still_asking_at_eou = local_eou_sent;
@@ -11271,6 +11531,15 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                // The same question asked again that never reached the owner: that one's answer is its too.
+                for (dup_key, dup_id) in ask_alias.remove(&done.key).unwrap_or_default() {
+                    if done.gen == live_gen && tool_open.remove(&dup_key) {
+                        let msg = crate::errands::ask_response(&dup_id, done.response.clone(), true);
+                        if let Err(e) = send_text_before_deadline(&mut sink, msg.to_string(), tokio::time::Instant::now() + API_SEND_TIMEOUT, "gemini toolResponse send").await {
+                            warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}");
+                        }
+                    }
+                }
                 let open = if done.blocking {
                     tool_open.remove(&done.key)
                 } else {
@@ -11293,6 +11562,23 @@ pub async fn run_session(
                             "Gemini Live errand question asked again serial={serial} id={} — no note for the older one",
                             done.key
                         );
+                        continue;
+                    }
+                    // The program's own question, no answer: the AI says nobody is asked (plan §5.4).
+                    let program = ask_program.remove(&done.key);
+                    let unanswered = !done.response.get("answer").is_some_and(Value::is_string);
+                    if let Some(note) = program.filter(|_| unanswered).and_then(|item| errand.as_ref().and_then(|e| e.checklist_auto_note(&item, false))) {
+                        match send_text_before_deadline(
+                            &mut sink,
+                            note,
+                            tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                            "gemini errand checklist unreached note send",
+                        )
+                        .await
+                        {
+                            Ok(()) => info!("Gemini Live errand checklist: the program's question was not answered serial={serial} id={}", done.key),
+                            Err(e) => warn!("Gemini Live errand checklist unreached note send failed serial={serial}: {e:#}"),
+                        }
                         continue;
                     }
                     // The model dropped the call (the other side spoke over the
