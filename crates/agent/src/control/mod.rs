@@ -1221,7 +1221,7 @@ impl Controller {
             number,
             &home,
             lang,
-            &String::new(),
+            "",
             None,
         )?;
         let offer = offer_of(lang, &view, &built);

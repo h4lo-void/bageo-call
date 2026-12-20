@@ -1146,7 +1146,7 @@ async fn checklist_reply_note_does_not_clear_the_gate_and_asks_once() {
     let second = c.handle(&reply_owner("還是靠窗")).await.unwrap();
     assert!(!second.text.contains(chat_head("ck_card_again").trim()), "no third ask: {}", second.text);
     let saved = rig.state.errands.list().into_iter().find(|e| e.number == number).unwrap_or_else(|| panic!("{}", second.text));
-    assert!(saved.answers.get("time").is_none(), "note did not fill time: {:?}", saved.answers);
+    assert!(!saved.answers.contains_key("time"), "note did not fill time: {:?}", saved.answers);
     assert!(saved.answers.get("note").is_some_and(|n| n.contains("靠窗")));
     assert!(saved.checklist.is_some(), "skipped items stay on the snapshot");
     let open = saved.checklist.unwrap().items.iter().any(|i| i.id == "time" && i.owner.is_none());
