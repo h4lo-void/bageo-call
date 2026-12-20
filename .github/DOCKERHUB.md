@@ -7,11 +7,12 @@
 ## What it does
 
 - **Answers calls.** It lets the phone ring once (3 seconds by default), then picks up in the answer style you chose. It hangs up when the other person says goodbye. You get a summary after every call.
-- **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing. "Longest such call" is 30 minutes by default (3 to 360). A bank check, a clinic, a courier or family should not be stalled.
+- **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing. "Longest such call" is 30 minutes by default (3 to 360).
 - **Places calls for you.** Write what needs doing. If it is not sure, it asks you on screen. It does not agree on its own.
 - **Answers in the caller's language.** Only languages the voice model officially supports. The console has 9 built in. The phone app has 72. [How many, and Cantonese](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 - **32 notification services.** Telegram, LINE, Discord, email, and more. You can add up to 30 channels. Each message goes to every channel that is on.
-- **Urgent calls and appointments.** "Forward to your phone" is under "Settings" → "How it answers". "Appointments" is under "Settings" → "Summary & calendar", and stays off until you turn it on.
+- **Passes urgent calls to you.** You choose who can be forwarded to your phone ("Settings" → "How it answers" → "Forward to your phone").
+- **Takes appointments.** A caller who wants a time lands under "To do". You accept or decline, and Bageo texts or calls them back. Off by default: set "Appointments" under "Settings" → "Summary & calendar".
 - **Your data stays on your disk.** Recordings, transcripts and settings are plain files in this container's volume. Backups can run on a schedule, and can be encrypted. There is no account with us.
 
 ![Live call screen with the transcript](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/en-live-call.webp)
@@ -69,8 +70,9 @@ docker run -d --name bageo-call --restart unless-stopped \
    1. Open "System". Under "Pair a phone by IP address", press "Get a pairing code". The code is good for 10 minutes, and works once.
    2. In the Bageo app, tap "Connect by IP address". Enter this host's address and the code, for example `192.168.1.20:8787`.
    3. Only port 8787 is needed. If you publish another host port (`-p 9000:8787`), type that port in the app. The phone and this host must be on the same network.
-4. An unencrypted `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused. `-e PHONE_WIFI_ALLOW_PLAIN=true` allows it again, but then anyone on your network can read that password and connect as your phone.
-5. Call this number from another phone.
+4. Call this number from another phone.
+
+Pairing with a code keeps the connection encrypted. An unencrypted `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused. `-e PHONE_WIFI_ALLOW_PLAIN=true` allows it again, but then anyone on your network can read that password and connect as your phone.
 
 Or with Docker Compose. This snippet uses the ready-made image. In the repo, delete `build:` from `docker-compose.yml`, set `image` to `bageo/bageo-call:latest` (or `ghcr.io/h4lo-void/bageo-call:latest`), then run `docker compose up -d`.
 
@@ -93,8 +95,6 @@ services:
 volumes:
   calls_data:
 ```
-
-The service name `agent`, the volume `calls_data`, and the container name `bageo-call` match `docker-compose.yml`.
 
 ## Settings for the container
 
@@ -141,7 +141,8 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 - **AI 代打。** 寫清楚要辦的事。拿不準會在畫面上問你，不會自己答應。
 - **照對方的語言回。** 只用語音模型官方支援的語言。控制台內建 9 種，手機 App 內建 72 種。
 - **32 種通知管道。** 掛斷後送摘要。最多可加 30 個管道。
-- **急事和預約。** 「轉接到你的手機」在「設定」→「接聽方式」。「行程預約」在「設定」→「摘要與行事曆」，要自己打開。
+- **急事轉給你。** 誰可以轉接由你決定（「設定」→「接聽方式」→「轉接到你的手機」）。
+- **幫你收預約。** 想約時間的來電會進「待處理事項」，由你按「同意」或「不同意」，Bageo 再傳簡訊或回電告訴對方。預設關閉，在「設定」→「摘要與行事曆」的「行程預約」打開。
 - **資料在你的磁碟上。** 沒有帳號。
 
 ![通話中的畫面，有逐字稿。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/zh-TW-live-call.webp)
