@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! The checklist kept in an errand: one state per item, the owner's value and
+//! theirs kept apart. Nothing in the call path reads this yet.
+//!
+//! [State::Confirmed] is reached only through [ItemState::confirm], which
+//! takes an [evidence::Proof](super::evidence::Proof). Only the evidence rules
+//! make one, so a model report can take an item no further than
+//! [State::Heard].
+//!
+//! A value that does not read back (an unknown state, role or type in a saved
+//! errand) reads as the most careful one instead of failing the whole errand.
+
+use serde::de::Deserializer;
+use serde::ser::Serializer;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::evidence::Proof;
+use super::parse::Val;
+use super::{DoneRule, Need, Resolved, Role, Share, ValueType};
+
+/// Format version of [Checklist].
+pub const SCHEMA: u32 = 1;
+
+/// Warning code: the AI itself offered, and the other side took, something
+/// outside what the owner allowed.
+pub const AI_OUT_OF_RANGE: &str = "ai_out_of_range";
+
+/// Model reports kept per attempt, at most.
+const NOTES_MAX: usize = 200;
+
+/// Where an item stands (plan §3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum State {
+    #[default]
+    Open,
+    /// A detail to give, and the owner gave it.
+    Given,
+    /// The AI said the owner's value.
+    Told,
+    /// Sent to the owner as a question.
+    Asked,
+    /// The owner decided.
+    Decided,
+    /// They said it; not confirmed.
+    Heard,
+    /// Only the evidence rules set this.
+    Confirmed,
+    /// They said no or that they are full.
+    Declined,
+    NotNeeded,
+}
+
+impl State {
+    /// Whether `self` may move to `to` (plan §3.6). Staying put is allowed.
+    /// Nothing moves back to [State::Open]: that is [ItemState::reset_evidence].
+    pub fn may_become(self, to: State) -> bool {
+        use State::*;
+        if self == to {
+            return true;
+        }
+        match (self, to) {
+            (_, Open) => false,
+            (Open, _) => true,
+            (Given, Told) => true,
+            (Asked, Given | Decided) => true,
+            (Heard, Confirmed | Declined) => true,
+            (Confirmed, Heard | Declined) => true,
+            (Declined, Heard | Confirmed) => true,
+            _ => false,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            State::Open => "open",
+            State::Given => "given",
+            State::Told => "told",
+            State::Asked => "asked",
+            State::Decided => "decided",
+            State::Heard => "heard",
+            State::Confirmed => "confirmed",
+            State::Declined => "declined",
+            State::NotNeeded => "not_needed",
+        }
+    }
+
+    /// An unknown name is [State::Open]: never read back as confirmed.
+    pub fn from_name(s: &str) -> State {
+        match s {
+            "given" => State::Given,
+            "told" => State::Told,
+            "asked" => State::Asked,
+            "decided" => State::Decided,
+            "heard" => State::Heard,
+            "confirmed" => State::Confirmed,
+            "declined" => State::Declined,
+            "not_needed" => State::NotNeeded,
+            _ => State::Open,
+        }
+    }
+}
+
+impl Serialize for State {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for State {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(State::from_name(&String::deserialize(d)?))
+    }
+}
+
+/// One item of the checklist of one attempt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItemState {
+    pub id: String,
+    #[serde(with = "role_name")]
+    pub role: Role,
+    #[serde(with = "need_name")]
+    pub need: Need,
+    #[serde(with = "share_name")]
+    pub share: Share,
+    #[serde(with = "type_name")]
+    pub ty: ValueType,
+    /// The owner's value: the task, answers before dialling, an answer or a
+    /// word during the call.
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Val>,
+    /// `task`, `answers`, `ask_owner`, `say` or `earlier`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub owner_from: String,
+    /// What else the owner accepts ("7 to 8 is fine").
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub range: Option<Val>,
+    /// What they said.
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub theirs: Option<Val>,
+    /// Their words, and the number of the line they start on in this attempt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub quote: String,
+    pub quote_seq: u64,
+    pub state: State,
+    /// The question sent to the owner.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub qid: String,
+    pub unanswered: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub at: String,
+}
+
+impl Default for ItemState {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            role: Role::Get,
+            need: Need::Optional,
+            share: Share::EachTime,
+            ty: ValueType::Text,
+            owner: None,
+            owner_from: String::new(),
+            range: None,
+            theirs: None,
+            quote: String::new(),
+            quote_seq: 0,
+            state: State::Open,
+            qid: String::new(),
+            unanswered: false,
+            at: String::new(),
+        }
+    }
+}
+
+impl ItemState {
+    /// Move to `to` when §3.6 allows it. [State::Confirmed] is refused here:
+    /// that takes [ItemState::confirm]. False when nothing changed.
+    pub fn go(&mut self, to: State) -> bool {
+        if to == State::Confirmed || !self.state.may_become(to) {
+            return false;
+        }
+        self.state = to;
+        true
+    }
+
+    /// Confirmed, on the evidence rules' word.
+    pub fn confirm(&mut self, _proof: &Proof) -> bool {
+        if !self.state.may_become(State::Confirmed) {
+            return false;
+        }
+        self.state = State::Confirmed;
+        true
+    }
+
+    /// The owner's value. A detail to give becomes [State::Given], a choice the
+    /// owner makes becomes [State::Decided]; a request keeps its state until
+    /// they answer it.
+    pub fn set_owner(&mut self, value: Val, from: &str) {
+        self.owner = Some(value);
+        self.owner_from = from.to_string();
+        let to = match self.role {
+            Role::Give => State::Given,
+            Role::Decide => State::Decided,
+            Role::Request | Role::Get => return,
+        };
+        self.go(to);
+    }
+
+    /// Back to where the owner's side left it, before the call's words are read
+    /// again: what they said, and anything heard, confirmed or declined, goes.
+    pub fn reset_evidence(&mut self) {
+        if matches!(self.state, State::Heard | State::Confirmed | State::Declined) {
+            self.state = if self.role == Role::Give && self.owner.is_some() { State::Given } else { State::Open };
+        }
+        self.theirs = None;
+        self.quote.clear();
+        self.quote_seq = 0;
+    }
+
+    /// Their value, words and line.
+    pub fn hear(&mut self, theirs: Val, quote: &str, seq: u64) {
+        self.theirs = Some(theirs);
+        self.quote = crate::errands::take_graphemes(quote.trim(), QUOTE_MAX);
+        self.quote_seq = seq;
+    }
+}
+
+/// Graphemes of their words kept with an item.
+pub const QUOTE_MAX: usize = 80;
+
+/// A refused detail (card, code, ID) and when.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Blocked {
+    /// `blocked_card`, `blocked_code` or `blocked_id`.
+    pub code: String,
+    pub at: String,
+}
+
+/// Something the owner should see with the result.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Warning {
+    /// `ai_number`, `ai_answered`, `role_swap` or `ai_out_of_range`.
+    pub code: String,
+    pub item: String,
+}
+
+/// One `note_item` report from the model, kept so the evidence can be read
+/// again with it at the end of the call.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub attempt: u32,
+    pub item: String,
+    /// `they_agreed`, `they_declined`, `they_said`, `they_offered`,
+    /// `they_asked` or `i_gave`.
+    pub event: String,
+    pub value: String,
+    pub norm: String,
+    pub their_words: String,
+}
+
+/// An earlier attempt's items, kept when a new attempt starts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AttemptSummary {
+    pub attempt: u32,
+    pub items: Vec<ItemState>,
+    pub warnings: Vec<Warning>,
+}
+
+/// The checklist of one errand, frozen when it is made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Checklist {
+    pub schema: u32,
+    /// `place.action`.
+    pub spec: String,
+    pub spec_version: u64,
+    pub region: String,
+    pub overlay_version: u64,
+    pub overlay_derived: bool,
+    #[serde(with = "done_rule")]
+    pub done: DoneRule,
+    /// When the owner's values were frozen, RFC 3339 in the destination's
+    /// clock: the today a relative day ("明天", "後天") is counted from.
+    pub owner_frozen_at: String,
+    pub attempt: u32,
+    pub items: Vec<ItemState>,
+    pub blocked: Vec<Blocked>,
+    pub warnings: Vec<Warning>,
+    pub past: Vec<AttemptSummary>,
+    pub notes: Vec<Note>,
+}
+
+impl Default for Checklist {
+    fn default() -> Self {
+        Self {
+            schema: SCHEMA,
+            spec: String::new(),
+            spec_version: 0,
+            region: String::new(),
+            overlay_version: 0,
+            overlay_derived: false,
+            done: empty_done(),
+            owner_frozen_at: String::new(),
+            attempt: 0,
+            items: Vec::new(),
+            blocked: Vec::new(),
+            warnings: Vec::new(),
+            past: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
+fn empty_done() -> DoneRule {
+    DoneRule { accept: Vec::new(), heard: Vec::new(), or_heard: Vec::new(), calendar: false }
+}
+
+impl Checklist {
+    /// Every item of `r`, open, with no owner values yet.
+    pub fn from_spec(r: &Resolved) -> Self {
+        let items = r
+            .items
+            .iter()
+            .map(|i| ItemState { id: i.id.clone(), role: i.role, need: i.need, share: i.share, ty: i.ty, ..ItemState::default() })
+            .collect();
+        Self {
+            spec: format!("{}.{}", r.spec.place, r.spec.action),
+            spec_version: r.version,
+            done: r.done.clone(),
+            attempt: 1,
+            items,
+            ..Self::default()
+        }
+    }
+
+    pub fn item(&self, id: &str) -> Option<&ItemState> {
+        self.items.iter().find(|i| i.id == id)
+    }
+
+    pub fn item_mut(&mut self, id: &str) -> Option<&mut ItemState> {
+        self.items.iter_mut().find(|i| i.id == id)
+    }
+
+    /// The item their yes is kept on: `accepted`, else `cancel_ok`, else `held`.
+    pub fn commit_item(&self) -> Option<&str> {
+        ["accepted", "cancel_ok", "held"].into_iter().find(|id| self.item(id).is_some())
+    }
+
+    /// A detail given only for this errand (`each_time`, plan §14.0) or an ID
+    /// number: no report on it keeps its words.
+    pub fn private_item(&self, id: &str) -> bool {
+        id == "id_number" || self.item(id).is_some_and(|i| i.share == Share::EachTime)
+    }
+
+    /// The owner's values of the [Checklist::private_item]s, folded to
+    /// lower-case letters and digits; short ones are left out.
+    fn private_values(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|i| self.private_item(&i.id))
+            .filter_map(|i| i.owner.as_ref())
+            .flat_map(|v| [v.text.clone(), v.norm.as_str().map(str::to_string).unwrap_or_default()])
+            .map(|s| fold_private(&s))
+            .filter(|s| s.chars().count() >= 4)
+            .collect()
+    }
+
+    /// Keeps a model report of this attempt. One of another attempt is dropped.
+    /// A report on a [Checklist::private_item], or one whose words carry such
+    /// an item's value under another item, is kept without its value and
+    /// words: `notes` is saved with the errand as it is.
+    pub fn keep_note(&mut self, mut note: Note) -> bool {
+        if note.attempt != self.attempt || self.notes.len() >= NOTES_MAX {
+            return false;
+        }
+        let private = self.private_values();
+        let leaks = [&note.value, &note.norm, &note.their_words].iter().any(|s| {
+            let f = fold_private(s);
+            private.iter().any(|p| f.contains(p.as_str()))
+        });
+        if leaks || self.private_item(&note.item) {
+            note.value.clear();
+            note.norm.clear();
+            note.their_words.clear();
+        }
+        self.notes.push(note);
+        true
+    }
+
+    /// Adds a warning once.
+    pub fn warn(&mut self, code: &str, item: &str) {
+        if !self.warnings.iter().any(|w| w.code == code && w.item == item) {
+            self.warnings.push(Warning { code: code.to_string(), item: item.to_string() });
+        }
+    }
+}
+
+fn fold_private(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+// ---------------------------------------------------------------- names in the saved errand
+
+fn role_str(r: Role) -> &'static str {
+    match r {
+        Role::Request => "request",
+        Role::Give => "give",
+        Role::Get => "get",
+        Role::Decide => "decide",
+    }
+}
+
+fn need_str(n: Need) -> &'static str {
+    match n {
+        Need::BeforeDial => "before_dial",
+        Need::Required => "required",
+        Need::IfAsked => "if_asked",
+        Need::Optional => "optional",
+    }
+}
+
+fn type_str(t: ValueType) -> &'static str {
+    match t {
+        ValueType::Date => "date",
+        ValueType::Time => "time",
+        ValueType::Datetime => "datetime",
+        ValueType::TimeRange => "time_range",
+        ValueType::CheckinOut => "checkin_out",
+        ValueType::Count => "count",
+        ValueType::Party => "party",
+        ValueType::Money => "money",
+        ValueType::Phone => "phone",
+        ValueType::Name => "name",
+        ValueType::Text => "text",
+        ValueType::Choice => "choice",
+        ValueType::Bool => "bool",
+        ValueType::Ref => "ref",
+        ValueType::Address => "address",
+        ValueType::Email => "email",
+        ValueType::Place => "place",
+    }
+}
+
+const TYPES: [ValueType; 17] = [
+    ValueType::Date,
+    ValueType::Time,
+    ValueType::Datetime,
+    ValueType::TimeRange,
+    ValueType::CheckinOut,
+    ValueType::Count,
+    ValueType::Party,
+    ValueType::Money,
+    ValueType::Phone,
+    ValueType::Name,
+    ValueType::Text,
+    ValueType::Choice,
+    ValueType::Bool,
+    ValueType::Ref,
+    ValueType::Address,
+    ValueType::Email,
+    ValueType::Place,
+];
+
+mod role_name {
+    use super::*;
+    pub fn serialize<S: Serializer>(r: &Role, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(role_str(*r))
+    }
+    /// Unknown: `get`, a role the AI never says anything for.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Role, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok([Role::Request, Role::Give, Role::Get, Role::Decide].into_iter().find(|r| role_str(*r) == s).unwrap_or(Role::Get))
+    }
+}
+
+mod need_name {
+    use super::*;
+    pub fn serialize<S: Serializer>(n: &Need, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(need_str(*n))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Need, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok([Need::BeforeDial, Need::Required, Need::IfAsked, Need::Optional].into_iter().find(|n| need_str(*n) == s).unwrap_or(Need::Optional))
+    }
+}
+
+mod share_name {
+    use super::*;
+    pub fn serialize<S: Serializer>(v: &Share, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match v {
+            Share::Normal => "normal",
+            Share::EachTime => "each_time",
+        })
+    }
+    /// Unknown: `each_time`, the one that is not said unless given this time.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Share, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(if s == "normal" { Share::Normal } else { Share::EachTime })
+    }
+}
+
+mod type_name {
+    use super::*;
+    pub fn serialize<S: Serializer>(t: &ValueType, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(type_str(*t))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<ValueType, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(TYPES.into_iter().find(|t| type_str(*t) == s).unwrap_or(ValueType::Text))
+    }
+}
+
+mod opt_val {
+    use super::*;
+
+    #[derive(Serialize, Deserialize, Default)]
+    #[serde(default)]
+    struct Raw {
+        text: String,
+        norm: Value,
+    }
+
+    pub fn serialize<S: Serializer>(v: &Option<Val>, s: S) -> Result<S::Ok, S::Error> {
+        v.as_ref().map(|v| Raw { text: v.text.clone(), norm: v.norm.clone() }).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Val>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| Val { text: r.text, norm: r.norm }))
+    }
+}
+
+mod done_rule {
+    use super::*;
+
+    #[derive(Serialize, Deserialize, Default)]
+    #[serde(default)]
+    struct Raw {
+        accept: Vec<Vec<String>>,
+        heard: Vec<String>,
+        or_heard: Vec<String>,
+        calendar: bool,
+    }
+
+    pub fn serialize<S: Serializer>(d: &DoneRule, s: S) -> Result<S::Ok, S::Error> {
+        Raw { accept: d.accept.clone(), heard: d.heard.clone(), or_heard: d.or_heard.clone(), calendar: d.calendar }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DoneRule, D::Error> {
+        let r = Raw::deserialize(d)?;
+        Ok(DoneRule { accept: r.accept, heard: r.heard, or_heard: r.or_heard, calendar: r.calendar })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ALL: [State; 9] =
+        [State::Open, State::Given, State::Told, State::Asked, State::Decided, State::Heard, State::Confirmed, State::Declined, State::NotNeeded];
+
+    fn book() -> Checklist {
+        Checklist::from_spec(&super::super::spec(super::super::SpecId { place: "restaurant", action: "book" }).expect("restaurant.book"))
+    }
+
+    fn val(text: &str, norm: Value) -> Val {
+        Val { text: text.into(), norm }
+    }
+
+    #[test]
+    fn checklist_state_transitions_follow_the_table() {
+        use State::*;
+        let allowed: &[(State, &[State])] = &[
+            (Open, &[Given, Told, Asked, Decided, Heard, Confirmed, Declined, NotNeeded]),
+            (Given, &[Told]),
+            (Told, &[]),
+            (Asked, &[Given, Decided]),
+            (Decided, &[]),
+            (Heard, &[Confirmed, Declined]),
+            (Confirmed, &[Heard, Declined]),
+            (Declined, &[Heard, Confirmed]),
+            (NotNeeded, &[]),
+        ];
+        for (from, to) in allowed {
+            for s in ALL {
+                let want = s == *from || to.contains(&s);
+                assert_eq!(from.may_become(s), want, "{} -> {}", from.name(), s.name());
+            }
+        }
+    }
+
+    #[test]
+    fn checklist_state_go_never_confirms() {
+        for from in ALL {
+            let mut i = ItemState { id: "time".into(), role: Role::Request, state: from, ..ItemState::default() };
+            assert!(!i.go(State::Confirmed), "{}", from.name());
+            assert_eq!(i.state, from);
+        }
+        let mut i = ItemState { id: "accepted".into(), role: Role::Get, ..ItemState::default() };
+        assert!(i.go(State::Heard));
+        assert!(!i.go(State::Open));
+        assert!(i.go(State::Declined));
+        assert!(i.go(State::Heard));
+        assert_eq!(i.state, State::Heard);
+    }
+
+    #[test]
+    fn checklist_state_owner_values_set_given_and_decided() {
+        let mut c = book();
+        c.item_mut("name").unwrap().set_owner(val("Wang", json!({"text": "Wang"})), "answers");
+        c.item_mut("waitlist").unwrap().set_owner(val("no", json!("no")), "answers");
+        c.item_mut("time").unwrap().set_owner(val("19:00", json!({"local": "2026-12-16T19:00", "tz": null})), "task");
+        assert_eq!(c.item("name").unwrap().state, State::Given);
+        assert_eq!(c.item("waitlist").unwrap().state, State::Decided);
+        assert_eq!(c.item("time").unwrap().state, State::Open);
+        let name = c.item_mut("name").unwrap();
+        assert!(name.go(State::Told));
+        assert!(!name.go(State::Given));
+        assert_eq!(c.commit_item(), Some("accepted"));
+    }
+
+    #[test]
+    fn checklist_state_reset_keeps_the_owner_side() {
+        let mut c = book();
+        let name = c.item_mut("name").unwrap();
+        name.set_owner(val("Wang", json!({"text": "Wang"})), "task");
+        name.state = State::Heard;
+        name.hear(val("Lee", Value::Null), "Lee", 3);
+        name.reset_evidence();
+        assert_eq!(name.state, State::Given);
+        assert!(name.theirs.is_none() && name.quote.is_empty() && name.quote_seq == 0);
+        let party = c.item_mut("party").unwrap();
+        party.state = State::Declined;
+        party.reset_evidence();
+        assert_eq!(party.state, State::Open);
+        let deposit = c.item_mut("deposit").unwrap();
+        deposit.state = State::Asked;
+        deposit.qid = "q1".into();
+        deposit.reset_evidence();
+        assert_eq!((deposit.state, deposit.qid.as_str()), (State::Asked, "q1"));
+    }
+
+    #[test]
+    fn checklist_state_round_trips_and_reads_unknown_names_carefully() {
+        let mut c = book();
+        c.item_mut("time").unwrap().set_owner(val("明天 19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
+        c.item_mut("accepted").unwrap().state = State::Heard;
+        c.warn(AI_OUT_OF_RANGE, "time");
+        c.warn(AI_OUT_OF_RANGE, "time");
+        assert_eq!(c.warnings.len(), 1);
+        let text = serde_json::to_string(&c).unwrap();
+        let back: Checklist = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, c);
+        let odd = json!({"items": [{"id": "x", "role": "boss", "need": "?", "share": "?", "ty": "?", "state": "very_confirmed"}]});
+        let read: Checklist = serde_json::from_value(odd).unwrap();
+        let x = &read.items[0];
+        assert_eq!((x.role, x.need, x.share, x.ty, x.state), (Role::Get, Need::Optional, Share::EachTime, ValueType::Text, State::Open));
+        assert_eq!(read.schema, SCHEMA);
+        let empty: Checklist = serde_json::from_str("{}").unwrap();
+        assert!(empty.items.is_empty() && empty.done.accept.is_empty());
+    }
+
+    #[test]
+    fn checklist_state_notes_of_another_attempt_are_dropped() {
+        let mut c = book();
+        assert!(c.keep_note(Note { attempt: 1, item: "booking_ref".into(), event: "they_said".into(), ..Note::default() }));
+        assert!(!c.keep_note(Note { attempt: 2, item: "booking_ref".into(), event: "they_said".into(), ..Note::default() }));
+        assert_eq!(c.notes.len(), 1);
+    }
+
+    #[test]
+    fn checklist_state_notes_keep_no_private_words() {
+        let mut c = book();
+        c.items.push(ItemState { id: "birth_date".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Date, ..ItemState::default() });
+        let id = Note { attempt: 1, item: "id_number".into(), event: "i_gave".into(), value: "Z000000001".into(), norm: "Z000000001".into(), their_words: "Z000000001".into() };
+        let born = Note { attempt: 1, item: "birth_date".into(), event: "they_asked".into(), value: "1990-01-02".into(), their_words: "1990-01-02?".into(), ..Note::default() };
+        let other = Note { attempt: 1, item: "booking_ref".into(), event: "they_said".into(), value: "XY77".into(), their_words: "XY77".into(), ..Note::default() };
+        assert!(c.keep_note(id) && c.keep_note(born) && c.keep_note(other));
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("Z000000001") && !saved.contains("1990-01-02"), "{saved}");
+        assert!(saved.contains("XY77"));
+        assert_eq!(c.notes[0].item, "id_number");
+        assert!(c.private_item("id_number") && c.private_item("birth_date") && !c.private_item("booking_ref"));
+    }
+}
