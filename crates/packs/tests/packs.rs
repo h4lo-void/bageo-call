@@ -383,6 +383,62 @@ fn a_regions_prompt_texts_with_its_longest_talk_style_cell_have_a_limit() {
     expect(&jp_with(n_en - fixed, 191, None, false), rule::LENGTH, ".total.en");
 }
 
+/// A places file's checklist overlay is optional. Known values pass. An
+/// unknown value, a schema newer than this checker, and an optional_add item
+/// not on the list are each refused. An old file with no checklist is not.
+#[test]
+fn a_places_checklist_overlay_accepts_known_values_and_refuses_the_rest() {
+    let mut b = built();
+    b.place_habits = vec![serde_json::json!({ "region": "jp", "types": { "restaurant": { "must_have": ["time"] } } })];
+    assert!(!check_bundle_at(&b, util::now_days()).iter().any(|i| i.field.contains("checklist")));
+
+    b.place_habits = vec![serde_json::json!({
+        "region": "jp",
+        "types": { "restaurant": { "checklist": {
+            "schema": 1, "id_asked": "never", "deposit": "sometimes",
+            "name_form": "kana", "local_phone": "preferred", "optional_add": ["name_kana"]
+        }}}
+    })];
+    let i = check_bundle_at(&b, util::now_days());
+    assert!(!i.iter().any(|x| x.field.contains("checklist")), "{i:?}");
+
+    b.place_habits = vec![serde_json::json!({
+        "region": "jp",
+        "types": { "restaurant": { "checklist": { "schema": 1, "id_asked": "always" } } }
+    })];
+    expect(&check_bundle_at(&b, util::now_days()), rule::CODE, "types.restaurant.checklist.id_asked");
+
+    b.place_habits = vec![serde_json::json!({
+        "region": "jp",
+        "types": { "clinic": { "checklist": { "schema": 9 } } }
+    })];
+    expect(&check_bundle_at(&b, util::now_days()), rule::FORMAT, "types.clinic.checklist.schema");
+
+    b.place_habits = vec![serde_json::json!({
+        "region": "jp",
+        "types": { "restaurant": { "checklist": { "schema": 1, "optional_add": ["time"] } } }
+    })];
+    expect(&check_bundle_at(&b, util::now_days()), rule::CODE, "types.restaurant.checklist.optional_add");
+
+    b.place_habits = vec![serde_json::json!({
+        "region": "jp",
+        "types": { "restaurant": { "checklist": { "schema": 1, "note": "x" } } }
+    })];
+    expect(&check_bundle_at(&b, util::now_days()), rule::UNKNOWN_FIELD, "types.restaurant.checklist.note");
+
+    // Source check names the places file, not the bundle.
+    let i = issues_of(|s| {
+        s.place_habits.push(serde_json::json!({
+            "region": "jp",
+            "types": { "restaurant": { "checklist": { "schema": 1, "id_asked": "always" } } }
+        }));
+    });
+    assert!(
+        i.iter().any(|x| x.file == "places/jp.json" && x.field == "types.restaurant.checklist.id_asked" && x.rule == rule::CODE),
+        "{i:?}"
+    );
+}
+
 /// The optional errand tips of a places file (address, messaging, payment,
 /// ID) are one line of text each, within the tip limit; left out is fine.
 #[test]

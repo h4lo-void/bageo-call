@@ -8,8 +8,8 @@
 //! Nine-language item labels (`ek_item_*`, `ek_owner_q_*`) are not read here.
 //! That check waits for the language files.
 
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{LazyLock, Mutex};
 
 use cretula::frozen::pack::ValueRef;
 use serde_json::Value;
@@ -115,6 +115,8 @@ struct Tables {
     items: BTreeMap<String, ItemBits>,
     actions: BTreeMap<String, Value>,
     kinds: BTreeMap<String, Value>,
+    /// `place.action` whose row was present but did not read. Warned once.
+    broken: BTreeSet<String>,
 }
 
 static TABLES: LazyLock<Option<Tables>> = LazyLock::new(load_tables);
@@ -125,17 +127,36 @@ pub fn spec(id: SpecId) -> Option<Resolved> {
     if !errand_spec::is_spec(id.place, id.action) {
         return None;
     }
+    let code = format!("{}.{}", id.place, id.action);
     let tables = TABLES.as_ref()?;
-    let action = tables.actions.get(id.action)?;
-    let kind = tables.kinds.get(id.place)?;
-    let kind_action = kind.get("actions")?.get(id.action)?;
-    let (items, done) = errand_spec::merge_spec(action, kind_action).ok()?;
-    Some(Resolved {
-        spec: id,
-        version: tables.version,
-        items: map_items(&items, tables)?,
-        done: map_done(done),
-    })
+    if tables.broken.contains(&code) {
+        return None;
+    }
+    let Some(action) = tables.actions.get(id.action) else {
+        // A missing template is a broken table, not a kind file that was never shipped.
+        warn_once(&code);
+        return None;
+    };
+    // No kind file: that place is not shipped yet. Not a broken spec.
+    let Some(kind) = tables.kinds.get(id.place) else {
+        return None;
+    };
+    let Some(kind_action) = kind.get("actions").and_then(|a| a.get(id.action)) else {
+        warn_once(&code);
+        return None;
+    };
+    let (items, done) = match errand_spec::merge_spec(action, kind_action) {
+        Ok(v) => v,
+        Err(_) => {
+            warn_once(&code);
+            return None;
+        }
+    };
+    let Some(items) = map_items(&items, tables) else {
+        warn_once(&code);
+        return None;
+    };
+    Some(Resolved { spec: id, version: tables.version, items, done: map_done(done) })
 }
 
 /// Whether `id` is switched on. An empty setting uses [DEFAULT_SPECS]. `off`
@@ -176,42 +197,107 @@ fn map_done(done: MergedDone) -> DoneRule {
 
 fn load_tables() -> Option<Tables> {
     let pack = crate::core_pack::builtin();
-    let items_table = pack.table(ITEMS_TABLE)?;
-    let head = pack.get(ITEMS_TABLE, ITEMS_HEAD).ok().flatten()?;
-    match head.field("schema") {
-        Ok(Some(ValueRef::Int(i))) if i == i64::from(SCHEMA) => {}
-        _ => return None,
+    let (actions, bad_actions) = read_files(pack, ACTIONS_TABLE);
+    let (kinds, bad_kinds) = read_files(pack, KINDS_TABLE);
+    let mut broken = BTreeSet::new();
+    for action in &bad_actions {
+        for (place, act) in errand_spec::spec_ids() {
+            if act == action {
+                mark_broken(&mut broken, &format!("{place}.{act}"));
+            }
+        }
     }
-    let version = match head.field("version") {
-        Ok(Some(ValueRef::Int(i))) if i > 0 => i as u64,
-        _ => return None,
+    for place in &bad_kinds {
+        for act in errand_spec::actions_of(place).unwrap_or(&[]) {
+            mark_broken(&mut broken, &format!("{place}.{act}"));
+        }
+    }
+    let Some(items_table) = pack.table(ITEMS_TABLE) else {
+        for (place, act) in errand_spec::spec_ids() {
+            mark_broken(&mut broken, &format!("{place}.{act}"));
+        }
+        return Some(Tables { version: 0, items: BTreeMap::new(), actions, kinds, broken });
+    };
+    let head = pack.get(ITEMS_TABLE, ITEMS_HEAD).ok().flatten();
+    let schema_ok = head.as_ref().is_some_and(|row| matches!(row.field("schema"), Ok(Some(ValueRef::Int(i))) if i == i64::from(SCHEMA)));
+    let version = head.as_ref().and_then(|row| match row.field("version") {
+        Ok(Some(ValueRef::Int(i))) if i > 0 => Some(i as u64),
+        _ => None,
+    });
+    let Some(version) = version.filter(|_| schema_ok) else {
+        for (place, act) in errand_spec::spec_ids() {
+            mark_broken(&mut broken, &format!("{place}.{act}"));
+        }
+        return Some(Tables { version: 0, items: BTreeMap::new(), actions, kinds, broken });
     };
     let mut items = BTreeMap::new();
     for i in 0..items_table.len() {
-        let id = items_table.id(i).ok()?;
+        let Ok(id) = items_table.id(i) else { continue };
         if id == ITEMS_HEAD {
             continue;
         }
-        let row = pack.get(ITEMS_TABLE, id).ok().flatten()?;
-        items.insert(id.to_string(), ItemBits { ty: str_of(row.field("type"))?, share: str_of(row.field("share"))?, model: str_of(row.field("model"))? });
+        let Some(row) = pack.get(ITEMS_TABLE, id).ok().flatten() else {
+            continue;
+        };
+        let Some(ty) = str_of(row.field("type")) else { continue };
+        let Some(share) = str_of(row.field("share")) else { continue };
+        let Some(model) = str_of(row.field("model")) else { continue };
+        items.insert(id.to_string(), ItemBits { ty, share, model });
     }
-    Some(Tables { version, items, actions: read_files(pack, ACTIONS_TABLE)?, kinds: read_files(pack, KINDS_TABLE)? })
+    Some(Tables { version, items, actions, kinds, broken })
 }
 
-fn read_files(pack: &cretula::frozen::pack::Frozen, table: &str) -> Option<BTreeMap<String, Value>> {
-    let rows = pack.table(table)?;
-    let mut out = BTreeMap::new();
+/// Rows that read, and the ids that were present but did not. One bad row
+/// does not drop the others.
+fn read_files(pack: &cretula::frozen::pack::Frozen, table: &str) -> (BTreeMap<String, Value>, Vec<String>) {
+    let Some(rows) = pack.table(table) else {
+        return (BTreeMap::new(), Vec::new());
+    };
+    let mut parsed = Vec::with_capacity(rows.len());
     for i in 0..rows.len() {
-        let id = rows.id(i).ok()?;
-        let row = pack.get(table, id).ok().flatten()?;
-        match row.field("schema") {
-            Ok(Some(ValueRef::Int(n))) if n == i64::from(SCHEMA) => {}
-            _ => return None,
-        }
-        let json = str_of(row.field("json"))?;
-        out.insert(id.to_string(), serde_json::from_str(&json).ok()?);
+        let Ok(id) = rows.id(i) else { continue };
+        let value = pack.get(table, id).ok().flatten().and_then(|row| {
+            let schema_ok = matches!(row.field("schema"), Ok(Some(ValueRef::Int(n))) if n == i64::from(SCHEMA));
+            if !schema_ok {
+                return None;
+            }
+            let json = str_of(row.field("json"))?;
+            serde_json::from_str(&json).ok()
+        });
+        parsed.push((id.to_string(), value));
     }
-    Some(out)
+    split_rows(parsed)
+}
+
+/// Keeps the rows that parsed. The rest are the ids to disable, and only those.
+fn split_rows(rows: Vec<(String, Option<Value>)>) -> (BTreeMap<String, Value>, Vec<String>) {
+    let mut out = BTreeMap::new();
+    let mut bad = Vec::new();
+    for (id, value) in rows {
+        match value {
+            Some(v) => {
+                out.insert(id, v);
+            }
+            None => bad.push(id),
+        }
+    }
+    (out, bad)
+}
+
+fn mark_broken(broken: &mut BTreeSet<String>, spec: &str) {
+    if broken.insert(spec.to_string()) {
+        warn_once(spec);
+    }
+}
+
+/// Once per spec, for the life of the process. The call path does not read
+/// specs yet; the first read is when a spec is asked for.
+fn warn_once(spec: &str) {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    if warned.insert(spec.to_string()) {
+        tracing::warn!("errand checklist disabled spec={spec}");
+    }
 }
 
 fn str_of(v: Result<Option<ValueRef<'_>>, impl Sized>) -> Option<String> {
@@ -358,7 +444,6 @@ mod tests {
         assert_eq!(item(&again, "party").role, Role::Give);
         assert_eq!(item(&again, "party").need, Need::IfAsked);
         assert!(spec(SpecId { place: "restaurant", action: "order" }).is_none());
-        assert!(spec(SpecId { place: "clinic", action: "book" }).is_none(), "clinic.json is a later batch");
         assert!(spec(SpecId { place: "repair", action: "book" }).is_none());
         assert!(spec(SpecId { place: "contact", action: "ask" }).is_none());
     }
@@ -372,6 +457,25 @@ mod tests {
         for id in codes {
             assert!(errand_spec::ITEM_IDS.contains(&id), "{id} dropped");
         }
+    }
+
+    #[test]
+    fn checklist_data_spec_digest_matches() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/errands");
+        let tree = errand_spec::load_dir(&dir).expect("errands");
+        let digest = errand_spec::content_digest(&tree);
+        assert_eq!(digest, errand_spec::SPEC_DIGEST, "errand specs changed: set items.json version and SPEC_DIGEST to {digest}");
+    }
+
+    #[test]
+    fn checklist_data_a_bad_kind_disables_only_that_place() {
+        let (kept, bad) = split_rows(vec![
+            ("restaurant".into(), Some(serde_json::json!({"place": "restaurant"}))),
+            ("clinic".into(), None),
+        ]);
+        assert!(kept.contains_key("restaurant"));
+        assert_eq!(bad, ["clinic"]);
+        assert!(errand_spec::actions_of("clinic").unwrap().iter().all(|a| format!("clinic.{a}") != "restaurant.book"));
     }
 
     #[test]
