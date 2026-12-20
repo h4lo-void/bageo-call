@@ -8,8 +8,10 @@
 //!   sha256. It has its own size limit and format number, separate from
 //!   bageo-pack-index.json, so older Bageo versions never read it.
 //! - lang-<code>.json.gz ([ExtraLang]): one language's names, status, notify,
-//!   console and desktop text. No call speech: calls take that from
-//!   bageo-locales.json.gz. The rules are the translation rules L01 to L12.
+//!   console, desktop, chat and errand text. No call speech: calls take that
+//!   from bageo-locales.json.gz. The rules are the translation rules L01 to L12.
+//!   chat and errand came later and need no new format number: a Bageo that
+//!   does not know them ignores them, one that does reads them key by key.
 //!   It also carries the drawings of the regions whose main language it is
 //!   (art: region -> the same object as that region's art file).
 //! - art-<region>.json: one region's drawing for the myna mascot. The page
@@ -325,6 +327,12 @@ pub struct ExtraLang {
     pub console: Option<LocFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop: Option<LocFile>,
+    /// The replies in chat apps (Telegram and the like).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<LocFile>,
+    /// What the owner reads about an AI errand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errand: Option<LocFile>,
     /// The drawings of the regions whose main language this is: region -> the
     /// same object as art-<region>.json.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -385,10 +393,12 @@ pub fn parse_lang_file(gz: &[u8], code: &str, english: &English) -> Result<(Extr
         issues.push(Issue::new(&file, "status", lrule::FORMAT, format!("must be one of {}", REVIEW_STATES.join(", "))));
         lang.status = "ai_draft".to_string();
     }
-    for kind in [Kind::Notify, Kind::Console, Kind::Desktop] {
+    for kind in [Kind::Notify, Kind::Console, Kind::Desktop, Kind::Chat, Kind::Errand] {
         let slot = match kind {
             Kind::Notify => &mut lang.notify,
             Kind::Console => &mut lang.console,
+            Kind::Chat => &mut lang.chat,
+            Kind::Errand => &mut lang.errand,
             _ => &mut lang.desktop,
         };
         let Some(f) = slot.take() else { continue };
@@ -1029,6 +1039,8 @@ pub fn build_extras(
             notify: c.lang.notify,
             console: c.lang.console,
             desktop: c.desktop,
+            chat: c.chat,
+            errand: c.errand,
             art: lang_art,
         };
         let json = match serde_json::to_vec(&lang) {
