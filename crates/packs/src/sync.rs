@@ -7,9 +7,10 @@
 //!
 //! Supported today: notify (JSON with its _meta.json), the console
 //! (static/i18n/en.json and its _meta.json), the phone app (Android
-//! values/strings.xml) and the desktop widget (the "en" object of
-//! desktop/ui/i18n.json). A console file that is not there yet is skipped
-//! with a note.
+//! values/strings.xml), the desktop widget (the "en" object of
+//! desktop/ui/i18n.json), and the chat replies and errand text (JSON with
+//! their _meta.json, like notify). A console, chat or errand file that is not
+//! there yet (an older bageo-call) is skipped with a note.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,6 +28,10 @@ pub const APP_EN: &str = "android/app/src/main/res/values/strings.xml";
 pub const APP_META: &str = "android/app/src/main/res/i18n_meta.json";
 pub const DESKTOP_EN: &str = "desktop/ui/i18n.json";
 pub const DESKTOP_META: &str = "desktop/ui/i18n_meta.json";
+pub const CHAT_EN: &str = "crates/agent/data/i18n/chat/en.json";
+pub const CHAT_META: &str = "crates/agent/data/i18n/chat/_meta.json";
+pub const ERRAND_EN: &str = "crates/agent/data/i18n/errand/en.json";
+pub const ERRAND_META: &str = "crates/agent/data/i18n/errand/_meta.json";
 
 /// Where a file's English and notes live in bageo-call.
 pub fn source_paths(kind: Kind) -> (&'static str, &'static str) {
@@ -35,6 +40,8 @@ pub fn source_paths(kind: Kind) -> (&'static str, &'static str) {
         Kind::Console => (CONSOLE_EN, CONSOLE_META),
         Kind::App => (APP_EN, APP_META),
         Kind::Desktop => (DESKTOP_EN, DESKTOP_META),
+        Kind::Chat => (CHAT_EN, CHAT_META),
+        Kind::Errand => (ERRAND_EN, ERRAND_META),
     }
 }
 
@@ -182,7 +189,7 @@ pub fn parse_android_strings(xml: &str) -> Result<BTreeMap<String, String>, Stri
 fn read_english(kind: Kind, path: &Path) -> Result<EnText, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     match kind {
-        Kind::Notify | Kind::Console => {
+        Kind::Notify | Kind::Console | Kind::Chat | Kind::Errand => {
             let mut v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             // The console file also names its language. The English source does not.
             if kind == Kind::Console {
@@ -270,8 +277,8 @@ pub fn sync_source(root: &Path, commit: Option<&str>) -> Result<Synced, Vec<Stri
         let (en_rel, meta_rel) = source_paths(kind);
         let en_path = root.join(en_rel);
         if !en_path.is_file() {
-            if kind == Kind::Console {
-                s.notes.push(format!("console: skipped; its English is not a data file yet ({CONSOLE_EN})"));
+            if matches!(kind, Kind::Console | Kind::Chat | Kind::Errand) {
+                s.notes.push(format!("{}: skipped; its English is not a data file yet ({en_rel})", kind.name()));
             } else {
                 errs.push(format!("{en_rel}: missing"));
             }

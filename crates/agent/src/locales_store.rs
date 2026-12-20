@@ -23,6 +23,12 @@
 //!   in it. A missing key reads English. Right-to-left languages stay at
 //!   Notify while [RTL_CONSOLE] is off.
 //!
+//! The chat replies and the errand text ([texts]) come from a language pack
+//! only, and only for a language at Notify: each key that passed the checks
+//! (placeholders, a chat reply's /commands and typed choices) reads
+//! translated, every other key English. They count toward no stage, so a
+//! pack without them (an older bageo-packs) changes nothing else.
+//!
 //! The table in use is part of the call data snapshot ([crate::call_snap]):
 //! a download, installing or removing a language pack, a restore and the
 //! start-up all publish one, the next call reads it and a call going on keeps
@@ -41,7 +47,7 @@ use bageo_packs::Issue;
 use serde_json::{json, Value};
 
 use crate::closing::ExtraWords;
-use crate::locale::{Ext, Lang, Phrases, Words};
+use crate::locale::{Ext, Held, Lang, Phrases, Words};
 
 /// Bageo's English notification text and its build-time slimmed validation
 /// metadata (notes stripped in build.rs).
@@ -54,6 +60,32 @@ const CONSOLE_META: &str = include_str!(concat!(env!("OUT_DIR"), "/console_meta_
 /// The desktop widget's English, shipped with the agent so downloaded extra
 /// language packs can be validated and served to the local desktop app.
 const DESKTOP_EN: &str = include_str!("../../../desktop/ui/i18n.json");
+/// The chat replies and errand text of the nine core languages, English
+/// first, and the slimmed notes of their English (build.rs).
+const CHAT_FILES: [(Lang, &str); 9] = [
+    (Lang::En, include_str!("../data/i18n/chat/en.json")),
+    (Lang::ZhTw, include_str!("../data/i18n/chat/zh-TW.json")),
+    (Lang::ZhCn, include_str!("../data/i18n/chat/zh-CN.json")),
+    (Lang::Ja, include_str!("../data/i18n/chat/ja.json")),
+    (Lang::Ko, include_str!("../data/i18n/chat/ko.json")),
+    (Lang::Es, include_str!("../data/i18n/chat/es.json")),
+    (Lang::Fr, include_str!("../data/i18n/chat/fr.json")),
+    (Lang::De, include_str!("../data/i18n/chat/de.json")),
+    (Lang::Pt, include_str!("../data/i18n/chat/pt.json")),
+];
+const CHAT_META: &str = include_str!(concat!(env!("OUT_DIR"), "/chat_meta_slim.json"));
+const ERRAND_FILES: [(Lang, &str); 9] = [
+    (Lang::En, include_str!("../data/i18n/errand/en.json")),
+    (Lang::ZhTw, include_str!("../data/i18n/errand/zh-TW.json")),
+    (Lang::ZhCn, include_str!("../data/i18n/errand/zh-CN.json")),
+    (Lang::Ja, include_str!("../data/i18n/errand/ja.json")),
+    (Lang::Ko, include_str!("../data/i18n/errand/ko.json")),
+    (Lang::Es, include_str!("../data/i18n/errand/es.json")),
+    (Lang::Fr, include_str!("../data/i18n/errand/fr.json")),
+    (Lang::De, include_str!("../data/i18n/errand/de.json")),
+    (Lang::Pt, include_str!("../data/i18n/errand/pt.json")),
+];
+const ERRAND_META: &str = include_str!(concat!(env!("OUT_DIR"), "/errand_meta_slim.json"));
 
 /// Writing direction is compiled in (never taken from a download).
 const RTL: &[&str] = &["ar", "he", "fa", "ur", "ps", "sd"];
@@ -131,6 +163,10 @@ pub struct ExtLocale {
     console: Option<BTreeMap<String, String>>,
     /// Desktop widget texts that passed. Missing keys read English.
     desktop: Option<BTreeMap<String, String>>,
+    /// Its pack's chat replies and errand text laid over English, at Notify
+    /// only ([texts]).
+    chat: Option<Arc<Texts>>,
+    errand: Option<Arc<Texts>>,
     /// The region drawings its downloaded pack carries that passed, as JSON
     /// text by region (served at /calls/extras/art/).
     art: BTreeMap<String, String>,
@@ -182,6 +218,16 @@ impl LocaleTable {
         self.get(e)?.words.clone()
     }
 
+    /// The chat replies or errand text of a language at Notify whose pack
+    /// carries them ([texts]).
+    pub fn texts(&self, file: TextFile, e: Ext) -> Option<Arc<Texts>> {
+        let l = self.get(e)?;
+        match file {
+            TextFile::Chat => l.chat.clone(),
+            TextFile::Errand => l.errand.clone(),
+        }
+    }
+
     /// The language's name in Chinese instructions.
     pub fn zh_name(&self, e: Ext, simplified: bool) -> Option<&str> {
         let l = self.get(e)?;
@@ -197,7 +243,12 @@ impl LocaleTable {
     }
 
     /// The table of a translations file read and checked, with language packs laid over it.
-    fn of(base: &LocaleBase, mut extras: BTreeMap<Ext, (ExtraLang, usize)>) -> Self {
+    fn of(base: &LocaleBase, extras: BTreeMap<Ext, (ExtraLang, usize)>) -> Self {
+        Self::of_in(english(), base, extras)
+    }
+
+    /// Same, against the given English.
+    fn of_in(en: &English, base: &LocaleBase, mut extras: BTreeMap<Ext, (ExtraLang, usize)>) -> Self {
         let mut langs = BTreeMap::new();
         let mut verified = Vec::new();
         let mut ai_farewells = Vec::new();
@@ -212,7 +263,7 @@ impl LocaleTable {
                 .map(|i| i.field.as_str())
                 .collect::<BTreeSet<_>>()
                 .len();
-            let l = ext_locale(e, lang.clone(), extras.remove(&e), dropped);
+            let l = ext_locale(en, e, lang.clone(), extras.remove(&e), dropped);
             if let Some(words) = &l.ai_farewells {
                 ai_farewells.push((e.code(), words.clone()));
             }
@@ -239,13 +290,15 @@ pub(crate) struct LocaleBase {
     issues: Vec<Issue>,
 }
 
-/// One language of a table (its file entry, its downloaded pack if any).
-fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropped: usize) -> ExtLocale {
+/// One language of a table (its file entry, its downloaded pack if any),
+/// against Bageo's English en.
+fn ext_locale(en: &English, e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropped: usize) -> ExtLocale {
     let LocaleLang { mut names, mut status, speech, mut notify, mut console, .. } = lang;
     let mut dropped = dropped;
     let mut downloaded = false;
     let mut extra_version = 0;
     let mut desktop_file: Option<LocFile> = None;
+    let (mut chat_file, mut errand_file): (Option<LocFile>, Option<LocFile>) = (None, None);
     let mut art = BTreeMap::new();
     if let Some((ex, ex_dropped)) = extra {
         names = ex.names;
@@ -253,6 +306,8 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         notify = ex.notify;
         console = ex.console;
         desktop_file = ex.desktop;
+        chat_file = ex.chat;
+        errand_file = ex.errand;
         art = ex.art.into_iter().map(|(region, v)| (region, v.to_string())).collect::<BTreeMap<String, String>>();
         dropped += ex_dropped;
         downloaded = true;
@@ -265,7 +320,7 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
             if m.is_empty() { None } else { Some(m) }
         })
     };
-    let en_keys = english().files.get(&Kind::Notify).map_or(0, |s| s.text.keys().count());
+    let en_keys = en.files.get(&Kind::Notify).map_or(0, |s| s.text.keys().count());
     let phrases = speech.as_ref().and_then(|s| call_phrases(e, s));
     let words = match notify.as_ref() {
         Some(f) if phrases.is_some() && en_keys > 0 && f.keys().count() * 100 >= en_keys * READY_PERCENT => {
@@ -283,6 +338,13 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
     if stage >= Stage::Notify && console_text.is_some() && console_offered(e.code()) {
         stage = Stage::Console;
     }
+    // Read only once the owner's notifications are in the language, so a
+    // message never pairs translated replies with English labels.
+    let own_texts = |kind: Kind, f: Option<LocFile>| -> Option<Arc<Texts>> {
+        let f = f.filter(|_| stage >= Stage::Notify)?;
+        Some(Arc::new(Texts::over_english(&en.files.get(&kind)?.text, Some(&f))))
+    };
+    let (chat, errand) = (own_texts(Kind::Chat, chat_file), own_texts(Kind::Errand, errand_file));
     let closing = speech.as_ref().and_then(|s| s.closing.as_ref());
     let ai_farewells = match (&phrases, closing) {
         (Some(_), Some(c)) => ExtraWords::ai_farewells(e.code(), c),
@@ -304,6 +366,8 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         words,
         console: console_text,
         desktop: desktop_text,
+        chat,
+        errand,
         art,
         ai_farewells,
         verified,
@@ -344,7 +408,8 @@ fn call_phrases(e: Ext, s: &Speech) -> Option<Phrases> {
     })
 }
 
-/// Bageo's English for notifications, console and desktop widget validation.
+/// Bageo's English for notifications, console, desktop widget, chat and
+/// errand validation.
 fn english() -> &'static English {
     static E: OnceLock<English> = OnceLock::new();
     E.get_or_init(|| {
@@ -352,8 +417,111 @@ fn english() -> &'static English {
         files.insert(Kind::Notify, en_source(NOTIFY_EN, NOTIFY_META, false));
         files.insert(Kind::Console, en_source(CONSOLE_EN, CONSOLE_META, true));
         files.insert(Kind::Desktop, desktop_en());
+        files.insert(Kind::Chat, en_source(CHAT_FILES[0].1, CHAT_META, false));
+        files.insert(Kind::Errand, en_source(ERRAND_FILES[0].1, ERRAND_META, false));
         English { files }
     })
+}
+
+/// Text Bageo writes itself that is read key by key ([texts]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFile {
+    /// The replies in chat apps (Telegram and the like).
+    Chat,
+    /// What the owner reads about an AI errand.
+    Errand,
+}
+
+impl TextFile {
+    fn kind(self) -> Kind {
+        match self {
+            TextFile::Chat => Kind::Chat,
+            TextFile::Errand => Kind::Errand,
+        }
+    }
+
+    fn builtin_files(self) -> &'static [(Lang, &'static str); 9] {
+        match self {
+            TextFile::Chat => &CHAT_FILES,
+            TextFile::Errand => &ERRAND_FILES,
+        }
+    }
+}
+
+/// One language's chat replies or errand text: every key English has, each
+/// translated where the translation passed and English where it is missing
+/// or did not pass.
+#[derive(Debug, Default, PartialEq)]
+pub struct Texts(BTreeMap<String, Value>);
+
+impl Texts {
+    /// English with the keys of a translation laid over it: keys English does
+    /// not have are left out, a value of another shape stays English.
+    fn over_english(en: &EnText, tr: Option<&LocFile>) -> Texts {
+        let mut m: BTreeMap<String, Value> = BTreeMap::new();
+        for (k, v) in en.strings.iter().chain(&en.formats) {
+            m.insert(k.clone(), Value::from(v.as_str()));
+        }
+        for (k, v) in &en.lists {
+            m.insert(k.clone(), json!(v));
+        }
+        let Some(tr) = tr else { return Texts(m) };
+        for (k, v) in &tr.strings {
+            if v.is_string() && en.strings.contains_key(k) {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        for (k, v) in &tr.formats {
+            if v.is_string() && en.formats.contains_key(k) {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        for (k, v) in &tr.lists {
+            let fits = |e: &Vec<String>| v.as_array().is_some_and(|a| a.len() == e.len() && a.iter().all(Value::is_string));
+            if en.lists.get(k).is_some_and(fits) {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        Texts(m)
+    }
+
+    /// A text (or a format); None for a key English does not have.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key)?.as_str()
+    }
+
+    /// A list of texts; None for a key English does not have as a list.
+    pub fn list(&self, key: &str) -> Option<Vec<&str>> {
+        self.0.get(key)?.as_array()?.iter().map(Value::as_str).collect()
+    }
+
+    /// The keys, sorted.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+}
+
+/// The chat replies or errand text of a language: a core language's built-in
+/// file; another language's from its language pack when the table in use has
+/// it at Notify; else English.
+pub fn texts(file: TextFile, l: Lang) -> Held<Texts> {
+    if let Lang::Ext(e) = l {
+        if let Some(t) = current().texts(file, e) {
+            return Held::Snap(t);
+        }
+    }
+    static CHAT: [OnceLock<Texts>; 9] = [const { OnceLock::new() }; 9];
+    static ERRAND: [OnceLock<Texts>; 9] = [const { OnceLock::new() }; 9];
+    let cache = match file {
+        TextFile::Chat => &CHAT,
+        TextFile::Errand => &ERRAND,
+    };
+    let files = file.builtin_files();
+    let i = files.iter().position(|(c, _)| *c == l).unwrap_or(0);
+    Held::Builtin(cache[i].get_or_init(|| {
+        let tr: Option<LocFile> = serde_json::from_str(files[i].1).ok();
+        english().files.get(&file.kind()).map_or_else(Texts::default, |en| Texts::over_english(&en.text, tr.as_ref()))
+    }))
 }
 
 fn desktop_en() -> EnSource {
@@ -1597,6 +1765,228 @@ mod tests {
         assert_eq!(current().stage(it), Stage::Call);
         assert!(builtin_in_use());
         let _ = std::fs::remove_dir_all(crate::packs_store::data_dir());
+    }
+
+    // ---- chat replies and errand text ---------------------------------------------------------
+
+    /// Invented English chat and errand lines: the built-in files hold none
+    /// until the text moves in.
+    const CHAT_EN_SAMPLE: [(&str, &str); 4] = [
+        ("hint", "I didn't get that. Send /help for the commands."),
+        ("usage", "Use: {1}"),
+        ("cmd_mode", "Switch answering mode"),
+        ("cmd_mode_args", "<phone> ai|normal"),
+    ];
+    const ERRAND_EN_SAMPLE: [(&str, &str); 2] = [("ek_progress", "Confirmed {n} of {m}"), ("ek_state_done", "Confirmed")];
+
+    /// Bageo's English with the samples as its chat and errand text.
+    fn english_with_samples() -> English {
+        let src = |pairs: &[(&str, &str)]| EnSource {
+            text: EnText { schema: 1, strings: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..EnText::default() },
+            meta: BTreeMap::new(),
+        };
+        let mut en = english().clone();
+        en.files.insert(Kind::Chat, src(&CHAT_EN_SAMPLE));
+        en.files.insert(Kind::Errand, src(&ERRAND_EN_SAMPLE));
+        en
+    }
+
+    /// A language pack of code: made-up notifications (all but notify_skip)
+    /// and the given fields laid on top (chat, errand, anything else).
+    fn text_pack(code: &str, notify_skip: &[&str], fields: Value) -> Vec<u8> {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write as _;
+        let names = serde_json::to_value(&builtin().get(ext(code)).unwrap().names).unwrap();
+        let mut obj = json!({
+            "format": bageo_packs::extras::EXTRAS_FORMAT, "code": code, "version": 2026122001,
+            "built_at": "2026-12-20T08:00:00Z", "source_commit": "test",
+            "names": names, "status": "ai_checked", "notify": testing::notify(&builtin().get(ext(code)).unwrap().names.native, notify_skip),
+        });
+        for (k, v) in fields.as_object().unwrap() {
+            obj[k] = v.clone();
+        }
+        let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&serde_json::to_vec(&obj).unwrap()).unwrap();
+        enc.finish().unwrap()
+    }
+
+    /// The built-in translations with the given packs laid over them, read
+    /// against en, made the table in use.
+    fn use_packs(en: &English, packs: &[(&str, Vec<u8>)]) -> Arc<LocaleTable> {
+        let mut extras = BTreeMap::new();
+        for (code, gz) in packs {
+            let (lang, issues) = parse_lang_file(gz, code, en).unwrap_or_else(|i| panic!("{code}: {}", i[0]));
+            extras.insert(ext(code), (lang, issues.len()));
+        }
+        let t = Arc::new(LocaleTable::of_in(en, builtin_base().unwrap(), extras));
+        set_current(t.clone());
+        t
+    }
+
+    fn strings(pairs: &[(&str, &str)]) -> Value {
+        json!({ "strings": pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>() })
+    }
+
+    /// No bidirectional control characters (LRM, RLM, ALM, embeddings, isolates).
+    fn no_direction_marks(s: &str) -> bool {
+        !s.chars().any(|c| matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    }
+
+    #[test]
+    fn chat_words_core_files_hold_the_english_keys_with_their_placeholders() {
+        for file in [TextFile::Chat, TextFile::Errand] {
+            let en = &english().files[&file.kind()];
+            assert_eq!(en.text.schema, 1, "{file:?}");
+            assert_eq!(en.meta.keys().collect::<Vec<_>>(), en.text.keys().collect::<Vec<_>>(), "{file:?}: every key has its notes");
+            for (l, text) in file.builtin_files() {
+                let v: Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{file:?} {l:?}: {e}"));
+                assert_eq!(v["schema"], 1, "{file:?} {l:?}");
+                let tr: LocFile = serde_json::from_value(v).unwrap();
+                assert_eq!(tr.keys().collect::<BTreeSet<_>>(), en.text.keys().collect::<BTreeSet<_>>(), "{file:?} {l:?}: exactly the English keys");
+                for (k, t) in &tr.strings {
+                    let t = t.as_str().unwrap_or_else(|| panic!("{file:?} {l:?} {k}"));
+                    assert_eq!(bageo_packs::locales::typed_words(t).0, bageo_packs::locales::typed_words(&en.text.strings[k]).0, "{file:?} {l:?} {k}");
+                    assert!(no_direction_marks(t), "{file:?} {l:?} {k}");
+                }
+                let got = texts(file, *l);
+                assert_eq!(got.keys().collect::<Vec<_>>(), en.text.keys().map(String::as_str).collect::<Vec<_>>(), "{file:?} {l:?}");
+            }
+        }
+        // The notes of the build are the files' own.
+        for (dir, slim) in [("chat", CHAT_META), ("errand", ERRAND_META)] {
+            let raw = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("data/i18n/{dir}/_meta.json"))).unwrap();
+            let full: BTreeMap<String, Meta> = serde_json::from_str(&raw).unwrap();
+            let slim: BTreeMap<String, Meta> = serde_json::from_str(slim).unwrap();
+            assert_eq!(full.keys().collect::<Vec<_>>(), slim.keys().collect::<Vec<_>>(), "{dir}");
+        }
+    }
+
+    #[test]
+    fn chat_words_extra_language_reads_its_pack_key_by_key() {
+        let en = english_with_samples();
+        let ar_chat = [("hint", "لم أفهم ذلك. أرسل /help لعرض الأوامر."), ("cmd_mode", "تبديل وضع الرد"), ("cmd_mode_args", "<الهاتف> ai|normal")];
+        let he_chat = [("cmd_mode", "החלפת מצב מענה"), ("usage", "שימוש: {1}")];
+        let hi_chat = [("hint", "समझ नहीं आया। आदेशों के लिए /help भेजें।"), ("cmd_mode", "उत्तर देने का तरीका बदलें")];
+        let t = use_packs(
+            &en,
+            &[
+                ("ar", text_pack("ar", &[], json!({ "chat": strings(&ar_chat), "errand": strings(&[("ek_progress", "تم تأكيد {n} من {m}")]) }))),
+                ("he", text_pack("he", &[], json!({ "chat": strings(&he_chat) }))),
+                ("hi", text_pack("hi", &[], json!({ "chat": strings(&hi_chat) }))),
+            ],
+        );
+        let chat = texts(TextFile::Chat, Lang::Ext(ext("hi")));
+        assert_eq!((chat.get("hint"), chat.get("cmd_mode")), (Some(hi_chat[0].1), Some(hi_chat[1].1)));
+        let (ar, he) = (Lang::Ext(ext("ar")), Lang::Ext(ext("he")));
+        assert!(t.stage(ext("ar")) >= Stage::Notify && t.stage(ext("he")) >= Stage::Notify);
+        let chat = texts(TextFile::Chat, ar);
+        for (k, v) in ar_chat {
+            assert_eq!(chat.get(k), Some(v), "{k}: translated, exactly as written");
+            assert!(no_direction_marks(chat.get(k).unwrap()), "{k}");
+        }
+        // A key the pack leaves out reads English.
+        assert_eq!(chat.get("usage"), Some("Use: {1}"));
+        assert_eq!(chat.get("no_such_key"), None);
+        let errand = texts(TextFile::Errand, ar);
+        assert_eq!(errand.get("ek_progress"), Some("تم تأكيد {n} من {m}"));
+        assert_eq!(errand.get("ek_state_done"), Some("Confirmed"));
+        // Hebrew: its own lines, the rest English; no errand text in its pack.
+        let chat = texts(TextFile::Chat, he);
+        assert_eq!((chat.get("cmd_mode"), chat.get("usage"), chat.get("hint")), (Some("החלפת מצב מענה"), Some("שימוש: {1}"), Some(CHAT_EN_SAMPLE[0].1)));
+        assert!(t.texts(TextFile::Errand, ext("he")).is_none());
+        assert!(std::ptr::eq(&*texts(TextFile::Errand, he), &*texts(TextFile::Errand, Lang::En)), "reads English");
+        testing::use_builtin();
+    }
+
+    #[test]
+    fn chat_words_a_line_with_other_placeholders_commands_or_marks_reads_english_alone() {
+        let en = english_with_samples();
+        let bad = [
+            ("usage", "الاستخدام: {2}"),
+            ("hint", "لم أفهم ذلك. أرسل /مساعدة لعرض الأوامر."),
+            ("cmd_mode_args", "<الهاتف> ذكاء|عادي"),
+            ("cmd_mode", "\u{200F}تبديل وضع الرد"),
+        ];
+        let plain = use_packs(&en, &[("ar", text_pack("ar", &[], json!({})))]).get(ext("ar")).unwrap().dropped;
+        let t = use_packs(&en, &[("ar", text_pack("ar", &[], json!({ "chat": strings(&bad), "errand": strings(&[("ek_progress", "تم تأكيد {n}"), ("ek_state_done", "تم التأكيد")]) })))]);
+        let l = t.get(ext("ar")).unwrap();
+        assert!(l.stage >= Stage::Notify, "the language stays");
+        assert_eq!(l.dropped - plain, 5, "each broken line counted once");
+        assert!(t.texts(TextFile::Chat, ext("ar")).is_none(), "nothing passed");
+        let chat = texts(TextFile::Chat, Lang::Ext(ext("ar")));
+        assert!(std::ptr::eq(&*chat, &*texts(TextFile::Chat, Lang::En)));
+        let errand = texts(TextFile::Errand, Lang::Ext(ext("ar")));
+        assert_eq!((errand.get("ek_progress"), errand.get("ek_state_done")), (Some("Confirmed {n} of {m}"), Some("تم التأكيد")));
+        // The notifications are untouched by it.
+        assert_eq!(crate::locale::words(Lang::Ext(ext("ar"))).n_incoming, builtin().get(ext("ar")).unwrap().names.native);
+        testing::use_builtin();
+    }
+
+    #[test]
+    fn errand_words_need_the_notify_stage_and_a_pack() {
+        let en = english_with_samples();
+        let it_fields = json!({ "chat": strings(&[("cmd_mode", "Cambia modalità")]), "errand": strings(&[("ek_state_done", "Confermato")]) });
+        let th_fields = json!({ "chat": strings(&[("cmd_mode", "เปลี่ยนโหมดการรับสาย")]), "errand": strings(&[("ek_state_done", "ยืนยันแล้ว")]) });
+        // Below the notify share: the language stays at Call and both read English.
+        let notify_en: Value = serde_json::from_str(NOTIFY_EN).unwrap();
+        let few: Vec<&str> = notify_en["strings"].as_object().unwrap().keys().take(20).map(String::as_str).collect();
+        let t = use_packs(&en, &[("it", text_pack("it", &few, it_fields)), ("th", text_pack("th", &[], th_fields))]);
+        assert_eq!(t.stage(ext("it")), Stage::Call);
+        assert!(t.texts(TextFile::Errand, ext("it")).is_none() && t.texts(TextFile::Chat, ext("it")).is_none());
+        assert!(std::ptr::eq(&*texts(TextFile::Errand, Lang::Ext(ext("it"))), &*texts(TextFile::Errand, Lang::En)));
+        // At Notify: read.
+        assert!(t.stage(ext("th")) >= Stage::Notify);
+        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("th"))).get("ek_state_done"), Some("ยืนยันแล้ว"));
+        assert_eq!(texts(TextFile::Chat, Lang::Ext(ext("th"))).get("cmd_mode"), Some("เปลี่ยนโหมดการรับสาย"));
+        // No pack at all (built-in translations only): English.
+        set_current(Arc::new(LocaleTable::of_in(&en, builtin_base().unwrap(), BTreeMap::new())));
+        for code in ["it", "th", "ar", "he", "hi", "my"] {
+            assert!(current().stage(ext(code)) <= Stage::Call, "{code}");
+            for file in [TextFile::Chat, TextFile::Errand] {
+                assert!(std::ptr::eq(&*texts(file, Lang::Ext(ext(code))), &*texts(file, Lang::En)), "{code} {file:?}");
+            }
+        }
+        testing::use_builtin();
+    }
+
+    #[test]
+    fn errand_words_old_and_new_packs_read_side_by_side() {
+        let en = english_with_samples();
+        let old = text_pack("ar", &[], json!({}));
+        let new = text_pack("ar", &[], json!({ "chat": strings(&[("cmd_mode", "تبديل وضع الرد")]), "errand": strings(&[("ek_state_done", "تم التأكيد")]), "later": { "strings": { "x": "y" } } }));
+        // An old pack (no chat, no errand) reaches the same stage with the same notifications as a new one.
+        let t_old = use_packs(&en, &[("ar", old)]);
+        let (old_stage, old_words) = (t_old.stage(ext("ar")), serde_json::to_value(&*crate::locale::words(Lang::Ext(ext("ar")))).unwrap());
+        assert!(t_old.texts(TextFile::Errand, ext("ar")).is_none() && t_old.texts(TextFile::Chat, ext("ar")).is_none());
+        let old_dropped = t_old.get(ext("ar")).unwrap().dropped;
+        let t_new = use_packs(&en, &[("ar", new)]);
+        assert_eq!(t_new.stage(ext("ar")), old_stage);
+        assert_eq!(serde_json::to_value(&*crate::locale::words(Lang::Ext(ext("ar")))).unwrap(), old_words);
+        assert_eq!(t_new.get(ext("ar")).unwrap().dropped, old_dropped, "an unknown field is no issue");
+        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("ar"))).get("ek_state_done"), Some("تم التأكيد"));
+        // Installed the real way, against the English this build ships: the
+        // old pack, then the new one (a newer version), both install; keys
+        // this build has no English for are left out quietly.
+        let dir = tmp();
+        let extras = extras_dir(&dir);
+        std::fs::create_dir_all(&extras).unwrap();
+        for (version, fields) in [(2026122001u64, json!({})), (2026122002, json!({ "chat": strings(&[("cmd_mode", "تبديل وضع الرد")]), "later": {} }))] {
+            use flate2::{write::GzEncoder, Compression};
+            use std::io::Write as _;
+            let mut v: Value = serde_json::from_slice(&bageo_packs::locales::unpack_locales(&text_pack("ar", &[], fields), MAX_EXTRA_LANG_BYTES).unwrap()).unwrap();
+            v["version"] = json!(version);
+            let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&serde_json::to_vec(&v).unwrap()).unwrap();
+            let staged = extra_incoming_path(&extras);
+            std::fs::write(&staged, enc.finish().unwrap()).unwrap();
+            let t = install_extra_lang_in(&dir, &staged, ext("ar"), Some(version), None).unwrap_or_else(|i| panic!("{version}: {}", i[0]));
+            let l = t.get(ext("ar")).unwrap();
+            assert!(l.stage >= Stage::Notify && l.downloaded && l.extra_version == version, "{version}");
+            let known = version == 2026122002 && english().files[&Kind::Chat].text.strings.contains_key("cmd_mode");
+            assert_eq!(t.texts(TextFile::Chat, ext("ar")).is_some(), known, "{version}");
+        }
+        testing::use_builtin();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
