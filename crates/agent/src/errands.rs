@@ -22,7 +22,7 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
-mod checklist;
+pub(crate) mod checklist;
 
 pub use checklist::{ToolItems, NOTE_ITEM};
 #[cfg(test)]
