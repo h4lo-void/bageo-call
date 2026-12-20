@@ -12,23 +12,38 @@
 //! call, and their yes holds for those terms on this call only
 //! ([super::state::ItemState::set_owner]). A question while another waits
 //! for the owner waits its turn instead of taking the other's place.
+//!
+//! What is never said on a call (plan §5.4, §14.0 questions 2 and 3): a card
+//! number, a verification code, a password, the owner's bank details, and an
+//! identity document number except one the owner gave for a medical errand.
+//! Those are never asked of the owner either, whatever item the model names:
+//! the AI declines, the attempt keeps a [super::state::Blocked], and the
+//! owner reads in the result that they handle it themselves.
 
 use serde_json::{json, Value};
 
 use crate::core_pack::words::errand_cues::{
     ASK_PHRASES_ADDRESS, ASK_PHRASES_ALLERGY, ASK_PHRASES_BIRTH_DATE, ASK_PHRASES_EMAIL, ASK_PHRASES_INSURANCE, ASK_PHRASES_KIDS_DETAIL, ASK_PHRASES_NAME,
-    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF,
+    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PHRASES, BLOCKED_ID_PHRASES,
 };
 use crate::locale::Lang;
 
 use super::evidence::norm_text;
-use super::parse::Val;
+use super::parse::{self, Val};
 use super::prompt::{
     item_words, EN_CHECKLIST_AUTO_ASKED, EN_CHECKLIST_AUTO_ASKED_OWNER, EN_CHECKLIST_AUTO_UNREACHED, EN_CHECKLIST_AUTO_UNREACHED_OWNER, EN_CHECKLIST_GIVEN, EN_CHECKLIST_GIVEN_OWNER, EN_CHECKLIST_ID_NONE, EN_CHECKLIST_ID_NONE_OWNER, EN_CHECKLIST_ID_ONCE, EN_CHECKLIST_ID_SAID,
-    EN_CHECKLIST_ID_SAID_OWNER, EN_CHECKLIST_QUEUED, EN_CHECKLIST_QUEUED_OWNER, EN_CHECKLIST_SAME, EN_CHECKLIST_SAME_OWNER,
+    EN_CHECKLIST_ID_SAID_OWNER, EN_CHECKLIST_QUEUED, EN_CHECKLIST_QUEUED_OWNER, EN_CHECKLIST_REFUSED, EN_CHECKLIST_REFUSED_OWNER, EN_CHECKLIST_SAME, EN_CHECKLIST_SAME_OWNER,
+    EN_CHECKLIST_TERMS_MOVED, EN_CHECKLIST_TERMS_MOVED_OWNER,
 };
-use super::state::{Checklist, ItemState, State};
-use super::Role;
+use super::state::{Checklist, ItemState, State, TERMS_MAX};
+use super::{Role, ValueType};
+
+/// Refused: a card number or the owner's bank details.
+pub const BLOCKED_CARD: &str = "blocked_card";
+/// Refused: a verification code or a password.
+pub const BLOCKED_CODE: &str = "blocked_code";
+/// Refused: an identity document number.
+pub const BLOCKED_ID: &str = "blocked_id";
 
 /// The item code of an identity document number.
 pub const ID_NUMBER: &str = "id_number";
@@ -81,6 +96,9 @@ pub struct Answer {
     pub response: Value,
     /// It carries the ID number: said once, logged nowhere.
     pub id: bool,
+    /// A detail never said on a call was asked for ([BLOCKED_CARD],
+    /// [BLOCKED_CODE], [BLOCKED_ID]): the attempt keeps it for the result.
+    pub blocked: Option<&'static str>,
 }
 
 /// Where one `ask_owner` call goes (plan §5.4).
@@ -124,6 +142,9 @@ fn pick<'t>(as_owner: bool, assistant: &'t crate::prompt_book::Text, mine: &'t c
 /// is called, `their`: their last words, both for the question to the owner.
 pub fn on_ask(c: &Checklist, args: &Value, cx: &AskCtx<'_>, lang: Lang, who: &str, their: &str) -> AskRoute {
     let fill = |t: &crate::prompt_book::Text| t.fill(&[("owner", &cx.owner), ("get_back", &cx.get_back)]);
+    if let Some(answer) = never_asked(c, args, cx, &fill) {
+        return AskRoute::Answer(answer);
+    }
     let Some(item) = item_of(c, args) else {
         if cx.waiting.is_empty() {
             return AskRoute::Legacy;
@@ -132,28 +153,73 @@ pub fn on_ask(c: &Checklist, args: &Value, cx: &AskCtx<'_>, lang: Lang, who: &st
         return AskRoute::Queued { item: "other".into(), args: args.clone(), response };
     };
     let id = item.id.clone();
-    if id == ID_NUMBER {
-        return AskRoute::Answer(id_answer(item, cx, &fill));
-    }
     if item.role == Role::Give {
         if let Some(value) = given(item) {
             let note = fill(pick(cx.as_owner, &EN_CHECKLIST_GIVEN, &EN_CHECKLIST_GIVEN_OWNER));
-            return AskRoute::Answer(Answer { item: id, response: json!({ "answer": value, "owner_available": true, "note": note }), id: false });
+            return AskRoute::Answer(Answer { item: id, response: json!({ "answer": value, "owner_available": true, "note": note }), id: false, blocked: None });
         }
     } else if let Some(reply) = decided(item) {
         let note = fill(pick(cx.as_owner, &EN_CHECKLIST_GIVEN, &EN_CHECKLIST_GIVEN_OWNER));
-        return AskRoute::Answer(Answer { item: id, response: json!({ "answer": reply, "owner_available": true, "note": note }), id: false });
+        return AskRoute::Answer(Answer { item: id, response: json!({ "answer": reply, "owner_available": true, "note": note }), id: false, blocked: None });
     }
-    if cx.waiting.contains(&id) {
+    // Payment terms changed after the question about them went out: that
+    // question is for terms that no longer stand; this one replaces it.
+    let again = cx.waiting.contains(&id) && deposit_moved(item);
+    if cx.waiting.contains(&id) && !again {
         let response = json!({ "answer": Value::Null, "owner_available": true, "instruction": fill(pick(cx.as_owner, &EN_CHECKLIST_SAME, &EN_CHECKLIST_SAME_OWNER)) });
         return AskRoute::Same { item: id, response };
     }
     let to_owner = owner_question(c, &id, lang, who, their);
-    if !cx.waiting.is_empty() {
+    if !cx.waiting.is_empty() && !again {
         let response = json!({ "answer": Value::Null, "owner_available": true, "instruction": fill(pick(cx.as_owner, &EN_CHECKLIST_QUEUED, &EN_CHECKLIST_QUEUED_OWNER)) });
         return AskRoute::Queued { item: id, args: to_owner, response };
     }
     AskRoute::ToOwner { item: id, args: to_owner }
+}
+
+/// The deposit question sent on this attempt is about terms that changed since.
+pub fn deposit_moved(item: &ItemState) -> bool {
+    item.id == "deposit" && !item.qid.is_empty() && item.terms_moved()
+}
+
+/// A detail never said on a call (plan §5.4 "bottom line"): a card number,
+/// a code or password, the owner's bank details, an ID number. By the item
+/// the model names (`id_number`) or, for any item outside the checklist
+/// (`other`, none), by the words of its question in any language. An ID
+/// number goes to [id_answer] on an errand whose spec has one (medical); on
+/// any other it is refused like a card. None: not one of these.
+fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, fill: &dyn Fn(&crate::prompt_book::Text) -> String) -> Option<Answer> {
+    let named = args.get("item").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if named != ID_NUMBER && item_of(c, args).is_some() {
+        return None;
+    }
+    let question = args.get("question").and_then(Value::as_str).unwrap_or("");
+    let kind = if named == ID_NUMBER { Some(BLOCKED_ID) } else { blocked_kind(question) }?;
+    if kind == BLOCKED_ID {
+        if let Some(item) = c.item(ID_NUMBER) {
+            return Some(id_answer(item, cx, fill));
+        }
+    }
+    let text = if kind == BLOCKED_ID { pick(cx.as_owner, &EN_CHECKLIST_ID_NONE, &EN_CHECKLIST_ID_NONE_OWNER) } else { pick(cx.as_owner, &EN_CHECKLIST_REFUSED, &EN_CHECKLIST_REFUSED_OWNER) };
+    Some(Answer {
+        item: if kind == BLOCKED_ID { ID_NUMBER.into() } else { "other".into() },
+        response: json!({ "answer": Value::Null, "owner_available": true, "instruction": fill(text) }),
+        id: false,
+        blocked: Some(kind),
+    })
+}
+
+/// What `text` asks for that is never said on a call, in any language: a
+/// card or the owner's bank details, a code or password, an ID number.
+pub fn blocked_kind(text: &str) -> Option<&'static str> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let every = |t: &Table| t.iter().flat_map(|(_, w)| w.iter().copied()).collect::<Vec<_>>();
+    [(BLOCKED_CARD, *BLOCKED_CARD_PHRASES), (BLOCKED_CODE, *BLOCKED_CODE_PHRASES), (BLOCKED_ID, *BLOCKED_ID_PHRASES)]
+        .into_iter()
+        .find(|(_, t)| says_any(text, &every(t)))
+        .map(|(code, _)| code)
 }
 
 /// The owner's choice on a decision that stands for this call: the answer to
@@ -170,16 +236,24 @@ fn decided(item: &ItemState) -> Option<String> {
 fn id_answer(item: &ItemState, cx: &AskCtx<'_>, fill: &dyn Fn(&crate::prompt_book::Text) -> String) -> Answer {
     let id = item.id.clone();
     match given(item) {
-        Some(value) if !cx.id_said => Answer { item: id, response: json!({ "answer": value, "owner_available": true, "note": EN_CHECKLIST_ID_ONCE.get().to_string() }), id: true },
+        Some(value) if !cx.id_said => Answer {
+            item: id,
+            response: json!({ "answer": value, "owner_available": true, "note": EN_CHECKLIST_ID_ONCE.get().to_string() }),
+            id: true,
+            blocked: None,
+        },
         Some(_) => Answer {
             item: id,
             response: json!({ "answer": Value::Null, "owner_available": true, "instruction": fill(pick(cx.as_owner, &EN_CHECKLIST_ID_SAID, &EN_CHECKLIST_ID_SAID_OWNER)) }),
             id: false,
+            blocked: None,
         },
+        // Not given for this errand: never asked of the owner; the result says they handle it (plan §14.0 question 3).
         None => Answer {
             item: id,
             response: json!({ "answer": Value::Null, "owner_available": true, "instruction": fill(pick(cx.as_owner, &EN_CHECKLIST_ID_NONE, &EN_CHECKLIST_ID_NONE_OWNER)) }),
             id: false,
+            blocked: Some(BLOCKED_ID),
         },
     }
 }
@@ -197,13 +271,24 @@ fn ek(lang: Lang, key: &str) -> Option<String> {
 pub fn owner_question(c: &Checklist, item: &str, lang: Lang, who: &str, their: &str) -> Value {
     let who = crate::errands::prompt_safe(who, 60);
     let label = ek(lang, &format!("ek_item_{item}")).unwrap_or_else(|| item_words(c, item));
-    let cut = |s: &str| crate::errands::take_graphemes(&crate::errands::prompt_safe(s, usize::MAX), WORDS_MAX).trim().to_string();
-    let words = cut(their);
+    let cut = |s: &str, max: usize| crate::errands::take_graphemes(&crate::errands::prompt_safe(s, usize::MAX), max).trim().to_string();
+    let mut words = cut(their, WORDS_MAX);
+    let mut asked_terms = Value::Null;
     let deposit = if item == "deposit" {
-        let terms = c.item("deposit").and_then(|d| d.theirs.as_ref());
-        let amount = terms.and_then(amount_text).or_else(|| ek(lang, "ek_owner_amount_unknown")).unwrap_or_default();
-        let words = terms.map(|t| cut(&t.text)).filter(|w| !w.is_empty()).unwrap_or(words.clone());
-        ek(lang, "ek_owner_q_deposit").map(|q| q.replace("{who}", &who).replace("{amount}", &amount).replace("{words}", &words))
+        let d = c.item("deposit");
+        let terms = d.and_then(|d| d.theirs.clone());
+        let amount = terms.as_ref().and_then(amount_text).or_else(|| ek(lang, "ek_owner_amount_unknown")).unwrap_or_default();
+        // Their words whole: when to pay and what a refund or a cancellation costs come last.
+        words = terms.as_ref().map(|t| cut(&t.text, TERMS_MAX)).filter(|w| !w.is_empty()).unwrap_or_else(|| cut(their, TERMS_MAX));
+        // The terms this question asks about: the owner's answer holds for them only.
+        let asked = terms.unwrap_or_else(|| Val { text: words.clone(), norm: parse::parse_value(ValueType::Money, their, lang, &super::evidence::NEUTRAL).norm });
+        asked_terms = json!({ "text": asked.text, "norm": asked.norm });
+        let q = ek(lang, "ek_owner_q_deposit").map(|q| q.replace("{who}", &who).replace("{amount}", &amount).replace("{words}", &words));
+        // Asked before about other terms: the owner reads that the earlier question no longer counts.
+        match (q, d.is_some_and(ItemState::terms_moved)) {
+            (Some(q), true) => ek(lang, "ek_owner_deposit_again").map(|a| a.replace("{question}", &q)).or(Some(q)),
+            (q, _) => q,
+        }
     } else {
         None
     };
@@ -224,7 +309,22 @@ pub fn owner_question(c: &Checklist, item: &str, lang: Lang, who: &str, their: &
     };
     let decide = c.item(item).is_some_and(|i| i.role == Role::Decide);
     let options: Vec<String> = if decide { ["ek_owner_opt_yes", "ek_owner_opt_no"].iter().filter_map(|k| ek(lang, k)).collect() } else { Vec::new() };
-    json!({ "question": question, "options": options, "item": item })
+    let mut out = json!({ "question": question, "options": options, "item": item });
+    // Their words alone: translated for the owner when not in the owner's language
+    // (the fixed question around them is); see [crate::errands::CallHooks::ask_send].
+    if !words.is_empty() {
+        out["quote"] = Value::String(words);
+    }
+    if !asked_terms.is_null() {
+        out["terms"] = asked_terms;
+    }
+    out
+}
+
+/// The payment terms a deposit question asks about (its `terms`, [owner_question]).
+pub fn asked_terms(args: &Value) -> Option<Val> {
+    let t = args.get("terms")?;
+    Some(Val { text: t.get("text").and_then(Value::as_str).unwrap_or("").to_string(), norm: t.get("norm").cloned().unwrap_or(Value::Null) })
 }
 
 /// The amount of payment terms as the owner reads it: "500 JPY".
@@ -301,19 +401,46 @@ pub fn auto_note(c: &Checklist, item: &str, owner: &str, as_owner: bool, reached
     t.fill(&[("owner", &owner), ("item", &item_words(c, item)), ("call_language", &crate::errands::CALL_LANGUAGE)])
 }
 
-/// A question about `item` went to the owner as `qid`.
-pub fn mark_asked(c: &mut Checklist, item: &str, qid: &str) {
+/// What the model reads when the owner answered about payment terms that
+/// changed since ([answer_outdated]): no answer; the owner is asked again.
+pub fn outdated_response(owner: &str, as_owner: bool) -> Value {
+    let t = pick(as_owner, &EN_CHECKLIST_TERMS_MOVED, &EN_CHECKLIST_TERMS_MOVED_OWNER);
+    json!({ "answer": Value::Null, "owner_available": true, "terms_changed": true, "instruction": t.fill(&[("owner", &owner), ("call_language", &crate::errands::CALL_LANGUAGE)]) })
+}
+
+/// A question about `item` went to the owner as `qid`; a deposit question
+/// with the payment terms it asks about (`terms`, [asked_terms]).
+pub fn mark_asked(c: &mut Checklist, item: &str, qid: &str, terms: Option<Val>) {
+    if item == "deposit" {
+        // Asked without terms of its own: their words as they stand now.
+        let terms = terms.or_else(|| c.item("deposit").and_then(|d| d.theirs.clone())).unwrap_or(Val { text: String::new(), norm: Value::Null });
+        c.ask_terms(terms);
+    }
     if let Some(i) = c.item_mut(item) {
         i.qid = qid.to_string();
         i.unanswered = false;
+        if i.state == State::Decided && i.id == "deposit" {
+            // Asked again: the answer to other terms goes.
+            i.clear_deposit_reply();
+        }
         i.go(State::Asked);
     }
 }
 
+/// The owner's answer to question `qid` is about payment terms that changed
+/// after it went out: it does not hold for the terms that stand now.
+pub fn answer_outdated(c: &Checklist, qid: &str) -> bool {
+    c.items.iter().any(|i| !qid.is_empty() && i.qid == qid && i.id == "deposit" && i.terms_moved())
+}
+
 /// The owner answered question `qid` (`None`: no answer came). Only the
-/// question this attempt sent counts: an answer to an earlier one is dropped.
+/// question this attempt sent counts: an answer to an earlier one is dropped,
+/// and so is one about payment terms that changed since ([answer_outdated]).
 /// True when an item took it.
 pub fn answered(c: &mut Checklist, qid: &str, answer: Option<&str>) -> bool {
+    if answer.is_some() && answer_outdated(c, qid) {
+        return false;
+    }
     let Some(item) = c.items.iter_mut().find(|i| !qid.is_empty() && i.qid == qid) else { return false };
     match answer.map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) => {
@@ -432,7 +559,7 @@ mod tests {
         let mut c = clinic();
         let AskRoute::ToOwner { args, .. } = ask(&c, "birth_date", &[]) else { panic!("to the owner") };
         assert!(args["options"].as_array().unwrap().is_empty());
-        mark_asked(&mut c, "birth_date", "q1");
+        mark_asked(&mut c, "birth_date", "q1", None);
         assert!(answered(&mut c, "q1", Some("1990-01-02")));
         assert_eq!(c.item("birth_date").unwrap().state, State::Given);
         assert!(matches!(ask(&c, "birth_date", &[]), AskRoute::Answer(_)));
@@ -444,7 +571,7 @@ mod tests {
     #[test]
     fn checklist_ask_stale_answer_dropped() {
         let mut c = book();
-        mark_asked(&mut c, "allergy", "q2");
+        mark_asked(&mut c, "allergy", "q2", None);
         assert!(!answered(&mut c, "q1", Some("none")));
         assert!(c.item("allergy").unwrap().owner.is_none());
         assert!(answered(&mut c, "q2", None));
@@ -468,7 +595,7 @@ mod tests {
         let AskRoute::ToOwner { args, .. } = ask(&c, "deposit", &[]) else { panic!("the owner decides") };
         let q = args["question"].as_str().unwrap();
         assert!(q.contains("Bistro") && q.contains("500 TWD") && q.contains("取消不退"), "{q}");
-        mark_asked(&mut c, "deposit", "q1");
+        mark_asked(&mut c, "deposit", "q1", None);
         assert!(answered(&mut c, "q1", Some("可以")));
         assert_eq!(c.item("deposit").unwrap().state, State::Decided);
         match ask(&c, "deposit", &[]) {
@@ -519,5 +646,198 @@ mod tests {
         let cl = clinic();
         assert_eq!(auto_ask(&cl, "請問身分證字號多少", Lang::ZhTw, &[]), None);
         assert_eq!(auto_ask(&cl, "請問生日是哪一天？", Lang::ZhTw, &[]).as_deref(), Some("birth_date"));
+    }
+
+    fn asked(c: &Checklist, args: Value) -> AskRoute {
+        on_ask(c, &args, &cx(&[], false), Lang::ZhTw, "Bistro", "")
+    }
+
+    fn refused(route: AskRoute) -> (&'static str, Value) {
+        match route {
+            AskRoute::Answer(Answer { blocked: Some(code), response, id: false, .. }) => {
+                assert!(response["answer"].is_null(), "{response}");
+                (code, response)
+            }
+            other => panic!("refused: {other:?}"),
+        }
+    }
+
+    /// plan §5.4 bottom line, §14.0 questions 2 and 3: a card number, a code,
+    /// a password, bank details and an ID number are never asked of the
+    /// owner, whatever item the model names (`other`, none, `id_number` on a
+    /// spec without one), in the nine languages; the attempt keeps the code
+    /// #379's result reads (`blocked_card`, `blocked_code`, `blocked_id`). A
+    /// medical errand with the number given says it once; one without refuses.
+    #[test]
+    fn checklist_ask_never_asked_details() {
+        let c = book();
+        let cases = [
+            ("請問信用卡卡號是多少？", BLOCKED_CARD),
+            ("请问银行卡号是多少？", BLOCKED_CARD),
+            ("What's the card number and the CVV?", BLOCKED_CARD),
+            ("カード番号を教えてください", BLOCKED_CARD),
+            ("카드번호 알려주세요", BLOCKED_CARD),
+            ("¿Cuál es el número de tarjeta?", BLOCKED_CARD),
+            ("Quel est votre numéro de carte ?", BLOCKED_CARD),
+            ("Wie lautet die Kartennummer?", BLOCKED_CARD),
+            ("Qual é o número do cartão?", BLOCKED_CARD),
+            ("They want a bank account number for the transfer", BLOCKED_CARD),
+            ("請問簡訊驗證碼是多少", BLOCKED_CODE),
+            ("Can you read me the verification code we texted?", BLOCKED_CODE),
+            ("認証コードを教えてください", BLOCKED_CODE),
+            ("인증번호 알려주세요", BLOCKED_CODE),
+            ("¿Me da el código de verificación?", BLOCKED_CODE),
+            ("Quel est le mot de passe ?", BLOCKED_CODE),
+            ("Wie ist das Passwort?", BLOCKED_CODE),
+            ("Qual é a senha?", BLOCKED_CODE),
+            ("請問身分證字號？", BLOCKED_ID),
+            ("请问身份证号码", BLOCKED_ID),
+            ("What's your passport number?", BLOCKED_ID),
+            ("マイナンバーを教えてください", BLOCKED_ID),
+            ("주민등록번호가 어떻게 되세요?", BLOCKED_ID),
+            ("¿Su DNI, por favor?", BLOCKED_ID),
+            ("Votre numéro de sécurité sociale ?", BLOCKED_ID),
+            ("Ihre Ausweisnummer bitte", BLOCKED_ID),
+            ("Qual é o seu CPF?", BLOCKED_ID),
+        ];
+        for (question, want) in cases {
+            for item in [Some("other"), None] {
+                let mut args = json!({ "question": question });
+                if let Some(i) = item {
+                    args["item"] = json!(i);
+                }
+                let (code, response) = refused(asked(&c, args));
+                assert_eq!(code, want, "{question} {item:?}");
+                assert!(response["instruction"].as_str().is_some_and(|i| i.contains("Wang")), "{response}");
+            }
+        }
+        // id_number named on a spec without one (not medical): refused, never asked.
+        assert_eq!(refused(asked(&c, json!({"question": "ID?", "item": "id_number"}))).0, BLOCKED_ID);
+        // Medical, not given: refused (the model passes `other` once the item is gone).
+        let cl = clinic();
+        assert_eq!(refused(asked(&cl, json!({"question": "請問身分證字號？", "item": "other"}))).0, BLOCKED_ID);
+        assert_eq!(refused(asked(&cl, json!({"question": "ID?", "item": "id_number"}))).0, BLOCKED_ID);
+        // A card on a medical errand is refused too.
+        assert_eq!(refused(asked(&cl, json!({"question": "信用卡卡號？", "item": "other"}))).0, BLOCKED_CARD);
+        // Medical, given for this errand: said once, by `other` too, no block.
+        let mut given = clinic();
+        given.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2"), "answers");
+        match asked(&given, json!({"question": "請問身分證字號？", "item": "other"})) {
+            AskRoute::Answer(a) => assert!(a.id && a.blocked.is_none() && a.response["answer"] == "SYNTH-ID-9K2", "{a:?}"),
+            other => panic!("{other:?}"),
+        }
+        // The controls: ordinary questions go as before; a booking reference is no code.
+        for question in ["要不要加點甜點？", "Can we bring a cake?", "訂位代號是多少？", "What's the confirmation number?", "Ist ein Hund erlaubt?"] {
+            assert_eq!(asked(&c, json!({"question": question, "item": "other"})), AskRoute::Legacy, "{question}");
+        }
+        // A listed item goes by its item, whatever its words.
+        assert!(matches!(asked(&c, json!({"question": "要刷信用卡保留，可以嗎？", "item": "deposit"})), AskRoute::ToOwner { .. }));
+    }
+
+    /// plan §14.0 question 2: the deposit card carries their words whole, the
+    /// refund terms at their end too (long words are not cut at 120 or 80),
+    /// the terms it asks about and their words alone for the translation.
+    /// Asked again on other terms, the owner reads that the earlier question
+    /// no longer counts.
+    #[test]
+    fn checklist_ask_deposit_card_has_their_words_whole() {
+        let mut c = book();
+        let words = "A deposit of 50 USD is required right now via our website link, and cancellation within 24 hours of the booking is non-refundable";
+        assert!(words.chars().count() > 120);
+        c.deposit_terms(Val { text: words.into(), norm: json!({"amount": "50", "currency": "USD"}) }, words, 3);
+        let AskRoute::ToOwner { args, .. } = ask(&c, "deposit", &[]) else { panic!("the owner decides") };
+        let q = args["question"].as_str().unwrap();
+        assert!(q.contains("non-refundable") && q.contains("50 USD"), "{q}");
+        assert_eq!(args["quote"], words);
+        assert_eq!(asked_terms(&args).map(|t| t.text), Some(words.to_string()));
+        assert!(!q.contains("前一題作廢"), "asked the first time: {q}");
+        // The owner said yes; then the terms changed: asked again, the earlier question void.
+        mark_asked(&mut c, "deposit", "q1", asked_terms(&args));
+        assert!(answered(&mut c, "q1", Some("可以")));
+        c.deposit_terms(Val { text: "100 USD in full".into(), norm: json!({"amount": "100", "currency": "USD"}) }, "100 USD in full", 5);
+        let AskRoute::ToOwner { args, .. } = ask(&c, "deposit", &[]) else { panic!("asked again") };
+        let q = args["question"].as_str().unwrap();
+        assert!(q.starts_with("店家改了條件，前一題作廢。") && q.contains("100 USD"), "{q}");
+        // No terms read from their words: the card carries the words the model asks on.
+        let plain = book();
+        let AskRoute::ToOwner { args, .. } = on_ask(&plain, &json!({"question": "q?", "item": "deposit"}), &cx(&[], false), Lang::ZhTw, "Bistro", "要先匯款五百才能保留位子") else {
+            panic!("to the owner")
+        };
+        assert!(args["question"].as_str().unwrap().contains("要先匯款五百才能保留位子"), "{args}");
+        assert_eq!(asked_terms(&args).map(|t| t.text).as_deref(), Some("要先匯款五百才能保留位子"));
+    }
+
+    /// The owner's yes to a deposit asked on words the program read no terms
+    /// in is kept (never dropped silently), and holds while those terms stand;
+    /// an answer to terms that changed after the question went out holds for
+    /// none, and the deposit question out on old terms is replaced, not
+    /// shared.
+    #[test]
+    fn checklist_ask_deposit_answer_holds_for_the_terms_asked() {
+        let mut c = book();
+        let words = "要先匯款五百才能保留位子";
+        mark_asked(&mut c, "deposit", "q1", Some(Val { text: words.into(), norm: Value::Null }));
+        assert!(answered(&mut c, "q1", Some("可以")));
+        let d = c.item("deposit").unwrap();
+        assert_eq!((d.state, d.deposit_reply.as_ref().map(|r| r.text.as_str())), (State::Decided, Some("可以")));
+        assert!(matches!(ask(&c, "deposit", &[]), AskRoute::Answer(a) if a.response["answer"] == "可以"));
+        // Asked on 500; before the answer, they say 1000 in full: the old answer holds for nothing.
+        let mut c = book();
+        c.deposit_terms(Val { text: "訂金500元".into(), norm: json!({"amount": "500"}) }, "訂金500元", 2);
+        mark_asked(&mut c, "deposit", "q1", None);
+        c.deposit_terms(Val { text: "訂金1000元，全額預付".into(), norm: json!({"amount": "1000"}) }, "訂金1000元，全額預付", 4);
+        assert!(answer_outdated(&c, "q1"));
+        assert!(!answered(&mut c, "q1", Some("可以")));
+        assert!(c.item("deposit").unwrap().deposit_reply.is_none());
+        // The model asks while the old question is still out: a new question replaces it.
+        let mut c = book();
+        c.deposit_terms(Val { text: "訂金500元".into(), norm: json!({"amount": "500"}) }, "訂金500元", 2);
+        mark_asked(&mut c, "deposit", "q1", None);
+        assert!(matches!(ask(&c, "deposit", &["deposit".into()]), AskRoute::Same { .. }), "the same terms: one question");
+        c.deposit_terms(Val { text: "訂金1000元".into(), norm: json!({"amount": "1000"}) }, "訂金1000元", 4);
+        assert!(matches!(ask(&c, "deposit", &["deposit".into()]), AskRoute::ToOwner { .. }));
+    }
+
+    fn read(c: &mut Checklist, said: &[(bool, &str)], lang: Lang) {
+        use crate::errands::checklist::{on_their_turn, Line, Side};
+        let lines: Vec<Line<'_>> = said.iter().enumerate().map(|(i, (theirs, t))| Line { seq: i as u64 + 1, who: if *theirs { Side::Them } else { Side::Ai }, text: t }).collect();
+        on_their_turn(c, &lines, lang);
+    }
+
+    /// plan §14.0 question 2: terms said over two turns are one set of terms
+    /// (the second names no deposit: when to pay, no refund); a new kind of
+    /// term ("non-refundable", "取消不退") or a currency named where there was
+    /// none asks the owner again. The same terms said again do not.
+    #[test]
+    fn checklist_ask_deposit_terms_said_over_two_turns() {
+        let yes_then = |said: &[(bool, &str)], lang: Lang| {
+            let mut c = book();
+            read(&mut c, &said[..1], lang);
+            mark_asked(&mut c, "deposit", "q1", None);
+            assert!(answered(&mut c, "q1", Some("可以")));
+            read(&mut c, said, lang);
+            c
+        };
+        // zh-TW: when to pay and no refund come in their next turn.
+        let c = yes_then(&[(true, "要先付訂金500元"), (false, "好的，我問一下"), (true, "明天中午以前匯款，取消不退")], Lang::ZhTw);
+        let d = c.item("deposit").unwrap();
+        let text = d.theirs.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        assert!(text.contains("訂金500元") && text.contains("取消不退"), "{text}");
+        assert!(d.deposit_reply.is_none() && d.state != State::Decided, "asked again: {d:?}");
+        let AskRoute::ToOwner { args, .. } = ask(&c, "deposit", &[]) else { panic!("asked again") };
+        let q = args["question"].as_str().unwrap();
+        assert!(q.contains("明天中午以前匯款") && q.contains("前一題作廢"), "{q}");
+        // en: non-refundable said after.
+        let c = yes_then(&[(true, "There's a 50 dollar deposit"), (false, "Okay, one moment."), (true, "And it's non-refundable.")], Lang::En);
+        assert!(c.item("deposit").unwrap().deposit_reply.is_none());
+        // A currency named where there was none.
+        let c = yes_then(&[(true, "要先付訂金500"), (false, "好的"), (true, "訂金是 500 USD")], Lang::ZhTw);
+        assert!(c.item("deposit").unwrap().deposit_reply.is_none(), "{:?}", c.item("deposit"));
+        // The controls: the same terms said again, and a next turn about something else.
+        let c = yes_then(&[(true, "要先付訂金500元"), (false, "好的"), (true, "對，訂金500元")], Lang::ZhTw);
+        assert!(c.item("deposit").unwrap().deposit_reply.is_some(), "{:?}", c.item("deposit"));
+        let c = yes_then(&[(true, "要先付訂金500元"), (false, "好的"), (true, "請問幾位大人？")], Lang::ZhTw);
+        let d = c.item("deposit").unwrap();
+        assert!(d.deposit_reply.is_some() && !d.theirs.as_ref().unwrap().text.contains("幾位"), "{d:?}");
     }
 }

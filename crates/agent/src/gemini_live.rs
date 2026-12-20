@@ -9300,7 +9300,14 @@ pub async fn run_session(
                                             // never logged), one already with the owner is not
                                             // asked twice, one behind another waits its turn.
                                             let route = e.checklist_ask(&call.args);
+                                            // A question without an item the same as one with the
+                                            // owner now is that one, not a second one in line.
+                                            let same_other = matches!(route.as_ref(), Some(crate::errands::checklist::AskRoute::Queued { item, .. }) if item == "other")
+                                                && ask_questions.iter()
+                                                    .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
+                                                    .any(|(_, q)| crate::errands::same_question(q, &question));
                                             let at_once = match route.as_ref() {
+                                                _ if same_other => None,
                                                 Some(crate::errands::checklist::AskRoute::Answer(a)) => Some((a.response.clone(), true)),
                                                 Some(crate::errands::checklist::AskRoute::Same { response, .. }) => Some((response.clone(), false)),
                                                 Some(crate::errands::checklist::AskRoute::Queued { item, args, response }) => {
@@ -9351,8 +9358,14 @@ pub async fn run_session(
                                             let waiting = ask_questions.iter()
                                                 .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
                                                 .map(|(_, q)| q);
-                                            let again =
-                                                crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question);
+                                            // A checklist item to the owner was matched by item
+                                            // already (a deposit on new terms replaces the old question).
+                                            let by_item = matches!(route, Some(crate::errands::checklist::AskRoute::ToOwner { .. }));
+                                            let again = if by_item {
+                                                None
+                                            } else {
+                                                crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question)
+                                            };
                                             if let Some((response, why)) = again {
                                                 let msg = crate::errands::ask_response(&call.id, response, true);
                                                 match send_text_before_deadline(

@@ -61,6 +61,10 @@ crate::prompt_book::prompt_texts! {
     pub(super) EN_CHECKLIST_ID_SAID_OWNER = "en/errands_checklist_id_said_owner";
     pub(super) EN_CHECKLIST_ID_NONE = "en/errands_checklist_id_none";
     pub(super) EN_CHECKLIST_ID_NONE_OWNER = "en/errands_checklist_id_none_owner";
+    pub(super) EN_CHECKLIST_REFUSED = "en/errands_checklist_refused";
+    pub(super) EN_CHECKLIST_REFUSED_OWNER = "en/errands_checklist_refused_owner";
+    pub(super) EN_CHECKLIST_TERMS_MOVED = "en/errands_checklist_terms_moved";
+    pub(super) EN_CHECKLIST_TERMS_MOVED_OWNER = "en/errands_checklist_terms_moved_owner";
     pub(super) EN_CHECKLIST_QUEUED = "en/errands_checklist_queued";
     pub(super) EN_CHECKLIST_QUEUED_OWNER = "en/errands_checklist_queued_owner";
     pub(super) EN_CHECKLIST_SAME = "en/errands_checklist_same";

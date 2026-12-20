@@ -7,11 +7,11 @@
 //! corrects the next turn, the program asks the owner, and the result keeps
 //! a warning. Nothing here holds a turn back.
 
-use crate::core_pack::words::errand_cues::{ANSWER_PHRASES_ALLERGY, ANSWER_PHRASES_INSURANCE, ANSWER_PHRASES_KIDS_DETAIL, ANSWER_PHRASES_SEATING_PREF};
+use crate::core_pack::words::errand_cues::{ANSWER_PHRASES_ALLERGY, ANSWER_PHRASES_INSURANCE, ANSWER_PHRASES_KIDS_DETAIL, ANSWER_PHRASES_SEATING_PREF, OWNER_CHECK_PHRASES};
 use crate::locale::Lang;
 
 use super::ask::{ask_phrases, of_lang, says_any, ID_NUMBER};
-use super::evidence::norm_text;
+use super::evidence::{clause_parts, norm_text};
 use super::prompt::{item_words, EN_CHECKLIST_NUMBER_FIX, EN_CHECKLIST_NUMBER_FIX_OWNER, EN_CHECKLIST_ROLE_SWAP, EN_CHECKLIST_ROLE_SWAP_OWNER};
 use super::state::Checklist;
 use super::Role;
@@ -99,6 +99,8 @@ pub fn after_ai_turn(c: &mut Checklist, their: &str, ai: &str, theirs_all: &str,
         .filter(|i| i.role == Role::Give && i.id != ID_NUMBER)
         .map(|i| (i.id.clone(), i.owner.as_ref().is_some_and(|v| !v.text.trim().is_empty())))
         .collect();
+    let checks: Vec<&str> = of_lang(&OWNER_CHECK_PHRASES, cx.lang);
+    let parts = clause_parts(ai);
     // An answer for the owner to a detail they asked for and the owner did not give.
     // The model never asked about it; the program may have (then it is not asked again).
     for (id, given) in &gives {
@@ -106,7 +108,7 @@ pub fn after_ai_turn(c: &mut Checklist, their: &str, ai: &str, theirs_all: &str,
             continue;
         }
         let answers = answer_phrases(id, cx.lang);
-        if !answers.is_empty() && says_any(their, &ask_phrases(id, cx.lang)) && says_any(ai, &answers) {
+        if !answers.is_empty() && says_any(their, &ask_phrases(id, cx.lang)) && answers_in(&parts, &answers, &checks) {
             seen.answered.push(id.clone());
             c.warn(AI_ANSWERED, id);
             if !cx.asked.contains(id) && !out.iter().any(|n| matches!(n, Nudge::AutoAsk { item } if item == id)) {
@@ -115,9 +117,17 @@ pub fn after_ai_turn(c: &mut Checklist, their: &str, ai: &str, theirs_all: &str,
         }
     }
     // The AI asking them for a detail that is the owner's to give; not a
-    // turn that answers it or says the owner's value ("…お電話番号は0912…です").
+    // turn that answers it or says the owner's value ("…お電話番号は0912…です"),
+    // gives the owner's name ("お名前はワンと申します"), nor one that says it
+    // is checking with the owner ("let me ask Wang for a callback number").
+    let checking = says_any(ai, &checks);
     for (id, _) in &gives {
-        if seen.role_swap.contains(id) || !says_any(ai, &ask_phrases(id, cx.lang)) || says_any(ai, &answer_phrases(id, cx.lang)) || says_value(c, id, ai) {
+        if checking
+            || seen.role_swap.contains(id)
+            || !parts.iter().any(|(part, _)| says_any(part, &ask_phrases(id, cx.lang)) && !gives_in(part))
+            || answers_in(&parts, &answer_phrases(id, cx.lang), &[])
+            || says_value(c, id, ai)
+        {
             continue;
         }
         seen.role_swap.push(id.clone());
@@ -130,6 +140,28 @@ pub fn after_ai_turn(c: &mut Checklist, their: &str, ai: &str, theirs_all: &str,
 
 fn answer_phrases(item: &str, lang: Lang) -> Vec<&'static str> {
     answer_table(item).map(|t| of_lang(t, lang)).unwrap_or_default()
+}
+
+/// Asking which one, not saying it: "要坐室內還是戶外", "要不要兒童椅".
+const EITHER_OR: &[&str] = &["還是", "还是", "要不要", "需不需要", "有無", "有无"];
+
+/// One of `answers` said as an answer in a part of the AI's turn (`parts`,
+/// [clause_parts]): not in a question ("有沒有過敏", "需要兒童椅嗎",
+/// "要坐室內還是戶外"), nor where it says it checks with the owner (`checks`:
+/// "我問一下王先生有沒有過敏").
+fn answers_in(parts: &[(String, bool)], answers: &[&str], checks: &[&str]) -> bool {
+    !answers.is_empty()
+        && parts.iter().any(|(part, question)| !question && !EITHER_OR.iter().any(|w| part.contains(w)) && !says_any(part, checks) && says_any(part, answers))
+}
+
+/// How a line that gives something ends: "…と申します", "…です", "…입니다".
+const GIVING_ENDS: &[&str] = &["申します", "です", "でございます", "입니다", "이에요", "예요"];
+
+/// A part of the AI's turn that gives a detail rather than asks for one:
+/// "お名前はワンと申します" (the owner's name in other letters than given).
+fn gives_in(part: &str) -> bool {
+    let t = part.trim_end_matches(|c: char| !c.is_alphanumeric());
+    GIVING_ENDS.iter().any(|e| t.ends_with(e))
 }
 
 /// The AI's words carry the owner's value of `item`: it gives it.
@@ -193,7 +225,8 @@ pub fn numbers_in(text: &str) -> Vec<String> {
         }
         i = end.max(start + 1);
         let long = digits.len() >= NUMBER_MIN || (plus && digits.len() >= 4);
-        if !long || date_like(&digits) {
+        let written: String = chars[start..end].iter().collect();
+        if !long || date_like(&digits) || date_written(&written) {
             continue;
         }
         let before: String = chars[start.saturating_sub(8)..start].iter().collect();
@@ -214,6 +247,19 @@ fn date_like(d: &str) -> bool {
     let (y, m, day) = (&d[..4], &d[4..6], &d[6..]);
     let num = |s: &str| s.parse::<u32>().unwrap_or(0);
     (1900..=2100).contains(&num(y)) && (1..=12).contains(&num(m)) && (1..=31).contains(&num(day))
+}
+
+/// A date written day first or month first, its parts cut by dots or dashes:
+/// "16.12.2026" (German), "12-16-2026" (US).
+fn date_written(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(['.', '-']).map(str::trim).collect();
+    let [a, b, y] = parts[..] else { return false };
+    let num = |p: &str| (!p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())).then(|| p.parse::<u32>().unwrap_or(0));
+    let year = y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) && (1900..=2100).contains(&y.parse::<u32>().unwrap_or(0));
+    let (Some(a), Some(b)) = (num(a), num(b)) else { return false };
+    let day_month = (1..=31).contains(&a) && (1..=12).contains(&b);
+    let month_day = (1..=12).contains(&a) && (1..=31).contains(&b);
+    year && (day_month || month_day)
 }
 
 /// Every run of digits the owner, the task or they gave: the owner's values
@@ -363,5 +409,70 @@ mod tests {
         // Giving the details is no ask.
         let mut c = book(Some("0912345678"));
         assert!(after_ai_turn(&mut c, "請問貴姓？", "姓王，電話 0912345678", "", &cx(Lang::ZhTw, &none), &mut Seen::default()).is_empty());
+    }
+
+    /// The AI checking with the owner, asking which one, or giving the
+    /// owner's name is no answer for the owner and no ask of theirs (#380
+    /// review): "有沒有過敏" holds "沒有過敏", "要坐室內還是戶外" holds "坐室內".
+    /// Nothing is warned and the owner is not asked for it. The controls
+    /// still warn.
+    #[test]
+    fn checklist_ask_no_false_alarm_when_checking_with_the_owner() {
+        let none: Vec<String> = Vec::new();
+        let quiet = [
+            (Lang::ZhTw, "請問有沒有過敏？", "不好意思，我問一下王先生有沒有過敏"),
+            (Lang::ZhTw, "要坐室內還是戶外？", "我問一下王先生要坐室內還是戶外"),
+            (Lang::ZhTw, "需要兒童椅嗎？", "我確認一下王先生需要兒童椅嗎"),
+            (Lang::ZhTw, "有小朋友嗎？", "王先生需要兒童椅嗎？我再問一下"),
+            (Lang::ZhCn, "请问有没有过敏？", "我问一下王先生有没有过敏"),
+            (Lang::En, "Any allergies?", "One moment, let me check with Wang if anyone has any allergies."),
+            (Lang::En, "Can I get a callback number?", "Let me ask Wang for a callback number."),
+            (Lang::En, "Any children with you?", "Let me check if they need a high chair."),
+            (Lang::Fr, "Combien de personnes ?", "Nous venons avec des enfants."),
+            (Lang::Ja, "お名前は？", "お名前はワンと申します"),
+            (Lang::Ja, "アレルギーはございますか", "確認してまいりますので少々お待ちください"),
+            (Lang::Ko, "알레르기 있으세요?", "확인해 보고 말씀드릴게요"),
+            (Lang::Es, "¿Alguna alergia?", "Déjeme preguntar si hay alguna alergia."),
+            (Lang::De, "Haben Sie Allergien?", "Ich frage kurz nach, ob jemand Allergien hat."),
+            (Lang::Pt, "Alguma alergia?", "Vou perguntar se tem alguma alergia."),
+        ];
+        for (lang, their, ai) in quiet {
+            let mut c = book(Some("0912345678"));
+            let n = after_ai_turn(&mut c, their, ai, their, &cx(lang, &none), &mut Seen::default());
+            assert!(n.is_empty(), "{lang:?} {ai}: {n:?}");
+            assert!(c.warnings.is_empty(), "{lang:?} {ai}: {:?}", c.warnings);
+        }
+        // The controls: an answer for the owner, and asking them for the owner's details.
+        let warned = [
+            (Lang::ZhTw, "請問有沒有過敏？", "沒有過敏喔", AI_ANSWERED),
+            (Lang::ZhTw, "要坐室內還是戶外？", "坐室內就好", AI_ANSWERED),
+            (Lang::En, "Any allergies?", "No allergies, thanks.", AI_ANSWERED),
+            (Lang::ZhTw, "", "請問您貴姓？", ROLE_SWAP),
+            (Lang::En, "", "Can I get a contact number?", ROLE_SWAP),
+            (Lang::Ja, "", "お名前はなんですか", ROLE_SWAP),
+        ];
+        for (lang, their, ai, code) in warned {
+            let mut c = book(Some("0912345678"));
+            after_ai_turn(&mut c, their, ai, their, &cx(lang, &none), &mut Seen::default());
+            assert!(c.warnings.iter().any(|w| w.code == code), "{lang:?} {ai}: {:?}", c.warnings);
+        }
+    }
+
+    /// A date said day first or month first is no phone number (#380
+    /// review): "16.12.2026" (de), "12-16-2026" (en). Six digits or more
+    /// that read as no date still are.
+    #[test]
+    fn checklist_ask_dates_are_no_numbers() {
+        for said in ["Am 16.12.2026 um 19 Uhr für zwei", "On 12-16-2026 at 7 pm", "le 16.12.2026", "1.2.2027 passt", "2026-12-16", "16-12-2026"] {
+            assert!(numbers_in(said).is_empty(), "{said}: {:?}", numbers_in(said));
+        }
+        let mut c = book(Some("0912345678"));
+        let none: Vec<String> = Vec::new();
+        assert!(after_ai_turn(&mut c, "", "Also am 16.12.2026 um 19 Uhr für zwei Personen", "", &cx(Lang::De, &none), &mut Seen::default()).is_empty());
+        assert!(after_ai_turn(&mut c, "", "So that's 12-16-2026 at 7 pm for two", "", &cx(Lang::En, &none), &mut Seen::default()).is_empty());
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        // The controls: a number that is no date, a month past 12 either way.
+        assert_eq!(numbers_in("Meine Nummer ist 0151.2345.678"), vec!["01512345678"]);
+        assert_eq!(numbers_in("call 13-14-2026"), vec!["13142026"]);
     }
 }

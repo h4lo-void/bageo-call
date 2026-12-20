@@ -745,7 +745,7 @@
     "value": [
       ["zh-TW", ["電話幾號", "電話多少", "留個電話", "留一下電話", "聯絡電話多少", "手機號碼多少", "手機幾號", "請問電話", "留個聯絡方式"]],
       ["zh-CN", ["电话多少", "电话几号", "留个电话", "留一下电话", "手机号多少", "手机号码是多少", "请问电话", "联系电话是多少", "留个联系方式"]],
-      ["en", ["your phone number", "your number", "a contact number", "a number to reach you", "what's your number", "whats your number", "can i get a number", "best number to reach", "a callback number"]],
+      ["en", ["your phone number", "your number", "a number to reach you", "what's your number", "whats your number", "can i get a number", "best number to reach", "can i get a callback number", "what's a good callback number", "whats a good callback number", "can i get a contact number", "can i have a contact number"]],
       ["ja", ["お電話番号を", "お電話番号は", "お電話番号よろしい", "ご連絡先を", "連絡先を教えて", "ご連絡先は"]],
       ["ko", ["전화번호가 어떻게", "전화번호 알려", "연락처 좀", "연락처를 알려", "연락처 남겨", "번호 좀 알려"]],
       ["es", ["su número de teléfono", "su numero de telefono", "su teléfono", "su telefono", "un número de contacto", "un teléfono de contacto", "me da un teléfono", "me deja un teléfono"]],
@@ -789,10 +789,10 @@
       ["zh-TW", ["有小朋友嗎", "有沒有小朋友", "有沒有小孩", "需要兒童椅嗎", "要兒童椅嗎", "幾位小朋友", "小朋友幾歲"]],
       ["zh-CN", ["有小朋友吗", "有没有小朋友", "有没有小孩", "需要儿童椅吗", "要宝宝椅吗", "几位小朋友", "小朋友几岁"]],
       ["en", ["any children", "any kids", "will there be children", "how many children", "how old are the children"]],
-      ["ja", ["お子様はいらっしゃいますか", "お子様連れ", "お子様は何名", "お子様用の椅子はご利用", "子供用の椅子は必要"]],
+      ["ja", ["お子様はいらっしゃいますか", "お子様連れですか", "お子様連れでしょうか", "お子様は何名", "お子様用の椅子はご利用", "子供用の椅子は必要"]],
       ["ko", ["아이 있으세요", "아이가 있으", "아기 의자 필요하세요", "어린이 있으", "아이는 몇 명"]],
       ["es", ["viene algún niño", "viene algun niño", "vienen niños", "necesita trona", "cuántos niños", "cuantos niños"]],
-      ["fr", ["avec des enfants", "des enfants avec vous", "besoin d'une chaise haute", "combien d'enfants"]],
+      ["fr", ["venez-vous avec des enfants", "vous venez avec des enfants", "des enfants avec vous", "besoin d'une chaise haute", "combien d'enfants"]],
       ["de", ["kommen kinder mit", "kinder dabei", "brauchen sie einen kinderstuhl", "wie viele kinder"]],
       ["pt", ["vai ter criança", "vai ter crianca", "alguma criança", "alguma crianca", "precisa de cadeirinha", "quantas crianças", "quantas criancas"]]
     ]
@@ -804,7 +804,7 @@
       ["zh-CN", ["要坐哪里", "室内还是户外", "室内还是室外", "要不要包间", "要包间吗", "吧台还是", "有指定座位吗"]],
       ["en", ["inside or outside", "indoor or outdoor", "any seating preference", "where would you like to sit", "a booth or", "bar or a table"]],
       ["ja", ["テーブル席とカウンター", "お席のご希望", "カウンター席でもよろしい", "個室をご希望", "テーブル席かカウンター"]],
-      ["ko", ["좌석 선호", "자리 원하시는", "룸으로 하시", "창가 자리 원하", "홀 자리"]],
+      ["ko", ["좌석 선호", "자리 원하시는", "룸으로 하시", "창가 자리 원하", "홀 자리로 드릴까요", "홀 자리 괜찮으세요"]],
       ["es", ["dentro o fuera", "interior o terraza", "alguna preferencia de mesa", "dónde prefieren sentarse", "donde prefieren sentarse"]],
       ["fr", ["intérieur ou terrasse", "interieur ou terrasse", "en terrasse ou", "une préférence de table", "où souhaitez-vous être placés"]],
       ["de", ["drinnen oder draußen", "drinnen oder draussen", "innen oder außen", "terrasse oder", "einen bestimmten platz"]],
@@ -908,6 +908,62 @@
       ["fr", ["pas de mutuelle", "il a une mutuelle", "elle a une mutuelle", "pas d'assurance"]],
       ["de", ["gesetzlich versichert", "privat versichert", "nicht versichert", "selbstzahler"]],
       ["pt", ["sem convênio", "sem convenio", "tem convênio", "tem convenio", "não tem plano", "nao tem plano"]]
+    ]
+  },
+  "OWNER_CHECK_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["問一下", "問問", "確認一下", "確認看看", "跟他確認", "跟她確認", "幫您問", "幫你問", "我再問", "請示一下", "先問過"]],
+      ["zh-CN", ["问一下", "问问", "确认一下", "确认看看", "跟他确认", "跟她确认", "帮您问", "帮你问", "我再问", "请示一下", "先问过"]],
+      ["en", ["let me ask", "let me check", "i'll ask", "ill ask", "i will ask", "i'll check", "i will check", "check with", "confirm with", "ask him", "ask her", "let me find out", "i'll find out"]],
+      ["ja", ["確認して", "確認いたします", "確認します", "確認させて", "聞いて", "伺って"]],
+      ["ko", ["확인해", "확인하고", "여쭤", "물어보"]],
+      ["es", ["déjeme preguntar", "dejeme preguntar", "voy a preguntar", "le pregunto", "consulto con", "voy a consultar", "lo consulto", "confirmo con"]],
+      ["fr", ["je vais demander", "je demande à", "je demande a", "je vérifie avec", "je verifie avec", "je me renseigne", "je vais vérifier", "je vais verifier"]],
+      ["de", ["ich frage", "frage kurz", "nachfragen", "ich kläre", "kläre das", "rückfrage"]],
+      ["pt", ["vou perguntar", "deixa eu perguntar", "deixe-me perguntar", "vou confirmar com", "vou verificar com", "vou checar"]]
+    ]
+  },
+  "BLOCKED_CARD_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["卡號", "信用卡號", "信用卡號碼", "卡片號碼", "安全碼", "背面三碼", "卡片有效期", "銀行帳號", "匯款帳號", "轉帳帳號", "帳戶號碼"]],
+      ["zh-CN", ["卡号", "信用卡号", "银行卡号", "卡片号码", "安全码", "背面三位", "卡片有效期", "银行账号", "汇款账号", "转账账号", "账户号码"]],
+      ["en", ["card number", "credit card number", "card details", "cvv", "cvc", "security code", "expiry date", "expiration date", "bank account", "account number", "routing number", "iban", "sort code"]],
+      ["ja", ["カード番号", "クレジットカード番号", "セキュリティコード", "カードの有効期限", "口座番号", "銀行口座"]],
+      ["ko", ["카드 번호", "카드번호", "카드 유효기간", "보안 코드", "계좌번호", "계좌 번호"]],
+      ["es", ["número de tarjeta", "numero de tarjeta", "código de seguridad", "codigo de seguridad", "fecha de caducidad", "número de cuenta", "numero de cuenta", "cuenta bancaria"]],
+      ["fr", ["numéro de carte", "numero de carte", "cryptogramme", "date d'expiration", "numéro de compte", "numero de compte", "coordonnées bancaires", "coordonnees bancaires"]],
+      ["de", ["kartennummer", "prüfnummer", "ablaufdatum", "kontonummer", "bankverbindung"]],
+      ["pt", ["número do cartão", "numero do cartao", "código de segurança", "codigo de seguranca", "validade do cartão", "número da conta", "numero da conta", "dados bancários", "dados bancarios"]]
+    ]
+  },
+  "BLOCKED_CODE_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["驗證碼", "認證碼", "簡訊碼", "一次性密碼", "密碼"]],
+      ["zh-CN", ["验证码", "认证码", "短信码", "动态码", "一次性密码", "密码"]],
+      ["en", ["verification code", "one-time code", "one time code", "one-time password", "one time password", "otp", "sms code", "the code we sent", "the code we texted", "passcode", "password", "pin"]],
+      ["ja", ["認証コード", "認証番号", "ワンタイムパスワード", "パスワード", "暗証番号"]],
+      ["ko", ["인증번호", "인증 번호", "인증 코드", "비밀번호"]],
+      ["es", ["código de verificación", "codigo de verificacion", "código que le enviamos", "codigo que le enviamos", "contraseña", "contrasena"]],
+      ["fr", ["code de vérification", "code de verification", "code reçu par sms", "code recu par sms", "mot de passe", "code pin"]],
+      ["de", ["verifizierungscode", "sms-code", "passwort", "kennwort"]],
+      ["pt", ["código de verificação", "codigo de verificacao", "código que enviamos", "codigo que enviamos", "senha"]]
+    ]
+  },
+  "BLOCKED_ID_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["身分證", "身份證", "證件號", "護照號碼", "居留證號"]],
+      ["zh-CN", ["身份证", "证件号", "护照号码", "居留证号"]],
+      ["en", ["id number", "identity number", "identification number", "national id", "social security number", "ssn", "passport number", "driver's license number", "drivers license number"]],
+      ["ja", ["マイナンバー", "個人番号", "免許証番号", "パスポート番号", "身分証"]],
+      ["ko", ["주민등록번호", "주민번호", "여권번호", "여권 번호", "신분증 번호", "외국인등록번호"]],
+      ["es", ["dni", "número de identificación", "numero de identificacion", "número de pasaporte", "numero de pasaporte", "documento de identidad"]],
+      ["fr", ["numéro de sécurité sociale", "numero de securite sociale", "pièce d'identité", "piece d'identite", "numéro de passeport", "numero de passeport", "numéro d'identité"]],
+      ["de", ["ausweisnummer", "personalausweisnummer", "passnummer", "sozialversicherungsnummer", "steuer-id"]],
+      ["pt", ["cpf", "número do documento", "numero do documento", "número do passaporte", "numero do passaporte", "carteira de identidade"]]
     ]
   }
 }

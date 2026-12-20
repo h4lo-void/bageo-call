@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "可以",
     "ek_owner_opt_no": "不行",
     "ek_owner_amount_unknown": "没说金额",
+    "ek_owner_deposit_again": "对方改了条件，上一题作废。{question}",
     "ek_warn_rarely": "这类很少接电话订位。"
   }
 }

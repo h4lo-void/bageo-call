@@ -116,7 +116,6 @@
     "ek_warn_id": "This kind of place often asks for an ID number. The AI will not say it.",
     "ek_warn_deposit": "This kind of place often asks for a deposit or a card.",
     "ek_warn_local_phone": "They may want a local phone number. The one you saved may not work.",
-    "ek_warn_rarely": "This kind of place rarely takes bookings by phone.",
     "ek_owner_q_item": "{who} asks for: {item}",
     "ek_owner_q_name": "{who} needs a name for it. Which name?",
     "ek_owner_q_phone": "{who} needs a phone number. Which one?",
@@ -144,6 +143,8 @@
     "ek_owner_quote": ": “{words}”",
     "ek_owner_opt_yes": "Yes",
     "ek_owner_opt_no": "No",
-    "ek_owner_amount_unknown": "amount not said"
+    "ek_owner_amount_unknown": "amount not said",
+    "ek_owner_deposit_again": "They changed the terms, so the earlier question no longer counts. {question}",
+    "ek_warn_rarely": "This kind of place rarely takes bookings by phone."
   }
 }

@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "네",
     "ek_owner_opt_no": "아니요",
     "ek_owner_amount_unknown": "금액 언급 없음",
+    "ek_owner_deposit_again": "상대방이 조건을 바꿔서 앞의 질문은 무효예요. {question}",
     "ek_warn_rarely": "이런 곳은 전화 예약을 잘 받지 않습니다."
   }
 }

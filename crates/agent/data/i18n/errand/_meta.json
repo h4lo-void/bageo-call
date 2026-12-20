@@ -142,5 +142,6 @@
   "ek_owner_opt_yes": {"where": "answer button on a yes/no question to the owner during an errand call", "who": "the owner", "placeholders": []},
   "ek_owner_opt_no": {"where": "answer button on a yes/no question to the owner during an errand call", "who": "the owner", "placeholders": []},
   "ek_owner_amount_unknown": {"where": "stands for the amount in the deposit question when the place named none", "who": "the owner", "placeholders": []},
+  "ek_owner_deposit_again": {"where": "put before the deposit question when the place changed the payment terms after the owner was asked; the earlier question and its answer no longer count", "who": "the owner", "placeholders": ["question"]},
   "ek_warn_rarely": {"where": "pre-dial reminder when this kind of place rarely takes bookings by phone", "who": "the owner", "placeholders": []}
 }

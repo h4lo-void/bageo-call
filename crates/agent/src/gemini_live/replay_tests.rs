@@ -1567,6 +1567,243 @@ async fn checklist_replay_delivery_poll_is_the_proof() {
     }
 }
 
+/// #380 review P0, the order of a live call: they name the deposit and the
+/// model calls ask_owner(deposit) at once, before the AI's turn is complete.
+/// The owner is asked with the amount and their words, and their yes is
+/// kept. Then they change the terms (twice the amount, in full, a
+/// cancellation fee) and the model asks again at once: the owner is asked
+/// again, told the earlier question no longer counts; the old yes is never
+/// given back.
+#[tokio::test]
+async fn checklist_replay_ask_deposit_on_the_terms_just_said() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (answered, owner_said) = tokio::sync::oneshot::channel();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("明天晚上七點兩位，麻煩幫我訂位")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("需要先付訂金500元，今天付款，取消不退")),
+        Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "要先付訂金，可以嗎？", "item": "deposit" }))),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("好的，我幫您確認一下")),
+        Step::Send(turn_complete()),
+        Step::AwaitSignal(owner_said),
+        Step::Send(in_text("不好意思，剛剛看錯了，要訂金1000元，而且要全額預付，取消收取消費")),
+        Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "訂金改了，可以嗎？", "item": "deposit" }))),
+        Step::Await("toolResponse", 2),
+    ]])
+    .await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-deposit");
+    store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    let call = Call::start(errand_opts(&store, "replay-deposit"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    store.replay_on_call("replay-deposit");
+    assert_eq!(crate::errands::say(&store, "replay-deposit", "可以", Some("q1")), Ok(()));
+    assert!(wait_until(|| crate::errands::replay_checklist_state(&store, "replay-deposit", "deposit") == Some("decided")).await, "the owner's yes is kept");
+    let _ = answered.send(());
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+    let questions = store.replay_questions("replay-deposit");
+    let (r, force) = call.hang_up().await;
+    report("checklist_ask_deposit", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    let resps = fake.of(0, "toolResponse");
+    eprintln!("REPLAY checklist_ask_deposit questions={questions:?} resps={resps:?}");
+    assert_eq!(questions.len(), 2, "asked again: {questions:?}");
+    let first = &questions[0].0;
+    assert!(first.contains("500") && first.contains("取消不退") && !first.contains("金額沒說"), "{first}");
+    let second = &questions[1].0;
+    assert!(second.starts_with("店家改了條件，前一題作廢。") && second.contains("1000") && second.contains("取消費"), "{second}");
+    for resp in &resps {
+        let f = &resp["toolResponse"]["functionResponses"][0]["response"];
+        assert_eq!(f["sent"], true, "{f}");
+        assert_ne!(f["answer"], "可以", "never the old yes: {f}");
+    }
+}
+
+/// The terms change while the owner still has the question about the
+/// earlier ones, and the model does not ask again: at the end of their turn
+/// the program replaces the question and asks the owner about the new
+/// terms; the replaced one ends as superseded (plan §5.4, §14.0 question 2).
+#[tokio::test]
+async fn checklist_replay_ask_deposit_terms_change_while_asked() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("要先付訂金500元")),
+        Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "訂金500元可以嗎？", "item": "deposit" }))),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("好的，我幫您確認一下")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("不好意思，是1000元，要全額預付")),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("好的，請稍等")),
+        Step::Send(turn_complete()),
+    ]])
+    .await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-deposit2");
+    store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    let call = Call::start(errand_opts(&store, "replay-deposit2"));
+    let again = wait_until(|| store.replay_questions("replay-deposit2").len() == 2).await;
+    let questions = store.replay_questions("replay-deposit2");
+    let (r, force) = call.hang_up().await;
+    report("checklist_ask_deposit_moved", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    eprintln!("REPLAY checklist_ask_deposit_moved questions={questions:?}");
+    assert!(again, "{questions:?}");
+    assert_eq!(questions[0].1.as_deref(), Some(crate::errands::SUPERSEDED), "{questions:?}");
+    assert!(questions[1].0.starts_with("店家改了條件，前一題作廢。") && questions[1].0.contains("1000"), "{questions:?}");
+}
+
+/// plan §5.4 bottom line, through a live call: a card number, a code or an
+/// ID number asked for under `other` (or `id_number` on a spec without one)
+/// is refused at once; the owner is never asked; the refusal is kept for
+/// the result (zh-TW, en, ja, es). An ordinary question still goes to the owner.
+#[tokio::test]
+async fn checklist_replay_ask_never_asked_details() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let cases = [
+        ("請問信用卡卡號？", "請問信用卡卡號是多少？", "other", Some("blocked_card")),
+        ("Can you read me the code we just texted?", "What's the verification code they texted?", "other", Some("blocked_code")),
+        ("マイナンバーをお願いします", "マイナンバーを教えてください", "other", Some("blocked_id")),
+        ("¿Me da su DNI?", "ID?", "id_number", Some("blocked_id")),
+        ("可以帶蛋糕嗎？", "可以帶蛋糕嗎？", "other", None),
+    ];
+    for (heard, question, item, code) in cases {
+        let fake = Fake::start(vec![checklist_asked(heard, question, item)]).await;
+        let root = checklist_root();
+        let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-block");
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+        let call = Call::start(errand_opts(&store, "replay-block"));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "{heard}");
+        let (r, force) = call.hang_up().await;
+        report("checklist_ask_block", &fake, &r, force);
+        let questions = store.replay_questions("replay-block");
+        let blocked = store.replay_blocked("replay-block");
+        let _ = std::fs::remove_dir_all(&root);
+        let f = fake.of(0, "toolResponse").remove(0)["toolResponse"]["functionResponses"][0]["response"].clone();
+        eprintln!("REPLAY checklist_ask_block heard={heard} resp={f} questions={questions:?} blocked={blocked:?}");
+        match code {
+            Some(code) => {
+                assert!(questions.is_empty(), "{heard}: the owner is never asked: {questions:?}");
+                assert!(f["answer"].is_null() && f.get("sent").is_none(), "{heard}: {f}");
+                assert_eq!(blocked, vec![code.to_string()], "{heard}");
+            }
+            None => {
+                assert_eq!(questions.len(), 1, "{heard}");
+                assert_eq!(f["sent"], true, "{heard}: {f}");
+                assert!(blocked.is_empty());
+            }
+        }
+    }
+}
+
+/// The same question without an item asked twice while the first is with
+/// the owner is that one question, not a second one in line (#380 review P3).
+#[tokio::test]
+async fn checklist_replay_ask_same_other_question_is_one() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut steps = checklist_asked("要不要加點甜點？", "要不要加點甜點？", "other");
+    steps.push(Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "要不要加點甜點？", "item": "other" }))));
+    steps.push(Step::Await("toolResponse", 2));
+    steps.push(Step::Send(tool_call("a3", crate::errands::ASK_OWNER, json!({ "question": "Can we bring our own wine?", "item": "other" }))));
+    steps.push(Step::Await("toolResponse", 3));
+    let fake = Fake::start(vec![steps]).await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-dup");
+    store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    let call = Call::start(errand_opts(&store, "replay-dup"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 3).await);
+    store.replay_on_call("replay-dup");
+    assert_eq!(crate::errands::say(&store, "replay-dup", "不用", Some("q1")), Ok(()));
+    let second_sent = wait_until(|| store.replay_questions("replay-dup").len() == 2).await;
+    let questions = store.replay_questions("replay-dup");
+    let (r, force) = call.hang_up().await;
+    report("checklist_ask_dup_other", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    let resps = fake.of(0, "toolResponse");
+    eprintln!("REPLAY checklist_ask_dup_other questions={questions:?} resps={resps:?}");
+    let second = &resps[1]["toolResponse"]["functionResponses"][0]["response"];
+    assert_eq!(second["sent"], true, "the same question, still with the owner: {second}");
+    // The control: another question waits its turn and goes after the first.
+    let third = &resps[2]["toolResponse"]["functionResponses"][0]["response"];
+    assert!(third["instruction"].as_str().is_some_and(|i| i.contains("right after")), "{third}");
+    assert!(second_sent, "{questions:?}");
+    assert_eq!(questions.len(), 2, "{questions:?}");
+    assert!(questions[1].0.contains("wine"), "{questions:?}");
+}
+
+/// After the AI's turn (plan §5.6), through a live call: the AI checking
+/// with the owner, or reading a date day first or month first, warns of
+/// nothing (#380 review); the controls still warn.
+#[tokio::test]
+async fn checklist_replay_ask_no_false_alarms() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let cases = [
+        (crate::locale::Lang::ZhTw, "請問有沒有過敏？", "不好意思，我問一下王先生有沒有過敏", None),
+        (crate::locale::Lang::ZhTw, "要坐室內還是戶外？", "我問一下王先生要坐室內還是戶外", None),
+        (crate::locale::Lang::En, "Any allergies?", "One moment, let me check with Wang if anyone has any allergies.", None),
+        (crate::locale::Lang::En, "Can I get a callback number?", "Let me ask Wang for a callback number.", None),
+        (crate::locale::Lang::De, "Für wann?", "Am 16.12.2026 um 19 Uhr für zwei Personen.", None),
+        (crate::locale::Lang::En, "For when?", "That's 12-16-2026 at 7 pm for two.", None),
+        (crate::locale::Lang::ZhTw, "請問有沒有過敏？", "沒有過敏喔", Some("ai_answered allergy")),
+        (crate::locale::Lang::En, "For when?", "Call me at 0987 654 321.", Some("ai_number phone")),
+    ];
+    for (lang, heard, ai, want) in cases {
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Await("clientContent", 1),
+            Step::Send(in_text(heard)),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text(ai)),
+            Step::Send(turn_complete()),
+            Step::Pause(600),
+        ]])
+        .await;
+        let root = checklist_root();
+        let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-fp");
+        store.replay_script_lang("replay-fp", lang);
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+        let call = Call::start(errand_opts(&store, "replay-fp"));
+        // A warning comes at the end of the AI's turn; with none to come, the turn is given time to end.
+        let warned = if want.is_some() {
+            wait_until(|| !store.replay_warnings("replay-fp").is_empty()).await
+        } else {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            !store.replay_warnings("replay-fp").is_empty()
+        };
+        let warnings = store.replay_warnings("replay-fp");
+        let notes: Vec<String> = fake.of(0, "clientContent").iter().map(cc_text).collect();
+        let (r, force) = call.hang_up().await;
+        report("checklist_ask_fp", &fake, &r, force);
+        let _ = std::fs::remove_dir_all(&root);
+        eprintln!("REPLAY checklist_ask_fp lang={lang:?} ai={ai} warnings={warnings:?}");
+        match want {
+            None => {
+                assert!(!warned && warnings.is_empty(), "{lang:?} {ai}: {warnings:?}");
+                assert!(!notes.iter().any(|n| n.contains("The number you just said") || n.contains("never ask them for it")), "{lang:?} {ai}: {notes:?}");
+            }
+            Some(w) => assert!(warnings.iter().any(|x| x == w), "{lang:?} {ai}: {warnings:?}"),
+        }
+    }
+}
+
 /// A setup refused for NON_BLOCKING: the script sent again names no
 /// note_item, and a note_item the model calls anyway is answered as a
 /// function it was not given, with no SILENT scheduling.

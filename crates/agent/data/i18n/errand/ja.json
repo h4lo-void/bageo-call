@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "はい",
     "ek_owner_opt_no": "いいえ",
     "ek_owner_amount_unknown": "金額の説明なし",
+    "ek_owner_deposit_again": "先方が条件を変えたため、前の質問は無効です。{question}",
     "ek_warn_rarely": "この種類は電話予約をあまり受けません。"
   }
 }

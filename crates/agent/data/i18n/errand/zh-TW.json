@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "可以",
     "ek_owner_opt_no": "不行",
     "ek_owner_amount_unknown": "金額沒說",
+    "ek_owner_deposit_again": "店家改了條件，前一題作廢。{question}",
     "ek_warn_rarely": "這類很少接電話訂位。"
   }
 }

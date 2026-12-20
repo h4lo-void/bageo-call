@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "Ja",
     "ek_owner_opt_no": "Nein",
     "ek_owner_amount_unknown": "kein Betrag genannt",
+    "ek_owner_deposit_again": "Die Bedingungen haben sich geändert, die vorige Frage gilt nicht mehr. {question}",
     "ek_warn_rarely": "Solche Stellen nehmen selten telefonische Buchungen an."
   }
 }

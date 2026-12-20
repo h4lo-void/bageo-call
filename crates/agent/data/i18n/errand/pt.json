@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "Sim",
     "ek_owner_opt_no": "Não",
     "ek_owner_amount_unknown": "valor não informado",
+    "ek_owner_deposit_again": "Eles mudaram as condições, então a pergunta anterior não vale mais. {question}",
     "ek_warn_rarely": "Este tipo de sítio quase não aceita reservas por telefone."
   }
 }

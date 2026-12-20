@@ -18,7 +18,7 @@ mod reply;
 mod resolve;
 mod state;
 
-pub use ask::{answered, auto_ask, auto_note, mark_asked, on_ask, owner_question, AskCtx, AskRoute};
+pub use ask::{answer_outdated, answered, asked_terms, auto_ask, auto_note, deposit_moved, mark_asked, on_ask, outdated_response, owner_question, AskCtx, AskRoute};
 pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, time_passed, OwnerFacts};
 pub use detect::{after_ai_turn, Nudge, Seen, TurnCtx};
 #[allow(unused_imports)]

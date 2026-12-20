@@ -274,6 +274,10 @@ pub const SAY_MAX_CHARS: usize = 300;
 const NAME_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 200;
 const QUESTION_MAX_CHARS: usize = 200;
+
+/// Characters of a question about payment terms: their words go whole
+/// ([`checklist::owner_question`]).
+const TERMS_QUESTION_MAX_CHARS: usize = 600;
 /// Longest choice kept, in letters as written ([clip_words]).
 const OPTION_MAX_CHARS: usize = 80;
 const OPTIONS_MAX: usize = 4;
@@ -3238,7 +3242,20 @@ impl CallHooks {
             return;
         }
         let _one = self.check_read.lock().unwrap_or_else(|e| e.into_inner());
-        self.checklist_read_held(why, read);
+        self.checklist_read_held(why, read, false);
+    }
+
+    /// Their words so far read at once on the call's task, their line still
+    /// open included (it may not have closed yet when the model acts on it):
+    /// what the program decides next goes on the terms they just said (plan
+    /// §5.4). It waits for no other read ([`CallHooks::check_read`] is not
+    /// taken: one read of a long call is within a frame of sound,
+    /// `checklist_perf_long_call`); what it finds goes back only over the
+    /// checklist it read, like every read.
+    fn checklist_read_now(&self, why: &str) {
+        if self.checklist.is_some() {
+            self.checklist_read_held(why, checklist::on_their_turn, true);
+        }
     }
 
     /// [`CallHooks::checklist_read`] only when no other read runs now, for
@@ -3250,12 +3267,13 @@ impl CallHooks {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return false,
         };
-        self.checklist_read_held(why, read);
+        self.checklist_read_held(why, read, false);
         true
     }
 
-    /// The read, [`CallHooks::check_read`] held by the caller.
-    fn checklist_read_held(&self, why: &str, read: impl Fn(&mut checklist::Checklist, &[checklist::Line<'_>], Lang) -> Vec<checklist::Change>) {
+    /// The read, [`CallHooks::check_read`] held by the caller. `open`: their
+    /// line still open is read as if it ended now ([`CallHooks::checklist_read_now`]).
+    fn checklist_read_held(&self, why: &str, read: impl Fn(&mut checklist::Checklist, &[checklist::Line<'_>], Lang) -> Vec<checklist::Change>, open: bool) {
         let Some(attempt) = self.checklist else { return };
         // A line quiet for a moment is finished (as the console reads it).
         let lines: Vec<CheckLine> = self
@@ -3264,7 +3282,15 @@ impl CallHooks {
             .get_mut(&self.errand_id)
             .map(|l| {
                 l.tick();
-                l.check_lines.clone()
+                let mut lines = l.check_lines.clone();
+                let theirs = l.open.as_ref().filter(|o| open && l.check_on && o.who == "callee" && !l.check_menu && !l.check_open_menu && lines.len() < CHECK_LINES_MAX);
+                if let Some(o) = theirs {
+                    let text = crate::zh_tw::to_tw_whole(&crate::gemini_live::strip_stt_markers(&o.text));
+                    if !text.trim().is_empty() {
+                        lines.push(CheckLine { seq: lines.len() as u64 + 1, side: checklist::Side::Them, text: text.trim().to_string(), at: o.last });
+                    }
+                }
+                lines
             })
             .unwrap_or_default();
         let view: Vec<checklist::Line<'_>> = lines.iter().map(|l| checklist::Line { seq: l.seq, who: l.side, text: &l.text }).collect();
@@ -3501,6 +3527,19 @@ impl CallHooks {
     /// item only: an ID number goes to the model once and nowhere else.
     pub fn checklist_ask(&self, args: &Value) -> Option<checklist::AskRoute> {
         let attempt = self.checklist?;
+        // A choice only the owner makes (a deposit) goes on what they just
+        // said: the model calls as soon as they say it, before their turn
+        // is read. Read now, their open line too: a deposit is asked with its
+        // terms, and terms changed since the owner's answer are asked again.
+        let named = args.get("item").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let decides = self
+            .store
+            .get(&self.errand_id)
+            .and_then(|e| e.checklist)
+            .is_some_and(|c| c.attempt == attempt && c.item(named).is_some_and(|i| i.role == checklist::Role::Decide));
+        if decides {
+            self.checklist_read_now("ask");
+        }
         let e = self.store.get(&self.errand_id)?;
         let as_owner = e.identity == "owner";
         let who = e.who().to_string();
@@ -3516,7 +3555,20 @@ impl CallHooks {
                 if a.id {
                     self.id_said.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                (a.item.as_str(), "answered at once, nobody asked")
+                // Never said on a call, never asked of the owner: the result tells them (plan §5.4).
+                if let Some(code) = a.blocked {
+                    let mut new = false;
+                    self.store.update(&self.errand_id, |e| {
+                        if let Some(c) = e.checklist.as_mut().filter(|c| c.attempt == attempt) {
+                            new = c.block(code, &now_stamp());
+                        }
+                    });
+                    if new && tokio::runtime::Handle::try_current().is_ok() {
+                        self.store.persist_later();
+                    }
+                    info!(errand = %self.errand_id, "errand checklist ask_owner refused: {code}");
+                }
+                (a.item.as_str(), if a.blocked.is_some() { "refused, nobody asked" } else { "answered at once, nobody asked" })
             }
             checklist::AskRoute::Same { item, .. } => (item.as_str(), "already with the owner"),
             checklist::AskRoute::Queued { item, .. } => (item.as_str(), "waits its turn"),
@@ -3586,11 +3638,52 @@ impl CallHooks {
         if self.store.live().get(&self.errand_id).is_some_and(|l| l.check_menu) {
             return None;
         }
+        if let Some(again) = self.checklist_deposit_again() {
+            return Some(again);
+        }
         let c = self.store.get(&self.errand_id)?.checklist.filter(|c| c.attempt == attempt)?;
         let mut skip = self.ask_waiting_items();
         skip.extend(self.auto_asked.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
         let item = checklist::auto_ask(&c, their, self.script_lang(), &skip)?;
         self.checklist_auto_ask(&item, Some(their))
+    }
+
+    /// Their turn changed the payment terms while the owner still has the
+    /// question about the earlier ones (plan §5.4, §14.0 question 2): that
+    /// question ends as replaced, and the owner is asked about the new terms
+    /// and told the earlier question no longer counts. Its arguments for
+    /// [`CallHooks::ask_send`], its turn, and the item as the AI's notes name
+    /// it; None otherwise.
+    fn checklist_deposit_again(&self) -> Option<(Value, u64, String)> {
+        let attempt = self.checklist?;
+        if !self.store.live().get(&self.errand_id).and_then(|l| l.pending.as_ref()).is_some_and(|p| p.item == "deposit") {
+            return None;
+        }
+        self.checklist_read_now("their turn");
+        let e = self.store.get(&self.errand_id)?;
+        let who = e.who().to_string();
+        let c = e.checklist.filter(|c| c.attempt == attempt)?;
+        if !c.item("deposit").is_some_and(checklist::deposit_moved) {
+            return None;
+        }
+        let (their, _, _) = self.turns_now();
+        let args = checklist::owner_question(&c, "deposit", locale::notify_lang(), &who, &their);
+        self.supersede_pending("deposit");
+        let turn = self.ask_queue_join("deposit");
+        info!(errand = %self.errand_id, "errand checklist: the payment terms changed while the owner was asked; asked again");
+        Some((args, turn, checklist::item_words(&c, "deposit")))
+    }
+
+    /// The question about `item` with the owner now is replaced: it ends as
+    /// [`SUPERSEDED`], and no answer to it is taken.
+    fn supersede_pending(&self, item: &str) {
+        let mut all = self.store.live();
+        if let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).filter(|p| p.item == item) {
+            if let Some(tx) = p.answer.take() {
+                let _ = tx.send(Reply::Superseded);
+            }
+            p.cancel_notification = None;
+        }
     }
 
     /// The program asks the owner about `item` itself: once an item a call,
@@ -3835,7 +3928,10 @@ impl CallHooks {
     /// the errand. `Err`: the answer to give at once (no question, too many).
     /// Whether it reached the owner: [`AskTicket::reached_owner`].
     pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
-        let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), QUESTION_MAX_CHARS);
+        // Payment terms are asked with their words whole (plan §14.0 question 2).
+        let terms = checklist::asked_terms(args);
+        let max = if terms.is_some() { TERMS_QUESTION_MAX_CHARS } else { QUESTION_MAX_CHARS };
+        let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), max);
         if question.is_empty() {
             return Err(json!({"error": EN_ERRANDS_ASK_WITHIN.get()}));
         }
@@ -3860,7 +3956,10 @@ impl CallHooks {
         // language came out aloud on the call): it goes out as asked at once,
         // and its translation for the owner follows ([`ErrandStore::translated`]).
         let owner_lang = locale::notify_lang();
-        let translate = crate::summary::needs_translation(&question, owner_lang);
+        // A checklist question is the owner's language around their words
+        // (`quote`): their words alone decide (plan §5.4).
+        let quote = args.get("quote").and_then(Value::as_str).filter(|q| !q.trim().is_empty());
+        let translate = crate::summary::needs_translation(&question, owner_lang) || quote.is_some_and(|q| crate::summary::needs_translation(q, owner_lang));
         // Known before the question goes out: no service means the owner reads it as asked.
         let no_translator = translate && self.store.translator().is_none();
         let (question, options) = if translate {
@@ -3993,7 +4092,7 @@ impl CallHooks {
             let attempt = self.checklist;
             self.store.update(&self.errand_id, |e| {
                 if let Some(c) = e.checklist.as_mut().filter(|c| Some(c.attempt) == attempt) {
-                    checklist::mark_asked(c, &item, &qid);
+                    checklist::mark_asked(c, &item, &qid, terms.clone());
                 }
             });
         }
@@ -4045,7 +4144,9 @@ impl CallHooks {
         let owner = owner_in_ask_instruction();
         let used_notification = notified;
         let attempt = self.checklist;
-        let mut reached = rx.is_some() && !used_notification;
+        // Reached at once only with no proof to wait for (a chat took it);
+        // a page's poll or a notification proves it below (plan §5.5).
+        let mut reached = rx.is_some() && delivery.is_none();
         let reply = match (rx, delivery) {
             (Some(mut rx), Some(delivery)) => tokio::select! {
                 biased;
@@ -4087,6 +4188,9 @@ impl CallHooks {
                 }
             }
         }
+        // An answer about payment terms that changed after the question went
+        // out holds for none: the model hears so and asks again (plan §5.4).
+        let mut outdated = false;
         let saved = self.store.update(&self.errand_id, |e| {
             if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
                 // An ID number the owner gave is for this call only: the
@@ -4097,11 +4201,16 @@ impl CallHooks {
             }
             // The owner's answer is this question's item's value on this attempt only (plan §5.4).
             if let Some(c) = e.checklist.as_mut().filter(|c| Some(c.attempt) == attempt && !superseded) {
+                outdated = answer.is_some() && checklist::answer_outdated(c, &qid);
                 checklist::answered(c, &qid, answer.as_deref());
             }
         });
         self.store.persist_later();
         info!(errand = self.errand_id.as_str(), question = qid.as_str(), by, "errand question to the owner");
+        if outdated {
+            info!(errand = self.errand_id.as_str(), question = qid.as_str(), "errand question: the payment terms changed after it went out; the answer does not hold");
+            return checklist::outdated_response(&owner, self.as_owner());
+        }
         // A choice the owner picked from the translated ones reaches the AI
         // as it wrote it. Their own words are translated into the call's
         // language first. The record above keeps what they typed.
@@ -7003,6 +7112,11 @@ impl ErrandStore {
     /// The warnings on errand `id`'s checklist, as `code item`.
     pub(crate) fn replay_warnings(&self, id: &str) -> Vec<String> {
         self.get(id).and_then(|e| e.checklist).map(|c| c.warnings.into_iter().map(|w| format!("{} {}", w.code, w.item)).collect()).unwrap_or_default()
+    }
+
+    /// The refused details kept on errand `id`'s checklist, by code.
+    pub(crate) fn replay_blocked(&self, id: &str) -> Vec<String> {
+        self.get(id).and_then(|e| e.checklist).map(|c| c.blocked.into_iter().map(|b| b.code).collect()).unwrap_or_default()
     }
 
     /// Errand `id`'s script is written in `lang`.
@@ -10184,6 +10298,215 @@ mod tests {
         ack.await.unwrap();
         assert_eq!(waiting.await.unwrap()["owner_available"], false);
         assert_eq!(rig.store.get("e-dl-notify").unwrap().questions[0].answered_by.as_deref(), Some("timeout"), "delivered, then no answer in time");
+    }
+
+    /// #380 review: a page open and no notification, and the call ends before
+    /// any poll took the question: it never reached the owner (`absent`, not
+    /// `timeout`). Polled first, then the call ends: reached, no answer (`timeout`).
+    #[tokio::test(start_paused = true)]
+    async fn checklist_ask_delivery_hung_up_before_any_poll_is_absent() {
+        for polled in [false, true] {
+            let rig = Rig::new();
+            let id = if polled { "e-dl-polled-gone" } else { "e-dl-gone" };
+            let h = rig.on_call(id);
+            rig.store.live_view(id, 0).unwrap();
+            let t = h.ask_send(&json!({"question": "Terrace?"}), ASK_WAIT).unwrap();
+            assert!(!t.reached_owner());
+            let h2 = h.clone();
+            let waiting = tokio::spawn(async move { h2.ask_wait_with_delivery(t, || {}).await });
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if polled {
+                assert_eq!(rig.store.live_view(id, 0).unwrap()["question"]["id"], "q1");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            h.end_questions();
+            assert_eq!(waiting.await.unwrap()["owner_available"], false);
+            let want = if polled { "timeout" } else { "absent" };
+            assert_eq!(rig.store.get(id).unwrap().questions[0].answered_by.as_deref(), Some(want), "polled={polled}");
+        }
+    }
+
+    /// #380 review P0: the model calls ask_owner(deposit) as soon as they name
+    /// the terms, before their turn is read (their line still open): the
+    /// question carries the amount and their words and the owner's yes is
+    /// kept. The same terms said again keep it; other terms, again before
+    /// their turn is read, are asked again with the earlier question void,
+    /// never answered with the old yes.
+    #[tokio::test]
+    async fn checklist_ask_hooks_deposit_on_what_they_just_said() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-dep", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        h.picked_up();
+        checklist_say(&h, false, "明天晚上七點兩位，麻煩幫我訂位");
+        h.caption(true, "需要先付訂金500元，今天付款，取消不退");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金可以嗎？", "item": "deposit"})) else { panic!("to the owner") };
+        let q = args["question"].as_str().unwrap();
+        assert!(q.contains("500") && q.contains("取消不退") && !q.contains("金額沒說"), "{q}");
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        assert_eq!(say(&rig.store, "e-ck-dep", "可以", Some("q1")), Ok(()));
+        assert_eq!(h.ask_wait(t).await["answer"], "可以");
+        assert_eq!(checklist_state(&rig, "e-ck-dep", "deposit"), "decided");
+        // The same terms said again: the yes stands, nobody is asked.
+        checklist_say(&h, false, "好的，沒問題");
+        h.caption(true, "對，訂金500元");
+        match h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) {
+            Some(checklist::AskRoute::Answer(a)) => assert_eq!(a.response["answer"], "可以"),
+            other => panic!("{other:?}"),
+        }
+        // Other terms, again before their turn is read: asked again, never the old yes.
+        checklist_say(&h, false, "好的");
+        h.caption(true, "不好意思，剛剛看錯了，要訂金1000元，而且要全額預付，取消收取消費");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("asked again") };
+        let q = args["question"].as_str().unwrap();
+        assert!(q.starts_with("店家改了條件，前一題作廢。") && q.contains("1000") && q.contains("取消費"), "{q}");
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        assert_eq!(say(&rig.store, "e-ck-dep", "不行", Some("q2")), Ok(()));
+        assert_eq!(h.ask_wait(t).await["answer"], "不行");
+        let c = rig.store.get("e-ck-dep").unwrap().checklist.unwrap();
+        let d = c.item("deposit").unwrap();
+        assert_eq!(d.state.name(), "decided");
+        assert!(d.theirs.as_ref().is_some_and(|t| t.text.contains("1000")), "{d:?}");
+    }
+
+    /// The payment terms change while the owner still has the question about
+    /// the earlier ones: at the end of their turn that question is replaced
+    /// and the owner is asked about the new terms, told the earlier question
+    /// no longer counts; an answer to the replaced one is not taken.
+    #[tokio::test]
+    async fn checklist_ask_hooks_deposit_terms_change_while_the_owner_is_asked() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-dep2", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        h.picked_up();
+        checklist_say(&h, true, "要先付訂金500元");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("to the owner") };
+        let t1 = h.ask_send(&args, ASK_WAIT).unwrap();
+        let h1 = h.clone();
+        let first = tokio::spawn(async move { h1.ask_wait(t1).await });
+        checklist_say(&h, false, "好的，我問一下");
+        // The same terms again: nothing replaced.
+        h.caption(true, "嗯，訂金500元");
+        assert!(h.checklist_their_ask("嗯，訂金500元").is_none());
+        checklist_say(&h, false, "好的");
+        h.caption(true, "不好意思，是1000元，要全額預付");
+        let (args, turn, _) = h.checklist_their_ask("不好意思，是1000元，要全額預付").expect("asked again");
+        assert_eq!(args["item"], "deposit");
+        let q = args["question"].as_str().unwrap();
+        assert!(q.starts_with("店家改了條件，前一題作廢。") && q.contains("1000"), "{q}");
+        assert_eq!(first.await.unwrap()["superseded"], true);
+        assert!(h.ask_turn(turn).await);
+        let t2 = h.ask_send(&args, ASK_WAIT).unwrap();
+        h.ask_queue_leave(turn);
+        assert!(say(&rig.store, "e-ck-dep2", "可以", Some("q1")).is_err(), "the replaced question takes no answer");
+        assert_eq!(say(&rig.store, "e-ck-dep2", "可以", Some("q2")), Ok(()));
+        assert_eq!(h.ask_wait(t2).await["answer"], "可以");
+        let e = rig.store.get("e-ck-dep2").unwrap();
+        assert_eq!(e.questions[0].answered_by.as_deref(), Some(SUPERSEDED));
+        let d = e.checklist.unwrap().item("deposit").cloned().unwrap();
+        assert_eq!(d.state.name(), "decided");
+        assert!(d.theirs.as_ref().is_some_and(|t| t.text.contains("1000")), "{d:?}");
+    }
+
+    /// The owner answers a deposit question after the terms changed (read at
+    /// the end of the turn, before anything replaced it): the answer is kept
+    /// in the record but holds for no terms; the model hears so, and asking
+    /// again tells the owner the earlier question no longer counts.
+    #[tokio::test]
+    async fn checklist_ask_hooks_deposit_answer_to_old_terms_holds_for_none() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-dep3", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        h.picked_up();
+        checklist_say(&h, true, "要先付訂金500元");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("to the owner") };
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        checklist_say(&h, false, "好的，我問一下");
+        checklist_say(&h, true, "不好意思，是1000元，要全額預付");
+        h.checklist_their_turn();
+        assert_eq!(say(&rig.store, "e-ck-dep3", "可以", Some("q1")), Ok(()));
+        let r = h.ask_wait(t).await;
+        assert!(r["answer"].is_null() && r["terms_changed"] == true, "{r}");
+        assert!(r["instruction"].as_str().is_some_and(|i| i.contains("ask_owner")), "{r}");
+        let e = rig.store.get("e-ck-dep3").unwrap();
+        assert_eq!(e.questions[0].answer.as_deref(), Some("可以"), "the owner's answer is kept in the record");
+        assert_ne!(e.checklist.as_ref().unwrap().item("deposit").unwrap().state.name(), "decided");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("asked again") };
+        assert!(args["question"].as_str().unwrap().starts_with("店家改了條件，前一題作廢。"), "{args}");
+    }
+
+    /// Their words name payment terms the program does not read as such
+    /// ("先匯款"): the model's ask carries them, and the owner's yes is kept,
+    /// through their later turns read again (never dropped silently).
+    #[tokio::test]
+    async fn checklist_ask_hooks_deposit_yes_kept_when_no_terms_were_read() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-dep4", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        h.picked_up();
+        checklist_say(&h, true, "要先匯款五百才能保留位子");
+        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "要先匯款，可以嗎？", "item": "deposit"})) else { panic!("to the owner") };
+        assert!(args["question"].as_str().unwrap().contains("要先匯款五百才能保留位子"), "{args}");
+        let t = h.ask_send(&args, ASK_WAIT).unwrap();
+        assert_eq!(say(&rig.store, "e-ck-dep4", "可以", Some("q1")), Ok(()));
+        assert_eq!(h.ask_wait(t).await["answer"], "可以");
+        assert_eq!(checklist_state(&rig, "e-ck-dep4", "deposit"), "decided");
+        checklist_say(&h, false, "好的，沒問題");
+        checklist_say(&h, true, "好，那就這樣");
+        h.checklist_their_turn();
+        assert_eq!(checklist_state(&rig, "e-ck-dep4", "deposit"), "decided");
+        match h.checklist_ask(&json!({"question": "可以匯款嗎？", "item": "deposit"})) {
+            Some(checklist::AskRoute::Answer(a)) => assert_eq!(a.response["answer"], "可以"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// plan §5.4 bottom line: a card number, a code, an ID number asked for
+    /// under `other` or `id_number` is refused at once, the owner never asked,
+    /// and the attempt keeps each code once for the result (#379 reads
+    /// `blocked_card`, `blocked_code`, `blocked_id`).
+    #[tokio::test]
+    async fn checklist_ask_hooks_never_asked_details_are_kept_for_the_result() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-block", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        for (question, item) in [("請問信用卡卡號？", "other"), ("信用卡卡號是多少？", "other"), ("簡訊驗證碼是多少？", "other"), ("身分證字號？", "id_number"), ("What's the passport number?", "other")] {
+            match h.checklist_ask(&json!({"question": question, "item": item})) {
+                Some(checklist::AskRoute::Answer(a)) => assert!(a.blocked.is_some() && a.response["answer"].is_null(), "{question}: {a:?}"),
+                other => panic!("{question}: {other:?}"),
+            }
+        }
+        let e = rig.store.get("e-ck-block").unwrap();
+        assert!(e.questions.is_empty(), "the owner is never asked: {:?}", e.questions);
+        let codes: Vec<String> = e.checklist.unwrap().blocked.into_iter().map(|b| b.code).collect();
+        assert_eq!(codes, vec!["blocked_card", "blocked_code", "blocked_id"]);
+        // An ordinary question under `other` still goes as before.
+        assert!(matches!(h.checklist_ask(&json!({"question": "可以帶蛋糕嗎？", "item": "other"})), Some(checklist::AskRoute::Legacy)));
+    }
+
+    /// plan §5.4: a checklist question is the owner's language around their
+    /// words: their words alone decide the translation (#380 review).
+    #[tokio::test]
+    async fn checklist_ask_hooks_their_words_decide_the_translation() {
+        let owner = locale::notify_lang();
+        let zh = owner.code().starts_with("zh");
+        let (foreign, own) = if zh {
+            ("Deposit is $50, non-refundable within 24 hours", "訂金五百元，當天取消不退")
+        } else {
+            ("訂金五百元，當天取消不退", "A deposit of fifty dollars, non-refundable")
+        };
+        for (said, wanted) in [(foreign, 1), (own, 0)] {
+            let rig = Rig::new();
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            rig.store.set_translator(fake_translator(Vec::new(), Duration::ZERO, asked.clone()));
+            rig.store.set_question_hook(Arc::new(|_| true));
+            let h = checklist_call(&rig, "e-ck-tr", checklist_book("2026-12-15T09:00:00+08:00"));
+            checklist_say(&h, true, said);
+            let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "deposit?", "item": "deposit"})) else { panic!("to the owner") };
+            h.ask_send(&args, ASK_WAIT).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(asked.lock().unwrap().len(), wanted, "{said}: {args}");
+        }
     }
 
     /// What the call's checklist logs: item names and states, never a value

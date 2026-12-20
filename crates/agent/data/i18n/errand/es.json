@@ -144,6 +144,7 @@
     "ek_owner_opt_yes": "Sí",
     "ek_owner_opt_no": "No",
     "ek_owner_amount_unknown": "sin importe",
+    "ek_owner_deposit_again": "Cambiaron las condiciones, así que la pregunta anterior ya no vale. {question}",
     "ek_warn_rarely": "Casi no reservan por teléfono."
   }
 }

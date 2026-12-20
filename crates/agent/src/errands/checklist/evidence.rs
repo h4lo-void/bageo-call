@@ -165,6 +165,7 @@ fn reread(c: &mut Checklist, lines: &[Line<'_>], lang: Lang, once: Option<&Note>
     apply_notes(c, &evs, lang, once);
     // The owner's answer stands only for the payment terms it answered.
     if let (Some(was), Some(now)) = (deposit.as_ref(), c.item_mut("deposit")) {
+        now.keep_asked_terms();
         now.restore_deposit_reply(was);
     }
     c.items
@@ -410,7 +411,7 @@ const CJK_NUMERALS: &str = "零〇一二兩两三四五六七八九十百千萬�
 const CJK_UNITS: &str = "點点時时位人名個个号號日月分天番件";
 const KO_COUNTERS: &str = "시명분개";
 
-static NEUTRAL: LazyLock<Destination> = LazyLock::new(|| {
+pub(super) static NEUTRAL: LazyLock<Destination> = LazyLock::new(|| {
     let owner = chrono::DateTime::from_timestamp(0, 0).unwrap_or_default().fixed_offset();
     Destination::from_clock(&crate::errands::CallClock { owner, theirs: None, day_unknown: true }, "", "")
 });
@@ -1227,7 +1228,62 @@ const TERM_KINDS: &[&[&str]] = &[
     &["in full", "full prepayment", "full payment", "pay the full", "the full amount", "全額", "全额", "全款", "全部先付"],
     &["cancellation fee", "cancellation charge", "no-show fee", "no show fee", "取消費", "取消费", "手續費", "手续费", "違約金", "违约金", "キャンセル料"],
     &["card on file", "card to hold", "card details", "credit card", "刷卡", "信用卡", "卡號", "卡号", "クレジットカード", "カード情報"],
+    &[
+        "non-refundable",
+        "nonrefundable",
+        "non refundable",
+        "not refundable",
+        "no refund",
+        "no refunds",
+        "cannot be refunded",
+        "can't be refunded",
+        "won't be refunded",
+        "取消不退",
+        "不退費",
+        "不退费",
+        "不退款",
+        "不可退",
+        "不能退",
+        "概不退",
+        "恕不退",
+        "返金不可",
+        "返金できません",
+        "返金はできません",
+        "返金いたしかねます",
+        "환불 불가",
+        "환불이 안",
+        "환불 안",
+        "환불되지 않",
+        "no reembolsable",
+        "sin reembolso",
+        "no se devuelve",
+        "non remboursable",
+        "pas remboursable",
+        "pas de remboursement",
+        "nicht erstattbar",
+        "keine erstattung",
+        "nicht rückerstattbar",
+        "não reembolsável",
+        "nao reembolsavel",
+        "sem reembolso",
+    ],
 ];
+
+/// Their next turn after payment terms that adds to them without naming a
+/// deposit again: when or how to pay, a refund, a cancellation ("明天中午以前
+/// 匯款，取消不退"). Read with [TERM_KINDS].
+const TERMS_MORE: &[&str] = &[
+    "pay", "paid", "payment", "transfer", "wire", "link", "refund", "refundable", "cancel", "cancellation", "付款", "付清", "匯款", "汇款", "轉帳", "转账",
+    "支付", "退款", "退費", "退费", "取消", "支払", "振込", "振り込", "返金", "キャンセル", "입금", "결제", "송금", "환불", "취소", "pagar", "pago", "transferencia",
+    "reembolso", "cancelación", "cancelacion", "payer", "paiement", "virement", "rembourse", "remboursement", "annulation", "zahlen", "zahlung", "überweisung",
+    "überweisen", "erstattung", "stornierung", "storno", "pagamento", "transferência", "transferencia", "pix", "cancelamento",
+];
+
+/// `text` adds to payment terms heard in the turn before it ([TERMS_MORE]).
+fn adds_to_terms(text: &str) -> bool {
+    let low = norm_text(text);
+    !spans_of(&low, TERMS_MORE.iter().copied().chain(TERM_KINDS.iter().flat_map(|k| k.iter().copied()))).is_empty()
+}
 
 /// `again` names a kind of payment term `agreed` did not.
 pub(super) fn new_kind_of_terms(agreed: &str, again: &str) -> bool {
@@ -1380,6 +1436,12 @@ fn clauses(low: &str) -> Vec<Clause> {
 
 fn is_question(text: &str) -> bool {
     clauses(&norm_text(text)).iter().any(|q| q.question)
+}
+
+/// The parts of `text` ([clauses]), normalized, each with whether it asks.
+pub(super) fn clause_parts(text: &str) -> Vec<(String, bool)> {
+    let low = norm_text(text);
+    clauses(&low).into_iter().map(|q| (low[q.s..q.e].to_string(), q.question)).collect()
 }
 
 /// The shortest run of clauses of `turn` holding `quote`, when one such run
@@ -1995,6 +2057,8 @@ impl Walk {
         let mut last: Option<Plan> = None;
         let mut terms_heard = false;
         let mut terms_taken = false;
+        // Their turn before this one named payment terms.
+        let mut last_terms = false;
         for ev in evs {
             match ev {
                 Ev::Ai(_, text) => {
@@ -2010,7 +2074,11 @@ impl Walk {
                         pending = None;
                     }
                 }
-                Ev::Them(seq, text) => terms_heard |= self.their_turn(c, *seq, text, &mut pending, &mut standing, terms_taken),
+                Ev::Them(seq, text) => {
+                    let more = last_terms && self.more_terms(c, *seq, text);
+                    last_terms = self.their_turn(c, *seq, text, &mut pending, &mut standing, terms_taken, more) || more;
+                    terms_heard |= last_terms;
+                }
             }
         }
     }
@@ -2030,8 +2098,26 @@ impl Walk {
         named && agrees && !asks && negations(&low).is_empty() && !is_question(text)
     }
 
-    /// Reads their turn. True when they named payment terms.
-    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>, terms_taken: bool) -> bool {
+    /// Their turn right after payment terms adds to them without naming a
+    /// deposit again ("明天中午以前匯款，取消不退"): their words join the
+    /// terms heard, so the owner reads them whole and a new kind of term
+    /// ("non-refundable") asks the owner again. True when it did.
+    fn more_terms(&self, c: &mut Checklist, seq: u64, text: &str) -> bool {
+        if cues_kept(text, self.lang, self.act).deposit || !adds_to_terms(text) {
+            return false;
+        }
+        let Some(before) = c.item("deposit").and_then(|d| d.theirs.clone()) else { return false };
+        let own = parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm;
+        let norm = if own.get("amount").and_then(Value::as_str).is_some_and(|a| !a.trim().is_empty()) { own } else { before.norm };
+        let joined = format!("{} {}", before.text.trim(), text.trim());
+        c.deposit_terms(Val { text: joined, norm }, text, seq);
+        true
+    }
+
+    /// Reads their turn. True when they named payment terms. `more`: it
+    /// added to the terms of the turn before ([Walk::more_terms]).
+    #[allow(clippy::too_many_arguments)]
+    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>, terms_taken: bool, more: bool) -> bool {
         let k = cues_kept(text, self.lang, self.act);
         if k.filler {
             // §14.0: a bare "好", "OK" to a plan is heard, never taken; the plan stays put to them.
@@ -2043,7 +2129,7 @@ impl Walk {
         let terms = k.deposit.then(|| Val { text: text.trim().to_string(), norm: parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm });
         // The terms the owner said yes to, said again after the AI took them up, are no new condition;
         // another amount, none read, or a new kind of term (in full, a fee, a card) is.
-        let fresh = terms.as_ref().is_some_and(|t| !(terms_taken && self.paid.as_ref().is_some_and(|p| same_terms(p, t))));
+        let fresh = more || terms.as_ref().is_some_and(|t| !(terms_taken && self.paid.as_ref().is_some_and(|p| same_terms(p, t))));
         if let Some(t) = terms {
             c.deposit_terms(t, text, seq);
         }
