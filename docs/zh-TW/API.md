@@ -223,7 +223,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | `grab_min` | 可空 | 「撥到通」要打幾分鐘。1 到 120 的整數，預設 30。其他值回 `bad_grab_min`。立刻打的代打帶 `redial:true` 也能設。MCP 和聊天室的名字是 `grab_minutes`，而且只能跟指定時間一起用。 |
 | `abroad_ok` | 可空 | 跨國撥號已確認。沒確認回 `sim_other_country`。 |
 | `answers` | 可空 | 撥出前補問的答案。原本的代打只收原本的鍵（和 `note`），其他鍵丟掉。走清單時鍵是全部項目代碼。只給這一筆的值（地址、生日、醫療類的證件號）只存在這一筆，不寫進設定，也不進 `note`、摘要、通知、log。 |
-| `spec` | 可空 | `place.action`，例如 `restaurant.book`。隱藏設定 `errand_checklist` 沒開任何種類時不讀這個欄位，照原本的代打。`null` 或空字串視同沒帶；前後空白先去掉，再算長度。不是字串、去掉空白後超過 64 字、或不是已知種類回 `bad_spec`。投訴或帳戶類的交辦不建清單，照原本的代打，不回錯。交辦的動作跟這個欄位的動作不同回 `spec_mismatch`。取消或改期沒有原單號（`reference_no`、`booking_ref`）或明確標成原本訂的時間（例如「原本訂明晚七點」「was booked for 7pm」「7時に予約していた」）回 `need_reference`；只有新時間、或「原本想訂」不算。沒帶這個欄位、由交辦自動判斷出的改期或取消沒有原約時不回錯，照原本的代打。 |
+| `spec` | 可空 | `place.action`，例如 `restaurant.book`。隱藏設定 `errand_checklist` 沒開任何種類時不讀這個欄位，照原本的代打。`null` 或空字串視同沒帶；前後空白先去掉，再算長度。不是字串、去掉空白後超過 64 字、或不是已知種類回 `bad_spec`。投訴或帳戶類（含關戶、重設密碼）的交辦不建清單，照原本的代打，不回錯。交辦明確寫了別的店家類別或別的動作（例如選 `clinic.book` 卻寫「幫我訂餐廳」，選 `restaurant.book` 卻寫「幫我問營業時間」）回 `spec_mismatch`；交辦沒有動作字眼、或同時有兩種動作時，照這個欄位。取消或改期沒有原單號（`reference_no`、`booking_ref`）或明確標成原本訂的時間（例如「原本訂明晚七點」「was booked for 7pm」「7時に予約していた」）回 `need_reference`；只有新時間、或「原本想訂」不算。答案裡的原時間要讀得出日期或時間、單號要像單號，`unknown` 這類不算。沒帶這個欄位、由交辦自動判斷出的改期或取消沒有原約時不回錯，照原本的代打。 |
 | `follow_up_of` | 可空 | 接上一筆再打。找不到回 `not_found`。 |
 
 其他常見錯誤：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`。緊急電話、短碼、加值付費號碼不撥。
@@ -240,13 +240,13 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | `give` | 主人已給的 `{item, label, value}`。只給這一筆的值不在這裡。 |
 | `warn` | 最多兩行提醒。 |
 | `popup` | 只給這一筆、可填可不填的 `{item, label}`（地址、生日、醫療類證件號）。預設不填。不算進 `missing` 的題數。 |
-| `time_choices` | 只有時間沒標上午或下午時才有。陣列，元素是 `{item: string, candidates: string[]}`，例如 `[{"item":"time","candidates":["07:00","19:00"]}]`。卡片顯示兩個，請主人選。 |
+| `time_choices` | 只有時間沒標上午或下午時才有。陣列，元素是 `{item: string, candidates: string[], date: string, tz: string\|null}`，例如 `[{"item":"time","candidates":["07:00","19:00"],"date":"2026-12-21","tz":"Asia/Taipei"}]`。卡片顯示兩個，請主人選。送出時 `answers.time` 只帶選的時間（例如 `"19:00"`）就留在交辦說的那天；帶完整日期才換日。 |
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清單。保留最新 500 筆。還沒結束的（含指定時間）最多 50 筆。 |
 | POST | `/calls/api/errands` | 新增一筆。見上表。 |
-| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 與 `optional` 每項是 `{key, question}`。隱藏設定 `errand_checklist` 有開這一種時，同一個回應另外有 `checklist`（見下）。`missing` 與 `optional` 每項變成 `{key, item, type, question}`（`key`、`question` 照舊，`item` 是項目代碼，`type` 是值的型別，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 題：規格的必問項依序，再來是當地需要的項目；放不下的、規格的選填、地區加的選填都在 `optional`（更多資訊，主人可不填）。詢問則是題目或整句。設定是空的或 `off`、種類不明、或規格不在清單裡時，沒有 `checklist`，其他欄位與現在相同。 |
+| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 與 `optional` 每項是 `{key, question}`。隱藏設定 `errand_checklist` 有開這一種時，同一個回應另外有 `checklist`（見下）。`missing` 與 `optional` 每項變成 `{key, item, type, question}`（`key`、`question` 照舊，`item` 是項目代碼，`type` 是值的型別，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 題：規格的必問項依序，再來是當地需要的項目；放不下的、規格的選填、地區加的選填都在 `optional`（更多資訊，主人可不填）。選填只列主人要提供或要求的；對方提出的替代、加收費用、訂金、候補這類要主人決定的，通話中再問，不在撥號前列。這個語言沒有題目文字的項目不列，不會顯示代碼。只給這一筆的項目（地址、生日、證件號）只在 `popup`，規格沒有的就不問。原單號和原時間有其一，另一個移到 `optional`。詢問則是題目或整句。設定是空的或 `off`、種類不明、或規格不在清單裡時，沒有 `checklist`，其他欄位與現在相同。 |
 | GET | `/calls/api/errands/lines` | 可以選的手機與 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 刪除紀錄。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消還沒打完的。 |
@@ -255,7 +255,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | GET | `/calls/api/errands/{id}/live` | 通話中的即時內容。`?after=` 帶上次拿到的最後一句的序號，只回之後的。回 `{status, lines, question, watching}`。 |
 | POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成這通電話的語言，再由 AI 用自己的話轉述。翻不出來就照你打的。 |
 
-`call_code` 常見值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手機忙，最多等 10 分鐘）、`number_busy`（同一個號碼前面還有一通，最多等 25 分鐘）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`。
+`call_code` 常見值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手機忙，最多等 10 分鐘）、`number_busy`（同一個號碼前面還有一通，最多等 25 分鐘）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清單的代打要訂的時間在撥號時已經過了：沒撥，結果是「要你決定」；沒標上午下午的時間要兩個都過了才算）。
 
 通話中 AI 可以問主人（`ask_owner`）。你開著這筆代打的即時畫面（最近 6 秒內有讀取），問題才出現在控制台；開了可下指令的聊天室，也會送到那裡。有一邊問到了才等，最多 40 秒，一通最多 5 次。兩邊都沒有，就當作沒問到，AI 不能自己挑答案。一通最長 10 分鐘，9 分 30 秒開始收尾。70 秒沒人出聲算沒接。語音選單最多再等 90 秒。
 
@@ -327,6 +327,8 @@ python3 tools/errand_test/errand_test.py --adb disable
 | POST | `/calls/api/backup/open-folder` | 在這台電腦上打開備份資料夾。 |
 
 沒設控制台密碼時，只能在執行 Bageo 的這台電腦上下載。
+
+備份裡的代打不含只給那一筆的值（地址、生日、證件號），還原也拿不回來。
 
 ## 當地資料
 

@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::locale::Lang;
 use crate::place_habits::{self, DepositHabit, IdAsked, LocalPhone};
 
-use super::parse::{parse_value, Destination, Val};
+use super::parse::{datetime_answer, name_in_task, parse_value, parse_whole, phone_in_task, Destination, Val};
 use super::resolve::{open_codes, KindGuess};
 use super::state::{Checklist, ItemState, State, SCHEMA};
 use super::{each_time_ids, enabled, spec, Need, Role, Share, SpecId, SpecItem, ValueType};
@@ -165,16 +165,33 @@ impl TaskText {
 }
 
 fn has_reference_at(task: &str, answers: &BTreeMap<String, String>, carried: Option<&Checklist>, lang: Lang, dest: &Destination) -> bool {
-    let filled = |key: &str| answers.get(key).is_some_and(|s| !s.trim().is_empty());
-    if REFERENCE_KEYS.iter().any(|key| filled(key)) {
+    if REFERENCE_KEYS.iter().any(|key| answers.get(*key).is_some_and(|s| names_booking(key, s, lang, dest))) {
         return true;
     }
     if let Some(c) = carried {
-        if c.items.iter().any(|i| REFERENCE_KEYS.contains(&i.id.as_str()) && i.owner.is_some()) {
+        if c.items.iter().any(|i| REFERENCE_KEYS.contains(&i.id.as_str()) && i.owner.as_ref().is_some_and(|v| !v.norm.is_null())) {
             return true;
         }
     }
     original_span(&task.to_lowercase(), lang, dest).is_some()
+}
+
+/// Words a reference number field holds when the owner has none ("unknown", "n/a").
+const NO_REFERENCE: &[&str] = &["unknown", "none", "null", "na", "nil", "tbd", "idk", "notsure", "dontknow", "noidea"];
+
+/// The answer names the booking already made: an original time that reads as
+/// a day or a time, or a booking number. The words are kept either way; only
+/// this check needs one to read ("unknown" does not).
+fn names_booking(key: &str, text: &str, lang: Lang, dest: &Destination) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    if key == "orig_time" {
+        return [ValueType::Datetime, ValueType::Date].into_iter().any(|ty| !parse_value(ty, text, lang, dest).norm.is_null());
+    }
+    let norm = parse_value(ValueType::Ref, text, lang, dest).norm;
+    let Some(r) = norm.as_str() else { return false };
+    r.chars().any(|ch| ch.is_ascii_digit()) || (r.len() >= 5 && !NO_REFERENCE.contains(&r.to_ascii_lowercase().as_str()))
 }
 
 /// A follow-up keeps the earlier errand's already resolved spec, done rule
@@ -252,7 +269,10 @@ pub fn build(
     lang: Lang,
     carried: Option<&Checklist>,
 ) -> Option<Checklist> {
-    let draft = draft(id, region, task, answers, each_time, owner, clock, number, home, lang, carried)?;
+    let mut draft = draft(id, region, task, answers, each_time, owner, clock, number, home, lang, carried)?;
+    if id.action == "ask" {
+        keep_questions_asked(&mut draft, answers);
+    }
     Some(Checklist {
         schema: SCHEMA,
         spec: format!("{}.{}", id.place, id.action),
@@ -306,6 +326,25 @@ pub fn card(
         body["time_choices"] = json!(times);
     }
     Some(body)
+}
+
+/// An `ask` keeps one answer per question the owner has: the ones they
+/// filled (`answer_1`…), else the task's own question as `answer_1`. An
+/// answer nobody asked for is no item and no part of what makes it done.
+fn keep_questions_asked(draft: &mut Draft, answers: &BTreeMap<String, String>) {
+    let answer = |id: &str| id.starts_with("answer_");
+    let mut keep: Vec<String> = draft.items.iter().filter(|i| answer(&i.id) && answers.get(&i.id).is_some_and(|s| !s.trim().is_empty())).map(|i| i.id.clone()).collect();
+    if keep.is_empty() {
+        keep.push("answer_1".to_string());
+    }
+    let kept = |id: &String| !answer(id) || keep.contains(id);
+    draft.items.retain(|i| kept(&i.id));
+    draft.done.heard.retain(kept);
+    draft.done.or_heard.retain(kept);
+    for group in &mut draft.done.accept {
+        group.retain(kept);
+    }
+    draft.done.accept.retain(|g| !g.is_empty());
 }
 
 struct Draft {
@@ -379,7 +418,22 @@ fn fill_item(
     // The booking's number the owner gave as `booking_ref` is the one to give them.
     let answer = answers.get(&item.id).or_else(|| if item.id == "reference_no" { answers.get("booking_ref") } else { None });
     if let Some(text) = answer {
-        set_owner(&mut state, parse_value(item.ty, text, lang, dest), "answers");
+        // A time picked on the card ("19:00") stays on the day the task names.
+        let val = if item.ty == ValueType::Datetime && item.role == Role::Request {
+            datetime_answer(text, &task.rest, lang, dest)
+        } else {
+            parse_value(item.ty, text, lang, dest)
+        };
+        set_owner(&mut state, val, "answers");
+        return state;
+    }
+    // What this task says outright comes before an earlier errand's value: a
+    // follow-up "改成後天晚上八點四位" is the new time and party. The original
+    // booking's time only from its own words; every other value from the
+    // task without them.
+    let found = if item.id == "orig_time" { task.original.clone() } else { from_task(item, &task.rest, lang, dest) };
+    if let Some(found) = found {
+        set_owner(&mut state, found, "task");
         return state;
     }
     if let Some(prev) = carried.and_then(|c| c.items.iter().find(|i| i.id == item.id)) {
@@ -402,12 +456,6 @@ fn fill_item(
             return state;
         }
     }
-    // The original booking's time only from its own words; every other time
-    // from the task without them.
-    let found = if item.id == "orig_time" { task.original.clone() } else { from_task(item.ty, &task.rest, lang, dest) };
-    if let Some(found) = found {
-        set_owner(&mut state, found, "task");
-    }
     state
 }
 
@@ -418,18 +466,25 @@ fn set_owner(item: &mut ItemState, val: Val, from: &str) {
     item.set_owner(val, from);
 }
 
-/// A time, a date or a party size read out of the task. A phone, a name, an
-/// address or an id number is not: those parsers would swallow the sentence,
-/// and a birthday or an id is asked on the card instead.
-fn from_task(ty: ValueType, task: &str, lang: Lang, dest: &Destination) -> Option<Val> {
+/// A time, a date or a party size read out of the whole task, and the name
+/// and the phone number it gives as such ([super::parse::name_in_task],
+/// [super::parse::phone_in_task]). Any other text, an address or an id
+/// number is not: those parsers would swallow the sentence, and a birthday
+/// or an id is asked on the card instead.
+fn from_task(item: &SpecItem, task: &str, lang: Lang, dest: &Destination) -> Option<Val> {
+    match (item.id.as_str(), item.ty) {
+        ("name", ValueType::Name) => return name_in_task(task),
+        ("phone", ValueType::Phone) => return phone_in_task(task, dest),
+        _ => {}
+    }
     let ok = matches!(
-        ty,
+        item.ty,
         ValueType::Date | ValueType::Time | ValueType::Datetime | ValueType::TimeRange | ValueType::CheckinOut | ValueType::Party
     );
     if !ok {
         return None;
     }
-    let val = parse_value(ty, task, lang, dest);
+    let val = parse_whole(item.ty, task, lang, dest);
     (!val.norm.is_null()).then_some(val)
 }
 
@@ -514,32 +569,55 @@ pub fn asked(
     let (missing, more) = if id.action == "ask" {
         (vec![json!({"key": "answer_1", "item": "answer_1", "type": "text", "question": task.trim()})], Vec::new())
     } else {
-        let mut keys = missing_keys(id, region, &resolved.items, &draft.items);
-        let more = keys.split_off(keys.len().min(ASK_MAX));
-        (keys.iter().map(|key| entry(lang, key, id.place)).collect(), more)
+        let (mut keys, later) = missing_keys(id, region, &resolved.items, &draft.items);
+        // A question with no words in the owner's language is not shown as its code.
+        keys.retain(|key| question_text(lang, key, id.place).is_some());
+        let mut more = keys.split_off(keys.len().min(ASK_MAX));
+        more.extend(later);
+        (keys.iter().filter_map(|key| entry(lang, key, id.place)).collect(), more)
     };
-    let optional = optional_of(&resolved.items, &overlay, task, &missing, more, lang, id.place);
+    let optional = optional_of(&resolved.items, &overlay, &missing, more, lang, id.place);
     Some((missing, optional))
 }
 
-/// Every question still open, most needed first: the spec's (by `order`),
-/// then the region's must-haves the owner has not given.
-fn missing_keys(id: SpecId, region: Option<&place_habits::Region>, spec_items: &[SpecItem], filled: &[ItemState]) -> Vec<String> {
-    let has_owner = |item_id: &str| filled.iter().any(|i| i.id == item_id && i.owner.is_some());
-    let popup = |item_id: &str| spec_items.iter().any(|i| i.id == item_id && i.role == Role::Give && i.share == Share::EachTime);
-    let mut gaps: Vec<&SpecItem> = spec_items.iter().filter(|i| i.need == Need::BeforeDial && !has_owner(&i.id) && !popup(&i.id)).collect();
-    gaps.sort_by_key(|i| i.order);
-    let mut keys: Vec<String> = gaps.into_iter().map(|i| i.id.clone()).collect();
-    for code in place_habits::must_have(region, id.place) {
-        if !keys.iter().any(|k| k == code) && !has_owner(code) && !popup(code) {
-            keys.push(code.to_string());
-        }
-    }
-    keys
+/// Either one names the booking already made ([has_reference]).
+const REFERENCE_ITEMS: &[&str] = &["reference_no", "orig_time"];
+
+/// A detail given only for this errand: asked on the card's popup when the
+/// spec has it, never as a question (a region's must-have the spec does not
+/// collect would be taken out of the answers with nowhere to go).
+fn private_code(code: &str) -> bool {
+    super::each_time_ids().iter().any(|id| id == code)
 }
 
-fn entry(lang: Lang, key: &str, place: &str) -> Value {
-    json!({"key": key, "item": key, "type": type_of(key), "question": question_text(lang, key, place)})
+/// Every question still open, most needed first: the spec's (by `order`),
+/// then the region's must-haves the owner has not given. With the booking
+/// already named by one of [REFERENCE_ITEMS], the other is no question: it
+/// comes second, among the details the owner may add.
+fn missing_keys(id: SpecId, region: Option<&place_habits::Region>, spec_items: &[SpecItem], filled: &[ItemState]) -> (Vec<String>, Vec<String>) {
+    let has_owner = |item_id: &str| filled.iter().any(|i| i.id == item_id && i.owner.is_some());
+    let referenced = REFERENCE_ITEMS.iter().any(|k| has_owner(k));
+    let mut gaps: Vec<&SpecItem> = spec_items.iter().filter(|i| i.need == Need::BeforeDial && !has_owner(&i.id) && !private_code(&i.id)).collect();
+    gaps.sort_by_key(|i| i.order);
+    let codes = gaps.into_iter().map(|i| i.id.clone()).chain(place_habits::must_have(region, id.place).into_iter().map(str::to_string));
+    let (mut keys, mut later) = (Vec::new(), Vec::new());
+    for code in codes {
+        if keys.contains(&code) || later.contains(&code) || has_owner(&code) || private_code(&code) {
+            continue;
+        }
+        if referenced && REFERENCE_ITEMS.contains(&code.as_str()) {
+            later.push(code);
+        } else {
+            keys.push(code);
+        }
+    }
+    (keys, later)
+}
+
+/// One question of the card. None when it has no words in `lang`.
+fn entry(lang: Lang, key: &str, place: &str) -> Option<Value> {
+    let question = question_text(lang, key, place)?;
+    Some(json!({"key": key, "item": key, "type": type_of(key), "question": question}))
 }
 
 /// The value type of an item code; `text` for a key the item table does not have.
@@ -547,54 +625,41 @@ fn type_of(key: &str) -> &'static str {
     super::data::value_type(key).map_or("text", super::state::type_str)
 }
 
-fn optional_of(
-    spec_items: &[SpecItem],
-    overlay: &place_habits::ChecklistOverlay,
-    task: &str,
-    missing: &[Value],
-    more: Vec<String>,
-    lang: Lang,
-    place: &str,
-) -> Vec<Value> {
-    let deposit_ok = overlay.deposit == DepositHabit::Common || mentions_deposit(task);
+/// The details the owner may add: the questions that did not fit, then the
+/// region's additions, then what the other side may ask for. Only what the
+/// owner gives or asks for: what to decide on an offer, a fee or a deposit
+/// they make on the call is asked then (plan §14.0), not answered ahead.
+fn optional_of(spec_items: &[SpecItem], overlay: &place_habits::ChecklistOverlay, missing: &[Value], more: Vec<String>, lang: Lang, place: &str) -> Vec<Value> {
     let already = |key: &str| missing.iter().any(|v| v.get("key").and_then(Value::as_str) == Some(key));
     let mut keys = more;
-    // The questions that did not fit, then the region's additions, then what the other side may ask.
-    let popup = |item_id: &str| spec_items.iter().any(|i| i.id == item_id && i.role == Role::Give && i.share == Share::EachTime);
     for id in &overlay.optional_add {
-        if !already(id) && !keys.iter().any(|k| k == id) && !popup(id) {
+        if !already(id) && !keys.iter().any(|k| k == id) && !private_code(id) {
             keys.push((*id).to_string());
         }
     }
     for item in spec_items {
-        if item.need != Need::IfAsked || item.share == Share::EachTime {
-            continue;
-        }
-        if !matches!(item.role, Role::Give | Role::Decide) {
-            continue;
-        }
-        if item.id == "deposit" && !deposit_ok {
+        if item.need != Need::IfAsked || item.share == Share::EachTime || !matches!(item.role, Role::Give | Role::Request) {
             continue;
         }
         if !already(&item.id) && !keys.iter().any(|k: &String| k == &item.id) {
             keys.push(item.id.clone());
         }
     }
-    keys.into_iter().map(|key| entry(lang, &key, place)).collect()
+    keys.into_iter().filter_map(|key| entry(lang, &key, place)).collect()
 }
 
-fn question_text(lang: Lang, key: &str, place: &str) -> String {
+/// The question for `key` in `lang`, or the item's name; None when neither
+/// has words there (the card never shows a code).
+fn question_text(lang: Lang, key: &str, place: &str) -> Option<String> {
     let q = crate::preflight::question_for(lang, key, place);
-    if q.is_empty() { item_label(lang, key) } else { q.to_string() }
+    if !q.trim().is_empty() && q != key {
+        return Some(q.to_string());
+    }
+    ek(lang, &format!("ek_item_{key}"))
 }
 
-fn mentions_deposit(task: &str) -> bool {
-    let low = task.to_lowercase();
-    ["訂金", "定金", "deposit", "手付", "arrhes", "anzahlung", "sinal", "depósito", "deposito", "예약금"]
-        .iter()
-        .any(|w| low.contains(&w.to_lowercase()))
-}
-
+/// The two readings of a bare hour the owner picks from, with the day and
+/// the zone they are on, so a pick sent back as "19:00" keeps that day.
 fn time_choices_of(items: &[ItemState]) -> Vec<Value> {
     let mut out = Vec::new();
     for item in items {
@@ -605,10 +670,65 @@ fn time_choices_of(items: &[ItemState]) -> Vec<Value> {
         }
         let candidates: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
         if candidates.len() >= 2 {
-            out.push(json!({"item": item.id, "candidates": candidates}));
+            let date = owner.norm.get("date").cloned().unwrap_or(Value::Null);
+            let tz = owner.norm.get("tz").cloned().unwrap_or(Value::Null);
+            out.push(json!({"item": item.id, "candidates": candidates, "date": date, "tz": tz}));
         }
     }
     out
+}
+
+/// The time the errand books is over on the destination's clock (plan
+/// §3.5): every reading of it, both of a bare hour, each alternative and a
+/// range's end. False while any reading is still ahead, and when the time
+/// cannot be placed on a day or a clock.
+pub fn time_passed(c: &Checklist, clock: &crate::errands::CallClock) -> bool {
+    let times = c.items.iter().filter(|i| {
+        i.role == Role::Request && matches!(i.ty, ValueType::Datetime | ValueType::Date | ValueType::TimeRange | ValueType::CheckinOut)
+    });
+    times.filter_map(|i| latest_of(&i.owner.as_ref()?.norm)).any(|(at, tz)| over(at, tz.as_deref(), clock))
+}
+
+/// The last moment a frozen time names, and its zone.
+fn latest_of(norm: &Value) -> Option<(chrono::NaiveDateTime, Option<String>)> {
+    let tz = norm.get("tz").and_then(Value::as_str).map(str::to_string);
+    if let Some(list) = norm.get("readings").and_then(Value::as_array) {
+        return list.iter().filter_map(latest_of).max_by_key(|(at, _)| *at).map(|(at, z)| (at, z.or(tz)));
+    }
+    if let (Some(day), Some(list)) = (norm.get("date").and_then(Value::as_str), norm.get("candidates").and_then(Value::as_array)) {
+        let at = list.iter().filter_map(Value::as_str).filter_map(|t| moment(&format!("{day}T{t}"))).max()?;
+        return Some((at, tz));
+    }
+    for key in ["to", "from", "in"] {
+        if let Some(inner) = norm.get(key) {
+            return latest_of(inner).map(|(at, z)| (at, z.or(tz)));
+        }
+    }
+    let local = norm.as_str().or_else(|| norm.get("local").and_then(Value::as_str))?;
+    Some((moment(local)?, tz))
+}
+
+/// `YYYY-MM-DDTHH:MM`, or the end of `YYYY-MM-DD`. A time with no day is no moment.
+fn moment(local: &str) -> Option<chrono::NaiveDateTime> {
+    if let Ok(at) = chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M") {
+        return Some(at);
+    }
+    chrono::NaiveDate::parse_from_str(local, "%Y-%m-%d").ok()?.and_hms_opt(23, 59, 0)
+}
+
+/// `at` in zone `tz` is over now. On the shop's clock when it is that zone's;
+/// a zone not known is over only once no clock on earth still has it ahead.
+fn over(at: chrono::NaiveDateTime, tz: Option<&str>, clock: &crate::errands::CallClock) -> bool {
+    if !clock.day_unknown {
+        // No `theirs`: the shop keeps the owner's time.
+        let same_zone = tz.is_none_or(|z| clock.theirs.as_ref().is_none_or(|(_, zone)| zone == z));
+        if same_zone {
+            let now = clock.theirs.as_ref().map_or_else(|| clock.owner.naive_local(), |(t, _)| t.naive_local());
+            return now > at;
+        }
+    }
+    // UTC-12 is the last place a wall time comes.
+    clock.owner.naive_utc() - chrono::Duration::hours(12) > at
 }
 
 fn warn_of(id: SpecId, region: Option<&place_habits::Region>, items: &[ItemState], number: &str, home: &str, owner_cc: &str, lang: Lang) -> Vec<String> {
@@ -1058,9 +1178,196 @@ mod tests {
         let (_, optional) = asked(book(), Some(&region), "訂餐廳", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
         let keys: Vec<&str> = optional.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
         assert!(keys.contains(&"name_kana"), "{keys:?}");
-        for key in ["allergy", "kids_detail", "seating_pref", "customization", "waitlist"] {
-            assert!(keys.contains(&key), "every detail the other side may ask is offered: {keys:?}");
+        for key in ["allergy", "kids_detail", "seating_pref", "customization"] {
+            assert!(keys.contains(&key), "every detail the other side may ask the owner gives is offered: {keys:?}");
         }
+        // What to decide on their offer is asked on the call (plan §14.0), not answered ahead.
+        for key in ["waitlist", "alt_offer", "deposit", "extra_fee"] {
+            assert!(!keys.contains(&key), "{key}: {keys:?}");
+        }
+    }
+
+    const NINE: [Lang; 9] = [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt];
+
+    fn keys_of(list: &[Value]) -> Vec<String> {
+        list.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).map(str::to_string).collect()
+    }
+
+    /// Audit #27: every spec shipped, in the nine languages, with and without
+    /// a region: every question has words (never its code), and none asks the
+    /// owner to decide ahead what the other side may offer.
+    #[test]
+    fn checklist_card_questions_have_words_and_only_what_the_owner_gives() {
+        let tw = place_habits::for_country("tw");
+        let mut cards = 0;
+        for (place, action) in bageo_packs::errand_spec::spec_ids() {
+            let id = SpecId { place, action };
+            let Some(resolved) = spec(id) else { continue };
+            for lang in NINE {
+                for region in [None, tw.as_deref()] {
+                    let (missing, optional) = asked(id, region, "幫我處理一下", &OwnerFacts { name: "" }, &clock(), "+886212345678", "tw", lang).unwrap();
+                    cards += 1;
+                    for v in missing.iter().chain(&optional) {
+                        let key = v["key"].as_str().unwrap();
+                        let q = v["question"].as_str().unwrap_or("");
+                        assert!(!q.trim().is_empty() && q != key, "{place}.{action} {lang:?}: {key} shows {q:?}");
+                        // An `ask`'s own question is the task, as its `answer_1`.
+                        if let Some(item) = resolved.items.iter().find(|i| i.id == key && !key.starts_with("answer_")) {
+                            assert!(matches!(item.role, Role::Give | Role::Request), "{place}.{action}: {key} is {:?}", item.role);
+                        }
+                    }
+                    for key in ["alt_offer", "extra_fee", "deposit", "waitlist", "substitute"] {
+                        assert!(!keys_of(&optional).iter().any(|k| k == key), "{place}.{action} {lang:?}: {key}");
+                    }
+                }
+            }
+        }
+        assert!(cards >= 36 * 9, "{cards}");
+    }
+
+    /// Audit #23: a region's must-have given only for one errand (an address)
+    /// that the spec does not collect is not asked: its answer would be taken
+    /// out of the answers with nowhere to go. A spec that has it asks on the popup.
+    #[test]
+    fn checklist_region_address_is_asked_only_where_the_spec_keeps_it() {
+        let tw = place_habits::for_country("tw");
+        assert!(place_habits::must_have(tw.as_deref(), "home_service").contains(&"address"), "the control: tw needs an address there");
+        let cancel = SpecId { place: "home_service", action: "cancel" };
+        let (missing, optional) = asked(cancel, tw.as_deref(), "取消水電師傅的預約，單號 AB123", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
+        assert!(!keys_of(&missing).contains(&"address".to_string()) && !keys_of(&optional).contains(&"address".to_string()), "{missing:?} {optional:?}");
+        let mut answers = BTreeMap::from([("address".to_string(), "SYNTH-ADDR-9K2 路 1 號".to_string()), ("reference_no".to_string(), "AB123".to_string())]);
+        let each = take_each_time(&mut answers);
+        let c = build(cancel, tw.as_deref(), "取消水電師傅的預約", &answers, &each, &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert!(c.item("address").is_none(), "the spec has no address");
+        let book = SpecId { place: "home_service", action: "book" };
+        let view = card(KindGuess { spec: Some(book), sure: true }, "home_service.book", tw.as_deref(), "找水電師傅", &owner(), &clock(), "+886212345678", "tw", "886", lang()).unwrap();
+        assert!(view["popup"].to_string().contains("address"), "{view}");
+        let (missing, _) = asked(book, tw.as_deref(), "找水電師傅", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
+        assert!(!keys_of(&missing).contains(&"address".to_string()));
+    }
+
+    /// Audit #15: the time picked on the card ("19:00") stays on the day the
+    /// task names; a whole new date in the answer moves it.
+    #[test]
+    fn checklist_a_picked_time_keeps_the_tasks_day() {
+        let task = "幫我訂餐廳，明天七點兩位";
+        let view = card(KindGuess { spec: Some(book()), sure: true }, "restaurant.book", None, task, &owner(), &clock(), "+886212345678", "tw", "886", lang()).unwrap();
+        assert_eq!(view["time_choices"][0]["date"], "2026-12-21", "{view}");
+        assert_eq!(view["time_choices"][0]["tz"], "Asia/Taipei", "{view}");
+        let at = |answer: &str| {
+            let answers = BTreeMap::from([("time".to_string(), answer.to_string())]);
+            let c = build(book(), None, task, &answers, &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+            owner_norm(&c, "time").unwrap()
+        };
+        assert_eq!(at("19:00")["local"], "2026-12-21T19:00");
+        assert_eq!(at("下午三點")["local"], "2026-12-21T15:00");
+        assert_eq!(at("2026-12-25 19:00")["local"], "2026-12-25T19:00", "a whole new date moves it");
+        let c = build(book(), None, "幫我訂餐廳 兩位", &BTreeMap::from([("time".to_string(), "19:00".to_string())]), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert_eq!(owner_norm(&c, "time").unwrap()["local"], "2026-12-20T19:00", "no day named: today, as before");
+    }
+
+    /// Audit #22: a reference that does not read ("unknown") does not name the booking.
+    #[test]
+    fn checklist_need_reference_needs_a_reference_that_reads() {
+        let clk = clock();
+        let task = "餐廳訂位改到明晚七點";
+        let with = |key: &str, value: &str| has_reference(task, &BTreeMap::from([(key.to_string(), value.to_string())]), None, lang(), &clk, "+886212345678", "tw");
+        assert!(!with("orig_time", "unknown"));
+        assert!(!with("orig_time", "不知道"));
+        assert!(!with("reference_no", "unknown"));
+        assert!(!with("booking_ref", "n/a"));
+        assert!(with("orig_time", "今晚六點"));
+        assert!(with("orig_time", "12/21"));
+        assert!(with("reference_no", "AB123"));
+        assert!(with("reference_no", "QXZWT"));
+    }
+
+    /// Audit #24: a follow-up's own new time and party come before the
+    /// earlier errand's; what it does not say stays the earlier one's.
+    #[test]
+    fn checklist_follow_up_takes_its_own_new_values_first() {
+        let prev = build(book(), None, "幫我訂餐廳，明天晚上七點兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert_eq!(owner_norm(&prev, "time").unwrap()["local"], "2026-12-21T19:00");
+        let follow = build_from_snapshot(&prev, "改成後天晚上八點四位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang());
+        assert_eq!(owner_norm(&follow, "time").unwrap()["local"], "2026-12-22T20:00");
+        assert_eq!(owner_norm(&follow, "party").unwrap(), json!({"adults": 4}));
+        assert_eq!(follow.item("time").unwrap().owner_from, "task");
+        let again = build_from_snapshot(&prev, "再問一次", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang());
+        assert_eq!(owner_norm(&again, "time").unwrap()["local"], "2026-12-21T19:00");
+        assert_eq!(again.item("party").unwrap().owner_from, "earlier");
+        let only_party = build_from_snapshot(&prev, "改成四位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang());
+        assert_eq!(owner_norm(&only_party, "party").unwrap(), json!({"adults": 4}));
+        assert_eq!(owner_norm(&only_party, "time").unwrap()["local"], "2026-12-21T19:00");
+    }
+
+    /// Audit #29: an `ask` freezes the questions the owner has, and only
+    /// those make it done.
+    #[test]
+    fn checklist_ask_freezes_only_the_questions_asked() {
+        let ask = SpecId { place: "restaurant", action: "ask" };
+        let c = build(ask, None, "餐廳有沒有素食", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        let answers: Vec<&str> = c.items.iter().filter(|i| i.id.starts_with("answer_")).map(|i| i.id.as_str()).collect();
+        assert_eq!(answers, ["answer_1"]);
+        assert_eq!(c.done.heard, ["answer_1"]);
+        let two = BTreeMap::from([("answer_1".to_string(), "有素食嗎".to_string()), ("answer_2".to_string(), "要訂位嗎".to_string())]);
+        let c = build(ask, None, "餐廳有沒有素食", &two, &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert_eq!(c.done.heard, ["answer_1", "answer_2"]);
+        assert!(c.item("answer_3").is_none());
+        // Another action keeps its done rule.
+        let b = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert_eq!(b.done, spec(book()).unwrap().done);
+    }
+
+    /// Audits #30, #31: a name, a phone and a party said in the task are not
+    /// asked again, in a long task too.
+    #[test]
+    fn checklist_task_name_phone_and_party_are_not_asked_again() {
+        let nobody = OwnerFacts { name: "" };
+        let missing_of = |task: &str, lang: Lang| {
+            let (missing, _) = asked(book(), None, task, &nobody, &clock(), "+886212345678", "tw", lang).unwrap();
+            keys_of(&missing)
+        };
+        assert!(missing_of("明晚七點兩位，姓王，0912345678", Lang::ZhTw).is_empty(), "{:?}", missing_of("明晚七點兩位，姓王，0912345678", Lang::ZhTw));
+        assert_eq!(missing_of("Book a table for two tomorrow at 7 pm under Lee", Lang::En), ["phone"]);
+        assert_eq!(missing_of("明晚七點兩位", Lang::ZhTw), ["name", "phone"], "the control: nothing named, both asked");
+        let long = format!("{}明天晚上七點兩位", "x".repeat(81));
+        assert_eq!(missing_of(&long, Lang::ZhTw), ["name", "phone"], "a long task reads as a short one");
+        let c = build(book(), None, &long, &BTreeMap::new(), &BTreeMap::new(), &nobody, &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        let time = c.item("time").unwrap().owner.clone().unwrap();
+        assert_eq!(time.norm["local"], "2026-12-21T19:00");
+        assert!(time.text.chars().count() <= 80);
+        // Two names, or a shop's name that only looks like one: asked.
+        assert!(missing_of("幫我訂王品牛排 明晚七點兩位", Lang::ZhTw).contains(&"name".to_string()));
+    }
+
+    /// Audit #32: with the original time known, the booking number is a
+    /// detail the owner may add, not a question; in a cancel too.
+    #[test]
+    fn checklist_original_booking_is_asked_once() {
+        let resched = SpecId { place: "restaurant", action: "reschedule" };
+        let (missing, optional) = asked(resched, None, "餐廳原本訂明晚七點，改到後天晚上八點", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
+        assert!(!keys_of(&missing).iter().any(|k| k == "reference_no" || k == "orig_time"), "{missing:?}");
+        assert!(keys_of(&optional).contains(&"reference_no".to_string()), "{optional:?}");
+        let cancel = SpecId { place: "restaurant", action: "cancel" };
+        let (missing, _) = asked(cancel, None, "取消原訂明晚七點的餐廳訂位", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
+        assert!(!keys_of(&missing).iter().any(|k| k == "reference_no" || k == "orig_time"), "{missing:?}");
+        // Neither known: both stay questions.
+        let (missing, _) = asked(cancel, None, "取消餐廳訂位", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
+        assert!(keys_of(&missing).contains(&"reference_no".to_string()) && keys_of(&missing).contains(&"orig_time".to_string()), "{missing:?}");
+    }
+
+    /// Audit #12: the time booked is over only once every reading of it is.
+    #[test]
+    fn checklist_time_passed_counts_every_reading() {
+        let at = |s: &str| crate::errands::CallClock::for_number_at(chrono::DateTime::parse_from_rfc3339(s).unwrap(), "+886212345678", "tw");
+        let fixed = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert!(!time_passed(&fixed, &at("2026-12-21T18:59:00+08:00")));
+        assert!(time_passed(&fixed, &at("2026-12-21T19:01:00+08:00")));
+        let bare = build(book(), None, "訂餐廳 明天7點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert!(!time_passed(&bare, &at("2026-12-21T10:00:00+08:00")), "19:00 is still ahead");
+        assert!(time_passed(&bare, &at("2026-12-21T19:30:00+08:00")));
+        let none = build(book(), None, "訂餐廳 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None).unwrap();
+        assert!(!time_passed(&none, &at("2030-01-01T00:00:00+08:00")), "no time frozen: nothing to check");
     }
 
     #[test]

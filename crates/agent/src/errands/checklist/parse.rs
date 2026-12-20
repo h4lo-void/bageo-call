@@ -47,6 +47,9 @@ pub struct Destination {
     rule: Option<&'static str>,
     /// Country of the called number, for a local phone written without `+`.
     phone_region: Option<String>,
+    /// The called number in E.164: a number in the task that is this one is
+    /// the shop's, not one to call the owner back on.
+    called: Option<String>,
 }
 
 impl Destination {
@@ -54,9 +57,11 @@ impl Destination {
     /// from a [`crate::errands::CallClock`] already resolved for that number.
     pub fn from_clock(clock: &crate::errands::CallClock, number: &str, home: &str) -> Self {
         let owner_day = clock.owner.date_naive();
-        let phone_region = crate::phone_region::errand_destination(number, Some(home)).map(|n| n.country.to_string());
+        let parsed = crate::phone_region::errand_destination(number, Some(home));
+        let phone_region = parsed.as_ref().map(|n| n.country.to_string());
+        let called = parsed.map(|n| n.e164.to_string());
         if clock.day_unknown {
-            return Self { day: None, zone: None, day_unknown: true, owner_day, rule: None, phone_region };
+            return Self { day: None, zone: None, day_unknown: true, owner_day, rule: None, phone_region, called };
         }
         let day = clock.theirs.as_ref().map(|(t, _)| t.date_naive()).unwrap_or(owner_day);
         let placed = zone_rule(number, home);
@@ -66,7 +71,7 @@ impl Destination {
             None => Some(r.rule),
             Some(_) => None,
         });
-        Self { day: Some(day), zone, day_unknown: false, owner_day, rule, phone_region }
+        Self { day: Some(day), zone, day_unknown: false, owner_day, rule, phone_region, called }
     }
 }
 
@@ -143,6 +148,26 @@ pub fn parse_value(ty: ValueType, text: &str, lang: Lang, dest: &Destination) ->
     let text = clip(text);
     let norm = parse_norm(ty, &text, lang, dest);
     Val { text, norm }
+}
+
+/// [parse_value] read from the whole of `text` (a task may run to 1000
+/// letters); only the words kept are cut to 80.
+pub fn parse_whole(ty: ValueType, text: &str, lang: Lang, dest: &Destination) -> Val {
+    Val { text: clip(text), norm: parse_norm(ty, text, lang, dest) }
+}
+
+/// The owner's answer to a date-and-time question that names only the time
+/// ("19:00", one of the card's two readings): on the day `context` (the
+/// task) names. An answer that names its own day, or a context naming none,
+/// is read on its own.
+pub fn datetime_answer(answer: &str, context: &str, lang: Lang, dest: &Destination) -> Val {
+    let own = parse_value(ValueType::Datetime, answer, lang, dest);
+    if one_day(answer, lang, dest).is_some() || crate::preflight::names_date(answer) || invalid_calendar_date(answer, base_day(dest).0) {
+        return own;
+    }
+    let Some((day, relative)) = one_day(context, lang, dest) else { return own };
+    let norm = datetime_on(&own.text, day, relative, dest).unwrap_or(Value::Null);
+    Val { text: own.text, norm }
 }
 
 fn parse_norm(ty: ValueType, text: &str, lang: Lang, dest: &Destination) -> Value {
@@ -1527,7 +1552,11 @@ fn invalid_calendar_date(text: &str, base: NaiveDate) -> bool {
         if i > 0 && digit(c[i - 1]).is_some() {
             return false;
         }
-        let Some((_, 4)) = read_digits(&c, i, 4) else { return false };
+        let Some((year, 4)) = read_digits(&c, i, 4) else { return false };
+        // A year as [abs_at] reads one: "0912-34-5678" is a phone, not a date.
+        if !(1900..2200).contains(&year) {
+            return false;
+        }
         let Some(&sep @ ('-' | '/' | '.')) = c.get(i + 4) else { return false };
         let Some((_, n)) = read_digits(&c, i + 5, 2) else { return false };
         if c.get(i + 5 + n) != Some(&sep) || !c.get(i + 6 + n).is_some_and(|ch| digit(*ch).is_some()) {
@@ -1629,6 +1658,11 @@ fn clock_value(day: NaiveDate, c: &Clock, dest: &Destination, relative: bool) ->
 
 fn parse_datetime(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
     let (day, relative) = day_for(text, lang, dest)?;
+    datetime_on(text, day, relative, dest)
+}
+
+/// The time named in `text`, on `day`.
+fn datetime_on(text: &str, day: NaiveDate, relative: bool, dest: &Destination) -> Option<Value> {
     let clocks = clocks_in(text);
     if let [first, second] = clocks.as_slice() {
         let lower = text.to_lowercase();
@@ -2137,6 +2171,126 @@ fn parse_ref(text: &str) -> Option<String> {
     Some(s)
 }
 
+// ---------------------------------------------------------------- a name and a phone said in the task
+
+/// The name a booking goes under, said as one in the task ("姓王", "王先生",
+/// "under Lee", "my name is Alex Lee", "山田で予約"). None when the words
+/// name none the preflight look reads ([crate::preflight::names_name]), or
+/// more than one: the card asks instead.
+pub fn name_in_task(text: &str) -> Option<Val> {
+    if !crate::preflight::names_name(text) {
+        return None;
+    }
+    let mut found: Vec<String> = Vec::new();
+    let c: Vec<char> = text.chars().collect();
+    let surname = |ch: char| crate::core_pack::words::preflight::SURNAMES.contains(ch);
+    let han = |ch: char| ('\u{4E00}'..='\u{9FFF}').contains(&ch);
+    for i in 0..c.len() {
+        // 姓王 (not 姓名; 姓王先生 is the title's).
+        if c[i] == '姓' && c.get(i + 1).is_some_and(|ch| surname(*ch)) && !c.get(i + 2).is_some_and(|ch| han(*ch) && *ch != '的') {
+            found.push(c[i + 1].to_string());
+        }
+        // 王先生, 王小姐.
+        for title in ["先生", "小姐", "太太", "女士"] {
+            let t: Vec<char> = title.chars().collect();
+            if surname(c[i]) && c.get(i + 1..i + 3) == Some(&t[..]) {
+                found.push(format!("{}{title}", c[i]));
+            }
+        }
+    }
+    // 山田で予約, 山田でお願いします.
+    for lead in ["で予約", "でお願い"] {
+        if let Some(at) = text.find(lead) {
+            let before: Vec<char> = text[..at].chars().collect();
+            let run: String = before.iter().rev().take_while(|ch| han(**ch)).collect::<Vec<_>>().into_iter().rev().collect();
+            if (2..=4).contains(&run.chars().count()) {
+                found.push(run);
+            }
+        }
+    }
+    found.extend(latin_name_after(text));
+    found.sort();
+    found.dedup();
+    match found.as_slice() {
+        [one] => Some(Val { text: clip(one), norm: parse_name(one) }),
+        _ => None,
+    }
+}
+
+/// Capitalized words after "under", "name is", "name:" ("under Lee", "my name is Alex Lee").
+fn latin_name_after(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '.' | ';' | '!' | '?')).filter(|w| !w.is_empty()).collect();
+    let titled = |w: &str| {
+        let mut cs = w.chars();
+        cs.next().is_some_and(|f| f.is_uppercase() && f.is_alphabetic())
+            && cs.clone().all(|ch| ch.is_alphabetic() || matches!(ch, '\'' | '-'))
+            && cs.any(char::is_lowercase)
+            && !crate::core_pack::words::preflight::NOT_NAMES.contains(&w.to_lowercase().as_str())
+    };
+    let mut out = Vec::new();
+    for i in 0..words.len() {
+        let low = words[i].to_lowercase();
+        let start = match low.as_str() {
+            "under" => i + 1 + usize::from(words.get(i + 1).is_some_and(|w| w.eq_ignore_ascii_case("the")) && words.get(i + 2).is_some_and(|w| w.eq_ignore_ascii_case("name"))) * 2,
+            "is" if i > 0 && words[i - 1].eq_ignore_ascii_case("name") => i + 1,
+            "name:" => i + 1,
+            _ => continue,
+        };
+        let name: Vec<&str> = words.iter().skip(start).take(2).take_while(|w| titled(w)).copied().collect();
+        if !name.is_empty() {
+            out.push(name.join(" "));
+        }
+    }
+    out
+}
+
+/// One phone number to call back, written in the task ("電話 0912-345-678",
+/// "+1 202 555 0199"), in E.164. None when the preflight look reads none
+/// ([crate::preflight::names_phone]), or the words hold two different ones.
+pub fn phone_in_task(text: &str, dest: &Destination) -> Option<Val> {
+    if !crate::preflight::names_phone(text) {
+        return None;
+    }
+    let tokens: Vec<&str> = text.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，' | '、' | '。' | ';' | '；' | ':' | '：')).filter(|t| !t.is_empty()).collect();
+    let phoneish = |t: &str| t.chars().any(|ch| digit(ch).is_some()) && t.chars().all(|ch| digit(ch).is_some() || matches!(ch, '+' | '-' | '－' | '(' | ')'));
+    let digits = |t: &str| t.chars().filter(|ch| digit(*ch).is_some()).count();
+    let date_shaped = |t: &str| {
+        let groups: Vec<usize> = t.split(['-', '/', '.']).map(|g| g.chars().count()).collect();
+        matches!(groups.as_slice(), [4, 2, 2] | [2, 2, 4] | [4, 1, 1] | [4, 1, 2] | [4, 2, 1])
+    };
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = tokens[i];
+        if !phoneish(t) || date_shaped(t) {
+            i += 1;
+            continue;
+        }
+        let leads = t.starts_with(['+', '0', '(']);
+        if !leads && digits(t) < 8 {
+            i += 1;
+            continue;
+        }
+        let mut run = t.to_string();
+        let mut j = i + 1;
+        while leads && j < tokens.len() && phoneish(tokens[j]) && !date_shaped(tokens[j]) && digits(&run) + digits(tokens[j]) <= 15 {
+            run.push(' ');
+            run.push_str(tokens[j]);
+            j += 1;
+        }
+        if let Some(e164) = parse_phone(&run, dest.phone_region.as_deref()).filter(|p| dest.called.as_deref() != Some(p.as_str())) {
+            found.push((e164, run));
+        }
+        i = j.max(i + 1);
+    }
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    match found.as_slice() {
+        [(e164, run)] => Some(Val { text: clip(run), norm: json!(e164) }),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------- summer time
 //
 // The instant offset below follows the POSIX reading in the errand clock
@@ -2311,6 +2465,7 @@ mod tests {
             owner_day: NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
             rule: None,
             phone_region: Some("tw".into()),
+            called: Some("+886212345678".into()),
         }
     }
 
@@ -2327,6 +2482,54 @@ mod tests {
             assert_eq!(val.text, input);
         }
         assert_eq!(parse_value(ValueType::Datetime, "2028-02-29 19:00", Lang::En, &taipei()).norm["local"], "2028-02-29T19:00");
+        // A date alone, and a phone written in four-two-four, are not that.
+        assert!(parse_value(ValueType::Date, "2026-02-30", Lang::En, &taipei()).norm.is_null());
+        assert_eq!(parse_value(ValueType::Date, "2026-12-21", Lang::En, &taipei()).norm, "2026-12-21");
+        assert_eq!(parse_value(ValueType::Datetime, "0912-34-5678 明天 19:00", Lang::ZhTw, &taipei()).norm["local"], "2026-12-21T19:00");
+    }
+
+    #[test]
+    fn checklist_parse_name_and_phone_said_in_the_task() {
+        let tw = taipei();
+        let name = |s: &str| name_in_task(s).map(|v| v.text);
+        assert_eq!(name("明晚七點兩位，姓王，0912345678").as_deref(), Some("王"));
+        assert_eq!(name("訂位 明晚七點 王先生").as_deref(), Some("王先生"));
+        assert_eq!(name("Book a table for two tomorrow at 7 pm under Lee").as_deref(), Some("Lee"));
+        assert_eq!(name("Table for 2, my name is Alex Lee").as_deref(), Some("Alex Lee"));
+        assert_eq!(name("明日の夜7時に4名、山田で予約").as_deref(), Some("山田"));
+        // No name, a shop's name, or two names: none.
+        assert_eq!(name("明晚七點兩位"), None);
+        assert_eq!(name("幫我訂王品牛排 明晚七點"), None);
+        assert_eq!(name("姓王，或是李先生也可以"), None);
+        let phone = |s: &str| phone_in_task(s, &tw).map(|v| v.norm);
+        assert_eq!(phone("明晚七點兩位，姓王，0912345678"), Some(json!("+886912345678")));
+        assert_eq!(phone("電話 0912-345-678"), Some(json!("+886912345678")));
+        assert_eq!(phone("call back +1 202 555 0199"), Some(json!("+12025550199")));
+        assert_eq!(phone("2026-12-21 19:00 兩位"), None, "a date is no phone");
+        assert_eq!(phone("0912345678 或 0922333444"), None, "two numbers: asked");
+        assert_eq!(phone("明晚七點兩位"), None);
+        assert_eq!(phone("打 02-1234-5678 訂明晚七點兩位"), None, "the number called is the shop's, not a callback");
+    }
+
+    #[test]
+    fn checklist_parse_a_picked_time_on_the_tasks_day() {
+        let tw = taipei();
+        let at = |answer: &str, task: &str| datetime_answer(answer, task, Lang::ZhTw, &tw).norm;
+        assert_eq!(at("19:00", "幫我訂餐廳，明天七點兩位")["local"], "2026-12-21T19:00");
+        assert_eq!(at("19:00", "兩位")["local"], "2026-12-20T19:00");
+        assert_eq!(at("後天 20:00", "明天七點兩位")["local"], "2026-12-22T20:00");
+        assert_eq!(at("7點", "明天兩位")["date"], "2026-12-21");
+        assert!(at("2026-02-30 19:00", "明天兩位").is_null(), "a bad date is no day of the task's");
+    }
+
+    #[test]
+    fn checklist_parse_the_whole_task_not_the_first_80() {
+        let long = format!("{}明天晚上七點兩位", "x".repeat(81));
+        let time = parse_whole(ValueType::Datetime, &long, Lang::ZhTw, &taipei());
+        assert_eq!(time.norm["local"], "2026-12-21T19:00");
+        assert_eq!(time.text.chars().count(), 80);
+        assert_eq!(parse_whole(ValueType::Party, &long, Lang::ZhTw, &taipei()).norm, json!({"adults": 2}));
+        assert!(parse_value(ValueType::Datetime, &long, Lang::ZhTw, &taipei()).norm.is_null(), "the cut text has none: the reason for parse_whole");
     }
 
     #[test]
@@ -2360,6 +2563,10 @@ mod tests {
                 assert_eq!(selected["ambiguous"] == true, invalid);
             }
         }
+        // The control: the day after, both readings are plain.
+        let plain = parse_value(ValueType::Datetime, "2026-03-09 2:30", Lang::En, &ny).norm;
+        assert!(plain["ambiguous"].is_null() && plain["readings"][0]["ambiguous"].is_null(), "{plain}");
+        assert_eq!(plain["candidates"], json!(["02:30", "14:30"]));
     }
 
     #[test]
