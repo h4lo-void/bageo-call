@@ -80,6 +80,10 @@ linux_service() {
     exit 0
   fi
   if ! command -v systemctl >/dev/null 2>&1; then
+    if [ "$remove_service" -eq 1 ]; then
+      say "systemd was not found, so there is no background service to remove."
+      exit 0
+    fi
     say "systemd was not found, so this cannot install a background service."
     say "That is normal in some WSL setups, in containers, and on computers that do not use systemd."
     say "Run ./start.sh in this terminal instead. Closing it stops Bageo."
@@ -165,6 +169,7 @@ if [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 \
   if [ "$svc_state" = active ] || [ "$svc_state" = activating ]; then
     say "Bageo is already running in the background."
     say "web console: $url"
+    say "logs: journalctl --user -u bageo -f   (stop it: systemctl --user stop bageo)"
     if [ "$no_browser" -eq 0 ]; then
       if command -v open >/dev/null 2>&1; then open "$url" || true
       elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
@@ -207,6 +212,10 @@ if [ "$usb_off" -eq 0 ] && [ -z "${ADB_BIN:-}" ]; then
       Linux) pt=linux; pt_sha256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1 ;;
       *) pt=""; pt_sha256="" ;;
     esac
+    # Google's Linux platform-tools is x86-64 only.
+    if [ "$pt" = linux ]; then
+      case "$(uname -m)" in x86_64|amd64) ;; *) pt=""; pt_sha256="" ;; esac
+    fi
     answer=y
     if [ "$yes" -eq 0 ] && [ -t 0 ]; then
       printf 'Download it from Google (about 7 MB) into ./platform-tools? [Y/n] '
@@ -215,7 +224,7 @@ if [ "$usb_off" -eq 0 ] && [ -z "${ADB_BIN:-}" ]; then
     case "$answer" in
       ''|y|Y|yes|Yes)
         if [ -z "$pt" ]; then
-          say "no platform-tools download for this system; install adb with your package manager."
+          say "no platform-tools download for this system; install adb with your package manager (for example: sudo apt install adb)."
         elif ! command -v unzip >/dev/null 2>&1; then
           say "unzip is not installed; install adb with your package manager instead (brew install android-platform-tools / apt install adb)."
         else

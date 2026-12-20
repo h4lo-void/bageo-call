@@ -141,8 +141,7 @@ docker compose up -d --build
 Bageo 在跑，才接得到電話。手機請接著充電器。
 
 - **Windows / macOS：** 點圖示，在「設定」打開「開機時自動啟動」，並避免睡眠。
-- **Linux：** `./start.sh --install-service` 會在背景執行，登入時也會自己啟動。沒登入也要開機就跑，再執行一次 `loginctl enable-linger`。要移除：`./start.sh --remove-service`。紀錄：`journalctl --user -u bageo`。
-- `adb devices` 出現 `no permissions` 時，見[疑難排解](TROUBLESHOOTING.md)。
+- **Linux：** `./start.sh --install-service` 會在背景執行，登入時也會自己啟動。沒登入也要開機就跑，再執行一次 `loginctl enable-linger`。要移除：`./start.sh --remove-service`。紀錄：`journalctl --user -u bageo`。新版解壓到別的資料夾時，在新資料夾再執行一次 `./start.sh --install-service`。`adb devices` 出現 `no permissions` 時，見[疑難排解](TROUBLESHOOTING.md)。
 - **Docker：** `docker-compose.yml` 的 `restart: unless-stopped` 會在重開機後把它帶起來。
 
 ### 在系統匣或選單列看狀態

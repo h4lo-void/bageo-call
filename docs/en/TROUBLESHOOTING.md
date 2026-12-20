@@ -2,7 +2,7 @@
 
 Start with *Is everything ready?* on the *System* page. It says which piece is missing. The card at the top of the phone app says whether it is connected, and whether it is a normal phone or the AI is answering.
 
-To see what Bageo is doing: on Windows, `start.cmd -Console`. On Linux, `./start.sh --console`. The Windows and macOS installers do not open that window in ordinary use. The icon is **Bageo Status**. For more, set `RUST_LOG=agent=debug` in `.env` and start again. To see what was said on a call, also set `LOG_CALL_TEXT=1`, and turn it off when you are done looking. *System → About* has the version. Finer detail is under *Technical details (for troubleshooting)*.
+To see what Bageo is doing: on Windows, `start.cmd -Console`. On Linux, `./start.sh --console`, or `journalctl --user -u bageo -f` when it runs as a background service. The Windows and macOS installers do not open that window in ordinary use. The icon is **Bageo Status**. For more, set `RUST_LOG=agent=debug` in `.env` and start again. To see what was said on a call, also set `LOG_CALL_TEXT=1`, and turn it off when you are done looking. *System → About* has the version. Finer detail is under *Technical details (for troubleshooting)*.
 
 ## Bageo will not start
 
@@ -22,7 +22,7 @@ If you use Wi-Fi rather than USB, see [Phone setup → Wi-Fi](PHONE.md#wi-fi).
 | What you see | How to fix it |
 |---|---|
 | adb cannot be found | Click the Bageo Status icon and press *Download*, or install Android platform-tools yourself. |
-| `no permissions` in `adb devices` | Linux. Add a udev rule, join the `plugdev` group, then log in again. Debian/Ubuntu: `sudo apt install android-sdk-platform-tools-common`, then `sudo usermod -aG plugdev` and your user name. Fedora/Arch: install `android-udev`, or add a udev rule, and join `plugdev` or `adbusers`. |
+| `no permissions` in `adb devices` | Linux. Add a udev rule, join the `plugdev` group, then log in again. Debian/Ubuntu: `sudo apt install android-sdk-platform-tools-common`, then `sudo usermod -aG plugdev $USER`. Fedora/Arch: install `android-udev`, or add a udev rule, and join `plugdev` or `adbusers`. |
 | No phone is listed | Try a cable that carries data, and turn on USB debugging. On Windows, install the phone's USB driver if it needs one. |
 | `unauthorized`, or *Waiting for permission: unlock the phone and accept the “Allow USB debugging?” prompt.* | Unlock the phone and tap Allow on "Allow USB debugging?". If the prompt does not appear: Developer options → Revoke USB debugging authorisations, then plug the cable in again. |
 | *The Bageo app is not installed on this phone.* | The root module is not installed, or the phone has not been restarted. See [Phone setup](PHONE.md). |

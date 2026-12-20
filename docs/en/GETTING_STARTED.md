@@ -141,7 +141,7 @@ Answering calls does not need these. The full description is in the [feature ove
 Bageo answers only while it is running. Keep the phone on a charger.
 
 - **Windows / macOS:** click the icon, open *Settings*, turn on *Start when I log in*, and keep the computer from sleeping.
-- **Linux:** `./start.sh --install-service` runs it in the background and starts it when you log in. Run `loginctl enable-linger` once so it also starts at boot when you are not logged in. `./start.sh --remove-service` removes it. Logs: `journalctl --user -u bageo`. If `adb devices` says `no permissions`, see [Troubleshooting](TROUBLESHOOTING.md).
+- **Linux:** `./start.sh --install-service` runs it in the background and starts it when you log in. Run `loginctl enable-linger` once so it also starts at boot when you are not logged in. `./start.sh --remove-service` removes it. Logs: `journalctl --user -u bageo`. If you unpack a new version into another folder, run `./start.sh --install-service` again from there. If `adb devices` says `no permissions`, see [Troubleshooting](TROUBLESHOOTING.md).
 - **Docker:** `restart: unless-stopped` in `docker-compose.yml` brings it back after a restart.
 
 ### Status in the system tray or menu bar

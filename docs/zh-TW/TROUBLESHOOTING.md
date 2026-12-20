@@ -2,7 +2,7 @@
 
 先看「系統」頁的「都準備好了嗎？」。它會寫缺了哪一塊。手機 App 最上面的卡片會寫有沒有連上、現在是一般手機還是 AI 接聽。
 
-想看 Bageo 在做什麼：Windows 用 `start.cmd -Console`，Linux 用 `./start.sh --console`。Windows 和 macOS 安裝版平常不開這個視窗，圖示是 **Bageo Status**。想看更多，在 `.env` 設 `RUST_LOG=agent=debug` 後重新啟動。要看通話裡講了什麼，再設 `LOG_CALL_TEXT=1`，查完就關掉。「系統 → 關於」有版本，更細的在「技術資料（除錯用）」。
+想看 Bageo 在做什麼：Windows 用 `start.cmd -Console`，Linux 用 `./start.sh --console`，在背景服務跑的話用 `journalctl --user -u bageo -f`。Windows 和 macOS 安裝版平常不開這個視窗，圖示是 **Bageo Status**。想看更多，在 `.env` 設 `RUST_LOG=agent=debug` 後重新啟動。要看通話裡講了什麼，再設 `LOG_CALL_TEXT=1`，查完就關掉。「系統 → 關於」有版本，更細的在「技術資料（除錯用）」。
 
 ## Bageo 無法啟動
 
@@ -22,7 +22,7 @@
 | 你看到的 | 怎麼修 |
 |---|---|
 | 找不到 adb | 點 Bageo Status 圖示按「下載」，或自己安裝 Android platform-tools。 |
-| `adb devices` 出現 `no permissions` | 加 udev 規則，加入 plugdev 後重新登入。Debian／Ubuntu 裝 android-sdk-platform-tools-common。Fedora／Arch 裝 android-udev，或自己加規則，並加入 plugdev 或 adbusers。 |
+| `adb devices` 出現 `no permissions` | 加 udev 規則，加入 plugdev 後重新登入。Debian／Ubuntu：`sudo apt install android-sdk-platform-tools-common`，再 `sudo usermod -aG plugdev $USER`。Fedora／Arch 裝 android-udev，或自己加規則，並加入 plugdev 或 adbusers。 |
 | 沒有列出任何手機 | 換一條能傳資料的線，打開 USB 偵錯。Windows 視需要安裝手機的 USB 驅動程式。 |
 | `unauthorized` 或「等待授權」 | 解鎖手機，在「允許 USB 偵錯嗎？」按允許。視窗沒出來：開發人員選項 →「撤銷 USB 偵錯授權」，再重新插線。 |
 | 這支手機還沒安裝 Bageo App | root 模組沒裝或還沒重新開機。見[手機設定](PHONE.md)。 |
