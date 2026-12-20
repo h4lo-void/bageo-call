@@ -135,6 +135,11 @@ pub struct ItemState {
     /// `task`, `answers`, `ask_owner`, `say` or `earlier`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub owner_from: String,
+    /// `deposit` only: the owner's answer (`ask_owner`) to the payment terms
+    /// heard on this attempt, kept while those terms stand. The amount the
+    /// owner gave before dialling is `owner` and agrees to nothing.
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub(super) deposit_reply: Option<Val>,
     /// What else the owner accepts ("7 to 8 is fine").
     #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
     pub range: Option<Val>,
@@ -164,6 +169,7 @@ impl Default for ItemState {
             ty: ValueType::Text,
             owner: None,
             owner_from: String::new(),
+            deposit_reply: None,
             range: None,
             theirs: None,
             quote: String::new(),
@@ -198,8 +204,22 @@ impl ItemState {
 
     /// The owner's value. A detail to give becomes [State::Given], a choice the
     /// owner makes becomes [State::Decided]; a request keeps its state until
-    /// they answer it.
+    /// they answer it. A deposit is decided only by the owner's answer to the
+    /// terms heard on this call (plan §14.0 question 2); an amount given
+    /// before dialling stays open.
     pub fn set_owner(&mut self, value: Val, from: &str) {
+        if self.id == "deposit" {
+            if from == "ask_owner" {
+                if self.theirs.is_some() && matches!(self.state, State::Heard | State::Asked | State::Decided) {
+                    self.deposit_reply = Some(value);
+                    self.state = State::Decided;
+                }
+            } else {
+                self.owner = Some(value);
+                self.owner_from = from.to_string();
+            }
+            return;
+        }
         self.owner = Some(value);
         self.owner_from = from.to_string();
         let to = match self.role {
@@ -232,6 +252,7 @@ impl ItemState {
     /// the owner and whether that went unanswered go; so does "the AI said
     /// it". The owner's values stay.
     fn begin_attempt(&mut self) {
+        self.clear_deposit_reply();
         self.reset_evidence();
         self.qid.clear();
         self.unanswered = false;
@@ -242,6 +263,56 @@ impl ItemState {
                 (Role::Decide, true) => State::Decided,
                 _ => State::Open,
             };
+        }
+    }
+
+    /// Payment terms they said. Other terms than the ones the owner answered
+    /// take the answer away: the owner is asked again. The same terms said
+    /// another way ([same_terms]) keep it; a mention without an amount after
+    /// one with an amount is other terms.
+    fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
+        let same = self.theirs.as_ref().is_some_and(|t| same_terms(t, &terms));
+        if !same {
+            self.clear_deposit_reply();
+        }
+        let terms = match self.theirs.take() {
+            Some(old) if same && amount_of(&terms).is_none() => old,
+            _ => terms,
+        };
+        self.hear(terms, quote, seq);
+        if !matches!(self.state, State::Asked | State::Decided) {
+            self.state = State::Heard;
+        }
+    }
+
+    /// The owner's answer of `before`, when the terms read again are the
+    /// ones it answered.
+    pub(super) fn restore_deposit_reply(&mut self, before: &Self) {
+        let same = matches!((&before.theirs, &self.theirs), (Some(b), Some(now)) if same_terms(b, now));
+        if before.deposit_reply.is_some() && same {
+            self.deposit_reply.clone_from(&before.deposit_reply);
+            self.state = State::Decided;
+        }
+    }
+
+    /// The payment terms heard on this attempt, when the owner's answer to
+    /// them was a yes.
+    pub(super) fn agreed_terms(&self) -> Option<Val> {
+        self.deposit_reply.as_ref().filter(|r| says_yes(r)).and(self.theirs.clone())
+    }
+
+    /// The owner's answer to payment terms goes: a new attempt, other terms,
+    /// or the words read again from the start.
+    pub(super) fn clear_deposit_reply(&mut self) {
+        self.deposit_reply = None;
+        if self.id == "deposit" {
+            // Old snapshots used the owner field for both terms and consent.
+            if self.owner_from == "ask_owner" {
+                self.clear_owner();
+            }
+            if self.state == State::Decided {
+                self.state = State::Open;
+            }
         }
     }
 
@@ -445,16 +516,36 @@ impl Checklist {
     }
 
     /// The owner's values of the [Checklist::private_item]s, folded to
-    /// lower-case letters and digits; short ones are left out.
-    fn private_values(&self) -> Vec<String> {
-        self.items
-            .iter()
-            .filter(|i| self.private_item(&i.id))
-            .filter_map(|i| i.owner.as_ref())
-            .flat_map(|v| [v.text.clone(), v.norm.as_str().map(str::to_string).unwrap_or_default()])
-            .map(|s| fold_private(&s))
-            .filter(|s| s.chars().count() >= 4)
-            .collect()
+    /// lower-case letters and digits, a date in each way it is said; the
+    /// shortest are left out ([private_values]).
+    fn private_values(&self) -> Vec<Private> {
+        private_values(&self.items)
+    }
+
+    /// Their value, words and line on `id`, without any of this errand's
+    /// [Checklist::private_values] in them: a quote that carries one is not
+    /// kept, nor is the value's text or norm that does (plan §14.0).
+    pub(super) fn hear(&mut self, id: &str, value: Val, quote: &str, seq: u64) {
+        let (value, quote) = self.unprivate(value, quote);
+        if let Some(item) = self.item_mut(id) {
+            item.hear(value, &quote, seq);
+        }
+    }
+
+    /// Payment terms they said, kept on `deposit` like [Checklist::hear].
+    pub(super) fn deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
+        let (terms, quote) = self.unprivate(terms, quote);
+        if let Some(item) = self.item_mut("deposit") {
+            item.record_deposit_terms(terms, &quote, seq);
+        }
+    }
+
+    fn unprivate(&self, mut value: Val, quote: &str) -> (Val, String) {
+        let private = self.private_values();
+        redact_value(&mut value, &private);
+        value.text = crate::errands::take_graphemes(value.text.trim(), QUOTE_MAX);
+        let quote = if carries_private(quote, &private) { String::new() } else { quote.to_string() };
+        (value, quote)
     }
 
     /// Keeps a model report of this attempt. One of another attempt is dropped.
@@ -466,15 +557,8 @@ impl Checklist {
             return false;
         }
         let private = self.private_values();
-        let leaks = [&note.value, &note.norm, &note.their_words].iter().any(|s| {
-            let f = fold_private(s);
-            private.iter().any(|p| f.contains(p.as_str()))
-        });
-        if leaks || self.private_item(&note.item) {
-            note.value.clear();
-            note.norm.clear();
-            note.their_words.clear();
-        }
+        let private_item = self.private_item(&note.item);
+        redact_note(&mut note, &private, private_item);
         self.notes.push(note);
         true
     }
@@ -532,18 +616,20 @@ impl Checklist {
     /// document number, in this attempt, in an earlier one or in a report;
     /// an earlier attempt keeps no value of a detail given only for this errand.
     pub fn seal(&mut self) {
+        let private = self.private_values();
+        scrub_items(&mut self.items, &private);
         if let Some(item) = self.item_mut("id_number") {
             item.clear_owner();
             item.mask_values();
         }
         for note in &mut self.notes {
-            if note.item == "id_number" {
-                note.value.clear();
-                note.norm.clear();
-                note.their_words.clear();
-            }
+            let private_item = note.item == "id_number";
+            redact_note(note, &private, private_item);
         }
         for past in &mut self.past {
+            let mut private = private.clone();
+            private.extend(private_values(&past.items));
+            scrub_items(&mut past.items, &private);
             for item in &mut past.items {
                 if item.id == "id_number" || item.share == Share::EachTime {
                     item.mask_values();
@@ -554,6 +640,7 @@ impl Checklist {
 
     fn archive_attempt(&mut self) {
         let mut items = self.items.clone();
+        scrub_items(&mut items, &self.private_values());
         for item in &mut items {
             if self.private_item(&item.id) {
                 item.mask_values();
@@ -571,8 +658,240 @@ impl Checklist {
     }
 }
 
-fn fold_private(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+/// The whole amount of payment terms (`{"amount": "50.00"}` is 50).
+pub(super) fn amount_of(terms: &Val) -> Option<u64> {
+    terms.norm.get("amount").and_then(Value::as_str)?.split('.').next()?.trim().parse().ok()
+}
+
+/// The amount of payment terms in cents (`{"amount": "50.99"}` is 5099).
+fn cents_of(terms: &Val) -> Option<u64> {
+    let amount = terms.norm.get("amount").and_then(Value::as_str)?.trim();
+    let (whole, part) = amount.split_once('.').unwrap_or((amount, ""));
+    let part = format!("{part:0<2}");
+    if part.len() > 2 || !part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    whole.parse::<u64>().ok()?.checked_mul(100)?.checked_add(part.parse().ok()?)
+}
+
+/// Payment terms said again are the same terms: the same amount to the cent
+/// (and currency, when both name one), or two mentions with no amount.
+/// Another amount, an amount where there was none, or a later mention whose
+/// amount was not read ("eighty dollars", "$80" said with the time) is new
+/// terms, and so is a kind of term the first did not name ("in full", "a
+/// cancellation fee", "a card on file"): the owner is asked again.
+pub(super) fn same_terms(heard: &Val, again: &Val) -> bool {
+    let currency = |v: &Val| v.norm.get("currency").and_then(Value::as_str).map(str::to_ascii_uppercase);
+    let amount = match (cents_of(heard), cents_of(again)) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b && (currency(heard).is_none() || currency(again).is_none() || currency(heard) == currency(again)),
+        _ => false,
+    };
+    amount && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
+}
+
+/// The owner's answer to payment terms is a yes.
+fn says_yes(reply: &Val) -> bool {
+    const YES: &[&str] = &["yes", "y", "ok", "okay", "agree", "agreed", "accept", "true", "同意", "可以", "好", "好的", "はい", "네", "sí", "si", "oui", "ja", "sim"];
+    reply.norm == Value::Bool(true) || std::iter::once(reply.text.as_str()).chain(reply.norm.as_str()).any(|s| YES.contains(&s.trim().to_lowercase().as_str()))
+}
+
+/// Every string of a norm: `{"text": ...}`, a date, each part of an object.
+fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
+    match value {
+        Value::String(s) => Box::new(std::iter::once(s.as_str())),
+        Value::Object(o) => Box::new(o.values().flat_map(norm_strings)),
+        Value::Array(a) => Box::new(a.iter().flat_map(norm_strings)),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+/// A value given only for this errand, folded to lower-case letters and
+/// digits, as it is looked for in other words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Private {
+    folded: String,
+    /// Short Latin letters and digits ("A12"): only as whole words, not
+    /// inside another ("a12" is not in "ka123").
+    whole: bool,
+}
+
+/// See [Checklist::private_values]. A date ("1990-05-12") is looked for in
+/// the ways it is said too ("May 12, 1990", "1990年5月12日", "民國79年5月12日").
+/// Two CJK characters or three Latin letters and digits are hidden too;
+/// shorter is too common to hide by.
+fn private_values(items: &[ItemState]) -> Vec<Private> {
+    let mut out: Vec<Private> = Vec::new();
+    let strings = items
+        .iter()
+        .filter(|i| i.id == "id_number" || i.share == Share::EachTime)
+        .filter_map(|i| i.owner.as_ref())
+        .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)));
+    for s in strings {
+        for folded in std::iter::once(super::evidence::fold(s)).chain(date_forms(s)) {
+            let n = folded.chars().count();
+            let cjk = folded.chars().any(|c| c as u32 >= 0x2E80);
+            let p = match n {
+                4.. => Private { folded, whole: false },
+                2..=3 if cjk => Private { folded, whole: false },
+                3 => Private { folded, whole: true },
+                _ => continue,
+            };
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// The ways a date `YYYY-MM-DD` is said, folded: digits in each order with
+/// and without leading zeros, the month's English name with the day as a
+/// number or an ordinal ("May 2nd", "2nd of May", "May 02"), and the CJK
+/// forms with the year as written, of the Republic of China ("79/05/12" too)
+/// or of the Japanese era, the day with 日 or 號, in digits or in CJK
+/// numerals ("一九九零年五月十二日", "民國七十九年五月十二號").
+fn date_forms(s: &str) -> Vec<String> {
+    let t = s.trim();
+    let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
+    let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else { return Vec::new() };
+    if !matches!(t.as_bytes().get(4), Some(b'-' | b'/' | b'.')) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Vec::new();
+    }
+    const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const DAY_MARKS: [&str; 3] = ["日", "號", "号"];
+    let name = MONTHS[(m - 1) as usize];
+    let short = &name[..3];
+    let ordinal = match d {
+        1 | 21 | 31 => "st",
+        2 | 22 => "nd",
+        3 | 23 => "rd",
+        _ => "th",
+    };
+    let roc = y.checked_sub(1911).filter(|r| *r > 0);
+    let mut v = Vec::new();
+    for (mm, dd) in [(format!("{m:02}"), format!("{d:02}")), (m.to_string(), d.to_string())] {
+        v.extend([format!("{y}{mm}{dd}"), format!("{mm}{dd}{y}"), format!("{dd}{mm}{y}"), format!("{y}년{mm}월{dd}일")]);
+        for mark in DAY_MARKS {
+            v.push(format!("{y}年{mm}月{dd}{mark}"));
+            v.extend(roc.map(|r| format!("{r}年{mm}月{dd}{mark}")));
+        }
+        v.extend(roc.map(|r| format!("{r}{mm}{dd}")));
+    }
+    for n in [name, short, "sept"].into_iter().take(if m == 9 { 3 } else { 2 }) {
+        for day in [d.to_string(), format!("{d:02}")] {
+            for o in ["", ordinal, "th"] {
+                v.extend([format!("{n}{day}{o}{y}"), format!("{day}{o}{n}{y}"), format!("{day}{o}of{n}{y}")]);
+            }
+        }
+    }
+    if let Some((from, e)) = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from) {
+        v.push(format!("{e}{}年{m}月{d}日", y - from + 1));
+    }
+    let (cm, cd) = (cjk_number(m), cjk_number(d));
+    let mut years: Vec<String> = ['〇', '零'].iter().map(|zero| y.to_string().chars().map(|c| cjk_digit(c, *zero)).collect()).collect();
+    years.extend(roc.map(cjk_number));
+    for cy in years {
+        for mark in DAY_MARKS {
+            v.push(format!("{cy}年{cm}月{cd}{mark}"));
+        }
+    }
+    v.into_iter().map(|f| super::evidence::fold(&f)).collect()
+}
+
+/// A digit as a CJK numeral, `zero` for 0.
+fn cjk_digit(c: char, zero: char) -> char {
+    match c.to_digit(10) {
+        Some(0) => zero,
+        Some(n) => ['一', '二', '三', '四', '五', '六', '七', '八', '九'][n as usize - 1],
+        None => c,
+    }
+}
+
+/// A number in CJK numerals: 五, 十二, 七十九; 100 and more digit by digit (一一五).
+fn cjk_number(n: u32) -> String {
+    let digit = |k: u32| cjk_digit(char::from_digit(k, 10).unwrap_or('0'), '〇');
+    match n {
+        0..=9 => digit(n).to_string(),
+        10 => "十".into(),
+        11..=19 => format!("十{}", digit(n - 10)),
+        100.. => n.to_string().chars().map(|c| cjk_digit(c, '〇')).collect(),
+        _ if n.is_multiple_of(10) => format!("{}十", digit(n / 10)),
+        _ => format!("{}十{}", digit(n / 10), digit(n % 10)),
+    }
+}
+
+/// The words of `text`, Latin letters and digits apart from other scripts:
+/// "patient ID A12號" is `patient`, `id`, `a12`, `號`.
+fn words_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut prev: Option<bool> = None;
+    for c in super::evidence::norm_text(text).chars() {
+        if !c.is_alphanumeric() {
+            prev = None;
+            continue;
+        }
+        let latin = c.is_ascii_alphanumeric();
+        match out.last_mut() {
+            Some(w) if prev == Some(latin) => w.push(c),
+            _ => out.push(c.to_string()),
+        }
+        prev = Some(latin);
+    }
+    out
+}
+
+fn carries_private(text: &str, private: &[Private]) -> bool {
+    if private.is_empty() {
+        return false;
+    }
+    let folded = super::evidence::fold(text);
+    let words = if private.iter().any(|p| p.whole) { words_of(text) } else { Vec::new() };
+    // A whole value is one word, or words said one after another ("A 12").
+    let whole = |p: &str| {
+        (0..words.len()).any(|i| {
+            let mut run = String::new();
+            for w in &words[i..] {
+                run.push_str(w);
+                if !p.starts_with(run.as_str()) {
+                    return false;
+                }
+                if run == p {
+                    return true;
+                }
+            }
+            false
+        })
+    };
+    private.iter().any(|p| if p.whole { whole(&p.folded) } else { folded.contains(&p.folded) })
+}
+
+fn redact_value(value: &mut Val, private: &[Private]) {
+    if carries_private(&value.text, private) {
+        value.text.clear();
+    }
+    if norm_strings(&value.norm).any(|s| carries_private(s, private)) {
+        value.norm = Value::Null;
+    }
+}
+
+fn redact_note(note: &mut Note, private: &[Private], private_item: bool) {
+    if private_item || [&note.value, &note.norm, &note.their_words].iter().any(|s| carries_private(s, private)) {
+        note.value.clear();
+        note.norm.clear();
+        note.their_words.clear();
+    }
+}
+
+fn scrub_items(items: &mut [ItemState], private: &[Private]) {
+    for item in items {
+        if carries_private(&item.quote, private) {
+            item.quote.clear();
+        }
+        if let Some(value) = &mut item.theirs {
+            redact_value(value, private);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- names in the saved errand
