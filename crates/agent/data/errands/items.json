@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": 2026122001,
+  "version": 2026122002,
   "items": {
     "time": {"type": "datetime", "share": "normal", "model": "the day and time"},
     "party": {"type": "party", "share": "normal", "model": "how many people (adults, children)"},
@@ -14,7 +14,7 @@
     "pickup_place": {"type": "place", "share": "normal", "model": "where to be picked up"},
     "dropoff_place": {"type": "place", "share": "normal", "model": "where to go"},
     "visit_type": {"type": "choice", "share": "normal", "model": "a first or a return visit"},
-    "for_whom": {"type": "name", "share": "normal", "model": "who it is for"},
+    "for_whom": {"type": "text", "share": "normal", "model": "who it is for"},
     "pet_detail": {"type": "text", "share": "normal", "model": "the pet's kind, breed and size"},
     "name": {"type": "name", "share": "normal", "model": "the name it goes under"},
     "phone": {"type": "phone", "share": "normal", "model": "a number to call back"},
@@ -32,6 +32,7 @@
     "address": {"type": "address", "share": "each_time", "model": "the address"},
     "birth_date": {"type": "date", "share": "each_time", "model": "the patient's date of birth"},
     "insurance": {"type": "text", "share": "normal", "model": "whether they have insurance, and which kind"},
+    "id_number": {"type": "ref", "share": "each_time", "model": "the identity document number"},
     "accepted": {"type": "bool", "share": "normal", "model": "their yes to the whole booking"},
     "cancel_ok": {"type": "bool", "share": "normal", "model": "their yes that it is cancelled"},
     "held": {"type": "bool", "share": "normal", "model": "their yes that it is held"},
