@@ -141,6 +141,25 @@
       ["id", ["sudah dibatalkan", "sudah saya batalkan"]]
     ]
   },
+  "CLINIC_CUES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["門診", "皮膚科", "眼科", "耳鼻喉科", "小兒科"]],
+      ["zh-CN", ["门诊", "皮肤科", "眼科", "耳鼻喉科", "儿科"]],
+      ["en", ["medical clinic", "dental clinic", "physician"]],
+      ["ja", ["クリニック", "医院", "歯科", "内科", "皮膚科", "眼科", "耳鼻科", "小児科"]],
+      ["ko", ["클리닉", "한의원", "내과", "피부과", "소아과", "이비인후과"]],
+      ["es", ["clínica", "consultorio", "centro de salud"]],
+      ["fr", ["clinique", "cabinet médical"]],
+      ["de", ["arztpraxis", "zahnarztpraxis", "klinik", "hausarzt"]],
+      ["pt", ["clínica", "consultório", "posto de saúde"]],
+      ["ar", ["عيادة"]],
+      ["ru", ["клиника", "поликлиника"]],
+      ["hi", ["क्लिनिक"]],
+      ["vi", ["phòng khám"]],
+      ["id", ["klinik"]]
+    ]
+  },
   "COMPLAINT_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
