@@ -563,7 +563,7 @@ mod tests {
         assert!(beauty.done.accept.iter().any(|g| g == &["item".to_string()]));
         let pet = spec(SpecId { place: "pet", action: "book" }).unwrap();
         assert_eq!((item(&pet, "item").order, item(&pet, "pet_detail").order), (2, 3));
-        assert_eq!(item(&pet, "pet_detail").role, Role::Request);
+        assert_eq!(item(&pet, "pet_detail").role, Role::Give);
         let activity = spec(SpecId { place: "activity", action: "book" }).unwrap();
         assert_eq!(item(&activity, "party").order, 3);
         assert!(activity.done.accept.iter().any(|g| g == &["party".to_string()]));

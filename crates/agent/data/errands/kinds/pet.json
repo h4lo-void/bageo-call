@@ -5,7 +5,7 @@
     "book": {
       "add": [
         {"id": "item", "role": "request", "need": "before_dial", "order": 2},
-        {"id": "pet_detail", "role": "request", "need": "before_dial", "order": 3},
+        {"id": "pet_detail", "role": "give", "need": "before_dial", "order": 3},
         {"id": "name", "role": "give", "need": "before_dial", "order": 4},
         {"id": "phone", "role": "give", "need": "before_dial", "order": 5}
       ],

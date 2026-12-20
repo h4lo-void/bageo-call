@@ -218,7 +218,7 @@ pub struct MergedDone {
 
 /// SHA-256 of [content_digest] for the specs shipped with this version.
 /// A change to `data/errands` must update `items.json`'s `version` and this.
-pub const SPEC_DIGEST: &str = "a4a81b5d4b7cb365d4517772a9d20899be3bf12bd98cdb6c63d710daa40ac6e5";
+pub const SPEC_DIGEST: &str = "a0ef7ae46b39611a6311d3b1b9a5bfeae9e4f771be60ad13bd9429e75f42ac0c";
 
 /// The checked source tree: ready to be written as the three tables.
 #[derive(Debug, Clone, PartialEq)]
