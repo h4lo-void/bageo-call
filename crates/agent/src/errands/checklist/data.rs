@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! Reads the errand checklist tables out of the built-in pack and answers
+//! whether a spec is switched on. A table that does not read, or a spec the
+//! pack does not have, is [None]: the caller keeps the old path.
+//!
+//! Nine-language item labels (`ek_item_*`, `ek_owner_q_*`) are not read here.
+//! That check waits for the language files.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use cretula::frozen::pack::ValueRef;
+use serde_json::Value;
+
+use bageo_packs::errand_spec::{self, MergedDone, MergedItem, ACTIONS_TABLE, ITEMS_HEAD, ITEMS_TABLE, KINDS_TABLE, SCHEMA};
+
+/// A place and an action. Only a pair from [errand_spec::spec_ids] can resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpecId {
+    pub place: &'static str,
+    pub action: &'static str,
+}
+
+/// One item of a resolved spec.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecItem {
+    pub id: String,
+    pub role: Role,
+    pub need: Need,
+    pub order: u8,
+    pub share: Share,
+    pub ty: ValueType,
+    pub model: String,
+}
+
+/// When the spec counts as done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoneRule {
+    pub accept: Vec<Vec<String>>,
+    pub heard: Vec<String>,
+    pub or_heard: Vec<String>,
+    pub calendar: bool,
+}
+
+/// A spec merged from the action template and the place's additions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub spec: SpecId,
+    pub version: u64,
+    pub items: Vec<SpecItem>,
+    pub done: DoneRule,
+}
+
+/// Who the item is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Request,
+    Give,
+    Get,
+    Decide,
+}
+
+/// How necessary the item is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    BeforeDial,
+    Required,
+    IfAsked,
+    Optional,
+}
+
+/// Whether a value saved earlier may be said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Normal,
+    EachTime,
+}
+
+/// How a value is parsed. Not used until the parser ticket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    Date,
+    Time,
+    Datetime,
+    TimeRange,
+    CheckinOut,
+    Count,
+    Party,
+    Money,
+    Phone,
+    Name,
+    Text,
+    Choice,
+    Bool,
+    Ref,
+    Address,
+    Email,
+    Place,
+}
+
+/// Specs switched on when the hidden setting is empty. Empty until the last
+/// batch turns the checklist on, so a merge does not change any errand.
+pub const DEFAULT_SPECS: &[&str] = &[];
+
+struct ItemBits {
+    ty: String,
+    share: String,
+    model: String,
+}
+
+struct Tables {
+    version: u64,
+    items: BTreeMap<String, ItemBits>,
+    actions: BTreeMap<String, Value>,
+    kinds: BTreeMap<String, Value>,
+}
+
+static TABLES: LazyLock<Option<Tables>> = LazyLock::new(load_tables);
+
+/// The resolved spec, or [None] when it is not in the pack or the pack does
+/// not read.
+pub fn spec(id: SpecId) -> Option<Resolved> {
+    if !errand_spec::is_spec(id.place, id.action) {
+        return None;
+    }
+    let tables = TABLES.as_ref()?;
+    let action = tables.actions.get(id.action)?;
+    let kind = tables.kinds.get(id.place)?;
+    let kind_action = kind.get("actions")?.get(id.action)?;
+    let (items, done) = errand_spec::merge_spec(action, kind_action).ok()?;
+    Some(Resolved {
+        spec: id,
+        version: tables.version,
+        items: map_items(&items, tables)?,
+        done: map_done(done),
+    })
+}
+
+/// Whether `id` is switched on. An empty setting uses [DEFAULT_SPECS]. `off`
+/// switches every spec off. Otherwise the setting is a comma-separated list
+/// of `place.action` codes; a code that is not a spec is ignored.
+pub fn enabled(id: SpecId, setting: &str) -> bool {
+    let setting = setting.trim();
+    let code = format!("{}.{}", id.place, id.action);
+    if setting.is_empty() {
+        return DEFAULT_SPECS.iter().any(|s| *s == code);
+    }
+    if setting == "off" {
+        return false;
+    }
+    setting.split(',').map(str::trim).filter(|s| !s.is_empty()).any(|s| s == code)
+}
+
+fn map_items(items: &[MergedItem], tables: &Tables) -> Option<Vec<SpecItem>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let bits = tables.items.get(&item.id)?;
+        out.push(SpecItem {
+            id: item.id.clone(),
+            role: Role::parse(&item.role)?,
+            need: Need::parse(&item.need)?,
+            order: item.order,
+            share: Share::parse(&bits.share)?,
+            ty: ValueType::parse(&bits.ty)?,
+            model: bits.model.clone(),
+        });
+    }
+    Some(out)
+}
+
+fn map_done(done: MergedDone) -> DoneRule {
+    DoneRule { accept: done.accept, heard: done.heard, or_heard: done.or_heard, calendar: done.calendar }
+}
+
+fn load_tables() -> Option<Tables> {
+    let pack = crate::core_pack::builtin();
+    let items_table = pack.table(ITEMS_TABLE)?;
+    let head = pack.get(ITEMS_TABLE, ITEMS_HEAD).ok().flatten()?;
+    match head.field("schema") {
+        Ok(Some(ValueRef::Int(i))) if i == i64::from(SCHEMA) => {}
+        _ => return None,
+    }
+    let version = match head.field("version") {
+        Ok(Some(ValueRef::Int(i))) if i > 0 => i as u64,
+        _ => return None,
+    };
+    let mut items = BTreeMap::new();
+    for i in 0..items_table.len() {
+        let id = items_table.id(i).ok()?;
+        if id == ITEMS_HEAD {
+            continue;
+        }
+        let row = pack.get(ITEMS_TABLE, id).ok().flatten()?;
+        items.insert(id.to_string(), ItemBits { ty: str_of(row.field("type"))?, share: str_of(row.field("share"))?, model: str_of(row.field("model"))? });
+    }
+    Some(Tables { version, items, actions: read_files(pack, ACTIONS_TABLE)?, kinds: read_files(pack, KINDS_TABLE)? })
+}
+
+fn read_files(pack: &cretula::frozen::pack::Frozen, table: &str) -> Option<BTreeMap<String, Value>> {
+    let rows = pack.table(table)?;
+    let mut out = BTreeMap::new();
+    for i in 0..rows.len() {
+        let id = rows.id(i).ok()?;
+        let row = pack.get(table, id).ok().flatten()?;
+        match row.field("schema") {
+            Ok(Some(ValueRef::Int(n))) if n == i64::from(SCHEMA) => {}
+            _ => return None,
+        }
+        let json = str_of(row.field("json"))?;
+        out.insert(id.to_string(), serde_json::from_str(&json).ok()?);
+    }
+    Some(out)
+}
+
+fn str_of(v: Result<Option<ValueRef<'_>>, impl Sized>) -> Option<String> {
+    match v {
+        Ok(Some(ValueRef::Str(s))) if !s.is_empty() => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+impl Role {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "request" => Self::Request,
+            "give" => Self::Give,
+            "get" => Self::Get,
+            "decide" => Self::Decide,
+            _ => return None,
+        })
+    }
+}
+
+impl Need {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "before_dial" => Self::BeforeDial,
+            "required" => Self::Required,
+            "if_asked" => Self::IfAsked,
+            "optional" => Self::Optional,
+            _ => return None,
+        })
+    }
+}
+
+impl Share {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "normal" => Self::Normal,
+            "each_time" => Self::EachTime,
+            _ => return None,
+        })
+    }
+}
+
+impl ValueType {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "date" => Self::Date,
+            "time" => Self::Time,
+            "datetime" => Self::Datetime,
+            "time_range" => Self::TimeRange,
+            "checkin_out" => Self::CheckinOut,
+            "count" => Self::Count,
+            "party" => Self::Party,
+            "money" => Self::Money,
+            "phone" => Self::Phone,
+            "name" => Self::Name,
+            "text" => Self::Text,
+            "choice" => Self::Choice,
+            "bool" => Self::Bool,
+            "ref" => Self::Ref,
+            "address" => Self::Address,
+            "email" => Self::Email,
+            "place" => Self::Place,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn book() -> Resolved {
+        spec(SpecId { place: "restaurant", action: "book" }).expect("restaurant.book")
+    }
+
+    fn item<'a>(r: &'a Resolved, id: &str) -> &'a SpecItem {
+        r.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("missing {id}"))
+    }
+
+    #[test]
+    fn checklist_data_default_specs_are_empty() {
+        assert!(DEFAULT_SPECS.is_empty());
+        let id = SpecId { place: "restaurant", action: "book" };
+        assert!(!enabled(id, ""));
+        assert!(!enabled(id, "off"));
+        assert!(!enabled(id, " off "));
+    }
+
+    #[test]
+    fn checklist_data_enabled_follows_the_setting() {
+        let book = SpecId { place: "restaurant", action: "book" };
+        let ask = SpecId { place: "restaurant", action: "ask" };
+        assert!(enabled(book, "restaurant.book"));
+        assert!(!enabled(ask, "restaurant.book"));
+        assert!(enabled(book, " restaurant.book , no.such "));
+        assert!(enabled(ask, "restaurant.book,restaurant.ask"));
+        // Only a setting that is exactly `off` switches everything off. A list
+        // treats `off` as an unknown code and ignores it.
+        assert!(enabled(book, "off,restaurant.book"));
+        assert!(!enabled(book, "RESTAURANT.BOOK"));
+    }
+
+    #[test]
+    fn checklist_data_restaurant_book_merges() {
+        let r = book();
+        assert_eq!(r.version, 2026122001);
+        assert_eq!(r.spec.place, "restaurant");
+        let time = item(&r, "time");
+        assert_eq!(time.role, Role::Request);
+        assert_eq!(time.need, Need::BeforeDial);
+        assert_eq!(time.order, 1);
+        assert_eq!(time.ty, ValueType::Datetime);
+        assert_eq!(time.share, Share::Normal);
+        assert_eq!(time.model, "the day and time");
+        let party = item(&r, "party");
+        assert_eq!((party.role, party.need, party.order), (Role::Request, Need::BeforeDial, 2));
+        assert_eq!(item(&r, "name").order, 3);
+        assert_eq!(item(&r, "phone").order, 4);
+        assert_eq!(item(&r, "customization").need, Need::IfAsked);
+        assert_eq!(item(&r, "waitlist").role, Role::Decide);
+        assert_eq!(item(&r, "accepted").need, Need::Required);
+        assert!(r.done.accept.iter().any(|g| g == &["time".to_string()]));
+        assert!(r.done.accept.iter().any(|g| g == &["party".to_string()]));
+        assert!(r.done.heard.is_empty());
+        assert!(r.done.calendar);
+        let requests = r.items.iter().filter(|i| i.role == Role::Request && i.need == Need::BeforeDial).count();
+        assert!(requests <= 3, "{requests}");
+        let mut orders: Vec<u8> = r.items.iter().filter(|i| i.need == Need::BeforeDial).map(|i| i.order).collect();
+        let n = orders.len();
+        orders.sort_unstable();
+        orders.dedup();
+        assert_eq!(orders.len(), n, "before_dial orders are unique");
+        assert!(r.items.iter().all(|i| !i.model.is_empty() && i.model.chars().count() <= 60));
+    }
+
+    #[test]
+    fn checklist_data_restaurant_actions_resolve_and_others_do_not() {
+        for action in ["book", "reschedule", "cancel", "ask"] {
+            let r = spec(SpecId { place: "restaurant", action }).unwrap_or_else(|| panic!("{action}"));
+            assert!(!r.items.is_empty(), "{action}");
+        }
+        let again = spec(SpecId { place: "restaurant", action: "reschedule" }).unwrap();
+        assert_eq!(item(&again, "party").role, Role::Give);
+        assert_eq!(item(&again, "party").need, Need::IfAsked);
+        assert!(spec(SpecId { place: "restaurant", action: "order" }).is_none());
+        assert!(spec(SpecId { place: "clinic", action: "book" }).is_none(), "clinic.json is a later batch");
+        assert!(spec(SpecId { place: "repair", action: "book" }).is_none());
+        assert!(spec(SpecId { place: "contact", action: "ask" }).is_none());
+    }
+
+    #[test]
+    fn checklist_data_places_match_types_and_old_codes_are_kept() {
+        assert_eq!(errand_spec::PLACES, crate::place_habits::TYPES);
+        let mut codes: std::collections::BTreeSet<&str> =
+            crate::preflight::KEYS.iter().copied().chain(crate::preflight::OPTIONAL_KEYS.iter().copied()).collect();
+        assert!(codes.remove("contact"));
+        for id in codes {
+            assert!(errand_spec::ITEM_IDS.contains(&id), "{id} dropped");
+        }
+    }
+
+    #[test]
+    fn checklist_data_items_round_trip() {
+        let pack = crate::core_pack::builtin();
+        assert!(pack.table(ITEMS_TABLE).is_some());
+        assert!(pack.table(ACTIONS_TABLE).is_some());
+        assert!(pack.table(KINDS_TABLE).is_some());
+        let address = pack.get(ITEMS_TABLE, "address").unwrap().unwrap();
+        assert!(matches!(address.field("share").unwrap().unwrap(), ValueRef::Str("each_time")));
+        let birth = pack.get(ITEMS_TABLE, "birth_date").unwrap().unwrap();
+        assert!(matches!(birth.field("type").unwrap().unwrap(), ValueRef::Str("date")));
+    }
+}
