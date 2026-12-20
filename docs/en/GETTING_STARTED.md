@@ -133,7 +133,7 @@ Answering calls does not need these. The full description is in the [feature ove
 
 - **Contacts:** *Contacts → Import*. Each person can be a contact, on the whitelist, on the blacklist, or on the stall list.
 - **Appointments:** under *Settings → Summary & calendar*, change *Appointments* to *Ask me first*. If someone wants to set a time, the AI does not agree on the spot. Under *To do*, press *Accept* or *Decline*.
-- **AI errands:** open *Errands* and fill in *Who to call* and *What to take care of*. Finishing the words works out the kind. Choose the style and press *Start the call*. When the kind is recognized, it asks only what is missing, 5 questions at most. If it is unsure during the call, the screen asks you. A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country.
+- **AI errands:** open *Errands* and fill in *Who to call* and *What to take care of*. Finishing the words works out the kind. Choose the style and press *Start the call*. When the kind is recognized, it asks only what is missing, 5 questions at most. If it is unsure during the call, the screen asks you. Under the title, a line shows how many items are confirmed. After the call, a table lists each item, its status, and the value. A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country.
 
 ## 8. Leave it running
 

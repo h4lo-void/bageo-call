@@ -1792,6 +1792,22 @@
     "er_pre_time_orig": "Hora original",
     "er_pre_pop_id": "Si no pones el documento, la clínica lo comprueba contigo después.",
     "er_err_answer_too_long": "Es demasiado largo. Acórtalo.",
-    "er_err_stale": "Eso cambió. Pulsa «Llamar» otra vez."
+    "er_err_stale": "Eso cambió. Pulsa «Llamar» otra vez.",
+    "er_ck_progress": "Confirmado {n} de {m}",
+    "er_ck_col_item": "Elemento",
+    "er_ck_col_status": "Estado",
+    "er_ck_col_value": "Valor",
+    "er_ck_st_confirmed": "Confirmado",
+    "er_ck_st_heard": "Ellos lo dijeron",
+    "er_ck_st_unconfirmed": "Sin confirmar por ellos",
+    "er_ck_st_missing": "Aún falta",
+    "er_ck_st_decide": "Tú decides",
+    "er_ck_st_not_talked": "No se habló",
+    "er_ck_st_declined": "Ellos dijeron que no",
+    "er_ck_st_refused": "La IA se negó",
+    "er_ck_warn_ai_number": "La IA dijo un número que no le diste. Revísalo.",
+    "er_ck_warn_ai_answered": "La IA respondió sin preguntarte: {item}. Revísalo.",
+    "er_ck_warn_ai_out_of_range": "La IA aceptó {item} fuera de lo que permitiste. Revísalo.",
+    "er_ck_warn_role_swap": "La IA les pidió {item}, que debías dar tú. Revísalo."
   }
 }

@@ -58,6 +58,8 @@ How it talks while stalling is in [Writing prompts](PROMPTS.md#sales-and-scam-ca
 Open *Errands*. Fill in *Who to call* and *What to take care of*, choose *Call as*, and press *Start the call*.
 
 - **Live captions.** During the call you can see what both sides are saying. You can also type a line for the AI at any time. What you type is translated into this call's language first. If that fails, it is said as you typed it.
+- **While it is calling.** Under the title, one line shows how many items are confirmed, such as “Confirmed 2 of 3”.
+- **The result table.** After the call, a table lists each item, its status, and the value. A value given only for this call shows as •••. A warning, if any, is at the top. If this result was not double-checked, that line stays in the details. An item marked “Needs your decision” shows what to decide.
 - **It asks you during the call.** If the other person brings up something you did not cover, a question appears, and it waits 40 seconds at most. You can tap an option or type. Words you type are translated into this call's language first. A choice you tap is not. If that fails, the words go out as you typed them. If you are not looking, or the time runs out with no answer, the AI does not pick an answer itself. It notes the options they offered, says it will check with you, and wraps up.
 - **Your decision needed.** When the result is *Your decision needed*, pick one or write your own, then have the AI call again.
 - **The right number.** A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country. For a number abroad, start with `+`. A phone in normal-phone mode cannot be used for an errand.

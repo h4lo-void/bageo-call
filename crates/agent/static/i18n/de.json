@@ -1792,6 +1792,22 @@
     "er_pre_time_orig": "Ursprüngliche Uhrzeit",
     "er_pre_pop_id": "Ohne Nummer prüft die Praxis das später mit dir.",
     "er_err_answer_too_long": "Zu lang. Bitte kürzer.",
-    "er_err_stale": "Das hat sich geändert. Drück noch einmal auf „Anruf starten“."
+    "er_err_stale": "Das hat sich geändert. Drück noch einmal auf „Anruf starten“.",
+    "er_ck_progress": "{n} von {m} bestätigt",
+    "er_ck_col_item": "Punkt",
+    "er_ck_col_status": "Status",
+    "er_ck_col_value": "Wert",
+    "er_ck_st_confirmed": "Bestätigt",
+    "er_ck_st_heard": "Sie haben es gesagt",
+    "er_ck_st_unconfirmed": "Von der anderen Seite nicht bestätigt",
+    "er_ck_st_missing": "Fehlt noch",
+    "er_ck_st_decide": "Du entscheidest",
+    "er_ck_st_not_talked": "Nicht besprochen",
+    "er_ck_st_declined": "Sie haben abgelehnt",
+    "er_ck_st_refused": "Die KI hat abgelehnt",
+    "er_ck_warn_ai_number": "Die KI hat eine Nummer gesagt, die du nicht gegeben hast. Bitte prüfen.",
+    "er_ck_warn_ai_answered": "Die KI hat geantwortet, ohne dich zu fragen: {item}. Bitte prüfen.",
+    "er_ck_warn_ai_out_of_range": "Die KI hat {item} zugesagt, obwohl das außerhalb deiner Vorgabe lag. Bitte prüfen.",
+    "er_ck_warn_role_swap": "Die KI hat nach {item} gefragt, obwohl du das geben solltest. Bitte prüfen."
   }
 }

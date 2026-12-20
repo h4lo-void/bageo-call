@@ -1792,6 +1792,22 @@
     "er_pre_time_orig": "Horário original",
     "er_pre_pop_id": "Sem o documento, a clínica confirma depois com você.",
     "er_err_answer_too_long": "Longo demais. Encurte.",
-    "er_err_stale": "Isso mudou. Prime «Ligar» de novo."
+    "er_err_stale": "Isso mudou. Prime «Ligar» de novo.",
+    "er_ck_progress": "Confirmado {n} de {m}",
+    "er_ck_col_item": "Item",
+    "er_ck_col_status": "Estado",
+    "er_ck_col_value": "Valor",
+    "er_ck_st_confirmed": "Confirmado",
+    "er_ck_st_heard": "Eles disseram",
+    "er_ck_st_unconfirmed": "Não confirmado por eles",
+    "er_ck_st_missing": "Ainda falta",
+    "er_ck_st_decide": "Você decide",
+    "er_ck_st_not_talked": "Não foi falado",
+    "er_ck_st_declined": "Eles disseram que não",
+    "er_ck_st_refused": "A IA recusou",
+    "er_ck_warn_ai_number": "A IA disse um número que você não deu. Confira.",
+    "er_ck_warn_ai_answered": "A IA respondeu sem perguntar a você: {item}. Confira.",
+    "er_ck_warn_ai_out_of_range": "A IA aceitou {item} fora do que você permitiu. Confira.",
+    "er_ck_warn_role_swap": "A IA pediu a eles {item}, que era você quem deveria informar. Confira."
   }
 }

@@ -1792,6 +1792,22 @@
     "er_pre_time_orig": "元の時間",
     "er_pre_pop_id": "番号を空にすると、あとで本人確認を頼みます。",
     "er_err_answer_too_long": "長すぎます。短くしてください。",
-    "er_err_stale": "内容が変わりました。「発信する」をもう一度押してください。"
+    "er_err_stale": "内容が変わりました。「発信する」をもう一度押してください。",
+    "er_ck_progress": "{n}／{m} 確認済み",
+    "er_ck_col_item": "項目",
+    "er_ck_col_status": "状態",
+    "er_ck_col_value": "内容",
+    "er_ck_st_confirmed": "確認済み",
+    "er_ck_st_heard": "相手の話",
+    "er_ck_st_unconfirmed": "相手は未確認",
+    "er_ck_st_missing": "まだ不足",
+    "er_ck_st_decide": "決めてください",
+    "er_ck_st_not_talked": "話していない",
+    "er_ck_st_declined": "相手が不可",
+    "er_ck_st_refused": "AIは断りました",
+    "er_ck_warn_ai_number": "AIが、あなたが渡していない番号を言いました。確認してください。",
+    "er_ck_warn_ai_answered": "AIが聞かずに答えました：{item}。確認してください。",
+    "er_ck_warn_ai_out_of_range": "AIが、許した範囲の外の{item}を引き受けました。確認してください。",
+    "er_ck_warn_role_swap": "AIが、あなたが伝える{item}を相手に聞きました。確認してください。"
   }
 }

@@ -640,6 +640,13 @@ details.er-pre-opt:not(.fold)>summary::marker{content:none}
 .er-hist p{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
 .er-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .er-acts .er-del{margin-inline-start:auto}
+.er-ck-progress{margin-block-start:2px;font-size:.85rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.er-ck-warn{margin:8px 0 0;color:var(--warn);font-weight:600;overflow-wrap:anywhere}
+.er-ck{width:100%;border-collapse:collapse;margin-block-start:10px}
+.er-ck th,.er-ck td{text-align:start;padding-block:6px;padding-inline:0 10px;vertical-align:top;overflow-wrap:anywhere;font-weight:400}
+.er-ck thead th{font-size:.78rem;color:var(--muted);font-weight:600}
+.er-ck tbody th{font-weight:600}
+.er-ck tr.er-ck-decide td{color:var(--warn);font-weight:600}
 @media (max-width:720px){
   .er-head{grid-template-columns:minmax(0,1fr);gap:6px}
   .er-side{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
@@ -11473,7 +11480,7 @@ function erReveal(id, block = "center") {
 function erSig(e) {
   return JSON.stringify([lang, calApp(), e.updated_at, e.status, e.attempts, e.redial, e.grab_min, e.redial_at, e.scheduled_at, erMove.has(e.id), e.result, e.questions, e.history, e.record_id,
     e.device_label, e.serial, e.sub_id, e.sub_id_asked, e.sim_country, e.name, e.number, e.task, e.identity, er.busy.has(e.id), erExpanded.has(e.id), erFollow.has(e.id),
-    phoneLineLabel(e.serial, e.sub_id ?? e.sub_id_asked, e.sim_country)]);
+    phoneLineLabel(e.serial, e.sub_id ?? e.sub_id_asked, e.sim_country), erCkSig(e)]);
 }
 function renderErrands() {
   renderErrandForm();
@@ -11533,6 +11540,7 @@ function errandCard(e) {
   card.append(h("div", { class: "er-head" },
     h("div", { style: "min-width:0" },
       h("div", { class: "who", text: erTitle(e) }),
+      active ? erCkProgress(e) : null,
       h("div", { class: "sub" },
         String(e.name || "").trim() && e.number ? h("span", { class: "mono", text: e.number }) : null,
         h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
@@ -11773,6 +11781,100 @@ function errandTick() {
   if (erTicks % 5 === 0 && er.list.some(erOpen)) loadErrands();
 }
 
+// ---- checklist progress and the result table (no new id or data-k)
+const ER_CK_STATUS = ["confirmed", "heard", "unconfirmed", "missing", "decide", "not_talked", "declined", "refused"];
+const ER_CK_PRIVATE = { address: 1, birth_date: 1, id_number: 1 };
+const ER_CK_MASK = "•••";
+function erCkItems(e) {
+  const c = e && e.checklist;
+  return c && Array.isArray(c.items) ? c.items : null;
+}
+// Item states only: a value given for this call is not part of the signature, and is not shown.
+function erCkSig(e) {
+  const items = erCkItems(e);
+  if (!items) return "";
+  return items.map((i) => String(i && i.id || "") + ":" + String(i && i.state || "")).join(",");
+}
+// Confirmed request items, plus their yes, out of those the call is settling.
+function erCkCounts(e) {
+  const items = erCkItems(e);
+  if (!items || !items.length) return null;
+  const commit = ["accepted", "cancel_ok", "held"].find((id) => items.some((i) => i && i.id === id));
+  const track = items.filter((i) => {
+    if (!i) return false;
+    if (String(i.role || "") === "request" && (i.need === "before_dial" || i.need === "required")) return true;
+    return !!(commit && i.id === commit);
+  });
+  if (!track.length) return null;
+  return { n: track.filter((i) => i.state === "confirmed").length, m: track.length };
+}
+// {placeholders} become <bdi>, so a number, a time or an amount keeps its order.
+function erBdiFill(key, vars) {
+  const raw = t(key);
+  const frag = document.createDocumentFragment();
+  const re = /\{(\w+)\}/g;
+  let last = 0, m;
+  while ((m = re.exec(raw))) {
+    if (m.index > last) frag.append(raw.slice(last, m.index));
+    frag.append(h("bdi", { text: vars && m[1] in vars ? String(vars[m[1]]) : m[0] }));
+    last = m.index + m[0].length;
+  }
+  if (last < raw.length) frag.append(raw.slice(last));
+  return frag;
+}
+function erCkProgress(e) {
+  const c = erCkCounts(e);
+  if (!c) return null;
+  return h("div", { class: "er-ck-progress" }, erBdiFill("er_ck_progress", c));
+}
+function erCkShownValue(line) {
+  const value = String(line.value || "").trim();
+  if (ER_CK_PRIVATE[String(line.item || "")]) return value ? ER_CK_MASK : "";
+  return value;
+}
+function erCkWarns(r) {
+  const lines = Array.isArray(r.checklist_lines) ? r.checklist_lines : [];
+  const labelOf = (item) => {
+    const hit = lines.find((l) => l && l.item === item && String(l.label || "").trim());
+    return hit ? String(hit.label).trim() : "";
+  };
+  const known = { ai_number: 1, ai_answered: 1, ai_out_of_range: 1, role_swap: 1 };
+  const out = [];
+  const seen = {};
+  for (const raw of (Array.isArray(r.warnings) ? r.warnings : [])) {
+    const s = String(raw || "");
+    const cut = s.indexOf(":");
+    const code = (cut < 0 ? s : s.slice(0, cut)).trim();
+    const item = cut < 0 ? "" : s.slice(cut + 1).trim();
+    const key = code + ":" + item;
+    if (!known[code] || seen[key]) continue;
+    seen[key] = 1;
+    const named = /^[a-z0-9_]+$/.test(item) ? (labelOf(item) || item) : labelOf(item);
+    out.push({ key: "er_ck_warn_" + code, item: named });
+  }
+  return out;
+}
+function erCkTable(r) {
+  const lines = (Array.isArray(r.checklist_lines) ? r.checklist_lines : []).filter((l) => l && (l.item || l.label || l.status));
+  if (!lines.length) return null;
+  const body = h("tbody");
+  for (const line of lines) {
+    const status = String(line.status || "");
+    const known = ER_CK_STATUS.includes(status);
+    const value = erCkShownValue(line);
+    body.append(h("tr", { class: status === "decide" ? "er-ck-decide" : null },
+      h("th", { scope: "row", text: String(line.label || "").trim() || String(line.item || ""), dir: "auto" }),
+      h("td", { text: known ? t("er_ck_st_" + status) : t("er_ck_st_unconfirmed") }),
+      h("td", {}, value ? h("bdi", { text: value, dir: "auto" }) : null)));
+  }
+  return h("table", { class: "er-ck" },
+    h("thead", {}, h("tr", {},
+      h("th", { scope: "col", text: t("er_ck_col_item") }),
+      h("th", { scope: "col", text: t("er_ck_col_status") }),
+      h("th", { scope: "col", text: t("er_ck_col_value") }))),
+    body);
+}
+
 // ---- once it ended: what came of it
 function erResult(e) {
   const r = e.result;
@@ -11781,6 +11883,7 @@ function erResult(e) {
     return h("div", { class: "er-sec er-res" }, h("p", { class: "muted row" }, h("span", { class: "spin" }), h("span", { text: t("er_writing") })));
   }
   const sec = h("div", { class: "er-sec er-res" }, h("h3", { text: t("er_result") }));
+  for (const w of erCkWarns(r)) sec.append(h("p", { class: "er-ck-warn" }, erBdiFill(w.key, { item: w.item })));
   const oc = String(r.outcome || "");
   if (oc) sec.append(h("span", { class: "tag " + (ER_OC_TAG[oc] || ""), text: tCode("er_oc_", oc) }));
   if (r.summary) sec.append(h("p", { class: "er-sum", text: String(r.summary) }));
@@ -11792,6 +11895,8 @@ function erResult(e) {
   const unconf = (Array.isArray(r.unconfirmed) ? r.unconfirmed : []).map((x) => String(x || "").trim()).filter(Boolean);
   if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf", text: unconf.join(" / ") }));
   if (kv.childElementCount) sec.append(kv);
+  const table = erCkTable(r);
+  if (table) sec.append(table);
   const ev = r.event;
   if (ev && ev.start && parseStamp(ev.start)) {
     sec.append(h("div", { class: "cal" },

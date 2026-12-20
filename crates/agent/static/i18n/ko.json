@@ -1792,6 +1792,22 @@
     "er_pre_time_orig": "원래 시간",
     "er_pre_pop_id": "번호를 비우면 나중에 본인 확인을 부탁합니다.",
     "er_err_answer_too_long": "너무 깁니다. 줄여 주세요.",
-    "er_err_stale": "내용이 바뀌었습니다. 「전화 걸기」를 다시 누르세요."
+    "er_err_stale": "내용이 바뀌었습니다. 「전화 걸기」를 다시 누르세요.",
+    "er_ck_progress": "{n}／{m} 확인",
+    "er_ck_col_item": "항목",
+    "er_ck_col_status": "상태",
+    "er_ck_col_value": "내용",
+    "er_ck_st_confirmed": "확인됨",
+    "er_ck_st_heard": "상대가 말함",
+    "er_ck_st_unconfirmed": "상대가 확인하지 않음",
+    "er_ck_st_missing": "아직 없음",
+    "er_ck_st_decide": "당신이 정하세요",
+    "er_ck_st_not_talked": "이야기하지 않음",
+    "er_ck_st_declined": "상대가 안 됨",
+    "er_ck_st_refused": "AI가 거절함",
+    "er_ck_warn_ai_number": "AI가 당신이 주지 않은 번호를 말했습니다. 확인해 주세요.",
+    "er_ck_warn_ai_answered": "AI가 묻지 않고 답했습니다: {item}. 확인해 주세요.",
+    "er_ck_warn_ai_out_of_range": "AI가 허락한 범위 밖의 {item}을 수락했습니다. 확인해 주세요.",
+    "er_ck_warn_role_swap": "AI가 당신이 알려 줘야 할 {item}을 상대에게 물었습니다. 확인해 주세요."
   }
 }
