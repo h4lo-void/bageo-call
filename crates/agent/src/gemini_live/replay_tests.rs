@@ -1449,6 +1449,9 @@ async fn checklist_replay_basic_no_note_before_bye_once_they_said_goodbye() {
             Step::Send(model_audio(300)),
             Step::Send(out_text("明天晚上七點兩位，麻煩幫我訂位。")),
             Step::Send(turn_complete()),
+            // Their turn after it comes a moment later: the read of the turn
+            // before (off the call's task) is over when the AI closes.
+            Step::Pause(300),
             Step::Send(in_text("我看一下。")),
             Step::Send(model_audio(300)),
             Step::Send(out_text("好，謝謝，再見。")),
@@ -1475,6 +1478,59 @@ async fn checklist_replay_basic_no_note_before_bye_once_they_said_goodbye() {
         let _ = std::fs::remove_dir_all(&root);
         let texts = client_texts(&fake, 0);
         eprintln!("REPLAY checklist before-bye bye={bye} clientContents={texts:?} end={}", reason(&r));
+        if bye {
+            assert!(texts.is_empty(), "{texts:?}");
+        } else {
+            assert_eq!(texts.len(), 1, "{texts:?}");
+            assert!(texts[0].contains("Before you say goodbye"), "{texts:?}");
+        }
+    }
+}
+
+/// The AI's turn is over; its closing words come late, in one frame with
+/// their goodbye (review rv_e15b_p12): their goodbye in that frame stops the
+/// note. Without it, the note goes once that frame is read.
+#[tokio::test]
+async fn checklist_replay_basic_no_note_when_their_goodbye_shares_the_frame() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for bye in [true, false] {
+        reset_refused_flags();
+        let mut tail = out_text("好，謝謝，再見。");
+        if bye {
+            tail["serverContent"]["inputTranscription"] = json!({ "text": "好，掰掰，再見。" });
+        }
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Send(in_text("您好。")),
+            Step::Send(model_audio(300)),
+            Step::Send(out_text("明天晚上七點兩位，麻煩幫我訂位。")),
+            Step::Send(turn_complete()),
+            Step::Pause(300),
+            Step::Send(in_text("我看一下。")),
+            Step::Send(model_audio(300)),
+            Step::Send(turn_complete()),
+            Step::Pause(300),
+            Step::Send(tail),
+            Step::Pause(600),
+        ]])
+        .await;
+        let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+        let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-checklist");
+        let call = Call::start(Opts {
+            persona: true,
+            callback: true,
+            server_vad: true,
+            errand: Some(store.attach_call("replay-checklist", "")),
+            ..Opts::default()
+        });
+        assert!(wait_until(|| fake.sent() >= 9).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let (r, force) = call.hang_up().await;
+        report(if bye { "checklist_same_frame_bye" } else { "checklist_same_frame_no_bye" }, &fake, &r, force);
+        let _ = std::fs::remove_dir_all(&root);
+        let texts = client_texts(&fake, 0);
+        eprintln!("REPLAY checklist same frame bye={bye} clientContents={texts:?} end={}", reason(&r));
         if bye {
             assert!(texts.is_empty(), "{texts:?}");
         } else {

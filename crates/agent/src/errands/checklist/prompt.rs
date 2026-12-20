@@ -98,7 +98,7 @@ const ID_NUMBER: &str = "id_number";
 /// An identity document number the owner did not give for this errand: not
 /// asked for; when they ask, the owner checks it with them later (plan §14.0).
 fn id_later(item: &ItemState) -> bool {
-    item.id == ID_NUMBER && item.owner.is_none()
+    item.id == ID_NUMBER && item.owner.as_ref().is_none_or(|v| v.text.trim().is_empty())
 }
 
 /// The script for a model that refused `NON_BLOCKING`: without the line
@@ -259,10 +259,17 @@ enum Cut {
     Nothing,
     Worth,
     WorthAndIfAsked,
+    /// Only what always stays: what they must agree to, what the owner did
+    /// not give or gives only once asked, and what only the owner decides.
+    OnlyMust,
 }
 
-fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut) -> String {
-    let owner = s.owner;
+/// Characters of the owner's name in the block, when it does not fit with
+/// all of it (a name of hundreds of letters, written in every line).
+const OWNER_SHORT: [usize; 2] = [40, 16];
+
+fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut, owner_max: usize) -> String {
+    let owner: String = s.owner.chars().take(owner_max).collect::<String>().trim_end().to_string();
     let mut out = EN_CHECKLIST_HEAD.get().to_string();
     let mut line = |text: &crate::prompt_book::Text, items: &[String]| {
         if !items.is_empty() {
@@ -270,9 +277,10 @@ fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut) -> String {
             out.push_str(&text.fill(&[("owner", &owner), ("items", &items.join("; "))]));
         }
     };
+    let must = cut == Cut::OnlyMust;
     line(&EN_CHECKLIST_AGREE, &p.agree);
-    let mut give = p.give.clone();
-    if cut != Cut::WorthAndIfAsked {
+    let mut give = if must { Vec::new() } else { p.give.clone() };
+    if cut == Cut::Nothing || cut == Cut::Worth {
         give.extend(p.give_if_asked.iter().cloned());
     }
     line(if s.as_owner { &EN_CHECKLIST_GIVE_OWNER } else { &EN_CHECKLIST_GIVE }, &give);
@@ -280,8 +288,10 @@ fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut) -> String {
     line(if s.as_owner { &EN_CHECKLIST_ID_LATER_OWNER } else { &EN_CHECKLIST_ID_LATER }, &p.id_later);
     line(if s.as_owner { &EN_CHECKLIST_NOT_GIVEN_OWNER } else { &EN_CHECKLIST_NOT_GIVEN }, &p.not_given);
     line(if s.as_owner { &EN_CHECKLIST_DECIDE_OWNER } else { &EN_CHECKLIST_DECIDE }, &p.decide);
-    line(if s.as_owner { &EN_CHECKLIST_DECIDED_OWNER } else { &EN_CHECKLIST_DECIDED }, &p.decided);
-    line(&EN_CHECKLIST_LEARN, &p.learn);
+    if !must {
+        line(if s.as_owner { &EN_CHECKLIST_DECIDED_OWNER } else { &EN_CHECKLIST_DECIDED }, &p.decided);
+        line(&EN_CHECKLIST_LEARN, &p.learn);
+    }
     if cut == Cut::Nothing {
         line(&EN_CHECKLIST_WORTH, &p.worth);
     }
@@ -290,35 +300,60 @@ fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut) -> String {
     out
 }
 
+/// A block still over [BLOCK_MAX] with only what always stays: every line
+/// after the head cut to an equal share of the room, so each one is still
+/// there and begins as it does; the head and the rule stay whole.
+fn fit_lines(block: &str) -> String {
+    let rule = EN_CHECKLIST_NOTE_RULE.get();
+    let body = block.strip_suffix(&*rule).unwrap_or(block).trim_end();
+    let mut lines = body.lines();
+    let head = lines.next().unwrap_or("");
+    let rest: Vec<&str> = lines.collect();
+    let fixed = head.chars().count() + rest.len() + 1 + rule.chars().count();
+    let share = BLOCK_MAX.saturating_sub(fixed) / rest.len().max(1);
+    let mut out = head.to_string();
+    for l in rest {
+        out.push('\n');
+        out.push_str(l.chars().take(share).collect::<String>().trim_end());
+    }
+    out.push('\n');
+    out.push_str(&rule);
+    out
+}
+
 /// The `[CHECKLIST]` part, at most [BLOCK_MAX] characters before its fixed
 /// rules: what they may offer goes first, then the details the owner gave
 /// that are said only when asked, then long values are shortened, then the
-/// items are named by their ids. What they must agree to, what the owner did
-/// not give and what only the owner decides always stay; a block still too
-/// long (an owner's name of hundreds of letters) is cut at [BLOCK_MAX].
+/// items are named by their ids, then the owner's name is shortened, then
+/// the rest of what is not needed goes (details to give, choices made, what
+/// to find out). What they must agree to, what the owner did not give and
+/// what only the owner decides always stay: a block still too long has each
+/// of its lines shortened, never one left out ([fit_lines]).
 pub fn prompt_block(c: &Checklist, s: &ScriptCtx<'_>) -> String {
     let mut labels = Labels::of(c);
     let mut block = String::new();
+    let all = usize::MAX;
     let steps = [
-        (false, VALUE_MAX, Cut::Nothing),
-        (false, VALUE_MAX, Cut::Worth),
-        (false, VALUE_MAX, Cut::WorthAndIfAsked),
-        (false, VALUE_MAX / 2, Cut::WorthAndIfAsked),
-        (false, VALUE_MAX / 4, Cut::WorthAndIfAsked),
-        (false, VALUE_MAX / 8, Cut::WorthAndIfAsked),
-        (true, VALUE_MAX / 8, Cut::WorthAndIfAsked),
+        (false, VALUE_MAX, Cut::Nothing, all),
+        (false, VALUE_MAX, Cut::Worth, all),
+        (false, VALUE_MAX, Cut::WorthAndIfAsked, all),
+        (false, VALUE_MAX / 2, Cut::WorthAndIfAsked, all),
+        (false, VALUE_MAX / 4, Cut::WorthAndIfAsked, all),
+        (false, VALUE_MAX / 8, Cut::WorthAndIfAsked, all),
+        (true, VALUE_MAX / 8, Cut::WorthAndIfAsked, all),
+        (true, VALUE_MAX / 8, Cut::WorthAndIfAsked, OWNER_SHORT[0]),
+        (true, VALUE_MAX / 8, Cut::WorthAndIfAsked, OWNER_SHORT[1]),
+        (true, VALUE_MAX / 8, Cut::OnlyMust, OWNER_SHORT[1]),
     ];
-    for (short, max, cut) in steps {
+    for (short, max, cut, owner_max) in steps {
         labels.1 = short;
-        block = render(&parts(c, &labels, max), s, cut);
+        block = render(&parts(c, &labels, max), s, cut, owner_max);
         if block.chars().count() <= BLOCK_MAX {
             break;
         }
     }
     if block.chars().count() > BLOCK_MAX {
-        let rule = EN_CHECKLIST_NOTE_RULE.get();
-        let room = BLOCK_MAX.saturating_sub(rule.chars().count() + 1);
-        block = format!("{}\n{rule}", block.chars().take(room).collect::<String>().trim_end());
+        block = fit_lines(&block);
     }
     let owner = s.owner;
     let get_back = s.get_back;
@@ -494,6 +529,91 @@ mod tests {
         let top = prompt_block(&c, &ScriptCtx { owner: &huge, as_owner: false, get_back: "later" });
         let top = head(&top);
         assert!(top.chars().count() <= BLOCK_MAX && top.ends_with(&*EN_CHECKLIST_NOTE_RULE.get()), "{}", top.chars().count());
+    }
+
+    /// What always stays is there whole however long the owner's name and
+    /// values are (review rv_e15b_p2: a 150-letter name cut the "only the
+    /// owner decides" line off): each kept line begins and ends as written.
+    #[test]
+    fn checklist_prompt_block_long_owner_keeps_every_must_line() {
+        let long = "x".repeat(300);
+        for (place, action) in bageo_packs::errand_spec::spec_ids() {
+            let Some(r) = spec(SpecId { place, action }) else { continue };
+            for fill in [0, 1, 2] {
+                let mut c = Checklist::from_spec(&r);
+                for item in c.items.iter_mut().filter(|i| i.role != Role::Get) {
+                    if fill == 2 || (fill == 1 && item.id.len() % 2 == 0) {
+                        item.set_owner(val(&long, Value::Null), "answers");
+                        if item.role == Role::Request {
+                            item.range = Some(val(&long, Value::Null));
+                        }
+                    }
+                }
+                for as_owner in [false, true] {
+                    for n in [74, 120, 150, 400, 2000] {
+                        let name = "W".repeat(n);
+                        let block = prompt_block(&c, &ScriptCtx { owner: &name, as_owner, get_back: "later" });
+                        let top = head(&block);
+                        assert!(top.chars().count() <= BLOCK_MAX, "{place}.{action} fill={fill} name={n}: {}", top.chars().count());
+                        let p = parts(&c, &Labels::of(&c), VALUE_MAX);
+                        let musts = [
+                            (!p.agree.is_empty(), EN_CHECKLIST_AGREE.get()),
+                            (!p.not_given.is_empty(), if as_owner { EN_CHECKLIST_NOT_GIVEN_OWNER.get() } else { EN_CHECKLIST_NOT_GIVEN.get() }),
+                            (!p.decide.is_empty(), if as_owner { EN_CHECKLIST_DECIDE_OWNER.get() } else { EN_CHECKLIST_DECIDE.get() }),
+                            (!p.id_later.is_empty(), if as_owner { EN_CHECKLIST_ID_LATER_OWNER.get() } else { EN_CHECKLIST_ID_LATER.get() }),
+                        ];
+                        for (_, text) in musts.iter().filter(|(present, _)| *present) {
+                            let lead = text.split('{').next().unwrap_or("");
+                            let tail = text.rsplit('}').next().unwrap_or("");
+                            let whole = top.lines().any(|l| l.starts_with(lead) && l.ends_with(tail));
+                            assert!(whole, "{place}.{action} fill={fill} name={n} owner={as_owner}: no whole {lead:?} line in {top}");
+                        }
+                        assert!(top.ends_with(&*EN_CHECKLIST_NOTE_RULE.get()), "{top}");
+                    }
+                }
+            }
+        }
+        // The reviewer's case: clinic.book, long values, a 150-letter name.
+        let r = spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = Checklist::from_spec(&r);
+        for item in c.items.iter_mut().filter(|i| i.role == Role::Request) {
+            item.set_owner(val(&long, Value::Null), "answers");
+        }
+        let name = "N".repeat(150);
+        let top = prompt_block(&c, &ScriptCtx { owner: &name, as_owner: false, get_back: "later" });
+        let top = head(&top);
+        let decide = EN_CHECKLIST_DECIDE.get();
+        let has_decide = top.lines().any(|l| l.starts_with(decide.split('{').next().unwrap_or("")));
+        eprintln!("CHECKLIST_PROMPT rv_e15b_p2 name_len=150 top_chars={} has_decide={has_decide}", top.chars().count());
+        assert!(has_decide, "{top}");
+    }
+
+    /// The last resort keeps every line and both ends of the block.
+    #[test]
+    fn checklist_prompt_fit_lines_keeps_every_line() {
+        let rule = EN_CHECKLIST_NOTE_RULE.get();
+        let lines: Vec<String> = (0..6).map(|i| format!("- Part {i}: {}", "y".repeat(400))).collect();
+        let block = format!("{}\n{}\n{rule}", EN_CHECKLIST_HEAD.get(), lines.join("\n"));
+        let fit = fit_lines(&block);
+        assert!(fit.chars().count() <= BLOCK_MAX, "{}", fit.chars().count());
+        assert!(fit.starts_with(&*EN_CHECKLIST_HEAD.get()) && fit.ends_with(&*rule), "{fit}");
+        for i in 0..6 {
+            assert!(fit.contains(&format!("- Part {i}: y")), "{fit}");
+        }
+    }
+
+    /// An ID number given as blanks only is not given (review rv_e15b_p2).
+    #[test]
+    fn checklist_prompt_id_number_of_blanks_is_not_given() {
+        let r = spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = Checklist::from_spec(&r);
+        c.item_mut("id_number").unwrap().owner = Some(val("   ", json!("   ")));
+        assert!(!tool_items(&c).ask.iter().any(|i| i == "id_number"));
+        let block = prompt_block(&c, &ctx(false));
+        assert!(!block.contains("(id_number)"), "{block}");
+        let lead = EN_CHECKLIST_ID_LATER.get().split('{').next().unwrap_or("").to_string();
+        assert!(block.contains(&lead), "{block}");
+        eprintln!("CHECKLIST_PROMPT rv_e15b_p2_id_whitespace ask_has_id=false prompt_has_ask_id=false");
     }
 
     /// An identity document number the owner did not give: never asked for,

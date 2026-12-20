@@ -2135,6 +2135,9 @@ struct Live {
     /// A voice menu, a queue's recording or voicemail is playing: what the
     /// other side's line says is not theirs ([`checklist::Side::Menu`]).
     check_menu: bool,
+    /// Their open line began while a recording played and reads as one: it
+    /// closes as the recording's, though a person is back ([`CallHooks::checklist_menu`]).
+    check_open_menu: bool,
     /// The call's errand has a checklist: its lines are kept.
     check_on: bool,
 }
@@ -2145,14 +2148,54 @@ struct CheckLine {
     seq: u64,
     side: checklist::Side,
     text: String,
+    /// Its last words came in then.
+    at: Instant,
 }
 
 /// Lines kept for the checklist per attempt, at most.
 const CHECK_LINES_MAX: usize = 600;
 
+/// A person back after a recording: their line that ended this long before
+/// the AI answers them is still the one it answers ([`CallHooks::checklist_menu`]).
+const MENU_PERSON_WINDOW: Duration = Duration::from_millis(3600);
+
+/// What a queue's recording says while it holds the call, beyond
+/// [`queue_message`]: thanks for waiting, the call matters, a transfer comes.
+/// Every word of one entry is in the line (folded, [`fold`]). A person back
+/// from a hold may say one too: their line then stays the recording's, which
+/// only ever keeps a confirmation from being made.
+const QUEUE_COURTESY: &[&[&str]] = &[
+    &["耐心等候"],
+    &["耐心等待"],
+    &["來電對我們很重要"],
+    &["来电对我们很重要"],
+    &["來電對我們非常重要"],
+    &["来电对我们非常重要"],
+    &["將為您轉接"],
+    &["将为您转接"],
+    &["正在為您轉接"],
+    &["正在为您转接"],
+    &["稍候", "轉接"],
+    &["稍候", "转接"],
+    &["thank you for holding"],
+    &["thanks for holding"],
+    &["thank you for your patience"],
+    &["your call is important"],
+    &["please continue to hold"],
+    &["お電話ありがとうございます", "お待ちください"],
+    &["そのままお待ちください"],
+    &["このままお待ちください"],
+];
+
 /// What only a recording says: a voice menu, a queue, voicemail, the carrier.
 fn recording_line(text: &str) -> bool {
-    crate::stall_review::ivr_cue(text) || queue_message(text) || voicemail_message(text) || carrier_message(text) || busy_message(text)
+    let t = fold(text);
+    crate::stall_review::ivr_cue(text)
+        || queue_message(text)
+        || voicemail_message(text)
+        || carrier_message(text)
+        || busy_message(text)
+        || QUEUE_COURTESY.iter().any(|words| words.iter().all(|w| t.contains(w)))
 }
 
 fn ends_sentence(s: &str) -> bool {
@@ -2178,16 +2221,17 @@ impl Live {
             let text = crate::gemini_live::strip_stt_markers(&o.text);
             // The fragments are a whole line now: what reads the same in Japanese is Chinese here.
             let text = crate::zh_tw::to_tw_whole(&text);
-            self.keep_check_line(o.who, &text);
+            self.keep_check_line(o.who, &text, o.last);
+            self.check_open_menu = false;
             self.push(o.who, &text, o.at);
         }
     }
 
     /// A finished caption line, kept for the checklist with who said it.
-    fn keep_check_line(&mut self, who: &str, text: &str) {
+    fn keep_check_line(&mut self, who: &str, text: &str, at: Instant) {
         let side = match who {
             "ai" => checklist::Side::Ai,
-            "callee" if self.check_menu => checklist::Side::Menu,
+            "callee" if self.check_menu || self.check_open_menu => checklist::Side::Menu,
             "callee" => checklist::Side::Them,
             _ => return,
         };
@@ -2196,7 +2240,7 @@ impl Live {
             return;
         }
         let seq = self.check_lines.len() as u64 + 1;
-        self.check_lines.push(CheckLine { seq, side, text: text.to_string() });
+        self.check_lines.push(CheckLine { seq, side, text: text.to_string(), at });
     }
 
     fn line(&mut self, who: &'static str, text: &str) {
@@ -2906,6 +2950,7 @@ impl ErrandStore {
             l.say = Some(tx);
             l.check_lines.clear();
             l.check_menu = false;
+            l.check_open_menu = false;
             l.check_on = checklist.is_some();
             (l.spoken, l.script_lang, l.script_plan.clone())
         };
@@ -3034,6 +3079,10 @@ pub struct CallHooks {
 /// the checklist while it was read; the last one is made under the list lock.
 const CHECK_READ_TRIES: usize = 3;
 
+/// How long the end of a call waits for the checklist's last reads
+/// ([`CallHooks::checklist_settle_soon`]).
+const CHECK_SETTLE_WAIT: Duration = Duration::from_secs(2);
+
 impl CallHooks {
     /// The errand has a checklist: `note_item` is declared and its words are read.
     pub fn checklist_on(&self) -> bool {
@@ -3048,9 +3097,11 @@ impl CallHooks {
 
     /// A voice menu, a queue's recording or voicemail plays (`true`) or a
     /// person is back (`false`). Their lines since the AI last spoke are the
-    /// recording's too. When a person is back, their last lines before the
-    /// AI answered them (closed by a pause or their length while the menu
-    /// still played), back to the last line only a recording says, are theirs.
+    /// recording's too. When a person is back, only the one line the AI
+    /// answers can be theirs: the one still open, else the last one, closed
+    /// (by a pause or its length) a moment ago ([`MENU_PERSON_WINDOW`]). Never
+    /// one a recording says; every line before it stays the recording's (a
+    /// queue's thanks or offers are not what the person said).
     pub fn checklist_menu(&self, on: bool) {
         if self.checklist.is_none() {
             return;
@@ -3063,11 +3114,17 @@ impl CallHooks {
             }
         }
         if !on && l.check_menu {
-            for line in l.check_lines.iter_mut().rev().take_while(|x| x.side == checklist::Side::Menu) {
-                if recording_line(&line.text) {
-                    break;
+            match l.open.as_ref().filter(|o| o.who == "callee") {
+                Some(open) => l.check_open_menu = recording_line(&open.text),
+                None => {
+                    if let Some(line) = l
+                        .check_lines
+                        .last_mut()
+                        .filter(|x| x.side == checklist::Side::Menu && x.at.elapsed() <= MENU_PERSON_WINDOW && !recording_line(&x.text))
+                    {
+                        line.side = checklist::Side::Them;
+                    }
                 }
-                line.side = checklist::Side::Them;
             }
         }
         l.check_menu = on;
@@ -3080,8 +3137,29 @@ impl CallHooks {
     /// result goes back under the list lock when nothing else changed the
     /// checklist meanwhile; else it is read again ([`CHECK_READ_TRIES`]).
     fn checklist_read(&self, why: &str, read: impl Fn(&mut checklist::Checklist, &[checklist::Line<'_>], Lang) -> Vec<checklist::Change>) {
-        let Some(attempt) = self.checklist else { return };
+        if self.checklist.is_none() {
+            return;
+        }
         let _one = self.check_read.lock().unwrap_or_else(|e| e.into_inner());
+        self.checklist_read_held(why, read);
+    }
+
+    /// [`CallHooks::checklist_read`] only when no other read runs now, for
+    /// the call's own task: it never waits for one. False when one runs
+    /// (nothing is read; what the checklist holds is what that read had).
+    fn checklist_read_if_free(&self, why: &str, read: impl Fn(&mut checklist::Checklist, &[checklist::Line<'_>], Lang) -> Vec<checklist::Change>) -> bool {
+        let _one = match self.check_read.try_lock() {
+            Ok(one) => one,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        self.checklist_read_held(why, read);
+        true
+    }
+
+    /// The read, [`CallHooks::check_read`] held by the caller.
+    fn checklist_read_held(&self, why: &str, read: impl Fn(&mut checklist::Checklist, &[checklist::Line<'_>], Lang) -> Vec<checklist::Change>) {
+        let Some(attempt) = self.checklist else { return };
         // A line quiet for a moment is finished (as the console reads it).
         let lines: Vec<CheckLine> = self
             .store
@@ -3173,17 +3251,29 @@ impl CallHooks {
 
     /// The call is over: the reads started during it finish, then every line
     /// is read once more ([`CallHooks::checklist_settle`]), off the call's task.
+    /// The end of the call waits for that at most [`CHECK_SETTLE_WAIT`]: then
+    /// it goes on with what the checklist holds, and the reads still write
+    /// what they find when done.
     pub async fn checklist_settle_soon(self: &Arc<Self>) {
+        self.checklist_settle_within(CHECK_SETTLE_WAIT).await;
+    }
+
+    async fn checklist_settle_within(self: &Arc<Self>, wait: Duration) {
         if self.checklist.is_none() {
             return;
         }
         let jobs = std::mem::take(&mut *self.check_jobs.lock().unwrap_or_else(|e| e.into_inner()));
-        for job in jobs {
-            let _ = job.await;
-        }
         let hooks = self.clone();
         let snap = crate::call_snap::current();
-        let _ = tokio::task::spawn_blocking(move || crate::call_snap::sync_scope(snap, || hooks.checklist_settle())).await;
+        let settle = crate::call_snap::spawn_in_scope(async move {
+            for job in jobs {
+                let _ = job.await;
+            }
+            let _ = tokio::task::spawn_blocking(move || crate::call_snap::sync_scope(snap, || hooks.checklist_settle())).await;
+        });
+        if tokio::time::timeout(wait, settle).await.is_err() {
+            warn!(errand = %self.errand_id, "errand checklist: reads still running {} ms after the call; it ends with what is read so far", wait.as_millis());
+        }
     }
 
     /// A `note_item` call: kept with this attempt and read with the lines. It
@@ -3226,6 +3316,9 @@ impl CallHooks {
     /// when they already said goodbye, a recording plays, a question to the
     /// owner on this call went unanswered (nobody watching, or no answer in
     /// time: plan §5.7 "unreachable"), nothing is open, or it was sent.
+    /// Called on the call's task: it never waits for a read under way
+    /// elsewhere, and while one runs it sends nothing (what is open is not
+    /// known yet).
     pub fn checklist_before_bye(&self, they_said_bye: bool) -> Option<String> {
         let attempt = self.checklist?;
         if they_said_bye || self.bye_noted.load(std::sync::atomic::Ordering::Relaxed) {
@@ -3234,7 +3327,10 @@ impl CallHooks {
         if self.store.live().get(&self.errand_id).is_some_and(|l| l.check_menu) {
             return None;
         }
-        self.checklist_their_turn();
+        if !self.checklist_read_if_free("their turn", checklist::on_their_turn) {
+            info!(errand = %self.errand_id, "errand checklist: a read is under way as the AI closes; no note before goodbye");
+            return None;
+        }
         let e = self.store.get(&self.errand_id)?;
         let unreached = e.questions.iter().skip(self.questions_from).any(|q| q.answered_by.as_deref().is_some_and(|by| by != "owner" && by != SUPERSEDED));
         let c = e.checklist.filter(|c| c.attempt == attempt)?;
@@ -3249,9 +3345,11 @@ impl CallHooks {
     }
 
     /// Where the checklist stands, for the note after the connection switched.
+    /// Called on the call's task: while another read runs, it is what that
+    /// read had (never waited for).
     pub fn checklist_status(&self) -> Option<String> {
         let attempt = self.checklist?;
-        self.checklist_their_turn();
+        self.checklist_read_if_free("their turn", checklist::on_their_turn);
         let c = self.store.get(&self.errand_id)?.checklist.filter(|c| c.attempt == attempt)?;
         checklist::status_note(&c)
     }
@@ -5128,6 +5226,23 @@ fn call_at_for(number: &str, sim: &str, home: &str) -> String {
     checklist::shop_stamp(&CallClock::for_number(number, call_habits(sim, home)))
 }
 
+/// `call_at` for a call to `number` that waited and goes out now: made
+/// again from the clock's zone, so a change to or from summer time while it
+/// waited is in, and written when it was empty. The SIM's country reads a
+/// number without its country code; a number with one reads itself. Without
+/// either, the offset it had, now; None when it had none.
+fn call_at_now(number: &str, sim: &str, call_at: &str) -> Option<String> {
+    let sim = sim.trim();
+    let dest = crate::phone_region::errand_destination(number, None).map(|d| d.country);
+    match (sim.is_empty(), dest) {
+        (false, _) => Some(call_at_for(number, sim, sim)),
+        (true, Some(country)) => Some(call_at_for(number, "", country)),
+        (true, None) => chrono::DateTime::parse_from_rfc3339(call_at.trim())
+            .ok()
+            .map(|at| chrono::Utc::now().with_timezone(at.offset()).to_rfc3339_opts(chrono::SecondsFormat::Secs, false)),
+    }
+}
+
 /// The script of a US restaurant errand with `c` for its checklist, with
 /// its `[LOCAL WAYS]` (the checklist's prompt tests).
 #[cfg(test)]
@@ -6973,10 +7088,9 @@ pub async fn outbound_dialing(store: &ErrandStore, id: &str) {
         e.call_code = "dialing".to_string();
         e.queued_at.clear();
         // It goes out now, maybe a day after it was dialled: the same clock, now.
-        if let Some(c) = e.checklist.as_mut() {
-            if let Ok(at) = chrono::DateTime::parse_from_rfc3339(c.call_at.trim()) {
-                c.set_call_at(&chrono::Utc::now().with_timezone(at.offset()).to_rfc3339_opts(chrono::SecondsFormat::Secs, false));
-            }
+        let call_at = e.checklist.as_ref().and_then(|c| call_at_now(&e.number, &e.sim_country, &c.call_at));
+        if let (Some(c), Some(at)) = (e.checklist.as_mut(), call_at) {
+            c.set_call_at(&at);
         }
     });
     if dialing.is_some() {
@@ -9306,6 +9420,7 @@ mod tests {
         let logged = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(logged.contains("errand checklist note item=birth_date event=i_gave"), "{logged}");
         assert!(logged.contains("item=? event=?"), "{logged}");
+        assert!(logged.contains("errand checklist note: birth_date given -> told"), "{logged}");
         for synth in ["SYNTH-ID-9K2", "1990-01-02"] {
             assert!(!logged.contains(synth), "{synth} in the log: {logged}");
         }
@@ -9375,6 +9490,198 @@ mod tests {
         // Once over, nothing more is taken back from the menu.
         h.checklist_menu(false);
         assert_eq!(h.store.live().get("e-menu-person").unwrap().check_lines[1].side, checklist::Side::Menu);
+    }
+
+    /// What a queue's recording says while it holds the call (thanks for
+    /// waiting, the call matters, a transfer comes) is a recording's.
+    #[test]
+    fn checklist_queue_courtesy_is_a_recording() {
+        for text in [
+            "感謝您的耐心等候，您的來電對我們很重要。",
+            "感谢您的耐心等候，您的来电对我们很重要",
+            "請稍候，將為您轉接",
+            "请稍候，正在为您转接",
+            "Thank you for holding. Your call is important to us.",
+            "Thank you for your patience, please continue to hold.",
+            "お電話ありがとうございます。しばらくお待ちください。",
+            "このままお待ちください",
+        ] {
+            assert!(recording_line(text), "{text}");
+        }
+        for text in ["好，明天晚上七點兩位幫您訂好了", "喂，你好", "Yes, 7 pm for two is fine.", "お電話ありがとうございます。山田です。", "沒問題，請問貴姓？"] {
+            assert!(!recording_line(text), "{text}");
+        }
+    }
+
+    /// A queue between the plan and the person: only the one line the AI
+    /// answers is theirs. A queue's thanks or offer before it stays the
+    /// recording's, even one no word list knows (review rv_e15b_p13_a/b);
+    /// the person's own yes still confirms (closed, or still open).
+    #[tokio::test]
+    async fn checklist_hooks_only_the_line_answered_after_a_queue_is_theirs() {
+        use checklist::Side::{Ai, Menu, Them};
+        const TRIGGER: &str = "請稍候，您的電話將依序為您轉接";
+        // (case, the queue's lines after its first, the person's line, still open at the hand-over, confirmed, sides)
+        type Case = (&'static str, &'static [&'static str], &'static str, bool, bool, &'static [checklist::Side]);
+        let cases: [Case; 7] = [
+            ("rv_e15b_p13_a", &["感謝您的耐心等候，您的來電對我們很重要，週末聚餐訂位完全沒問題。"], "喂，你好", false, false, &[Ai, Menu, Menu, Them]),
+            ("rv_e15b_p13_b", &["感謝您的耐心等候，您的來電對我們很重要。"], "喂，你好", false, false, &[Ai, Menu, Menu, Them]),
+            ("offer_no_list_knows", &["本店週末聚餐訂位完全沒問題，歡迎多加利用"], "喂，你好", false, false, &[Ai, Menu, Menu, Them]),
+            ("english", &["Thank you for holding, booking for the weekend is no problem at all."], "Hello?", false, false, &[Ai, Menu, Menu, Them]),
+            ("person_says_yes", &[], "好，明天晚上七點兩位幫您訂好了", false, true, &[Ai, Menu, Them]),
+            ("person_says_yes_open", &["感謝您的耐心等候，週末聚餐訂位完全沒問題。"], "好，明天晚上七點兩位幫您訂好了", true, true, &[Ai, Menu, Menu, Them, Ai]),
+            ("courtesy_still_open", &[], "感謝您的耐心等候，您的來電對我們很重要，週末聚餐訂位完全沒問題。", true, false, &[Ai, Menu, Menu, Ai]),
+        ];
+        for (case, queue, person, open, want, want_sides) in cases {
+            let rig = Rig::new();
+            let id = format!("e-q-{case}");
+            let h = checklist_call(&rig, &id, checklist_book("2026-12-15T09:00:00+08:00"));
+            checklist_say(&h, false, "明天晚上七點兩位，麻煩幫我訂位");
+            checklist_say(&h, true, TRIGGER);
+            h.checklist_menu(true);
+            for line in queue {
+                checklist_say(&h, true, line);
+            }
+            if open {
+                h.caption(true, person);
+            } else {
+                checklist_say(&h, true, person);
+            }
+            // The AI's voice: a person came on.
+            h.checklist_menu(false);
+            if open {
+                checklist_say(&h, false, "好的，謝謝");
+            }
+            h.checklist_their_turn();
+            let sides: Vec<checklist::Side> = h.store.live().get(&id).unwrap().check_lines.iter().map(|l| l.side).collect();
+            let accepted = checklist_state(&rig, &id, "accepted");
+            eprintln!("CHECKLIST_MENU {case} recording_line={} sides={sides:?} accepted={accepted} time={}", queue.first().is_some_and(|q| recording_line(q)), checklist_state(&rig, &id, "time"));
+            assert_eq!(sides, want_sides, "{case}");
+            assert_eq!(accepted == "confirmed", want, "{case}: {accepted}");
+        }
+        // The person's line ended long before the AI spoke: not the one it answers.
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-q-late", checklist_book("2026-12-15T09:00:00+08:00"));
+        checklist_say(&h, false, "明天晚上七點兩位，麻煩幫我訂位");
+        checklist_say(&h, true, TRIGGER);
+        h.checklist_menu(true);
+        checklist_say(&h, true, "週末聚餐訂位完全沒問題，明天晚上七點兩位幫您訂好了");
+        if let Some(line) = h.store.live().get_mut("e-q-late").unwrap().check_lines.last_mut() {
+            line.at = Instant::now().checked_sub(MENU_PERSON_WINDOW * 3).unwrap_or(line.at);
+        }
+        h.checklist_menu(false);
+        h.checklist_their_turn();
+        assert_eq!(h.store.live().get("e-q-late").unwrap().check_lines.last().unwrap().side, Menu);
+        assert_ne!(checklist_state(&rig, "e-q-late", "accepted"), "confirmed");
+    }
+
+    /// The note before goodbye and the status never wait on the call's task
+    /// for a read running elsewhere (review rv_e15b_p14: 255 ms). While one
+    /// runs no note goes; the status is what the checklist holds.
+    #[tokio::test]
+    async fn checklist_hooks_before_bye_never_waits_for_a_read() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-busy", checklist_book("2026-12-15T09:00:00+08:00"));
+        checklist_open_at_bye(&h);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let hooks = h.clone();
+        let reader = std::thread::spawn(move || {
+            let _one = hooks.check_read.lock().unwrap_or_else(|e| e.into_inner());
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(250));
+        });
+        is_held.recv().unwrap();
+        let t0 = Instant::now();
+        let note = h.checklist_before_bye(false);
+        let bye_took = t0.elapsed();
+        let t0 = Instant::now();
+        let status = h.checklist_status();
+        let status_took = t0.elapsed();
+        reader.join().unwrap();
+        eprintln!("CHECKLIST_BUSY before_bye_ms={:.2} status_ms={:.2} note_some={}", bye_took.as_secs_f64() * 1000.0, status_took.as_secs_f64() * 1000.0, note.is_some());
+        assert!(bye_took < Duration::from_millis(50), "{bye_took:?}");
+        assert!(status_took < Duration::from_millis(50), "{status_took:?}");
+        assert_eq!(note, None, "a read runs: no note");
+        assert!(status.is_some_and(|s| s.contains("the day and time")));
+        // Free again: the note goes, once.
+        assert!(h.checklist_before_bye(false).is_some());
+        assert_eq!(h.checklist_before_bye(false), None);
+    }
+
+    /// The end of the call waits for a read that hangs at most
+    /// CHECK_SETTLE_WAIT (review rv_e15b_p14: no limit); the read still
+    /// writes what it finds when it is done.
+    #[tokio::test]
+    async fn checklist_settle_soon_has_a_limit() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-hang", checklist_book("2026-12-15T09:00:00+08:00"));
+        checklist_say(&h, false, "明天晚上七點兩位，麻煩幫我訂位");
+        checklist_say(&h, true, "好，沒問題，請問貴姓？");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        h.check_job(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+        });
+        let t0 = Instant::now();
+        h.checklist_settle_soon().await;
+        let took = t0.elapsed();
+        eprintln!("CHECKLIST_SETTLE hung_job took_ms={} limit_ms={}", took.as_millis(), CHECK_SETTLE_WAIT.as_millis());
+        assert!(took >= CHECK_SETTLE_WAIT && took < CHECK_SETTLE_WAIT + Duration::from_secs(1), "{took:?}");
+        assert_eq!(checklist_state(&rig, "e-hang", "accepted"), "open", "not read yet");
+        go.send(()).unwrap();
+        let t0 = Instant::now();
+        while checklist_state(&rig, "e-hang", "accepted") != "confirmed" && t0.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(checklist_state(&rig, "e-hang", "accepted"), "confirmed", "the last read still lands");
+    }
+
+    /// A dial that waited: `call_at` is made again from the clock's zone, so
+    /// an offset of the other season is not kept, and an empty one is
+    /// written (review rv_e15b_p2).
+    #[tokio::test]
+    async fn checklist_outbound_dialing_fills_and_follows_the_zone() {
+        let offset = |at: &str| chrono::DateTime::parse_from_rfc3339(at).map(|t| t.offset().local_minus_utc()).ok();
+        let rig = Rig::new();
+        let at_of = |id: &str| rig.store.get(id).unwrap().checklist.unwrap().call_at;
+        // Empty, a Japanese SIM.
+        rig.store.insert(Errand {
+            id: "e-empty".into(),
+            number: "0312345678".into(),
+            sim_country: "jp".into(),
+            status: QUEUED.into(),
+            attempts: 1,
+            checklist: Some(checklist_book("2026-12-15T09:00:00+08:00")),
+            ..Default::default()
+        });
+        outbound_dialing(&rig.store, "e-empty").await;
+        let at = at_of("e-empty");
+        eprintln!("CHECKLIST_CALL_AT empty_before after={at}");
+        assert_eq!(offset(&at), Some(9 * 3600), "{at}");
+        // New York: the offset of the other season is made again from the zone.
+        let ny = "+12125550123";
+        let zone = offset(&call_at_for(ny, "us", "us")).expect("New York keeps one clock");
+        let stale_offset = chrono::FixedOffset::east_opt(zone + 3600).unwrap();
+        let stale = (chrono::Utc::now() - chrono::Duration::days(1)).with_timezone(&stale_offset).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        for (id, sim) in [("e-ny-sim", "us"), ("e-ny-number", "")] {
+            let mut c = checklist_book("2026-12-15T09:00:00+08:00");
+            c.set_call_at(&stale);
+            rig.store.insert(Errand { id: id.into(), number: ny.into(), sim_country: sim.into(), status: QUEUED.into(), attempts: 1, checklist: Some(c), ..Default::default() });
+            outbound_dialing(&rig.store, id).await;
+            let at = at_of(id);
+            eprintln!("CHECKLIST_CALL_AT {id} stale={stale} after={at}");
+            assert_eq!(offset(&at), Some(zone), "{id}: {at}");
+            let t = chrono::DateTime::parse_from_rfc3339(&at).unwrap();
+            assert!((chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds().abs() < 60, "{at}");
+        }
+        // No SIM country and no country code: the offset it had, now; none stays none.
+        let mut c = checklist_book("2026-12-15T09:00:00+08:00");
+        c.set_call_at("2026-12-15T23:30:00+09:00");
+        rig.store.insert(Errand { id: "e-local".into(), number: "0312345678".into(), status: QUEUED.into(), attempts: 1, checklist: Some(c), ..Default::default() });
+        outbound_dialing(&rig.store, "e-local").await;
+        assert_eq!(offset(&at_of("e-local")), Some(9 * 3600));
+        rig.store.insert(Errand { id: "e-none".into(), number: "0312345678".into(), status: QUEUED.into(), attempts: 1, checklist: Some(checklist_book("2026-12-15T09:00:00+08:00")), ..Default::default() });
+        outbound_dialing(&rig.store, "e-none").await;
+        assert_eq!(at_of("e-none"), "");
     }
 
     /// The reading runs with no lock held, and a change made to the

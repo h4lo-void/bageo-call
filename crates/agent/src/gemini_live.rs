@@ -9577,6 +9577,10 @@ pub async fn run_session(
                                         e.caption(false, s);
                                     }
                                 }
+                                // The note before goodbye due now (the AI's turn is over): sent
+                                // once the other side's words of this frame are read below, and
+                                // not at all when they say goodbye there (plan §5.7).
+                                let mut checklist_bye_now: Option<String> = None;
                                 // Prefer a COMPLETE recap (matter filled in) before any hangup.
                                 // Greeting 「我幫您轉達」 and trailing 「關於」 must not arm.
                                 // Arm as soon as STT shows a complete recap — do not wait for a
@@ -9772,7 +9776,10 @@ pub async fn run_session(
                                         // once to ask again when its turn is over (plan §5.7).
                                         if closing && !goodbye_pending && !wrap_up_sent && caller_had_voice {
                                             // The turn the note answers is not a goodbye either.
-                                            if checklist_bye_note.is_some() || checklist_bye_hold.is_some_and(|t| turns_done <= t) {
+                                            if checklist_bye_note.is_some()
+                                                || checklist_bye_now.is_some()
+                                                || checklist_bye_hold.is_some_and(|t| turns_done <= t)
+                                            {
                                                 continue;
                                             }
                                             let note = errand.as_ref().and_then(|e| e.checklist_before_bye(bye_from_caller || caller_end_signal));
@@ -9781,19 +9788,7 @@ pub async fn run_session(
                                                 if ai_turn_open || model_generating {
                                                     checklist_bye_note = Some(note);
                                                 } else {
-                                                    checklist_bye_hold = Some(turns_done);
-                                                    model_turn_pending = true;
-                                                    reply_clock.disarm();
-                                                    if let Err(e) = send_text_before_deadline(
-                                                        &mut sink,
-                                                        note,
-                                                        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                                        "gemini errand checklist before-bye send",
-                                                    )
-                                                    .await
-                                                    {
-                                                        warn!("Gemini Live errand checklist before-bye send failed serial={serial}: {e:#}");
-                                                    }
+                                                    checklist_bye_now = Some(note);
                                                 }
                                                 continue;
                                             }
@@ -10294,6 +10289,27 @@ pub async fn run_session(
                                             "Errand callee spoke after our closing (transcript) — farewell or new content? serial={serial} text={s}",
                                             s = Said(s)
                                         );
+                                    }
+                                }
+                                // The note before goodbye held for this frame: their goodbye in
+                                // it stops the note (plan §5.7).
+                                if let Some(note) = checklist_bye_now.take() {
+                                    if goodbye_pending || bye_from_caller || caller_end_signal || wrap_up_sent {
+                                        info!("Gemini Live errand checklist: they said goodbye in the same frame, no note before goodbye serial={serial}");
+                                    } else {
+                                        checklist_bye_hold = Some(turns_done);
+                                        model_turn_pending = true;
+                                        reply_clock.disarm();
+                                        if let Err(e) = send_text_before_deadline(
+                                            &mut sink,
+                                            note,
+                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                                            "gemini errand checklist before-bye send",
+                                        )
+                                        .await
+                                        {
+                                            warn!("Gemini Live errand checklist before-bye send failed serial={serial}: {e:#}");
+                                        }
                                     }
                                 }
                                 // Track `finished` only for the current caller utterance:
