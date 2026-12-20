@@ -20,6 +20,14 @@
       ["it", ["tutto prenotato", "è prenotato", "e prenotato", "la prenotazione è confermata", "la prenotazione e confermata"]]
     ]
   },
+  "ACCEPT_ALONE_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["已確認", "確認好了", "訂好了"]],
+      ["zh-CN", ["已确认", "确认好了", "订好了"]],
+      ["en", ["confirmed", "it's confirmed", "its confirmed", "that's confirmed", "thats confirmed", "you're confirmed", "youre confirmed", "all confirmed", "booking confirmed", "reservation confirmed"]]
+    ]
+  },
   "ACCEPT_CONTEXT_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
@@ -185,7 +193,7 @@
     "value": [
       ["zh-TW", ["如果", "要是", "的話", "假如", "只要", "除非", "不過", "但是", "可是"]],
       ["zh-CN", ["如果", "要是", "的话", "假如", "只要", "除非", "不过", "但是", "可是"]],
-      ["en", ["if", "as long as", "provided that", "unless", "only if", "but", "subject to", "pending", "only accept walk-ins", "walk-ins only", "only take walk-ins"]],
+      ["en", ["if", "as long as", "provided that", "unless", "only if", "but", "subject to", "pending"]],
       ["ja", ["なら", "場合は", "でしたら", "次第", "けど", "ただし"]],
       ["ko", ["으면", "다면", "경우에는", "경우", "다만"]],
       ["es", ["si", "siempre que", "siempre y cuando", "en caso de", "pero"]],
@@ -213,7 +221,7 @@
     "value": [
       ["zh-TW", ["要付訂金", "付訂金才", "須付訂金", "付完訂金", "收取訂金", "要先付訂金"]],
       ["zh-CN", ["要付定金", "付定金才", "须付定金", "付完定金", "收取定金", "要先付定金"]],
-      ["en", ["pending a deposit", "pending deposit", "until the deposit", "once you pay", "subject to a deposit", "require a deposit", "need a deposit", "deposit is required", "need a card to hold", "requires prepayment"]],
+      ["en", ["pending a deposit", "pending deposit", "until the deposit", "once you pay", "subject to a deposit", "require a deposit", "need a deposit", "deposit is required", "deposit of", "need a card to hold", "requires prepayment", "prepayment of"]],
       ["ja", ["手付金が必要", "前払いが必要"]],
       ["ko", ["예약금이 필요", "예약금을 내야"]],
       ["es", ["se requiere un depósito", "hay que pagar un depósito"]],
@@ -225,11 +233,11 @@
   "NON_OFFER_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["例如", "比方說", "舉例", "先取消", "先不用訂"]],
-      ["zh-CN", ["例如", "比方说", "举例", "先取消", "先不用订"]],
-      ["en", ["for example", "as an example", "hypothetically", "please cancel", "hold off", "scratch that"]],
-      ["ja", ["例えば", "取り消してください"]],
-      ["ko", ["예를 들어", "취소해 주세요"]],
+      ["zh-TW", ["例如", "比方說", "舉例", "不要訂", "不用訂", "別訂", "先不用訂", "先不要訂", "不訂了", "剛剛說的不算"]],
+      ["zh-CN", ["例如", "比方说", "举例", "不要订", "不用订", "别订", "先不用订", "先不要订", "不订了", "刚才说的不算"]],
+      ["en", ["for example", "as an example", "hypothetically", "never mind", "hold off", "scratch that", "don't book", "do not book"]],
+      ["ja", ["例えば", "予約しないで", "やっぱり結構です"]],
+      ["ko", ["예를 들어", "예약하지 마", "없던 걸로"]],
       ["es", ["por ejemplo"]],
       ["fr", ["par exemple"]],
       ["de", ["zum beispiel"]],
@@ -239,9 +247,9 @@
   "WITHDRAWAL_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["訂位取消了", "取消您的訂位", "預約已取消"]],
-      ["zh-CN", ["订位取消了", "取消您的订位", "预约已取消"]],
-      ["en", ["reservation is cancelled", "reservation is canceled", "booking is cancelled", "booking is canceled", "cancelled your reservation", "canceled your reservation", "cancelled your booking", "canceled your booking"]],
+      ["zh-TW", ["訂位取消了", "取消您的訂位", "預約已取消", "訂位已取消", "幫您取消訂位"]],
+      ["zh-CN", ["订位取消了", "取消您的订位", "预约已取消", "订位已取消", "帮您取消订位"]],
+      ["en", ["reservation is cancelled", "reservation is canceled", "booking is cancelled", "booking is canceled", "reservation has been cancelled", "reservation has been canceled", "booking has been cancelled", "booking has been canceled", "cancelled your reservation", "canceled your reservation", "cancelled your booking", "canceled your booking"]],
       ["ja", ["予約はキャンセルされました"]],
       ["ko", ["예약이 취소되었습니다"]],
       ["es", ["la reserva está cancelada"]],
@@ -392,9 +400,9 @@
   "NEGATION_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["不行", "不可以", "不能", "沒辦法", "沒有辦法", "不方便", "恐怕不行", "不要", "別訂"]],
-      ["zh-CN", ["不行", "不可以", "不能", "没办法", "没有办法", "不方便", "恐怕不行", "不要", "别订"]],
-      ["en", ["unfortunately", "afraid not", "cannot", "can't", "impossible", "never mind"]],
+      ["zh-TW", ["不行", "不可以", "不能", "沒辦法", "沒有辦法", "不方便", "恐怕不行", "只接受現場", "只收現場", "不接受訂位", "不開放訂位"]],
+      ["zh-CN", ["不行", "不可以", "不能", "没办法", "没有办法", "不方便", "恐怕不行", "只接受现场", "只收现场", "不接受订位", "不开放订位"]],
+      ["en", ["unfortunately", "afraid not", "impossible", "only accept walk-ins", "only take walk-ins", "walk-ins only", "walk-in only", "no reservations", "don't take reservations", "do not take reservations"]],
       ["ja", ["できません", "できかねます", "無理", "難しい", "不可能", "だめです", "ダメです"]],
       ["ko", ["안 돼", "안돼", "안 됩니다", "안됩니다", "불가능", "어렵습니다", "어려워요", "못 해", "못해"]],
       ["es", ["imposible", "lamentablemente"]],

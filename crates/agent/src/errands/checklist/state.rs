@@ -135,9 +135,11 @@ pub struct ItemState {
     /// `task`, `answers`, `ask_owner`, `say` or `earlier`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub owner_from: String,
-    /// The owner's reply to payment terms quoted during this attempt.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    deposit_reply: Option<Val>,
+    /// `deposit` only: the owner's answer (`ask_owner`) to the payment terms
+    /// heard on this attempt, kept while those terms stand. The amount the
+    /// owner gave before dialling is `owner` and agrees to nothing.
+    #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
+    pub(super) deposit_reply: Option<Val>,
     /// What else the owner accepts ("7 to 8 is fine").
     #[serde(with = "opt_val", skip_serializing_if = "Option::is_none")]
     pub range: Option<Val>,
@@ -202,7 +204,9 @@ impl ItemState {
 
     /// The owner's value. A detail to give becomes [State::Given], a choice the
     /// owner makes becomes [State::Decided]; a request keeps its state until
-    /// they answer it.
+    /// they answer it. A deposit is decided only by the owner's answer to the
+    /// terms heard on this call (plan §14.0 question 2); an amount given
+    /// before dialling stays open.
     pub fn set_owner(&mut self, value: Val, from: &str) {
         if self.id == "deposit" {
             if from == "ask_owner" {
@@ -262,8 +266,10 @@ impl ItemState {
         }
     }
 
-    pub(super) fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
-        if self.theirs.as_ref() != Some(&terms) || self.quote_seq != seq {
+    /// Payment terms they said. Other terms than the ones the owner answered
+    /// take the answer away: the owner is asked again.
+    fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
+        if self.theirs.as_ref() != Some(&terms) {
             self.clear_deposit_reply();
         }
         self.hear(terms, quote, seq);
@@ -272,15 +278,17 @@ impl ItemState {
         }
     }
 
+    /// The owner's answer of `before`, when the terms read again are the
+    /// ones it answered.
     pub(super) fn restore_deposit_reply(&mut self, before: &Self) {
-        if self.theirs.is_some() && self.theirs == before.theirs && self.quote_seq == before.quote_seq {
+        if before.deposit_reply.is_some() && self.theirs.is_some() && self.theirs == before.theirs {
             self.deposit_reply.clone_from(&before.deposit_reply);
-            if self.deposit_reply.is_some() {
-                self.state = State::Decided;
-            }
+            self.state = State::Decided;
         }
     }
 
+    /// The owner's answer to payment terms goes: a new attempt, other terms,
+    /// or the words read again from the start.
     pub(super) fn clear_deposit_reply(&mut self) {
         self.deposit_reply = None;
         if self.id == "deposit" {
@@ -495,18 +503,34 @@ impl Checklist {
 
     /// The owner's values of the [Checklist::private_item]s, folded to
     /// lower-case letters and digits; short ones are left out.
-    pub(super) fn private_values(&self) -> Vec<String> {
+    fn private_values(&self) -> Vec<String> {
         private_values(&self.items)
     }
 
-    pub(super) fn hear(&mut self, id: &str, mut value: Val, quote: &str, seq: u64) {
+    /// Their value, words and line on `id`, without any of this errand's
+    /// [Checklist::private_values] in them: a quote that carries one is not
+    /// kept, nor is the value's text or norm that does (plan §14.0).
+    pub(super) fn hear(&mut self, id: &str, value: Val, quote: &str, seq: u64) {
+        let (value, quote) = self.unprivate(value, quote);
+        if let Some(item) = self.item_mut(id) {
+            item.hear(value, &quote, seq);
+        }
+    }
+
+    /// Payment terms they said, kept on `deposit` like [Checklist::hear].
+    pub(super) fn deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
+        let (terms, quote) = self.unprivate(terms, quote);
+        if let Some(item) = self.item_mut("deposit") {
+            item.record_deposit_terms(terms, &quote, seq);
+        }
+    }
+
+    fn unprivate(&self, mut value: Val, quote: &str) -> (Val, String) {
         let private = self.private_values();
         redact_value(&mut value, &private);
-        let quote = if carries_private(quote, &private) { "" } else { quote };
-        if let Some(item) = self.item_mut(id) {
-            value.text = crate::errands::take_graphemes(value.text.trim(), QUOTE_MAX);
-            item.hear(value, quote, seq);
-        }
+        value.text = crate::errands::take_graphemes(value.text.trim(), QUOTE_MAX);
+        let quote = if carries_private(quote, &private) { String::new() } else { quote.to_string() };
+        (value, quote)
     }
 
     /// Keeps a model report of this attempt. One of another attempt is dropped.
@@ -579,9 +603,6 @@ impl Checklist {
     pub fn seal(&mut self) {
         let private = self.private_values();
         scrub_items(&mut self.items, &private);
-        if let Some(deposit) = self.item_mut("deposit") {
-            deposit.clear_deposit_reply();
-        }
         if let Some(item) = self.item_mut("id_number") {
             item.clear_owner();
             item.mask_values();
@@ -606,7 +627,6 @@ impl Checklist {
         let mut items = self.items.clone();
         scrub_items(&mut items, &self.private_values());
         for item in &mut items {
-            item.clear_deposit_reply();
             if self.private_item(&item.id) {
                 item.mask_values();
             }
@@ -623,6 +643,7 @@ impl Checklist {
     }
 }
 
+/// Every string of a norm: `{"text": ...}`, a date, each part of an object.
 fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
     match value {
         Value::String(s) => Box::new(std::iter::once(s.as_str())),
@@ -632,13 +653,16 @@ fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
     }
 }
 
+/// See [Checklist::private_values]. Shorter than 4 letters and digits is too
+/// common to hide by.
 fn private_values(items: &[ItemState]) -> Vec<String> {
-    items.iter()
+    items
+        .iter()
         .filter(|i| i.id == "id_number" || i.share == Share::EachTime)
         .filter_map(|i| i.owner.as_ref())
         .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)))
         .map(super::evidence::fold)
-        .filter(|s| !s.is_empty())
+        .filter(|s| s.chars().count() >= 4)
         .collect()
 }
 
