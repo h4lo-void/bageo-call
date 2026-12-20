@@ -14,11 +14,11 @@ mod parse;
 mod resolve;
 mod state;
 
-pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, OwnerFacts};
+pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, time_passed, OwnerFacts};
 #[allow(unused_imports)]
 pub use data::{each_time_ids, enabled, spec, DoneRule, Need, Resolved, Role, Share, SpecId, SpecItem, ValueType};
 #[allow(unused_imports)]
 pub use parse::Val;
 #[allow(unused_imports)]
-pub use resolve::{forbidden, kind_alongside, kind_of, open_codes, KindGuess};
+pub use resolve::{clashes, forbidden, kind_alongside, kind_of, open_codes, KindGuess};
 pub use state::Checklist;

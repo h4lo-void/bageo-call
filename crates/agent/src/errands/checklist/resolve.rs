@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use crate::core_pack::words::errand_cues::{
-    ACCOUNT_ACTION_WORDS, ASK_WORDS, BOOK_WORDS, CANCEL_WORDS, CLINIC_CUES, COMPLAINT_WORDS, HOLD_WORDS, NOT_BOOK_WORDS, NOT_CANCEL_WORDS, NOT_CHANGE_WORDS, ORDER_WORDS, REPORT_WORDS,
+    ACCOUNT_ACTION_WORDS, ASK_ALONGSIDE_WORDS, ASK_WORDS, BOOK_FEE_WORDS, BOOK_WORDS, CANCEL_WORDS, CLINIC_CUES, COMPLAINT_WORDS, HOLD_WORDS, NOT_BOOK_WORDS, NOT_CANCEL_WORDS, NOT_CHANGE_WORDS, ORDER_WORDS, REPORT_WORDS,
     RESCHEDULE_WORDS, RESTAURANT_CUES, TRACK_WORDS,
 };
 use crate::core_pack::words::preflight::{BEAUTY_WORDS, BOOK_WORDS as PLACE_BOOK, CLINIC_WORDS, EATING_WORDS, PLACE_WORDS, REPAIR_WORDS, RESTAURANT_WORDS};
@@ -91,7 +91,8 @@ pub async fn kind_alongside(
 ) -> KindGuess {
     let literal = kind_of(task, lang);
     let specs = open_codes(setting);
-    if specs.is_empty() {
+    // Account and complaint words: the old path, and no request to the model either.
+    if specs.is_empty() || forbidden(task) {
         return none();
     }
     let refs: Vec<&str> = specs.iter().map(String::as_str).collect();
@@ -161,7 +162,8 @@ struct Cues {
 fn cues_of(low: &str) -> Cues {
     let not_cancel = hit(low, &NOT_CANCEL_WORDS);
     let not_change = hit(low, &NOT_CHANGE_WORDS);
-    let not_book = hit(low, &NOT_BOOK_WORDS);
+    // 「不用訂位費」is about a fee, not「不用訂位」.
+    let not_book = hit(&without(low, &BOOK_FEE_WORDS), &NOT_BOOK_WORDS);
     let cancel = hit(low, &CANCEL_WORDS) && !not_cancel;
     let reschedule = hit(low, &RESCHEDULE_WORDS) && !not_change;
     // 「不要取消」is the same shape as 「先不要改」: not that action. The 訂位
@@ -182,6 +184,11 @@ fn cues_of(low: &str) -> Cues {
 /// wins over a generic seat word. 「位子」「空位」also sit in the restaurant
 /// cues, and must not turn 「看醫生，問有沒有位子」into a restaurant.
 fn place_of(low: &str) -> Option<&'static str> {
+    named_place(low).or_else(|| generic_seat(low).then_some("restaurant"))
+}
+
+/// A place the words name as one: not a seat word alone.
+fn named_place(low: &str) -> Option<&'static str> {
     if let Some(&(place, _)) = PLACE_WORDS.iter().find(|(_, words)| words.iter().any(|w| has_word(low, w))) {
         return Some(place);
     }
@@ -197,10 +204,68 @@ fn place_of(low: &str) -> Option<&'static str> {
     if has_any(low, &REPAIR_WORDS) {
         return Some("repair");
     }
-    if generic_seat(low) {
-        return Some("restaurant");
-    }
     None
+}
+
+/// What the words say beyond doubt: a place named as one, and one action
+/// word with no other beside it. A seat word alone, a place only guessed
+/// from a change or a question, or the place's usual action is not in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClearRead {
+    pub place: Option<&'static str>,
+    pub action: Option<&'static str>,
+}
+
+/// The [ClearRead] of a task. Nothing for an account or a complaint.
+pub fn clear_read(task: &str) -> ClearRead {
+    let low = fold(task);
+    if forbidden_low(&low) {
+        return ClearRead::default();
+    }
+    let cues = cues_of(&low);
+    let action = if cues.explicit && !cues.contested { cue_action(&cues) } else { None };
+    // A question asked beside it ("問幾點開門順便訂位"): the action is not clear.
+    let action = action.filter(|a| *a == "ask" || !hit(&low, &ASK_ALONGSIDE_WORDS));
+    // Two places named ("訂餐廳，順便叫車"): neither is clear.
+    let mut places: Vec<&'static str> = PLACE_WORDS.iter().filter(|(_, words)| words.iter().any(|w| has_word(&low, w))).map(|(p, _)| *p).collect();
+    for (named, place) in [
+        (restaurant_named(&low), "restaurant"),
+        (has_any(&low, &CLINIC_WORDS) || hit(&low, &CLINIC_CUES), "clinic"),
+        (has_any(&low, &BEAUTY_WORDS), "beauty"),
+        (has_any(&low, &REPAIR_WORDS), "repair"),
+    ] {
+        if named && !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    let place = match places.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    };
+    ClearRead { place, action }
+}
+
+/// A spec picked by the owner (or carried by the model's read) goes against
+/// the task's [ClearRead]: another place named, or another action word that
+/// place has. A literal read that is only a guess never overrules a pick.
+pub fn clashes(id: SpecId, task: &str) -> bool {
+    let read = clear_read(task);
+    read.place.is_some_and(|p| p != id.place) || read.action.is_some_and(|a| a != id.action && bageo_packs::errand_spec::is_spec(id.place, a))
+}
+
+fn cue_action(cues: &Cues) -> Option<&'static str> {
+    [
+        (cues.cancel, "cancel"),
+        (cues.reschedule, "reschedule"),
+        (cues.ask, "ask"),
+        (cues.order, "order"),
+        (cues.hold, "hold"),
+        (cues.track, "track"),
+        (cues.report, "report"),
+        (cues.book, "book"),
+    ]
+    .into_iter()
+    .find_map(|(on, action)| on.then_some(action))
 }
 
 fn restaurant_named(low: &str) -> bool {
@@ -268,6 +333,11 @@ fn primary(place: &str) -> Option<&'static str> {
 
 fn hit(low: &str, table: &[(&str, &[&str])]) -> bool {
     table.iter().flat_map(|(_, words)| words.iter()).any(|w| has_word(low, w))
+}
+
+/// `low` with every word of `table` taken out.
+fn without(low: &str, table: &[(&str, &[&str])]) -> String {
+    table.iter().flat_map(|(_, words)| words.iter()).fold(low.to_string(), |s, w| s.replace(w, " "))
 }
 
 fn has_any(low: &str, words: &[&str]) -> bool {
@@ -462,10 +532,13 @@ mod tests {
         let unknown = ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"nope"}"#, Duration::from_secs(2)).await;
         assert_eq!(pair(unknown), Some(("restaurant", "book")));
 
+        // The model answers after 5 s; the budget is 80 ms. Done well before
+        // that answer is the point, not a tight wall-clock figure (a loaded
+        // machine once took 504 ms here).
         let t0 = Instant::now();
-        let late = ask("幫我訂餐廳，明晚七點", 200, 800, r#"{"spec":"restaurant.ask"}"#, Duration::from_millis(80)).await;
+        let late = ask("幫我訂餐廳，明晚七點", 200, 5_000, r#"{"spec":"restaurant.ask"}"#, Duration::from_millis(80)).await;
         assert_eq!(pair(late), Some(("restaurant", "book")));
-        assert!(t0.elapsed() < Duration::from_millis(500), "the literal read waited for the model: {} ms", t0.elapsed().as_millis());
+        assert!(t0.elapsed() < Duration::from_millis(3_000), "the literal read waited for the model: {} ms", t0.elapsed().as_millis());
 
         let offline = kind_alongside(
             &reqwest::Client::new(),
@@ -626,6 +699,110 @@ mod tests {
             assert_eq!(g.spec, None, "{task}");
             assert!(!g.sure, "{task}");
         }
+    }
+
+    /// Audit #18: "do not book" in any form is no booking; 「不是取消」 still
+    /// reads as before, and a booking with a wish is still a booking.
+    #[test]
+    fn checklist_kind_of_a_booking_said_not_to_be_made_is_not_one() {
+        for (task, code) in [
+            ("Do not book a table at the restaurant", "en"),
+            ("不要訂餐廳", "zh-TW"),
+            ("不要幫我訂餐廳，先問問營業時間", "zh-TW"),
+            ("不要帮我订餐厅", "zh-CN"),
+            ("レストランを予約しないで", "ja"),
+        ] {
+            let g = guess(task, code);
+            assert_ne!(g.spec.map(|s| s.action), Some("book"), "{task} {:?}", pair(g));
+        }
+        assert_eq!(pair(guess("不要幫我訂餐廳，先問問營業時間", "zh-TW")), Some(("restaurant", "ask")));
+        // PR #378 review P2: other ways to say it.
+        for (task, code) in [
+            ("別訂餐廳", "zh-TW"),
+            ("別訂位", "zh-TW"),
+            ("别订餐厅", "zh-CN"),
+            ("I don't want to book a table at the restaurant", "en"),
+            ("Don't make a reservation at the restaurant", "en"),
+        ] {
+            let g = guess(task, code);
+            assert_ne!(g.spec.map(|s| s.action), Some("book"), "{task} {:?}", pair(g));
+        }
+        // A fee is no "do not book": 「不用訂位費」 is not 「不用訂位」.
+        let fee = guess("不用訂位費吧，幫我訂餐廳明晚七點兩位", "zh-TW");
+        assert_eq!(pair(fee), Some(("restaurant", "book")));
+        assert!(fee.sure);
+        // PR #378 second review P3: "reserve" said not to.
+        for task in [
+            "Don't reserve a table at the restaurant, just ask if they have a patio",
+            "Please do not reserve a table at the restaurant",
+            "Don’t reserve a table at the restaurant",
+            "dont reserve a table at the restaurant",
+        ] {
+            let g = guess(task, "en");
+            assert_ne!(g.spec.map(|s| s.action), Some("book"), "{task} {:?}", pair(g));
+        }
+        assert_eq!(pair(guess("Don't reserve a table at the restaurant, just ask if they have a patio", "en")), Some(("restaurant", "ask")));
+        assert_eq!(pair(guess("Reserve a table at the restaurant tomorrow at 7 pm for two", "en")), Some(("restaurant", "book")), "the control: reserve is a booking");
+        assert_eq!(pair(guess("幫我訂餐廳，明晚七點兩位", "zh-TW")), Some(("restaurant", "book")));
+        assert_eq!(pair(guess("幫我訂餐廳，不要靠窗", "zh-TW")), Some(("restaurant", "book")), "a wish is no 'do not book'");
+        assert_eq!(pair(guess("不是取消，是要改期，餐廳訂位改到下週三", "zh-TW")).map(|p| p.1), Some("reschedule"));
+    }
+
+    /// Audit #19: closing an account and resetting a password are account
+    /// matters: the old path, and the model is not asked at all.
+    #[tokio::test]
+    async fn checklist_kind_of_account_closing_and_passwords_are_no_spec() {
+        for task in ["Please close my account", "I need to reset my account password", "幫我打去銀行關戶", "幫我重設密碼", "パスワードを再設定したい"] {
+            assert!(forbidden(task), "{task}");
+            let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
+            let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
+            assert_eq!(g.spec, None, "{task}");
+            assert!(seen.lock().unwrap().is_empty(), "{task}: the model was asked");
+        }
+        // The control: a booking at a restaurant still reads, and is still sent.
+        assert!(!forbidden("Book a table at the restaurant"));
+        let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
+        let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", "Book a table at the restaurant", &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
+        assert_eq!(pair(g), Some(("restaurant", "book")));
+        assert!(!seen.lock().unwrap().is_empty());
+    }
+
+    /// PR #378 review P2 (#19): more ways to close an account or get back in.
+    #[test]
+    fn checklist_kind_of_more_account_matters_are_no_spec() {
+        for task in ["Close the bank account", "I need to reset password", "幫我打去銀行解除帳號鎖定", "忘記登入密碼", "I forgot password for the app", "帮我解锁账号"] {
+            assert!(forbidden(task), "{task}");
+            assert_eq!(guess(task, "zh-TW").spec, None, "{task}");
+        }
+        for task in ["Book a table at the restaurant", "幫我訂餐廳，明晚七點兩位", "問餐廳的wifi"] {
+            assert!(!forbidden(task), "{task}");
+        }
+    }
+
+    /// Audits #20, #21: a pick is refused only by words that leave no doubt.
+    #[test]
+    fn checklist_clashes_only_with_a_clear_read() {
+        let id = |place, action| SpecId { place, action };
+        // A guess (no action word) never overrules the owner's or the model's pick.
+        assert!(!clashes(id("restaurant", "ask"), "餐廳 明晚七點"));
+        assert!(!clashes(id("restaurant", "ask"), "幫我問餐廳的營業時間"));
+        assert!(clashes(id("restaurant", "book"), "幫我問餐廳的營業時間"), "an ask said outright");
+        // Another place named outright.
+        assert!(clashes(id("clinic", "book"), "幫我訂餐廳 明晚七點兩位"));
+        assert!(!clashes(id("clinic", "ask"), "問有沒有位子"), "a seat word alone names no place");
+        assert!(!clashes(id("restaurant", "book"), "Book a table at the restaurant and a taxi"), "two places named: neither is clear");
+        // Two action words: not sure enough to refuse either.
+        assert!(!clashes(id("restaurant", "book"), "幫我訂餐廳，順便問一下有沒有兒童椅"));
+        assert!(clashes(id("restaurant", "cancel"), "訂餐廳 明晚七點 兩位"));
+        assert!(!clashes(id("restaurant", "book"), "訂餐廳 明晚七點 兩位"));
+        // PR #378 review P2: a question asked beside a booking; the owner's pick of an ask stands.
+        for task in ["問幾點開門順便訂位", "問餐廳有沒有素食，順便訂位", "Ask what time the restaurant opens and book a table", "問營業時間順便訂位"] {
+            assert!(!clashes(id("restaurant", "ask"), task), "{task}");
+            assert!(!clashes(id("restaurant", "book"), task), "{task}");
+        }
+        // The control: no question beside it, still refused.
+        assert!(clashes(id("restaurant", "ask"), "幫我訂餐廳 明晚七點兩位"));
+        assert!(clashes(id("restaurant", "ask"), "Book a table at the restaurant tomorrow"));
     }
 
     #[tokio::test]

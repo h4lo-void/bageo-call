@@ -44,15 +44,15 @@
   "ACCOUNT_ACTION_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["查餘額", "餘額", "停卡", "轉帳", "改方案", "報案", "理賠", "簽證", "驗證碼"]],
-      ["zh-CN", ["查余额", "余额", "停卡", "转账", "改方案", "报案", "理赔", "签证", "验证码"]],
-      ["en", ["check the balance", "account balance", "my balance", "freeze the card", "freeze my card", "wire transfer", "transfer money", "change my plan", "file a police report", "insurance claim", "visa application"]],
-      ["ja", ["残高照会", "残高確認", "残高", "カード停止", "振込", "振り込", "送金", "口座"]],
-      ["ko", ["잔액 조회", "잔액 확인", "잔액", "카드 정지", "계좌 이체", "이체"]],
-      ["es", ["consultar el saldo", "saldo de la cuenta", "saldo", "congelar la tarjeta", "congelar", "transferencia"]],
-      ["fr", ["solde du compte", "solde", "opposition carte", "virement"]],
-      ["de", ["kontostand", "karte sperren", "überweisung"]],
-      ["pt", ["saldo da conta", "saldo", "bloquear o cartão", "transferência"]],
+      ["zh-TW", ["查餘額", "餘額", "停卡", "轉帳", "改方案", "報案", "理賠", "簽證", "驗證碼", "關戶", "銷戶", "結清帳戶", "註銷帳號", "註銷帳戶", "刪除帳號", "重設密碼", "重置密碼", "改密碼", "忘記密碼", "登入密碼", "解除帳號", "帳號鎖定", "解鎖帳號", "帳號被鎖", "關閉帳戶"]],
+      ["zh-CN", ["查余额", "余额", "停卡", "转账", "改方案", "报案", "理赔", "签证", "验证码", "关户", "销户", "注销账号", "注销账户", "删除账号", "重设密码", "重置密码", "改密码", "忘记密码", "登录密码", "解除账号", "账号锁定", "解锁账号", "账号被锁", "关闭账户"]],
+      ["en", ["check the balance", "account balance", "my balance", "freeze the card", "freeze my card", "wire transfer", "transfer money", "change my plan", "file a police report", "insurance claim", "visa application", "close my account", "close the account", "close the bank account", "close my bank account", "delete my account", "reset my password", "reset the password", "reset my account password", "reset password", "password reset", "change my password", "forgot my password", "forgot password", "unlock my account", "account is locked", "locked out of my account"]],
+      ["ja", ["残高照会", "残高確認", "残高", "カード停止", "振込", "振り込", "送金", "口座", "パスワード再設定", "パスワードを再設定", "パスワードをリセット", "パスワード変更", "アカウント削除", "退会"]],
+      ["ko", ["잔액 조회", "잔액 확인", "잔액", "카드 정지", "계좌 이체", "이체", "계좌 해지", "계정 삭제", "회원 탈퇴", "비밀번호 재설정", "비밀번호 변경"]],
+      ["es", ["consultar el saldo", "saldo de la cuenta", "saldo", "congelar la tarjeta", "congelar", "transferencia", "cerrar mi cuenta", "cerrar la cuenta", "restablecer la contraseña", "restablecer mi contraseña", "cambiar la contraseña", "cambiar mi contraseña"]],
+      ["fr", ["solde du compte", "solde", "opposition carte", "virement", "fermer mon compte", "clôturer mon compte", "réinitialiser le mot de passe", "réinitialiser mon mot de passe", "changer mon mot de passe"]],
+      ["de", ["kontostand", "karte sperren", "überweisung", "konto kündigen", "konto schließen", "konto löschen", "passwort zurücksetzen", "passwort ändern"]],
+      ["pt", ["saldo da conta", "saldo", "bloquear o cartão", "transferência", "encerrar minha conta", "fechar minha conta", "redefinir a senha", "redefinir minha senha", "alterar a senha"]],
       ["ar", ["رصيد الحساب", "رصيد", "تجميد البطاقة", "تحويل"]],
       ["ru", ["баланс счёта", "баланс счета", "баланс", "заблокировать карту", "перевод денег"]],
       ["th", ["เช็คยอด", "ยอดเงิน", "ระงับบัตร", "โอนเงิน"]],
@@ -61,24 +61,54 @@
       ["id", ["cek saldo", "saldo", "blokir kartu"]]
     ]
   },
+  "ASK_ALONGSIDE_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["問", "請問", "？", "?"]],
+      ["zh-CN", ["问", "请问", "？", "?"]],
+      ["en", ["ask", "asking", "what time", "whether", "find out", "?"]],
+      ["ja", ["聞いて", "聞く", "尋ね", "？", "?"]],
+      ["ko", ["물어", "문의", "?"]],
+      ["es", ["preguntar", "pregunta", "pregunte", "¿", "?"]],
+      ["fr", ["demander", "demandez", "?"]],
+      ["de", ["fragen", "frag", "?"]],
+      ["pt", ["perguntar", "pergunte", "?"]],
+      ["ar", ["اسأل", "؟"]],
+      ["ru", ["спроси", "спросить", "?"]],
+      ["th", ["ถาม"]],
+      ["hi", ["पूछ"]],
+      ["vi", ["hỏi"]],
+      ["id", ["tanya"]]
+    ]
+  },
   "ASK_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["只是問", "問一下", "請問有沒有", "有沒有位子", "有沒有位", "先不要改", "不是改期"]],
-      ["zh-CN", ["只是问", "问一下", "请问有没有", "有没有位子", "先不要改", "不是改期"]],
-      ["en", ["just asking", "any tables", "do you have a table", "is there a table"]],
-      ["ja", ["空いていますか", "席はありますか", "確認だけ"]],
-      ["ko", ["자리 있나요", "문의드려요", "물어보려"]],
-      ["es", ["solo pregunto", "hay mesa", "tienen mesa"]],
-      ["fr", ["je demande juste", "avez-vous une table", "juste demander"]],
-      ["de", ["nur fragen", "haben sie einen tisch", "nur eine frage"]],
-      ["pt", ["só perguntar", "tem mesa", "só uma pergunta"]],
+      ["zh-TW", ["只是問", "問一下", "請問有沒有", "有沒有位子", "有沒有位", "先不要改", "不是改期", "幫我問", "問問", "營業時間"]],
+      ["zh-CN", ["只是问", "问一下", "请问有没有", "有没有位子", "先不要改", "不是改期", "帮我问", "问问", "营业时间"]],
+      ["en", ["just asking", "any tables", "do you have a table", "is there a table", "opening hours", "what time do you open", "what time they open"]],
+      ["ja", ["空いていますか", "席はありますか", "確認だけ", "営業時間"]],
+      ["ko", ["자리 있나요", "문의드려요", "물어보려", "영업시간", "영업 시간"]],
+      ["es", ["solo pregunto", "hay mesa", "tienen mesa", "horario de apertura"]],
+      ["fr", ["je demande juste", "avez-vous une table", "juste demander", "horaires d'ouverture"]],
+      ["de", ["nur fragen", "haben sie einen tisch", "nur eine frage", "öffnungszeiten"]],
+      ["pt", ["só perguntar", "tem mesa", "só uma pergunta", "horário de funcionamento"]],
       ["ar", ["فقط أسأل", "هل يوجد طاولة"]],
       ["ru", ["только спросить", "есть ли столик"]],
       ["th", ["แค่ถาม", "มีโต๊ะไหม"]],
       ["hi", ["सिर्फ पूछना", "टेबल खाली है"]],
       ["vi", ["chỉ hỏi", "còn bàn không"]],
       ["id", ["hanya bertanya", "ada meja"]]
+    ]
+  },
+  "BOOK_FEE_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["訂位費", "訂位金", "訂金"]],
+      ["zh-CN", ["订位费", "订位金", "订金"]],
+      ["en", ["booking fee", "reservation fee"]],
+      ["ja", ["予約料", "予約金"]],
+      ["ko", ["예약금", "예약비"]]
     ]
   },
   "BOOK_WORDS": {
@@ -391,15 +421,15 @@
   "NOT_BOOK_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["只是問有沒有位子", "不是訂位", "不要訂位", "不是要訂", "只是問"]],
-      ["zh-CN", ["只是问有没有位子", "不是订位", "不要订位", "只是问"]],
-      ["en", ["just asking if you have a table", "not a booking", "don't book"]],
-      ["ja", ["予約ではない"]],
-      ["ko", ["예약이 아님"]],
-      ["es", ["no es una reserva"]],
-      ["fr", ["pas une réservation"]],
-      ["de", ["keine reservierung"]],
-      ["pt", ["não é uma reserva"]],
+      ["zh-TW", ["只是問有沒有位子", "不是訂位", "不要訂位", "不是要訂", "只是問", "不要訂餐廳", "不要幫我訂", "先不要訂", "別幫我訂", "別訂位", "別訂餐廳", "別訂桌", "不用訂位", "不用訂餐廳", "不必訂"]],
+      ["zh-CN", ["只是问有没有位子", "不是订位", "不要订位", "只是问", "不是要订", "不要订餐厅", "不要帮我订", "先不要订", "别帮我订", "别订位", "别订餐厅", "别订桌", "不用订位", "不用订餐厅", "不必订"]],
+      ["en", ["just asking if you have a table", "not a booking", "don't book", "do not book", "don’t book", "dont book", "no need to book", "don't want to book", "do not want to book", "don’t want to book", "dont want to book", "don't make a reservation", "do not make a reservation", "don’t make a reservation", "dont make a reservation", "don't reserve", "do not reserve", "don’t reserve", "dont reserve"]],
+      ["ja", ["予約ではない", "予約しないで", "予約は不要", "予約しなくていい"]],
+      ["ko", ["예약이 아님", "예약하지 마", "예약하지 말고"]],
+      ["es", ["no es una reserva", "no reservar", "no reserves", "no haga la reserva"]],
+      ["fr", ["pas une réservation", "ne pas réserver", "ne réservez pas"]],
+      ["de", ["keine reservierung", "nicht reservieren"]],
+      ["pt", ["não é uma reserva", "não reservar", "não reserve"]],
       ["ar", ["ليس حجزا"]],
       ["ru", ["не бронирование"]],
       ["th", ["ไม่ใช่การจอง"]],

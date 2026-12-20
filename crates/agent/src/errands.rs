@@ -2236,6 +2236,74 @@ struct ErrandFileRef<'a> {
     errands: &'a [Errand],
 }
 
+/// `errands.json` as a backup keeps it: a detail given only for one errand
+/// (an address, a birthday, a document number: [checklist::Checklist::private_item])
+/// keeps no value, no words of theirs and no report on it, in this attempt
+/// or an earlier one, so a restore cannot bring one back (plan §14.0). None
+/// when `raw` does not read as errands.
+pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut list = serde_json::from_slice::<ErrandFile>(raw).ok()?.errands;
+    // Every code of such a detail, whether this errand's items still list it or not.
+    let mut codes = checklist::each_time_ids();
+    codes.push("id_number".to_string());
+    for c in list.iter_mut().filter_map(|e| e.checklist.as_mut()) {
+        let private: Vec<String> = c.items.iter().filter(|i| c.private_item(&i.id)).map(|i| i.id.clone()).collect();
+        let hidden = |id: &str, share: checklist::Share| share == checklist::Share::EachTime || private.iter().chain(&codes).any(|p| p == id);
+        // Their values, as written and read, wherever else they were repeated.
+        let mut values: Vec<String> = Vec::new();
+        let items = c.items.iter().chain(c.past.iter().flat_map(|p| p.items.iter()));
+        for item in items.filter(|i| hidden(&i.id, i.share)) {
+            for v in [&item.owner, &item.range, &item.theirs].into_iter().flatten() {
+                values.push(fold_private(&v.text));
+                values.extend(v.norm.as_str().map(fold_private));
+            }
+        }
+        for note in c.notes.iter().filter(|n| private.iter().chain(&codes).any(|p| *p == n.item)) {
+            values.extend([&note.value, &note.norm, &note.their_words].map(|s| fold_private(s)));
+        }
+        values.retain(|v| v.chars().count() >= 4);
+        let leaks = |s: &str| !s.is_empty() && {
+            let f = fold_private(s);
+            values.iter().any(|v| f.contains(v.as_str()))
+        };
+        for item in c.items.iter_mut() {
+            if hidden(&item.id, item.share) || item.owner.as_ref().is_some_and(|v| leaks(&v.text)) {
+                item.clear_owner();
+            }
+            if item.range.as_ref().is_some_and(|v| leaks(&v.text)) {
+                item.range = None;
+            }
+            if hidden(&item.id, item.share) || item.theirs.as_ref().is_some_and(|v| leaks(&v.text)) || leaks(&item.quote) {
+                item.theirs = None;
+                item.quote.clear();
+            }
+        }
+        for item in c.past.iter_mut().flat_map(|p| p.items.iter_mut()) {
+            if hidden(&item.id, item.share) || [&item.owner, &item.range].into_iter().flatten().any(|v| leaks(&v.text)) {
+                item.owner = None;
+                item.range = None;
+            }
+            if hidden(&item.id, item.share) || item.theirs.as_ref().is_some_and(|v| leaks(&v.text)) || leaks(&item.quote) {
+                item.theirs = None;
+                item.quote.clear();
+            }
+        }
+        for note in c.notes.iter_mut() {
+            if private.iter().chain(&codes).any(|p| *p == note.item) || [&note.value, &note.norm, &note.their_words].into_iter().any(|s| leaks(s)) {
+                note.value.clear();
+                note.norm.clear();
+                note.their_words.clear();
+            }
+        }
+    }
+    serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+}
+
+/// Letters and digits only, lower-case: a value found again however it was spaced.
+fn fold_private(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
 /// The errands (oldest first) and their live state.
 pub struct ErrandStore {
     path: PathBuf,
@@ -4963,6 +5031,28 @@ impl CallClock {
     }
 }
 
+/// The offset zone `zone` keeps at `t` (seconds since 1970), for a call to
+/// `number` (read as `home` reads it). None when this build cannot place it.
+pub(crate) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::zone_offset(zone, number, home, t)
+}
+
+/// The latest clock `number` (read as `home` reads it) may keep at `t`: its
+/// own, else the one furthest west in its country. None with no country.
+pub(crate) fn latest_offset(number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::latest_offset(number, home, t)
+}
+
+/// Runs `f` on this thread as a system with no zone data would (Windows, or
+/// one older than the built-in rules).
+#[cfg(test)]
+pub(crate) fn without_system_zones<R>(f: impl FnOnce() -> R) -> R {
+    zones::NO_SYSTEM_ZONES.with(|off| off.set(true));
+    let out = f();
+    zones::NO_SYSTEM_ZONES.with(|off| off.set(false));
+    out
+}
+
 /// How many days, today's first, the script lists with their weekdays: as far
 /// as "next Sunday" reaches.
 const CLOCK_DAYS: i64 = 14;
@@ -5292,6 +5382,57 @@ mod zones {
         }
     }
 
+    /// The offset zone `zone` ("Asia/Taipei") keeps at `t`: the called number's
+    /// clock when it is that zone, else the system data when no older than the
+    /// built-in rules, else the zone's built-in rule (a +1 or Australian
+    /// zone's, a range's of a country of many clocks, or a one-clock country's).
+    pub(super) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, name) = hit_for_number(number, home, t) {
+            if name == zone {
+                return Some(off);
+            }
+        }
+        if let Some(off) = Source::find().and_then(|s| s.current_offset(zone, t)).and_then(FixedOffset::east_opt) {
+            return Some(off);
+        }
+        crate::tz_rules::rule_by_zone(zone).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
+    }
+
+    /// The latest clock a number may keep at `t`: its own when the number
+    /// places one, else the one furthest west in its country ([WEST_MOST] for a
+    /// country of many clocks). None when not even the country is known.
+    pub(super) fn latest_offset(number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, _) = hit_for_number(number, home, t) {
+            return Some(off);
+        }
+        let country = crate::phone_region::errand_destination(number, Some(home))?.country;
+        if let Some(&(_, mins)) = WEST_MOST.iter().find(|(cc, _)| cc.eq_ignore_ascii_case(country)) {
+            return FixedOffset::east_opt(mins * 60);
+        }
+        crate::tz_rules::single_rule(country).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
+    }
+
+    /// The countries of many clocks ([crate::tz_rules::is_multizone]): the
+    /// standard offset, minutes east of UTC, of their zone furthest west,
+    /// where a wall time comes last.
+    const WEST_MOST: &[(&str, i32)] = &[
+        ("us", -600), // Honolulu
+        ("ca", -420), // Whitehorse, Vancouver
+        ("mx", -480), // Tijuana
+        ("br", -300), // Rio Branco
+        ("cl", -360), // Easter Island
+        ("ec", -360), // Galápagos
+        ("gl", -240), // Thule
+        ("pt", -60),  // Azores
+        ("es", 0),    // Canary Islands
+        ("ru", 120),  // Kaliningrad
+        ("ua", 120),  // Kyiv
+        ("cn", 360),  // Urumqi
+        ("id", 420),  // Jakarta
+        ("au", 480),  // Perth
+        ("nz", 720),  // Auckland
+    ];
+
     /// Where the zone data is.
     pub(super) enum Source {
         /// A zoneinfo folder: `zone.tab` and one TZif file per zone.
@@ -5300,8 +5441,18 @@ mod zones {
         Bundle(Vec<u8>),
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// Set by [super::without_system_zones]: [Source::find] finds nothing.
+        pub(super) static NO_SYSTEM_ZONES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     impl Source {
         fn find() -> Option<Self> {
+            #[cfg(test)]
+            if NO_SYSTEM_ZONES.with(std::cell::Cell::get) {
+                return None;
+            }
             let dir = Path::new(ZONEINFO);
             if dir.join("zone.tab").is_file() || dir.join("zone1970.tab").is_file() {
                 return Some(Self::Dir(dir.to_path_buf()));
@@ -6758,10 +6909,37 @@ async fn dial(env: &Env<'_>, id: &str, pick: &Pick) -> Option<Errand> {
     dial_sent(env, id, pick).await.0
 }
 
+/// The call code of an errand not dialed because the time it books is over.
+const TIME_PASSED: &str = "time_passed";
+
+/// Errand `id`, waiting to dial, books a time already over on the shop's
+/// clock (plan §3.5; a bare hour only once both readings are): it is not
+/// dialed, and ends for the owner to decide (`need_owner`, [TIME_PASSED]).
+/// Every dial (a new errand, a scheduled one's time, a redial, "call again")
+/// goes through here. True when it was stopped.
+async fn stop_if_time_passed(env: &Env<'_>, id: &str) -> bool {
+    let Some(e) = env.store.get(id).filter(|e| e.status == QUEUED) else {
+        return false;
+    };
+    let home = home_region(env.rt);
+    let over = e.checklist.as_ref().is_some_and(|c| checklist::time_passed(c, &CallClock::for_number(&e.number, &home), &e.number, &home));
+    if !over {
+        return false;
+    }
+    warn!(errand = id, "errand not dialed: the time it books is over");
+    let w = words(locale::notify_lang());
+    let result = Outcome { outcome: "need_owner".into(), summary: outcome_label(&w, "need_owner").to_string(), ..Default::default() };
+    finish(&env.cb(), env.store, id, result, TIME_PASSED, None).await;
+    true
+}
+
 /// [`dial`], and whether the phone was really asked to dial (false: the
 /// phone busy, the per-minute cap, cancelled before the dial, or the dial
 /// waits behind an earlier call to the number or could not be sent).
 async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, bool) {
+    if stop_if_time_passed(env, id).await {
+        return (env.store.get(id), false);
+    }
     let w = words(locale::notify_lang());
     let label = crate::notify::device_label(&pick.serial);
     let aim = |e: &mut Errand| {
@@ -6975,8 +7153,11 @@ fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
 /// item code in it ([crate::preflight::sanitize_item_answers]) and moves a
 /// value given only for this errand onto the snapshot. `bad_spec` when `spec`
 /// is not a string, is too long, or is not a known code. `spec_mismatch` when
-/// the task's action is not the action the client sent. `need_reference` when
-/// a cancel or a reschedule does not name the booking already made, and only
+/// the task's words clearly name another place or another action than the
+/// spec the client sent ([checklist::clashes]); a guess does not. A booking
+/// number or an original time must read as one ("unknown" does not).
+/// `need_reference` when a cancel or a reschedule does not name the booking
+/// already made, and only
 /// when the owner named the spec (or follows up an errand that had one) or
 /// the kind read was sure; an unsure read goes on the old path instead.
 async fn checklist_for(
@@ -7032,13 +7213,11 @@ async fn checklist_for(
     }
     let home = home_region(env.rt);
     let clock = CallClock::for_number(number, &home);
-    // The client named an action. The task is read again; a different action is refused.
-    if spec_field.is_some() {
-        if let Some(judged) = checklist::kind_of(task, lang).spec {
-            if judged.action != id.action {
-                return Err("spec_mismatch".into());
-            }
-        }
+    // The client named a spec. The task is read again: only words that leave
+    // no doubt (another place named, another action word) refuse it; a read
+    // that is only a guess leaves the owner's pick.
+    if spec_field.is_some() && checklist::clashes(id, task) {
+        return Err("spec_mismatch".into());
     }
     let mut full = crate::preflight::sanitize_item_answers(body.get("answers"));
     if checklist::moves_booking(id) && !checklist::has_reference(task, &full, carried, lang, &clock, number, &home) {
@@ -7660,6 +7839,10 @@ async fn start_scheduled(env: &Env<'_>, id: &str) {
     let Some(e) = started else {
         return;
     };
+    // The time it books passed meanwhile: not dialed, and no "dialing now" notice.
+    if stop_if_time_passed(env, id).await {
+        return;
+    }
     // No AI to carry it: it fails now with that reason (one notice), not after
     // waiting out its window for a phone, and no "dialing now" notice follows.
     if !ai_can_call(env.rt) {
@@ -8075,8 +8258,11 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     // The kind read runs beside the existing look, and only when the setting
     // names a spec. An empty setting does not call the model a second time,
     // and adds no field, so the response stays the one the console already reads.
+    // With a spec turned on, the existing look's model request carries the
+    // task as little as the kind read's does (no birthday, address, id, phone).
+    let minimal = !checklist::open_codes(&setting).is_empty();
     let (v, guess) = tokio::join!(
-        crate::preflight::check_keys(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT),
+        crate::preflight::check_keys_with(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
         checklist::kind_alongside(&state.http, crate::preflight::GEMINI_BASE, &key, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
     );
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
@@ -8151,6 +8337,38 @@ mod tests {
 
     fn plan_notices(id: &str) -> Vec<bool> {
         PLAN_NOTICES.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|x| x.0 == id).map(|x| x.1).collect()
+    }
+
+    /// PR #378 second review P2: a private value repeated in the range of an
+    /// item of this attempt stays out of the backup, as in an earlier
+    /// attempt's; a range without one stays in.
+    #[test]
+    fn a_backup_drops_a_private_value_in_a_range() {
+        let item = |id: &str, share: &str, ty: &str, text: &str| {
+            json!({"id": id, "role": "give", "need": "if_asked", "share": share, "ty": ty, "owner": {"text": text, "norm": text}, "state": "given"})
+        };
+        let mut time = item("time", "normal", "datetime", "明晚七點");
+        time["role"] = json!("request");
+        time["range"] = json!({"text": "備註 SYNTH-ID-7Q4", "norm": null});
+        let mut party = item("party", "normal", "party", "2");
+        party["role"] = json!("request");
+        party["range"] = json!({"text": "2 to 4 people", "norm": null});
+        let raw = serde_json::to_vec(&json!({"errands": [{
+            "id": "e-range", "task": "幫我掛診所", "number": "0223456789", "status": "scheduled", "scheduled_at": "2099-01-01T10:00:00+08:00",
+            "checklist": {"spec": "clinic.book", "attempt": 2, "items": [item("id_number", "each_time", "ref", "SYNTH-ID-7Q4"), time, party],
+                          "past": [{"attempt": 1, "items": [item("name", "normal", "name", "Synth Wang")]}]}
+        }]}))
+        .unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("備註 SYNTH-ID-7Q4"), "the control: the range has it");
+        let kept = backup_copy(&raw).expect("errands");
+        let text = String::from_utf8(kept.clone()).unwrap();
+        assert!(!text.contains("SYNTH-ID-7Q4"), "{text}");
+        let back: Value = serde_json::from_slice(&kept).unwrap();
+        let items = back["errands"][0]["checklist"]["items"].as_array().unwrap();
+        let of = |id: &str| items.iter().find(|i| i["id"] == id).unwrap().clone();
+        assert!(of("time").get("range").is_none(), "{text}");
+        assert_eq!(of("time")["owner"]["text"], "明晚七點", "the owner's own value has no private words: kept");
+        assert_eq!(of("party")["range"]["text"], "2 to 4 people", "the control: a range of no private value stays");
     }
 
     /// A "Redial until answered" errand already dialing.
@@ -8629,6 +8847,82 @@ mod tests {
         assert_eq!(create_with(&env, &base(json!({"place": "restaurant"}))).await.unwrap_err().code, "bad_spec");
         assert_eq!(create_with(&env, &base(json!(12))).await.unwrap_err().code, "bad_spec");
         assert_eq!(create_with(&env, &base(json!("x".repeat(65)))).await.unwrap_err().code, "bad_spec");
+    }
+
+    /// One errand made with the hidden setting `open`, its own Rig: the 400 code, or the snapshot's spec.
+    async fn submitted(open: &str, task: &str, spec: &str, answers: Value, i: i64) -> Result<Option<String>, &'static str> {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = open.into();
+        let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
+        let body = json!({
+            "number": "0223456789", "task": task, "spec": spec, "answers": answers,
+            "serial": "pixel-legacy", "sub_id": 1, "scheduled_at": in_minutes(300 + i),
+        });
+        create_with(&rig.env(phones), &body).await.map(|e| e.checklist.map(|c| c.spec)).map_err(|r| r.code)
+    }
+
+    /// Audits #20, #21: the owner's pick stands against a read that is only
+    /// a guess; words that clearly name another place or action refuse it.
+    #[tokio::test]
+    async fn checklist_submit_keeps_a_pick_unless_the_words_clearly_differ() {
+        let open = "restaurant.book,restaurant.ask,clinic.book";
+        let none = json!({});
+        assert_eq!(submitted(open, "幫我問餐廳的營業時間", "restaurant.ask", none.clone(), 0).await, Ok(Some("restaurant.ask".into())));
+        assert_eq!(submitted(open, "餐廳 明晚七點", "restaurant.ask", none.clone(), 10).await, Ok(Some("restaurant.ask".into())), "no action word: the pick stands");
+        assert_eq!(submitted(open, "幫我訂餐廳 明晚七點 兩位", "clinic.book", none.clone(), 20).await, Err("spec_mismatch"), "another place named");
+        assert_eq!(submitted(open, "幫我問餐廳的營業時間", "restaurant.book", none.clone(), 30).await, Err("spec_mismatch"), "another action said outright");
+        assert_eq!(submitted(open, "幫我訂餐廳 明晚七點 兩位", "restaurant.book", none, 40).await, Ok(Some("restaurant.book".into())));
+    }
+
+    /// Audit #22: an original time or a booking number that does not read
+    /// ("unknown") does not name the booking already made.
+    #[tokio::test]
+    async fn checklist_need_reference_is_not_met_by_words_that_do_not_read() {
+        let open = "restaurant.reschedule";
+        let task = "餐廳訂位改到明晚七點";
+        assert_eq!(submitted(open, task, "restaurant.reschedule", json!({"orig_time": "unknown"}), 0).await, Err("need_reference"));
+        assert_eq!(submitted(open, task, "restaurant.reschedule", json!({"reference_no": "unknown"}), 10).await, Err("need_reference"));
+        assert_eq!(submitted(open, task, "restaurant.reschedule", json!({"orig_time": "今晚六點"}), 20).await, Ok(Some("restaurant.reschedule".into())));
+        assert_eq!(submitted(open, task, "restaurant.reschedule", json!({"reference_no": "AB123"}), 30).await, Ok(Some("restaurant.reschedule".into())));
+    }
+
+    /// Audit #12: where every dial starts, the time the errand books is
+    /// checked. Over (2020-01-02 19:00): a call now, and a scheduled one
+    /// whose time came, are not dialed and end for the owner to decide. A
+    /// time still ahead dials.
+    #[tokio::test]
+    async fn checklist_a_booked_time_already_over_is_not_dialed() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let serial = "pixel-errand-over";
+        let (sink, mut ph) = phone_socket().await;
+        rig.control.register_client(serial.into(), sink).await;
+        let env = rig.env(vec![phone(serial, &[(3, "tw")])]);
+        let over = "幫我訂餐廳 2020-01-02 19:00 兩位";
+        let now = create_with(&env, &json!({"number": "02-2345-6871", "task": over, "spec": "restaurant.book"})).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!((now.status.as_str(), now.call_code.as_str()), (DONE, "time_passed"));
+        assert_eq!(now.result.as_ref().map(|r| r.outcome.as_str()), Some("need_owner"));
+        assert_eq!(next_json(&mut ph, QUIET).await, None, "no place_call");
+
+        let body = json!({"number": "02-2345-6872", "task": over, "spec": "restaurant.book", "serial": serial, "sub_id": 3, "scheduled_at": in_minutes(120)});
+        let sched = create_with(&env, &body).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(sched.status, SCHEDULED);
+        rig.store.update(&sched.id, |e| e.scheduled_at = now_stamp());
+        due(&env).await;
+        let after = rig.store.get(&sched.id).unwrap();
+        assert_eq!((after.status.as_str(), after.call_code.as_str()), (DONE, "time_passed"));
+        assert_eq!(next_json(&mut ph, QUIET).await, None, "no place_call");
+        assert!(!plan_notices(&sched.id).contains(&true), "no 'dialing now' notice");
+
+        // Again by hand: still not dialed.
+        let again = retry_with(&env, &now.id, false).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(again.call_code, "time_passed");
+        assert_eq!(next_json(&mut ph, QUIET).await, None);
+
+        // The control: a time still ahead dials.
+        let ahead = create_with(&env, &json!({"number": "02-2345-6873", "task": "幫我訂餐廳 明晚七點 兩位", "spec": "restaurant.book"})).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(ahead.status, DIALING);
+        assert!(next_json(&mut ph, Duration::from_secs(2)).await.is_some(), "place_call");
     }
 
     #[test]

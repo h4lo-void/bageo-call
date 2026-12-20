@@ -2120,14 +2120,22 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
 /// The model's answer with one key (`Ok(None)`: an answer it could not read);
 /// an error says why there was none, for [crate::gemini_live::key_ring::with_keys]
 /// to tell a key's limit or a refused key from anything else.
-async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
+#[allow(clippy::too_many_arguments)]
+async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> anyhow::Result<Option<Answer>> {
     let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+    // No spec list on this path, so the request is [request_body]. With the
+    // checklist on (`minimal`), the task in it is the one the kind read sends:
+    // without a birthday, an address, an id number or a phone.
+    let body = if minimal {
+        let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+        request_body_for(&redact_for_model(&raw), l, known, lang, &[])
+    } else {
+        request_body_for(task, l, known, lang, &[])
+    };
     let resp = http
         .post(&url)
         .header("x-goog-api-key", key)
-        // Checklist specs are not open on this path (the setting is read by the
-        // next ticket). An empty list is [request_body], so the answer is unchanged.
-        .json(&request_body_for(task, l, known, lang, &[]))
+        .json(&body)
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("preflight request: {}", e.without_url()))?;
@@ -2142,8 +2150,9 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
 
 /// [ask_model] with the first of `keys` that is not resting, on at once to
 /// the next backup key when one reaches its limit or is refused.
-async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
-    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang).await })
+#[allow(clippy::too_many_arguments)]
+async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> Option<Answer> {
+    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang, minimal).await })
         .await
         .ok()
         .flatten()
@@ -2172,6 +2181,15 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
 /// The look described above with the Gemini keys in order (the main key, then
 /// the backup keys: the next one at once when a key reaches its limit or is refused).
 pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration) -> Verdict {
+    check_keys_with(http, base, keys, task, known, lang, limit, false).await
+}
+
+/// [check_keys]; `minimal` (the checklist is on): the task the model reads
+/// has a birthday, an address, an id number and a phone taken out
+/// ([redact_for_model]), as the kind read's does. The local look still reads
+/// the whole task.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_keys_with(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration, minimal: bool) -> Verdict {
     let t0 = Instant::now();
     let l = local_with(task, known);
     let ladder = ladder_of(task, l.kind);
@@ -2188,7 +2206,7 @@ pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, 
     if (settled && !words_wanted) || keys.iter().all(|k| k.trim().is_empty()) {
         return unchecked(l, ladder, "local");
     }
-    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang)).await {
+    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang, minimal)).await {
         Ok(Some(a)) => {
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
@@ -2499,6 +2517,7 @@ pub fn task_gives_phone(task: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -2636,11 +2655,88 @@ mod tests {
         assert!(fastest < Duration::from_millis(100), "fastest {:?}, all {:?}", fastest, runs);
     }
 
+    /// [stand_in] that also keeps every request body it was sent.
+    async fn stand_in_seen(body: String) -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let body = body.clone();
+                let log = Arc::clone(&log);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break;
+                            }
+                        }
+                    }
+                    log.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
+                    let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// Whether the model is asked, apart from how long the look takes
+    /// ([a_clear_request_is_answered_at_once_once_warm]).
     #[tokio::test]
     async fn a_clear_request_never_asks_the_model() {
-        let v = check(&Client::new(), "http://127.0.0.1:1", "key", "訂今晚 7 點 4 位，姓王，0912345678", &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        let (base, seen) = stand_in_seen(gemini_json(r#"{"type":"restaurant","missing":["party"],"note":""}"#)).await;
+        let v = check(&Client::new(), &base, "key", "訂今晚 7 點 4 位，姓王，0912345678", &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
         assert_eq!((v.source, v.missing.is_empty()), ("local", true));
+        assert!(seen.lock().unwrap().is_empty(), "the model was asked");
+        // The control: a request the local look cannot read does reach it.
+        let _ = check(&Client::new(), &base, "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// How long a clear request takes, once the word tables are loaded: the
+    /// first look of a run loads them, and that is not what is timed.
+    #[tokio::test]
+    async fn a_clear_request_is_answered_at_once_once_warm() {
+        let task = "訂今晚 7 點 4 位，姓王，0912345678";
+        let _ = check(&Client::new(), "http://127.0.0.1:1", "key", task, &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        let v = check(&Client::new(), "http://127.0.0.1:1", "key", task, &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        assert_eq!(v.source, "local");
         assert!(v.ms < 250.0, "{}", v.ms);
+    }
+
+    /// With the checklist on, the existing look's model request leaves out
+    /// a birthday, an address and a phone, as the kind read's does; off, it
+    /// is the request it always was.
+    #[tokio::test]
+    async fn checklist_on_the_existing_look_sends_the_least_words() {
+        let task = "Запишите к врачу. Birthday 15 January 1990. Address 99 Other Road. +1 202 555 0199";
+        let answer = gemini_json(r#"{"type":"clinic","missing":[],"note":""}"#);
+        let keys = vec!["key".to_string()];
+        let (base, seen) = stand_in_seen(answer.clone()).await;
+        let v = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, true).await;
+        assert_eq!(v.source, "model");
+        let sent = seen.lock().unwrap().concat();
+        assert!(sent.contains("Запишите"), "the request still goes: {sent}");
+        for private in ["15 January 1990", "99 Other Road", "202 555 0199"] {
+            assert!(!sent.contains(private), "{private} was sent");
+        }
+        let (base, seen) = stand_in_seen(answer).await;
+        let _ = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, false).await;
+        let sent = seen.lock().unwrap().concat();
+        assert!(sent.contains("99 Other Road") && sent.contains("15 January 1990"), "off: the old request, unchanged");
     }
 
     #[tokio::test]
