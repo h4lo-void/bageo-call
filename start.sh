@@ -97,15 +97,17 @@ linux_service() {
     exit 0
   fi
   mkdir -p "$unit_dir"
-  # Quoted paths: systemd accepts them, and a folder name with spaces still works.
+  # A quoted path keeps spaces; "%" is doubled so systemd does not read it as
+  # a specifier. start.sh changes to its own folder itself.
+  unit_root=$(printf '%s' "$root" | sed 's/%/%%/g')
   cat > "$unit" <<EOF
 [Unit]
 Description=Bageo
 
 [Service]
 Type=simple
-WorkingDirectory="$root"
-ExecStart="$root/start.sh" --console --no-browser --no-shortcut
+Environment=BAGEO_SERVICE=1
+ExecStart="$unit_root/start.sh" --console --no-browser --no-shortcut
 Restart=on-failure
 
 [Install]
@@ -153,10 +155,11 @@ esac
 port=${AGENT_PORT:-8787}
 url="http://localhost:$port/"
 
-# The service's own start.sh is the main process (systemd sets INVOCATION_ID).
-# A second ./start.sh must not bind the same port.
+# The service's own start.sh sets BAGEO_SERVICE=1 (INVOCATION_ID is not used:
+# some desktops pass it on to every terminal). A second ./start.sh must not
+# bind the same port.
 if [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 \
-  && [ -z "${INVOCATION_ID:-}" ]; then
+  && [ "${BAGEO_SERVICE:-}" != 1 ]; then
   svc_state=$(systemctl --user is-active bageo 2>/dev/null || true)
   svc_state=$(printf '%s' "$svc_state" | tr -d '[:space:]')
   if [ "$svc_state" = active ] || [ "$svc_state" = activating ]; then
@@ -264,7 +267,7 @@ if [ "$(uname -s)" = Linux ] && [ "$usb_off" -eq 0 ]; then
     fi
     case "$adb_out" in
       *"no permissions"*)
-        say "adb says no permissions: add a udev rule and join the plugdev group, then log in again (Debian/Ubuntu: sudo apt install android-sdk-platform-tools-common and sudo usermod -aG plugdev; Fedora/Arch: install android-udev or add a udev rule, and join plugdev or adbusers)."
+        say "adb says no permissions: add a udev rule and join the plugdev group, then log in again (Debian/Ubuntu: sudo apt install android-sdk-platform-tools-common and sudo usermod -aG plugdev \$USER; Fedora/Arch: install android-udev or add a udev rule, and join plugdev or adbusers)."
         ;;
     esac
   fi
