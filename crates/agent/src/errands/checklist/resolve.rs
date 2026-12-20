@@ -515,6 +515,13 @@ mod tests {
         let en = redacted("Birthday 15 January 1990. Book a table");
         assert!(!en.contains("15 January 1990"), "{en}");
         assert!(en.contains("Book a table"), "{en}");
+        // 誕生日 holds 生日; the Japanese word and its particle must still reach the date.
+        let ja = redacted("私の誕生日は1990年1月15日です、予約お願い");
+        assert!(!ja.contains("1990") && !ja.contains("15日"), "{ja}");
+        assert!(ja.contains("予約"), "{ja}");
+        let ko = redacted("제 생일은 1990년 1월 15일이에요, 예약해 주세요");
+        assert!(!ko.contains("1990"), "{ko}");
+        assert!(ko.contains("예약"), "{ko}");
     }
 
     #[test]
@@ -577,6 +584,10 @@ mod tests {
         let en = guess("Don't cancel the restaurant reservation", "en");
         assert_eq!(pair(en), Some(("restaurant", "ask")));
         assert_ne!(en.spec.map(|s| s.action), Some("book"));
+        for (task, lang) in [("Please do not cancel the restaurant booking", "en"), ("レストランの予約をキャンセルしないで", "ja")] {
+            let g = guess(task, lang);
+            assert_eq!(pair(g), Some(("restaurant", "ask")), "{task} {:?}", pair(g));
+        }
     }
 
     #[test]
@@ -588,7 +599,7 @@ mod tests {
 
     #[tokio::test]
     async fn checklist_kind_of_account_and_complaint_variants_override_the_model() {
-        for task in ["Check my balance", "Transfer money to my account", "Freeze my card", "I'd like to complain about the restaurant", "I have a complaint about the restaurant", "meu saldo"] {
+        for task in ["Check my balance", "Transfer money to my account", "Freeze my card", "I'd like to complain about the restaurant", "I have a complaint about the restaurant", "meu saldo", "銀行にお金を振り込んで"] {
             let g = ask(task, 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await;
             assert_eq!(g.spec, None, "{task}");
             assert!(!g.sure, "{task}");
