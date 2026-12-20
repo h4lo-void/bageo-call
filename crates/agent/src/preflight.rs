@@ -2432,7 +2432,7 @@ pub fn opening(lang: Lang) -> &'static str {
 /// The answers a request carries, kept: known keys only, one clean line each.
 pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     let keys: Vec<&str> = KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]).collect();
-    sanitize_with(v, &keys, ANSWERS_MAX)
+    sanitize_with(v, &keys, ANSWERS_MAX, false)
 }
 
 /// [sanitize_answers] for an errand that takes a checklist snapshot: every
@@ -2446,7 +2446,7 @@ pub fn sanitize_item_answers(v: Option<&Value>) -> BTreeMap<String, String> {
             keys.push(key);
         }
     }
-    sanitize_with(v, &keys, ITEM_ANSWERS_MAX)
+    sanitize_with(v, &keys, ITEM_ANSWERS_MAX, true)
 }
 
 /// True when a value given only for this errand (address, birthday, id
@@ -2472,7 +2472,10 @@ fn each_time_key(key: &str) -> bool {
     crate::errands::checklist::each_time_ids().iter().any(|id| id == key)
 }
 
-fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize) -> BTreeMap<String, String> {
+/// `whole_each_time`: the checklist path, where a value given only for this
+/// errand is kept whole or not at all. The old path cuts every answer at the
+/// limit, `address` included, as it always has.
+fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize, whole_each_time: bool) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(map) = v.and_then(Value::as_object) else {
         return out;
@@ -2483,7 +2486,7 @@ fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize) -> BTreeMap<Stri
             Some(Value::Number(n)) => n.to_string(),
             _ => continue,
         };
-        let value = if each_time_key(key) {
+        let value = if whole_each_time && each_time_key(key) {
             // Kept whole up to the grapheme limit. A longer one is empty here;
             // the checklist path has already refused it ([each_time_too_long]).
             let line = crate::errands::prompt_safe(&raw, usize::MAX);
@@ -3082,6 +3085,19 @@ mod tests {
         assert!(each_time_too_long(Some(&json!({"address": "a".repeat(81)}))));
         assert!(sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).get("address").is_none());
         assert!(!each_time_too_long(Some(&json!({"party": "a".repeat(81)}))), "a normal answer is not this check");
+    }
+
+    /// The old path is unchanged: an address from a client without the
+    /// checklist is cut at the limit as before, not dropped.
+    #[test]
+    fn checklist_old_path_still_cuts_a_long_address() {
+        let long = "a".repeat(81);
+        let old = sanitize_answers(Some(&json!({"address": long})));
+        assert_eq!(old.get("address").map(String::as_str), Some("a".repeat(80).as_str()));
+        let mark = "e\u{0301}".repeat(80);
+        let old = sanitize_answers(Some(&json!({"address": mark})));
+        assert_eq!(old.get("address").map(|s| s.chars().count()), Some(80), "the old cut counts characters, as it did");
+        assert!(sanitize_item_answers(Some(&json!({"address": long}))).get("address").is_none());
     }
 
     #[test]
