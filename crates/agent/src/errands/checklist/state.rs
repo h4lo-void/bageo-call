@@ -279,15 +279,16 @@ impl ItemState {
 
     /// Payment terms they said. Other terms than the ones the owner answered
     /// take the answer away: the owner is asked again. The same terms said
-    /// another way ([same_terms]) keep it; a mention without an amount after
-    /// one with an amount is other terms.
+    /// another way ([same_terms]) keep it, and keep the words that said them
+    /// whole (when to pay, a refund); a mention without an amount after one
+    /// with an amount is other terms.
     fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
         let same = self.theirs.as_ref().is_some_and(|t| same_terms(t, &terms));
         if !same {
             self.clear_deposit_reply();
         }
         let terms = match self.theirs.take() {
-            Some(old) if same && amount_of(&terms).is_none() => old,
+            Some(old) if same => old,
             _ => terms,
         };
         self.hear(terms, quote, seq);
@@ -751,7 +752,28 @@ pub(super) fn same_terms(heard: &Val, again: &Val) -> bool {
         }
         _ => false,
     };
-    amount && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
+    // When to pay: a later mention that says it otherwise ("今天付款", then
+    // "明天中午前付款"), or says it where the first did not, is new terms; one
+    // that does not say it again leaves it as it was.
+    let when_same = match (pay_when_of(heard), pay_when_of(again)) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(a), Some(b)) => a == b,
+    };
+    amount && when_same && !super::evidence::new_kind_of_terms(&heard.text, &again.text)
+}
+
+/// When payment terms say to pay ([super::evidence::pay_when]), None when they do not.
+fn pay_when_of(terms: &Val) -> Option<Vec<&str>> {
+    let when: Vec<&str> = terms.norm.get("when")?.as_array()?.iter().filter_map(Value::as_str).collect();
+    (!when.is_empty()).then_some(when)
+}
+
+/// Payment terms the owner can decide on (plan §14.0 question 2): how much
+/// and by when are said. Without either they are not asked: the AI asks
+/// them first, and an answer to such terms decides nothing.
+pub fn terms_complete(terms: &Val) -> bool {
+    cents_of(terms).is_some() && pay_when_of(terms).is_some()
 }
 
 /// The owner's answer to payment terms is a yes.

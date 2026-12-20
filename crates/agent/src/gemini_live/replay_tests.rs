@@ -1445,7 +1445,7 @@ async fn checklist_replay_ask_second_question_waits_its_turn() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let mut steps = checklist_asked("Any allergies?", "Any allergies?", "allergy");
-    steps.push(Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "A 500 yen deposit is needed. OK?", "item": "deposit" }))));
+    steps.push(Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "Will there be children?", "item": "kids_detail" }))));
     steps.push(Step::Await("toolResponse", 2));
     let fake = Fake::start(vec![steps]).await;
     let root = checklist_root();
@@ -1593,7 +1593,7 @@ async fn checklist_replay_ask_deposit_on_the_terms_just_said() {
         Step::Send(out_text("好的，我幫您確認一下")),
         Step::Send(turn_complete()),
         Step::AwaitSignal(owner_said),
-        Step::Send(in_text("不好意思，剛剛看錯了，要訂金1000元，而且要全額預付，取消收取消費")),
+        Step::Send(in_text("不好意思，剛剛看錯了，要訂金1000元，明天中午前全額預付，取消收取消費")),
         Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "訂金改了，可以嗎？", "item": "deposit" }))),
         Step::Await("toolResponse", 2),
     ]])
@@ -1640,13 +1640,13 @@ async fn checklist_replay_ask_deposit_terms_change_while_asked() {
         Step::Await("clientContent", 1),
         Step::Send(model_audio(400)),
         Step::Send(turn_complete()),
-        Step::Send(in_text("要先付訂金500元")),
+        Step::Send(in_text("要先付訂金500元，今天下午五點前匯款")),
         Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "訂金500元可以嗎？", "item": "deposit" }))),
         Step::Await("toolResponse", 1),
         Step::Send(model_audio(200)),
         Step::Send(out_text("好的，我幫您確認一下")),
         Step::Send(turn_complete()),
-        Step::Send(in_text("不好意思，是1000元，要全額預付")),
+        Step::Send(in_text("不好意思，是1000元，今天下午五點前要全額預付")),
         Step::Send(model_audio(200)),
         Step::Send(out_text("好的，請稍等")),
         Step::Send(turn_complete()),
@@ -1745,6 +1745,130 @@ async fn checklist_replay_ask_same_other_question_is_one() {
     assert!(second_sent, "{questions:?}");
     assert_eq!(questions.len(), 2, "{questions:?}");
     assert!(questions[1].0.contains("wine"), "{questions:?}");
+}
+
+/// #380 review P3: the same question without an item asked again before the
+/// first was shown to the owner (the page open, not polled yet) is that one,
+/// and its answer waits for the same proof; so is one the same as a question
+/// waiting in line. One question each reaches the owner.
+#[tokio::test]
+async fn checklist_replay_delivery_same_other_before_it_reached_the_owner_is_one() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("要不要包廂？")),
+        Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "要包廂嗎？", "item": "other" }))),
+        Step::Pause(300),
+        Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "要包廂嗎？", "item": "other" }))),
+        Step::Await("toolResponse", 2),
+    ]])
+    .await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-dup2");
+    store.live_view("replay-dup2", 0).unwrap();
+    let call = Call::start(errand_opts(&store, "replay-dup2"));
+    assert!(wait_until(|| store.replay_questions("replay-dup2").len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let before = fake.count(0, "toolResponse");
+    assert!(store.live_view("replay-dup2", 0).unwrap()["question"]["id"].is_string());
+    let both = wait_until(|| fake.count(0, "toolResponse") == 2).await;
+    store.replay_on_call("replay-dup2");
+    assert_eq!(crate::errands::say(&store, "replay-dup2", "要", Some("q1")), Ok(()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let questions = store.replay_questions("replay-dup2");
+    let (r, force) = call.hang_up().await;
+    report("checklist_delivery_dup_other", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    let resps = fake.of(0, "toolResponse");
+    eprintln!("REPLAY checklist_delivery_dup_other before={before} questions={questions:?} resps={resps:?}");
+    assert_eq!(before, 0, "nothing before the proof: {resps:?}");
+    assert!(both, "{resps:?}");
+    for resp in &resps {
+        assert_eq!(resp["toolResponse"]["functionResponses"][0]["response"]["sent"], true, "{resp}");
+    }
+    assert_eq!(questions.len(), 1, "one question: {questions:?}");
+
+    // The same as a question waiting in line.
+    let mut steps = checklist_asked("要不要加點甜點？", "要不要加點甜點？", "other");
+    steps.push(Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "Can we bring our own wine?", "item": "other" }))));
+    steps.push(Step::Await("toolResponse", 2));
+    steps.push(Step::Send(tool_call("a3", crate::errands::ASK_OWNER, json!({ "question": "Can we bring our own wine?", "item": "other" }))));
+    steps.push(Step::Pause(1500));
+    let fake = Fake::start(vec![steps]).await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-dup3");
+    store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    let call = Call::start(errand_opts(&store, "replay-dup3"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let waiting = fake.count(0, "toolResponse");
+    store.replay_on_call("replay-dup3");
+    assert_eq!(crate::errands::say(&store, "replay-dup3", "不用", Some("q1")), Ok(()));
+    let third = wait_until(|| fake.count(0, "toolResponse") == 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let questions = store.replay_questions("replay-dup3");
+    let (r, force) = call.hang_up().await;
+    report("checklist_delivery_dup_queued", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    let resps = fake.of(0, "toolResponse");
+    eprintln!("REPLAY checklist_delivery_dup_queued waiting={waiting} questions={questions:?} resps={resps:?}");
+    assert_eq!(waiting, 2, "the same as one in line waits for it: {resps:?}");
+    assert!(third, "{resps:?}");
+    assert_eq!(resps[2]["toolResponse"]["functionResponses"][0]["response"]["sent"], true, "{resps:?}");
+    assert_eq!(questions.len(), 2, "{questions:?}");
+}
+
+/// #380 review P0, through a live call: the owner answers the deposit
+/// question just as they change the amount (their words on the line, their
+/// turn not read yet): the answer holds for nothing and "可以" never reaches
+/// the model as the answer; the owner is asked about the new terms.
+#[tokio::test]
+async fn checklist_replay_ask_deposit_answer_before_new_terms_are_read() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("要先付訂金500元，今天下午五點前匯款")),
+        Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "訂金500元可以嗎？", "item": "deposit" }))),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("好的，我幫您確認一下")),
+        Step::Send(turn_complete()),
+        Step::Send(in_text("不好意思，訂金改成800元，今天下午五點前匯款")),
+        Step::Pause(2500),
+    ]])
+    .await;
+    let root = checklist_root();
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-deposit3");
+    store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    let call = Call::start(errand_opts(&store, "replay-deposit3"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    store.replay_on_call("replay-deposit3");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let said = crate::errands::say(&store, "replay-deposit3", "可以", Some("q1"));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let state = crate::errands::replay_checklist_state(&store, "replay-deposit3", "deposit");
+    let questions = store.replay_questions("replay-deposit3");
+    let notes: Vec<String> = fake.of(0, "clientContent").iter().map(cc_text).collect();
+    let (r, force) = call.hang_up().await;
+    report("checklist_ask_deposit_unread", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    let resps = fake.of(0, "toolResponse");
+    eprintln!("REPLAY checklist_ask_deposit_unread said={said:?} state={state:?} questions={questions:?} resps={resps:?} notes={notes:?}");
+    assert_ne!(state, Some("decided"), "{questions:?}");
+    for resp in &resps {
+        assert_ne!(resp["toolResponse"]["functionResponses"][0]["response"]["answer"], "可以", "{resp}");
+    }
+    assert!(!notes.iter().any(|n| n.contains("\"answer\":\"可以\"") || n.contains("\"answer\": \"可以\"")), "{notes:?}");
 }
 
 /// After the AI's turn (plan §5.6), through a live call: the AI checking

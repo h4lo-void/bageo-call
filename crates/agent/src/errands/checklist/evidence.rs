@@ -63,7 +63,7 @@
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::core_pack::words::closing::EXTRA_NEGATIONS;
 use crate::core_pack::words::errand_cues::{
@@ -1266,6 +1266,15 @@ const TERM_KINDS: &[&[&str]] = &[
         "não reembolsável",
         "nao reembolsavel",
         "sem reembolso",
+        "不退還",
+        "不退还",
+        "不予退還",
+        "不予退还",
+    ],
+    // A refund or a free cancellation ("refundable" inside "non-refundable" is that one's).
+    &[
+        "refundable", "fully refundable", "free cancellation", "full refund", "可退", "可以退", "全額退", "全额退", "退還", "退还", "返金可", "返金します", "환불 가능",
+        "reembolsable", "remboursable", "erstattbar", "rückerstattbar", "reembolsável", "reembolsavel",
     ],
 ];
 
@@ -1285,10 +1294,159 @@ fn adds_to_terms(text: &str) -> bool {
     !spans_of(&low, TERMS_MORE.iter().copied().chain(TERM_KINDS.iter().flat_map(|k| k.iter().copied()))).is_empty()
 }
 
-/// `again` names a kind of payment term `agreed` did not.
+/// How their payment terms say to pay: a transfer, a link, cash.
+const PAY_WAYS: &[&[&str]] = &[
+    &[
+        "bank transfer", "wire transfer", "transfer", "wire", "匯款", "汇款", "轉帳", "转账", "振込", "振り込み", "송금", "계좌이체", "transferencia", "virement", "überweisung",
+        "überweisen", "transferência", "pix",
+    ],
+    &["payment link", "link", "連結", "链接", "鏈接", "リンク", "링크", "enlace", "lien", "zahlungslink"],
+    &["cash", "現金", "现金", "현금", "efectivo", "espèces", "especes", "bargeld", "in bar", "dinheiro"],
+];
+
+/// `again` names a kind of payment term `agreed` did not: how much is paid
+/// (in full), a fee, a card, a refund or none; or it says to pay another way
+/// than `agreed` said ("a link", then "a bank transfer"). A way to pay named
+/// where none was is no new term.
 pub(super) fn new_kind_of_terms(agreed: &str, again: &str) -> bool {
     let (a, b) = (norm_text(agreed), norm_text(again));
-    TERM_KINDS.iter().any(|kind| spans_of(&a, kind.iter().copied()).is_empty() && !spans_of(&b, kind.iter().copied()).is_empty())
+    let (ka, kb) = (kinds_in(&a, TERM_KINDS), kinds_in(&b, TERM_KINDS));
+    let (wa, wb) = (kinds_in(&a, PAY_WAYS), kinds_in(&b, PAY_WAYS));
+    kb.iter().any(|k| !ka.contains(k)) || (!wa.is_empty() && wb.iter().any(|w| !wa.contains(w)))
+}
+
+/// The kinds of `kinds` named in `low` ([norm_text]). A word inside a longer
+/// word of another kind is that one's: "refundable" in "non-refundable",
+/// "可退" in "不可退", "tomorrow" in "the day after tomorrow".
+fn kinds_in(low: &str, kinds: &[&[&'static str]]) -> Vec<usize> {
+    let found: Vec<(usize, (usize, usize))> = kinds.iter().enumerate().flat_map(|(k, words)| spans_of(low, words.iter().copied()).into_iter().map(move |s| (k, s))).collect();
+    let mut out: Vec<usize> = found
+        .iter()
+        .filter(|(k, (s, e))| !found.iter().any(|(k2, (s2, e2))| k2 != k && s2 <= s && e <= e2 && e2 - s2 > e - s))
+        .map(|(k, _)| *k)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// When to pay, by kind of word ([pay_when]).
+const WHEN_KINDS: &[&[&str]] = &[
+    &["right now", "right away", "immediately", "now", "馬上", "马上", "立刻", "立即", "現在", "现在", "今すぐ", "すぐに", "지금", "바로", "ahora", "maintenant", "tout de suite", "sofort", "jetzt", "agora", "imediatamente"],
+    &["today", "今天", "今日", "本日", "오늘", "hoy", "aujourd'hui", "heute", "hoje"],
+    &["tonight", "今晚", "今夜", "오늘 밤", "esta noche", "ce soir", "heute abend"],
+    &["tomorrow", "明天", "明日", "내일", "mañana", "demain", "morgen", "amanhã", "amanha"],
+    &["day after tomorrow", "後天", "后天", "明後日", "あさって", "모레", "pasado mañana", "après-demain", "apres-demain", "übermorgen", "depois de amanhã"],
+    &["noon", "midday", "中午", "正午", "お昼", "昼", "정오", "mediodía", "mediodia", "midi", "mittag", "meio-dia"],
+    &["morning", "上午", "早上", "午前", "오전", "matin", "vormittag"],
+    &["afternoon", "下午", "午後", "오후", "tarde", "après-midi", "apres-midi", "nachmittag"],
+    &["evening", "晚上", "傍晚", "夕方", "저녁", "soir", "abend", "noite"],
+    &[
+        "on arrival", "upon arrival", "when you arrive", "before you arrive", "before arrival", "到店", "來店", "来店", "入店", "到場", "到场", "ご来店", "도착", "방문 시", "al llegar",
+        "a la llegada", "à l'arrivée", "a l'arrivee", "bei ankunft", "na chegada", "ao chegar",
+    ],
+    &["after the call", "after this call", "通話後", "通话后", "掛電話後", "挂电话后", "電話の後", "통화 후", "después de la llamada", "après l'appel", "nach dem anruf", "depois da ligação"],
+    &["deadline", "期限", "截止", "締め切り", "締切", "마감", "plazo", "délai", "frist", "prazo"],
+    &["within", "以內", "以内", "之內", "之内", "小時內", "小时内", "天內", "天内", "이내", "dentro de", "innerhalb"],
+];
+
+/// What makes a part of payment terms about when to pay: a payment word, or
+/// a word for a deadline ("以前", "by", "までに").
+const PAY_PART_WORDS: &[&str] = &[
+    "付", "繳", "缴", "支払", "払", "訂金", "定金", "订金", "deposit", "prepay", "prepaid", "due", "預付", "预付", "前金", "手付", "内金", "예약금", "보증금", "arrhes", "acompte",
+    "anzahlung", "sinal", "depósito", "deposito", "以前", "之前", "前", "by", "before", "until", "までに", "まで", "전까지", "까지", "antes", "hasta", "avant", "bis", "vor", "até",
+];
+
+/// After a number, a unit of the time to pay by: a clock ("12點", "5 pm",
+/// "17:00", "19h", "5시"), hours or days ("24小時", "3 days").
+const PAY_TIME_UNITS: &[(&str, &[&str])] = &[
+    ("h", &["小時", "小时", "hours", "hour", "hrs", "時間", "시간", "horas", "hora", "heures", "heure", "stunden", "stunde"]),
+    ("d", &["天", "日", "days", "day", "일", "días", "dias", "día", "dia", "jours", "jour", "tage", "tag"]),
+    ("c", &["點", "点", "時", "时", ":", "am", "pm", "a.m", "p.m", "o'clock", "uhr", "h", "시"]),
+];
+
+/// When their payment terms say to pay, as kinds of words and times ("d1",
+/// "12c"), sorted: read in the parts that are about paying ([PAY_PART_WORDS]),
+/// so the booking's own day and time are not taken for it. Empty: they did
+/// not say.
+pub(super) fn pay_when(text: &str, lang: Lang) -> Vec<String> {
+    let low = norm_text(text);
+    let mut out: Vec<String> = Vec::new();
+    for q in clauses(&low) {
+        let part = &low[q.s..q.e];
+        if spans_of(part, PAY_PART_WORDS.iter().copied()).is_empty() && kinds_in(part, &WHEN_KINDS[9..]).is_empty() {
+            continue;
+        }
+        out.extend(kinds_in(part, WHEN_KINDS).into_iter().map(|k| format!("w{k}")));
+        for n in nums_at(part, lang) {
+            let rest = part[n.e..].trim_start();
+            // The longest unit that follows: "hours" before "h".
+            let unit = PAY_TIME_UNITS.iter().find(|(_, units)| units.iter().any(|u| rest.starts_with(u) && !rest[u.len()..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() && u.chars().all(|x| x.is_ascii_alphabetic()))));
+            if let Some((tag, _)) = unit {
+                out.push(format!("{}{tag}", n.v));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Payment terms read from `text`: the amount and currency
+/// ([parse::parse_value]) and when to pay ([pay_when], `when`).
+pub(super) fn terms_norm(text: &str, lang: Lang) -> Value {
+    let money = |t: &str| Some(parse::parse_value(ValueType::Money, t, lang, &NEUTRAL).norm).filter(|n| n.get("amount").and_then(Value::as_str).is_some_and(|a| !a.trim().is_empty()));
+    // Their words name more numbers than the amount ("500元，24小時內付清"): the
+    // last number by a money word (a later one corrects an earlier one: "500元
+    // … 改成800元"), else the last part with one amount and no time to pay.
+    let no_time = |t: &str| !pay_when(t, lang).iter().any(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    let mut norm = money(text)
+        .or_else(|| money_near(text).map(|a| json!({ "amount": a })))
+        .or_else(|| text.split(['，', '。', ',', ';', '；', '、']).rev().filter(|t| no_time(t)).find_map(money))
+        .unwrap_or(Value::Null);
+    with_when(&mut norm, text, lang);
+    norm
+}
+
+/// Money words right after an amount ("500元", "50 dollars") or right before it ("$50").
+const MONEY_AFTER: &[&str] = &["元", "塊", "块", "圓", "円", "원", "dollars", "dollar", "bucks", "euros", "euro", "yen", "pesos", "reais", "francs", "usd", "eur", "jpy", "twd"];
+const MONEY_BEFORE: &[&str] = &["$", "€", "£", "¥", "￥", "₩"];
+
+/// The last amount next to a money word in `text`, digits only ("50", "1500").
+fn money_near(text: &str) -> Option<String> {
+    let low = norm_text(text);
+    let c: Vec<char> = low.chars().collect();
+    let mut last = None;
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i < c.len() && (c[i].is_ascii_digit() || (matches!(c[i], ',' | '.') && c.get(i + 1).is_some_and(char::is_ascii_digit))) {
+            i += 1;
+        }
+        let after: String = c[i..].iter().collect::<String>().trim_start().to_string();
+        let before: String = c[..s].iter().collect::<String>().trim_end().to_string();
+        let ends_word = |w: &str| after.strip_prefix(w).is_some_and(|rest| !rest.chars().next().is_some_and(|x| x.is_ascii_alphabetic()));
+        if MONEY_AFTER.iter().any(|w| ends_word(w)) || MONEY_BEFORE.iter().any(|w| before.ends_with(w)) {
+            last = Some(c[s..i].iter().filter(|ch| **ch != ',').collect::<String>());
+        }
+    }
+    last
+}
+
+/// `norm` with when to pay as `text` says it; unchanged when it does not.
+fn with_when(norm: &mut Value, text: &str, lang: Lang) {
+    let when = pay_when(text, lang);
+    if when.is_empty() {
+        return;
+    }
+    if !norm.is_object() {
+        *norm = json!({});
+    }
+    norm["when"] = json!(when);
 }
 
 /// §14.0: a whole commitment said alone ("Confirmed.", "Yes confirmed",
@@ -2108,8 +2266,12 @@ impl Walk {
         }
         let Some(before) = c.item("deposit").and_then(|d| d.theirs.clone()) else { return false };
         let own = parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm;
-        let norm = if own.get("amount").and_then(Value::as_str).is_some_and(|a| !a.trim().is_empty()) { own } else { before.norm };
+        let mut norm = if own.get("amount").and_then(Value::as_str).is_some_and(|a| !a.trim().is_empty()) { own } else { before.norm };
         let joined = format!("{} {}", before.text.trim(), text.trim());
+        if let Some(o) = norm.as_object_mut() {
+            o.remove("when");
+        }
+        with_when(&mut norm, &joined, self.lang);
         c.deposit_terms(Val { text: joined, norm }, text, seq);
         true
     }
@@ -2126,7 +2288,7 @@ impl Walk {
             }
             return false;
         }
-        let terms = k.deposit.then(|| Val { text: text.trim().to_string(), norm: parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm });
+        let terms = k.deposit.then(|| Val { text: text.trim().to_string(), norm: terms_norm(text, self.lang) });
         // The terms the owner said yes to, said again after the AI took them up, are no new condition;
         // another amount, none read, or a new kind of term (in full, a fee, a card) is.
         let fresh = more || terms.as_ref().is_some_and(|t| !(terms_taken && self.paid.as_ref().is_some_and(|p| same_terms(p, t))));

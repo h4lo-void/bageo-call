@@ -118,13 +118,20 @@ pub fn after_ai_turn(c: &mut Checklist, their: &str, ai: &str, theirs_all: &str,
     }
     // The AI asking them for a detail that is the owner's to give; not a
     // turn that answers it or says the owner's value ("…お電話番号は0912…です"),
-    // gives the owner's name ("お名前はワンと申します"), nor one that says it
-    // is checking with the owner ("let me ask Wang for a callback number").
-    let checking = says_any(ai, &checks);
+    // gives the owner's name ("お名前はワンと申します"), nor a part that says it
+    // is checking with the owner ("let me ask Wang for a callback number"), or
+    // the one a check right after it is about ("王先生需要兒童椅嗎？我再問一下").
+    // A check in another part keeps no ask quiet: "Let me check. Can I get a
+    // contact number?" still asks them for the owner's number.
+    let checking: Vec<bool> = parts.iter().map(|(part, _)| says_any(part, &checks)).collect();
     for (id, _) in &gives {
-        if checking
-            || seen.role_swap.contains(id)
-            || !parts.iter().any(|(part, _)| says_any(part, &ask_phrases(id, cx.lang)) && !gives_in(part))
+        let asks = ask_phrases(id, cx.lang);
+        let asked_here = |k: usize, part: &str| {
+            let checked_after = checking.get(k + 1).copied().unwrap_or(false) && !parts.get(k + 1).is_some_and(|(next, _)| says_any(next, &asks));
+            says_any(part, &asks) && !gives_in(part) && !checking[k] && !checked_after
+        };
+        if seen.role_swap.contains(id)
+            || !parts.iter().enumerate().any(|(k, (part, _))| asked_here(k, part))
             || answers_in(&parts, &answer_phrases(id, cx.lang), &[])
             || says_value(c, id, ai)
         {
@@ -450,6 +457,9 @@ mod tests {
             (Lang::ZhTw, "", "請問您貴姓？", ROLE_SWAP),
             (Lang::En, "", "Can I get a contact number?", ROLE_SWAP),
             (Lang::Ja, "", "お名前はなんですか", ROLE_SWAP),
+            // A check in another part of the turn keeps no ask quiet (#380 review P1).
+            (Lang::En, "", "Let me check. Can I get a contact number?", ROLE_SWAP),
+            (Lang::Ja, "", "確認します。お名前はなんですか", ROLE_SWAP),
         ];
         for (lang, their, ai, code) in warned {
             let mut c = book(Some("0912345678"));

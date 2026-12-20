@@ -7153,6 +7153,10 @@ pub async fn run_session(
     // An errand's checklist: questions the program asked the owner itself
     // (its key, the item), with their own notes (plan §5.4).
     let mut ask_program: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // An errand's ask_owner calls the same as a question not yet shown to the
+    // owner (sent and waiting for proof, or in line): no second question. They
+    // are answered with that one's news (its key: their keys and call ids).
+    let mut ask_alias: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -7815,6 +7819,7 @@ pub async fn run_session(
                             tool_open.clear();
                             tool_bg.clear();
                         }
+                        ask_alias.clear();
                         tool_answer_at = None;
                         // The new socket has no reply under way: nothing of the old one's
                         // turn is still streaming, muted, being cut or held back.
@@ -9301,11 +9306,26 @@ pub async fn run_session(
                                             // asked twice, one behind another waits its turn.
                                             let route = e.checklist_ask(&call.args);
                                             // A question without an item the same as one with the
-                                            // owner now is that one, not a second one in line.
-                                            let same_other = matches!(route.as_ref(), Some(crate::errands::checklist::AskRoute::Queued { item, .. }) if item == "other")
-                                                && ask_questions.iter()
-                                                    .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
-                                                    .any(|(_, q)| crate::errands::same_question(q, &question));
+                                            // owner now, or one sent and not yet shown to them, or
+                                            // one in line, is that one, not a second one in line.
+                                            let dup_of = if matches!(route.as_ref(), Some(crate::errands::checklist::AskRoute::Queued { item, .. }) if item == "other") {
+                                                ask_questions.iter()
+                                                    .filter(|(k, _)| ask_waiting.contains(*k))
+                                                    .find(|(_, q)| crate::errands::same_question(q, &question))
+                                                    .map(|(k, _)| k.clone())
+                                            } else {
+                                                None
+                                            };
+                                            if let Some(first) = dup_of.as_ref().filter(|k| ask_not_delivered.contains(*k)) {
+                                                // Its answer waits for that one's proof that the owner has it (plan §5.5).
+                                                model_turn_pending = true;
+                                                reply_clock.disarm();
+                                                tool_open.insert(key.clone());
+                                                ask_alias.entry(first.clone()).or_default().push((key.clone(), call.id.clone()));
+                                                info!("Gemini Live toolCall serial={serial} name={} id={key} — the same as {first}, not yet with the owner: one question", call.name);
+                                                continue;
+                                            }
+                                            let same_other = dup_of.is_some();
                                             let at_once = match route.as_ref() {
                                                 _ if same_other => None,
                                                 Some(crate::errands::checklist::AskRoute::Answer(a)) => Some((a.response.clone(), true)),
@@ -11459,6 +11479,15 @@ pub async fn run_session(
                         if gen != live_gen || !ask_waiting.contains(&key) {
                             continue;
                         }
+                        // The same question asked again before this one was with the owner: its news too.
+                        for (dup_key, dup_id) in ask_alias.remove(&key).unwrap_or_default() {
+                            if tool_open.remove(&dup_key) {
+                                let msg = crate::errands::ask_response(&dup_id, crate::errands::ask_sent_response(), true);
+                                if let Err(e) = send_text_before_deadline(&mut sink, msg.to_string(), tokio::time::Instant::now() + API_SEND_TIMEOUT, "gemini toolResponse send").await {
+                                    warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}");
+                                }
+                            }
+                        }
                         ask_told = false;
                         ask_note_owed = true;
                         // The program's own question is with the owner now: the AI may say so (plan §5.4).
@@ -11502,6 +11531,15 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                // The same question asked again that never reached the owner: that one's answer is its too.
+                for (dup_key, dup_id) in ask_alias.remove(&done.key).unwrap_or_default() {
+                    if done.gen == live_gen && tool_open.remove(&dup_key) {
+                        let msg = crate::errands::ask_response(&dup_id, done.response.clone(), true);
+                        if let Err(e) = send_text_before_deadline(&mut sink, msg.to_string(), tokio::time::Instant::now() + API_SEND_TIMEOUT, "gemini toolResponse send").await {
+                            warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}");
+                        }
+                    }
+                }
                 let open = if done.blocking {
                     tool_open.remove(&done.key)
                 } else {

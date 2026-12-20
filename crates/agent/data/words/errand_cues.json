@@ -929,13 +929,55 @@
     "value": [
       ["zh-TW", ["卡號", "信用卡號", "信用卡號碼", "卡片號碼", "安全碼", "背面三碼", "卡片有效期", "銀行帳號", "匯款帳號", "轉帳帳號", "帳戶號碼"]],
       ["zh-CN", ["卡号", "信用卡号", "银行卡号", "卡片号码", "安全码", "背面三位", "卡片有效期", "银行账号", "汇款账号", "转账账号", "账户号码"]],
-      ["en", ["card number", "credit card number", "card details", "cvv", "cvc", "security code", "expiry date", "expiration date", "bank account", "account number", "routing number", "iban", "sort code"]],
+      ["en", ["card number", "credit card number", "card details", "cvv", "cvc", "security code", "bank account", "account number", "routing number", "iban", "sort code"]],
       ["ja", ["カード番号", "クレジットカード番号", "セキュリティコード", "カードの有効期限", "口座番号", "銀行口座"]],
       ["ko", ["카드 번호", "카드번호", "카드 유효기간", "보안 코드", "계좌번호", "계좌 번호"]],
-      ["es", ["número de tarjeta", "numero de tarjeta", "código de seguridad", "codigo de seguridad", "fecha de caducidad", "número de cuenta", "numero de cuenta", "cuenta bancaria"]],
-      ["fr", ["numéro de carte", "numero de carte", "cryptogramme", "date d'expiration", "numéro de compte", "numero de compte", "coordonnées bancaires", "coordonnees bancaires"]],
-      ["de", ["kartennummer", "prüfnummer", "ablaufdatum", "kontonummer", "bankverbindung"]],
+      ["es", ["número de tarjeta", "numero de tarjeta", "código de seguridad", "codigo de seguridad", "número de cuenta", "numero de cuenta", "cuenta bancaria"]],
+      ["fr", ["numéro de carte", "numero de carte", "cryptogramme", "numéro de compte", "numero de compte", "coordonnées bancaires", "coordonnees bancaires"]],
+      ["de", ["kartennummer", "prüfnummer", "kontonummer", "bankverbindung"]],
       ["pt", ["número do cartão", "numero do cartao", "código de segurança", "codigo de seguranca", "validade do cartão", "número da conta", "numero da conta", "dados bancários", "dados bancarios"]]
+    ]
+  },
+  "BLOCKED_EXPIRY_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["有效期限", "有效期", "到期日"]],
+      ["zh-CN", ["有效期", "到期日"]],
+      ["en", ["expiry date", "expiration date", "expiry", "expire", "expires", "valid until", "valid thru"]],
+      ["ja", ["有効期限"]],
+      ["ko", ["유효기간", "만료일"]],
+      ["es", ["fecha de caducidad", "fecha de vencimiento", "caducidad", "vencimiento"]],
+      ["fr", ["date d'expiration", "date de validité", "date de validite"]],
+      ["de", ["ablaufdatum", "gültig bis", "gueltig bis"]],
+      ["pt", ["data de validade", "validade", "vencimento"]]
+    ]
+  },
+  "CARD_CONTEXT_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["信用卡", "金融卡", "簽帳卡", "卡片", "刷卡"]],
+      ["zh-CN", ["信用卡", "银行卡", "借记卡", "卡片", "刷卡"]],
+      ["en", ["card", "credit", "debit", "visa", "mastercard", "amex"]],
+      ["ja", ["カード"]],
+      ["ko", ["카드"]],
+      ["es", ["tarjeta"]],
+      ["fr", ["carte"]],
+      ["de", ["karte", "kreditkarte"]],
+      ["pt", ["cartão", "cartao"]]
+    ]
+  },
+  "GIFT_CARD_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["禮券", "禮物卡", "禮品卡", "餐券", "兌換券", "儲值卡"]],
+      ["zh-CN", ["礼券", "礼物卡", "礼品卡", "餐券", "兑换券", "储值卡"]],
+      ["en", ["gift card", "giftcard", "gift voucher", "gift certificate", "voucher", "coupon", "loyalty card", "membership card"]],
+      ["ja", ["ギフトカード", "ギフト券", "商品券", "クーポン", "ポイントカード"]],
+      ["ko", ["기프트카드", "기프트 카드", "상품권", "쿠폰", "멤버십 카드"]],
+      ["es", ["tarjeta regalo", "tarjeta de regalo", "vale", "cupón", "cupon"]],
+      ["fr", ["carte cadeau", "carte-cadeau", "bon d'achat", "bon cadeau", "carte de fidélité"]],
+      ["de", ["geschenkkarte", "gutschein", "kundenkarte"]],
+      ["pt", ["cartão-presente", "cartão presente", "vale-presente", "cupom"]]
     ]
   },
   "BLOCKED_CODE_PHRASES": {
