@@ -369,7 +369,8 @@ pub enum LocalPhone {
 /// Missing keys use the plan's defaults: [IdAsked] from [asks_owner_id],
 /// deposit rare, name form as set, local phone no, and no optional adds.
 /// `derived` is true when no checklist object was applied (missing, not an
-/// object, or a schema newer than this program). `schema` is 0 in that case.
+/// object, schema 0, or a schema newer than this program). `schema` is 0 in
+/// that case.
 /// A places file has no separate version; the caller that picked `region`
 /// knows which pack it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,9 +387,9 @@ pub struct ChecklistOverlay {
 
 /// The checklist overlay for `place` in `region`, for a later `resolve`.
 ///
-/// Unknown enum values drop that key. A `schema` newer than this program, or
-/// a checklist that is not an object, drops the whole section. With no
-/// checklist, or a key left out, `id_asked` comes from [asks_owner_id]
+/// Unknown enum values drop that key. A `schema` of 0, a schema newer than
+/// this program, or a checklist that is not an object, drops the whole
+/// section. With no checklist, or a key left out, `id_asked` comes from [asks_owner_id]
 /// (`usually` when that is true, otherwise `never`). A missing `schema` on an
 /// otherwise readable object is still applied (the checker will not ship it).
 ///
@@ -414,6 +415,9 @@ pub fn overlay_of(region: Option<&Region>, place: &str) -> ChecklistOverlay {
     match obj.get("schema") {
         None => {}
         Some(v) => match v.as_u64() {
+            // 0 is the "section unused" marker, not a schema this program applies.
+            // The checker already rejects it. A newer schema is the same drop.
+            Some(0) => return out,
             Some(s) if s > u64::from(bageo_packs::errand_spec::SCHEMA) => return out,
             Some(_) => {}
             None => return out,
@@ -1461,6 +1465,29 @@ mod tests {
         // Clinic `usually` is stored as the value. This ticket writes no reminder text.
         let clinic = region_of("clinic", Some(serde_json::json!({"schema": 1, "id_asked": "usually"})), false);
         assert_eq!(overlay_of(Some(&clinic), "clinic").id_asked, IdAsked::Usually);
+    }
+
+    /// Schema 0 is the unused marker, not a version to apply. The checker
+    /// rejects it; the reader drops the section and keeps the derivation.
+    #[test]
+    fn checklist_overlay_schema_zero_drops_the_section() {
+        let zero = region_of("restaurant", Some(serde_json::json!({"schema": 0, "deposit": "common"})), false);
+        let o = overlay_of(Some(&zero), "restaurant");
+        assert!(o.derived && o.schema == 0);
+        assert_eq!(o.deposit, DepositHabit::Rare);
+        assert_eq!(o.id_asked, IdAsked::Never);
+        assert_eq!(o.name_form, NameForm::AsSet);
+        assert!(o.optional_add.is_empty());
+
+        let derived = region_of(
+            "clinic",
+            Some(serde_json::json!({"schema": 0, "deposit": "common", "id_asked": "never"})),
+            true,
+        );
+        let o = overlay_of(Some(&derived), "clinic");
+        assert!(o.derived && o.schema == 0);
+        assert_eq!(o.id_asked, IdAsked::Usually);
+        assert_eq!(o.deposit, DepositHabit::Rare);
     }
 
     #[test]
