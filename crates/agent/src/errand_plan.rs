@@ -975,21 +975,35 @@ pub fn when_label(lang: Lang, at: NaiveDateTime, now: NaiveDateTime) -> String {
             let m = EN_M[mo as usize - 1];
             if other_year { format!("{w}, {m} {d}, {y}, {hm}") } else { format!("{w}, {m} {d}, {hm}") }
         }
-        Lang::Ext(e) => ext_when_label(e, at),
+        Lang::Ext(e) => ext_when_label(e, at, other_year),
     }
 }
 
 /// A scheduled time for a language beyond the nine. Notifications already
 /// write a date with [crate::locale::date_time] from that language's `dt_fmt`.
-/// Use it when the pack has one that is not the English format. With none
-/// (no pack, or the English format left in place), write `2027-01-04 08:00`:
-/// digits only, so an Arabic notice is not "Mon, Jan 4".
-fn ext_when_label(e: crate::locale::Ext, at: NaiveDateTime) -> String {
-    let own = crate::locales_store::current().words(e).is_some_and(|w| w.dt_fmt != crate::locale::words(Lang::En).dt_fmt);
+/// Use it when the pack has one that is not the English format, names no
+/// weekday or month (chrono writes those in English), and shows the year
+/// when the time is in another year. Otherwise write `2027-01-04 08:00`:
+/// digits and the year, so an Arabic notice is not "Mon, Jan 4" and a time
+/// next January does not read as this January.
+fn ext_when_label(e: crate::locale::Ext, at: NaiveDateTime, other_year: bool) -> String {
+    let own = crate::locales_store::current().words(e).is_some_and(|w| {
+        w.dt_fmt != crate::locale::words(Lang::En).dt_fmt && !names_in_english(&w.dt_fmt) && (!other_year || has_year(&w.dt_fmt))
+    });
     if own {
         return crate::locale::date_time(Lang::Ext(e), &at);
     }
     format!("{:04}-{:02}-{:02} {:02}:{:02}", at.year(), at.month(), at.day(), at.hour(), at.minute())
+}
+
+fn has_year(fmt: &str) -> bool {
+    ["%Y", "%y", "%G", "%g", "%F", "%D"].iter().any(|d| fmt.contains(d))
+}
+
+/// A chrono format that writes a weekday, a month name or AM/PM, which
+/// chrono only has in English.
+fn names_in_english(fmt: &str) -> bool {
+    ["%a", "%A", "%b", "%B", "%h", "%p", "%P", "%c", "%r"].iter().any(|d| fmt.contains(d))
 }
 
 /// [when_label] of an RFC 3339 stamp, in the local zone; empty when unreadable.
@@ -1586,6 +1600,35 @@ mod tests {
         assert_eq!(label, crate::locale::date_time(it, &t));
         assert_eq!(label, "04.01.2027 08:00");
         assert!(!label.contains("Mon") && !label.contains("Jan"), "{label}");
+    }
+
+    /// A pack format with no year: kept in the same year, but a time in
+    /// another year reads with its year. A format that names a weekday or a
+    /// month (English in chrono) is not used.
+    #[test]
+    fn an_extra_language_date_keeps_the_year_and_no_english_names() {
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                crate::locales_store::testing::use_builtin();
+            }
+        }
+        let _back = Back;
+        let version = crate::locales_store::builtin().version + 1;
+        let it = Lang::Ext(crate::locale::Ext::from_code("it").unwrap());
+        crate::locales_store::testing::use_gz(&crate::locales_store::testing::gz(version, |v| {
+            v["langs"]["it"]["notify"]["formats"]["dt_fmt"] = serde_json::json!("%-d/%-m, %H:%M");
+        }));
+        let same = when_label(it, at(2026, 12, 24, 8, 0), at(2026, 11, 28, 10, 0));
+        assert_eq!(same, "24/12, 08:00");
+        let next = when_label(it, at(2027, 1, 4, 8, 0), at(2026, 12, 20, 10, 0));
+        assert_eq!(next, "2027-01-04 08:00");
+        crate::locales_store::testing::use_gz(&crate::locales_store::testing::gz(version + 1, |v| {
+            v["langs"]["it"]["notify"]["formats"]["dt_fmt"] = serde_json::json!("%a %d %b %Y, %H:%M");
+        }));
+        let named = when_label(it, at(2027, 1, 4, 8, 0), at(2026, 11, 28, 10, 0));
+        assert_eq!(named, "2027-01-04 08:00");
+        assert!(!named.contains("Mon") && !named.contains("Jan"), "{named}");
     }
 
     /// Replacing a language pack drops the previous lines. The old `Box::leak`
