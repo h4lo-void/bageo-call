@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "이 종류는 아직 쓸 수 없어요. 다시 고르거나 다시 쓰세요.",
     "er_err_spec_mismatch": "내용이 고른 종류와 달라요. 다시 고르세요.",
     "er_err_need_reference": "취소나 시간 변경은 예약 번호나 원래 시간이 필요해요. 적어 주세요.",
-    "er_err_need_ampm": "시간을 하나 고르세요."
+    "er_err_need_ampm": "시간을 하나 고르세요.",
+    "er_pre_time_new": "이번 시간",
+    "er_pre_time_orig": "원래 시간",
+    "er_pre_pop_id": "번호를 비우면 나중에 본인 확인을 부탁합니다.",
+    "er_err_answer_too_long": "너무 깁니다. 줄여 주세요.",
+    "er_err_stale": "내용이 바뀌었습니다. 「전화 걸기」를 다시 누르세요."
   }
 }

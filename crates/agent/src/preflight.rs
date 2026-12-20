@@ -2449,6 +2449,29 @@ pub fn sanitize_item_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     sanitize_with(v, &keys, ITEM_ANSWERS_MAX)
 }
 
+/// True when a value given only for this errand (address, birthday, id
+/// number) is longer than [ANSWER_MAX_CHARS] graphemes after it is cleaned.
+/// The checklist path refuses that request. It does not cut the tail.
+pub fn each_time_too_long(v: Option<&Value>) -> bool {
+    let Some(map) = v.and_then(Value::as_object) else {
+        return false;
+    };
+    for id in crate::errands::checklist::each_time_ids() {
+        let Some(Value::String(s)) = map.get(&id) else {
+            continue;
+        };
+        let line = crate::errands::prompt_safe(s, usize::MAX);
+        if crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
+            return true;
+        }
+    }
+    false
+}
+
+fn each_time_key(key: &str) -> bool {
+    crate::errands::checklist::each_time_ids().iter().any(|id| id == key)
+}
+
 fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(map) = v.and_then(Value::as_object) else {
@@ -2460,8 +2483,19 @@ fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize) -> BTreeMap<Stri
             Some(Value::Number(n)) => n.to_string(),
             _ => continue,
         };
-        let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
-        let value = crate::errands::prompt_safe(&raw, max);
+        let value = if each_time_key(key) {
+            // Kept whole up to the grapheme limit. A longer one is empty here;
+            // the checklist path has already refused it ([each_time_too_long]).
+            let line = crate::errands::prompt_safe(&raw, usize::MAX);
+            if line.is_empty() || crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
+                String::new()
+            } else {
+                line
+            }
+        } else {
+            let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
+            crate::errands::prompt_safe(&raw, max)
+        };
         if !value.is_empty() && out.len() < most {
             out.insert(key.to_string(), value);
         }
@@ -3034,6 +3068,20 @@ mod tests {
             assert!(all.contains_key(key), "{key}");
         }
         assert!(!sanitize_item_answers(Some(&json!({"evil": "x"}))).contains_key("evil"));
+    }
+
+    /// A private value is counted in graphemes. Past the limit it is not cut
+    /// down to 80 characters; the caller refuses it. At the limit it is kept whole.
+    #[test]
+    fn checklist_each_time_is_counted_in_graphemes_and_not_cut() {
+        let mark = "e\u{0301}".repeat(80);
+        assert_eq!(mark.chars().count(), 160);
+        assert!(!each_time_too_long(Some(&json!({"address": mark}))));
+        let kept = sanitize_item_answers(Some(&json!({"address": mark})));
+        assert_eq!(kept.get("address").map(String::as_str), Some(mark.as_str()));
+        assert!(each_time_too_long(Some(&json!({"address": "a".repeat(81)}))));
+        assert!(sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).get("address").is_none());
+        assert!(!each_time_too_long(Some(&json!({"party": "a".repeat(81)}))), "a normal answer is not this check");
     }
 
     #[test]

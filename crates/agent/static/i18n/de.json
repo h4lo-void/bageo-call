@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "Diese Art gibt es noch nicht. Wähl eine andere oder schreib es neu.",
     "er_err_spec_mismatch": "Das passt nicht zur gewählten Art. Wähl noch einmal.",
     "er_err_need_reference": "Zum Absagen oder Verschieben brauchst du die Buchungsnummer oder die ursprüngliche Zeit.",
-    "er_err_need_ampm": "Wähl eine Uhrzeit."
+    "er_err_need_ampm": "Wähl eine Uhrzeit.",
+    "er_pre_time_new": "Diese Uhrzeit",
+    "er_pre_time_orig": "Ursprüngliche Uhrzeit",
+    "er_pre_pop_id": "Ohne Nummer prüft die Praxis das später mit dir.",
+    "er_err_answer_too_long": "Zu lang. Bitte kürzer.",
+    "er_err_stale": "Das hat sich geändert. Drück noch einmal auf „Anruf starten“."
   }
 }

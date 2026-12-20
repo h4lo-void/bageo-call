@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "这类还不能用，请改选或重写。",
     "er_err_spec_mismatch": "和选的不一样，请改选。",
     "er_err_need_reference": "取消或改时间要有订位编号或原来的时间，请补上。",
-    "er_err_need_ampm": "请先选一个时间。"
+    "er_err_need_ampm": "请先选一个时间。",
+    "er_pre_time_new": "选这次的时间",
+    "er_pre_time_orig": "选原来的时间",
+    "er_pre_pop_id": "证件号不填，请院方之后核对。",
+    "er_err_answer_too_long": "太长了，请缩短。",
+    "er_err_stale": "内容改了，请再按一次「开始打」。"
   }
 }

@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "この種類はまだ使えません。選び直すか、書き直してください。",
     "er_err_spec_mismatch": "内容と選んだ種類が違います。選び直してください。",
     "er_err_need_reference": "キャンセルや変更には、予約番号か元の時間が必要です。足してください。",
-    "er_err_need_ampm": "時間を一つ選んでください。"
+    "er_err_need_ampm": "時間を一つ選んでください。",
+    "er_pre_time_new": "今回の時間",
+    "er_pre_time_orig": "元の時間",
+    "er_pre_pop_id": "番号を空にすると、あとで本人確認を頼みます。",
+    "er_err_answer_too_long": "長すぎます。短くしてください。",
+    "er_err_stale": "内容が変わりました。「発信する」をもう一度押してください。"
   }
 }

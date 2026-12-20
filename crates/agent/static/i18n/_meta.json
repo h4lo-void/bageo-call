@@ -9267,7 +9267,7 @@
     "placeholders": []
   },
   "er_pre_pop_b": {
-    "where": "One line in that window. Skipping is the default; the value is not saved. English: Skip, and you'll be asked if they bring it up.",
+    "where": "One line in that window when it does not ask for a medical id number. Skipping is the default; the value is not saved. English: Skip, and you'll be asked if they bring it up.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9308,6 +9308,31 @@
   },
   "er_err_need_ampm": {
     "where": "Error on the dial-before card when a time had no morning or evening and the owner has not picked one. English: Pick a time first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_new": {
+    "where": "Label above the two times for the time being booked, when that hour had no morning or evening. Distinct from the original booking's time. English: Pick this time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_orig": {
+    "where": "Label above the two times for the booking already made, when that hour had no morning or evening. English: Pick the original time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_id": {
+    "where": "One line in the small window when it asks for a medical id number. Skipping does not ask the owner again; the clinic checks it with them later. English: Skip the ID. The clinic checks it with you later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_answer_too_long": {
+    "where": "Shown under a field when what was typed is longer than Bageo keeps. The extra is not cut off. English: Too long. Shorten it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_stale": {
+    "where": "Error when the number, task, identity, line or schedule changed after the questions were asked. The owner starts again. English: That changed. Press Start the call again.",
     "who": "the owner",
     "placeholders": []
   }

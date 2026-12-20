@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "Ce type n'est pas encore disponible. Choisissez-en un autre ou réécrivez-le.",
     "er_err_spec_mismatch": "Cela ne correspond pas au type choisi. Choisissez à nouveau.",
     "er_err_need_reference": "Pour annuler ou changer l'heure, ajoutez le numéro de réservation ou l'heure d'origine.",
-    "er_err_need_ampm": "Choisissez une heure."
+    "er_err_need_ampm": "Choisissez une heure.",
+    "er_pre_time_new": "Cette heure",
+    "er_pre_time_orig": "Heure d'origine",
+    "er_pre_pop_id": "Sans le numéro, l'établissement le vérifie avec vous plus tard.",
+    "er_err_answer_too_long": "C'est trop long. Raccourcissez.",
+    "er_err_stale": "Ça a changé. Appuyez encore sur « Lancer l'appel »."
   }
 }

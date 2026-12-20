@@ -1787,6 +1787,11 @@
     "er_err_bad_spec": "Este tipo aún no está. Elige otro o escríbelo de nuevo.",
     "er_err_spec_mismatch": "No coincide con lo que elegiste. Elige de nuevo.",
     "er_err_need_reference": "Para cancelar o cambiar la hora, añade el número de reserva o la hora original.",
-    "er_err_need_ampm": "Elige una hora."
+    "er_err_need_ampm": "Elige una hora.",
+    "er_pre_time_new": "Esta hora",
+    "er_pre_time_orig": "Hora original",
+    "er_pre_pop_id": "Si no pones el documento, la clínica lo comprueba contigo después.",
+    "er_err_answer_too_long": "Es demasiado largo. Acórtalo.",
+    "er_err_stale": "Eso cambió. Pulsa «Llamar» otra vez."
   }
 }
