@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "place": "transport",
+  "actions": {
+    "book": {
+      "add": [
+        {"id": "pickup_place", "role": "request", "need": "before_dial", "order": 2},
+        {"id": "dropoff_place", "role": "request", "need": "before_dial", "order": 3},
+        {"id": "party", "role": "give", "need": "if_asked"},
+        {"id": "phone", "role": "give", "need": "before_dial", "order": 4},
+        {"id": "name", "role": "give", "need": "if_asked"},
+        {"id": "kids_detail", "role": "give", "need": "if_asked"}
+      ],
+      "accept_add": [["pickup_place"]]
+    },
+    "reschedule": {"add": [{"id": "pickup_place", "role": "give", "need": "if_asked"}]},
+    "cancel": {},
+    "ask": {}
+  }
+}

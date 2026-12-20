@@ -218,7 +218,7 @@ pub struct MergedDone {
 
 /// SHA-256 of [content_digest] for the specs shipped with this version.
 /// A change to `data/errands` must update `items.json`'s `version` and this.
-pub const SPEC_DIGEST: &str = "a0ef7ae46b39611a6311d3b1b9a5bfeae9e4f771be60ad13bd9429e75f42ac0c";
+pub const SPEC_DIGEST: &str = "acff738416042cce4c46645f05c95a8610411310e37dcbc889e81fe94b3995d5";
 
 /// The checked source tree: ready to be written as the three tables.
 #[derive(Debug, Clone, PartialEq)]
@@ -983,5 +983,75 @@ mod tests {
                 std::fs::copy(ent.path(), dest.join(sub).join(ent.file_name())).unwrap();
             }
         }
+    }
+
+    /// Hotel, transport, home_service and repair: every action the plan gives
+    /// that place merges, including the replacements and the report accept rule.
+    #[test]
+    fn batch_b_kinds_merge_every_action() {
+        let tree = tree();
+        for place in ["hotel", "transport", "home_service", "repair"] {
+            let want = actions_of(place).unwrap();
+            let kind = &tree.kinds[place];
+            let actions = kind["actions"].as_object().unwrap();
+            assert_eq!(actions.len(), want.len(), "{place}");
+            for action in want {
+                assert!(actions.contains_key(*action), "{place} missing {action}");
+                let merged = merge_spec(&tree.actions[*action], &actions[*action]);
+                assert!(merged.is_ok(), "{place}.{action}: {merged:?}");
+            }
+        }
+
+        let hotel = tree.kinds["hotel"]["actions"].as_object().unwrap();
+        let (items, done) = merge_spec(&tree.actions["book"], &hotel["book"]).unwrap();
+        assert!(items.iter().all(|i| i.id != "time"));
+        let checkin = items.iter().find(|i| i.id == "checkin_out").unwrap();
+        assert_eq!((checkin.role.as_str(), checkin.need.as_str(), checkin.order), ("request", "before_dial", 1));
+        let guests = items.iter().find(|i| i.id == "guests").unwrap();
+        assert_eq!((guests.role.as_str(), guests.need.as_str(), guests.order), ("request", "before_dial", 2));
+        let room = items.iter().find(|i| i.id == "room_type").unwrap();
+        assert_eq!((room.role.as_str(), room.need.as_str()), ("give", "if_asked"));
+        assert_eq!(items.iter().find(|i| i.id == "name").unwrap().order, 3);
+        assert_eq!(items.iter().find(|i| i.id == "phone").unwrap().order, 4);
+        assert_eq!(items.iter().find(|i| i.id == "email").unwrap().need, "if_asked");
+        assert!(done.accept.iter().any(|g| g == &["checkin_out".to_string()]));
+        assert!(done.accept.iter().any(|g| g == &["guests".to_string()]));
+        let (items, done) = merge_spec(&tree.actions["reschedule"], &hotel["reschedule"]).unwrap();
+        assert!(items.iter().all(|i| i.id != "time"));
+        assert_eq!(items.iter().find(|i| i.id == "checkin_out").unwrap().order, 2);
+        assert!(done.accept.iter().any(|g| g.iter().any(|id| id == "checkin_out")));
+
+        let transport = tree.kinds["transport"]["actions"].as_object().unwrap();
+        let (items, done) = merge_spec(&tree.actions["book"], &transport["book"]).unwrap();
+        let pickup = items.iter().find(|i| i.id == "pickup_place").unwrap();
+        assert_eq!((pickup.role.as_str(), pickup.need.as_str(), pickup.order), ("request", "before_dial", 2));
+        let dropoff = items.iter().find(|i| i.id == "dropoff_place").unwrap();
+        assert_eq!((dropoff.role.as_str(), dropoff.need.as_str(), dropoff.order), ("request", "before_dial", 3));
+        assert_eq!(items.iter().find(|i| i.id == "party").unwrap().need, "if_asked");
+        assert_eq!(items.iter().find(|i| i.id == "phone").unwrap().order, 4);
+        assert!(done.accept.iter().any(|g| g == &["pickup_place".to_string()]));
+        let (items, _) = merge_spec(&tree.actions["reschedule"], &transport["reschedule"]).unwrap();
+        let pickup = items.iter().find(|i| i.id == "pickup_place").unwrap();
+        assert_eq!((pickup.role.as_str(), pickup.need.as_str()), ("give", "if_asked"));
+
+        let home = tree.kinds["home_service"]["actions"].as_object().unwrap();
+        let (items, done) = merge_spec(&tree.actions["book"], &home["book"]).unwrap();
+        assert_eq!(items.iter().find(|i| i.id == "item").unwrap().order, 2);
+        let address = items.iter().find(|i| i.id == "address").unwrap();
+        assert_eq!((address.role.as_str(), address.need.as_str(), address.order), ("give", "before_dial", 3));
+        assert_eq!(items.iter().find(|i| i.id == "floor_elevator").unwrap().need, "if_asked");
+        assert!(done.accept.iter().any(|g| g == &["item".to_string()]));
+        let (items, _) = merge_spec(&tree.actions["reschedule"], &home["reschedule"]).unwrap();
+        assert_eq!(items.iter().find(|i| i.id == "address").unwrap().need, "if_asked");
+
+        let repair = tree.kinds["repair"]["actions"].as_object().unwrap();
+        assert!(!repair.contains_key("book"));
+        let (items, done) = merge_spec(&tree.actions["report"], &repair["report"]).unwrap();
+        let plate = items.iter().find(|i| i.id == "vehicle_plate").unwrap();
+        assert_eq!((plate.role.as_str(), plate.need.as_str()), ("give", "if_asked"));
+        assert!(done.accept.iter().any(|g| g == &["item".to_string()]));
+        assert!(done.accept.iter().any(|g| g == &["time".to_string()]));
+        assert_eq!(done.or_heard, ["next_step".to_string()]);
+        assert!(done.calendar);
     }
 }
