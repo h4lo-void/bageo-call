@@ -2,21 +2,42 @@
   "ACCEPT_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["幫您訂好了", "已經幫您訂上", "位子訂好了", "訂位完成了", "已經幫您留好", "可以", "沒問題", "幫您取消了", "已經取消了", "取消好了", "幫您留好了"]],
-      ["zh-CN", ["帮您订好了", "已经帮您订上", "位子订好了", "预订好了", "已经订好了", "可以", "没问题", "帮您取消了", "已经取消了", "取消好了", "帮您留好了"]],
-      ["en", ["you're all set", "youre all set", "you're booked", "youre booked", "i've booked you", "ive booked you", "i have you down for", "reservation is confirmed", "no problem", "of course", "absolutely", "we can do that", "that works", "that's fine", "has been cancelled", "has been canceled", "i've cancelled", "i've canceled", "i'll hold it for you", "i've put it aside", "set aside for you"]],
-      ["ja", ["ご予約を承りました", "ご予約をお取りいたしました", "予約をお取りしました", "お席をご用意できます", "予約完了です", "問題ございません", "問題ありません", "お取りできます", "可能です", "キャンセルいたしました", "キャンセルしました", "お取り置きしました", "お取り置きいたしました"]],
-      ["ko", ["예약해 드렸습니다", "예약됐어요", "예약 완료됐습니다", "자리 잡아 드렸습니다", "예약 넣어 드렸습니다", "가능합니다", "가능해요", "문제없습니다", "문제없어요", "취소해 드렸습니다", "취소됐습니다", "취소되었습니다", "보관해 드렸습니다"]],
-      ["es", ["queda confirmada", "la reserva está confirmada", "la reserva esta confirmada", "se la dejo confirmada", "mesa queda reservada", "por supuesto", "claro que sí", "podemos", "queda cancelada", "está cancelada", "se lo aparto", "se lo guardo", "queda apartado"]],
-      ["fr", ["je confirme votre réservation", "je confirme votre reservation", "votre table est réservée", "votre table est reservee", "la table est réservée", "c'est bien réservé", "pas de problème", "pas de souci", "aucun problème", "bien sûr", "c'est possible", "c'est annulé", "est annulée", "je vous le mets de côté", "je vous le garde"]],
-      ["de", ["der tisch ist reserviert", "ich habe den tisch reserviert", "die reservierung steht", "sie sind eingetragen", "ich habe sie eingetragen", "kein problem", "das geht", "geht klar", "selbstverständlich", "ist storniert", "habe storniert", "lege ich zurück", "ist zurückgelegt"]],
-      ["pt", ["está reservado", "esta reservado", "a reserva está confirmada", "a reserva esta confirmada", "a mesa fica reservada", "já reservei a mesa", "ja reservei a mesa", "sem problema", "com certeza", "claro que sim", "pode sim", "está cancelada", "foi cancelada", "fica separado", "deixo separado"]],
-      ["ar", ["تم الحجز", "تم تأكيد الحجز", "حجزت لك", "حجزنا لك", "ممكن", "أكيد", "لا مشكلة", "تم الإلغاء", "ألغيت الحجز"]],
-      ["ru", ["забронировал", "забронировала", "забронировали", "бронь подтверждена", "записал вас", "записала вас", "без проблем", "конечно", "можно", "отменил", "отменила", "отменили", "бронь отменена", "отложил для вас", "отложила для вас"]],
-      ["th", ["ได้ครับ", "ได้ค่ะ", "ได้เลย", "จองให้แล้ว", "จองเรียบร้อย", "ไม่มีปัญหา", "ยกเลิกให้แล้ว", "ยกเลิกเรียบร้อย", "เก็บไว้ให้แล้ว"]],
-      ["hi", ["बुक हो गया", "बुकिंग हो गई", "टेबल बुक कर दी", "हो जाएगा", "बिल्कुल", "कोई दिक्कत नहीं", "कन्फर्म है", "कैंसल कर दिया", "रद्द कर दिया", "अलग रख दिया"]],
-      ["vi", ["đã đặt", "đặt được rồi", "đặt cho anh rồi", "đặt cho chị rồi", "được ạ", "dạ được", "không vấn đề gì", "đã hủy", "hủy rồi", "đã giữ", "giữ cho anh rồi", "giữ cho chị rồi"]],
-      ["id", ["sudah saya pesankan", "sudah dipesan", "reservasinya sudah", "bisa", "boleh", "tidak masalah", "sudah dibatalkan", "sudah saya batalkan", "sudah saya simpan"]]
+      ["zh-TW", ["幫您訂好了", "已經幫您訂上", "位子訂好了", "訂位完成了", "已經幫您留好", "幫您留位了", "沒問題"]],
+      ["zh-CN", ["帮您订好了", "已经帮您订上", "位子订好了", "预订好了", "已经订好了", "帮您留位了", "没问题"]],
+      ["en", ["you're all set", "youre all set", "you're booked", "youre booked", "i've booked you", "ive booked you", "i have you down for", "reservation is confirmed", "no problem", "of course", "absolutely", "we can do that", "that works", "that's fine"]],
+      ["ja", ["ご予約を承りました", "ご予約をお取りいたしました", "予約をお取りしました", "お席をご用意できます", "予約完了です", "問題ございません", "問題ありません", "お取りできます", "可能です"]],
+      ["ko", ["예약해 드렸습니다", "예약됐어요", "예약 완료됐습니다", "자리 잡아 드렸습니다", "예약 넣어 드렸습니다", "가능합니다", "가능해요", "문제없습니다", "문제없어요"]],
+      ["es", ["queda confirmada", "la reserva está confirmada", "la reserva esta confirmada", "se la dejo confirmada", "mesa queda reservada", "por supuesto", "claro que sí"]],
+      ["fr", ["je confirme votre réservation", "je confirme votre reservation", "votre table est réservée", "votre table est reservee", "la table est réservée", "c'est bien réservé", "pas de problème", "pas de souci", "aucun problème", "bien sûr", "c'est possible"]],
+      ["de", ["der tisch ist reserviert", "ich habe den tisch reserviert", "die reservierung steht", "sie sind eingetragen", "ich habe sie eingetragen", "kein problem", "das geht", "geht klar", "selbstverständlich"]],
+      ["pt", ["está reservado", "esta reservado", "a reserva está confirmada", "a reserva esta confirmada", "a mesa fica reservada", "já reservei a mesa", "ja reservei a mesa", "sem problema", "com certeza", "claro que sim", "pode sim"]],
+      ["ar", ["حجزك المؤكد", "حجزك الموكد", "الحجز المؤكد", "الحجز الموكد"]],
+      ["ru", ["забронировала вам столик", "забронировали вам столик", "забронировали стол", "забронировала столик"]],
+      ["hi", ["confirm hai", "confirmed", "बुक कर देता हूँ", "बुक कर देता हूं", "टेबल बुक कर देता"]],
+      ["vi", ["đã đặt bàn", "da dat ban"]],
+      ["id", ["reservasi sudah terkonfirmasi", "reservasi anda terkonfirmasi", "reservasinya terkonfirmasi"]],
+      ["it", ["tutto prenotato", "è prenotato", "e prenotato", "la prenotazione è confermata", "la prenotazione e confermata"]]
+    ]
+  },
+  "ACCEPT_CONTEXT_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["好", "好的", "可以", "ok"]],
+      ["zh-CN", ["好", "好的", "可以", "ok"]],
+      ["en", ["all set", "perfect", "noted", "okay", "ok", "yes", "sure", "certainly"]],
+      ["ja", ["かしこまりました", "承知しました", "大丈夫です", "はい"]],
+      ["ko", ["알겠습니다", "네", "괜찮아요"]],
+      ["es", ["perfecto", "vale", "claro", "anotado", "sin problema", "hecho", "sí"]],
+      ["fr", ["c'est noté", "c'est note", "c'est bon", "parfait", "d'accord", "oui"]],
+      ["de", ["ist notiert", "alles klar", "passt", "gerne", "notiert", "ja"]],
+      ["pt", ["beleza", "certo", "perfeito", "anotado", "tá bom", "ta bom", "pode deixar", "sim"]],
+      ["ar", ["بالتأكيد", "ممتاز", "حتما", "نعم", "تمام", "حاضر", "ماشي", "مؤكد", "موكد"]],
+      ["ru", ["хорошо", "отлично", "конечно", "да"]],
+      ["th", ["เรียบร้อย", "ได้ครับ", "ได้ค่ะ"]],
+      ["hi", ["ho jayega", "हो जायेगा", "हो जाएगा", "haan", "हाँ", "theek hai", "ठीक है", "bilkul", "done", "ji"]],
+      ["vi", ["vâng", "dạ"]],
+      ["id", ["sudah kami catat", "sudah dicatat", "bisa", "siap", "oke"]],
+      ["it", ["va bene", "perfetto", "certo", "benissimo"]]
     ]
   },
   "ACCOUNT_ACTION_WORDS": {
@@ -99,6 +120,26 @@
       ["id", ["batalkan reservasi"]]
     ]
   },
+  "CANCEL_DONE_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["幫您取消了", "已經取消了", "取消好了", "幫您取消好了", "已經幫您取消"]],
+      ["zh-CN", ["帮您取消了", "已经取消了", "取消好了", "帮您取消好了", "已经帮您取消"]],
+      ["en", ["has been cancelled", "has been canceled", "i've cancelled", "i've canceled", "ive cancelled", "ive canceled", "it's cancelled", "it's canceled", "is now cancelled", "is now canceled"]],
+      ["ja", ["キャンセルいたしました", "キャンセルしました", "キャンセル承りました"]],
+      ["ko", ["취소해 드렸습니다", "취소됐습니다", "취소되었습니다"]],
+      ["es", ["queda cancelada", "está cancelada", "esta cancelada", "ya la cancelé", "ya la cancele"]],
+      ["fr", ["c'est annulé", "c'est annule", "est annulée", "est annulee", "j'ai annulé", "j'ai annule"]],
+      ["de", ["ist storniert", "habe storniert", "habe ich storniert"]],
+      ["pt", ["está cancelada", "esta cancelada", "foi cancelada", "já cancelei", "ja cancelei"]],
+      ["ar", ["تم الإلغاء", "تم الالغاء", "ألغيت الحجز", "الغيت الحجز"]],
+      ["ru", ["бронь отменена", "отменил бронь", "отменила бронь", "отменили бронь"]],
+      ["th", ["ยกเลิกให้แล้ว", "ยกเลิกเรียบร้อย"]],
+      ["hi", ["कैंसल कर दिया", "रद्द कर दिया", "cancel kar diya"]],
+      ["vi", ["đã hủy", "da huy", "hủy rồi"]],
+      ["id", ["sudah dibatalkan", "sudah saya batalkan"]]
+    ]
+  },
   "COMPLAINT_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
@@ -119,6 +160,34 @@
       ["id", ["saya ingin komplain", "komplain"]]
     ]
   },
+  "CONDITION_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["如果", "要是", "的話", "假如", "只要", "除非", "不過", "但是", "可是"]],
+      ["zh-CN", ["如果", "要是", "的话", "假如", "只要", "除非", "不过", "但是", "可是"]],
+      ["en", ["if", "as long as", "provided that", "unless", "only if", "but"]],
+      ["ja", ["なら", "場合は", "でしたら", "次第", "けど", "ただし"]],
+      ["ko", ["으면", "다면", "경우에는", "경우", "다만"]],
+      ["es", ["si", "siempre que", "siempre y cuando", "en caso de", "pero"]],
+      ["fr", ["si", "à condition", "a condition", "au cas où", "au cas ou", "mais"]],
+      ["de", ["wenn", "falls", "sofern", "solange", "aber"]],
+      ["pt", ["se", "caso", "desde que", "mas"]],
+      ["ar", ["إذا", "اذا", "لو", "إن", "لكن"]],
+      ["ru", ["если", "при условии", "но"]],
+      ["th", ["ถ้า", "หาก", "แต่"]],
+      ["hi", ["अगर", "agar", "यदि", "लेकिन", "lekin"]],
+      ["vi", ["nếu", "neu", "miễn là", "nhưng"]],
+      ["id", ["kalau", "kalo", "jika", "asal", "asalkan", "apabila", "tapi", "tetapi"]],
+      ["it", ["se", "purché", "purche", "a patto che", "ma"]]
+    ]
+  },
+  "CONTEXT_TRAPS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["不好意思", "你好", "您好", "好像", "好嗎", "好不好", "不好", "還好", "最好", "好久", "可不可以", "不可以"]],
+      ["zh-CN", ["不好意思", "你好", "您好", "好像", "好吗", "好不好", "不好", "还好", "最好", "好久", "可不可以", "不可以"]]
+    ]
+  },
   "CORRECTION_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
@@ -131,19 +200,28 @@
       ["fr", ["je me suis trompé", "je me suis trompe", "je voulais dire", "ce n'est pas ça", "j'ai dit le mauvais"]],
       ["de", ["ich habe mich vertan", "das stimmt nicht", "ich meinte", "korrigiere"]],
       ["pt", ["me enganei", "falei errado", "quer dizer", "na verdade era", "não é isso", "nao e isso"]],
-      ["ar", ["أقصد", "غلطت", "عفوا غلطت", "تصحيح"]],
-      ["ru", ["я ошибся", "я ошиблась", "оговорился", "оговорилась", "точнее", "вернее"]],
+      ["ar", ["أقصد", "غلطت", "عفوا غلطت", "تصحيح", "في الواقع", "فى الواقع"]],
+      ["ru", ["я ошибся", "я ошиблась", "оговорился", "оговорилась", "точнее", "вернее", "в смысле", "а не"]],
       ["th", ["พูดผิด", "ขอแก้", "ขอโทษผิด"]],
-      ["hi", ["गलती से", "मेरा मतलब", "सही करता हूँ", "सही करती हूँ"]],
-      ["vi", ["nói nhầm", "ý em là", "sửa lại", "xin lỗi nhầm"]],
-      ["id", ["saya salah sebut", "maksud saya", "koreksi", "ralat"]]
+      ["hi", ["गलती से", "मेरा मतलब", "सही करता हूँ", "सही करती हूँ", "galat bola", "गलत बोला", "गलत सुना"]],
+      ["vi", ["nói nhầm", "noi nham", "ý em là", "y em la", "sửa lại", "xin lỗi nhầm"]],
+      ["id", ["saya salah sebut", "maksud saya", "yang benar adalah", "koreksi", "ralat"]],
+      ["it", ["anzi", "volevo dire", "ho sbagliato"]]
     ]
+  },
+  "DAY_PART_AM": {
+    "type": "&[&str]",
+    "value": ["早上", "上午", "早晨", "清晨", "凌晨", "午前", "朝", "오전", "아침", "새벽", "morning", "la mañana", "la manana", "matin", "morgens", "vormittag", "vormittags", "früh", "manhã", "manha", "mattina", "mattino", "утра", "утром", "صباح", "صباحا", "सुबह", "เช้า", "sáng", "pagi"]
+  },
+  "DAY_PART_PM": {
+    "type": "&[&str]",
+    "value": ["晚上", "下午", "傍晚", "今晚", "明晚", "晚間", "晚间", "夜晚", "夜", "午後", "午后", "오후", "저녁", "밤", "evening", "tonight", "afternoon", "night", "tarde", "noche", "soir", "après-midi", "apres-midi", "abend", "abends", "nachmittag", "nachmittags", "noite", "sera", "stasera", "pomeriggio", "вечера", "вечером", "вечер", "ночи", "مساء", "مساءً", "الليل", "ليلا", "शाम", "रात", "เย็น", "บ่าย", "ค่ำ", "tối", "chiều", "malam", "sore", "petang"]
   },
   "FULL_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["已經客滿", "客滿了", "沒有位子", "沒位子", "訂滿了", "這個時段滿了"]],
-      ["zh-CN", ["订满了", "没有位子", "没有空位", "客满了", "已经订满", "这个时间满了"]],
+      ["zh-TW", ["已經客滿", "客滿", "額滿", "滿位", "沒有位子", "沒位子", "訂滿了", "這個時段滿了"]],
+      ["zh-CN", ["订满了", "没有位子", "没有空位", "客满", "额满", "满位", "已经订满", "这个时间满了"]],
       ["en", ["fully booked", "no availability", "we're full", "were full", "no tables", "nothing available", "all of our tables are reserved"]],
       ["ja", ["満席です", "満席となっております", "あいにく満席", "空席がございません", "空きがございません", "お席がございません"]],
       ["ko", ["만석입니다", "자리가 없습니다", "예약이 다 찼습니다", "자리 없어요", "그 시간은 만석"]],
@@ -151,12 +229,53 @@
       ["fr", ["nous sommes complets", "c'est complet", "plus de table", "service complet", "complet ce soir", "aucune table"]],
       ["de", ["ausgebucht", "komplett ausgebucht", "nichts mehr frei", "alles voll", "kein tisch frei", "keine tische frei"]],
       ["pt", ["estamos lotados", "está lotado", "esta lotado", "não temos mesa", "nao temos mesa", "não temos mais mesas", "sem mesa"]],
-      ["ar", ["محجوز بالكامل", "كامل العدد", "ما في طاولات", "لا توجد طاولات", "ممتلئ"]],
+      ["ar", ["محجوز بالكامل", "كامل العدد", "ما في طاولات", "لا توجد طاولات", "ممتلئ", "ليس لدينا أي طاولات", "ليس لدينا اي طاولات"]],
       ["ru", ["всё занято", "все занято", "мест нет", "нет мест", "нет свободных", "всё забронировано", "все забронировано"]],
       ["th", ["เต็มแล้ว", "โต๊ะเต็ม", "ที่นั่งเต็ม", "ไม่มีที่ว่าง", "ไม่มีโต๊ะว่าง"]],
-      ["hi", ["फुल है", "सब बुक है", "टेबल खाली नहीं", "कोई टेबल नहीं", "सीट नहीं है"]],
-      ["vi", ["hết chỗ", "kín chỗ", "hết bàn", "đã kín", "kín bàn"]],
-      ["id", ["sudah penuh", "penuh", "tidak ada meja", "mejanya habis", "sudah full"]]
+      ["hi", ["फुल है", "सब बुक है", "टेबल खाली नहीं", "कोई टेबल नहीं", "सीट नहीं है", "table nahi hai", "jagah nahi hai"]],
+      ["vi", ["hết chỗ", "kín chỗ", "hết bàn", "đã kín", "kín bàn", "đã được đặt trước", "het ban"]],
+      ["id", ["sudah penuh", "penuh", "tidak ada meja", "mejanya habis", "sudah full", "sudah terisi"]],
+      ["it", ["siamo al completo", "al completo", "non c'è posto", "non c'e posto", "non ce posto", "è tutto pieno", "e tutto pieno"]]
+    ]
+  },
+  "HEDGE_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["應該", "可能", "大概", "也許", "或許", "好像", "不確定", "不一定"]],
+      ["zh-CN", ["应该", "可能", "大概", "也许", "或许", "好像", "不确定", "不一定"]],
+      ["en", ["maybe", "probably", "might", "should be", "i think", "i guess", "possibly", "perhaps", "not sure", "hopefully"]],
+      ["ja", ["たぶん", "多分", "かもしれ", "はずです", "と思います"]],
+      ["ko", ["아마", "것 같아요", "것 같습니다", "지도 몰라"]],
+      ["es", ["quizás", "quizas", "quizá", "quiza", "tal vez", "probablemente", "creo que", "a lo mejor"]],
+      ["fr", ["peut-être", "peut-etre", "probablement", "je pense", "je crois"]],
+      ["de", ["vielleicht", "wahrscheinlich", "eventuell", "ich glaube", "müsste", "sollte"]],
+      ["pt", ["talvez", "provavelmente", "acho que"]],
+      ["ar", ["ربما", "يمكن", "على الأغلب", "غالبا"]],
+      ["ru", ["может быть", "наверное", "возможно", "вроде", "кажется"]],
+      ["th", ["อาจจะ", "น่าจะ", "คงจะ"]],
+      ["hi", ["शायद", "shayad", "लगता है", "lagta hai"]],
+      ["vi", ["có lẽ", "chắc là", "có thể"]],
+      ["id", ["mungkin", "sepertinya", "kayaknya", "kira-kira"]],
+      ["it", ["forse", "probabilmente", "credo"]]
+    ]
+  },
+  "HOLD_DONE_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["幫您留好了", "已經幫您留好", "幫您保留了", "已經幫您保留"]],
+      ["zh-CN", ["帮您留好了", "已经帮您留好", "帮您保留了", "已经帮您保留"]],
+      ["en", ["i'll hold it for you", "ill hold it for you", "i've put it aside", "ive put it aside", "set aside for you"]],
+      ["ja", ["お取り置きしました", "お取り置きいたしました"]],
+      ["ko", ["보관해 드렸습니다"]],
+      ["es", ["se lo aparto", "se lo guardo", "queda apartado"]],
+      ["fr", ["je vous le mets de côté", "je vous le mets de cote", "je vous le garde"]],
+      ["de", ["lege ich zurück", "lege ich zuruck", "ist zurückgelegt"]],
+      ["pt", ["fica separado", "deixo separado"]],
+      ["ru", ["отложил для вас", "отложила для вас"]],
+      ["th", ["เก็บไว้ให้แล้ว"]],
+      ["hi", ["अलग रख दिया"]],
+      ["vi", ["đã giữ", "giữ cho anh rồi", "giữ cho chị rồi"]],
+      ["id", ["sudah saya simpan"]]
     ]
   },
   "HOLD_ON_PHRASES": {
@@ -171,12 +290,13 @@
       ["fr", ["un instant", "je regarde", "je vérifie", "attendez", "je consulte", "un petit instant"]],
       ["de", ["einen moment", "moment mal", "ich schaue nach", "ich prüfe das", "kurz nachsehen", "warten sie kurz"]],
       ["pt", ["um momento", "deixa eu ver", "deixe-me ver", "deixa eu verificar", "espera aí", "espera ai", "vou verificar", "só um instante"]],
-      ["ar", ["لحظة", "لحظة من فضلك", "دقيقة من فضلك", "انتظر", "انتظري", "خليني أشوف", "سأتحقق"]],
-      ["ru", ["минутку", "одну минуту", "одну минутку", "подождите", "секундочку", "одну секунду", "сейчас посмотрю", "сейчас проверю"]],
-      ["th", ["รอสักครู่", "สักครู่", "ขอเช็คก่อน", "ขอตรวจสอบ", "รอแป๊บ", "แป๊บนึง"]],
-      ["hi", ["एक मिनट", "रुकिए", "एक सेकंड", "देखकर बताता", "देखकर बताती", "चेक करता हूँ", "चेक करती हूँ", "होल्ड कीजिए"]],
-      ["vi", ["chờ một chút", "đợi một chút", "đợi em chút", "chờ em chút", "để em kiểm tra", "để em xem", "xin chờ"]],
-      ["id", ["sebentar", "tunggu sebentar", "saya cek dulu", "mohon ditunggu", "saya lihat dulu"]]
+      ["ar", ["لحظة", "لحظة من فضلك", "دقيقة من فضلك", "انتظر", "انتظري", "خليني أشوف", "سأتحقق", "دعني أتحقق", "دعني اتحقق", "ابق على الخط", "ابقي على الخط"]],
+      ["ru", ["минутку", "одну минуту", "одну минутку", "подождите", "секундочку", "одну секунду", "сейчас посмотрю", "сейчас проверю", "я проверю", "минуточку", "не вешайте трубку"]],
+      ["th", ["รอสักครู่", "สักครู่", "ขอเช็คก่อน", "ขอตรวจสอบ", "รอแป๊บ", "แป๊บนึง", "ถือสายสักครู่", "ถือสายแป๊บนะ"]],
+      ["hi", ["एक मिनट", "रुकिए", "एक सेकंड", "देखकर बताता", "देखकर बताती", "चेक करता हूँ", "चेक करती हूँ", "होल्ड कीजिए", "ek minute", "hold kijiye"]],
+      ["vi", ["chờ một chút", "đợi một chút", "đợi em chút", "chờ em chút", "để em kiểm tra", "để em xem", "xin chờ", "em sẽ kiểm tra", "chúng tôi sẽ kiểm tra"]],
+      ["id", ["sebentar", "tunggu sebentar", "saya cek dulu", "mohon ditunggu", "saya lihat dulu"]],
+      ["it", ["aspetti che guardo", "un attimo che controllo", "un attimo", "controllo subito"]]
     ]
   },
   "HOLD_WORDS": {
@@ -199,6 +319,14 @@
       ["id", ["tolong ditahan"]]
     ]
   },
+  "HOUR_LEADS": {
+    "type": "&[&str]",
+    "value": ["at", "a las", "a la", "las", "à", "um", "om", "alle", "às", "lúc", "luc", "jam", "pukul", "в", "الساعة", "ساعة", "เวลา", "saat"]
+  },
+  "HOUR_UNITS": {
+    "type": "&[&str]",
+    "value": ["點", "点", "時", "时", "시", "o'clock", "oclock", "uhr", "uur", "h", "heures", "heure", "hora", "horas", "ore", "giờ", "gio", "час", "часа", "часов", "बजे", "baje", "โมง", "นาฬิกา", "น."]
+  },
   "NEGATION_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
@@ -217,6 +345,27 @@
       ["hi", ["संभव नहीं", "मुश्किल है"]],
       ["vi", ["rất tiếc", "không được"]],
       ["id", ["nggak", "enggak", "gak", "sayangnya"]]
+    ]
+  },
+  "NEXT_STEP_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["請問貴姓", "貴姓呢", "怎麼稱呼您", "請問怎麼稱呼", "訂位大名是", "留個電話", "留一支手機", "手機幾號", "電話幾號", "方便留一下手機", "手機電話是", "幫您留位", "幫您保留", "幫您登記"]],
+      ["zh-CN", ["请问您贵姓", "请问贵姓", "怎么称呼", "订位名字是", "贵姓呢", "电话多少", "留个电话", "手机号多少", "联系电话是", "方便留个手机", "帮您留位", "帮您保留", "帮您登记"]],
+      ["en", ["may i have your name", "your name please", "under what name", "name for the reservation", "what name is the booking under", "a phone number where i can reach", "phone number where i can reach", "may i have a number", "number to reach you", "contact number please", "i'll put you down", "let me put you down"]],
+      ["ja", ["お名前を伺って", "お名前をお願い", "ご予約名は", "お名前は何", "どのお名前で", "お電話番号を", "お電話番号もお願い", "ご連絡のつくお電話", "電話番号を伺って", "当日ご連絡のつく"]],
+      ["ko", ["성함이 어떻게", "성함 좀", "예약자분 성함", "성함을 여쭤", "이름이 어떻게", "전화번호 좀", "연락처도 부탁", "전화번호 알 수 있", "연락 가능한 번호", "핸드폰 번호 좀"]],
+      ["es", ["a nombre de quién", "a nombre de quien", "a qué nombre", "a que nombre", "su nombre por favor", "cómo se llama", "un teléfono de contacto", "un telefono de contacto", "me deja un teléfono", "me deja un telefono", "su teléfono por si", "número para avisarle"]],
+      ["fr", ["à quel nom", "a quel nom", "c'est à quel nom", "votre nom s'il vous plaît", "sous quel nom", "numéro de téléphone", "numero de telephone", "un numéro de mobile", "votre numéro s'il vous plaît", "numéro pour vous rappeler"]],
+      ["de", ["auf welchen namen", "ihr name bitte", "auf den namen", "wie ist ihr name", "eine telefonnummer", "telefonnummer für rückfragen", "ihre handynummer", "unter welcher nummer", "nummer für den rückruf"]],
+      ["pt", ["em nome de quem", "qual é o seu nome", "qual e o seu nome", "no nome de quem", "a reserva fica em nome", "um telefone pra contato", "um telefone para contato", "qual é o seu número", "qual e o seu numero", "número de telefone por favor", "telefone para avisar"]],
+      ["ar", ["ما اسمك", "ما الاسم", "اسمك لو سمحت", "الاسم من فضلك", "رقم هاتف", "رقم الهاتف", "رقم للاتصال"]],
+      ["ru", ["ваше имя", "на чьё имя", "на чье имя", "на какое имя", "телефон для связи", "контактный номер", "номер для связи"]],
+      ["th", ["ขอทราบชื่อลูกค้า", "ขอทราบชื่อผู้จอง", "ชื่อผู้จองได้ไหม", "ขอเบอร์โทร", "เบอร์โทรศัพท์ได้ไหม", "ขอเบอร์ติดต่อ"]],
+      ["hi", ["naam aur phone number", "आपका नाम क्या है", "क्या मैं आपका नाम जान सकता", "आपका शुभ नाम", "naam bataaiye", "phone number", "फ़ोन नंबर", "number bataaiye"]],
+      ["vi", ["tên và số điện thoại", "ten va so dien thoai", "cho em xin tên", "cho em ten", "tên liên hệ", "số điện thoại", "so dien thoai", "số liên lạc"]],
+      ["id", ["atas nama siapa", "boleh minta namanya", "minta namanya", "nomor yang bisa dihubungi", "nomor hp yang bisa dihubungi", "boleh minta nomor"]],
+      ["it", ["a che nome", "un numero di telefono", "il numero di telefono"]]
     ]
   },
   "NOT_BOOK_WORDS": {
@@ -311,13 +460,17 @@
       ["fr", ["n'est-ce pas", "est-ce que", "ça vous va", "ca vous va"]],
       ["de", ["nicht wahr", "oder nicht", "passt ihnen", "geht das", "ist das okay", "ist das in ordnung"]],
       ["pt", ["né", "não é", "nao e", "tudo bem pra você", "tudo bem pra voce"]],
-      ["ar", ["هل", "أليس كذلك", "ولا لا"]],
-      ["ru", ["ли", "не так ли", "вас устроит", "вам удобно"]],
-      ["th", ["ไหม", "มั้ย", "หรือเปล่า", "หรือยัง", "หรือไม่"]],
-      ["hi", ["क्या", "है ना", "ठीक है ना"]],
-      ["vi", ["phải không", "được không", "hả", "nhỉ", "chưa ạ"]],
-      ["id", ["apakah", "bisakah", "bolehkah", "ya kan", "bukan begitu"]]
+      ["ar", ["هل", "أليس كذلك", "ولا لا", "كام"]],
+      ["ru", ["ли", "не так ли", "вас устроит", "вам удобно", "все верно", "всё верно", "все правильно", "всё правильно"]],
+      ["th", ["ไหม", "มั้ย", "มั๊ย", "รึเปล่า", "หรือเปล่า", "หรือยัง", "หรือไม่"]],
+      ["hi", ["क्या", "kya", "है ना", "ठीक है ना"]],
+      ["vi", ["phải không", "phai khong", "được không", "không ạ", "khong a", "hả", "nhỉ", "chưa ạ"]],
+      ["id", ["apakah", "bisakah", "bolehkah", "ya kan", "bukan begitu", "sudah benar"]]
     ]
+  },
+  "QUESTION_OPENERS": {
+    "type": "&[&str]",
+    "value": ["is it", "is that", "is this", "is there", "are you", "are we", "are there", "can we", "can i", "can you", "could we", "could i", "could you", "would you", "would it", "would that", "do you", "does it", "does that", "did you", "should we", "shall we", "how about", "what about", "will that", "will it", "you mean", "may i", "podemos", "podríamos", "podriamos", "puede ser", "le parece", "es posible", "se puede", "est-ce", "pouvons-nous", "peut-on", "pourrait-on", "voulez-vous", "vous voulez", "on peut", "können wir", "könnten wir", "kann ich", "können sie", "geht es", "ist es", "passt es", "wollen sie", "möchten sie", "wäre es", "poderíamos", "poderiamos", "pode ser", "é possível", "possiamo", "potremmo", "è possibile", "e possibile", "si può", "si puo", "va bene se", "можно ли", "а можно", "можем ли", "вы можете", "có phải", "boleh saya", "bisa tidak"]
   },
   "REPORT_WORDS": {
     "type": "&[(&str, &[&str])]",
@@ -402,8 +555,8 @@
   "WAITLIST_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["先候位", "幫您候位", "排候補", "候補名單", "登記候位", "現場候位"]],
-      ["zh-CN", ["先等位", "帮您等位", "排个队", "先排队", "候补名单", "登记等位"]],
+      ["zh-TW", ["候位", "候補", "排隊等位"]],
+      ["zh-CN", ["等位", "候位", "候补", "排个队", "先排队"]],
       ["en", ["waitlist", "waiting list", "add you to our waitlist", "put you on the waitlist", "on our waitlist", "if someone cancels"]],
       ["ja", ["キャンセル待ち", "キャンセル待ちで", "空きが出ましたら", "キャンセル待ちリスト"]],
       ["ko", ["대기 명단", "대기자로", "웨이팅 걸어", "대기 등록", "취소 나면 연락"]],
@@ -411,12 +564,13 @@
       ["fr", ["liste d'attente", "sur la liste d'attente", "inscrire en liste d'attente", "je vous inscris sur la liste"]],
       ["de", ["warteliste", "auf die warteliste", "ich setze sie auf die warteliste", "vormerken"]],
       ["pt", ["lista de espera", "na lista de espera", "ponho na lista de espera", "anoto na lista de espera"]],
-      ["ar", ["قائمة الانتظار", "قائمة انتظار", "إذا ألغى أحد"]],
+      ["ar", ["قائمة الانتظار", "قائمه الانتظار", "قائمة انتظار", "إذا ألغى أحد"]],
       ["ru", ["лист ожидания", "листе ожидания", "если кто-то отменит"]],
-      ["th", ["คิวสำรอง", "รอคิว", "ลงชื่อรอ", "ถ้ามีคนยกเลิก"]],
-      ["hi", ["वेटिंग लिस्ट", "वेटिंग में", "अगर कोई कैंसल करे"]],
-      ["vi", ["danh sách chờ", "chờ chỗ", "nếu có ai hủy"]],
-      ["id", ["daftar tunggu", "waiting list", "kalau ada yang batal"]]
+      ["th", ["คิวสำรอง", "รอคิว", "ลงชื่อรอ", "ถ้ามีคนยกเลิก", "คิวรอโต๊ะ", "ลงชื่อในคิว"]],
+      ["hi", ["वेटिंग लिस्ट", "वेटिंग में", "अगर कोई कैंसल करे", "waiting list"]],
+      ["vi", ["danh sách chờ", "danh sach cho", "chờ chỗ", "nếu có ai hủy"]],
+      ["id", ["daftar tunggu", "waiting list", "kalau ada yang batal"]],
+      ["it", ["lista d'attesa", "lista dattesa", "lista di attesa", "lo metto in coda", "la metto in coda"]]
     ]
   }
 }

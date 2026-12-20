@@ -7,33 +7,48 @@
 //!
 //! The words of one attempt are read from the start every time
 //! ([replay_lines]): during the call after each of their turns, and once more
-//! with the whole transcript at the end. The last thing they said decides.
+//! at the end with every line kept during the call ([replay]). The last thing
+//! they said decides.
 //!
 //! Their side is their lines between two AI lines. A line said while a keypad
 //! menu or recording plays ([Side::Menu]), or one that repeats the AI's line
 //! before it (an echo), is not theirs.
 //!
-//! A proposal is an AI line naming, for every accept group, one of the owner's
-//! values, and no number outside what the owner gave. Their first real answer
-//! to it is a yes only with a yes phrase of the call language
-//! ([ACCEPT_PHRASES]), no negation, no full or waitlist or hold-on words, not
-//! in a question, and no number the proposal did not have. "OK", "好的",
-//! "かしこまりました" and the like only say they heard. They may also say the
-//! whole proposal themselves with a yes phrase. A language without a yes and a
-//! question list only has the second way, and only with a `they_agreed` report
-//! pointing at that line.
+//! A plan is an AI line naming something for every accept group. Each time it
+//! names is one choice, read with the part of the day said with it: "早上七點"
+//! is 07:00, "晚上七點" 19:00, a bare "七點" either. Its day, minutes and other
+//! numbers are read too. A choice confirms only when they settle on that one
+//! choice and it is inside what the owner gave; the value kept is the one they
+//! settled on. A plan outside what the owner gave that they take is heard,
+//! with an `ai_out_of_range` warning. A relative day ("後天") is counted from
+//! `owner_frozen_at` (or the owner's own "明天"); with no today to count from
+//! it is not settled.
+//!
+//! Their first real answer to a plan is a yes only with a yes of the call
+//! language that commits to the errand's act (booking, cancelling, keeping an
+//! item aside), not in a question, with no maybe, no if or but, no negation, no full
+//! or waitlist or hold-on words and no number the plan did not have. A word
+//! like "OK", "好的", "かしこまりました", "ได้ค่ะ" or "bisa" counts only when the
+//! same turn goes on to the next step (their name, a number to call, "幫您留").
+//! They may also say the whole plan themselves with that yes. A language
+//! without a yes and a question list only has the second way, with a
+//! `they_agreed` report on the commitment pointing at that line, and still
+//! needs a commitment phrase of the language.
 //!
 //! Hold-on and waitlist words set the turn aside: their next turn answers.
-//! A yes that a later negation or correction takes back is heard again, or
-//! declined when they say they are full.
+//! A yes that a later negation, full words or a correction to another value
+//! takes back is heard again, or declined when they say they are full.
 
 use std::sync::LazyLock;
 
+use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
 
 use crate::core_pack::words::closing::EXTRA_NEGATIONS;
 use crate::core_pack::words::errand_cues::{
-    ACCEPT_PHRASES, CORRECTION_PHRASES, FULL_PHRASES, HOLD_ON_PHRASES, NEGATION_PHRASES, QUESTION_ENDINGS, WAITLIST_PHRASES,
+    ACCEPT_CONTEXT_PHRASES, ACCEPT_PHRASES, CANCEL_DONE_PHRASES, CONDITION_PHRASES, CONTEXT_TRAPS, CORRECTION_PHRASES, DAY_PART_AM, DAY_PART_PM, FULL_PHRASES,
+    HEDGE_PHRASES, HOLD_DONE_PHRASES, HOLD_ON_PHRASES, HOUR_LEADS, HOUR_UNITS, NEGATION_PHRASES, NEXT_STEP_PHRASES, QUESTION_ENDINGS, QUESTION_OPENERS,
+    WAITLIST_PHRASES,
 };
 use crate::core_pack::words::gemini_live::{ACK_CHARS, ACK_WORDS};
 use crate::core_pack::words::lang_lock::NEGATION_WORDS;
@@ -78,37 +93,29 @@ pub fn on_their_turn(c: &mut Checklist, lines: &[Line<'_>], lang: Lang) -> Vec<C
     replay_lines(c, lines, lang)
 }
 
-/// After the call: the whole transcript (`對方：` and `接聽：` lines) decides.
-pub fn replay(c: &mut Checklist, dialogue: &str, lang: Lang) -> Vec<Change> {
-    replay_lines(c, &lines_of(dialogue), lang)
-}
-
-/// The transcript's lines, numbered from 1. Other lines are left out.
-pub fn lines_of(dialogue: &str) -> Vec<Line<'_>> {
-    let mut out = Vec::new();
-    for l in dialogue.lines() {
-        let l = l.trim();
-        let (who, text) = if let Some(t) = l.strip_prefix("對方：") {
-            (Side::Them, t)
-        } else if let Some(t) = l.strip_prefix("接聽：") {
-            (Side::Ai, t)
-        } else {
-            continue;
-        };
-        out.push(Line { seq: out.len() as u64 + 1, who, text });
-    }
-    out
+/// After the call: every line of the attempt as kept during the call, words
+/// that arrived late included, each with who said it. A keypad menu's or a
+/// recording's line stays [Side::Menu]. The saved dialogue text is not read
+/// instead: its `對方：` lines do not say which of them a menu said.
+pub fn replay(c: &mut Checklist, lines: &[Line<'_>], lang: Lang) -> Vec<Change> {
+    replay_lines(c, lines, lang)
 }
 
 /// A `note_item` call. One of another attempt, or without an item and event,
 /// changes nothing. The report is kept and the lines are read again with it.
+/// A report on a detail given only for this errand (an ID number, a birth
+/// date) is used once and kept without its words.
 pub fn note(c: &mut Checklist, attempt: u32, args: &Value, lines: &[Line<'_>], lang: Lang) -> Vec<Change> {
     let s = |k: &str| crate::errands::take_graphemes(args.get(k).and_then(Value::as_str).unwrap_or("").trim(), NOTE_TEXT_MAX);
     let n = Note { attempt, item: s("item"), event: s("event"), value: s("value"), norm: s("norm"), their_words: s("their_words") };
-    if n.item.is_empty() || n.event.is_empty() || !c.keep_note(n) {
+    if n.item.is_empty() || n.event.is_empty() {
         return Vec::new();
     }
-    replay_lines(c, lines, lang)
+    let private = c.private_item(&n.item);
+    if !c.keep_note(n.clone()) {
+        return Vec::new();
+    }
+    reread(c, lines, lang, private.then_some(&n))
 }
 
 const NOTE_TEXT_MAX: usize = 200;
@@ -116,6 +123,10 @@ const NOTE_TEXT_MAX: usize = 200;
 /// Read every line of the attempt again, then the model's reports. No lines
 /// at all (a restart that lost them) changes nothing: heard stays heard.
 pub fn replay_lines(c: &mut Checklist, lines: &[Line<'_>], lang: Lang) -> Vec<Change> {
+    reread(c, lines, lang, None)
+}
+
+fn reread(c: &mut Checklist, lines: &[Line<'_>], lang: Lang, once: Option<&Note>) -> Vec<Change> {
     if lines.is_empty() {
         return Vec::new();
     }
@@ -127,7 +138,7 @@ pub fn replay_lines(c: &mut Checklist, lines: &[Line<'_>], lang: Lang) -> Vec<Ch
     let evs = events(lines);
     let walk = Walk::new(c, lang);
     walk.run(c, &evs);
-    apply_notes(c, &evs, lang);
+    apply_notes(c, &evs, lang, once);
     c.items
         .iter()
         .zip(before)
@@ -239,6 +250,11 @@ fn spans(low: &str, w: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// `w` opens `t` as a word of its own.
+fn opens_with(t: &str, w: &str) -> bool {
+    spans(t, w).first().is_some_and(|&(s, _)| s == 0)
+}
+
 type Table = [(&'static str, &'static [&'static str])];
 
 fn spans_of(low: &str, words: impl Iterator<Item = &'static str>) -> Vec<(usize, usize)> {
@@ -256,12 +272,23 @@ fn of_lang(table: &Table, lang: Lang) -> impl Iterator<Item = &'static str> + '_
     table.iter().filter(move |(c, _)| *c == code || (zh && c.starts_with("zh"))).flat_map(|&(_, words)| words.iter().copied())
 }
 
+/// The call language's list and the English one: English words turn up in
+/// calls of every language.
+fn of_lang_en(table: &Table, lang: Lang) -> impl Iterator<Item = &'static str> + '_ {
+    let other = lang.code() != "en";
+    of_lang(table, lang).chain(table.iter().filter(move |(c, _)| other && *c == "en").flat_map(|&(_, words)| words.iter().copied()))
+}
+
 fn has_lang(table: &Table, lang: Lang) -> bool {
     of_lang(table, lang).next().is_some()
 }
 
 fn hits(low: &str, table: &Table) -> bool {
     !spans_of(low, every(table)).is_empty()
+}
+
+fn inside(span: (usize, usize), of: &[(usize, usize)]) -> bool {
+    of.iter().any(|&(a, b)| a <= span.0 && span.1 <= b)
 }
 
 /// Only acknowledgements: "嗯", "好的", "ok", "mhm".
@@ -273,7 +300,7 @@ fn ack_only(text: &str) -> bool {
         .all(|t| t.chars().all(|c| ack_chars.contains(c)) || ACK_WORDS.contains(&t))
 }
 
-/// An AI line that does not take a proposal back: three letters or fewer, or
+/// An AI line that does not take a plan back: three letters or fewer, or
 /// acknowledgements only.
 fn ai_filler(text: &str) -> bool {
     fold(text).chars().count() <= 3 || ack_only(text)
@@ -296,18 +323,35 @@ fn word_value(word: &str, lang: Lang) -> Option<u64> {
     parse::parse_value(ValueType::Count, word, lang, &NEUTRAL).norm.as_u64()
 }
 
+/// A number said, where it stands in the normalized text (bytes).
+#[derive(Debug, Clone, Copy)]
+struct Num {
+    v: u64,
+    s: usize,
+    e: usize,
+    /// "halb acht": half past `v`, said as the hour after it.
+    half: bool,
+}
+
+/// "halb acht" (German), "half acht" (Dutch): half past seven.
+fn half_before(prev: &str, lang: Lang) -> bool {
+    prev == "halb" || (prev == "half" && lang.code() == "nl")
+}
+
 /// The numbers said in `low` ([norm_text]): digits, CJK numerals, Korean
 /// counted numbers ("두 명") and the parser's number words. A phone or
 /// reference (a run of 5 digits, or 7 in groups) is not a number here, nor is
 /// a "one" that is an article ("una mesa").
-fn numbers(low: &str, lang: Lang) -> Vec<u64> {
+fn nums_at(low: &str, lang: Lang) -> Vec<Num> {
     let c: Vec<char> = low.chars().collect();
+    let at: Vec<usize> = low.char_indices().map(|(i, _)| i).chain(std::iter::once(low.len())).collect();
     let mut out = Vec::new();
+    let mut prev = String::new();
     let mut i = 0;
     while i < c.len() {
         let ch = c[i];
         if ch.is_ascii_digit() {
-            let mut groups: Vec<(u64, usize)> = Vec::new();
+            let mut groups: Vec<(u64, usize, usize)> = Vec::new();
             let mut j = i;
             loop {
                 let s = j;
@@ -316,17 +360,22 @@ fn numbers(low: &str, lang: Lang) -> Vec<u64> {
                     v = v.saturating_mul(10).saturating_add(u64::from(c[j] as u32 - '0' as u32));
                     j += 1;
                 }
-                groups.push((v, j - s));
+                groups.push((v, s, j));
                 if j + 1 < c.len() && matches!(c[j], '-' | ' ' | '.' | '(' | ')') && c[j + 1].is_ascii_digit() {
                     j += 1;
                 } else {
                     break;
                 }
             }
-            let total: usize = groups.iter().map(|g| g.1).sum();
-            if !(groups.iter().any(|g| g.1 >= 5) || (groups.len() >= 2 && total >= 7)) {
-                out.extend(groups.iter().map(|g| g.0));
+            let total: usize = groups.iter().map(|g| g.2 - g.1).sum();
+            if !(groups.iter().any(|g| g.2 - g.1 >= 5) || (groups.len() >= 2 && total >= 7)) {
+                let halb = half_before(&prev, lang);
+                for (k, g) in groups.iter().enumerate() {
+                    let half = halb && k == 0 && g.0 >= 1;
+                    out.push(Num { v: if half { g.0 - 1 } else { g.0 }, s: at[g.1], e: at[g.2], half });
+                }
             }
+            prev.clear();
             i = j;
             continue;
         }
@@ -336,17 +385,19 @@ fn numbers(low: &str, lang: Lang) -> Vec<u64> {
                 i += 1;
             }
             let run: String = c[s..i].iter().collect();
+            prev.clear();
             if run == "一" && !c.get(i).is_some_and(|u| CJK_UNITS.contains(*u)) {
                 continue;
             }
             if let Some(v) = word_value(&run, lang) {
-                out.push(v);
+                out.push(Num { v, s: at[s], e: at[i], half: false });
             }
             continue;
         }
         if is_hangul(ch) && (i == 0 || !is_hangul(c[i - 1])) {
             if let Some((v, n)) = ko_counted(&c, i) {
-                out.push(v);
+                out.push(Num { v, s: at[i], e: at[i + n], half: false });
+                prev.clear();
                 i += n;
                 continue;
             }
@@ -358,11 +409,28 @@ fn numbers(low: &str, lang: Lang) -> Vec<u64> {
             }
             let word: String = c[s..i].iter().collect();
             if let Some(v) = word_value(&word, lang).filter(|v| *v != 1) {
-                out.push(v);
+                let half = half_before(&prev, lang) && v >= 1;
+                out.push(Num { v: if half { v - 1 } else { v }, s: at[s], e: at[i], half });
             }
+            prev = word;
             continue;
         }
+        if !ch.is_whitespace() {
+            prev.clear();
+        }
         i += 1;
+    }
+    out
+}
+
+/// The numbers of [nums_at], a half hour as its 30 minutes too.
+fn numbers(low: &str, lang: Lang) -> Vec<u64> {
+    let mut out = Vec::new();
+    for n in nums_at(low, lang) {
+        out.push(n.v);
+        if n.half {
+            out.push(30);
+        }
     }
     out
 }
@@ -400,48 +468,382 @@ fn half_said(low: &str) -> bool {
     low.contains('半') || low.contains('반')
 }
 
+// ---------------------------------------------------------------- times said
+
+/// The part of the day said with a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Am,
+    Pm,
+}
+
+/// A time said: the hour as said, its minutes and the part of the day said
+/// with it.
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    h: u32,
+    m: u32,
+    part: Option<Part>,
+}
+
+impl Clock {
+    /// The 24-hour times it can be: one, or two for a bare 1 to 11.
+    fn times(&self) -> Vec<(u32, u32)> {
+        let (h, m) = (self.h % 24, self.m);
+        if self.h >= 13 || self.h == 0 || self.h == 24 {
+            return vec![(h, m)];
+        }
+        match self.part {
+            Some(Part::Pm) => vec![(if h < 12 { h + 12 } else { 12 }, m)],
+            Some(Part::Am) => vec![(if h == 12 { 0 } else { h }, m)],
+            None if h == 12 => vec![(12, m)],
+            None => vec![(h, m), (h + 12, m)],
+        }
+    }
+
+    fn can_be(&self, t: (u32, u32)) -> bool {
+        self.times().contains(&t)
+    }
+
+    fn meets(&self, other: &Clock) -> bool {
+        self.times().iter().any(|t| other.can_be(*t))
+    }
+}
+
+/// The next non-space text from `at`, and where it starts.
+fn ahead(low: &str, at: usize) -> (usize, &str) {
+    let rest = &low[at.min(low.len())..];
+    let t = rest.trim_start();
+    (at + rest.len() - t.len(), t)
+}
+
+/// `w` starts `t` and, when it ends in a Latin letter, no letter follows.
+fn starts_word(t: &str, w: &str) -> bool {
+    t.starts_with(w) && !(w.chars().last().is_some_and(latin) && t[w.len()..].chars().next().is_some_and(latin))
+}
+
+/// An hour word right after a number: "點", "Uhr", "giờ", "बजे". Not "時間"
+/// or "시간" (hours long). Where it ends.
+fn unit_after(low: &str, e: usize) -> Option<usize> {
+    let (at, t) = ahead(low, e);
+    let u = HOUR_UNITS.iter().copied().filter(|u| starts_word(t, u)).max_by_key(|u| u.len())?;
+    let next = t[u.len()..].chars().next();
+    if (matches!(u, "時" | "时") && matches!(next, Some('間' | '间'))) || (u == "시" && next == Some('간')) {
+        return None;
+    }
+    Some(at + u.len())
+}
+
+/// "pm", "a.m." right after a number. German "um 7 am Abend", "am Montag" is not one.
+fn ampm_after(low: &str, e: usize, lang: Lang) -> Option<(Part, usize)> {
+    let (at, t) = ahead(low, e);
+    for (w, p) in [("p.m.", Part::Pm), ("p.m", Part::Pm), ("pm", Part::Pm), ("a.m.", Part::Am), ("a.m", Part::Am), ("am", Part::Am)] {
+        if !starts_word(t, w) {
+            continue;
+        }
+        if w == "am" && (lang.code() == "de" || part_after(low, at + 2).is_some()) {
+            return None;
+        }
+        return Some((p, at + w.len()));
+    }
+    None
+}
+
+/// "at", "a las", "um", "lúc", "الساعة" right before a number.
+fn lead_before(low: &str, s: usize) -> bool {
+    let before = low[..s].trim_end();
+    HOUR_LEADS.iter().any(|l| {
+        before.ends_with(l) && !(l.chars().next().is_some_and(latin) && before[..before.len() - l.len()].chars().next_back().is_some_and(latin))
+    })
+}
+
+/// A half hour said after the hour: "半", "y media", "et demie", "rưỡi".
+fn half_after(low: &str, e: usize) -> Option<usize> {
+    let (at, t) = ahead(low, e);
+    ["半", "반", "rưỡi", "ครึ่ง", "y media", "et demie", "e meia", "e mezza", "and a half", "thirty"]
+        .iter()
+        .find(|w| starts_word(t, w))
+        .map(|w| at + w.len())
+}
+
+/// Minutes after an hour word: "十分", "30분", "Uhr 30", "giờ 15".
+fn minutes_after(low: &str, unit: &str, e: usize, next: Option<Num>) -> Option<(u32, usize, bool)> {
+    if let Some(end) = half_after(low, e) {
+        return Some((30, end, false));
+    }
+    let x = next?;
+    let (at, _) = ahead(low, e);
+    if x.s != at || x.v >= 60 {
+        return None;
+    }
+    let (mat, t) = ahead(low, x.e);
+    if let Some(w) = ["分", "분", "minutes", "minute", "min", "phút", "นาที"].iter().find(|w| starts_word(t, w)) {
+        // "두 분" is two people: Korean minutes are digits or Sino-Korean.
+        if *w == "분" && low[x.s..].chars().next().is_some_and(is_hangul) {
+            return None;
+        }
+        return Some((x.v as u32, mat + w.len(), true));
+    }
+    // "7點30", "19 Uhr 30". Not "7點2位": a CJK minute without 分 is 10 or more.
+    let ok = match unit {
+        "點" | "点" | "時" | "时" | "시" => x.v >= 10,
+        "uhr" | "h" | "giờ" | "gio" | "uur" | "heures" | "heure" => x.e - x.s == 2,
+        _ => false,
+    };
+    ok.then_some((x.v as u32, x.e, true))
+}
+
+/// A part of the day right after a time: "7 de la tarde", "19 giờ tối", "٧ مساءً".
+fn part_after(low: &str, e: usize) -> Option<Part> {
+    let (_, t) = ahead(low, e);
+    let leads = ["", "de la ", "de ", "del ", "in the ", "da ", "di ", "della ", "du ", "am ", "en la ", "por la ", "à ", "a la ", "this ", "in "];
+    for l in leads {
+        let Some(r) = t.strip_prefix(l) else { continue };
+        if DAY_PART_PM.iter().any(|w| starts_word(r, w)) {
+            return Some(Part::Pm);
+        }
+        if DAY_PART_AM.iter().any(|w| starts_word(r, w)) {
+            return Some(Part::Am);
+        }
+    }
+    None
+}
+
+/// The part of the day said last before `s` in the same clause: "晚上七點", "tomorrow morning at 7".
+fn part_before(low: &str, from: usize, s: usize) -> Option<Part> {
+    let seg = &low[from..s];
+    let pm = spans_of(seg, DAY_PART_PM.iter().copied()).iter().map(|&(a, _)| a).max();
+    let am = spans_of(seg, DAY_PART_AM.iter().copied()).iter().map(|&(a, _)| a).max();
+    match (am, pm) {
+        (Some(a), Some(p)) => Some(if a > p { Part::Am } else { Part::Pm }),
+        (Some(_), None) => Some(Part::Am),
+        (None, Some(_)) => Some(Part::Pm),
+        (None, None) => None,
+    }
+}
+
+/// The times said in `low`, and which of `nums` they took. A number is a time
+/// when it is written as one ("19:00", "19.30", "19h30"), has an hour word or
+/// am/pm after it, or "at", "um", "a las" before it.
+fn clocks_of(low: &str, nums: &[Num], lang: Lang) -> (Vec<Clock>, Vec<bool>) {
+    let mut used = vec![false; nums.len()];
+    let mut out = Vec::new();
+    let parts = clauses(low);
+    let mut k = 0;
+    while k < nums.len() {
+        let n = nums[k];
+        let next = nums.get(k + 1).copied();
+        if n.v > 24 {
+            k += 1;
+            continue;
+        }
+        let mut m = if n.half { 30 } else { 0 };
+        let mut end = None;
+        let mut took_next = false;
+        if let Some(x) = next {
+            let sep = &low[n.e..x.s];
+            if x.e - x.s == 2 && x.v < 60 && matches!(sep, ":" | "." | "h") {
+                let written = sep != "."
+                    || n.v >= 13
+                    || lead_before(low, n.s)
+                    || unit_after(low, x.e).is_some()
+                    || ampm_after(low, x.e, lang).is_some()
+                    || part_after(low, x.e).is_some();
+                if written {
+                    m = x.v as u32;
+                    end = Some(x.e);
+                    took_next = true;
+                }
+            }
+        }
+        if end.is_none() {
+            if let Some(u_end) = unit_after(low, n.e) {
+                let (u_at, _) = ahead(low, n.e);
+                end = Some(u_end);
+                if let Some((mm, e2, took)) = minutes_after(low, &low[u_at..u_end], u_end, next) {
+                    m = mm;
+                    end = Some(e2);
+                    took_next = took;
+                }
+            } else if n.half || lead_before(low, n.s) || ampm_after(low, n.e, lang).is_some() {
+                end = Some(n.e);
+                if let Some(e2) = half_after(low, n.e) {
+                    m = 30;
+                    end = Some(e2);
+                }
+            }
+        }
+        let Some(mut e) = end else {
+            k += 1;
+            continue;
+        };
+        let mut part = None;
+        if let Some((p, e2)) = ampm_after(low, e, lang) {
+            part = Some(p);
+            e = e2;
+        }
+        let part = part.or_else(|| part_after(low, e)).or_else(|| {
+            let from = parts.iter().filter(|q| q.s <= n.s).map(|q| q.s).max().unwrap_or(0);
+            part_before(low, from, n.s)
+        });
+        out.push(Clock { h: n.v as u32, m, part });
+        used[k] = true;
+        if took_next {
+            used[k + 1] = true;
+            k += 1;
+        }
+        k += 1;
+    }
+    (out, used)
+}
+
+// ---------------------------------------------------------------- days said
+
+/// The day a line names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DaySaid {
+    None,
+    Day(NaiveDate),
+    /// A written date ("12月17日"): its month and day.
+    MonthDay(u32, u32),
+    /// A relative day ("後天") with no today to count it from.
+    Unsure,
+}
+
+/// The day `text` names, counted from `today` when it is relative.
+fn date_on(text: &str, lang: Lang, today: NaiveDate) -> Option<NaiveDate> {
+    let owner = today.and_hms_opt(12, 0, 0)?.and_utc().fixed_offset();
+    let dest = Destination::from_clock(&crate::errands::CallClock { owner, theirs: None, day_unknown: false }, "", "");
+    let v = parse::parse_value(ValueType::Date, text, lang, &dest);
+    NaiveDate::parse_from_str(local_of(&v.norm)?.get(..10)?, "%Y-%m-%d").ok()
+}
+
+/// Read twice, 45 days apart: a written date names the same month and day both times.
+fn day_said(text: &str, lang: Lang, today: Option<NaiveDate>) -> DaySaid {
+    let Some(b1) = today.or_else(|| NaiveDate::from_ymd_opt(2001, 3, 1)) else { return DaySaid::None };
+    let b2 = b1 + chrono::Duration::days(45);
+    let (Some(d1), Some(d2)) = (date_on(text, lang, b1), date_on(text, lang, b2)) else {
+        return DaySaid::None;
+    };
+    if (d1.month(), d1.day()) == (d2.month(), d2.day()) {
+        return DaySaid::MonthDay(d1.month(), d1.day());
+    }
+    if today.is_some() {
+        DaySaid::Day(d1)
+    } else {
+        DaySaid::Unsure
+    }
+}
+
+/// The day of an owner value, when it has one.
+fn owner_day(item: &ItemState) -> Option<NaiveDate> {
+    let norm = &item.owner.as_ref()?.norm;
+    let local = local_of(norm).or_else(|| norm.get("from").and_then(local_of)).or_else(|| norm.get("in").and_then(local_of))?;
+    let d = local.get(..10)?;
+    NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()
+}
+
+/// The destination's today when the owner's values were frozen: from
+/// `owner_frozen_at`, or from the owner's own words ("明天 19:00" kept as the
+/// 16th was said on the 15th).
+fn today_of(c: &Checklist, lang: Lang) -> Option<NaiveDate> {
+    let at = c.owner_frozen_at.trim();
+    if !at.is_empty() {
+        if let Ok(t) = chrono::DateTime::parse_from_rfc3339(at) {
+            return Some(t.date_naive());
+        }
+        if let Some(d) = at.get(..10).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) {
+            return Some(d);
+        }
+    }
+    for item in &c.items {
+        let (Some(owner), Some(day)) = (item.owner.as_ref(), owner_day(item)) else { continue };
+        let (Some(d1), Some(d2)) = (date_on(&owner.text, lang, day), date_on(&owner.text, lang, day + chrono::Duration::days(45))) else {
+            continue;
+        };
+        if (d1.month(), d1.day()) != (d2.month(), d2.day()) {
+            return Some(day - (d1 - day));
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------- what they said
 
+/// The act their yes must be about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Book,
+    Cancel,
+    Hold,
+}
+
+impl Act {
+    /// Phrases that say this act is done.
+    fn done(self) -> &'static Table {
+        match self {
+            Act::Book => &ACCEPT_PHRASES,
+            Act::Cancel => &CANCEL_DONE_PHRASES,
+            Act::Hold => &HOLD_DONE_PHRASES,
+        }
+    }
+}
+
 struct Cues {
-    /// A yes phrase of the call language, outside a question, with no question
-    /// in the turn that names a number.
-    accept: bool,
+    /// A yes that commits to the act: see the module docs.
+    yes: bool,
+    /// A commitment phrase of the act, outside a question.
+    strong: bool,
+    /// Some yes word at all, counted or not.
+    said_yes: bool,
     neg: bool,
     full: bool,
     hold: bool,
     waitlist: bool,
     correction: bool,
+    hedge: bool,
+    condition: bool,
     /// Some part of it is a question.
     question: bool,
     filler: bool,
-    nums: Vec<u64>,
 }
 
 const CLAUSE_ENDS: &str = "。，,.!！?？、;；\n…؟¿¡،";
 
-fn cues(text: &str, lang: Lang) -> Cues {
+fn cues(text: &str, lang: Lang, act: Act) -> Cues {
     let low = norm_text(text);
-    let accept_all = spans_of(&low, every(&ACCEPT_PHRASES));
+    let yes_any = spans_of(&low, every(&ACCEPT_PHRASES).chain(every(&ACCEPT_CONTEXT_PHRASES)).chain(every(&CANCEL_DONE_PHRASES)).chain(every(&HOLD_DONE_PHRASES)));
     let negations = spans_of(
         &low,
         NEGATION_WORDS.iter().chain(NEGATIONS.iter()).chain(EXTRA_NEGATIONS.iter()).chain(TH_NEGATIONS.iter()).copied().chain(every(&NEGATION_PHRASES)),
     );
     // "no problem", "kein Problem": the negation is part of a yes.
-    let neg = negations.iter().any(|&(s, e)| !accept_all.iter().any(|&(a, b)| a <= s && e <= b));
+    let neg = negations.iter().any(|&span| !inside(span, &yes_any));
     let clauses = clauses(&low);
     let question_at = |pos: usize| clauses.iter().any(|q| q.question && q.s <= pos && pos <= q.e);
     let asks_numbers = clauses.iter().any(|q| q.question && !numbers(&low[q.s..q.e], lang).is_empty());
-    let accept = !asks_numbers && spans_of(&low, of_lang(&ACCEPT_PHRASES, lang)).iter().any(|&(s, _)| !question_at(s));
+    let done = spans_of(&low, of_lang(act.done(), lang));
+    let strong = done.iter().any(|&(s, _)| !question_at(s));
+    let traps = spans_of(&low, of_lang(&CONTEXT_TRAPS, lang));
+    let words: Vec<(usize, usize)> = spans_of(&low, of_lang(&ACCEPT_CONTEXT_PHRASES, lang)).into_iter().filter(|&span| !inside(span, &traps)).collect();
+    let next_step = !spans_of(&low, of_lang(&NEXT_STEP_PHRASES, lang)).is_empty();
+    let context = act == Act::Book && next_step && words.iter().any(|&(s, _)| !question_at(s));
+    let other_act = act != Act::Cancel && !spans_of(&low, of_lang(&CANCEL_DONE_PHRASES, lang)).is_empty();
+    let hedge = !spans_of(&low, of_lang_en(&HEDGE_PHRASES, lang)).is_empty();
+    let condition = !spans_of(&low, of_lang_en(&CONDITION_PHRASES, lang)).is_empty();
     Cues {
-        accept,
+        yes: (strong || context) && !asks_numbers && !other_act && !hedge && !condition,
+        strong,
+        said_yes: !done.is_empty() || (act == Act::Book && !words.is_empty()),
         neg,
         full: hits(&low, &FULL_PHRASES),
         hold: hits(&low, &HOLD_ON_PHRASES),
         waitlist: hits(&low, &WAITLIST_PHRASES),
         correction: hits(&low, &CORRECTION_PHRASES),
+        hedge,
+        condition,
         question: clauses.iter().any(|q| q.question),
         filler: ack_only(text),
-        nums: numbers(&low, lang),
     }
 }
 
@@ -451,16 +853,27 @@ struct Clause {
     question: bool,
 }
 
-/// Parts between punctuation. A part is a question when a question mark ends
-/// it, "¿" opens it, or it has a question ending of any language: a
-/// transcript without punctuation is still read.
+/// Parts between punctuation; in Thai and the other scripts without spaces,
+/// a space ends a part too. A part is a question when a question mark ends
+/// it, "¿" opens it, it has a question ending of any language, or it opens
+/// the way a question does ("is it", "podemos", "können wir"): a transcript
+/// without punctuation is still read.
 fn clauses(low: &str) -> Vec<Clause> {
-    let asks = |s: usize, e: usize| !spans_of(&low[s..e], every(&QUESTION_ENDINGS)).is_empty();
+    let asks = |s: usize, e: usize| {
+        let part = &low[s..e];
+        let opening = part.trim_start_matches(|c: char| !c.is_alphanumeric());
+        !spans_of(part, every(&QUESTION_ENDINGS)).is_empty() || QUESTION_OPENERS.iter().any(|w| opens_with(opening, w))
+    };
     let mut out = Vec::new();
     let mut s = 0;
     let mut opened = false;
-    for (i, ch) in low.char_indices() {
-        if !CLAUSE_ENDS.contains(ch) {
+    let mut prev: Option<char> = None;
+    let mut it = low.char_indices().peekable();
+    while let Some((i, ch)) = it.next() {
+        let next = it.peek().map(|&(_, c)| c);
+        let gap = ch == ' ' && prev.is_some_and(unspaced) && next.is_some_and(unspaced);
+        prev = Some(ch);
+        if !CLAUSE_ENDS.contains(ch) && !gap {
             continue;
         }
         if i > s {
@@ -475,16 +888,84 @@ fn clauses(low: &str) -> Vec<Clause> {
     out
 }
 
+fn is_question(text: &str) -> bool {
+    clauses(&norm_text(text)).iter().any(|q| q.question)
+}
+
+/// The shortest run of clauses of `turn` holding `quote`, when one such run
+/// is not a question: their answer, not their question back.
+fn answer_in(quote: &str, turn: &str) -> Option<String> {
+    if !said_in(quote, turn) {
+        return None;
+    }
+    let low = norm_text(turn);
+    let cl = clauses(&low);
+    for len in 1..=cl.len() {
+        let found: Vec<&[Clause]> = cl.windows(len).filter(|w| said_in(quote, &low[w[0].s..w[len - 1].e])).collect();
+        if !found.is_empty() {
+            return found.iter().find(|w| !w.iter().any(|q| q.question)).map(|w| low[w[0].s..w[len - 1].e].to_string());
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------- the owner's values
+
+/// The times the owner takes: exact ones (the owner's, or both readings of a
+/// bare hour, plan §14.0) and ranges in minutes of the day.
+#[derive(Debug, Clone, Default)]
+struct Allowed {
+    exact: Vec<(u32, u32)>,
+    ranges: Vec<(u32, u32)>,
+}
+
+impl Allowed {
+    fn allows(&self, (h, m): (u32, u32)) -> bool {
+        let at = h * 60 + m;
+        self.exact.contains(&(h, m)) || self.ranges.iter().any(|&(a, b)| (a..=b).contains(&at))
+    }
+
+    fn hours(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.exact.iter().map(|t| t.0).collect();
+        for &(a, b) in &self.ranges {
+            v.extend(a / 60..=b / 60);
+        }
+        v
+    }
+
+    fn minute(&self) -> u32 {
+        self.exact.first().map(|t| t.1).or_else(|| self.ranges.first().map(|r| r.0 % 60)).unwrap_or(0)
+    }
+
+    fn add_range(&mut self, norm: &Value) {
+        let (Some(from), Some(to)) = (norm.get("from").and_then(local_of), norm.get("to").and_then(local_of)) else { return };
+        if let (Some((fh, fm)), Some((th, tm))) = (hm_of(from), hm_of(to)) {
+            let (a, b) = (fh * 60 + fm, th * 60 + tm);
+            self.ranges.push((a, b.max(a)));
+        }
+    }
+}
 
 #[derive(Clone)]
 enum Form {
-    /// Hours (24 h) the owner allows, the owner's first; the owner's minute.
-    Clock { hours: Vec<u32>, minute: u32 },
+    Clock(Allowed),
     Day(u32),
     Num(u64),
     Party { total: u64, adults: u64 },
     Text(String),
+}
+
+impl Form {
+    /// Named among `rest` (numbers that are not times) or `folded`.
+    fn named(&self, rest: &[u64], folded: &str) -> bool {
+        match self {
+            Form::Clock(_) => false,
+            Form::Day(d) => rest.contains(&u64::from(*d)),
+            Form::Num(n) => rest.contains(n),
+            Form::Party { total, adults } => rest.contains(total) || (*adults > 0 && rest.contains(adults)),
+            Form::Text(t) => folded.contains(t.as_str()),
+        }
+    }
 }
 
 fn local_of(norm: &Value) -> Option<&str> {
@@ -509,16 +990,31 @@ fn ymd_of(local: &str) -> Option<(u64, u64, u64)> {
     Some((y, m, day))
 }
 
+/// A missing or repeated wall time (plan §3.5): never confirmed.
 fn ambiguous(v: &Val) -> bool {
     v.norm.get("ambiguous").and_then(Value::as_bool).unwrap_or(false)
         || ["from", "to", "in", "out"].iter().any(|k| v.norm.get(k).and_then(|x| x.get("ambiguous")).and_then(Value::as_bool).unwrap_or(false))
 }
 
-/// Hours of a `time_range` norm.
-fn range_hours(norm: &Value) -> Option<(u32, u32, u32)> {
-    let (h1, m1) = hm_of(local_of(norm.get("from")?)?)?;
-    let (h2, _) = hm_of(local_of(norm.get("to")?)?)?;
-    Some((h1, h2.max(h1), m1))
+/// The times an owner value of a time item allows, its range included.
+fn allowed_of(item: &ItemState) -> Option<Allowed> {
+    let norm = &item.owner.as_ref()?.norm;
+    let mut a = Allowed::default();
+    if let Some(t) = local_of(norm).and_then(hm_of) {
+        a.exact.push(t);
+    }
+    // §14.0: a bare hour kept as its two readings.
+    if let Some(list) = norm.get("candidates").and_then(Value::as_array) {
+        a.exact.extend(list.iter().filter_map(Value::as_str).filter_map(hm_of));
+    } else if let (Some(h), true) = (norm.get("h").and_then(Value::as_u64), norm.get("ambiguous_ampm").and_then(Value::as_bool).unwrap_or(false)) {
+        let m = norm.get("m").and_then(Value::as_u64).unwrap_or(0) as u32;
+        a.exact.extend(Clock { h: h as u32, m, part: None }.times());
+    }
+    a.add_range(norm);
+    if let Some(r) = item.range.as_ref() {
+        a.add_range(&r.norm);
+    }
+    (!a.exact.is_empty() || !a.ranges.is_empty()).then_some(a)
 }
 
 fn form_of(item: &ItemState) -> Option<Form> {
@@ -527,15 +1023,8 @@ fn form_of(item: &ItemState) -> Option<Form> {
     if norm.is_null() {
         return None;
     }
-    let mut form = match item.ty {
-        ValueType::Datetime | ValueType::Time => {
-            let (h, m) = hm_of(local_of(norm)?)?;
-            Form::Clock { hours: vec![h], minute: m }
-        }
-        ValueType::TimeRange => {
-            let (h1, h2, m) = range_hours(norm)?;
-            Form::Clock { hours: (h1..=h2).collect(), minute: m }
-        }
+    Some(match item.ty {
+        ValueType::Datetime | ValueType::Time | ValueType::TimeRange => Form::Clock(allowed_of(item)?),
         ValueType::Date => Form::Day(ymd_of(local_of(norm)?)?.2 as u32),
         ValueType::CheckinOut => Form::Day(ymd_of(local_of(norm.get("in")?)?)?.2 as u32),
         ValueType::Count => Form::Num(norm.as_u64()?),
@@ -556,67 +1045,107 @@ fn form_of(item: &ItemState) -> Option<Form> {
             }
             Form::Text(t)
         }
-    };
-    if let (Form::Clock { hours, .. }, Some(r)) = (&mut form, item.range.as_ref()) {
-        if let Some((h1, h2, _)) = range_hours(&r.norm) {
-            let more: Vec<u32> = (h1..=h2).filter(|h| !hours.contains(h)).collect();
-            hours.extend(more);
-        }
-    }
-    Some(form)
+    })
 }
 
-/// Whether `form` is said in a line with numbers `nums`. For a clock, the hour said.
-fn said(form: &Form, nums: &[u64], low: &str, folded: &str) -> Option<Option<u32>> {
-    match form {
-        Form::Clock { hours, minute } => {
-            let half = half_said(low);
-            let minute_ok = match minute {
-                0 => !half,
-                30 => nums.contains(&30) || half,
-                m => nums.contains(&u64::from(*m)),
-            };
-            if !minute_ok {
-                return None;
-            }
-            hours.iter().find(|h| nums.iter().any(|n| same_hours(*n).contains(&u64::from(**h)) && (*n <= 12 || *n == u64::from(**h)))).map(|h| Some(*h))
-        }
-        Form::Day(d) => nums.contains(&u64::from(*d)).then_some(None),
-        Form::Num(n) => nums.contains(n).then_some(None),
-        Form::Party { total, adults } => (nums.contains(total) || (*adults > 0 && nums.contains(adults))).then_some(None),
-        Form::Text(t) => folded.contains(t.as_str()).then_some(None),
-    }
+/// A booking number, an order code: Latin letters and digits together, 4 or more.
+fn ref_tokens(low: &str) -> Vec<String> {
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 4 && t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic()))
+        .map(str::to_string)
+        .collect()
 }
 
-/// An AI line, or their own words, naming one owner value of every accept group.
-struct Proposal {
-    /// Items named, and the hour said for a clock.
-    hits: Vec<(String, Option<u32>)>,
-    /// Its own numbers, a clock hour both ways (7 and 19).
+// ---------------------------------------------------------------- plans
+
+/// What a line says: its times, its other numbers and its day.
+struct Said {
+    clocks: Vec<Clock>,
+    rest: Vec<u64>,
+    day: DaySaid,
+}
+
+/// An AI line (or their own words) naming something for every accept group.
+struct Plan {
+    /// Items named other than the time.
+    fixed: Vec<String>,
+    /// The time item and each time named for it: one choice each.
+    clock: Option<(String, Vec<Clock>)>,
+    /// It named a number or a day the owner did not give.
+    off: bool,
+    /// It named a relative day with no today to count from.
+    day_unsure: bool,
+    /// Its own numbers, a time both ways (7 and 19).
     said: Vec<u64>,
-    /// Numbers they may say back without disagreeing.
+    /// Numbers a reply may say back without disagreeing.
     allowed: Vec<u64>,
-    /// It also named a number the owner did not give.
-    out_of_range: bool,
+}
+
+impl Plan {
+    fn ids(&self) -> Vec<String> {
+        let mut v = self.fixed.clone();
+        if let Some((id, _)) = &self.clock {
+            v.push(id.clone());
+        }
+        v
+    }
+
+    /// Their times that none of its choices can be.
+    fn other_time(&self, their: &Said) -> bool {
+        let Some((_, ks)) = &self.clock else { return false };
+        their.clocks.iter().any(|t| !ks.iter().any(|k| k.meets(t)))
+    }
+}
+
+/// What they took.
+enum Outcome {
+    /// Another time than any choice.
+    Differs,
+    /// Not one choice, or a time whose part of the day nobody said.
+    Unsettled,
+    /// A choice outside what the owner gave.
+    Off,
+    /// The items, with the time settled on.
+    Settled(Vec<(String, Option<(u32, u32)>)>),
+}
+
+/// The plan a yes stands on, for a later word that takes it back.
+struct Agreed {
+    ids: Vec<String>,
+    time: Option<(u32, u32)>,
+    said: Vec<u64>,
+    allowed: Vec<u64>,
 }
 
 struct Walk {
     lang: Lang,
+    act: Act,
     tabled: bool,
-    groups: Vec<Vec<(String, Form)>>,
+    groups: Vec<Vec<(String, Role, Form)>>,
     /// Numbers of the owner's values: hours, minutes, dates, counts.
     explained: Vec<u64>,
-    /// The same without the hours, which a proposal must say itself.
+    /// The same without the hours.
     other: Vec<u64>,
     commit: Option<String>,
-    /// Their words that `they_agreed` reports point at.
+    /// Their words that `they_agreed` reports on the commitment point at.
     agreed: Vec<String>,
+    today: Option<NaiveDate>,
+    /// The day of the owner's time, when the owner gave one.
+    day: Option<NaiveDate>,
+    /// The owner's booking numbers and codes.
+    refs: Vec<String>,
 }
 
 impl Walk {
     fn new(c: &Checklist, lang: Lang) -> Self {
+        let act = match c.commit_item() {
+            Some("cancel_ok") => Act::Cancel,
+            Some("held") => Act::Hold,
+            _ => Act::Book,
+        };
         let mut explained = Vec::new();
         let mut other = vec![0];
+        let mut day = None;
         for item in &c.items {
             let Some(owner) = item.owner.as_ref() else { continue };
             let clock = matches!(item.ty, ValueType::Datetime | ValueType::Time | ValueType::TimeRange);
@@ -634,10 +1163,13 @@ impl Walk {
                     other.extend([y, m, d]);
                 }
             }
+            if item.role == Role::Request && day.is_none() {
+                day = owner_day(item);
+            }
             match form_of(item) {
-                Some(Form::Clock { hours, minute }) => {
-                    explained.extend(hours.iter().flat_map(|h| same_hours(u64::from(*h))));
-                    other.push(u64::from(minute));
+                Some(Form::Clock(a)) => {
+                    explained.extend(a.hours().iter().flat_map(|h| same_hours(u64::from(*h))));
+                    other.extend(a.exact.iter().map(|t| u64::from(t.1)));
                 }
                 Some(Form::Day(d)) => other.push(u64::from(d)),
                 Some(Form::Num(n)) => other.push(n),
@@ -646,55 +1178,171 @@ impl Walk {
             }
         }
         explained.extend(other.iter().copied());
-        let groups = c
+        let groups: Vec<Vec<(String, Role, Form)>> = c
             .done
             .accept
             .iter()
-            .map(|g| g.iter().filter_map(|id| c.item(id).and_then(|i| form_of(i).map(|f| (id.clone(), f)))).collect())
+            .map(|g| g.iter().filter_map(|id| c.item(id).and_then(|i| form_of(i).map(|f| (id.clone(), i.role, f)))).collect())
             .collect();
+        let refs = groups.iter().flatten().filter_map(|(_, _, f)| if let Form::Text(t) = f { Some(t.clone()) } else { None }).filter(|t| !ref_tokens(t).is_empty()).collect();
+        let commit = c.commit_item().map(str::to_string);
         let agreed = c
             .notes
             .iter()
-            .filter(|n| n.attempt == c.attempt && n.event == "they_agreed" && !n.their_words.trim().is_empty())
+            .filter(|n| n.attempt == c.attempt && n.event == "they_agreed" && !n.their_words.trim().is_empty() && Some(n.item.as_str()) == commit.as_deref())
             .map(|n| n.their_words.clone())
             .collect();
         Self {
             lang,
-            tabled: has_lang(&ACCEPT_PHRASES, lang) && has_lang(&QUESTION_ENDINGS, lang),
+            act,
+            tabled: has_lang(&QUESTION_ENDINGS, lang) && (has_lang(act.done(), lang) || (act == Act::Book && has_lang(&ACCEPT_CONTEXT_PHRASES, lang))),
             groups,
             explained,
             other,
-            commit: c.commit_item().map(str::to_string),
+            commit,
             agreed,
+            today: today_of(c, lang),
+            day,
+            refs,
         }
     }
 
-    fn proposal(&self, text: &str) -> Option<Proposal> {
+    fn said(&self, text: &str) -> Said {
+        let low = norm_text(text);
+        let nums = nums_at(&low, self.lang);
+        let (clocks, used) = clocks_of(&low, &nums, self.lang);
+        let rest = nums.iter().zip(&used).filter(|(_, u)| !**u).map(|(n, _)| n.v).collect();
+        Said { clocks, rest, day: day_said(text, self.lang, self.today) }
+    }
+
+    /// A day said that is not the owner's.
+    fn day_differs(&self, day: DaySaid) -> bool {
+        match (day, self.day) {
+            (DaySaid::Day(d), Some(o)) => d != o,
+            (DaySaid::MonthDay(m, d), Some(o)) => (m, d) != (o.month(), o.day()),
+            _ => false,
+        }
+    }
+
+    /// A booking number or code in their words that is not the owner's.
+    fn wrong_ref(&self, text: &str) -> bool {
+        let theirs = ref_tokens(&norm_text(text));
+        !self.refs.is_empty() && !theirs.is_empty() && !theirs.iter().any(|t| self.refs.iter().any(|r| r == t))
+    }
+
+    fn plan(&self, text: &str) -> Option<Plan> {
         if self.groups.is_empty() {
             return None;
         }
         let low = norm_text(text);
-        let nums = numbers(&low, self.lang);
+        let s = self.said(text);
         let folded = fold(text);
-        let mut hits = Vec::new();
-        for group in &self.groups {
-            let (id, hour) = group.iter().find_map(|(id, f)| said(f, &nums, &low, &folded).map(|h| (id.clone(), h)))?;
-            hits.push((id, hour));
+        let mut clocks = s.clocks;
+        let mut rest = s.rest;
+        let mut fixed = Vec::new();
+        let mut clock = None;
+        let mut off = false;
+        // Details that name the booking first ("AB123", the old time), then what is asked for.
+        let mut order: Vec<&Vec<(String, Role, Form)>> = self.groups.iter().filter(|g| !g.iter().any(|(_, r, _)| *r == Role::Request)).collect();
+        order.extend(self.groups.iter().filter(|g| g.iter().any(|(_, r, _)| *r == Role::Request)));
+        for group in order {
+            if let Some((id, _, _)) = group.iter().find(|(_, _, f)| f.named(&rest, &folded)) {
+                fixed.push(id.clone());
+                continue;
+            }
+            let known = group.iter().find_map(|(id, role, f)| match f {
+                Form::Clock(a) if *role != Role::Request => {
+                    let at = clocks.iter().position(|k| a.exact.iter().any(|t| k.can_be(*t)))?;
+                    Some((id.clone(), at))
+                }
+                _ => None,
+            });
+            if let Some((id, at)) = known {
+                clocks.remove(at);
+                fixed.push(id);
+                continue;
+            }
+            if let Some((id, _, Form::Clock(a))) = group.iter().find(|(_, r, f)| *r == Role::Request && matches!(f, Form::Clock(_))) {
+                if clocks.is_empty() {
+                    // An hour said with no hour word ("seven for two"): one of the owner's.
+                    let hours = a.hours();
+                    let at = rest.iter().position(|n| *n <= 24 && hours.iter().any(|h| same_hours(*n).contains(&u64::from(*h))))?;
+                    let n = rest.remove(at);
+                    clocks.push(Clock { h: n as u32, m: if half_said(&low) { 30 } else { a.minute() }, part: None });
+                }
+                if clock.is_none() {
+                    clock = Some(id.clone());
+                }
+                continue;
+            }
+            let counted = group.iter().find(|(_, _, f)| matches!(f, Form::Party { .. } | Form::Num(_)));
+            match counted {
+                Some((id, _, _)) if rest.iter().any(|n| !self.explained.contains(n)) => {
+                    fixed.push(id.clone());
+                    off = true;
+                }
+                _ => return None,
+            }
         }
-        let out_of_range = nums.iter().any(|n| !self.explained.contains(n));
-        let said: Vec<u64> = nums.iter().flat_map(|n| same_hours(*n)).collect();
+        off |= rest.iter().any(|n| !self.explained.contains(n)) || self.day_differs(s.day);
+        let day_unsure = s.day == DaySaid::Unsure && self.day.is_some();
+        let mut said = rest.clone();
+        for k in &clocks {
+            said.extend(same_hours(u64::from(k.h)));
+            said.push(u64::from(k.m));
+        }
         let mut allowed = said.clone();
         allowed.extend(self.other.iter().copied());
-        Some(Proposal { hits, said, allowed, out_of_range })
+        let clock = clock.map(|id| (id, clocks));
+        Some(Plan { fixed, clock, off, day_unsure, said, allowed })
+    }
+
+    /// The one choice of `p` they settled on, narrowed by the times they said.
+    fn settle(&self, c: &Checklist, p: &Plan, their: Option<&Said>) -> Outcome {
+        let Some((id, clocks)) = &p.clock else {
+            return if p.off { Outcome::Off } else { Outcome::Settled(p.fixed.iter().map(|i| (i.clone(), None)).collect()) };
+        };
+        let Some(Form::Clock(allow)) = c.item(id).and_then(form_of) else { return Outcome::Unsettled };
+        let theirs: Vec<Clock> = their.map(|s| s.clocks.clone()).unwrap_or_default();
+        let mut picked: Vec<(Vec<(u32, u32)>, bool)> = Vec::new();
+        for k in clocks {
+            let all = k.times();
+            let fits_as_said = all.iter().any(|t| allow.allows(*t));
+            let left: Vec<(u32, u32)> = if theirs.is_empty() { all } else { all.into_iter().filter(|t| theirs.iter().any(|x| x.can_be(*t))).collect() };
+            if !left.is_empty() && !picked.iter().any(|(l, _)| *l == left) {
+                picked.push((left, fits_as_said));
+            }
+        }
+        if picked.is_empty() {
+            return Outcome::Differs;
+        }
+        if picked.len() > 1 {
+            return Outcome::Unsettled;
+        }
+        let (left, fits_as_said) = picked.remove(0);
+        let fit: Vec<(u32, u32)> = left.iter().copied().filter(|t| allow.allows(*t)).collect();
+        if p.off {
+            return Outcome::Off;
+        }
+        if fit.is_empty() {
+            // Their own reading moved it off the owner's time: their offer, not the AI's.
+            return if fits_as_said { Outcome::Differs } else { Outcome::Off };
+        }
+        if fit.len() > 1 || p.day_unsure {
+            return Outcome::Unsettled;
+        }
+        let mut out: Vec<(String, Option<(u32, u32)>)> = p.fixed.iter().map(|i| (i.clone(), None)).collect();
+        out.push((id.clone(), Some(fit[0])));
+        Outcome::Settled(out)
     }
 
     fn run(&self, c: &mut Checklist, evs: &[Ev]) {
-        let mut pending: Option<Proposal> = None;
-        let mut standing: Option<Proposal> = None;
+        let mut pending: Option<Plan> = None;
+        let mut standing: Option<Agreed> = None;
         for ev in evs {
             match ev {
                 Ev::Ai(_, text) => {
-                    if let Some(p) = self.proposal(text) {
+                    if let Some(p) = self.plan(text) {
                         pending = Some(p);
                     } else if !ai_filler(text) {
                         pending = None;
@@ -705,19 +1353,23 @@ impl Walk {
         }
     }
 
-    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Proposal>, standing: &mut Option<Proposal>) {
-        let k = cues(text, self.lang);
+    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>) {
+        let k = cues(text, self.lang, self.act);
         if k.filler {
             return;
         }
-        if let Some(p) = standing.as_ref() {
-            let names = k.nums.iter().any(|n| p.said.contains(n));
-            let differs = k.nums.iter().any(|n| !p.allowed.contains(n));
-            if (k.neg || k.full) && (names || (k.nums.is_empty() && k.full)) {
-                self.set(c, p, if k.full { State::Declined } else { State::Heard }, seq, text);
+        let said = self.said(text);
+        let wrong_ref = self.wrong_ref(text);
+        if let Some(a) = standing.as_ref() {
+            let names = said.rest.iter().any(|n| a.said.contains(n)) || said.clocks.iter().any(|x| a.time.is_some_and(|t| x.can_be(t)));
+            let other_time = said.clocks.iter().any(|x| a.time.is_some_and(|t| !x.can_be(t)));
+            let differs = other_time || said.rest.iter().any(|n| !a.allowed.contains(n)) || self.day_differs(said.day) || wrong_ref;
+            let nothing = said.rest.is_empty() && said.clocks.is_empty();
+            if (k.neg || k.full) && (names || (nothing && k.full)) {
+                self.set(c, &a.ids, if k.full { State::Declined } else { State::Heard }, seq, text);
                 *standing = None;
             } else if k.correction && differs {
-                self.set(c, p, State::Heard, seq, text);
+                self.set(c, &a.ids, State::Heard, seq, text);
                 self.alt(c, seq, text);
                 *standing = None;
             }
@@ -729,11 +1381,11 @@ impl Walk {
             return;
         }
         if let Some(p) = pending.take() {
-            let differs = k.nums.iter().any(|n| !p.allowed.contains(n));
+            let differs = said.rest.iter().any(|n| !p.allowed.contains(n)) || p.other_time(&said) || self.day_differs(said.day) || wrong_ref;
             if k.full || k.neg {
                 // A yes with a "but not ..." in it is no answer either way.
-                let to = if k.full || !k.accept { State::Declined } else { State::Heard };
-                self.set(c, &p, to, seq, text);
+                let to = if k.full || !k.yes { State::Declined } else { State::Heard };
+                self.set(c, &p.ids(), to, seq, text);
                 if differs {
                     self.alt(c, seq, text);
                 }
@@ -741,50 +1393,69 @@ impl Walk {
                 return;
             }
             if differs {
-                self.set(c, &p, State::Heard, seq, text);
+                self.set(c, &p.ids(), State::Heard, seq, text);
                 self.alt(c, seq, text);
                 return;
             }
-            if self.tabled && k.accept {
-                self.accept(c, p, seq, text, standing, true);
+            if self.tabled && k.yes {
+                self.take(c, &p, Some(&said), seq, text, standing, true);
                 return;
             }
+            if self.tabled && k.said_yes {
+                // A maybe, an if, a question or a bare "OK": heard, not taken.
+                self.set(c, &p.ids(), State::Heard, seq, text);
+            }
         }
-        // They said the whole proposal themselves, with their yes.
-        let noted = !self.tabled && self.agreed.iter().any(|q| said_in(q, text));
-        let yes = if self.tabled { k.accept } else { noted && !k.question };
-        if yes && !k.neg && !k.full {
-            if let Some(p) = self.proposal(text) {
-                self.accept(c, p, seq, text, standing, false);
+        // They said the whole plan themselves, with their yes.
+        let quote = if self.tabled { Some(text) } else { self.agreed.iter().map(String::as_str).find(|q| said_in(q, text)) };
+        let Some(words) = quote else { return };
+        let yes = if self.tabled { k.yes } else { k.strong && !k.question && !k.hedge && !k.condition };
+        if yes && !k.neg && !k.full && !wrong_ref {
+            if let Some(p) = self.plan(words) {
+                self.take(c, &p, None, seq, text, standing, false);
             }
         }
     }
 
-    fn accept(&self, c: &mut Checklist, p: Proposal, seq: u64, text: &str, standing: &mut Option<Proposal>, by_ai: bool) {
-        if p.out_of_range {
-            self.set(c, &p, State::Heard, seq, text);
-            if by_ai {
-                let item = p.hits.first().map(|h| h.0.as_str()).unwrap_or("");
-                c.warn(AI_OUT_OF_RANGE, item);
+    #[allow(clippy::too_many_arguments)]
+    fn take(&self, c: &mut Checklist, p: &Plan, their: Option<&Said>, seq: u64, text: &str, standing: &mut Option<Agreed>, by_ai: bool) {
+        let hits = match self.settle(c, p, their) {
+            Outcome::Differs => {
+                self.set(c, &p.ids(), State::Heard, seq, text);
+                self.alt(c, seq, text);
+                return;
             }
-            self.alt(c, seq, text);
-            return;
-        }
-        let unsure = p.hits.iter().any(|(id, _)| c.item(id).and_then(|i| i.owner.as_ref()).is_some_and(ambiguous));
-        if unsure {
-            self.set(c, &p, State::Heard, seq, text);
+            Outcome::Unsettled => {
+                self.set(c, &p.ids(), State::Heard, seq, text);
+                return;
+            }
+            Outcome::Off => {
+                self.set(c, &p.ids(), State::Heard, seq, text);
+                if by_ai {
+                    let item = p.clock.as_ref().map(|(id, _)| id.clone()).or_else(|| p.fixed.first().cloned()).unwrap_or_default();
+                    c.warn(AI_OUT_OF_RANGE, &item);
+                }
+                self.alt(c, seq, text);
+                return;
+            }
+            Outcome::Settled(hits) => hits,
+        };
+        if hits.iter().any(|(id, _)| c.item(id).and_then(|i| i.owner.as_ref()).is_some_and(ambiguous)) {
+            self.set(c, &p.ids(), State::Heard, seq, text);
             return;
         }
         let proof = Proof(());
-        for (id, hour) in &p.hits {
+        let mut time = None;
+        for (id, t) in &hits {
             let Some(item) = c.item_mut(id) else { continue };
             if item.role != Role::Request {
                 continue;
             }
-            let theirs = theirs_of(item, *hour, &p);
+            let theirs = theirs_at(item, *t);
             if item.confirm(&proof) {
                 item.hear(theirs, text, seq);
             }
+            time = time.or(*t);
         }
         if let Some(id) = &self.commit {
             if let Some(item) = c.item_mut(id) {
@@ -793,12 +1464,12 @@ impl Walk {
                 }
             }
         }
-        *standing = Some(p);
+        *standing = Some(Agreed { ids: p.ids(), time, said: p.said.clone(), allowed: p.allowed.clone() });
     }
 
     /// The commitment and the requests named go to `to`, with their words and no value.
-    fn set(&self, c: &mut Checklist, p: &Proposal, to: State, seq: u64, text: &str) {
-        for (id, _) in &p.hits {
+    fn set(&self, c: &mut Checklist, ids: &[String], to: State, seq: u64, text: &str) {
+        for id in ids {
             if c.item(id).is_some_and(|i| i.role == Role::Request) {
                 hear(c, id, to, text, seq);
             }
@@ -822,26 +1493,33 @@ fn hear(c: &mut Checklist, id: &str, to: State, text: &str, seq: u64) {
     }
 }
 
-/// Their value for a request they took: the owner's, or the hour of the
-/// owner's range the proposal said.
-fn theirs_of(item: &ItemState, hour: Option<u32>, p: &Proposal) -> Val {
+/// Their value for a request they took: the owner's, or the time settled on
+/// in the owner's format. Both readings of the owner's bare hour (§14.0)
+/// become the one they settled on.
+fn theirs_at(item: &ItemState, t: Option<(u32, u32)>) -> Val {
     let owner = item.owner.clone().unwrap_or(Val { text: String::new(), norm: Value::Null });
-    let Some(h) = hour else { return owner };
-    let Some((oh, om)) = local_of(&owner.norm).and_then(hm_of) else { return owner };
-    if h == oh {
+    let Some((h, m)) = t else { return owner };
+    if local_of(&owner.norm).and_then(hm_of) == Some((h, m)) {
         return owner;
     }
-    let m = if p.allowed.contains(&30) && om != 0 { om } else { 0 };
     let hhmm = format!("{h:02}:{m:02}");
+    let day = owner_day(item).map(|d| d.format("%Y-%m-%d").to_string());
     let norm = match &owner.norm {
         Value::String(s) if s.contains('T') => Value::String(format!("{}T{hhmm}", &s[..s.find('T').unwrap_or(0)])),
-        Value::Object(o) => {
+        Value::Object(o) if o.contains_key("local") => {
             let mut o = o.clone();
             if let Some(local) = o.get("local").and_then(Value::as_str).map(str::to_string) {
-                let day = local.split('T').next().unwrap_or("").to_string();
-                o.insert("local".into(), Value::String(format!("{day}T{hhmm}")));
+                let d = local.split('T').next().unwrap_or("").to_string();
+                o.insert("local".into(), Value::String(format!("{d}T{hhmm}")));
             }
             Value::Object(o)
+        }
+        Value::Object(o) if o.contains_key("from") => {
+            let tz = o.get("from").and_then(|f| f.get("tz")).cloned().unwrap_or(Value::Null);
+            match day {
+                Some(d) => serde_json::json!({"local": format!("{d}T{hhmm}"), "tz": tz}),
+                None => Value::String(hhmm.clone()),
+            }
         }
         _ => Value::String(hhmm.clone()),
     };
@@ -850,7 +1528,7 @@ fn theirs_of(item: &ItemState, hour: Option<u32>, p: &Proposal) -> Val {
 
 // ---------------------------------------------------------------- the model's reports
 
-fn apply_notes(c: &mut Checklist, evs: &[Ev], lang: Lang) {
+fn apply_notes(c: &mut Checklist, evs: &[Ev], lang: Lang, once: Option<&Note>) {
     let theirs: Vec<(u64, &str)> = evs
         .iter()
         .filter_map(|e| match e {
@@ -865,7 +1543,8 @@ fn apply_notes(c: &mut Checklist, evs: &[Ev], lang: Lang) {
             Ev::Them(..) => None,
         })
         .collect();
-    let notes: Vec<Note> = c.notes.iter().filter(|n| n.attempt == c.attempt).cloned().collect();
+    let mut notes: Vec<Note> = c.notes.iter().filter(|n| n.attempt == c.attempt).cloned().collect();
+    notes.extend(once.cloned());
     let commit = c.commit_item().map(str::to_string);
     for n in &notes {
         apply_note(c, n, &theirs, &ai, commit.as_deref(), lang);
@@ -887,18 +1566,20 @@ fn apply_note(c: &mut Checklist, n: &Note, theirs: &[(u64, &str)], ai: &[&str], 
         return;
     }
     let words = n.their_words.trim();
-    if words.is_empty() || cues(words, lang).question {
+    if words.is_empty() || is_question(words) {
         return;
     }
-    // Their words must be theirs, said in this attempt.
-    let Some(&(seq, _)) = theirs.iter().find(|(_, t)| said_in(words, t)) else { return };
-    let shown = if n.value.is_empty() { words } else { n.value.as_str() };
+    // Their words, said in this attempt, as an answer and not a question back.
+    let Some((seq, part)) = theirs.iter().find_map(|(seq, t)| answer_in(words, t).map(|p| (*seq, p))) else { return };
     if state != State::Open {
         return;
     }
+    let reported = format!("{} {}", n.value, n.norm);
+    let true_value = value_in(&reported, &part, lang);
+    let shown = if n.value.is_empty() || !true_value { words } else { n.value.as_str() };
     match role {
         Role::Get | Role::Decide => {
-            let norm = if Some(n.item.as_str()) == commit || n.norm.is_empty() { Value::Null } else { Value::String(n.norm.clone()) };
+            let norm = if Some(n.item.as_str()) == commit || n.norm.is_empty() || !true_value { Value::Null } else { Value::String(n.norm.clone()) };
             if let Some(i) = c.item_mut(&n.item) {
                 if i.go(State::Heard) {
                     i.hear(Val { text: crate::errands::take_graphemes(shown, super::state::QUOTE_MAX), norm }, words, seq);
@@ -920,6 +1601,20 @@ fn apply_note(c: &mut Checklist, n: &Note, theirs: &[(u64, &str)], ai: &[&str], 
         }
         Role::Give => {}
     }
+}
+
+/// Every time and number of a reported value stands in their words.
+fn value_in(reported: &str, part: &str, lang: Lang) -> bool {
+    let v = norm_text(reported);
+    let w = norm_text(part);
+    let vn = nums_at(&v, lang);
+    let wn = nums_at(&w, lang);
+    let (vc, vused) = clocks_of(&v, &vn, lang);
+    let (wc, _) = clocks_of(&w, &wn, lang);
+    let w_all = numbers(&w, lang);
+    let clocks_ok = vc.iter().all(|k| wc.iter().any(|x| x.meets(k)) || (wc.is_empty() && w_all.iter().any(|n| same_hours(*n).contains(&u64::from(k.h % 24)))));
+    let rest_ok = vn.iter().zip(&vused).filter(|(_, u)| !**u).all(|(n, _)| w_all.contains(&n.v));
+    clocks_ok && rest_ok
 }
 
 /// The AI said the owner's value, and the report names that value.
@@ -946,30 +1641,18 @@ fn gave_owner_value(item: &ItemState, n: &Note, ai: &[&str]) -> bool {
 /// None when it cannot be told.
 fn within_owner(item: &ItemState, norm: &str, lang: Lang) -> Option<bool> {
     let norm = norm.trim();
-    let owner = item.owner.as_ref()?;
-    if norm.is_empty() {
+    if norm.is_empty() || item.owner.is_none() {
         return None;
     }
     match item.ty {
         ValueType::Datetime | ValueType::Time | ValueType::TimeRange => {
-            let (h, m) = hm_of(norm)?;
-            let at = h * 60 + m;
+            let t = hm_of(norm)?;
             let date = if norm.contains('T') { norm.get(..10) } else { None };
-            let same_day = |local: &str| match date {
-                Some(d) if local.contains('T') => local.get(..10) == Some(d),
+            let day_ok = match (date, owner_day(item)) {
+                (Some(d), Some(o)) => d == o.format("%Y-%m-%d").to_string(),
                 _ => true,
             };
-            let mut ok = false;
-            if let Some(local) = local_of(&owner.norm) {
-                ok |= hm_of(local).is_some_and(|(oh, om)| oh * 60 + om == at) && same_day(local);
-            }
-            for r in [Some(&owner.norm), item.range.as_ref().map(|r| &r.norm)].into_iter().flatten() {
-                let (Some(from), Some(to)) = (r.get("from").and_then(local_of), r.get("to").and_then(local_of)) else { continue };
-                if let (Some((fh, fm)), Some((th, tm))) = (hm_of(from), hm_of(to)) {
-                    ok |= (fh * 60 + fm..=th * 60 + tm).contains(&at) && same_day(from);
-                }
-            }
-            Some(ok)
+            Some(allowed_of(item)?.allows(t) && day_ok)
         }
         ValueType::Party | ValueType::Count => {
             let n = numbers(&norm_text(norm), lang).first().copied()?;
@@ -996,13 +1679,19 @@ fn within_owner(item: &ItemState, norm: &str, lang: Lang) -> Option<bool> {
 
 /// The numbers in their words do not say another value than the report.
 fn numbers_agree(ty: ValueType, norm: &str, words: &str, lang: Lang) -> bool {
-    let said = numbers(&norm_text(words), lang);
+    let low = norm_text(words);
+    let said = numbers(&low, lang);
     if said.is_empty() {
         return true;
     }
     match ty {
         ValueType::Datetime | ValueType::Time | ValueType::TimeRange => {
-            hm_of(norm.trim()).is_some_and(|(h, _)| said.iter().any(|n| same_hours(*n).contains(&u64::from(h))))
+            let Some(t) = hm_of(norm.trim()) else { return false };
+            let (clocks, _) = clocks_of(&low, &nums_at(&low, lang), lang);
+            if clocks.is_empty() {
+                return said.iter().any(|n| same_hours(*n).contains(&u64::from(t.0)));
+            }
+            clocks.iter().any(|k| k.can_be(t))
         }
         _ => {
             let reported = numbers(&norm_text(norm), lang);
@@ -1010,6 +1699,10 @@ fn numbers_agree(ty: ValueType, norm: &str, words: &str, lang: Lang) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "false_success_tests.rs"]
+mod false_success_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1029,9 +1722,10 @@ mod tests {
         Val { text: text.into(), norm }
     }
 
-    /// restaurant.book, the owner wants 16 Dec 19:00 for two.
+    /// restaurant.book, the owner wants 16 Dec 19:00 for two, asked on the 15th.
     fn book() -> Checklist {
         let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "book" }).expect("restaurant.book"));
+        c.owner_frozen_at = "2026-12-15T09:00:00+08:00".into();
         c.item_mut("time").unwrap().set_owner(val("19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
         c.item_mut("party").unwrap().set_owner(val("2", json!({"adults": 2})), "task");
         c
@@ -1110,9 +1804,10 @@ mod tests {
         let mut c = book();
         run(&mut c, &[ai("明天晚上七點兩位"), them("請稍等"), ai("好"), them("可以喔，請問貴姓")], zh());
         assert_eq!(st(&c, "accepted"), State::Confirmed);
-        // Only an acknowledgement: heard, not a yes.
+        // Only an acknowledgement: not a yes.
         assert_eq!(st(&agreed("明天晚上七點兩位", "好的", zh()), "accepted"), State::Open);
-        assert_eq!(st(&agreed("明天晚上七點兩位", "好的，請問貴姓", zh()), "accepted"), State::Open);
+        // §14.0: an acknowledgement that goes on to the next step is a yes.
+        assert_eq!(st(&agreed("明天晚上七點兩位", "好的，請問貴姓", zh()), "accepted"), State::Confirmed);
         // "不可以" holds "可以"; "沒問題嗎" is a question.
         assert_ne!(st(&agreed("明天晚上七點兩位", "七點兩位不可以", zh()), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("明天晚上七點兩位", "七點兩位沒問題嗎", zh()), "accepted"), State::Confirmed);
@@ -1153,7 +1848,7 @@ mod tests {
         // The last word stands: yes again after the no.
         let mut c = book();
         let lines = [
-            ai("Two people at 7 pm tonight, please."),
+            ai("Two people at 7 pm tomorrow, please."),
             them("You're all set."),
             ai("Thank you."),
             them("Sorry, I misspoke, I meant 8, not 7."),
@@ -1189,33 +1884,35 @@ mod tests {
     #[test]
     fn checklist_evidence_questions_without_punctuation() {
         assert_ne!(st(&agreed("明天晚上七點兩位", "七點兩位可以嗎", zh()), "accepted"), State::Confirmed);
-        assert_ne!(st(&agreed("Two people at 7 pm tonight please", "two at seven would that work", Lang::En), "accepted"), State::Confirmed);
+        assert_ne!(st(&agreed("Two people at 7 pm tomorrow please", "two at seven would that work", Lang::En), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("明日の19時に2名で予約をお願いします", "19時に2名様でよろしいでしょうか", Lang::Ja), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("내일 저녁 7시에 두 명 예약 부탁드립니다", "7시 두 분 가능할까요", Lang::Ko), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("ขอจองโต๊ะ 2 ที่ 19:00 น. ค่ะ", "2 ที่ 19:00 ได้ไหมคะ", ext("th")), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("Cho tôi đặt bàn 2 người lúc 19 giờ tối nay", "2 người lúc 19 giờ được không", ext("vi")), "accepted"), State::Confirmed);
         assert_ne!(st(&agreed("Saya mau pesan meja untuk 2 orang jam 19.00", "apakah bisa 2 orang jam 19", ext("id")), "accepted"), State::Confirmed);
         // A question about something else after the yes does not take it.
-        assert_eq!(st(&agreed("Two people at 7 pm tonight, please.", "No problem. Could you spell your name?", Lang::En), "accepted"), State::Confirmed);
+        assert_eq!(st(&agreed("Two people at 7 pm tomorrow, please.", "No problem. Could you spell your name?", Lang::En), "accepted"), State::Confirmed);
     }
 
-    /// (language, AI's plan, a yes, a not-yes). 13 of 15 are not Chinese.
+    /// (language, AI's plan, a yes, a not-yes). 13 of 15 are not Chinese. The
+    /// yes of ar, ru, th, hi, vi and id are the research lists' (plan §14.0):
+    /// a commitment phrase, or a needs-context word with the next step.
     const LANGS: &[(&str, &str, &str, &str)] = &[
         ("zh-TW", "明天晚上七點兩位", "好，沒問題，請問貴姓", "我看一下"),
         ("zh-CN", "明天晚上七点两位", "好的，七点两位已经订好了", "先等位吧，这个时间满了"),
-        ("en", "A table for two at 7 pm tonight, please.", "Sure, no problem. May I have your name?", "Let me check, one moment."),
+        ("en", "A table for two at 7 pm tomorrow, please.", "Sure, no problem. May I have your name?", "Let me check, one moment."),
         ("ja", "明日の19時に2名で予約をお願いします", "かしこまりました。19時、2名様でご予約を承りました。", "かしこまりました"),
         ("ko", "내일 저녁 7시에 두 명 예약 부탁드립니다", "네, 7시 두 분 예약해 드렸습니다", "죄송합니다, 7시는 만석입니다"),
         ("es", "Una mesa para dos a las 7 de la tarde, por favor", "Por supuesto, queda confirmada. ¿A qué nombre?", "Un momento, lo miro"),
         ("fr", "Une table pour deux à 19 heures, s'il vous plaît", "Pas de problème, votre table est réservée.", "Nous sommes complets à 19 heures"),
         ("de", "Einen Tisch für zwei Personen um 19 Uhr, bitte", "Kein Problem, der Tisch ist reserviert.", "Moment mal, ich schaue nach"),
         ("pt", "Uma mesa para duas pessoas às 19 horas", "Com certeza, está reservado.", "Estamos lotados às 19 horas"),
-        ("ru", "Столик на 2 человека на 19:00, пожалуйста", "Хорошо, забронировал на 19:00, 2 человека", "К сожалению, мест нет"),
-        ("vi", "Cho tôi đặt bàn 2 người lúc 19 giờ tối nay", "Dạ được, em đặt cho anh rồi ạ", "Chờ một chút, để em kiểm tra"),
-        ("id", "Saya mau pesan meja untuk 2 orang jam 19.00", "Bisa, sudah saya pesankan", "Sebentar, saya cek dulu"),
-        ("th", "ขอจองโต๊ะ 2 ที่ 19:00 น. ค่ะ", "ได้ค่ะ จองให้แล้วนะคะ", "เต็มแล้วค่ะ ขอโทษนะคะ"),
-        ("ar", "طاولة لـ ٢ أشخاص الساعة ٧ مساءً", "أكيد، تم الحجز", "للأسف، محجوز بالكامل"),
-        ("hi", "आज शाम 7 बजे 2 लोगों के लिए टेबल बुक करना है", "जी, टेबल बुक हो गया है", "एक मिनट रुकिए"),
+        ("ru", "Столик на 2 человека на 19:00, пожалуйста", "Хорошо, забронировали вам столик на 19:00, 2 человека", "К сожалению, мест нет"),
+        ("vi", "Cho tôi đặt bàn 2 người lúc 19 giờ tối nay", "Dạ, đã đặt bàn cho anh rồi ạ", "Chờ một chút, để em kiểm tra"),
+        ("id", "Saya mau pesan meja untuk 2 orang jam 19.00", "Bisa, reservasi anda terkonfirmasi", "Sebentar, saya cek dulu"),
+        ("th", "ขอจองโต๊ะ 2 ที่ 19:00 น. ค่ะ", "ได้ค่ะ ขอทราบชื่อผู้จองด้วยค่ะ", "เต็มแล้วค่ะ ขอโทษนะคะ"),
+        ("ar", "طاولة لـ ٢ أشخاص الساعة ٧ مساءً", "تمام، حجزك المؤكد", "للأسف، محجوز بالكامل"),
+        ("hi", "शाम 7 बजे 2 लोगों के लिए टेबल बुक करना है", "ठीक है, confirm hai", "एक मिनट रुकिए"),
     ];
 
     #[test]
@@ -1226,6 +1923,7 @@ mod tests {
             assert_eq!(st(&c, "accepted"), State::Confirmed, "{code}: {yes}");
             assert_eq!(st(&c, "time"), State::Confirmed, "{code}: {yes}");
             assert_eq!(st(&c, "party"), State::Confirmed, "{code}: {yes}");
+            assert_eq!(c.item("time").unwrap().theirs.as_ref().unwrap().norm["local"], "2026-12-16T19:00", "{code}: {yes}");
             let c = agreed(plan, not_yes, lang);
             assert_ne!(st(&c, "accepted"), State::Confirmed, "{code}: {not_yes}");
         }
@@ -1234,20 +1932,22 @@ mod tests {
     }
 
     #[test]
-    fn checklist_evidence_replay_reads_the_transcript() {
+    fn checklist_evidence_replay_reads_the_lines_kept() {
         let mut c = book();
-        let dialogue = "對方：您好，這裡是餐廳\n接聽：您好，想訂明天晚上七點兩位\n對方：好，沒問題，請問貴姓\n接聽：姓王\n摘要：不是對話";
-        let changes = replay(&mut c, dialogue, zh());
+        let kept = [them("您好，這裡是餐廳"), ai("您好，想訂明天晚上七點兩位"), them("好，沒問題，請問貴姓"), ai("姓王")];
+        let lines = numbered(&kept);
+        let changes = replay(&mut c, &lines, zh());
         assert_eq!(st(&c, "accepted"), State::Confirmed);
         assert!(changes.iter().any(|ch| ch.item == "accepted" && ch.from == State::Open && ch.to == State::Confirmed));
         // Read again: nothing moves.
-        assert!(replay(&mut c, dialogue, zh()).is_empty());
+        assert!(replay(&mut c, &lines, zh()).is_empty());
         // A later read that lost the words keeps what was there.
-        assert!(replay(&mut c, "", zh()).is_empty());
+        assert!(replay(&mut c, &[], zh()).is_empty());
         assert_eq!(st(&c, "accepted"), State::Confirmed);
         // The words of their last turn arriving late change the answer.
-        let late = format!("{dialogue}\n對方：啊不好意思，七點已經客滿了");
-        replay(&mut c, &late, zh());
+        let mut late = kept.to_vec();
+        late.push(them("啊不好意思，七點已經客滿了"));
+        replay(&mut c, &numbered(&late), zh());
         assert_eq!(st(&c, "accepted"), State::Declined);
     }
 
@@ -1391,14 +2091,17 @@ mod tests {
 
     #[test]
     fn checklist_only_the_program_confirms_without_word_lists() {
-        // Italian has no yes or question list here: only their own full plan,
-        // with a they_agreed report pointing at it.
+        // Italian has no question list here: only their own full plan, with a
+        // they_agreed report on the commitment pointing at it, and a
+        // commitment phrase of the language in it.
         let it = ext("it");
         let lines = numbered(&[
             ai("Un tavolo per 2 alle 19, per favore"),
             them("Va bene"),
             ai("Quindi 2 persone alle 19?"),
             them("Sì, 2 persone alle 19, confermato"),
+            ai("Grazie"),
+            them("Sì, 2 persone alle 19, è prenotato"),
         ]);
         let mut c = book();
         replay_lines(&mut c, &lines, it);
@@ -1406,6 +2109,8 @@ mod tests {
         note(&mut c, 1, &json!({"item": "accepted", "event": "they_agreed", "their_words": "Va bene"}), &lines, it);
         assert_eq!(st(&c, "accepted"), State::Heard, "a yes without the plan in it");
         note(&mut c, 1, &json!({"item": "accepted", "event": "they_agreed", "their_words": "2 persone alle 19, confermato"}), &lines, it);
+        assert_eq!(st(&c, "accepted"), State::Heard, "no commitment phrase of the language");
+        note(&mut c, 1, &json!({"item": "accepted", "event": "they_agreed", "their_words": "2 persone alle 19, è prenotato"}), &lines, it);
         assert_eq!(st(&c, "accepted"), State::Confirmed);
         assert_eq!(st(&c, "time"), State::Confirmed);
     }
@@ -1439,5 +2144,32 @@ mod tests {
         assert_eq!(n("una mesa para dos", Lang::Es), [2]);
         assert_eq!(n("call 0900-000-111 at 7", Lang::En), [7]);
         assert_eq!(n("19.30 Uhr", Lang::De), [19, 30]);
+        assert_eq!(n("halb acht", Lang::De), [7, 30]);
+    }
+
+    #[test]
+    fn checklist_evidence_times_carry_their_part_of_the_day() {
+        let times = |s: &str, lang: Lang| {
+            let low = norm_text(s);
+            clocks_of(&low, &nums_at(&low, lang), lang).0.iter().map(Clock::times).collect::<Vec<_>>()
+        };
+        assert_eq!(times("明天早上七點兩位", zh()), [vec![(7, 0)]]);
+        assert_eq!(times("明天晚上七點兩位", zh()), [vec![(19, 0)]]);
+        assert_eq!(times("七點兩位", zh()), [vec![(7, 0), (19, 0)]]);
+        assert_eq!(times("早上七點或晚上七點", zh()), [vec![(7, 0)], vec![(19, 0)]]);
+        assert_eq!(times("七點半", zh()), [vec![(7, 30), (19, 30)]]);
+        assert_eq!(times("19:02", zh()), [vec![(19, 2)]]);
+        assert_eq!(times("七點十分", zh()), [vec![(7, 10), (19, 10)]]);
+        assert_eq!(times("7시 두 분", Lang::Ko), [vec![(7, 0), (19, 0)]]);
+        assert_eq!(times("7시 30분", Lang::Ko), [vec![(7, 30), (19, 30)]]);
+        assert_eq!(times("a las 7 de la tarde", Lang::Es), [vec![(19, 0)]]);
+        assert_eq!(times("um halb acht", Lang::De), [vec![(7, 30), (19, 30)]]);
+        assert_eq!(times("um 7 am Abend", Lang::De), [vec![(19, 0)]]);
+        assert_eq!(times("at 7 pm", Lang::En), [vec![(19, 0)]]);
+        assert_eq!(times("jam 7 malam", ext("id")), [vec![(19, 0)]]);
+        assert_eq!(times("शाम 7 बजे", ext("hi")), [vec![(19, 0)]]);
+        assert_eq!(times("الساعة ٧ مساءً", ext("ar")), [vec![(19, 0)]]);
+        assert_eq!(times("2 ที่ 19:00 น.", ext("th")), [vec![(19, 0)]]);
+        assert!(times("una mesa para dos", Lang::Es).is_empty());
     }
 }

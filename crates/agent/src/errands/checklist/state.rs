@@ -287,6 +287,8 @@ pub struct Checklist {
     pub overlay_derived: bool,
     #[serde(with = "done_rule")]
     pub done: DoneRule,
+    /// When the owner's values were frozen, RFC 3339 in the destination's
+    /// clock: the today a relative day ("明天", "後天") is counted from.
     pub owner_frozen_at: String,
     pub attempt: u32,
     pub items: Vec<ItemState>,
@@ -352,10 +354,23 @@ impl Checklist {
         ["accepted", "cancel_ok", "held"].into_iter().find(|id| self.item(id).is_some())
     }
 
+    /// A detail given only for this errand (`each_time`, plan §14.0) or an ID
+    /// number: no report on it keeps its words.
+    pub fn private_item(&self, id: &str) -> bool {
+        id == "id_number" || self.item(id).is_some_and(|i| i.share == Share::EachTime)
+    }
+
     /// Keeps a model report of this attempt. One of another attempt is dropped.
-    pub fn keep_note(&mut self, note: Note) -> bool {
+    /// A report on a [Checklist::private_item] is kept without its value and
+    /// words: `notes` is saved with the errand as it is.
+    pub fn keep_note(&mut self, mut note: Note) -> bool {
         if note.attempt != self.attempt || self.notes.len() >= NOTES_MAX {
             return false;
+        }
+        if self.private_item(&note.item) {
+            note.value.clear();
+            note.norm.clear();
+            note.their_words.clear();
         }
         self.notes.push(note);
         true
