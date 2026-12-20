@@ -9224,8 +9224,13 @@ function upFormatInto(el, tmpl, vars) {
     }
   }
 }
-function upRenderHowto(el, howto) {
+// How to update by hand; `reason` (the Linux folder cannot be written) says why not here first.
+function upRenderHowto(el, howto, reason) {
   clear(el);
+  if (reason === "not_writable") {
+    el.append(document.createTextNode(t("up_r_not_writable")), document.createElement("br"), document.createTextNode(t("up_linux")));
+    return;
+  }
   const txt = t(howto === "docker" ? "up_docker" : "up_linux");
   if (howto === "docker") {
     const cmd = "docker compose pull";
@@ -9272,7 +9277,7 @@ $("btnBgCheck").addEventListener("click", async () => {
       const vSpan = document.createElement("span");
       upFormatInto(vSpan, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(target.version || "") }) });
       const hSpan = document.createElement("span");
-      upRenderHowto(hSpan, target.howto);
+      upRenderHowto(hSpan, target.howto, target.reason);
       $("bgVerStatus").append(vSpan, " · ", hSpan);
     } else if (items.length) {
       upRenderLine($("bgVerStatus"), items);
@@ -9448,7 +9453,7 @@ function upRenderPanel() {
       row.append(h("div", { class: "up-row-detail", text: t("up_phone_how") }));
     } else if (upHowIds.has(id) && it.action === "howto" && it.howto) {
       const dEl = h("div", { class: "up-row-detail" });
-      upRenderHowto(dEl, it.howto);
+      upRenderHowto(dEl, it.howto, it.reason);
       row.append(dEl);
     }
     list.append(row);
