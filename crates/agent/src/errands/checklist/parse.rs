@@ -331,7 +331,10 @@ fn is_count_unit(rest: &str) -> bool {
 enum Marker {
     Am,
     Morning,
+    /// Afternoon: pm, 下午, 午後. 12 is noon.
     Pm,
+    /// Evening and night: 晚上, 半夜, 深夜, 夜. 12 is midnight, 0–5 stay small.
+    Night,
     Noon,
 }
 
@@ -386,10 +389,20 @@ fn apply_marker(h: u32, marker: Option<Marker>) -> Option<u32> {
             }
         }
         Some(Marker::Morning) | None => h,
+        // 下午12點, 12pm, 午後12時: noon.
         Some(Marker::Pm) => {
-            // 晚上十二點 is midnight, not noon.
+            if h < 12 {
+                h + 12
+            } else {
+                h
+            }
+        }
+        // 晚上十二點 is midnight; 半夜一點, 深夜1時 are 01:00; 夜7時 is 19:00.
+        Some(Marker::Night) => {
             if h == 12 {
                 0
+            } else if h <= 5 {
+                h
             } else if h < 12 {
                 h + 12
             } else {
@@ -408,7 +421,7 @@ fn apply_marker(h: u32, marker: Option<Marker>) -> Option<u32> {
 
 /// Evening 12 is the next calendar day's 00:00. 凌晨十二點 stays on the named day.
 fn midnight_roll(raw: u32, marker: Option<Marker>) -> bool {
-    raw == 12 && matches!(marker, Some(Marker::Pm))
+    raw == 12 && matches!(marker, Some(Marker::Night))
 }
 
 fn is_hour_char(c: char) -> bool {
@@ -465,24 +478,27 @@ fn marker_in(pre: &str, low: &str) -> Option<Marker> {
     if pre.contains("凌晨") || pre.contains("午前") || pre.contains("오전") {
         return Some(Marker::Am);
     }
-    if night_marker(pre, low) {
+    late_marker(pre, low)
+}
+
+/// Afternoon words before evening ones would make 今晚 an afternoon; evening
+/// and night words are checked first, then the afternoon ones.
+fn late_marker(pre: &str, low: &str) -> Option<Marker> {
+    const NIGHT_CJK: &[&str] = &[
+        "半夜", "午夜", "深夜", "夜裡", "夜里", "夜間", "夜间", "今夜", "今晚", "明晚", "晚上", "晚間", "晚间", "夜中", "真夜中", "晩", "夜", "저녁", "밤", "심야", "한밤",
+    ];
+    const NIGHT_LATIN: &[&str] = &[
+        "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "abends", "nachts", "soir", "noche", "night", "evening",
+    ];
+    if NIGHT_CJK.iter().any(|w| pre.contains(w)) || NIGHT_LATIN.iter().any(|w| has_phrase(low, w)) {
+        return Some(Marker::Night);
+    }
+    const AFTERNOON_CJK: &[&str] = &["傍晚", "下午", "午後", "午后", "夕方", "오후"];
+    const AFTERNOON_LATIN: &[&str] = &["afternoon", "tarde", "nachmittags", "après-midi", "apres-midi", "pomeriggio"];
+    if AFTERNOON_CJK.iter().any(|w| pre.contains(w)) || AFTERNOON_LATIN.iter().any(|w| has_phrase(low, w)) {
         return Some(Marker::Pm);
     }
     None
-}
-
-fn night_marker(pre: &str, low: &str) -> bool {
-    const CJK: &[&str] = &[
-        "半夜", "午夜", "深夜", "夜裡", "夜里", "夜間", "夜间", "今夜", "今晚", "明晚", "晚上", "晚間", "晚间", "傍晚", "下午", "午後", "午后", "夕方", "夜中", "真夜中", "晩", "夜",
-        "오후", "저녁", "밤", "심야", "한밤",
-    ];
-    if CJK.iter().any(|w| pre.contains(w)) {
-        return true;
-    }
-    const LATIN: &[&str] = &[
-        "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "abends", "nachts", "soir", "noche", "night", "evening",
-    ];
-    LATIN.iter().any(|w| has_phrase(low, w))
 }
 
 fn marker_after_text(rest: &str) -> Option<Marker> {
@@ -499,11 +515,12 @@ fn marker_after_text(rest: &str) -> Option<Marker> {
     if crate::core_pack::words::preflight::MORNING.iter().any(|p| low.starts_with(&p.to_lowercase())) {
         return Some(Marker::Morning);
     }
-    const PM: &[&str] = &[
-        "вечера", "μ.μ", "μμ", "مساء", "בערב", "शाम", "บ่าย", "ညနေ", "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "nachts", "noche",
-        "soir",
-    ];
+    const NIGHT: &[&str] = &["вечера", "مساء", "בערב", "शाम", "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "nachts", "noche", "soir"];
+    const PM: &[&str] = &["μ.μ", "μμ", "บ่าย", "ညနေ"];
     const AM: &[&str] = &["утра", "π.μ", "πμ", "صباح", "בבוקר", "सुबह", "เช้า"];
+    if NIGHT.iter().any(|p| low.starts_with(p)) {
+        return Some(Marker::Night);
+    }
     if PM.iter().any(|p| low.starts_with(p)) {
         return Some(Marker::Pm);
     }
@@ -1022,7 +1039,14 @@ fn zh_weekday(text: &str, base: NaiveDate) -> Option<NaiveDate> {
                 let day = c.get(i + n).copied()?;
                 let wd = zh_wd(day)?;
                 let pre: String = c[i.saturating_sub(2)..i].iter().collect();
-                return Some(place_weekday(base, wd, week_off(&pre)));
+                let off = week_off(&pre);
+                let day = place_weekday(base, wd, off);
+                // 這週五 said on a Sunday means the coming Friday, as 這個星期五 does,
+                // not the Friday already past in this ISO week.
+                if off == Some(0) && day < base {
+                    return Some(place_weekday(base, wd, None));
+                }
+                return Some(day);
             }
         }
     }
@@ -1150,8 +1174,8 @@ fn latin_weekday(text: &str, base: NaiveDate) -> Option<NaiveDate> {
     let (wd, at) = names.iter().filter_map(|(n, wd)| has_word_at(&low, n).map(|i| (*wd, i))).min_by_key(|(_, i)| *i)?;
     let pre = &low[..at];
     // English "this Friday" is today or the next such day, not the ISO week
-    // (on a Sunday that week’s Friday is already past). 這週五 stays on the
-    // ISO week in zh_weekday, and can land in the past.
+    // (on a Sunday that week’s Friday is already past). zh_weekday does the
+    // same for 這週五 when its ISO-week day is already past.
     let off = if pre.ends_with("next ") || pre.ends_with("próximo ") || pre.ends_with("proximo ") {
         Some(1)
     } else if pre.ends_with("este ") || pre.ends_with("cette ") {
@@ -1811,11 +1835,23 @@ fn adjacent(c: &[char], from: usize, to: usize) -> bool {
     c[lo..hi].iter().all(|ch| ch.is_whitespace())
 }
 
+/// Two amounts joined as a range (`5000-6000円`, `3,000円から5,000円`,
+/// `between 5000 and 6000 yen`) are no single amount: the caller keeps none.
 fn amount_range(c: &[char], spans: &[(usize, usize, String)]) -> bool {
     spans.windows(2).any(|w| {
         let between: String = c[w[0].1..w[1].0].iter().collect();
-        let t = between.trim();
-        matches!(t, "-" | "–" | "—" | "~" | "～" | "〜" | "到" | "至" | "to" | "bis" | "à" | "a")
+        let mut t = between.to_lowercase();
+        for (tok, _) in CURRENCIES {
+            t = t.replace(&tok.to_lowercase(), " ");
+        }
+        for sign in ["$", "¥", "￥", "€", "£", "円", "元", "원", "₩"] {
+            t = t.replace(sign, " ");
+        }
+        let t = t.trim();
+        matches!(
+            t,
+            "-" | "–" | "—" | "~" | "～" | "〜" | "到" | "至" | "to" | "bis" | "à" | "a" | "and" | "から" | "까지" | "y" | "e" | "und" | "et" | "or" | "或" | "或是"
+        )
     })
 }
 
@@ -2553,6 +2589,39 @@ mod tests {
         assert_eq!(parse_value(ValueType::Money, "¥500", Lang::Ja, &d).norm["currency"], json!("JPY"));
         let es = parse_value(ValueType::Money, "12,50 €", Lang::Es, &d).norm;
         assert_eq!(es["amount"], json!("12.50"));
+        // A range is no single amount, whatever joins the two.
+        for (text, lang) in [("between 5000 and 6000 yen", Lang::En), ("3,000円から5,000円", Lang::Ja), ("5000-6000円", Lang::Ja), ("5000-6000 yen", Lang::En)] {
+            assert!(parse_value(ValueType::Money, text, lang, &d).norm.is_null(), "{text}");
+        }
+        assert_eq!(parse_value(ValueType::Money, "500 yen for 2 people", Lang::En, &d).norm["amount"], json!("500"));
+    }
+
+    /// Afternoon 12 is noon; night 0–5 stays small; evening 12 is midnight.
+    #[test]
+    fn checklist_parse_noon_and_small_night_hours() {
+        let d = taipei();
+        for (text, lang, want) in [
+            ("12pm", Lang::En, "12:00"),
+            ("12:30pm", Lang::En, "12:30"),
+            ("12 p.m.", Lang::En, "12:00"),
+            ("下午12點", Lang::ZhTw, "12:00"),
+            ("下午十二點", Lang::ZhTw, "12:00"),
+            ("午後12時", Lang::Ja, "12:00"),
+            ("中午12點", Lang::ZhTw, "12:00"),
+            ("12am", Lang::En, "00:00"),
+            ("11pm", Lang::En, "23:00"),
+            ("半夜一點", Lang::ZhTw, "01:00"),
+            ("深夜1時", Lang::Ja, "01:00"),
+            ("深夜0時", Lang::Ja, "00:00"),
+            ("夜0時", Lang::Ja, "00:00"),
+            ("半夜0點", Lang::ZhTw, "00:00"),
+            ("晚上十二點", Lang::ZhTw, "00:00"),
+            ("夜7時", Lang::Ja, "19:00"),
+            ("夕方6時", Lang::Ja, "18:00"),
+            ("晚上七點", Lang::ZhTw, "19:00"),
+        ] {
+            assert_eq!(parse_value(ValueType::Time, text, lang, &d).norm, json!(want), "{text}");
+        }
     }
 
     #[test]
@@ -2571,8 +2640,9 @@ mod tests {
         let d = taipei();
         assert_eq!(parse_value(ValueType::Date, "this friday", Lang::En, &d).norm, json!("2026-12-25"));
         assert_eq!(parse_value(ValueType::Date, "this Friday", Lang::En, &d).norm, json!("2026-12-25"));
-        // 這週五 stays on the ISO week (Monday 12-14), so on a Sunday it is already past.
-        assert_eq!(parse_value(ValueType::Date, "這週五", Lang::ZhTw, &d).norm, json!("2026-12-18"));
+        // 這週五 on a Sunday: the ISO week's Friday (12-18) is past, so the coming one.
+        assert_eq!(parse_value(ValueType::Date, "這週五", Lang::ZhTw, &d).norm, json!("2026-12-25"));
+        assert_eq!(parse_value(ValueType::Date, "本週五", Lang::ZhTw, &d).norm, json!("2026-12-25"));
         assert_eq!(parse_value(ValueType::Date, "1月5日", Lang::ZhTw, &d).norm, json!("2027-01-05"));
         assert_eq!(parse_value(ValueType::Date, "12月25日", Lang::ZhTw, &d).norm, json!("2026-12-25"));
         assert_eq!(parse_value(ValueType::Date, "12月1日", Lang::ZhTw, &d).norm, json!("2027-12-01"));
