@@ -7023,7 +7023,6 @@ async fn checklist_for(
     let each_time = checklist::take_each_time(answers);
     let region = crate::place_habits::for_number(number, &home);
     let owner = checklist::OwnerFacts { name: &env.rt.owner_name };
-    let frozen = now_stamp();
     if use_snapshot {
         return Ok(Some(checklist::build_from_snapshot(
             carried.unwrap(),
@@ -7035,7 +7034,6 @@ async fn checklist_for(
             number,
             &home,
             lang,
-            &frozen,
         )));
     }
     Ok(checklist::build(
@@ -7049,7 +7047,6 @@ async fn checklist_for(
         number,
         &home,
         lang,
-        &frozen,
         carried,
     ))
 }
@@ -8303,7 +8300,6 @@ mod tests {
             "+886212345678",
             "tw",
             Lang::ZhTw,
-            "2026-12-20T10:00:00+08:00",
             None,
         );
         let leaked = notice_body(Lang::ZhTw, &held, &rig.eff);
@@ -8422,7 +8418,6 @@ mod tests {
             "+886212345678",
             "tw",
             Lang::ZhTw,
-            "2026-12-20T10:00:00+08:00",
             None,
         );
         let e = Errand { id: "e-view".into(), checklist, ..Default::default() };
@@ -8455,7 +8450,6 @@ mod tests {
             "+886212345678",
             "tw",
             Lang::ZhTw,
-            "2026-12-20T10:00:00+08:00",
             None,
         );
         rig.store.update("e-id", |e| e.checklist = checklist);

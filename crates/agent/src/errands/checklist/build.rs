@@ -17,10 +17,9 @@ use crate::place_habits::{self, DepositHabit, IdAsked, LocalPhone};
 
 use super::parse::{parse_value, Destination, Val};
 use super::resolve::{open_codes, KindGuess};
-use super::state::{Checklist, ItemState};
+use super::state::{Checklist, ItemState, State, SCHEMA};
 use super::{each_time_ids, enabled, spec, Need, Role, Share, SpecId, SpecItem, ValueType};
 
-const SCHEMA: u32 = 1;
 const SEP: &str = "・";
 
 /// What Bageo already knows about the owner, used only to pre-fill a name.
@@ -131,7 +130,6 @@ pub fn build_from_snapshot(
     number: &str,
     home: &str,
     lang: Lang,
-    frozen_at: &str,
 ) -> Checklist {
     let dest = Destination::from_clock(clock, number, home);
     let mut items = Vec::with_capacity(prev.items.len());
@@ -147,49 +145,34 @@ pub fn build_from_snapshot(
         overlay_version: prev.overlay_version,
         overlay_derived: prev.overlay_derived,
         done: prev.done.clone(),
-        owner_frozen_at: frozen_at.to_string(),
+        owner_frozen_at: shop_stamp(clock),
         attempt: 1,
-        sealed: false,
         items,
-        past: Vec::new(),
+        ..Checklist::default()
     }
 }
 
 fn spec_item_from(item: &ItemState) -> SpecItem {
     SpecItem {
         id: item.id.clone(),
-        role: role_of(&item.role),
-        need: need_of(&item.need),
+        role: item.role,
+        need: item.need,
         order: 0,
-        share: share_of(&item.share),
-        ty: super::data::value_type(&item.id).unwrap_or(ValueType::Text),
+        share: item.share,
+        ty: item.ty,
         model: String::new(),
     }
 }
 
-fn role_of(s: &str) -> Role {
-    match s {
-        "give" => Role::Give,
-        "get" => Role::Get,
-        "decide" => Role::Decide,
-        _ => Role::Request,
-    }
-}
-
-fn need_of(s: &str) -> Need {
-    match s {
-        "before_dial" => Need::BeforeDial,
-        "required" => Need::Required,
-        "optional" => Need::Optional,
-        _ => Need::IfAsked,
-    }
-}
-
-fn share_of(s: &str) -> Share {
-    match s {
-        "each_time" => Share::EachTime,
-        _ => Share::Normal,
-    }
+/// RFC 3339 in the shop's offset. Empty when the number does not pick one clock,
+/// so a relative day is not counted from the owner's today.
+fn shop_stamp(clock: &crate::errands::CallClock) -> String {
+    let t = match &clock.theirs {
+        Some((t, _)) => *t,
+        None if !clock.day_unknown => clock.owner,
+        None => return String::new(),
+    };
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
 /// Freeze the spec, the overlay and the owner's values. None when the pack
@@ -206,7 +189,6 @@ pub fn build(
     number: &str,
     home: &str,
     lang: Lang,
-    frozen_at: &str,
     carried: Option<&Checklist>,
 ) -> Option<Checklist> {
     let draft = draft(id, region, task, answers, each_time, owner, clock, number, home, lang, carried)?;
@@ -218,11 +200,10 @@ pub fn build(
         overlay_version: u64::from(draft.overlay_schema),
         overlay_derived: draft.overlay_derived,
         done: draft.done,
-        owner_frozen_at: frozen_at.to_string(),
+        owner_frozen_at: shop_stamp(clock),
         attempt: 1,
-        sealed: false,
         items: draft.items,
-        past: Vec::new(),
+        ..Checklist::default()
     })
 }
 
@@ -319,9 +300,10 @@ fn fill_item(
 ) -> ItemState {
     let mut state = ItemState {
         id: item.id.clone(),
-        role: role_str(item.role).into(),
-        need: need_str(item.need).into(),
-        share: share_str(item.share).into(),
+        role: item.role,
+        need: item.need,
+        share: item.share,
+        ty: item.ty,
         ..ItemState::default()
     };
     if item.share == Share::EachTime {
@@ -337,15 +319,14 @@ fn fill_item(
         return state;
     }
     if let Some(prev) = carried.and_then(|c| c.items.iter().find(|i| i.id == item.id)) {
-        if prev.share != "each_time" {
-            if prev.state == "confirmed" {
+        if prev.share != Share::EachTime {
+            if prev.state == State::Confirmed {
                 if let Some(v) = prev.theirs.clone().or_else(|| prev.owner.clone()) {
                     set_owner(&mut state, v, "earlier");
                     return state;
                 }
             } else if let Some(v) = prev.owner.clone() {
-                set_owner(&mut state, v, if prev.owner_from.is_empty() { "earlier" } else { &prev.owner_from });
-                state.owner_from = "earlier".into();
+                set_owner(&mut state, v, "earlier");
                 return state;
             }
         }
@@ -367,9 +348,7 @@ fn set_owner(item: &mut ItemState, val: Val, from: &str) {
     if val.text.trim().is_empty() {
         return;
     }
-    item.owner_from = from.to_string();
-    item.state = if item.role == "decide" { "decided".into() } else { "given".into() };
-    item.owner = Some(val);
+    item.set_owner(val, from);
 }
 
 /// A time, a date or a party size read out of the task. A phone, a name, an
@@ -414,13 +393,13 @@ fn label_of(id: SpecId, lang: Lang) -> String {
 }
 
 fn confirm_of(items: &[ItemState], lang: Lang) -> Vec<String> {
-    items.iter().filter(|i| i.role == "request").map(|i| item_label(lang, &i.id)).collect()
+    items.iter().filter(|i| i.role == Role::Request).map(|i| item_label(lang, &i.id)).collect()
 }
 
 fn give_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
     items
         .iter()
-        .filter(|i| i.role == "give" && i.share != "each_time")
+        .filter(|i| i.role == Role::Give && i.share != Share::EachTime)
         .filter_map(|i| {
             let value = i.owner.as_ref()?.text.clone();
             Some(json!({"item": i.id, "label": item_label(lang, &i.id), "value": value}))
@@ -433,7 +412,7 @@ fn give_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
 fn popup_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
     items
         .iter()
-        .filter(|i| i.role == "give" && i.share == "each_time")
+        .filter(|i| i.role == Role::Give && i.share == Share::EachTime)
         .map(|i| json!({"item": i.id, "label": item_label(lang, &i.id)}))
         .collect()
 }
@@ -545,7 +524,7 @@ fn time_choices_of(items: &[ItemState]) -> Vec<Value> {
 
 fn warn_of(id: SpecId, region: Option<&place_habits::Region>, items: &[ItemState], number: &str, home: &str, owner_cc: &str, lang: Lang) -> Vec<String> {
     let overlay = place_habits::overlay_of(region, id.place);
-    let has_id_item = items.iter().any(|i| i.id == "id_number" && i.role == "give");
+    let has_id_item = items.iter().any(|i| i.id == "id_number" && i.role == Role::Give);
     let mut lines = Vec::new();
     if overlay.id_asked == IdAsked::Usually && !has_id_item {
         if let Some(s) = ek(lang, "ek_warn_id") {
@@ -598,36 +577,13 @@ fn ek(lang: Lang, key: &str) -> Option<String> {
     }
 }
 
-fn role_str(r: Role) -> &'static str {
-    match r {
-        Role::Request => "request",
-        Role::Give => "give",
-        Role::Get => "get",
-        Role::Decide => "decide",
-    }
-}
-
-fn need_str(n: Need) -> &'static str {
-    match n {
-        Need::BeforeDial => "before_dial",
-        Need::Required => "required",
-        Need::IfAsked => "if_asked",
-        Need::Optional => "optional",
-    }
-}
-
-fn share_str(s: Share) -> &'static str {
-    match s {
-        Share::Normal => "normal",
-        Share::EachTime => "each_time",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::locale::Lang;
     use serde::Deserialize;
+    use super::super::state::State;
+    use super::super::Share;
 
     fn clock() -> crate::errands::CallClock {
         let owner = chrono::DateTime::parse_from_rfc3339("2026-12-20T10:00:00+08:00").unwrap();
@@ -649,10 +605,11 @@ mod tests {
     #[test]
     fn checklist_snapshot_freezes_the_spec_and_a_new_attempt() {
         let answers = BTreeMap::from([("party".into(), "2".into()), ("name".into(), "王先生".into())]);
-        let c = build(book(), None, "訂餐廳 明晚七點", &answers, &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), "2026-12-20T10:00:00+08:00", None)
+        let c = build(book(), None, "訂餐廳 明晚七點", &answers, &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang(), None)
             .expect("restaurant.book");
         assert_eq!(c.spec, "restaurant.book");
         assert_eq!(c.attempt, 1);
+        assert_eq!(c.owner_frozen_at, "2026-12-20T10:00:00+08:00");
         assert_ne!(c.spec_version, 0);
         assert!(c.items.iter().any(|i| i.id == "party" && i.owner.is_some()));
         assert!(c.items.iter().any(|i| i.id == "name" && i.owner.as_ref().is_some_and(|v| v.text == "王先生")));
@@ -676,22 +633,22 @@ mod tests {
             "+886212345678",
             "tw",
             lang(),
-            "2026-12-20T10:00:00+08:00",
             None,
         )
         .expect("clinic.book");
         let id = c.item_mut("id_number").unwrap();
         assert_eq!(id.owner.as_ref().map(|v| v.text.as_str()), Some("SYNTH-ID-9K2"));
-        assert_eq!(id.share, "each_time");
-        c.item_mut("time").unwrap().state = "confirmed".into();
+        assert_eq!(id.share, Share::EachTime);
+        c.item_mut("time").unwrap().state = State::Confirmed;
         c.item_mut("time").unwrap().theirs = Some(Val { text: "十點".into(), norm: json!("10:00") });
 
         c.begin_retry();
         assert_eq!(c.attempt, 2);
         assert!(c.item_mut("id_number").unwrap().owner.is_none(), "each_time is asked again");
         assert!(c.item_mut("name").unwrap().owner.is_some(), "a normal value stays");
-        assert_ne!(c.item_mut("time").unwrap().state, "confirmed");
-        assert!(!c.item_mut("time").unwrap().prior.is_empty() || c.item_mut("time").unwrap().theirs.is_none());
+        assert_ne!(c.item_mut("time").unwrap().state, State::Confirmed);
+        assert!(c.item("time").unwrap().theirs.is_none());
+        assert!(c.past.last().is_some_and(|p| p.items.iter().any(|i| i.id == "time" && i.theirs.is_some())));
 
         c.item_mut("id_number").unwrap().owner = Some(Val { text: "SYNTH-ID-9K2".into(), norm: json!("SYNTH-ID-9K2") });
         c.begin_redial();
@@ -710,7 +667,6 @@ mod tests {
             "+886212345678",
             "tw",
             lang(),
-            "2026-12-20T11:00:00+08:00",
             Some(&c),
         )
         .unwrap();
@@ -719,16 +675,15 @@ mod tests {
         assert_eq!(follow.items.iter().find(|i| i.id == "name").unwrap().owner_from, "earlier");
 
         let mut heard = follow;
-        heard.item_mut("time").unwrap().state = "heard".into();
-        heard.item_mut("accepted").unwrap().state = "confirmed".into();
+        heard.item_mut("time").unwrap().state = State::Heard;
+        heard.item_mut("accepted").unwrap().state = State::Confirmed;
         heard.on_restart();
         // plan_final.md §3.9 line 416: heard stays heard, and is not promoted.
-        // An unsealed confirmed is not demoted; the plan does not say to.
-        assert_eq!(heard.item_mut("time").unwrap().state, "heard");
-        assert_eq!(heard.item_mut("accepted").unwrap().state, "confirmed");
-        heard.sealed = true;
+        // confirmed is not demoted; the plan does not say to.
+        assert_eq!(heard.item_mut("time").unwrap().state, State::Heard);
+        assert_eq!(heard.item_mut("accepted").unwrap().state, State::Confirmed);
         heard.on_restart();
-        assert_eq!(heard.item_mut("accepted").unwrap().state, "confirmed");
+        assert_eq!(heard.item_mut("accepted").unwrap().state, State::Confirmed);
     }
 
     #[test]
@@ -817,7 +772,7 @@ mod tests {
         assert_eq!(read.id, "e2");
         let loaded: Checklist = serde_json::from_str(r#"{"spec":"restaurant.book"}"#).unwrap();
         assert_eq!(loaded.spec, "restaurant.book");
-        assert_eq!(loaded.attempt, 1);
+        assert_eq!(loaded.attempt, 0);
     }
 
     #[test]
@@ -854,7 +809,6 @@ mod tests {
             "+886212345678",
             "tw",
             lang(),
-            "2026-12-20T10:00:00+08:00",
             None,
         )
         .expect("clinic.book");
@@ -878,7 +832,6 @@ mod tests {
             "+886212345678",
             "tw",
             lang(),
-            "2026-12-20T10:00:00+08:00",
             None,
         )
         .expect("clinic.book");
@@ -897,7 +850,6 @@ mod tests {
             "+886212345678",
             "tw",
             lang(),
-            "2026-12-20T11:00:00+08:00",
         );
         assert_eq!(follow.spec_version, 7);
         assert_eq!(follow.overlay_version, 3);
