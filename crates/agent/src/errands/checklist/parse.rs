@@ -9,10 +9,11 @@
 //! shop's today: the owner's date is only a display candidate, with `tz: null`
 //! and `ambiguous: true`.
 //!
-//! A bare hour is not shifted into the evening. "7點半" is 07:30; "下午三點" and
-//! "7pm" carry their own part of the day. A currency is recorded only when the
-//! words name one, never from the country. `Checklist` does not exist yet, so
-//! this does not fill one.
+//! An hour of 1–11 with no part-of-day marker is not guessed as morning: the
+//! norm carries `ambiguous_ampm` and both candidates. "下午三點" and "7pm" carry
+//! their own part of the day. A currency is recorded only when the words name
+//! one, never from the country, and a bare `$` / `¥` / `￥` does not name one.
+//! `Checklist` does not exist yet, so this does not fill one.
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use serde_json::{json, Value};
@@ -149,13 +150,13 @@ fn parse_norm(ty: ValueType, text: &str, lang: Lang, dest: &Destination) -> Valu
     }
     match ty {
         ValueType::Date => parse_date(text, lang, dest).unwrap_or(Value::Null),
-        ValueType::Time => parse_time(text).map(|t| json!(hhmm(t.0, t.1))).unwrap_or(Value::Null),
+        ValueType::Time => parse_time(text).unwrap_or(Value::Null),
         ValueType::Datetime => parse_datetime(text, lang, dest).unwrap_or(Value::Null),
         ValueType::TimeRange => parse_time_range(text, lang, dest).unwrap_or(Value::Null),
         ValueType::CheckinOut => parse_checkin_out(text, lang, dest).unwrap_or(Value::Null),
         ValueType::Count => parse_count(text, lang).map(|n| json!(n)).unwrap_or(Value::Null),
         ValueType::Party => parse_party(text, lang).unwrap_or(Value::Null),
-        ValueType::Money => parse_money(text).unwrap_or(Value::Null),
+        ValueType::Money => parse_money(text, lang).unwrap_or(Value::Null),
         ValueType::Phone => parse_phone(text, dest.phone_region.as_deref()).map(|p| json!(p)).unwrap_or(Value::Null),
         ValueType::Name => parse_name(text),
         ValueType::Text | ValueType::Address | ValueType::Place => json!(text.trim()),
@@ -277,18 +278,19 @@ fn read_number(c: &[char], i: usize) -> Option<(u64, usize)> {
 /// parse digits.
 fn latin_number(word: &str) -> Option<u32> {
     Some(match word {
-        "one" | "uno" | "una" => 1,
+        "one" | "uno" | "una" | "uma" => 1,
         "two" | "dos" | "deux" | "zwei" | "dois" | "duas" => 2,
         "three" | "tres" | "trois" | "drei" | "três" => 3,
         "four" | "cuatro" | "quatre" | "vier" | "quatro" => 4,
-        "five" | "cinco" | "cinq" | "fünf" | "seis" => 5,
-        "six" | "sechs" => 6,
+        "five" | "cinco" | "cinq" | "fünf" => 5,
+        // Spanish and Portuguese seis is 6, not 5.
+        "six" | "seis" | "sechs" => 6,
         "seven" | "siete" | "sept" | "sieben" | "sete" => 7,
         "eight" | "ocho" | "huit" | "acht" | "oito" => 8,
         "nine" | "nueve" | "neuf" | "neun" | "nove" => 9,
         "ten" | "diez" | "dix" | "zehn" | "dez" => 10,
         "eleven" | "once" | "onze" | "elf" => 11,
-        "twelve" | "doce" | "douze" | "zwölf" => 12,
+        "twelve" | "doce" | "doze" | "douze" | "zwölf" => 12,
         _ => return None,
     })
 }
@@ -333,9 +335,42 @@ enum Marker {
     Noon,
 }
 
+#[derive(Clone, Copy)]
 struct Clock {
     h: u32,
     m: u32,
+    /// Hour as written, before a part-of-day marker.
+    raw: u32,
+    own_marker: bool,
+    /// 1–11 with no marker and not a zero-padded 24-hour clock.
+    ambiguous: bool,
+    /// Days after the named date. Evening midnight is 1.
+    day_off: i64,
+}
+
+fn finish_clock(raw: u32, m: u32, marker: Option<Marker>, padded: bool) -> Option<Clock> {
+    let h = apply_marker(raw, marker)?;
+    let ambiguous = marker.is_none() && !padded && (1..=11).contains(&raw);
+    Some(Clock {
+        h,
+        m,
+        raw,
+        own_marker: marker.is_some(),
+        ambiguous,
+        day_off: i64::from(midnight_roll(raw, marker)),
+    })
+}
+
+fn time_value(c: &Clock) -> Value {
+    if !c.ambiguous {
+        return json!(hhmm(c.h, c.m));
+    }
+    json!({
+        "h": c.h,
+        "m": c.m,
+        "ambiguous_ampm": true,
+        "candidates": [hhmm(c.h, c.m), hhmm(c.h + 12, c.m)],
+    })
 }
 
 fn apply_marker(h: u32, marker: Option<Marker>) -> Option<u32> {
@@ -352,7 +387,10 @@ fn apply_marker(h: u32, marker: Option<Marker>) -> Option<u32> {
         }
         Some(Marker::Morning) | None => h,
         Some(Marker::Pm) => {
-            if h < 12 {
+            // 晚上十二點 is midnight, not noon.
+            if h == 12 {
+                0
+            } else if h < 12 {
                 h + 12
             } else {
                 h
@@ -366,6 +404,11 @@ fn apply_marker(h: u32, marker: Option<Marker>) -> Option<u32> {
             }
         }
     })
+}
+
+/// Evening 12 is the next calendar day's 00:00. 凌晨十二點 stays on the named day.
+fn midnight_roll(raw: u32, marker: Option<Marker>) -> bool {
+    raw == 12 && matches!(marker, Some(Marker::Pm))
 }
 
 fn is_hour_char(c: char) -> bool {
@@ -388,29 +431,58 @@ fn skip_spaces(c: &[char], mut i: usize) -> usize {
 }
 
 fn marker_before(c: &[char], i: usize) -> Option<Marker> {
-    let pre: String = c[i.saturating_sub(8)..i].iter().collect();
-    if pre.contains("中午") || pre.contains("正午") || pre.contains("점심") {
-        Some(Marker::Noon)
-    } else if pre.contains("下午")
-        || pre.contains("晚上")
-        || pre.contains("晚間")
-        || pre.contains("傍晚")
-        || pre.contains("今晚")
-        || pre.contains("明晚")
-        || pre.contains("午後")
-        || pre.contains("午后")
-        || pre.contains("오후")
-        || pre.contains("저녁")
-        || pre.contains("밤")
-    {
-        Some(Marker::Pm)
-    } else if pre.contains("凌晨") || pre.contains("午前") || pre.contains("오전") {
-        Some(Marker::Am)
-    } else if pre.contains("上午") || pre.contains("早上") || pre.contains("早晨") || pre.contains("清晨") || pre.contains("아침") {
-        Some(Marker::Morning)
-    } else {
-        None
+    // Look back, but not across a previous time or a range separator: "晚上十一點到一點"
+    // must not paint the second hour with 晚上.
+    let start = i.saturating_sub(16);
+    let mut from = start;
+    for (offset, ch) in c[start..i].iter().enumerate() {
+        if is_hour_char(*ch) || matches!(*ch, ':' | '：' | '-' | '–' | '—' | '～' | '〜' | '/' | '到' | '至') {
+            from = start + offset + 1;
+        }
     }
+    let pre: String = c[from..i].iter().collect();
+    let low = pre.to_lowercase();
+    let cut = if let Some(rel) = low.rfind("to") {
+        let after = rel + 2;
+        let word = (rel == 0 || !low[..rel].chars().next_back().is_some_and(|ch| ch.is_ascii_alphabetic()))
+            && low[after..].chars().next().is_none_or(|ch| !ch.is_ascii_alphabetic());
+        if word { low[after..].to_string() } else { low }
+    } else {
+        low
+    };
+    marker_in(&pre, &cut)
+}
+
+fn marker_in(pre: &str, low: &str) -> Option<Marker> {
+    // Noon before night: 中午 is not 晚上.
+    if pre.contains("中午") || pre.contains("正午") || pre.contains("점심") || has_phrase(low, "noon") || has_phrase(low, "mediodía") || has_phrase(low, "mediodia") || has_phrase(low, "midi") {
+        return Some(Marker::Noon);
+    }
+    // Morning before Am so 明早十二點 is noon, not midnight. 凌晨 stays Am.
+    if pre.contains("今早") || pre.contains("明早") || pre.contains("明朝") || pre.contains("上午") || pre.contains("早上") || pre.contains("早晨") || pre.contains("清晨") || pre.contains("아침") || has_phrase(low, "morning") {
+        return Some(Marker::Morning);
+    }
+    if pre.contains("凌晨") || pre.contains("午前") || pre.contains("오전") {
+        return Some(Marker::Am);
+    }
+    if night_marker(pre, low) {
+        return Some(Marker::Pm);
+    }
+    None
+}
+
+fn night_marker(pre: &str, low: &str) -> bool {
+    const CJK: &[&str] = &[
+        "半夜", "午夜", "深夜", "夜裡", "夜里", "夜間", "夜间", "今夜", "今晚", "明晚", "晚上", "晚間", "晚间", "傍晚", "下午", "午後", "午后", "夕方", "夜中", "真夜中", "晩", "夜",
+        "오후", "저녁", "밤", "심야", "한밤",
+    ];
+    if CJK.iter().any(|w| pre.contains(w)) {
+        return true;
+    }
+    const LATIN: &[&str] = &[
+        "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "abends", "nachts", "soir", "noche", "night", "evening",
+    ];
+    LATIN.iter().any(|w| has_phrase(low, w))
 }
 
 fn marker_after_text(rest: &str) -> Option<Marker> {
@@ -427,7 +499,10 @@ fn marker_after_text(rest: &str) -> Option<Marker> {
     if crate::core_pack::words::preflight::MORNING.iter().any(|p| low.starts_with(&p.to_lowercase())) {
         return Some(Marker::Morning);
     }
-    const PM: &[&str] = &["вечера", "μ.μ", "μμ", "مساء", "בערב", "शाम", "บ่าย", "ညနေ"];
+    const PM: &[&str] = &[
+        "вечера", "μ.μ", "μμ", "مساء", "בערב", "शाम", "บ่าย", "ညနေ", "midnight", "medianoche", "minuit", "mitternacht", "mezzanotte", "nachts", "noche",
+        "soir",
+    ];
     const AM: &[&str] = &["утра", "π.μ", "πμ", "صباح", "בבוקר", "सुबह", "เช้า"];
     if PM.iter().any(|p| low.starts_with(p)) {
         return Some(Marker::Pm);
@@ -500,28 +575,29 @@ fn clock_at(c: &[char], i: usize) -> Option<(Clock, usize)> {
         return None;
     }
     let after = i + len;
+    let padded = len == 2 && matches!(c.get(i), Some('0' | '０'));
     let marker_pre = marker_before(c, i);
-    if let Some(found) = colon_clock(c, i, h_raw, len, marker_pre) {
+    if let Some(found) = colon_clock(c, i, h_raw, len, marker_pre, padded) {
         return Some(found);
     }
-    if let Some(found) = dot_clock(c, i, h_raw, len, marker_pre) {
+    if let Some(found) = dot_clock(c, i, h_raw, len, marker_pre, padded) {
         return Some(found);
     }
     if is_hour_char(c.get(skip_spaces(c, after)).copied().unwrap_or(' ')) && !hours_long(c, skip_spaces(c, after)) {
         return cjk_clock(c, i, h_raw, marker_pre);
     }
     if let Some(unit_end) = hour_unit_end(c, after) {
-        return unit_clock(c, i, h_raw, unit_end, marker_pre);
+        return unit_clock(c, i, h_raw, unit_end, marker_pre, padded);
     }
     if let Some((marker, end)) = ampm_len(c, after) {
-        let h = apply_marker(h_raw, Some(marker))?;
-        return Some((Clock { h, m: 0 }, end));
+        let clock = finish_clock(h_raw, 0, Some(marker), padded)?;
+        return Some((clock, end));
     }
     if (1..=12).contains(&h_raw) && len <= 2 {
         let rest: String = c[after..].iter().collect();
         if let Some(marker) = marker_after_text(&rest) {
-            let h = apply_marker(h_raw, Some(marker))?;
-            return Some((Clock { h, m: 0 }, after));
+            let clock = finish_clock(h_raw, 0, Some(marker), padded)?;
+            return Some((clock, after));
         }
     }
     None
@@ -546,7 +622,7 @@ fn hour_number(c: &[char], i: usize) -> Option<(u32, usize)> {
     Some((v as u32, n))
 }
 
-fn colon_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Marker>) -> Option<(Clock, usize)> {
+fn colon_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Marker>, padded: bool) -> Option<(Clock, usize)> {
     let after = i + len;
     if !matches!(c.get(after), Some(':' | '：')) {
         return None;
@@ -560,11 +636,11 @@ fn colon_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<
         Some((mkr, end)) => (Some(mkr), end),
         None => (marker_pre.or_else(|| marker_after_text(&c[end0..].iter().collect::<String>())), end0),
     };
-    let h = apply_marker(h_raw, marker)?;
-    Some((Clock { h, m: m as u32 }, end))
+    let clock = finish_clock(h_raw, m as u32, marker, padded)?;
+    Some((clock, end))
 }
 
-fn dot_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Marker>) -> Option<(Clock, usize)> {
+fn dot_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Marker>, padded: bool) -> Option<(Clock, usize)> {
     let after = i + len;
     if c.get(after) != Some(&'.') {
         return None;
@@ -574,6 +650,14 @@ fn dot_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Ma
         return None;
     }
     let end0 = after + 1 + mn;
+    // "20.12.2026" is a date. A third segment that is a year is not minutes.
+    if c.get(end0) == Some(&'.') {
+        if let Some((y, yn)) = read_digits(c, end0 + 1, 4) {
+            if (2..=4).contains(&yn) && (y >= 1900 || yn <= 2) && (1..=31).contains(&h_raw) && m <= 12 {
+                return None;
+            }
+        }
+    }
     let suffix = ampm_len(c, end0);
     let marked = suffix.is_some() || marker_pre.is_some() || marker_after_text(&c[end0..].iter().collect::<String>()).is_some();
     // "19.30" is a time. "7.30" without a part of the day is a price.
@@ -584,8 +668,8 @@ fn dot_clock(c: &[char], i: usize, h_raw: u32, len: usize, marker_pre: Option<Ma
         Some((mkr, end)) => (Some(mkr), end),
         None => (marker_pre.or_else(|| marker_after_text(&c[end0..].iter().collect::<String>())), end0),
     };
-    let h = apply_marker(h_raw, marker)?;
-    Some((Clock { h, m: m as u32 }, end))
+    let clock = finish_clock(h_raw, m as u32, marker, padded)?;
+    Some((clock, end))
 }
 
 fn cjk_clock(c: &[char], i: usize, h_raw: u32, marker_pre: Option<Marker>) -> Option<(Clock, usize)> {
@@ -608,11 +692,11 @@ fn cjk_clock(c: &[char], i: usize, h_raw: u32, marker_pre: Option<Marker>) -> Op
     }
     let rest: String = c[j..].iter().collect();
     let marker = marker_pre.or_else(|| marker_after_text(&rest));
-    let h = apply_marker(h_raw, marker)?;
-    Some((Clock { h, m }, j))
+    let clock = finish_clock(h_raw, m, marker, false)?;
+    Some((clock, j))
 }
 
-fn unit_clock(c: &[char], i: usize, h_raw: u32, unit_end: usize, marker_pre: Option<Marker>) -> Option<(Clock, usize)> {
+fn unit_clock(c: &[char], i: usize, h_raw: u32, unit_end: usize, marker_pre: Option<Marker>, padded: bool) -> Option<(Clock, usize)> {
     let k = skip_spaces(c, unit_end);
     let mut m = 0u32;
     let mut j = unit_end;
@@ -624,8 +708,8 @@ fn unit_clock(c: &[char], i: usize, h_raw: u32, unit_end: usize, marker_pre: Opt
     }
     let rest: String = c[j..].iter().collect();
     let marker = marker_pre.or_else(|| marker_after_text(&rest));
-    let h = apply_marker(h_raw, marker)?;
-    Some((Clock { h, m }, j.max(i + 1)))
+    let clock = finish_clock(h_raw, m, marker, padded)?;
+    Some((clock, j.max(i + 1)))
 }
 
 fn ko_clock(c: &[char], i: usize) -> Option<(Clock, usize)> {
@@ -647,8 +731,8 @@ fn ko_clock(c: &[char], i: usize) -> Option<(Clock, usize)> {
         k = half + 1;
     }
     let marker = marker_before(c, i);
-    let h = apply_marker(hour, marker)?;
-    Some((Clock { h, m }, k))
+    let clock = finish_clock(hour, m, marker, false)?;
+    Some((clock, k))
 }
 
 fn word_clock(c: &[char], i: usize) -> Option<(Clock, usize)> {
@@ -675,42 +759,86 @@ fn word_clock(c: &[char], i: usize) -> Option<(Clock, usize)> {
         return None;
     }
     let end = ampm_len(c, j).map(|(_, e)| e).unwrap_or(j);
-    let h = apply_marker(hour, marker)?;
-    Some((Clock { h, m: 0 }, end))
+    let clock = finish_clock(hour, 0, marker, false)?;
+    Some((clock, end))
 }
 
-fn parse_time(text: &str) -> Option<(u32, u32)> {
+fn parse_time(text: &str) -> Option<Value> {
     let clocks = clocks_in(text);
     if clocks.len() == 1 {
-        return Some((clocks[0].h, clocks[0].m));
+        return Some(time_value(&clocks[0]));
     }
     // "7 到 8 點": the hour mark sits on the second number only.
-    range_hours(text).map(|(a, _)| a)
+    range_hours(text).map(|(a, _)| time_value(&a))
 }
 
-fn range_hours(text: &str) -> Option<((u32, u32), (u32, u32))> {
+/// Later than `first`, the nearest reading of an unmarked hour (`raw` or `raw+12`).
+fn nearest_later(first_h: u32, first_m: u32, first_off: i64, raw: u32, m: u32) -> Option<(u32, i64)> {
+    let first = first_off * 1440 + i64::from(first_h) * 60 + i64::from(first_m);
+    let mut hours = vec![raw];
+    if (1..=11).contains(&raw) {
+        hours.push(raw + 12);
+    }
+    if raw == 12 {
+        hours.push(0);
+    }
+    let mut best: Option<(i64, u32, i64)> = None;
+    for h in hours {
+        if h >= 24 {
+            continue;
+        }
+        for off in [0_i64, 1] {
+            let mins = off * 1440 + i64::from(h) * 60 + i64::from(m);
+            if mins > first && best.is_none_or(|(b, _, _)| mins < b) {
+                best = Some((mins, h, off));
+            }
+        }
+    }
+    best.map(|(_, h, off)| (h, off))
+}
+
+fn settle_second(a: &Clock, b: &mut Clock) {
+    if !b.own_marker && !a.ambiguous && (1..=12).contains(&b.raw) {
+        if let Some((h, off)) = nearest_later(a.h, a.m, a.day_off, b.raw, b.m) {
+            b.h = h;
+            b.day_off = off;
+            b.ambiguous = false;
+            return;
+        }
+    }
+    if b.day_off == 0 && a.day_off == 0 && (b.h, b.m) < (a.h, a.m) {
+        b.day_off = 1;
+    }
+}
+
+fn range_hours(text: &str) -> Option<(Clock, Clock)> {
     let clocks = clocks_in(text);
     if clocks.len() >= 2 {
-        return Some(((clocks[0].h, clocks[0].m), (clocks[1].h, clocks[1].m)));
+        let a = clocks[0];
+        let mut b = clocks[1];
+        settle_second(&a, &mut b);
+        return Some((a, b));
     }
     let c: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < c.len() {
         if let Some((h1, n1)) = hour_number(&c, i) {
             let j = skip_spaces(&c, i + n1);
-            let sep = sep_at(&c, j)?;
-            let k = skip_spaces(&c, j + sep);
-            if let Some((h2, n2)) = hour_number(&c, k) {
-                let after = skip_spaces(&c, k + n2);
-                if is_hour_char(c.get(after).copied().unwrap_or(' ')) || ampm_len(&c, after).is_some() {
-                    let marker = marker_before(&c, i).or_else(|| {
+            if let Some(sep) = sep_at(&c, j) {
+                let k = skip_spaces(&c, j + sep);
+                if let Some((h2, n2)) = hour_number(&c, k) {
+                    let after = skip_spaces(&c, k + n2);
+                    if is_hour_char(c.get(after).copied().unwrap_or(' ')) || ampm_len(&c, after).is_some() {
+                        let marker1 = marker_before(&c, i);
+                        let own2 = marker_before(&c, k);
                         let end = ampm_len(&c, after).map(|(_, e)| e).unwrap_or(after + 1);
-                        marker_after_text(&c[end.min(c.len())..].iter().collect::<String>())
-                    });
-                    let a = apply_marker(h1, marker)?;
-                    let b = apply_marker(h2, marker)?;
-                    let m2 = if c.get(after + 1) == Some(&'半') { 30 } else { 0 };
-                    return Some(((a, 0), (b, m2)));
+                        let tail = marker_after_text(&c[end.min(c.len())..].iter().collect::<String>()).filter(|_| own2.is_none());
+                        let m2 = if c.get(after + 1) == Some(&'半') { 30 } else { 0 };
+                        let a = finish_clock(h1, 0, marker1.or(tail), false)?;
+                        let mut b = finish_clock(h2, m2, own2.or(tail), false)?;
+                        settle_second(&a, &mut b);
+                        return Some((a, b));
+                    }
                 }
             }
         }
@@ -755,7 +883,7 @@ fn add_days(d: NaiveDate, n: i64) -> Option<NaiveDate> {
 
 /// `(phrase, day offset, only this language)`. A language of `None` is safe in
 /// any text: the phrase is not a Latin word that means something else.
-fn rel_words(lang: Lang) -> Vec<(&'static str, i64)> {
+fn rel_words(_lang: Lang) -> Vec<(&'static str, i64)> {
     let mut v = vec![
         ("大後天", 3),
         ("大后天", 3),
@@ -764,9 +892,13 @@ fn rel_words(lang: Lang) -> Vec<(&'static str, i64)> {
         ("明天", 1),
         ("明日", 1),
         ("明晚", 1),
+        ("明早", 1),
+        ("明朝", 1),
+        ("あした", 1),
         ("今天", 0),
         ("今日", 0),
         ("今晚", 0),
+        ("今早", 0),
         ("昨天", -1),
         ("昨天", -1),
         ("前天", -2),
@@ -836,10 +968,9 @@ fn rel_words(lang: Lang) -> Vec<(&'static str, i64)> {
         ("besok", 1, ext("id")),
         ("kemarin", -1, ext("id")),
     ];
-    for (w, n, l) in latin {
-        if *l == lang {
-            v.push((*w, *n));
-        }
+    // Mixed language is common: "tomorrow 7pm" with lang=zh still names tomorrow.
+    for (w, n, _) in latin {
+        v.push((*w, *n));
     }
     v
 }
@@ -1018,9 +1149,12 @@ fn latin_weekday(text: &str, base: NaiveDate) -> Option<NaiveDate> {
     let low = text.to_lowercase();
     let (wd, at) = names.iter().filter_map(|(n, wd)| has_word_at(&low, n).map(|i| (*wd, i))).min_by_key(|(_, i)| *i)?;
     let pre = &low[..at];
+    // English "this Friday" is today or the next such day, not the ISO week
+    // (on a Sunday that week’s Friday is already past). 這週五 stays on the
+    // ISO week in zh_weekday, and can land in the past.
     let off = if pre.ends_with("next ") || pre.ends_with("próximo ") || pre.ends_with("proximo ") {
         Some(1)
-    } else if pre.ends_with("this ") || pre.ends_with("este ") || pre.ends_with("cette ") {
+    } else if pre.ends_with("este ") || pre.ends_with("cette ") {
         Some(0)
     } else if pre.ends_with("last ") {
         Some(-1)
@@ -1073,13 +1207,51 @@ fn abs_at(c: &[char], i: usize, base: NaiveDate) -> Option<(NaiveDate, usize, bo
             }
         }
     }
-    // N月D日 / N月D號, optional year before.
+    // D.M.YYYY ("25.12.2026"). Not a clock: the third segment is a year.
+    if let Some((d, dn)) = read_digits(c, i, 2) {
+        if (1..=31).contains(&d) && c.get(i + dn) == Some(&'.') && !c.get(i + dn + 1).is_some_and(|ch| digit(*ch).is_none()) {
+            if let Some((mo, mn)) = read_digits(c, i + dn + 1, 2) {
+                if (1..=12).contains(&mo) && c.get(i + dn + 1 + mn) == Some(&'.') {
+                    if let Some((y, yn)) = read_digits(c, i + dn + 2 + mn, 4) {
+                        if yn == 4 && (1900..2200).contains(&y) {
+                            if let Some(day) = NaiveDate::from_ymd_opt(y as i32, mo as u32, d as u32) {
+                                return Some((day, dn + mn + yn + 2, false));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 12/25 or 25/12, optional year. Both <= 12 is not a guess.
+    if let Some((a, an)) = read_digits(c, i, 2) {
+        if (1..=31).contains(&a) && c.get(i + an) == Some(&'/') {
+            if let Some((b, bn)) = read_digits(c, i + an + 1, 2) {
+                if (1..=31).contains(&b) && (a > 12 || b > 12) && (a <= 12 || b <= 12) {
+                    let (month, day) = if a > 12 { (b, a) } else { (a, b) };
+                    let mut len = an + bn + 1;
+                    let mut year = None;
+                    if c.get(i + len) == Some(&'/') {
+                        if let Some((y, yn)) = read_digits(c, i + len + 1, 4) {
+                            if yn == 4 && (1900..2200).contains(&y) {
+                                year = Some(y as i32);
+                                len += 1 + yn;
+                            }
+                        }
+                    }
+                    if let Some(found) = date_with_year(base, month as u32, day as u32, year) {
+                        return Some((found, len, year.is_none()));
+                    }
+                }
+            }
+        }
+    }
+    // N月D日 / N月D號. No year, and already past, means next year.
     if let Some((mo, mn)) = read_number(c, i) {
         if (1..=12).contains(&mo) && c.get(i + mn) == Some(&'月') {
             if let Some((d, dn)) = read_number(c, i + mn + 1) {
                 if (1..=31).contains(&d) && matches!(c.get(i + mn + 1 + dn), Some('日' | '號' | '号')) {
-                    let year = base.year();
-                    if let Some(day) = NaiveDate::from_ymd_opt(year, mo as u32, d as u32) {
+                    if let Some(day) = date_with_year(base, mo as u32, d as u32, None) {
                         return Some((day, mn + dn + 2, true));
                     }
                 }
@@ -1087,6 +1259,227 @@ fn abs_at(c: &[char], i: usize, base: NaiveDate) -> Option<(NaiveDate, usize, bo
         }
     }
     None
+}
+
+/// A calendar day. With no year, a day already before `base` is next year.
+fn date_with_year(base: NaiveDate, month: u32, day: u32, year: Option<i32>) -> Option<NaiveDate> {
+    if let Some(y) = year {
+        return NaiveDate::from_ymd_opt(y, month, day);
+    }
+    let this_year = NaiveDate::from_ymd_opt(base.year(), month, day)?;
+    if this_year < base {
+        NaiveDate::from_ymd_opt(base.year() + 1, month, day)
+    } else {
+        Some(this_year)
+    }
+}
+
+fn month_name_date(text: &str, base: NaiveDate) -> Option<(NaiveDate, bool)> {
+    const MONTHS: &[(&str, u32)] = &[
+        ("january", 1),
+        ("february", 2),
+        ("march", 3),
+        ("april", 4),
+        ("may", 5),
+        ("june", 6),
+        ("july", 7),
+        ("august", 8),
+        ("september", 9),
+        ("october", 10),
+        ("november", 11),
+        ("december", 12),
+        ("enero", 1),
+        ("febrero", 2),
+        ("marzo", 3),
+        ("abril", 4),
+        ("mayo", 5),
+        ("junio", 6),
+        ("julio", 7),
+        ("agosto", 8),
+        ("septiembre", 9),
+        ("octubre", 10),
+        ("noviembre", 11),
+        ("diciembre", 12),
+        ("janvier", 1),
+        ("février", 2),
+        ("fevrier", 2),
+        ("mars", 3),
+        ("avril", 4),
+        ("mai", 5),
+        ("juin", 6),
+        ("juillet", 7),
+        ("août", 8),
+        ("aout", 8),
+        ("septembre", 9),
+        ("octobre", 10),
+        ("novembre", 11),
+        ("décembre", 12),
+        ("decembre", 12),
+        ("januar", 1),
+        ("februar", 2),
+        ("märz", 3),
+        ("maerz", 3),
+        ("juni", 6),
+        ("juli", 7),
+        ("august", 8),
+        ("oktober", 10),
+        ("dezember", 12),
+        ("janeiro", 1),
+        ("fevereiro", 2),
+        ("março", 3),
+        ("marco", 3),
+        ("maio", 5),
+        ("junho", 6),
+        ("julho", 7),
+        ("setembro", 9),
+        ("outubro", 10),
+        ("novembro", 11),
+        ("dezembro", 12),
+    ];
+    let low = text.to_lowercase();
+    let (month, at, len) = MONTHS.iter().filter_map(|(name, month)| has_word_at(&low, name).map(|i| (*month, i, name.len()))).min_by_key(|(_, i, n)| (*i, std::cmp::Reverse(*n)))?;
+    let day = day_near(&low, at, at + len)?;
+    let year = year_near(&low, at, at + len);
+    let found = date_with_year(base, month, day, year)?;
+    Some((found, year.is_none()))
+}
+
+fn day_near(low: &str, start: usize, end: usize) -> Option<u32> {
+    day_beside(low, start, true).or_else(|| day_beside(low, end, false))
+}
+
+fn day_beside(low: &str, edge: usize, before: bool) -> Option<u32> {
+    let gap = if before { &low[..edge] } else { &low[edge..] };
+    let trimmed = if before {
+        gap.trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.' || ch == ',')
+    } else {
+        gap.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '.' || ch == ',')
+    };
+    let fillers = ["de", "of", "den", "le", "the", "el", "la"];
+    let trimmed = if before {
+        let mut s = trimmed;
+        for f in fillers {
+            if let Some(rest) = s.strip_suffix(f) {
+                if rest.is_empty() || rest.ends_with(|ch: char| ch.is_whitespace()) {
+                    s = rest.trim_end();
+                    break;
+                }
+            }
+        }
+        s
+    } else {
+        let mut s = trimmed;
+        for f in fillers {
+            if let Some(rest) = s.strip_prefix(f) {
+                if rest.is_empty() || rest.starts_with(|ch: char| ch.is_whitespace()) {
+                    s = rest.trim_start();
+                    break;
+                }
+            }
+        }
+        s
+    };
+    let digits: String = if before {
+        trimmed.chars().rev().take_while(|ch| ch.is_ascii_digit()).collect::<String>().chars().rev().collect()
+    } else {
+        trimmed.chars().take_while(|ch| ch.is_ascii_digit()).collect()
+    };
+    let n: u32 = digits.parse().ok()?;
+    (1..=31).contains(&n).then_some(n)
+}
+
+fn year_near(low: &str, start: usize, end: usize) -> Option<i32> {
+    for slice in [low.get(end..)?, low.get(..start)?] {
+        for word in slice.split(|ch: char| !ch.is_ascii_digit()) {
+            if word.len() == 4 {
+                if let Ok(y) = word.parse::<i32>() {
+                    if (1900..2200).contains(&y) {
+                        return Some(y);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn shifted_month_day(text: &str, base: NaiveDate) -> Option<NaiveDate> {
+    const SHIFTS: &[(&str, i32)] = &[
+        ("下下個月", 2),
+        ("下下个月", 2),
+        ("下個月", 1),
+        ("下个月", 1),
+        ("上個月", -1),
+        ("上个月", -1),
+        ("這個月", 0),
+        ("这个月", 0),
+        ("下月", 1),
+        ("上月", -1),
+        ("本月", 0),
+        ("再来月", 2),
+        ("来月", 1),
+        ("先月", -1),
+        ("今月", 0),
+        ("next month", 1),
+        ("prochain mois", 1),
+        ("nächsten monat", 1),
+        ("próximo mes", 1),
+        ("proximo mes", 1),
+    ];
+    let low = text.to_lowercase();
+    let c: Vec<char> = text.chars().collect();
+    for (phrase, off) in SHIFTS {
+        let at = if !phrase.is_ascii() {
+            text.find(phrase).map(|b| text[..b].chars().count())
+        } else {
+            has_word_at(&low, phrase)
+        };
+        let Some(at) = at else { continue };
+        let after = at + phrase.chars().count();
+        let Some(day) = day_number_at(&c, after).or_else(|| day_number_before(&c, at)) else { continue };
+        return date_in_shifted_month(base, *off, day);
+    }
+    None
+}
+
+fn day_number_at(c: &[char], mut i: usize) -> Option<u32> {
+    i = skip_spaces(c, i);
+    let (n, len) = read_number(c, i)?;
+    if !(1..=31).contains(&n) {
+        return None;
+    }
+    let after = c.get(i + len).copied();
+    if after.is_some_and(|ch| digit(ch).is_some()) {
+        return None;
+    }
+    Some(n as u32)
+}
+
+fn day_number_before(c: &[char], at: usize) -> Option<u32> {
+    let mut i = at;
+    while i > 0 && (c[i - 1].is_whitespace() || c[i - 1] == '的') {
+        i -= 1;
+    }
+    let mut start = i;
+    while start > 0 && (digit(c[start - 1]).is_some() || cjk_digit(c[start - 1]).is_some() || matches!(c[start - 1], '十')) {
+        start -= 1;
+    }
+    let (n, len) = read_number(c, start)?;
+    (start + len == i && (1..=31).contains(&n)).then_some(n as u32)
+}
+
+fn date_in_shifted_month(base: NaiveDate, off: i32, day: u32) -> Option<NaiveDate> {
+    let mut y = base.year();
+    let mut m = base.month() as i32 + off;
+    while m > 12 {
+        m -= 12;
+        y += 1;
+    }
+    while m < 1 {
+        m += 12;
+        y -= 1;
+    }
+    NaiveDate::from_ymd_opt(y, m as u32, day)
 }
 
 fn parse_date(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
@@ -1114,6 +1507,12 @@ fn one_day(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, boo
     for (day, rel) in absolute_dates(text, base) {
         hits.push(DayHit { day, relative: rel });
     }
+    if let Some((day, rel)) = month_name_date(text, base) {
+        hits.push(DayHit { day, relative: rel });
+    }
+    if let Some(day) = shifted_month_day(text, base) {
+        hits.push(DayHit { day, relative: true });
+    }
     // One reading. Two different days is not a guess.
     hits.sort_by_key(|h| h.day);
     hits.dedup_by_key(|h| h.day);
@@ -1134,14 +1533,47 @@ fn date_norm(day: NaiveDate, dest: &Destination, relative: bool) -> Value {
     }
 }
 
+/// A named day, or the destination's today when the text has no date words.
+/// Date-shaped text that does not parse is not stored as today.
+fn day_for(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, bool)> {
+    if let Some(hit) = one_day(text, lang, dest) {
+        return Some(hit);
+    }
+    if crate::preflight::names_date(text) {
+        return None;
+    }
+    let (base, _) = base_day(dest);
+    Some((base, true))
+}
+
+fn clock_value(day: NaiveDate, c: &Clock, dest: &Destination, relative: bool) -> Value {
+    let day = add_days(day, c.day_off).unwrap_or(day);
+    if c.ambiguous {
+        let mut obj = serde_json::Map::new();
+        obj.insert("local".into(), Value::Null);
+        obj.insert("tz".into(), dest.zone.as_ref().filter(|_| !dest.day_unknown).map(|z| json!(z)).unwrap_or(Value::Null));
+        obj.insert("h".into(), json!(c.h));
+        obj.insert("m".into(), json!(c.m));
+        obj.insert("ambiguous_ampm".into(), json!(true));
+        obj.insert("date".into(), json!(ymd(day)));
+        obj.insert("candidates".into(), json!([hhmm(c.h, c.m), hhmm(c.h + 12, c.m)]));
+        if dest.day_unknown && relative {
+            obj.insert("ambiguous".into(), json!(true));
+        }
+        return Value::Object(obj);
+    }
+    let wall = match chrono::NaiveTime::from_hms_opt(c.h, c.m, 0) {
+        Some(t) => NaiveDateTime::new(day, t),
+        None => return Value::Null,
+    };
+    datetime_norm(&format!("{}T{}", ymd(day), hhmm(c.h, c.m)), dest, relative, wall)
+}
+
 fn parse_datetime(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
-    let (day, relative) = one_day(text, lang, dest).or_else(|| {
-        let (base, _) = base_day(dest);
-        (clocks_in(text).len() == 1).then_some((base, true))
-    })?;
-    let (h, m) = clocks_in(text).first().map(|k| (k.h, k.m)).or_else(|| range_hours(text).map(|(a, _)| a))?;
-    let local = NaiveDateTime::new(day, chrono::NaiveTime::from_hms_opt(h, m, 0)?);
-    Some(datetime_norm(&format!("{}T{}", ymd(day), hhmm(h, m)), dest, relative, local))
+    let clock = clocks_in(text).into_iter().next().or_else(|| range_hours(text).map(|(a, _)| a))?;
+    let (day, relative) = day_for(text, lang, dest)?;
+    let value = clock_value(day, &clock, dest, relative);
+    (!value.is_null()).then_some(value)
 }
 
 fn datetime_norm(local: &str, dest: &Destination, relative: bool, wall: NaiveDateTime) -> Value {
@@ -1157,17 +1589,11 @@ fn datetime_norm(local: &str, dest: &Destination, relative: bool, wall: NaiveDat
 }
 
 fn parse_time_range(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
-    let ((h1, m1), (h2, m2)) = range_hours(text)?;
-    let (day, relative) = one_day(text, lang, dest).unwrap_or_else(|| {
-        let (base, _) = base_day(dest);
-        (base, true)
-    });
-    let from = NaiveDateTime::new(day, chrono::NaiveTime::from_hms_opt(h1, m1, 0)?);
-    let to_day = if (h2, m2) < (h1, m1) { add_days(day, 1)? } else { day };
-    let to = NaiveDateTime::new(to_day, chrono::NaiveTime::from_hms_opt(h2, m2, 0)?);
+    let (a, b) = range_hours(text)?;
+    let (day, relative) = day_for(text, lang, dest)?;
     Some(json!({
-        "from": datetime_norm(&format!("{}T{}", ymd(day), hhmm(h1, m1)), dest, relative, from),
-        "to": datetime_norm(&format!("{}T{}", ymd(to_day), hhmm(h2, m2)), dest, relative, to),
+        "from": clock_value(day, &a, dest, relative),
+        "to": clock_value(day, &b, dest, relative),
     }))
 }
 
@@ -1275,11 +1701,32 @@ fn number_ending_at(text: &str, at: usize) -> Option<u64> {
     while start > 0 && (digit(c[start - 1]).is_some() || cjk_digit(c[start - 1]).is_some() || matches!(c[start - 1], '十' | '百' | '千' | '万' | '萬' | '零' | '〇')) {
         start -= 1;
     }
-    read_number(&c, start).filter(|(_, n)| start + n == i || start + n <= i).map(|(v, _)| v)
+    if start < i {
+        if let Some((v, n)) = read_number(&c, start) {
+            if start + n == i || start + n <= i {
+                return Some(v);
+            }
+        }
+    }
+    latin_word_ending_at(&c, i)
+}
+
+fn latin_word_ending_at(c: &[char], i: usize) -> Option<u64> {
+    let mut start = i;
+    while start > 0 && c[start - 1].is_alphabetic() {
+        start -= 1;
+    }
+    if start == i {
+        return None;
+    }
+    let word: String = c[start..i].iter().collect::<String>().to_lowercase();
+    latin_number(&word).map(u64::from)
 }
 
 fn generic_party(text: &str, lang: Lang) -> Option<u64> {
-    let units = ["位", "人", "名", "명", "인", "people", "persons", "person", "pax", "guests", "guest"];
+    let units = [
+        "位", "人", "名", "명", "인", "people", "persons", "person", "personas", "persona", "pessoas", "pessoa", "pax", "guests", "guest",
+    ];
     if let Some(n) = number_near(text, &units) {
         let c: Vec<char> = text.chars().collect();
         // "2人份" is a serving, not two people.
@@ -1326,90 +1773,186 @@ const CURRENCIES: &[(&str, &str)] = &[
     ("cny", "CNY"),
     ("thb", "THB"),
     ("inr", "INR"),
+    ("yen", "JPY"),
     ("円", "JPY"),
     ("원", "KRW"),
     ("฿", "THB"),
     ("₹", "INR"),
     ("₽", "RUB"),
     ("₪", "ILS"),
-    ("¥", "JPY"),
-    ("￥", "JPY"),
     ("€", "EUR"),
     ("£", "GBP"),
-    ("$", "USD"),
 ];
 
-fn parse_money(text: &str) -> Option<Value> {
+fn parse_money(text: &str, lang: Lang) -> Option<Value> {
     let c: Vec<char> = text.chars().collect();
+    let amounts = amount_spans(&c);
+    if amounts.is_empty() || amount_range(&c, &amounts) {
+        return None;
+    }
+    let currency = currency_at(text, lang);
+    let amount = if let Some((_, code_at, code_end)) = currency {
+        amounts.iter().find(|(start, end, _)| adjacent(&c, *end, code_at) || adjacent(&c, code_end, *start)).map(|(_, _, s)| s.clone())
+    } else if amounts.len() == 1 {
+        Some(amounts[0].2.clone())
+    } else {
+        None
+    }?;
+    let mut obj = serde_json::Map::new();
+    obj.insert("amount".into(), json!(amount));
+    if let Some((code, _, _)) = currency {
+        obj.insert("currency".into(), json!(code));
+    }
+    Some(Value::Object(obj))
+}
+
+fn adjacent(c: &[char], from: usize, to: usize) -> bool {
+    let (lo, hi) = if from <= to { (from, to) } else { (to, from) };
+    c[lo..hi].iter().all(|ch| ch.is_whitespace())
+}
+
+fn amount_range(c: &[char], spans: &[(usize, usize, String)]) -> bool {
+    spans.windows(2).any(|w| {
+        let between: String = c[w[0].1..w[1].0].iter().collect();
+        let t = between.trim();
+        matches!(t, "-" | "–" | "—" | "~" | "～" | "〜" | "到" | "至" | "to" | "bis" | "à" | "a")
+    })
+}
+
+/// `(code, char start, char end)`. A bare `$`, `¥` or `￥` does not name a currency.
+/// `¥` is JPY only in Japanese. Prefixed dollars (NT$, HK$, …) do name one.
+fn currency_at(text: &str, lang: Lang) -> Option<(&'static str, usize, usize)> {
+    let c: Vec<char> = text.chars().collect();
+    let low = text.to_lowercase();
+    if let Some(found) = prefixed_dollar(&c) {
+        return Some(found);
+    }
+    let mut best: Option<(&str, usize, usize)> = None;
+    for (tok, code) in CURRENCIES {
+        let hit = if tok.chars().all(|ch| ch.is_ascii_alphabetic()) {
+            has_word_at(&low, &tok.to_lowercase()).map(|b| {
+                let i = low[..b].chars().count();
+                (i, i + tok.chars().count())
+            })
+        } else {
+            text.find(tok).map(|b| {
+                let i = text[..b].chars().count();
+                (i, i + tok.chars().count())
+            })
+        };
+        if let Some((start, end)) = hit {
+            let longer = best.is_none_or(|(_, s, e)| end - start > e - s);
+            if longer {
+                best = Some((code, start, end));
+            }
+        }
+    }
+    if best.is_some() {
+        return best;
+    }
+    // Japanese 円-sign names yen. Elsewhere ¥ is also yuan, so a bare sign names neither.
+    let yen = if lang == Lang::Ja { c.iter().position(|ch| *ch == '¥' || *ch == '￥') } else { None };
+    if let Some(i) = yen {
+        return Some(("JPY", i, i + 1));
+    }
+    None
+}
+
+fn prefixed_dollar(c: &[char]) -> Option<(&'static str, usize, usize)> {
+    let dollar = c.iter().position(|ch| *ch == '$')?;
+    let mut i = dollar;
+    if i > 0 && c[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    let end_prefix = i;
+    while i > 0 && c[i - 1].is_ascii_alphabetic() {
+        i -= 1;
+    }
+    let prefix: String = c[i..end_prefix].iter().collect::<String>().to_ascii_lowercase();
+    let code = match prefix.as_str() {
+        "nt" => "TWD",
+        "hk" => "HKD",
+        "ca" => "CAD",
+        "us" => "USD",
+        "a" => "AUD",
+        "s" => "SGD",
+        _ => return None,
+    };
+    Some((code, i, dollar + 1))
+}
+
+fn amount_spans(c: &[char]) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
     let mut i = 0;
-    let mut amount = None;
     while i < c.len() {
         if digit(c[i]).is_some() {
-            if let Some((s, n)) = amount_at(&c, i) {
-                amount = Some(s);
+            if let Some((s, n)) = amount_at(c, i) {
+                out.push((i, i + n, s));
                 i += n;
                 continue;
             }
         }
         i += 1;
     }
-    let amount = amount?;
-    let low = text.to_lowercase();
-    // Letter codes must be their own word. Symbols and CJK may sit against the amount.
-    // A bare 元 is not a currency: it does not name one.
-    let currency = CURRENCIES.iter().find_map(|(tok, code)| {
-        if tok.chars().all(|ch| ch.is_ascii_alphabetic()) {
-            has_word_at(&low, &tok.to_lowercase()).map(|_| *code)
-        } else if text.contains(tok) {
-            Some(*code)
-        } else {
-            None
-        }
-    });
-    let mut obj = serde_json::Map::new();
-    obj.insert("amount".into(), json!(amount));
-    if let Some(code) = currency {
-        obj.insert("currency".into(), json!(code));
-    }
-    Some(Value::Object(obj))
+    out
 }
 
 fn amount_at(c: &[char], i: usize) -> Option<(String, usize)> {
     digit(c.get(i).copied()?)?;
-    let mut s = String::new();
     let mut j = i;
-    let mut dot = false;
-    let mut frac = 0;
-    while j < c.len() {
-        if let Some(d) = digit(c[j]) {
-            if dot {
-                frac += 1;
-                if frac > 2 {
-                    return None;
-                }
-            }
-            s.push(ascii_digit(d));
-            j += 1;
-        } else if c[j] == ',' && !dot {
-            let ok = (1..=3).all(|k| c.get(j + k).copied().is_some_and(|ch| digit(ch).is_some()))
-                && !c.get(j + 4).copied().is_some_and(|ch| digit(ch).is_some());
-            if ok {
-                j += 1;
-                continue;
-            }
-            break;
-        } else if c[j] == '.' && !dot {
-            if !c.get(j + 1).copied().is_some_and(|ch| digit(ch).is_some()) {
-                break;
-            }
-            dot = true;
-            s.push('.');
-            j += 1;
-        } else {
-            break;
-        }
+    while j < c.len() && (digit(c[j]).is_some() || c[j] == ',' || c[j] == '.') {
+        j += 1;
     }
-    (!s.is_empty()).then_some((s, j - i))
+    while j > i && (c[j - 1] == ',' || c[j - 1] == '.') {
+        j -= 1;
+    }
+    let token: String = c[i..j].iter().map(|ch| digit(*ch).map(ascii_digit).unwrap_or(*ch)).collect();
+    let parsed = parse_amount_token(&token)?;
+    Some((parsed, j - i))
+}
+
+/// `12,50` → `12.50`, `1.500` → `1500`, `1,500.00` → `1500.00`. A shape that
+/// could be either reading is not a guess.
+fn parse_amount_token(token: &str) -> Option<String> {
+    if token.chars().all(|ch| ch.is_ascii_digit()) {
+        return Some(token.to_string());
+    }
+    let commas = token.matches(',').count();
+    let dots = token.matches('.').count();
+    if commas > 0 && dots > 0 {
+        let last_comma = token.rfind(',')?;
+        let last_dot = token.rfind('.')?;
+        let (dec_at, sep) = if last_comma > last_dot { (last_comma, ',') } else { (last_dot, '.') };
+        let frac = &token[dec_at + 1..];
+        if frac.is_empty() || frac.len() > 2 || !frac.chars().all(|ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        let head = &token[..dec_at];
+        if !grouped(head, if sep == ',' { '.' } else { ',' }) {
+            return None;
+        }
+        let digits: String = head.chars().filter(|ch| ch.is_ascii_digit()).collect();
+        return Some(format!("{digits}.{frac}"));
+    }
+    let sep = if commas > 0 { ',' } else { '.' };
+    let parts: Vec<&str> = token.split(sep).collect();
+    if parts.iter().any(|p| p.is_empty() || !p.chars().all(|ch| ch.is_ascii_digit())) {
+        return None;
+    }
+    if parts.len() == 2 && parts[1].len() <= 2 {
+        let whole = parts[0];
+        let frac = parts[1];
+        return Some(format!("{whole}.{frac}"));
+    }
+    if parts[1..].iter().all(|p| p.len() == 3) {
+        return Some(parts.concat());
+    }
+    None
+}
+
+fn grouped(head: &str, sep: char) -> bool {
+    let parts: Vec<&str> = head.split(sep).collect();
+    !parts.is_empty() && parts.iter().all(|p| !p.is_empty() && p.chars().all(|ch| ch.is_ascii_digit())) && parts[1..].iter().all(|p| p.len() == 3)
 }
 
 fn parse_phone(text: &str, region: Option<&str>) -> Option<String> {
@@ -1763,14 +2306,16 @@ mod tests {
     #[test]
     fn checklist_parse_time_words() {
         let d = taipei();
-        assert_eq!(parse_value(ValueType::Time, "7點半", Lang::ZhTw, &d).norm, json!("07:30"));
+        // §14.0: an unmarked 1–11 is not stored as morning only.
+        assert_eq!(parse_value(ValueType::Time, "7點半", Lang::ZhTw, &d).norm["ambiguous_ampm"], json!(true));
+        assert_eq!(parse_value(ValueType::Time, "7點半", Lang::ZhTw, &d).norm["candidates"], json!(["07:30", "19:30"]));
         assert_eq!(parse_value(ValueType::Time, "下午三點", Lang::ZhTw, &d).norm, json!("15:00"));
         assert_eq!(parse_value(ValueType::Time, "19:30", Lang::En, &d).norm, json!("19:30"));
         assert_eq!(parse_value(ValueType::Time, "7pm", Lang::En, &d).norm, json!("19:00"));
         assert_eq!(parse_value(ValueType::Time, "7 pm", Lang::En, &d).norm, json!("19:00"));
         assert_eq!(parse_value(ValueType::Time, "午後7時", Lang::Ja, &d).norm, json!("19:00"));
         assert_eq!(parse_value(ValueType::Time, "오후 7시", Lang::Ko, &d).norm, json!("19:00"));
-        assert_eq!(parse_value(ValueType::Time, "일곱 시 반", Lang::Ko, &d).norm, json!("07:30"));
+        assert_eq!(parse_value(ValueType::Time, "일곱 시 반", Lang::Ko, &d).norm["candidates"], json!(["07:30", "19:30"]));
         assert_eq!(parse_value(ValueType::Time, "7 вечера", lang("ru"), &d).norm, json!("19:00"));
         assert!(parse_value(ValueType::Time, "no time here", Lang::En, &d).norm.is_null());
     }
@@ -1909,5 +2454,177 @@ mod tests {
         let name = parse_value(ValueType::Name, "山田/やまだ", Lang::Ja, &d).norm;
         assert_eq!(name["text"], json!("山田"));
         assert_eq!(name["alt"], json!(["やまだ"]));
+    }
+
+    fn local_of(v: &Value) -> String {
+        v["local"].as_str().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn checklist_parse_date_words_do_not_become_today() {
+        let d = taipei();
+        // Sunday 2026-12-20. A date word that parses is that day, not today.
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "明早9點", Lang::ZhTw, &d).norm), "2026-12-21T09:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "今早9點", Lang::ZhTw, &d).norm), "2026-12-20T09:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "明朝9點", Lang::ZhTw, &d).norm), "2026-12-21T09:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "tomorrow 7pm", Lang::ZhTw, &d).norm), "2026-12-21T19:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "mañana 8pm", Lang::En, &d).norm), "2026-12-21T20:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "December 25 at 7pm", Lang::En, &d).norm), "2026-12-25T19:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "12/25 7pm", Lang::En, &d).norm), "2026-12-25T19:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "下個月5號晚上七點", Lang::ZhTw, &d).norm), "2027-01-05T19:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "25.12.2026 um 19 Uhr", Lang::De, &d).norm), "2026-12-25T19:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "あした午後7時", Lang::Ja, &d).norm), "2026-12-21T19:00");
+        assert_eq!(parse_value(ValueType::Date, "来月5日", Lang::Ja, &d).norm, json!("2027-01-05"));
+        assert_eq!(parse_value(ValueType::Date, "5 janvier", Lang::Fr, &d).norm, json!("2027-01-05"));
+        assert_eq!(parse_value(ValueType::Date, "5 de enero", Lang::Es, &d).norm, json!("2027-01-05"));
+        // Date-shaped but not a day we can place: not the destination's today.
+        assert!(parse_value(ValueType::Datetime, "weekend at 7pm", Lang::En, &d).norm.is_null());
+        // No date words at all: the destination's today.
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "7pm", Lang::En, &d).norm), "2026-12-20T19:00");
+    }
+
+    #[test]
+    fn checklist_parse_night_twelve_and_markers() {
+        let d = taipei();
+        assert_eq!(parse_value(ValueType::Time, "晚上十二點", Lang::ZhTw, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "半夜十二點", Lang::ZhTw, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "午夜12點", Lang::ZhTw, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "夜7時", Lang::Ja, &d).norm, json!("19:00"));
+        assert_eq!(parse_value(ValueType::Time, "今夜7時", Lang::Ja, &d).norm, json!("19:00"));
+        assert_eq!(parse_value(ValueType::Time, "夕方6時", Lang::Ja, &d).norm, json!("18:00"));
+        assert_eq!(parse_value(ValueType::Time, "深夜11點", Lang::ZhTw, &d).norm, json!("23:00"));
+        // Evening midnight is the next calendar day. 凌晨十二點 stays on the named day.
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "晚上十二點", Lang::ZhTw, &d).norm), "2026-12-21T00:00");
+        assert_eq!(local_of(&parse_value(ValueType::Datetime, "凌晨十二點", Lang::ZhTw, &d).norm), "2026-12-20T00:00");
+        assert_eq!(parse_value(ValueType::Time, "12 minuit", Lang::Fr, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "12 medianoche", Lang::Es, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "12 midnight", Lang::En, &d).norm, json!("00:00"));
+        assert_eq!(parse_value(ValueType::Time, "um 12 Uhr nachts", Lang::De, &d).norm, json!("00:00"));
+    }
+
+    #[test]
+    fn checklist_parse_range_second_hour() {
+        let d = taipei();
+        let night = parse_value(ValueType::TimeRange, "晚上十一點到一點", Lang::ZhTw, &d).norm;
+        assert_eq!(local_of(&night["from"]), "2026-12-20T23:00", "{night}");
+        assert_eq!(local_of(&night["to"]), "2026-12-21T01:00", "{night}");
+        let morning = parse_value(ValueType::TimeRange, "上午十一點到一點", Lang::ZhTw, &d).norm;
+        assert_eq!(local_of(&morning["from"]), "2026-12-20T11:00", "{morning}");
+        assert_eq!(local_of(&morning["to"]), "2026-12-20T13:00", "{morning}");
+        let de = parse_value(ValueType::TimeRange, "23 Uhr-1 Uhr", Lang::De, &d).norm;
+        assert_eq!(local_of(&de["from"]), "2026-12-20T23:00", "{de}");
+        assert_eq!(local_of(&de["to"]), "2026-12-21T01:00", "{de}");
+        let fr = parse_value(ValueType::TimeRange, "23h-1h", Lang::Fr, &d).norm;
+        assert_eq!(local_of(&fr["from"]), "2026-12-20T23:00", "{fr}");
+        assert_eq!(local_of(&fr["to"]), "2026-12-21T01:00", "{fr}");
+        let ja = parse_value(ValueType::TimeRange, "夜11時-1時", Lang::Ja, &d).norm;
+        assert_eq!(local_of(&ja["from"]), "2026-12-20T23:00", "{ja}");
+        assert_eq!(local_of(&ja["to"]), "2026-12-21T01:00", "{ja}");
+        let es = parse_value(ValueType::TimeRange, "23:00-1:00", Lang::Es, &d).norm;
+        assert_eq!(local_of(&es["to"]), "2026-12-21T01:00", "{es}");
+    }
+
+    #[test]
+    fn checklist_parse_money_adjacent_and_currency() {
+        let d = taipei();
+        let eu = parse_value(ValueType::Money, "12,50 €", Lang::De, &d).norm;
+        assert_eq!(eu["amount"], json!("12.50"), "{eu}");
+        assert_eq!(eu["currency"], json!("EUR"));
+        let thou = parse_value(ValueType::Money, "1.500 €", Lang::Fr, &d).norm;
+        assert_eq!(thou["amount"], json!("1500"), "{thou}");
+        assert_eq!(thou["currency"], json!("EUR"));
+        let yen = parse_value(ValueType::Money, "500 yen for 2 people", Lang::En, &d).norm;
+        assert_eq!(yen["amount"], json!("500"), "{yen}");
+        assert_eq!(yen["currency"], json!("JPY"));
+        assert!(parse_value(ValueType::Money, "5000-6000円", Lang::Ja, &d).norm.is_null());
+        let nt = parse_value(ValueType::Money, "NT$500", Lang::ZhTw, &d).norm;
+        assert_eq!(nt["amount"], json!("500"));
+        assert_eq!(nt["currency"], json!("TWD"), "{nt}");
+        let hk = parse_value(ValueType::Money, "HK$300", Lang::ZhTw, &d).norm;
+        assert_eq!(hk["currency"], json!("HKD"), "{hk}");
+        let us = parse_value(ValueType::Money, "US$20", Lang::En, &d).norm;
+        assert_eq!(us["currency"], json!("USD"), "{us}");
+        let bare_dollar = parse_value(ValueType::Money, "$500", Lang::En, &d).norm;
+        assert_eq!(bare_dollar["amount"], json!("500"));
+        assert!(bare_dollar.get("currency").is_none(), "{bare_dollar}");
+        let zh_yen = parse_value(ValueType::Money, "¥500", Lang::ZhTw, &d).norm;
+        assert_eq!(zh_yen["amount"], json!("500"));
+        assert!(zh_yen.get("currency").is_none(), "bare ¥ in Chinese does not name JPY: {zh_yen}");
+        assert_eq!(parse_value(ValueType::Money, "¥500", Lang::Ja, &d).norm["currency"], json!("JPY"));
+        let es = parse_value(ValueType::Money, "12,50 €", Lang::Es, &d).norm;
+        assert_eq!(es["amount"], json!("12.50"));
+    }
+
+    #[test]
+    fn checklist_parse_dot_date_not_a_clock() {
+        let d = taipei();
+        assert!(parse_value(ValueType::Time, "20.12.2026", Lang::De, &d).norm.is_null());
+        assert_eq!(parse_value(ValueType::Date, "20.12.2026", Lang::De, &d).norm, json!("2026-12-20"));
+        assert_eq!(parse_value(ValueType::Date, "25.12.2026", Lang::De, &d).norm, json!("2026-12-25"));
+        // A dot clock with no year is still a time.
+        assert_eq!(parse_value(ValueType::Time, "19.30", lang("id"), &d).norm, json!("19:30"));
+    }
+
+    #[test]
+    fn checklist_parse_this_weekday_and_year_roll() {
+        // Sunday 2026-12-20.
+        let d = taipei();
+        assert_eq!(parse_value(ValueType::Date, "this friday", Lang::En, &d).norm, json!("2026-12-25"));
+        assert_eq!(parse_value(ValueType::Date, "this Friday", Lang::En, &d).norm, json!("2026-12-25"));
+        // 這週五 stays on the ISO week (Monday 12-14), so on a Sunday it is already past.
+        assert_eq!(parse_value(ValueType::Date, "這週五", Lang::ZhTw, &d).norm, json!("2026-12-18"));
+        assert_eq!(parse_value(ValueType::Date, "1月5日", Lang::ZhTw, &d).norm, json!("2027-01-05"));
+        assert_eq!(parse_value(ValueType::Date, "12月25日", Lang::ZhTw, &d).norm, json!("2026-12-25"));
+        assert_eq!(parse_value(ValueType::Date, "12月1日", Lang::ZhTw, &d).norm, json!("2027-12-01"));
+    }
+
+    #[test]
+    fn checklist_parse_unmarked_hour_is_ambiguous() {
+        let d = taipei();
+        let zh = parse_value(ValueType::Time, "7點", Lang::ZhTw, &d).norm;
+        assert_eq!(zh["h"], json!(7));
+        assert_eq!(zh["m"], json!(0));
+        assert_eq!(zh["ambiguous_ampm"], json!(true));
+        assert_eq!(zh["candidates"], json!(["07:00", "19:00"]));
+        assert_ne!(zh, json!("07:00"));
+        let ja = parse_value(ValueType::Time, "7時", Lang::Ja, &d).norm;
+        assert_eq!(ja["candidates"], json!(["07:00", "19:00"]));
+        let en = parse_value(ValueType::Time, "7:00", Lang::En, &d).norm;
+        assert_eq!(en["ambiguous_ampm"], json!(true), "{en}");
+        assert_eq!(en["candidates"], json!(["07:00", "19:00"]));
+        let de = parse_value(ValueType::Time, "7 Uhr", Lang::De, &d).norm;
+        assert_eq!(de["candidates"], json!(["07:00", "19:00"]), "{de}");
+        let fr = parse_value(ValueType::Time, "7h", Lang::Fr, &d).norm;
+        assert_eq!(fr["candidates"], json!(["07:00", "19:00"]), "{fr}");
+        let es = parse_value(ValueType::Time, "7:00", Lang::Es, &d).norm;
+        assert_eq!(es["ambiguous_ampm"], json!(true), "{es}");
+        // A marker, a 24-hour clock, or a zero-padded hour is not a guess.
+        assert_eq!(parse_value(ValueType::Time, "7pm", Lang::En, &d).norm, json!("19:00"));
+        assert_eq!(parse_value(ValueType::Time, "19:30", Lang::En, &d).norm, json!("19:30"));
+        assert_eq!(parse_value(ValueType::Time, "02:30", Lang::En, &d).norm, json!("02:30"));
+        let when = parse_value(ValueType::Datetime, "明天7點", Lang::ZhTw, &d).norm;
+        assert_eq!(when["ambiguous_ampm"], json!(true), "{when}");
+        assert_eq!(when["date"], json!("2026-12-21"));
+        assert_eq!(when["candidates"], json!(["07:00", "19:00"]));
+        assert!(when["local"].is_null(), "{when}");
+    }
+
+    #[test]
+    fn checklist_parse_es_pt_number_words() {
+        let d = taipei();
+        // Spanish 1–12. "un" stays unmapped: it is also the article.
+        let es = ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce"];
+        for (i, w) in es.iter().enumerate() {
+            assert_eq!(parse_value(ValueType::Count, w, Lang::Es, &d).norm, json!(i + 1), "{w}");
+        }
+        // Portuguese 1–12. "um" stays unmapped: it is the article, and German "um 12 Uhr".
+        let pt = ["uma", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze"];
+        for (i, w) in pt.iter().enumerate() {
+            assert_eq!(parse_value(ValueType::Count, w, Lang::Pt, &d).norm, json!(i + 1), "{w}");
+        }
+        assert!(parse_value(ValueType::Count, "um", Lang::Pt, &d).norm.is_null());
+        assert_eq!(parse_value(ValueType::Party, "para seis personas", Lang::Es, &d).norm, json!({"adults": 6}));
+        assert_eq!(parse_value(ValueType::Party, "para seis pessoas", Lang::Pt, &d).norm, json!({"adults": 6}));
+        assert_eq!(parse_value(ValueType::Party, "para cinco personas", Lang::Es, &d).norm, json!({"adults": 5}));
     }
 }
