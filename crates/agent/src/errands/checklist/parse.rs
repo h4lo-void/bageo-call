@@ -1768,9 +1768,9 @@ fn option_clocks(text: &str) -> Option<Vec<Clock>> {
             if found.is_empty() {
                 let bare = if k + 1 < pieces.len() {
                     let next: Vec<char> = pieces[k + 1].trim_start().chars().collect();
-                    clock_at(&next, 0).and(bare_hour_at_end(piece))
+                    if clock_at(&next, 0).is_some() { bare_hours_at_end(piece) } else { Vec::new() }
                 } else {
-                    bare_hour_alone(piece)
+                    bare_hour_alone(piece).into_iter().collect()
                 };
                 found.extend(bare);
             }
@@ -1804,6 +1804,33 @@ fn bare_hour_at_end(piece: &str) -> Option<Clock> {
     finish_clock(h as u32, 0, marker_before(&c, start), false)
 }
 
+/// Words a list of bare hours may follow ("at 7, 8 or 9 pm").
+const HOURS_LEAD: &[&str] = &["at", "around", "about", "either", "las", "à", "um", "às", "alle"];
+
+/// The bare hours the words end on: the last ([bare_hour_at_end]), and those
+/// listed before it with a comma, each smaller than the next ("at 7, 8" is 7
+/// and 8). A list after a word not of [HOURS_LEAD] stops at the last hour,
+/// so a day, a party or a table is not taken ("Dec 5, 7", "table for 4, 7").
+fn bare_hours_at_end(piece: &str) -> Vec<Clock> {
+    let Some(last) = bare_hour_at_end(piece) else { return Vec::new() };
+    let strip = |s: &str| s.trim_end().trim_end_matches(|c: char| digit(c).is_some() || cjk_numeral(c)).trim_end().to_string();
+    let mut list = vec![last];
+    let mut rest = strip(piece);
+    while list.len() < 4 {
+        let Some(before) = rest.strip_suffix([',', '、', '，']) else { break };
+        let Some(c) = bare_hour_at_end(before).filter(|c| c.raw < list[0].raw) else { break };
+        let head = strip(before);
+        let word = head.rsplit(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+        let led = head.is_empty() || !head.ends_with(|c: char| c.is_ascii_alphabetic()) || HOURS_LEAD.contains(&word);
+        if !led {
+            break;
+        }
+        list.insert(0, c);
+        rest = head;
+    }
+    list
+}
+
 /// The last option written as a bare hour and nothing else ("7 or 9").
 fn bare_hour_alone(piece: &str) -> Option<Clock> {
     let t = piece.trim().trim_end_matches(['.', '!', '?', '。', '！', '？']).trim_end();
@@ -1813,7 +1840,10 @@ fn bare_hour_alone(piece: &str) -> Option<Clock> {
 }
 
 /// Each bare hour takes the part of the day of the nearest marked option,
-/// the one before it first. The options must fall on one day.
+/// the one before it first. Noon is the afternoon's only for an hour after
+/// it, or one too early to come before it ("12 or 1" is 13:00); a late
+/// morning hour before noon stays the morning ("11 or 12 pm" is 11:00 and
+/// 12:00). The options must fall on one day.
 fn settle_options(mut out: Vec<Clock>) -> Option<Vec<Clock>> {
     let marked: Vec<usize> = (0..out.len()).filter(|k| !out[*k].ambiguous).collect();
     for k in 0..out.len() {
@@ -1823,7 +1853,8 @@ fn settle_options(mut out: Vec<Clock>) -> Option<Vec<Clock>> {
         let Some(&r) = marked.iter().rev().find(|m| **m < k).or_else(|| marked.iter().find(|m| **m > k)) else { continue };
         let by = out[r];
         let raw = out[k].raw;
-        out[k].h = if by.h >= 12 && raw < 12 { raw + 12 } else { raw };
+        let morning_before_noon = by.raw == 12 && by.h == 12 && k < r && raw >= 7;
+        out[k].h = if by.h >= 12 && raw < 12 && !morning_before_noon { raw + 12 } else { raw };
         out[k].day_off = by.day_off;
         out[k].ambiguous = false;
     }
@@ -2479,7 +2510,8 @@ pub fn phone_in_task(text: &str, dest: &Destination) -> Option<Val> {
     // Words of a script without spaces end a number too ("電話0912345678");
     // a Latin letter does not ("AB12345678" is no phone).
     let gap = |ch: char| !phone_char(ch) && (ch.is_whitespace() || matches!(ch, ',' | '，' | '、' | '。' | ';' | '；' | ':' | '：') || u32::from(ch) >= 0x2E80);
-    let tokens: Vec<&str> = text.split(gap).filter(|t| !t.is_empty()).collect();
+    // A sentence's last mark is no part of the number ("Call back 212 555 0199.").
+    let tokens: Vec<&str> = text.split(gap).map(|t| t.trim_end_matches(['.', '!', '?'])).filter(|t| !t.is_empty()).collect();
     let nanp = dest.phone_region.as_deref().and_then(crate::phone_region::calling_code) == Some("1");
     let phoneish = |t: &str| t.chars().any(|ch| digit(ch).is_some()) && t.chars().all(|ch| digit(ch).is_some() || matches!(ch, '+' | '-' | '－' | '(' | ')'));
     let digits = |t: &str| t.chars().filter(|ch| digit(*ch).is_some()).count();
@@ -2836,6 +2868,47 @@ mod tests {
         let us = dest_of("2026-12-20T10:00:00+08:00", "+12125550100");
         assert_eq!(phone("call back 212 555 0199", &us), Some(json!("+12125550199")));
         assert_eq!(phone("table for 2 at 7 pm", &us), None);
+    }
+
+    /// PR #378 second review P2 and P3: a late morning hour before noon is
+    /// the morning; every bare hour of a list is kept; a party or a table
+    /// number before the list is not one of them.
+    #[test]
+    fn checklist_parse_options_by_noon_and_in_a_list() {
+        let tw = taipei();
+        for (s, lang, times) in [
+            ("明天11點或12點", Lang::ZhTw, vec!["11:00", "12:00"]),
+            ("tomorrow at 11 or 12 pm", Lang::En, vec!["11:00", "12:00"]),
+            ("tomorrow at 7, 8 or 9 pm", Lang::En, vec!["19:00", "20:00", "21:00"]),
+            ("tomorrow at 6, 7, 8 or 9 pm", Lang::En, vec!["18:00", "19:00", "20:00", "21:00"]),
+            // The controls: an hour after noon, and evening hours.
+            ("明天12點或1點", Lang::ZhTw, vec!["12:00", "13:00"]),
+            ("tomorrow at 10 or 11 pm", Lang::En, vec!["22:00", "23:00"]),
+            ("tomorrow at 7 or 9 pm", Lang::En, vec!["19:00", "21:00"]),
+            ("table for 4, 7 or 8 pm tomorrow", Lang::En, vec!["19:00", "20:00"]),
+            ("tomorrow, table 5, 7 or 8 pm", Lang::En, vec!["19:00", "20:00"]),
+        ] {
+            let norm = parse_value(ValueType::Datetime, s, lang, &tw).norm;
+            assert_eq!(norm["alternatives"], json!(times), "{s}: {norm}");
+            assert_eq!(norm["readings"].as_array().map(Vec::len), Some(times.len()), "{s}");
+        }
+    }
+
+    /// PR #378 second review P3: a sentence's last mark after a phone.
+    #[test]
+    fn checklist_parse_phone_before_a_full_stop() {
+        let tw = taipei();
+        let us = dest_of("2026-12-20T10:00:00+08:00", "+12125550100");
+        let phone = |s: &str, d: &Destination| phone_in_task(s, d).map(|v| v.norm);
+        assert_eq!(phone("Call back 212 555 0199.", &us), Some(json!("+12125550199")));
+        assert_eq!(phone("Call back 212 555 0199!", &us), Some(json!("+12125550199")));
+        assert_eq!(phone("Call back +1 212 555 0199.", &tw), Some(json!("+12125550199")));
+        assert_eq!(phone("Call back 0912-345-678.", &tw), Some(json!("+886912345678")));
+        assert_eq!(phone("Can you call back 0912345678?", &tw), Some(json!("+886912345678")));
+        // The controls: no mark, two numbers, and no number.
+        assert_eq!(phone("Call back 0912-345-678", &tw), Some(json!("+886912345678")));
+        assert_eq!(phone("Call 0912345678. Or 0922333444.", &tw), None, "two numbers: asked");
+        assert_eq!(phone("Tomorrow at 7 pm.", &tw), None);
     }
 
     #[test]

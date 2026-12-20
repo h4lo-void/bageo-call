@@ -2270,6 +2270,9 @@ pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
             if hidden(&item.id, item.share) || item.owner.as_ref().is_some_and(|v| leaks(&v.text)) {
                 item.clear_owner();
             }
+            if item.range.as_ref().is_some_and(|v| leaks(&v.text)) {
+                item.range = None;
+            }
             if hidden(&item.id, item.share) || item.theirs.as_ref().is_some_and(|v| leaks(&v.text)) || leaks(&item.quote) {
                 item.theirs = None;
                 item.quote.clear();
@@ -5040,6 +5043,16 @@ pub(crate) fn latest_offset(number: &str, home: &str, t: i64) -> Option<chrono::
     zones::latest_offset(number, home, t)
 }
 
+/// Runs `f` on this thread as a system with no zone data would (Windows, or
+/// one older than the built-in rules).
+#[cfg(test)]
+pub(crate) fn without_system_zones<R>(f: impl FnOnce() -> R) -> R {
+    zones::NO_SYSTEM_ZONES.with(|off| off.set(true));
+    let out = f();
+    zones::NO_SYSTEM_ZONES.with(|off| off.set(false));
+    out
+}
+
 /// How many days, today's first, the script lists with their weekdays: as far
 /// as "next Sunday" reaches.
 const CLOCK_DAYS: i64 = 14;
@@ -5371,7 +5384,8 @@ mod zones {
 
     /// The offset zone `zone` ("Asia/Taipei") keeps at `t`: the called number's
     /// clock when it is that zone, else the system data when no older than the
-    /// built-in rules, else the built-in rule of the country with that one clock.
+    /// built-in rules, else the zone's built-in rule (a +1 or Australian
+    /// zone's, a range's of a country of many clocks, or a one-clock country's).
     pub(super) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<FixedOffset> {
         if let Hit::Known(off, name) = hit_for_number(number, home, t) {
             if name == zone {
@@ -5381,11 +5395,7 @@ mod zones {
         if let Some(off) = Source::find().and_then(|s| s.current_offset(zone, t)).and_then(FixedOffset::east_opt) {
             return Some(off);
         }
-        crate::phone_region::countries()
-            .filter_map(crate::tz_rules::single_rule)
-            .find(|r| r.name == zone)
-            .and_then(|r| posix_offset(r.rule, t))
-            .and_then(FixedOffset::east_opt)
+        crate::tz_rules::rule_by_zone(zone).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
     }
 
     /// The latest clock a number may keep at `t`: its own when the number
@@ -5431,8 +5441,18 @@ mod zones {
         Bundle(Vec<u8>),
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// Set by [super::without_system_zones]: [Source::find] finds nothing.
+        pub(super) static NO_SYSTEM_ZONES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     impl Source {
         fn find() -> Option<Self> {
+            #[cfg(test)]
+            if NO_SYSTEM_ZONES.with(std::cell::Cell::get) {
+                return None;
+            }
             let dir = Path::new(ZONEINFO);
             if dir.join("zone.tab").is_file() || dir.join("zone1970.tab").is_file() {
                 return Some(Self::Dir(dir.to_path_buf()));
@@ -8317,6 +8337,38 @@ mod tests {
 
     fn plan_notices(id: &str) -> Vec<bool> {
         PLAN_NOTICES.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|x| x.0 == id).map(|x| x.1).collect()
+    }
+
+    /// PR #378 second review P2: a private value repeated in the range of an
+    /// item of this attempt stays out of the backup, as in an earlier
+    /// attempt's; a range without one stays in.
+    #[test]
+    fn a_backup_drops_a_private_value_in_a_range() {
+        let item = |id: &str, share: &str, ty: &str, text: &str| {
+            json!({"id": id, "role": "give", "need": "if_asked", "share": share, "ty": ty, "owner": {"text": text, "norm": text}, "state": "given"})
+        };
+        let mut time = item("time", "normal", "datetime", "明晚七點");
+        time["role"] = json!("request");
+        time["range"] = json!({"text": "備註 SYNTH-ID-7Q4", "norm": null});
+        let mut party = item("party", "normal", "party", "2");
+        party["role"] = json!("request");
+        party["range"] = json!({"text": "2 to 4 people", "norm": null});
+        let raw = serde_json::to_vec(&json!({"errands": [{
+            "id": "e-range", "task": "幫我掛診所", "number": "0223456789", "status": "scheduled", "scheduled_at": "2099-01-01T10:00:00+08:00",
+            "checklist": {"spec": "clinic.book", "attempt": 2, "items": [item("id_number", "each_time", "ref", "SYNTH-ID-7Q4"), time, party],
+                          "past": [{"attempt": 1, "items": [item("name", "normal", "name", "Synth Wang")]}]}
+        }]}))
+        .unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("備註 SYNTH-ID-7Q4"), "the control: the range has it");
+        let kept = backup_copy(&raw).expect("errands");
+        let text = String::from_utf8(kept.clone()).unwrap();
+        assert!(!text.contains("SYNTH-ID-7Q4"), "{text}");
+        let back: Value = serde_json::from_slice(&kept).unwrap();
+        let items = back["errands"][0]["checklist"]["items"].as_array().unwrap();
+        let of = |id: &str| items.iter().find(|i| i["id"] == id).unwrap().clone();
+        assert!(of("time").get("range").is_none(), "{text}");
+        assert_eq!(of("time")["owner"]["text"], "明晚七點", "the owner's own value has no private words: kept");
+        assert_eq!(of("party")["range"]["text"], "2 to 4 people", "the control: a range of no private value stays");
     }
 
     /// A "Redial until answered" errand already dialing.

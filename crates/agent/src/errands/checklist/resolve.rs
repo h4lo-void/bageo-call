@@ -731,6 +731,18 @@ mod tests {
         let fee = guess("不用訂位費吧，幫我訂餐廳明晚七點兩位", "zh-TW");
         assert_eq!(pair(fee), Some(("restaurant", "book")));
         assert!(fee.sure);
+        // PR #378 second review P3: "reserve" said not to.
+        for task in [
+            "Don't reserve a table at the restaurant, just ask if they have a patio",
+            "Please do not reserve a table at the restaurant",
+            "Don’t reserve a table at the restaurant",
+            "dont reserve a table at the restaurant",
+        ] {
+            let g = guess(task, "en");
+            assert_ne!(g.spec.map(|s| s.action), Some("book"), "{task} {:?}", pair(g));
+        }
+        assert_eq!(pair(guess("Don't reserve a table at the restaurant, just ask if they have a patio", "en")), Some(("restaurant", "ask")));
+        assert_eq!(pair(guess("Reserve a table at the restaurant tomorrow at 7 pm for two", "en")), Some(("restaurant", "book")), "the control: reserve is a booking");
         assert_eq!(pair(guess("幫我訂餐廳，明晚七點兩位", "zh-TW")), Some(("restaurant", "book")));
         assert_eq!(pair(guess("幫我訂餐廳，不要靠窗", "zh-TW")), Some(("restaurant", "book")), "a wish is no 'do not book'");
         assert_eq!(pair(guess("不是取消，是要改期，餐廳訂位改到下週三", "zh-TW")).map(|p| p.1), Some("reschedule"));

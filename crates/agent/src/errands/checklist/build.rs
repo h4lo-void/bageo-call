@@ -754,9 +754,11 @@ fn moment(local: &str) -> Option<chrono::NaiveDateTime> {
 /// on its own clock, never the owner's: the owner may have moved since, and
 /// the call's clock may now be another zone's (a different home region reads
 /// the number apart) — the zone frozen with the time is the one it was meant
-/// in. With no zone (or one this build cannot place), the latest clock the
-/// called number's country keeps (`west`: Hawaii for +1); with not even a
-/// country, half a day after the owner's own clock reaches it.
+/// in. A frozen zone this build cannot place is never read through today's
+/// number (`home` may have changed since): the time is over only once the
+/// latest clock on Earth, UTC−12, has passed it. With no zone, the latest
+/// clock the called number's country keeps (`west`: Hawaii for +1); with not
+/// even a country, half a day after the owner's own clock reaches it.
 fn over(
     at: chrono::NaiveDateTime,
     tz: Option<&str>,
@@ -764,8 +766,13 @@ fn over(
     zone: &dyn Fn(&str) -> Option<chrono::FixedOffset>,
     west: &dyn Fn() -> Option<chrono::FixedOffset>,
 ) -> bool {
-    match tz.and_then(zone).or_else(west) {
+    let off = match tz {
+        Some(name) => zone(name),
+        None => west(),
+    };
+    match off {
         Some(off) => now.with_timezone(&off).naive_local() > at,
+        None if tz.is_some() => now.naive_utc() - chrono::Duration::hours(12) > at,
         None => now.naive_local() - chrono::Duration::hours(12) > at,
     }
 }
@@ -1469,6 +1476,45 @@ mod tests {
         let nowhere = Checklist { items: unknown.items.clone(), ..Checklist::default() };
         assert!(!time_passed(&nowhere, &toll_at("2026-12-21T06:59:00+08:00"), "", "tw"));
         assert!(time_passed(&nowhere, &toll_at("2026-12-21T07:01:00+08:00"), "", "tw"));
+    }
+
+    /// PR #378 second review P1: with no system zone data (Windows, or one
+    /// older than the built-in rules) a frozen zone of a country of many
+    /// clocks is still read by its own rule, and the number read anew by a
+    /// changed home never stands in for it.
+    #[test]
+    fn checklist_time_passed_reads_the_frozen_zone_without_system_zones() {
+        crate::errands::without_system_zones(|| {
+            let moment = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap();
+            let t = moment("2026-12-21T12:00:00Z").timestamp();
+            let offset = |zone: &str| crate::errands::zone_offset(zone, "", "tw", t).map(|o| o.local_minus_utc() / 3600);
+            assert_eq!(offset("America/New_York"), Some(-5));
+            assert_eq!(offset("America/Los_Angeles"), Some(-8));
+            assert_eq!(offset("Australia/Sydney"), Some(11));
+            assert_eq!(offset("Europe/Madrid"), Some(1));
+            assert_eq!(offset("Asia/Taipei"), Some(8), "the control: a one-clock country");
+            assert_eq!(offset("Mars/Olympus_Mons"), None);
+            // Booked in New York with home "us"; home changed to "tw" before the dial.
+            let number = "212-555-0100";
+            let made = crate::errands::CallClock::for_number_at(moment("2026-12-20T10:00:00-05:00"), number, "us");
+            let c = build(book(), None, "訂餐廳 明晚七點 兩位", &BTreeMap::new(), &BTreeMap::new(), &owner(), &made, number, "us", lang(), None).unwrap();
+            assert_eq!(owner_norm(&c, "time").unwrap(), json!({"local": "2026-12-21T19:00", "tz": "America/New_York"}));
+            let passed = |s: &str| time_passed(&c, &crate::errands::CallClock::for_number_at(moment(s), number, "tw"), number, "tw");
+            assert!(!passed("2026-12-21T19:01:00+08:00"), "06:01 in New York, 13 hours early");
+            assert!(!passed("2026-12-21T18:59:00-05:00"));
+            assert!(passed("2026-12-21T19:01:00-05:00"));
+            // A frozen zone not known at all: over only once UTC−12 is past it.
+            let mut odd = c.clone();
+            for item in odd.items.iter_mut().filter(|i| i.id == "time") {
+                if let Some(v) = item.owner.as_mut() {
+                    v.norm["tz"] = json!("Mars/Olympus_Mons");
+                }
+            }
+            let passed = |s: &str| time_passed(&odd, &crate::errands::CallClock::for_number_at(moment(s), number, "tw"), number, "tw");
+            assert!(!passed("2026-12-21T19:01:00+08:00"), "not read on the new home's clock");
+            assert!(!passed("2026-12-22T06:59:00Z"));
+            assert!(passed("2026-12-22T07:01:00Z"));
+        });
     }
 
     #[test]

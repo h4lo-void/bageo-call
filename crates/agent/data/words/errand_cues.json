@@ -423,7 +423,7 @@
     "value": [
       ["zh-TW", ["只是問有沒有位子", "不是訂位", "不要訂位", "不是要訂", "只是問", "不要訂餐廳", "不要幫我訂", "先不要訂", "別幫我訂", "別訂位", "別訂餐廳", "別訂桌", "不用訂位", "不用訂餐廳", "不必訂"]],
       ["zh-CN", ["只是问有没有位子", "不是订位", "不要订位", "只是问", "不是要订", "不要订餐厅", "不要帮我订", "先不要订", "别帮我订", "别订位", "别订餐厅", "别订桌", "不用订位", "不用订餐厅", "不必订"]],
-      ["en", ["just asking if you have a table", "not a booking", "don't book", "do not book", "don’t book", "dont book", "no need to book", "don't want to book", "do not want to book", "don’t want to book", "dont want to book", "don't make a reservation", "do not make a reservation", "don’t make a reservation", "dont make a reservation"]],
+      ["en", ["just asking if you have a table", "not a booking", "don't book", "do not book", "don’t book", "dont book", "no need to book", "don't want to book", "do not want to book", "don’t want to book", "dont want to book", "don't make a reservation", "do not make a reservation", "don’t make a reservation", "dont make a reservation", "don't reserve", "do not reserve", "don’t reserve", "dont reserve"]],
       ["ja", ["予約ではない", "予約しないで", "予約は不要", "予約しなくていい"]],
       ["ko", ["예약이 아님", "예약하지 마", "예약하지 말고"]],
       ["es", ["no es una reserva", "no reservar", "no reserves", "no haga la reserva"]],
