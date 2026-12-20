@@ -72,11 +72,97 @@ pub fn has_reference(
 /// A booking reference the owner named as one, not any date the sentence happens to contain.
 const REFERENCE_KEYS: &[&str] = &["reference_no", "booking_ref", "orig_time"];
 
-/// Words that mark the time already booked, in the languages the card is checked in.
-/// A new time with none of these is not the original booking.
+/// Words that name the booking already made, said next to its time
+/// ("原本訂明晚七點", "was booked for 7pm", "7時に予約していた"). A booking
+/// the owner only wanted ("原本想訂七點", "originally wanted 7",
+/// "もともと7時に予約したかった") has none of these, and has no original time.
 const ORIGINAL_TIME_MARKERS: &[&str] = &[
-    "原本", "原來", "原先", "originally", "was booked for", "original time", "もともと", "元々", "以前の", "元の予約",
+    "原本訂", "原本订", "原訂", "原订", "原定", "原本預約", "原本预约", "原預約", "原预约", "原本約", "原本约", "原先訂", "原先订", "原來訂", "原来订",
+    "本來訂", "本来订", "之前訂", "之前订", "已訂", "已订", "已預約", "已预约", "原本是", "原來是", "原来是", "原先是", "原本的時間", "原本的时间",
+    "was booked for", "is booked for", "are booked for", "already booked for", "originally booked for", "originally booked", "original booking",
+    "original reservation", "existing booking", "existing reservation", "booking was for", "reservation was for", "booking is for",
+    "reservation is for", "my booking at", "my booking for", "my reservation at", "my reservation for", "original time",
+    "予約していた", "予約してた", "予約している", "予約してる", "予約済み", "予約済", "元の予約", "もとの予約", "以前の予約",
+    "예약했던", "원래 예약",
 ];
+
+/// Right after a marker: what the owner wanted, not what was booked ("原本是想訂…").
+const WISH_LEADS: &[&str] = &["想", "要", "打算", "希望", "want", "wanted", "hoped", "planned", "intended", "meant"];
+
+/// Where the original time's words end: the next clause, or the new time.
+const ORIGINAL_STOPS: &[&str] = &[
+    "，", ",", "。", "；", ";", "！", "!", "？", "?", "\n", "改", "換", "换", "延", "提前", " to ", " but ", "instead", " now ", "→", "を", "が", "けど",
+    "から", "으로", "로 ",
+];
+
+/// The original booking's time in the task, and the byte range of its words
+/// (marker included). None without a marker next to a time.
+fn original_span(low: &str, lang: Lang, dest: &Destination) -> Option<(usize, usize, Val)> {
+    for marker in ORIGINAL_TIME_MARKERS {
+        let needle = marker.to_lowercase();
+        for (at, _) in low.match_indices(&needle) {
+            let end = at + needle.len();
+            let after = &low[end..];
+            if WISH_LEADS.iter().any(|w| after.trim_start().starts_with(w)) {
+                continue;
+            }
+            let stop = clause_end(after);
+            if let Some(val) = time_in(&after[..stop], lang, dest) {
+                return Some((at, end + stop, val));
+            }
+            let start = clause_start(&low[..at]);
+            if let Some(val) = time_in(&low[start..at], lang, dest) {
+                return Some((start, end, val));
+            }
+        }
+    }
+    None
+}
+
+fn clause_end(after: &str) -> usize {
+    let mut stop = ORIGINAL_STOPS.iter().filter_map(|s| after.find(s)).min().unwrap_or(after.len());
+    // A full stop ends the clause; the one in "p.m." does not.
+    if let Some(dot) = after[..stop].match_indices('.').map(|(i, _)| i).find(|&i| after[i + 1..].chars().next().is_none_or(char::is_whitespace)) {
+        stop = dot;
+    }
+    let cap = after.char_indices().nth(40).map_or(after.len(), |(i, _)| i);
+    stop.min(cap)
+}
+
+fn clause_start(before: &str) -> usize {
+    const SEPS: &[char] = &['，', ',', '。', '；', ';', '！', '!', '？', '?', '\n', '.'];
+    let start = before.rfind(SEPS).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let cap = before.char_indices().rev().nth(19).map_or(0, |(i, _)| i);
+    start.max(cap)
+}
+
+fn time_in(text: &str, lang: Lang, dest: &Destination) -> Option<Val> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let val = parse_value(ValueType::Datetime, text.trim(), lang, dest);
+    (!val.norm.is_null()).then_some(val)
+}
+
+/// The task read for the owner's values: the original booking's time on its
+/// own, and the rest (the new time) without it, so the two are not the same value.
+struct TaskText {
+    rest: String,
+    original: Option<Val>,
+}
+
+impl TaskText {
+    fn read(task: &str, lang: Lang, dest: &Destination) -> Self {
+        let low = task.to_lowercase();
+        let Some((start, end, val)) = original_span(&low, lang, dest) else {
+            return Self { rest: task.to_string(), original: None };
+        };
+        // The owner's own letters where lower-casing kept every byte in place.
+        let src = if low.len() == task.len() && task.is_char_boundary(start) && task.is_char_boundary(end) { task } else { low.as_str() };
+        let rest = format!("{}{}", &src[..start], &src[end..]);
+        Self { rest, original: Some(val) }
+    }
+}
 
 fn has_reference_at(task: &str, answers: &BTreeMap<String, String>, carried: Option<&Checklist>, lang: Lang, dest: &Destination) -> bool {
     let filled = |key: &str| answers.get(key).is_some_and(|s| !s.trim().is_empty());
@@ -88,33 +174,7 @@ fn has_reference_at(task: &str, answers: &BTreeMap<String, String>, carried: Opt
             return true;
         }
     }
-    marked_original_time(task, lang, dest)
-}
-
-/// A time that follows a marker of the booking already made. A date anywhere
-/// else in the sentence is the new time, and does not count.
-fn marked_original_time(task: &str, lang: Lang, dest: &Destination) -> bool {
-    let lower = task.to_lowercase();
-    for marker in ORIGINAL_TIME_MARKERS {
-        let needle = marker.to_lowercase();
-        let Some(at) = lower.find(&needle) else {
-            continue;
-        };
-        let after = task.get(at + needle.len()..).unwrap_or("");
-        let window: String = after.chars().take(40).collect();
-        if window.trim().is_empty() {
-            continue;
-        }
-        let time = parse_value(ValueType::Datetime, &window, lang, dest);
-        if !time.norm.is_null() {
-            return true;
-        }
-        let clock = parse_value(ValueType::Time, &window, lang, dest);
-        if !clock.norm.is_null() {
-            return true;
-        }
-    }
-    false
+    original_span(&task.to_lowercase(), lang, dest).is_some()
 }
 
 /// A follow-up keeps the earlier errand's already resolved spec, done rule
@@ -132,10 +192,11 @@ pub fn build_from_snapshot(
     lang: Lang,
 ) -> Checklist {
     let dest = Destination::from_clock(clock, number, home);
+    let text = TaskText::read(task, lang, &dest);
     let mut items = Vec::with_capacity(prev.items.len());
     for prev_item in &prev.items {
         let spec_item = spec_item_from(prev_item);
-        items.push(fill_item(&spec_item, task, answers, each_time, owner, false, lang, &dest, Some(prev)));
+        items.push(fill_item(&spec_item, &text, answers, each_time, owner, false, lang, &dest, Some(prev)));
     }
     Checklist {
         schema: SCHEMA,
@@ -166,7 +227,7 @@ fn spec_item_from(item: &ItemState) -> SpecItem {
 
 /// RFC 3339 in the shop's offset. Empty when the number does not pick one clock,
 /// so a relative day is not counted from the owner's today.
-fn shop_stamp(clock: &crate::errands::CallClock) -> String {
+pub fn shop_stamp(clock: &crate::errands::CallClock) -> String {
     let t = match &clock.theirs {
         Some((t, _)) => *t,
         None if !clock.day_unknown => clock.owner,
@@ -273,9 +334,10 @@ fn draft(
     let overlay = place_habits::overlay_of(region, id.place);
     let dest = Destination::from_clock(clock, number, home);
     let for_other = place_habits::for_whom_matters(region, id.place);
+    let text = TaskText::read(task, lang, &dest);
     let mut items = Vec::with_capacity(resolved.items.len());
     for item in &resolved.items {
-        items.push(fill_item(item, task, answers, each_time, owner, for_other, lang, &dest, carried));
+        items.push(fill_item(item, &text, answers, each_time, owner, for_other, lang, &dest, carried));
     }
     Some(Draft {
         version: resolved.version,
@@ -289,7 +351,7 @@ fn draft(
 #[allow(clippy::too_many_arguments)]
 fn fill_item(
     item: &SpecItem,
-    task: &str,
+    task: &TaskText,
     answers: &BTreeMap<String, String>,
     each_time: &BTreeMap<String, String>,
     owner: &OwnerFacts<'_>,
@@ -314,7 +376,9 @@ fn fill_item(
         }
         return state;
     }
-    if let Some(text) = answers.get(&item.id) {
+    // The booking's number the owner gave as `booking_ref` is the one to give them.
+    let answer = answers.get(&item.id).or_else(|| if item.id == "reference_no" { answers.get("booking_ref") } else { None });
+    if let Some(text) = answer {
         set_owner(&mut state, parse_value(item.ty, text, lang, dest), "answers");
         return state;
     }
@@ -338,7 +402,10 @@ fn fill_item(
             return state;
         }
     }
-    if let Some(found) = from_task(item.ty, task, lang, dest) {
+    // The original booking's time only from its own words; every other time
+    // from the task without them.
+    let found = if item.id == "orig_time" { task.original.clone() } else { from_task(item.ty, &task.rest, lang, dest) };
+    if let Some(found) = found {
         set_owner(&mut state, found, "task");
     }
     state
@@ -408,7 +475,7 @@ fn give_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
 }
 
 /// `each_time` give items. The card asks; nothing is filled in. They do not
-/// count toward the three questions the old card already asks.
+/// count toward the [ASK_MAX] questions.
 fn popup_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
     items
         .iter()
@@ -417,9 +484,18 @@ fn popup_of(items: &[ItemState], lang: Lang) -> Vec<Value> {
         .collect()
 }
 
+/// The most questions the card asks before dialing on the checklist path.
+/// The old path keeps [crate::preflight::MISSING_MAX].
+pub const ASK_MAX: usize = 5;
+
 /// `missing` and `optional` for the preflight response, derived from the spec.
-/// Shape stays `{key, question}` for clients that already read those fields.
-/// None when the pack has no such spec.
+/// Each entry is `{key, item, type, question}`: `key` and `question` as the
+/// old card reads them, `item` the item code and `type` how its value is read.
+/// `missing` holds at most [ASK_MAX]: the spec's own questions in their order,
+/// then what the region needs there. The rest, the spec's details the other
+/// side may ask for and the region's additions go to `optional` (more
+/// details the owner may add). A detail given only for this errand is on the
+/// card's popup, in neither. None when the pack has no such spec.
 #[allow(clippy::too_many_arguments)]
 pub fn asked(
     id: SpecId,
@@ -435,28 +511,40 @@ pub fn asked(
     let empty = BTreeMap::new();
     let draft = draft(id, region, task, &empty, &empty, owner, clock, number, home, lang, None)?;
     let overlay = place_habits::overlay_of(region, id.place);
-    let missing = if id.action == "ask" {
-        vec![json!({"key": "answer_1", "question": task.trim()})]
+    let (missing, more) = if id.action == "ask" {
+        (vec![json!({"key": "answer_1", "item": "answer_1", "type": "text", "question": task.trim()})], Vec::new())
     } else {
-        missing_of(id, region, &resolved.items, &draft.items, lang)
+        let mut keys = missing_keys(id, region, &resolved.items, &draft.items);
+        let more = keys.split_off(keys.len().min(ASK_MAX));
+        (keys.iter().map(|key| entry(lang, key, id.place)).collect(), more)
     };
-    let optional = optional_of(&resolved.items, &overlay, task, &missing, lang, id.place);
+    let optional = optional_of(&resolved.items, &overlay, task, &missing, more, lang, id.place);
     Some((missing, optional))
 }
 
-fn missing_of(id: SpecId, region: Option<&place_habits::Region>, spec_items: &[SpecItem], filled: &[ItemState], lang: Lang) -> Vec<Value> {
+/// Every question still open, most needed first: the spec's (by `order`),
+/// then the region's must-haves the owner has not given.
+fn missing_keys(id: SpecId, region: Option<&place_habits::Region>, spec_items: &[SpecItem], filled: &[ItemState]) -> Vec<String> {
     let has_owner = |item_id: &str| filled.iter().any(|i| i.id == item_id && i.owner.is_some());
-    let mut gaps: Vec<&SpecItem> = spec_items.iter().filter(|i| i.need == Need::BeforeDial && !has_owner(&i.id)).collect();
+    let popup = |item_id: &str| spec_items.iter().any(|i| i.id == item_id && i.role == Role::Give && i.share == Share::EachTime);
+    let mut gaps: Vec<&SpecItem> = spec_items.iter().filter(|i| i.need == Need::BeforeDial && !has_owner(&i.id) && !popup(&i.id)).collect();
     gaps.sort_by_key(|i| i.order);
     let mut keys: Vec<String> = gaps.into_iter().map(|i| i.id.clone()).collect();
     for code in place_habits::must_have(region, id.place) {
-        let known = spec_items.iter().any(|i| i.id == code);
-        if !known && !keys.iter().any(|k| k == code) {
+        if !keys.iter().any(|k| k == code) && !has_owner(code) && !popup(code) {
             keys.push(code.to_string());
         }
     }
-    keys.truncate(crate::preflight::MISSING_MAX);
-    keys.into_iter().map(|key| json!({"key": key, "question": question_text(lang, &key, id.place)})).collect()
+    keys
+}
+
+fn entry(lang: Lang, key: &str, place: &str) -> Value {
+    json!({"key": key, "item": key, "type": type_of(key), "question": question_text(lang, key, place)})
+}
+
+/// The value type of an item code; `text` for a key the item table does not have.
+fn type_of(key: &str) -> &'static str {
+    super::data::value_type(key).map_or("text", super::state::type_str)
 }
 
 fn optional_of(
@@ -464,15 +552,17 @@ fn optional_of(
     overlay: &place_habits::ChecklistOverlay,
     task: &str,
     missing: &[Value],
+    more: Vec<String>,
     lang: Lang,
     place: &str,
 ) -> Vec<Value> {
     let deposit_ok = overlay.deposit == DepositHabit::Common || mentions_deposit(task);
     let already = |key: &str| missing.iter().any(|v| v.get("key").and_then(Value::as_str) == Some(key));
-    let mut keys = Vec::new();
-    // Overlay additions first, so the cap does not drop the region's own questions.
+    let mut keys = more;
+    // The questions that did not fit, then the region's additions, then what the other side may ask.
+    let popup = |item_id: &str| spec_items.iter().any(|i| i.id == item_id && i.role == Role::Give && i.share == Share::EachTime);
     for id in &overlay.optional_add {
-        if !already(id) {
+        if !already(id) && !keys.iter().any(|k| k == id) && !popup(id) {
             keys.push((*id).to_string());
         }
     }
@@ -490,8 +580,7 @@ fn optional_of(
             keys.push(item.id.clone());
         }
     }
-    keys.truncate(crate::preflight::OPTIONAL_MAX);
-    keys.into_iter().map(|key| json!({"key": key, "question": question_text(lang, &key, place)})).collect()
+    keys.into_iter().map(|key| entry(lang, &key, place)).collect()
 }
 
 fn question_text(lang: Lang, key: &str, place: &str) -> String {
@@ -791,6 +880,69 @@ mod tests {
     }
 
     #[test]
+    fn checklist_need_reference_a_wish_is_not_the_booking_already_made() {
+        let none = BTreeMap::new();
+        let clk = clock();
+        let number = "+886212345678";
+        for (task, lang) in [
+            ("餐廳原本想訂 7 點，改成 8 點", Lang::ZhTw),
+            ("餐廳原本是想訂7點，改成8點", Lang::ZhTw),
+            ("I originally wanted 7pm at the restaurant, change it to 8pm", Lang::En),
+            ("レストラン、もともと7時に予約したかったけど8時に変更", Lang::Ja),
+        ] {
+            assert!(!has_reference(task, &none, None, lang, &clk, number, "tw"), "{task}");
+        }
+        for (task, lang) in [
+            ("餐廳原本訂明晚七點，改成八點", Lang::ZhTw),
+            ("餐廳已訂明晚七點，想改到八點", Lang::ZhTw),
+            ("Our table was booked for 7pm tomorrow, move it to 8pm", Lang::En),
+            ("明日7時に予約していたのを8時に変更", Lang::Ja),
+        ] {
+            assert!(has_reference(task, &none, None, lang, &clk, number, "tw"), "{task}");
+        }
+    }
+
+    fn reschedule(task: &str, answers: &BTreeMap<String, String>, lang: Lang) -> Checklist {
+        build(SpecId { place: "restaurant", action: "reschedule" }, None, task, answers, &BTreeMap::new(), &owner(), &clock(), "+886212345678", "tw", lang, None)
+            .expect("restaurant.reschedule")
+    }
+
+    fn owner_norm(c: &Checklist, id: &str) -> Option<Value> {
+        c.item(id).and_then(|i| i.owner.as_ref()).map(|v| v.norm.clone())
+    }
+
+    #[test]
+    fn checklist_snapshot_original_time_and_new_time_are_read_apart() {
+        let c = reschedule("餐廳原本訂明晚七點，改成後天晚上八點", &BTreeMap::new(), lang());
+        assert_eq!(owner_norm(&c, "orig_time").unwrap()["local"], "2026-12-21T19:00");
+        assert_eq!(owner_norm(&c, "time").unwrap()["local"], "2026-12-22T20:00");
+        let c = reschedule("餐廳原本訂明晚七點，改成八點", &BTreeMap::new(), lang());
+        assert_eq!(owner_norm(&c, "orig_time").unwrap()["local"], "2026-12-21T19:00");
+        assert_ne!(owner_norm(&c, "time"), owner_norm(&c, "orig_time"), "the new time is not the original one");
+        let c = reschedule("Our table was booked for 7pm tomorrow, move it to 9pm the day after tomorrow", &BTreeMap::new(), Lang::En);
+        assert_eq!(owner_norm(&c, "orig_time").unwrap()["local"], "2026-12-21T19:00");
+        assert_ne!(owner_norm(&c, "time"), owner_norm(&c, "orig_time"));
+        let c = reschedule("明日7時に予約していたのを8時に変更", &BTreeMap::new(), Lang::Ja);
+        assert!(owner_norm(&c, "orig_time").is_some());
+        assert_ne!(owner_norm(&c, "time"), owner_norm(&c, "orig_time"));
+        // A wish is no original booking: nothing frozen as one.
+        let c = reschedule("餐廳原本想訂 7 點，改成 8 點", &BTreeMap::new(), lang());
+        assert!(owner_norm(&c, "orig_time").is_none());
+    }
+
+    #[test]
+    fn checklist_snapshot_booking_ref_fills_the_reference_number() {
+        let answers = BTreeMap::from([("booking_ref".into(), "SYNTH-REF-9K2".into())]);
+        let c = reschedule("餐廳訂位改到後天", &answers, lang());
+        let r = c.item("reference_no").unwrap();
+        assert_eq!(r.owner.as_ref().map(|v| v.text.as_str()), Some("SYNTH-REF-9K2"));
+        assert_eq!(r.state, State::Given);
+        let own = BTreeMap::from([("reference_no".into(), "SYNTH-OWN-1".into()), ("booking_ref".into(), "SYNTH-REF-9K2".into())]);
+        let c = reschedule("餐廳訂位改到後天", &own, lang());
+        assert_eq!(c.item("reference_no").unwrap().owner.as_ref().map(|v| v.text.as_str()), Some("SYNTH-OWN-1"));
+    }
+
+    #[test]
     fn checklist_debug_hides_address_birth_date_and_id_number() {
         let mut answers = BTreeMap::from([
             ("address".into(), "SYNTH-ADDR-9K2 路 1 號".into()),
@@ -874,9 +1026,15 @@ mod tests {
         )
         .expect("clinic.book");
         let keys: Vec<&str> = missing.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
-        assert_eq!(keys, vec!["time", "item", "visit_type"], "{keys:?}");
+        assert_eq!(keys, vec!["time", "item", "visit_type", "for_whom", "name"], "{keys:?}");
         assert!(missing.iter().all(|v| v.get("key").is_some() && v.get("question").and_then(Value::as_str).is_some_and(|s| !s.is_empty())));
-        assert!(optional.len() <= crate::preflight::OPTIONAL_MAX);
+        assert!(missing.iter().all(|v| v["item"] == v["key"] && v["type"].as_str().is_some_and(|t| !t.is_empty())));
+        assert_eq!(missing[0]["type"], "datetime");
+        let more: Vec<&str> = optional.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
+        assert_eq!(more.first(), Some(&"phone"), "the sixth question goes to more details: {more:?}");
+        for popup in ["birth_date", "id_number", "address"] {
+            assert!(!keys.contains(&popup) && !more.contains(&popup), "{popup}");
+        }
     }
 
     #[test]
@@ -900,7 +1058,9 @@ mod tests {
         let (_, optional) = asked(book(), Some(&region), "訂餐廳", &owner(), &clock(), "+886212345678", "tw", lang()).unwrap();
         let keys: Vec<&str> = optional.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
         assert!(keys.contains(&"name_kana"), "{keys:?}");
-        assert!(keys.len() <= crate::preflight::OPTIONAL_MAX);
+        for key in ["allergy", "kids_detail", "seating_pref", "customization", "waitlist"] {
+            assert!(keys.contains(&key), "every detail the other side may ask is offered: {keys:?}");
+        }
     }
 
     #[test]

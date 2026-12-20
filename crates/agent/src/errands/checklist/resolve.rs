@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use crate::core_pack::words::errand_cues::{
-    ACCOUNT_ACTION_WORDS, ASK_WORDS, BOOK_WORDS, CANCEL_WORDS, COMPLAINT_WORDS, HOLD_WORDS, NOT_BOOK_WORDS, NOT_CANCEL_WORDS, NOT_CHANGE_WORDS, ORDER_WORDS, REPORT_WORDS,
+    ACCOUNT_ACTION_WORDS, ASK_WORDS, BOOK_WORDS, CANCEL_WORDS, CLINIC_CUES, COMPLAINT_WORDS, HOLD_WORDS, NOT_BOOK_WORDS, NOT_CANCEL_WORDS, NOT_CHANGE_WORDS, ORDER_WORDS, REPORT_WORDS,
     RESCHEDULE_WORDS, RESTAURANT_CUES, TRACK_WORDS,
 };
 use crate::core_pack::words::preflight::{BEAUTY_WORDS, BOOK_WORDS as PLACE_BOOK, CLINIC_WORDS, EATING_WORDS, PLACE_WORDS, REPAIR_WORDS, RESTAURANT_WORDS};
@@ -129,7 +129,9 @@ fn moves_booking(action: &str) -> bool {
     action == "cancel" || action == "reschedule"
 }
 
-fn forbidden(task: &str) -> bool {
+/// A complaint or an account matter: no spec, even when the owner picked one.
+/// The errand still goes, on the old path.
+pub fn forbidden(task: &str) -> bool {
     forbidden_low(&fold(task))
 }
 
@@ -186,7 +188,7 @@ fn place_of(low: &str) -> Option<&'static str> {
     if restaurant_named(low) {
         return Some("restaurant");
     }
-    if has_any(low, &CLINIC_WORDS) {
+    if has_any(low, &CLINIC_WORDS) || hit(low, &CLINIC_CUES) {
         return Some("clinic");
     }
     if has_any(low, &BEAUTY_WORDS) {
@@ -588,6 +590,26 @@ mod tests {
             let g = guess(task, lang);
             assert_eq!(pair(g), Some(("restaurant", "ask")), "{task} {:?}", pair(g));
         }
+    }
+
+    #[test]
+    fn checklist_kind_of_reads_a_clinic_named_in_other_words() {
+        for (task, code) in [
+            ("クリニックを予約", "ja"),
+            ("歯科の予約をしたい", "ja"),
+            ("Reservar cita en la clínica", "es"),
+            ("Termin in der Arztpraxis reservieren", "de"),
+            ("피부과 예약해 주세요", "ko"),
+            ("預約眼科門診", "zh-TW"),
+        ] {
+            let g = guess(task, code);
+            assert_eq!(g.spec.map(|s| s.place), Some("clinic"), "{code} {task}");
+        }
+        assert_eq!(pair(guess("クリニックを予約", "ja")), Some(("clinic", "book")));
+        // A restaurant stays a restaurant; a word that holds one of them is not a clinic.
+        assert_eq!(pair(guess("レストランを予約したい", "ja")), Some(("restaurant", "book")));
+        assert_ne!(guess("Reserve at the Klinikum café", "de").spec.map(|s| s.place), Some("clinic"));
+        assert_ne!(guess("국회의원 사무실에 문의", "ko").spec.map(|s| s.place), Some("clinic"));
     }
 
     #[test]

@@ -503,6 +503,16 @@ impl Errand {
         is_final(&self.status)
     }
 
+    /// Over (done, failed, cancelled, restarted): its checklist keeps no
+    /// document number ([checklist::Checklist::seal]). One under way keeps it.
+    fn seal_if_over(&mut self) {
+        if self.is_final() {
+            if let Some(c) = self.checklist.as_mut() {
+                c.seal();
+            }
+        }
+    }
+
     /// The time a scheduled errand dials at.
     pub fn scheduled(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         utc_of(&self.scheduled_at)
@@ -2270,7 +2280,6 @@ impl ErrandStore {
             e.updated_at = now_stamp();
             if let Some(c) = e.checklist.as_mut() {
                 c.on_restart();
-                c.clear_id_number();
             }
             for q in e.questions.iter_mut().filter(|q| q.answered_by.is_none()) {
                 q.answered_by = Some("timeout".to_string());
@@ -2278,6 +2287,8 @@ impl ErrandStore {
             e.result = Some(Outcome { outcome: "failed".to_string(), summary: w.restarted.to_string(), ..Default::default() });
             stopped += 1;
         }
+        // Over now, or saved over by an earlier build: no document number stays.
+        list.iter_mut().for_each(Errand::seal_if_over);
         if resumed > 0 {
             info!("redialing errands when the agent stopped: {resumed}, they go on");
         }
@@ -2342,6 +2353,7 @@ impl ErrandStore {
             let outcome = if status == CANCELLED { "not_done" } else { "failed" };
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
+        list.iter_mut().for_each(Errand::seal_if_over);
         let n = list.len();
         if self.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
@@ -2657,11 +2669,13 @@ impl ErrandStore {
         }
     }
 
-    /// Change one errand (stamped); its new state.
+    /// Change one errand (stamped); its new state. One that is over after the
+    /// change keeps no document number ([Errand::seal_if_over]).
     fn update(&self, id: &str, f: impl FnOnce(&mut Errand)) -> Option<Errand> {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id)?;
         f(e);
+        e.seal_if_over();
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -2671,6 +2685,7 @@ impl ErrandStore {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id && !e.is_final())?;
         f(e);
+        e.seal_if_over();
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -2684,6 +2699,7 @@ impl ErrandStore {
             return None;
         }
         f(e);
+        e.seal_if_over();
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -6426,9 +6442,6 @@ async fn close(store: &ErrandStore, id: &str, result: Outcome, code: &str, at: O
             e.call_code = code.to_string();
             e.queued_at.clear();
             e.result = Some(result);
-            if let Some(c) = e.checklist.as_mut() {
-                c.clear_id_number();
-            }
         },
     )?;
     store.end_live(id);
@@ -6819,6 +6832,7 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
         return (env.store.get(id), false);
     }
     let stamp = now_stamp();
+    let home = home_region(env.rt);
     let claimed = env.store.update_if(
         id,
         |e| e.status == QUEUED,
@@ -6828,6 +6842,10 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
             e.call_code = "dialing".to_string();
             e.queued_at.clear();
             e.redial_at.clear();
+            // Their "today" on this call is the day it goes out, not the day the errand was made.
+            if let Some(c) = e.checklist.as_mut() {
+                c.set_call_at(&checklist::shop_stamp(&CallClock::for_number(&e.number, &home)));
+            }
             // Every dial is kept: grab mode's per-minute cap counts all dials to a number.
             if e.redial && e.grab_since.is_empty() {
                 e.grab_since = stamp.clone();
@@ -6949,11 +6967,18 @@ fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
     }
 }
 
-/// The snapshot for a new errand, or none when the hidden setting leaves it
-/// on the old path. The old path does not touch `answers`. `bad_spec` when
-/// `spec` is not a string, is too long, or is not a known code. `spec_mismatch`
-/// when the task's action is not the action the client sent. `need_reference`
-/// when a cancel or a reschedule does not name the booking already made.
+/// The snapshot for a new errand, or none when it stays on the old path: the
+/// hidden setting turns no spec on (then `spec` is not read at all), the kind
+/// is not read, or the task is a complaint or about an account (even with a
+/// `spec`: an errand may be any call, the checklist only helps the usual
+/// kinds). The old path does not touch `answers`; the new path keeps every
+/// item code in it ([crate::preflight::sanitize_item_answers]) and moves a
+/// value given only for this errand onto the snapshot. `bad_spec` when `spec`
+/// is not a string, is too long, or is not a known code. `spec_mismatch` when
+/// the task's action is not the action the client sent. `need_reference` when
+/// a cancel or a reschedule does not name the booking already made, and only
+/// when the owner named the spec (or follows up an errand that had one) or
+/// the kind read was sure; an unsure read goes on the old path instead.
 async fn checklist_for(
     env: &Env<'_>,
     number: &str,
@@ -6962,38 +6987,41 @@ async fn checklist_for(
     body: &Value,
     earlier: Option<&Errand>,
 ) -> Result<Option<checklist::Checklist>, Refusal> {
-    let spec_field = read_spec_field(body)?;
     let setting = env.rt.errand_checklist.trim().to_string();
+    let carried = earlier.and_then(|e| e.checklist.as_ref());
+    if carried.is_none() && checklist::open_codes(&setting).is_empty() {
+        return Ok(None);
+    }
+    let spec_field = read_spec_field(body)?;
     let asked_id = match spec_field.as_deref() {
         Some(code) => Some(checklist::spec_of(code).ok_or_else(|| Refusal::from("bad_spec"))?),
         None => None,
     };
-    let carried = earlier.and_then(|e| e.checklist.as_ref());
-    let id = if let Some(id) = asked_id {
+    if checklist::forbidden(task) {
+        return Ok(None);
+    }
+    let lang = match body_str(body, "lang").trim() {
+        "" => locale::notify_lang(),
+        l => Lang::parse(l),
+    };
+    // Named by the owner or carried from the errand followed up: sure.
+    let (id, sure) = if let Some(id) = asked_id {
         if checklist::enabled(id, &setting) && checklist::spec(id).is_some() {
-            Some(id)
-        } else if carried.is_some() {
-            checklist::spec_of(&carried.unwrap().spec)
+            (Some(id), true)
         } else {
-            None
+            (carried.and_then(|c| checklist::spec_of(&c.spec)), true)
         }
     } else if let Some(prev) = carried {
-        checklist::spec_of(&prev.spec)
-    } else if setting.is_empty() || setting == "off" {
-        None
+        (checklist::spec_of(&prev.spec), true)
     } else {
-        let lang = match body_str(body, "lang").trim() {
-            "" => locale::notify_lang(),
-            l => Lang::parse(l),
-        };
         let known = crate::preflight::Known {
             owner_named: !env.rt.owner_name.trim().is_empty(),
             region: crate::place_habits::for_number(number, &home_region(env.rt)),
         };
         let key = env.rt.gemini_keys().into_iter().next().unwrap_or_default();
-        checklist::kind_alongside(env.http, crate::preflight::GEMINI_BASE, &key, task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT)
-            .await
-            .spec
+        let guess =
+            checklist::kind_alongside(env.http, crate::preflight::GEMINI_BASE, &key, task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT).await;
+        (guess.spec, guess.sure)
     };
     let Some(id) = id else {
         return Ok(None);
@@ -7002,10 +7030,6 @@ async fn checklist_for(
     if !use_snapshot && checklist::spec(id).is_none() {
         return Ok(None);
     }
-    let lang = match body_str(body, "lang").trim() {
-        "" => locale::notify_lang(),
-        l => Lang::parse(l),
-    };
     let home = home_region(env.rt);
     let clock = CallClock::for_number(number, &home);
     // The client named an action. The task is read again; a different action is refused.
@@ -7016,39 +7040,23 @@ async fn checklist_for(
             }
         }
     }
-    if checklist::moves_booking(id) && !checklist::has_reference(task, answers, carried, lang, &clock, number, &home) {
-        return Err("need_reference".into());
+    let mut full = crate::preflight::sanitize_item_answers(body.get("answers"));
+    if checklist::moves_booking(id) && !checklist::has_reference(task, &full, carried, lang, &clock, number, &home) {
+        return if sure { Err("need_reference".into()) } else { Ok(None) };
     }
     // Only the new path pulls each_time values out of the map the script reads.
-    let each_time = checklist::take_each_time(answers);
+    let each_time = checklist::take_each_time(&mut full);
     let region = crate::place_habits::for_number(number, &home);
     let owner = checklist::OwnerFacts { name: &env.rt.owner_name };
-    if use_snapshot {
-        return Ok(Some(checklist::build_from_snapshot(
-            carried.unwrap(),
-            task,
-            answers,
-            &each_time,
-            &owner,
-            &clock,
-            number,
-            &home,
-            lang,
-        )));
+    let made = if use_snapshot {
+        carried.map(|prev| checklist::build_from_snapshot(prev, task, &full, &each_time, &owner, &clock, number, &home, lang))
+    } else {
+        checklist::build(id, region.as_deref(), task, &full, &each_time, &owner, &clock, number, &home, lang, carried)
+    };
+    if made.is_some() {
+        *answers = full;
     }
-    Ok(checklist::build(
-        id,
-        region.as_deref(),
-        task,
-        answers,
-        &each_time,
-        &owner,
-        &clock,
-        number,
-        &home,
-        lang,
-        carried,
-    ))
+    Ok(made)
 }
 
 /// [`create`] with the details of a refusal. With `scheduled_at` (a future
@@ -7798,16 +7806,30 @@ fn errand_json(e: &Errand) -> Value {
     v
 }
 
+/// This attempt's items and every earlier attempt's ([checklist::Checklist::past]).
 fn redact_popup_values(v: &mut Value) {
-    let Some(items) = v.pointer_mut("/checklist/items").and_then(Value::as_array_mut) else {
-        return;
-    };
+    if let Some(items) = v.pointer_mut("/checklist/items").and_then(Value::as_array_mut) {
+        redact_items(items);
+    }
+    if let Some(past) = v.pointer_mut("/checklist/past").and_then(Value::as_array_mut) {
+        for attempt in past {
+            if let Some(items) = attempt.get_mut("items").and_then(Value::as_array_mut) {
+                redact_items(items);
+            }
+        }
+    }
+}
+
+/// A detail given only for this errand (`each_time`) or a document number:
+/// `{"set": true}` for a value, its words empty.
+fn redact_items(items: &mut [Value]) {
     for item in items {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        if !matches!(id, "address" | "birth_date" | "id_number") {
+        let each_time = item.get("share").and_then(Value::as_str) == Some("each_time");
+        if !matches!(id, "address" | "birth_date" | "id_number") && !each_time {
             continue;
         }
-        for key in ["owner", "theirs"] {
+        for key in ["owner", "theirs", "range"] {
             if item.get(key).is_some_and(|x| !x.is_null()) {
                 item[key] = json!({"set": true});
             }
@@ -8309,47 +8331,256 @@ mod tests {
         assert!(!logged.contains("SYNTH-ID-9K2"));
     }
 
-    /// Flag empty, flag off, spec not enabled, and an unknown kind keep the
-    /// address the baseline path (`sanitize_answers` only) would store and say.
+    /// The bodies of [checklist_legacy_when_off_matches_the_baseline_fixture]:
+    /// the hidden setting, and the body sent. Every answer key the checklist
+    /// knows is in them, a document number among them.
+    fn legacy_cases() -> Vec<(&'static str, Value)> {
+        let answers = json!({
+            "address": "SYNTH-ADDR-9K2 路 1 號", "note": "請用王先生", "party": 2, "id_number": "SYNTH-ID-9K2",
+            "booking_ref": "SYNTH-REF-9K2", "email": "synth@example.com", "insurance": "public", "birth_date": "1990-01-02",
+        });
+        let body = |task: &str, spec: Value, i: i64| {
+            let mut b = json!({
+                "number": "0223456789", "task": task, "serial": "pixel-legacy", "sub_id": 1,
+                "scheduled_at": in_minutes(90 + i), "answers": answers.clone(),
+            });
+            if !spec.is_null() {
+                b["spec"] = spec;
+            }
+            b
+        };
+        let mut unsure = body("餐廳訂位改到明天晚上八點", Value::Null, 6);
+        unsure["answers"].as_object_mut().unwrap().remove("booking_ref");
+        vec![
+            ("", body("訂位 明晚七點", json!("restaurant.book"), 0)),
+            ("off", body("訂位 明晚七點", json!("restaurant.book"), 1)),
+            ("clinic.book", body("訂位 明晚七點", json!("restaurant.book"), 2)),
+            ("restaurant.book", body("hello", Value::Null, 3)),
+            // A complaint is any call: the old path, even with a spec picked.
+            ("restaurant.book", body("我要投訴餐廳服務", json!("restaurant.book"), 4)),
+            // No spec turned on: `spec` is not read, as before.
+            ("", body("訂位 明晚七點", json!(12), 5)),
+            // A move read without a sure kind and without the booking named: the old path, not a 400.
+            ("restaurant.book,restaurant.reschedule", unsure),
+        ]
+    }
+
+    /// An errand as JSON with what differs from run to run (its id and times) blanked.
+    fn legacy_shape(v: &Value) -> String {
+        let mut v = v.clone();
+        for key in ["id", "created_at", "updated_at", "scheduled_at", "grab_since"] {
+            if v.get(key).is_some() {
+                v[key] = json!("*");
+            }
+        }
+        v.to_string()
+    }
+
+    /// [legacy_shape] of what the baseline (0d309f19, before the snapshot)
+    /// stored for each of [legacy_cases], read from its run of the same bodies.
+    const LEGACY_FIXTURE: &[&str] = &[
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"訂位 明晚七點","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"訂位 明晚七點","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"訂位 明晚七點","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"hello","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"我要投訴餐廳服務","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"訂位 明晚七點","updated_at":"*"}"#,
+        r#"{"answers":{"address":"SYNTH-ADDR-9K2 路 1 號","note":"請用王先生","party":"2"},"attempts":1,"call_code":"scheduled","contact_id":"","created_at":"*","device_label":"pixel-legacy","follow_up_of":"","grab_min":30,"grab_since":"*","history":[],"id":"*","identity":"assistant","name":"","number":"0223456789","phone_asked":"pixel-legacy","questions":[],"queued_at":"","record_id":"","redial":true,"result":null,"scheduled_at":"*","serial":"pixel-legacy","sim_country":"tw","status":"scheduled","sub_id":1,"sub_id_asked":1,"task":"餐廳訂位改到明天晚上八點","updated_at":"*"}"#,
+    ];
+
+    /// Flag empty, flag off, a spec not turned on, an unknown kind, a
+    /// complaint with a spec, and an unsure move keep what the baseline
+    /// stored, showed and said: an address in the answers and the script, no
+    /// item code the old path never kept (a document number among them).
     #[tokio::test]
-    async fn checklist_legacy_when_off_matches_the_baseline_bytes() {
-        let address = "SYNTH-ADDR-9K2 路 1 號";
-        let cases = [
-            ("", "restaurant.book", "訂位 明晚七點"),
-            ("off", "restaurant.book", "訂位 明晚七點"),
-            ("clinic.book", "restaurant.book", "訂位 明晚七點"),
-            ("restaurant.book", "", "hello"),
-        ];
-        for (i, (setting, spec, task)) in cases.iter().enumerate() {
+    async fn checklist_legacy_when_off_matches_the_baseline_fixture() {
+        let cases = legacy_cases();
+        assert_eq!(cases.len(), LEGACY_FIXTURE.len());
+        for ((setting, body), want) in cases.iter().zip(LEGACY_FIXTURE) {
             let mut rig = Rig::new();
             rig.rt.errand_checklist = (*setting).into();
             let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
-            let mut body = json!({
-                "number": "0223456789",
-                "task": task,
-                "serial": "pixel-legacy",
-                "sub_id": 1,
-                "scheduled_at": in_minutes(90 + i as i64),
-                "answers": {"address": address, "note": "請用王先生"},
-            });
-            if !spec.is_empty() {
-                body["spec"] = json!(spec);
-            }
-            let made = create_with(&rig.env(phones), &body).await.unwrap_or_else(|e| panic!("{setting}: {}", e.code));
-            assert!(made.checklist.is_none(), "{setting}");
-            let baseline_answers = crate::preflight::sanitize_answers(body.get("answers"));
-            assert_eq!(made.answers, baseline_answers, "{setting}");
-            let mut baseline = made.clone();
-            baseline.answers = baseline_answers;
-            baseline.checklist = None;
-            let saved = serde_json::to_string(&made).unwrap();
-            assert_eq!(saved, serde_json::to_string(&baseline).unwrap(), "{setting}");
-            assert!(saved.contains(address), "{setting}");
+            let made = create_with(&rig.env(phones), body).await.unwrap_or_else(|e| panic!("{setting}: {}", e.code));
+            let task = body["task"].as_str().unwrap_or("");
+            assert!(made.checklist.is_none(), "{setting} {task}");
+            assert_eq!(legacy_shape(&serde_json::to_value(&made).unwrap()), *want, "{setting} {task}");
+            assert_eq!(legacy_shape(&errand_json(&made)), *want, "{setting} {task}");
+            let saved: Value = serde_json::from_str(&std::fs::read_to_string(rig.store.path()).unwrap()).unwrap();
+            assert_eq!(legacy_shape(&saved["errands"][0]), *want, "{setting} {task}");
+            assert!(!want.contains("SYNTH-ID-9K2") && want.contains("SYNTH-ADDR-9K2"));
+            // The baseline's errand says what this one says.
+            let mut base: Errand = serde_json::from_str(want).unwrap();
+            base.id = made.id.clone();
+            base.created_at = made.created_at.clone();
+            base.updated_at = made.updated_at.clone();
+            base.scheduled_at = made.scheduled_at.clone();
+            base.grab_since = made.grab_since.clone();
             let script = build_script(&rig.env(vec![]), &made, "tw").await;
-            let old_script = build_script(&rig.env(vec![]), &baseline, "tw").await;
-            assert_eq!(script, old_script, "{setting}");
-            assert!(script.contains(address), "{setting}");
+            assert_eq!(script, build_script(&rig.env(vec![]), &base, "tw").await, "{setting} {task}");
+            assert!(script.contains("SYNTH-ADDR-9K2") && !script.contains("SYNTH-ID-9K2"), "{setting} {task}");
         }
+    }
+
+    async fn clinic_with_private(rig: &Rig, i: i64) -> Errand {
+        let phones = vec![phone("pixel-legacy", &[(1, "tw")])];
+        let body = json!({
+            "number": "0223456789", "task": "幫我掛診所 明天早上十點", "spec": "clinic.book", "serial": "pixel-legacy", "sub_id": 1,
+            "scheduled_at": in_minutes(150 + i), "answers": {"id_number": "SYNTH-ID-9K2", "birth_date": "1990-01-02", "name": "Wang"},
+        });
+        let made = create_with(&rig.env(phones), &body).await.unwrap_or_else(|e| panic!("{}", e.code));
+        let c = made.checklist.as_ref().expect("clinic.book snapshot");
+        assert!(c.item("id_number").and_then(|i| i.owner.as_ref()).is_some_and(|v| v.text == "SYNTH-ID-9K2"));
+        made
+    }
+
+    fn shows_no_private(rig: &Rig, id: &str, what: &str) {
+        let saved = std::fs::read_to_string(rig.store.path()).unwrap();
+        let shown = errand_json(&rig.store.get(id).unwrap()).to_string();
+        for (text, name) in [(saved, "errands.json"), (shown, "API")] {
+            assert!(!text.contains("SYNTH-ID-9K2"), "{what}: {name}: {text}");
+            assert!(!text.contains("1990-01-02"), "{what}: {name}: {text}");
+        }
+    }
+
+    /// A redial or "call again" keeps the last attempt in `past`: without the
+    /// document number or birth date, in the file and in the API.
+    #[tokio::test]
+    async fn checklist_past_attempts_keep_no_private_value() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "clinic.book".into();
+        let made = clinic_with_private(&rig, 0).await;
+        let mut leak = made.checklist.clone().unwrap();
+        let id = leak.item_mut("id_number").unwrap();
+        id.hear(checklist_val("SYNTH-ID-9K2"), "SYNTH-ID-9K2 對嗎", 3);
+        rig.store.update(&made.id, |e| e.checklist = Some(leak.clone()));
+        rig.store.update(&made.id, |e| next_try(e, Outcome { outcome: "no_answer".into(), ..Default::default() }, chrono::Local::now()));
+        rig.store.persist().await;
+        shows_no_private(&rig, &made.id, "redial");
+        let after = rig.store.get(&made.id).unwrap();
+        assert_eq!(after.checklist.as_ref().unwrap().past.len(), 1);
+        rig.store.update(&made.id, |e| e.checklist = Some(leak.clone()));
+        rig.store.update(&made.id, |e| e.checklist.as_mut().unwrap().begin_retry());
+        rig.store.persist().await;
+        shows_no_private(&rig, &made.id, "retry");
+        // The API hides a value an earlier build left in `past` too.
+        let mut old = after;
+        old.checklist.as_mut().unwrap().past[0].items = leak.items.clone();
+        let shown = errand_json(&old).to_string();
+        assert!(!shown.contains("SYNTH-ID-9K2") && !shown.contains("1990-01-02"), "{shown}");
+    }
+
+    fn checklist_val(text: &str) -> checklist::Val {
+        checklist::Val { text: text.into(), norm: json!(text) }
+    }
+
+    /// Cancelling one not dialed yet, deleting one, and a restart: no document number stays.
+    #[tokio::test]
+    async fn checklist_every_end_drops_the_id_number() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "clinic.book".into();
+        let made = clinic_with_private(&rig, 0).await;
+        assert_eq!(made.status, SCHEDULED);
+        let gone = cancel(&rig.env(vec![]), &made.id).await.unwrap();
+        assert!(gone.is_final());
+        let saved = std::fs::read_to_string(rig.store.path()).unwrap();
+        assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
+        assert!(!errand_json(&gone).to_string().contains("SYNTH-ID-9K2"));
+
+        let other = clinic_with_private(&rig, 120).await;
+        delete(&rig.env(vec![]), &other.id).await.unwrap();
+        let saved = std::fs::read_to_string(rig.store.path()).unwrap();
+        assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
+
+        // Saved as done by an earlier build with the number still on it: read again, it goes.
+        let kept = clinic_with_private(&rig, 240).await;
+        let mut file: Value = serde_json::from_str(&std::fs::read_to_string(rig.store.path()).unwrap()).unwrap();
+        for e in file["errands"].as_array_mut().unwrap() {
+            if e["id"] == json!(kept.id) {
+                e["status"] = json!(DONE);
+                let mut c: checklist::Checklist = serde_json::from_value(e["checklist"].clone()).unwrap();
+                c.item_mut("id_number").unwrap().set_owner(checklist_val("SYNTH-ID-9K2"), "answers");
+                e["checklist"] = serde_json::to_value(&c).unwrap();
+            }
+        }
+        std::fs::write(rig.store.path(), serde_json::to_vec(&file).unwrap()).unwrap();
+        assert!(std::fs::read_to_string(rig.store.path()).unwrap().contains("SYNTH-ID-9K2"));
+        let reopened = ErrandStore::open(rig.store.path().to_path_buf(), rig.store.sims.clone());
+        let back = reopened.get(&kept.id).unwrap();
+        assert!(back.checklist.as_ref().unwrap().item("id_number").unwrap().owner.is_none());
+        reopened.persist().await;
+        assert!(!std::fs::read_to_string(rig.store.path()).unwrap().contains("SYNTH-ID-9K2"));
+    }
+
+    /// `spec: null` is no spec; a spec with spaces around is read trimmed.
+    #[tokio::test]
+    async fn checklist_spec_null_is_none_and_a_spec_is_trimmed() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let body = |spec: Value, i: i64| {
+            json!({
+                "number": "0223456789", "task": "幫我訂餐廳 明晚七點 兩位", "spec": spec,
+                "serial": "pixel-legacy", "sub_id": 1, "scheduled_at": in_minutes(170 + i),
+            })
+        };
+        let phones = || vec![phone("pixel-legacy", &[(1, "tw")])];
+        let trimmed = create_with(&rig.env(phones()), &body(json!("  restaurant.book  "), 0)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(trimmed.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+        let padded = format!("{}restaurant.book{}", " ".repeat(40), " ".repeat(40));
+        let long = create_with(&rig.env(phones()), &body(json!(padded), 120)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert!(long.checklist.is_some(), "the length is counted after trimming");
+        // null: as if not sent; the kind is read from the task.
+        let null = create_with(&rig.env(phones()), &body(Value::Null, 240)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(null.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+    }
+
+    /// A move the owner picked must name the booking (400); a move only
+    /// guessed, never sure, goes on the old path instead.
+    #[tokio::test]
+    async fn checklist_need_reference_only_when_the_owner_picked_the_spec() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book,restaurant.reschedule".into();
+        let body = |spec: Value, i: i64| {
+            let mut b = json!({
+                "number": "0223456789", "task": "餐廳訂位改到明天晚上八點",
+                "serial": "pixel-legacy", "sub_id": 1, "scheduled_at": in_minutes(200 + i),
+            });
+            if !spec.is_null() {
+                b["spec"] = spec;
+            }
+            b
+        };
+        let phones = || vec![phone("pixel-legacy", &[(1, "tw")])];
+        let picked = create_with(&rig.env(phones()), &body(json!("restaurant.reschedule"), 0)).await.unwrap_err();
+        assert_eq!(picked.code, "need_reference");
+        let guessed = create_with(&rig.env(phones()), &body(Value::Null, 120)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert!(guessed.checklist.is_none());
+        // With the original booking named, the guessed move has its snapshot.
+        let mut named = body(Value::Null, 240);
+        named["task"] = json!("餐廳原本訂明晚七點，改到後天晚上八點");
+        let made = create_with(&rig.env(phones()), &named).await.unwrap_or_else(|e| panic!("{}", e.code));
+        let c = made.checklist.as_ref().expect("restaurant.reschedule");
+        assert_eq!(c.spec, "restaurant.reschedule");
+        let orig = c.item("orig_time").unwrap().owner.as_ref().unwrap().norm.clone();
+        let new = c.item("time").unwrap().owner.as_ref().map(|v| v.norm.clone());
+        assert_ne!(Some(orig), new);
+    }
+
+    /// The errand's dial stamps the attempt's call time in the shop's clock.
+    #[tokio::test]
+    async fn checklist_dial_sets_the_call_time() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let serial = "pixel-errand-callat";
+        let (sink, _ph) = phone_socket().await;
+        rig.control.register_client(serial.into(), sink).await;
+        let env = rig.env(vec![phone(serial, &[(3, "tw")])]);
+        let body = json!({"number": "02-2345-6890", "task": "幫我訂餐廳 明晚七點 兩位", "spec": "restaurant.book"});
+        let made = create_with(&env, &body).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(made.status, DIALING);
+        let c = rig.store.get(&made.id).unwrap().checklist.unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339(&c.call_at).unwrap_or_else(|_| panic!("call_at {:?}", c.call_at));
+        assert!((chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds().abs() < 120);
+        assert_eq!(at.offset().local_minus_utc(), 8 * 3600, "the shop's clock in Taiwan");
     }
 
     #[tokio::test]

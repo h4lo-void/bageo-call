@@ -35,8 +35,11 @@ pub const MODEL_TIMEOUT: Duration = Duration::from_millis(2500);
 pub const BLOCK_MAX_CHARS: usize = 300;
 /// The most questions asked.
 pub const MISSING_MAX: usize = 3;
-/// Every item code, the older keys that are not items, and the note.
-const ANSWERS_MAX: usize = 80;
+/// Every known key and the note: the owner may answer all the questions.
+const ANSWERS_MAX: usize = KEYS.len() + OPTIONAL_KEYS.len() + 1;
+/// Every item code, the older keys that are not items, and the note
+/// ([sanitize_item_answers]).
+const ITEM_ANSWERS_MAX: usize = 80;
 const ANSWER_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 120;
 /// The most characters of the local note the model words for the owner.
@@ -2408,20 +2411,32 @@ pub fn opening(lang: Lang) -> &'static str {
     }
 }
 
-/// The answers a request carries, kept: item codes, the older keys, and the
-/// note. One clean line each. A key that is none of those is dropped.
+/// The answers a request carries, kept: known keys only, one clean line each.
 pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let Some(map) = v.and_then(Value::as_object) else {
-        return out;
-    };
+    let keys: Vec<&str> = KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]).collect();
+    sanitize_with(v, &keys, ANSWERS_MAX)
+}
+
+/// [sanitize_answers] for an errand that takes a checklist snapshot: every
+/// item code of the errand tables is kept too (`booking_ref`, `email`,
+/// `birth_date`, `id_number`…). Only that path may call it: the old path keeps
+/// [sanitize_answers] as it was.
+pub fn sanitize_item_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     let mut keys: Vec<&str> = bageo_packs::errand_spec::ITEM_IDS.to_vec();
     for key in KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]) {
         if !keys.contains(&key) {
             keys.push(key);
         }
     }
-    for key in keys {
+    sanitize_with(v, &keys, ITEM_ANSWERS_MAX)
+}
+
+fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(map) = v.and_then(Value::as_object) else {
+        return out;
+    };
+    for &key in keys {
         let raw = match map.get(key) {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
@@ -2429,7 +2444,7 @@ pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
         };
         let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
         let value = crate::errands::prompt_safe(&raw, max);
-        if !value.is_empty() && out.len() < ANSWERS_MAX {
+        if !value.is_empty() && out.len() < most {
             out.insert(key.to_string(), value);
         }
     }
@@ -2905,6 +2920,24 @@ mod tests {
         assert_eq!(a["note"].chars().count(), NOTE_MAX_CHARS);
         assert!(sanitize_answers(Some(&json!("text"))).is_empty());
         assert!(sanitize_answers(None).is_empty());
+    }
+
+    /// The old path keeps only the keys it always had; item codes that only
+    /// the checklist knows (a document number among them) are dropped there.
+    #[test]
+    fn checklist_item_codes_are_kept_only_on_the_checklist_path() {
+        let body = json!({
+            "id_number": "SYNTH-ID-9K2", "booking_ref": "SYNTH-REF-9K2", "email": "a@example.com",
+            "birth_date": "1990-01-02", "insurance": "public", "address": "SYNTH-ADDR-9K2", "party": 2, "note": "n",
+        });
+        let old = sanitize_answers(Some(&body));
+        let keys: Vec<&str> = old.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["address", "note", "party"]);
+        let all = sanitize_item_answers(Some(&body));
+        for key in ["id_number", "booking_ref", "email", "birth_date", "insurance", "address", "party", "note"] {
+            assert!(all.contains_key(key), "{key}");
+        }
+        assert!(!sanitize_item_answers(Some(&json!({"evil": "x"}))).contains_key("evil"));
     }
 
     #[test]
