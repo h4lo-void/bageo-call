@@ -222,16 +222,31 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | `redial` 或 `grab` | 可空 | 立刻打的代打默认不重拨。指定时间的默认打开「拨到通」。 |
 | `grab_min` | 可空 | 「拨到通」要打几分钟。1 到 120 的整数，默认 30。其他值回 `bad_grab_min`。立刻打的代打带 `redial:true` 也能设。MCP 和聊天室的名字是 `grab_minutes`，而且只能跟指定时间一起用。 |
 | `abroad_ok` | 可空 | 跨国拨号已确认。没确认回 `sim_other_country`。 |
-| `answers` | 可空 | 拨出前补问的答案。 |
+| `answers` | 可空 | 拨出前补问的答案。键是项目代码（和 `note`）。只给这一笔的值（地址、生日、医疗类的证件号）只存在这一笔，不写进设置，也不进 `note`、摘要、通知、log。 |
+| `spec` | 可空 | `place.action`，例如 `restaurant.book`。不是已知种类回 `bad_spec`。取消或改期没有单号或原时间回 `need_reference`。 |
 | `follow_up_of` | 可空 | 接上一笔再打。找不到回 `not_found`。 |
 
-其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`。紧急电话、短码、加值付费号码不拨。
+其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`need_reference`。紧急电话、短码、加值付费号码不拨。
+
+有 `checklist` 时：
+
+| 字段 | 意思 |
+|---|---|
+| `spec` | `place.action`，例如 `restaurant.book`。 |
+| `sure` | 两种判断不一致，或这一动会改到既有预约时为 `false`，请主人确认种类。 |
+| `label` | 主人语言的种类，例如 `餐厅・订位`。 |
+| `choices` | 可改的 `{spec, label}`。 |
+| `confirm` | 对方要接受的项目标签。 |
+| `give` | 主人已给的 `{item, label, value}`。只给这一笔的值不在这里。 |
+| `warn` | 最多两行提醒。 |
+| `popup` | 只给这一笔、可填可不填的 `{item, label}`（地址、生日、医疗类证件号）。默认不填。不算进那三题。 |
+| `time_choices` | 只有时间没标上午或下午时才有。`{item, candidates}`，例如 `{"item":"time","candidates":["07:00","19:00"]}`。卡片显示两个，请主人选。 |
 
 | 方法 | 路径 | 做什么 |
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清单。保留最新 500 笔。还没结束的（含指定时间）最多 50 笔。 |
 | POST | `/calls/api/errands` | 添加一笔。见上表。 |
-| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind}`，`missing` 与 `optional` 每项是 `{key, question}`。 |
+| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。 |
 | GET | `/calls/api/errands/lines` | 可以选的手机与 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 删除记录。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消还没打完的。 |

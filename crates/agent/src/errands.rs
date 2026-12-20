@@ -22,7 +22,6 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
-#[allow(dead_code, unused_imports)] // later checklist tickets call this; the call path does not yet
 mod checklist;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -461,8 +460,14 @@ pub struct Errand {
     pub redial_at: String,
     /// What the owner added before the call, under the keys of
     /// [crate::preflight::KEYS] (and note): clean one-line values.
+    /// A value given only for this errand is not here: it sits on [Self::checklist].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub answers: BTreeMap<String, String>,
+    /// The spec and owner values frozen when this errand was made. Absent on a
+    /// record saved before that, and whenever the hidden setting leaves the
+    /// errand on the old path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checklist: Option<checklist::Checklist>,
     /// The kind of business call the pre-dial check found
     /// ([crate::place_habits::TYPES] or `contact`); empty: read from the task.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -660,6 +665,9 @@ fn next_try(e: &mut Errand, result: Outcome, at: chrono::DateTime<chrono::Local>
         ended_at: now_stamp(),
         questions: std::mem::take(&mut e.questions),
     });
+    if let Some(c) = e.checklist.as_mut() {
+        c.begin_redial();
+    }
     e.owner_instructions.clear();
     e.attempts += 1;
     e.status = QUEUED.to_string();
@@ -2260,6 +2268,9 @@ impl ErrandStore {
             e.call_code = "agent_restarted".to_string();
             e.queued_at.clear();
             e.updated_at = now_stamp();
+            if let Some(c) = e.checklist.as_mut() {
+                c.on_restart();
+            }
             for q in e.questions.iter_mut().filter(|q| q.answered_by.is_none()) {
                 q.answered_by = Some("timeout".to_string());
             }
@@ -6912,6 +6923,85 @@ pub async fn create(env: &Env<'_>, body: &Value) -> Result<Errand, &'static str>
     create_with(env, body).await.map_err(|r| r.code)
 }
 
+/// The snapshot for a new errand, or none when the hidden setting leaves it
+/// on the old path. `bad_spec` when `spec` is not a known code. `need_reference`
+/// when a cancel or a reschedule does not name the booking already made.
+async fn checklist_for(
+    env: &Env<'_>,
+    number: &str,
+    task: &str,
+    answers: &BTreeMap<String, String>,
+    each_time: &BTreeMap<String, String>,
+    body: &Value,
+    earlier: Option<&Errand>,
+) -> Result<Option<checklist::Checklist>, Refusal> {
+    let setting = env.rt.errand_checklist.trim().to_string();
+    let asked_owned = body_str(body, "spec");
+    let asked = asked_owned.trim();
+    let asked_id = if asked.is_empty() {
+        None
+    } else {
+        Some(checklist::spec_of(asked).ok_or_else(|| Refusal::from("bad_spec"))?)
+    };
+    let carried = earlier.and_then(|e| e.checklist.as_ref());
+    let id = if let Some(id) = asked_id {
+        if checklist::enabled(id, &setting) && checklist::spec(id).is_some() {
+            Some(id)
+        } else if carried.is_some() {
+            checklist::spec_of(&carried.unwrap().spec)
+        } else {
+            None
+        }
+    } else if let Some(prev) = carried {
+        checklist::spec_of(&prev.spec)
+    } else if setting.is_empty() || setting == "off" {
+        None
+    } else {
+        let lang = match body_str(body, "lang").trim() {
+            "" => locale::notify_lang(),
+            l => Lang::parse(l),
+        };
+        let known = crate::preflight::Known {
+            owner_named: !env.rt.owner_name.trim().is_empty(),
+            region: crate::place_habits::for_number(number, &home_region(env.rt)),
+        };
+        let key = env.rt.gemini_keys().into_iter().next().unwrap_or_default();
+        checklist::kind_alongside(env.http, crate::preflight::GEMINI_BASE, &key, task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT)
+            .await
+            .spec
+    };
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    if checklist::spec(id).is_none() {
+        return Ok(None);
+    }
+    let lang = match body_str(body, "lang").trim() {
+        "" => locale::notify_lang(),
+        l => Lang::parse(l),
+    };
+    let home = home_region(env.rt);
+    let clock = CallClock::for_number(number, &home);
+    if checklist::moves_booking(id) && !checklist::has_reference(task, answers, carried, lang, &clock, number, &home) {
+        return Err("need_reference".into());
+    }
+    let region = crate::place_habits::for_number(number, &home);
+    Ok(checklist::build(
+        id,
+        region.as_deref(),
+        task,
+        answers,
+        each_time,
+        &checklist::OwnerFacts { name: &env.rt.owner_name },
+        &clock,
+        number,
+        &home,
+        lang,
+        &now_stamp(),
+        carried,
+    ))
+}
+
 /// [`create`] with the details of a refusal. With `scheduled_at` (a future
 /// time, at most [plan::MAX_DAYS] ahead) the errand waits for that time on the
 /// line the body names (`serial` and `sub_id`: required), which no other
@@ -6961,7 +7051,8 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
     if over_graphemes(&task, TASK_MAX_CHARS) {
         return Err("task_too_long".into());
     }
-    let answers = crate::preflight::sanitize_answers(body.get("answers"));
+    let mut answers = crate::preflight::sanitize_answers(body.get("answers"));
+    let each_time = checklist::take_each_time(&mut answers);
     let identity = match body_str(body, "identity").trim() {
         "assistant" => "assistant".to_string(),
         "owner" => "owner".to_string(),
@@ -7023,6 +7114,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
         cross: None,
     })?;
     let stamp = now_stamp();
+    let checklist = checklist_for(env, &number, &task, &answers, &each_time, body, earlier.as_ref()).await?;
     let mut e = Errand {
         id: new_id(),
         created_at: stamp.clone(),
@@ -7041,6 +7133,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
         redial,
         grab_min,
         answers,
+        checklist,
         place_type: crate::place_habits::clean_type(&body_str(body, "place_type")),
         ..Default::default()
     };
@@ -7219,6 +7312,9 @@ pub async fn retry_with(env: &Env<'_>, id: &str, abroad_ok: bool) -> Result<Erra
             questions: std::mem::take(&mut e.questions),
         });
         e.owner_instructions.clear();
+        if let Some(c) = e.checklist.as_mut() {
+            c.begin_retry();
+        }
         e.attempts += 1;
         e.status = QUEUED.to_string();
         e.call_code.clear();
@@ -7863,20 +7959,45 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         l => Lang::parse(l),
     };
     let rt = state.settings_store.snapshot();
+    let number = body_str(&body, "number").trim().to_string();
+    let setting = rt.errand_checklist.clone();
+    let keys = rt.gemini_keys();
+    let key = keys.first().cloned().unwrap_or_default();
     // The number called says which region's habits apply (none without one).
     let known = crate::preflight::Known {
         owner_named: !rt.owner_name.trim().is_empty(),
-        region: crate::place_habits::for_number(body_str(&body, "number").trim(), &home_region(&rt)),
+        region: crate::place_habits::for_number(&number, &home_region(&rt)),
     };
-    let v = crate::preflight::check_keys(&state.http, crate::preflight::GEMINI_BASE, &rt.gemini_keys(), &task, &known, lang, crate::preflight::MODEL_TIMEOUT).await;
+    // The kind read runs beside the existing look, and only when the setting
+    // names a spec. An empty setting does not call the model a second time,
+    // and adds no field, so the response stays the one the console already reads.
+    let (v, guess) = tokio::join!(
+        crate::preflight::check_keys(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT),
+        checklist::kind_alongside(&state.http, crate::preflight::GEMINI_BASE, &key, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
+    );
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let optional: Vec<Value> = v.optional.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let region = known.region.as_deref().map(|r| r.region.as_str()).unwrap_or("");
-    Json(json!({
+    let mut body = json!({
         "ok": true, "kind": v.kind.as_str(), "type": v.place, "missing": missing, "note": v.note, "remind": v.remind, "optional": optional,
         "region": region, "ladder": v.ladder, "source": v.source, "ms": v.ms, "unverified": v.unverified,
-    }))
-    .into_response()
+    });
+    let home = home_region(&rt);
+    if let Some(card) = checklist::card(
+        guess,
+        &setting,
+        known.region.as_deref(),
+        &task,
+        &checklist::OwnerFacts { name: &rt.owner_name },
+        &CallClock::for_number(&number, &home),
+        &number,
+        &home,
+        &rt.country_code,
+        lang,
+    ) {
+        body["checklist"] = card;
+    }
+    Json(body).into_response()
 }
 
 /// The errands API, merged into the console's router (`/calls`).
@@ -8036,6 +8157,67 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn checklist_old_records_saved_file_has_no_checklist_key() {
+        let e = Errand { id: "e-old".into(), task: "訂位".into(), number: "0912345678".into(), ..Default::default() };
+        let saved = serde_json::to_string(&e).unwrap();
+        assert!(!saved.contains("checklist"), "{saved}");
+        let loaded: Errand = serde_json::from_str(&saved).unwrap();
+        assert!(loaded.checklist.is_none());
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
+        let with = saved.trim_end_matches('}').to_string() + ",\"checklist\":{\"spec\":\"restaurant.book\"}}";
+        let read: Errand = serde_json::from_str(&with).unwrap();
+        assert_eq!(read.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+    }
+
+    #[tokio::test]
+    async fn checklist_legacy_script_and_notice_match_without_a_checklist() {
+        let rig = Rig::new();
+        let e = Errand {
+            id: "e-off".into(),
+            number: "0223456789".into(),
+            task: "訂位 明晚七點".into(),
+            identity: "assistant".into(),
+            answers: BTreeMap::from([("note".into(), "請用王先生".into())]),
+            ..Default::default()
+        };
+        rig.store.insert(e.clone());
+        let script = build_script(&rig.env(vec![]), &e, "tw").await;
+        let notice = notice_body(Lang::ZhTw, &e, &rig.eff);
+        let saved = serde_json::to_string(&e).unwrap();
+        let loaded: Errand = serde_json::from_str(&saved).unwrap();
+        rig.store.insert(loaded.clone());
+        let again = build_script(&rig.env(vec![]), &loaded, "tw").await;
+        assert_eq!(script, again);
+        assert_eq!(notice, notice_body(Lang::ZhTw, &loaded, &rig.eff));
+        assert!(!script.contains("SYNTH-ID-9K2"));
+        assert!(!notice.contains("SYNTH-ID-9K2"));
+        let mut held = e;
+        let mut each = BTreeMap::new();
+        each.insert("id_number".into(), "SYNTH-ID-9K2".into());
+        let owner_at = chrono::DateTime::parse_from_rfc3339("2026-12-20T10:00:00+08:00").unwrap();
+        let clock = CallClock::for_number_at(owner_at, "+886212345678", "tw");
+        held.checklist = checklist::build(
+            checklist::SpecId { place: "clinic", action: "book" },
+            None,
+            "掛診所",
+            &BTreeMap::new(),
+            &each,
+            &checklist::OwnerFacts { name: "" },
+            &clock,
+            "+886212345678",
+            "tw",
+            Lang::ZhTw,
+            "2026-12-20T10:00:00+08:00",
+            None,
+        );
+        let leaked = notice_body(Lang::ZhTw, &held, &rig.eff);
+        assert!(!leaked.contains("SYNTH-ID-9K2"), "{leaked}");
+        assert!(!held.answers.values().any(|v| v.contains("SYNTH-ID-9K2")));
+        let logged = format!("errand created id={}", held.id);
+        assert!(!logged.contains("SYNTH-ID-9K2"));
     }
 
     #[tokio::test]

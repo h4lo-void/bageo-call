@@ -35,8 +35,8 @@ pub const MODEL_TIMEOUT: Duration = Duration::from_millis(2500);
 pub const BLOCK_MAX_CHARS: usize = 300;
 /// The most questions asked.
 pub const MISSING_MAX: usize = 3;
-/// Every known key and the note: the owner may answer all the questions.
-const ANSWERS_MAX: usize = KEYS.len() + OPTIONAL_KEYS.len() + 1;
+/// Every item code, the older keys that are not items, and the note.
+const ANSWERS_MAX: usize = 80;
 const ANSWER_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 120;
 /// The most characters of the local note the model words for the owner.
@@ -2408,13 +2408,20 @@ pub fn opening(lang: Lang) -> &'static str {
     }
 }
 
-/// The answers a request carries, kept: known keys only, one clean line each.
+/// The answers a request carries, kept: item codes, the older keys, and the
+/// note. One clean line each. A key that is none of those is dropped.
 pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(map) = v.and_then(Value::as_object) else {
         return out;
     };
+    let mut keys: Vec<&str> = bageo_packs::errand_spec::ITEM_IDS.to_vec();
     for key in KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    for key in keys {
         let raw = match map.get(key) {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),

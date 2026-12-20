@@ -222,16 +222,31 @@ Body of `POST /calls/api/errands`:
 | `redial` or `grab` | Optional | An errand that calls now does not redial by default. One set for a time has "Redial until answered" on by default. |
 | `grab_min` | Optional | How many minutes "Redial until answered" should keep trying. A whole number from 1 to 120, default 30. Anything else returns `bad_grab_min`. An errand that calls now can set it too, with `redial:true`. MCP and chat use the name `grab_minutes`, and only together with a set time. |
 | `abroad_ok` | Optional | An international call already confirmed. Not confirmed returns `sim_other_country`. |
-| `answers` | Optional | Answers to the questions asked before dialing. |
+| `answers` | Optional | Answers to the questions asked before dialing. Keys are the item codes (and `note`). A value the owner gives only for this call (`address`, `birth_date`, and a medical `id_number`) is kept on that errand only. It is not saved in settings, and it is not put in `note`, the summary, the notification, or the log. |
+| `spec` | Optional | `place.action`, such as `restaurant.book`. A code that is not a known kind returns `bad_spec`. Cancel or reschedule without a reference number or the original time returns `need_reference`. |
 | `follow_up_of` | Optional | Call again, following an earlier errand. Not found returns `not_found`. |
 
-Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `need_reference`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+
+`checklist`, when present:
+
+| Field | Meaning |
+|---|---|
+| `spec` | `place.action`, such as `restaurant.book`. |
+| `sure` | `false` when the owner should confirm the kind (the two reads disagreed, or the action would move a booking). |
+| `label` | Kind label in the owner's language, such as `Restaurant・Table`. |
+| `choices` | `{spec, label}` the owner can switch to. |
+| `confirm` | Labels of what the other side must accept. |
+| `give` | `{item, label, value}` the owner already gave, except values given only for this call. |
+| `warn` | At most two reminder lines. |
+| `popup` | `{item, label}` the owner may fill for this call only (`address`, `birth_date`, and a medical `id_number`). Empty by default. Not one of the three questions. |
+| `time_choices` | Present only when a time had no morning or evening. `{item, candidates}`, for example `{"item":"time","candidates":["07:00","19:00"]}`. The card shows both so the owner can pick. |
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/calls/api/errands` | The errand list. The latest 500 are kept. At most 50 are still open (including ones set for a time). |
 | POST | `/calls/api/errands` | Adds one. See the table above. |
-| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind}`. Each item in `missing` and `optional` is `{key, question}`. |
+| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`. Each item in `missing` and `optional` is `{key, question}`. When the hidden setting `errand_checklist` names this kind, the same response also has `checklist` (below). When that setting is empty or `off`, the kind is unknown, or the spec is not in the list, `checklist` is absent and the other fields are unchanged. |
 | GET | `/calls/api/errands/lines` | Phones and SIMs you can pick. |
 | DELETE | `/calls/api/errands/{id}` | Deletes the record. |
 | POST | `/calls/api/errands/{id}/cancel` | Cancels one that has not finished. |

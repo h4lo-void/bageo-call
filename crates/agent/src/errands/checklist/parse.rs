@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! Pure parsers for checklist values. Nothing in the call path calls this.
+//! Pure parsers for checklist values. [super::build] calls these before a dial.
 //!
 //! Relative days are counted on the destination clock ([`Destination`], built
 //! from [`crate::errands::CallClock`] and [`crate::phone_region::errand_destination`]).
@@ -13,9 +13,10 @@
 //! norm carries `ambiguous_ampm` and both candidates. "下午三點" and "7pm" carry
 //! their own part of the day. A currency is recorded only when the words name
 //! one, never from the country, and a bare `$` / `¥` / `￥` does not name one.
-//! `Checklist` does not exist yet, so this does not fill one.
+//! [super::build] fills a checklist from these parsers. A null norm is never a confirmation.
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::locale::Lang;
@@ -24,7 +25,7 @@ use super::ValueType;
 
 /// A value as written, cut to 80 graphemes, and its normalized form.
 /// `norm` is JSON null when it does not parse. A null norm is never a confirmation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Val {
     pub text: String,
     pub norm: Value,
