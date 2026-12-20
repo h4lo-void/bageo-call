@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026121601;
+pub const BUILTIN_VERSION: u64 = 2026122001;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -411,6 +411,7 @@ mod tests {
             crate::prompts::ALL_TEXTS,
             crate::gemini_live::ALL_TEXTS,
             crate::errands::ALL_TEXTS,
+            crate::errands::CHECKLIST_TEXTS,
             crate::appointments::ALL_TEXTS,
             crate::contacts::ALL_TEXTS,
             crate::calendar::ALL_TEXTS,
@@ -667,7 +668,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "097fd84563cedab646abb58cf617f37bdc5ba1be4aabaec418edac93a4cff460";
+    const BUILTIN_DIGEST: &str = "fd6a87e1e8f9944898bb45c9ff37a07f0f599b5503c7aa866f90c1f1e6417de4";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts

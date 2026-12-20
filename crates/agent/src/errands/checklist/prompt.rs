@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! What the call hears of the checklist (plan §5.1, §5.2, §5.7, §5.8): the
+//! `[CHECKLIST]` part of the script in place of `[AUTHORIZED DETAILS]`, the
+//! `note_item` declaration, the note after the connection switched and the
+//! one when the AI closes with something still open. English, like the rest
+//! of the script; the words in the call's language come from the model.
+//!
+//! The owner's values are written in so the AI can say them when asked. An
+//! identity document number is not: the AI asks for it with `ask_owner`.
+
+use serde_json::{json, Value};
+
+use super::build::spec_of;
+use super::data::spec;
+use super::state::{Checklist, ItemState, State};
+use super::{Need, Role};
+
+crate::prompt_book::prompt_texts! {
+    /// The `[CHECKLIST]` part of the script ([prompt_block]).
+    EN_CHECKLIST_HEAD = "en/errands_checklist_head";
+    EN_CHECKLIST_AGREE = "en/errands_checklist_agree";
+    EN_CHECKLIST_RANGE = "en/errands_checklist_range";
+    EN_CHECKLIST_GIVE = "en/errands_checklist_give";
+    EN_CHECKLIST_GIVE_OWNER = "en/errands_checklist_give_owner";
+    EN_CHECKLIST_ON_ASK = "en/errands_checklist_on_ask";
+    EN_CHECKLIST_NOT_GIVEN = "en/errands_checklist_not_given";
+    EN_CHECKLIST_NOT_GIVEN_OWNER = "en/errands_checklist_not_given_owner";
+    EN_CHECKLIST_DECIDE = "en/errands_checklist_decide";
+    EN_CHECKLIST_DECIDE_OWNER = "en/errands_checklist_decide_owner";
+    EN_CHECKLIST_DECIDED = "en/errands_checklist_decided";
+    EN_CHECKLIST_LEARN = "en/errands_checklist_learn";
+    EN_CHECKLIST_WORTH = "en/errands_checklist_worth";
+    /// Locked like every errand text (plan §5.1 left it open; the book locks all `errands_*`).
+    EN_CHECKLIST_NOTE_RULE = "en/errands_checklist_note_rule";
+    /// The `note_item` declaration ([note_item_declaration]) and `ask_owner`'s `item`.
+    EN_CHECKLIST_TOOL_NOTE = "en/errands_checklist_tool_note";
+    EN_CHECKLIST_TOOL_VALUE = "en/errands_checklist_tool_value";
+    EN_CHECKLIST_TOOL_NORM = "en/errands_checklist_tool_norm";
+    EN_CHECKLIST_TOOL_WORDS = "en/errands_checklist_tool_words";
+    EN_CHECKLIST_TOOL_ITEM = "en/errands_checklist_tool_item";
+    /// The notes during the call ([before_bye], [status_note]).
+    EN_CHECKLIST_BEFORE_BYE = "en/errands_checklist_before_bye";
+    EN_CHECKLIST_STATUS = "en/errands_checklist_status";
+    EN_CHECKLIST_NONE = "en/errands_checklist_none";
+}
+
+/// The function the model reports what it heard with.
+pub const NOTE_ITEM: &str = "note_item";
+
+/// What a `note_item` call reports.
+pub const NOTE_EVENTS: [&str; 6] = ["they_agreed", "they_declined", "they_said", "they_offered", "they_asked", "i_gave"];
+
+/// Characters of the `[CHECKLIST]` part, its fixed rules about details and
+/// their side left out (the script had those before the checklist too).
+pub const BLOCK_MAX: usize = 1200;
+
+/// Characters of one value of the owner's in the script.
+const VALUE_MAX: usize = 80;
+
+/// What the script says of the call's sides, as the rest of the script says it.
+pub struct ScriptCtx<'a> {
+    /// The owner as the script names them.
+    pub owner: &'a str,
+    /// The AI speaks as the owner.
+    pub as_owner: bool,
+    /// What the AI says when the owner cannot be asked now.
+    pub get_back: &'a str,
+}
+
+/// The item names each function takes on this call ([tool_items]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolItems {
+    /// `note_item`'s `item`: every item, then `other`.
+    pub note: Vec<String>,
+    /// `ask_owner`'s `item`: what the owner gives or decides, then `other`.
+    pub ask: Vec<String>,
+}
+
+/// The names `note_item` and `ask_owner` take for `c`.
+pub fn tool_items(c: &Checklist) -> ToolItems {
+    let other = || std::iter::once("other".to_string());
+    let note = c.items.iter().map(|i| i.id.clone()).chain(other()).collect();
+    let ask = c.items.iter().filter(|i| matches!(i.role, Role::Give | Role::Decide)).map(|i| i.id.clone()).chain(other()).collect();
+    ToolItems { note, ask }
+}
+
+/// The `note_item` declaration: `NON_BLOCKING`, answered `SILENT`
+/// ([note_item_response]).
+pub fn note_item_declaration(items: &ToolItems) -> Value {
+    json!({
+        "name": NOTE_ITEM,
+        "behavior": "NON_BLOCKING",
+        "description": EN_CHECKLIST_TOOL_NOTE.get(),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "item": { "type": "STRING", "enum": items.note },
+                "event": { "type": "STRING", "enum": NOTE_EVENTS },
+                "value": { "type": "STRING", "description": EN_CHECKLIST_TOOL_VALUE.get() },
+                "norm": { "type": "STRING", "description": EN_CHECKLIST_TOOL_NORM.get() },
+                "their_words": { "type": "STRING", "description": EN_CHECKLIST_TOOL_WORDS.get() }
+            },
+            "required": ["item", "event"]
+        }
+    })
+}
+
+/// `ask_owner`'s `item` parameter.
+pub fn ask_item_property(items: &ToolItems) -> Value {
+    json!({ "type": "STRING", "enum": items.ask, "description": EN_CHECKLIST_TOOL_ITEM.get() })
+}
+
+/// The answer to one `note_item` call: silent, the model says nothing for it.
+pub fn note_item_response(id: &str, response: Value) -> Value {
+    crate::gemini_live::tools::function_response(id, NOTE_ITEM, response, Some("SILENT"))
+}
+
+/// What the script names an item by: the spec's words for the model, else its id.
+struct Labels(Vec<(String, String)>);
+
+impl Labels {
+    fn of(c: &Checklist) -> Self {
+        let words = spec_of(&c.spec).and_then(spec).map(|r| r.items.into_iter().map(|i| (i.id, i.model)).collect()).unwrap_or_default();
+        Labels(words)
+    }
+
+    fn get(&self, id: &str) -> String {
+        match self.0.iter().find(|(i, m)| i == id && !m.trim().is_empty()) {
+            Some((_, m)) => crate::errands::prompt_safe(m, VALUE_MAX),
+            None => id.replace('_', " "),
+        }
+    }
+
+    /// The label with the item's name `ask_owner` takes.
+    fn named(&self, id: &str) -> String {
+        format!("{} ({id})", self.get(id))
+    }
+}
+
+/// The owner's value of `item` as the script writes it: their words, with the
+/// day and time read from them when those are not in the words.
+fn value_of(item: &ItemState, max: usize) -> Option<String> {
+    let owner = item.owner.as_ref()?;
+    let mut text = crate::errands::prompt_safe(&owner.text, max);
+    if text.is_empty() {
+        return None;
+    }
+    let read = owner.norm.get("local").and_then(Value::as_str).map(|l| l.replace('T', " "));
+    if let Some(read) = read.filter(|r| !text.contains(r.as_str())) {
+        text = format!("{text} ({read})");
+    }
+    if let Some(both) = owner.norm.get("candidates").and_then(Value::as_array) {
+        let both: Vec<&str> = both.iter().filter_map(Value::as_str).collect();
+        if !both.is_empty() {
+            text = format!("{text} ({})", both.join(" / "));
+        }
+    }
+    if let Some(range) = item.range.as_ref().map(|r| crate::errands::prompt_safe(&r.text, max)).filter(|r| !r.is_empty()) {
+        text = EN_CHECKLIST_RANGE.fill(&[("value", &text), ("range", &range)]);
+    }
+    Some(text)
+}
+
+fn is_commit(id: &str) -> bool {
+    matches!(id, "accepted" | "cancel_ok" | "held")
+}
+
+/// The lines of the block, each kept apart so the long ones can go first.
+struct Parts {
+    agree: Vec<String>,
+    give: Vec<String>,
+    /// Given details asked only when they ask: cut before what must stay.
+    give_if_asked: Vec<String>,
+    on_ask: Vec<String>,
+    not_given: Vec<String>,
+    decide: Vec<String>,
+    decided: Vec<String>,
+    learn: Vec<String>,
+    worth: Vec<String>,
+}
+
+fn parts(c: &Checklist, labels: &Labels, max: usize) -> Parts {
+    let mut p = Parts {
+        agree: Vec::new(),
+        give: Vec::new(),
+        give_if_asked: Vec::new(),
+        on_ask: Vec::new(),
+        not_given: Vec::new(),
+        decide: Vec::new(),
+        decided: Vec::new(),
+        learn: Vec::new(),
+        worth: Vec::new(),
+    };
+    for item in &c.items {
+        let label = labels.get(&item.id);
+        match item.role {
+            Role::Request => match value_of(item, max) {
+                Some(v) => p.agree.push(format!("{label}: {v}")),
+                None if matches!(item.need, Need::BeforeDial | Need::Required) => p.agree.push(label),
+                None => {}
+            },
+            Role::Give if item.id == "id_number" && item.owner.is_some() => p.on_ask.push(labels.named(&item.id)),
+            Role::Give => match value_of(item, max) {
+                Some(v) if matches!(item.need, Need::IfAsked | Need::Optional) => p.give_if_asked.push(format!("{label}: {v}")),
+                Some(v) => p.give.push(format!("{label}: {v}")),
+                None => p.not_given.push(labels.named(&item.id)),
+            },
+            Role::Decide => match value_of(item, max) {
+                Some(v) => p.decided.push(format!("{label}: {v}")),
+                None => p.decide.push(labels.named(&item.id)),
+            },
+            Role::Get if is_commit(&item.id) => {}
+            Role::Get if item.need == Need::Optional => p.worth.push(label),
+            Role::Get => p.learn.push(label),
+        }
+    }
+    if p.agree.is_empty() {
+        if let Some(commit) = c.commit_item() {
+            p.agree.push(labels.get(commit));
+        }
+    }
+    p
+}
+
+/// How much of the block is cut to fit [BLOCK_MAX].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Nothing,
+    Worth,
+    WorthAndIfAsked,
+}
+
+fn render(p: &Parts, s: &ScriptCtx<'_>, cut: Cut) -> String {
+    let owner = s.owner;
+    let mut out = EN_CHECKLIST_HEAD.get().to_string();
+    let mut line = |text: &crate::prompt_book::Text, items: &[String]| {
+        if !items.is_empty() {
+            out.push('\n');
+            out.push_str(&text.fill(&[("owner", &owner), ("items", &items.join("; "))]));
+        }
+    };
+    line(&EN_CHECKLIST_AGREE, &p.agree);
+    let mut give = p.give.clone();
+    if cut != Cut::WorthAndIfAsked {
+        give.extend(p.give_if_asked.iter().cloned());
+    }
+    line(if s.as_owner { &EN_CHECKLIST_GIVE_OWNER } else { &EN_CHECKLIST_GIVE }, &give);
+    line(&EN_CHECKLIST_ON_ASK, &p.on_ask);
+    line(if s.as_owner { &EN_CHECKLIST_NOT_GIVEN_OWNER } else { &EN_CHECKLIST_NOT_GIVEN }, &p.not_given);
+    line(if s.as_owner { &EN_CHECKLIST_DECIDE_OWNER } else { &EN_CHECKLIST_DECIDE }, &p.decide);
+    line(&EN_CHECKLIST_DECIDED, &p.decided);
+    line(&EN_CHECKLIST_LEARN, &p.learn);
+    if cut == Cut::Nothing {
+        line(&EN_CHECKLIST_WORTH, &p.worth);
+    }
+    out.push('\n');
+    out.push_str(&EN_CHECKLIST_NOTE_RULE.get());
+    out
+}
+
+/// The `[CHECKLIST]` part, at most [BLOCK_MAX] characters before its fixed
+/// rules: what they may offer goes first, then the details the owner gave
+/// that are said only when asked, then long values are shortened. What they
+/// must agree to, what the owner did not give and what only the owner decides
+/// always stay.
+pub fn prompt_block(c: &Checklist, s: &ScriptCtx<'_>) -> String {
+    let labels = Labels::of(c);
+    let mut block = String::new();
+    'fit: for max in [VALUE_MAX, VALUE_MAX / 2, VALUE_MAX / 4] {
+        let p = parts(c, &labels, max);
+        for cut in [Cut::Nothing, Cut::Worth, Cut::WorthAndIfAsked] {
+            if max < VALUE_MAX && cut != Cut::WorthAndIfAsked {
+                continue;
+            }
+            block = render(&p, s, cut);
+            if block.chars().count() <= BLOCK_MAX {
+                break 'fit;
+            }
+        }
+    }
+    let owner = s.owner;
+    let get_back = s.get_back;
+    block.push('\n');
+    block.push_str(&crate::errands::EN_ERRANDS_DETAILS_RULE.fill(&[("owner", &owner), ("get_back", &get_back)]));
+    block.push('\n');
+    block.push_str(&crate::errands::EN_ERRANDS_THEIR_SIDE.get());
+    block
+}
+
+/// Settled: confirmed, or (for what they only need to say) heard.
+fn settled(item: &ItemState, heard_is_enough: bool) -> bool {
+    matches!(item.state, State::Confirmed | State::Declined) || (heard_is_enough && item.state == State::Heard)
+}
+
+/// What the spec still needs from them, by label: the requests of a plan
+/// they have not settled (or its yes, with no request), and what they only
+/// need to say and have not said.
+fn unsettled(c: &Checklist, labels: &Labels) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let or_heard = c.done.or_heard.iter().any(|id| c.item(id).is_some_and(|i| settled(i, true)));
+    let commit_open = c.commit_item().and_then(|id| c.item(id)).is_some_and(|i| !settled(i, false));
+    if !c.done.accept.is_empty() && commit_open && !or_heard {
+        let mut ids: Vec<&str> = Vec::new();
+        for id in c.done.accept.iter().flatten() {
+            if c.item(id).is_some_and(|i| i.role == Role::Request && !settled(i, false)) && !ids.contains(&id.as_str()) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            ids.extend(c.commit_item());
+        }
+        out.extend(ids.into_iter().map(|id| labels.get(id)));
+    }
+    for id in &c.done.heard {
+        if c.item(id).is_some_and(|i| !settled(i, true)) {
+            let label = labels.get(id);
+            if !out.contains(&label) {
+                out.push(label);
+            }
+        }
+    }
+    out
+}
+
+/// The note when the AI starts to close with something still open (plan
+/// §5.7), or None when nothing is.
+pub fn before_bye(c: &Checklist) -> Option<String> {
+    let open = unsettled(c, &Labels::of(c));
+    if open.is_empty() {
+        return None;
+    }
+    Some(EN_CHECKLIST_BEFORE_BYE.fill(&[("items", &open.join("; ")), ("call_language", &crate::errands::CALL_LANGUAGE)]))
+}
+
+/// Where the checklist stands, for the note after the connection switched
+/// (plan §5.8). None when there is nothing to say.
+pub fn status_note(c: &Checklist) -> Option<String> {
+    let labels = Labels::of(c);
+    let done: Vec<String> = c.items.iter().filter(|i| i.state == State::Confirmed && !is_commit(&i.id)).map(|i| labels.get(&i.id)).collect();
+    let open = unsettled(c, &labels);
+    if done.is_empty() && open.is_empty() {
+        return None;
+    }
+    let none = EN_CHECKLIST_NONE.get();
+    let list = |v: &[String]| if v.is_empty() { none.to_string() } else { v.join("; ") };
+    Some(EN_CHECKLIST_STATUS.fill(&[("settled", &list(&done)), ("open", &list(&open))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::errands::checklist::{build, OwnerFacts, SpecId, Val};
+    use crate::locale::Lang;
+    use std::collections::BTreeMap;
+
+    fn ctx(as_owner: bool) -> ScriptCtx<'static> {
+        ScriptCtx { owner: "Wang", as_owner, get_back: "that Wang will get back to them" }
+    }
+
+    fn val(text: &str, norm: Value) -> Val {
+        Val { text: text.into(), norm }
+    }
+
+    fn book() -> Checklist {
+        let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "book" }).expect("restaurant.book"));
+        c.item_mut("time").unwrap().set_owner(val("明天 19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
+        c.item_mut("time").unwrap().range = Some(val("19:00-20:00", json!({"from": "19:00", "to": "20:00"})));
+        c.item_mut("party").unwrap().set_owner(val("2", json!({"adults": 2})), "task");
+        c.item_mut("name").unwrap().set_owner(val("Wang", json!({"text": "Wang"})), "task");
+        c.item_mut("phone").unwrap().set_owner(val("0912345678", json!("+886912345678")), "answers");
+        c
+    }
+
+    fn head(block: &str) -> &str {
+        let rule = crate::errands::EN_ERRANDS_DETAILS_RULE.get();
+        let cut = rule.split('{').next().unwrap_or("").to_string();
+        block[..block.find(&cut).unwrap_or(block.len())].trim_end()
+    }
+
+    #[test]
+    fn checklist_prompt_block_names_every_part() {
+        let block = prompt_block(&book(), &ctx(false));
+        assert!(block.starts_with("[CHECKLIST]"), "{block}");
+        assert!(block.contains("明天 19:00 (2026-12-16 19:00)"), "{block}");
+        assert!(block.contains("19:00-20:00"), "{block}");
+        assert!(block.contains("0912345678"), "the owner's number is there to say: {block}");
+        assert!(block.contains("(allergy)"), "{block}");
+        assert!(block.contains("(deposit)"), "{block}");
+        assert!(block.contains("note_item"), "{block}");
+        assert!(block.contains("[THEIR SIDE]"), "{block}");
+        assert!(!block.contains("{owner}") && !block.contains("{items}"), "{block}");
+        assert!(head(&block).chars().count() <= BLOCK_MAX);
+        let mine = prompt_block(&book(), &ctx(true));
+        assert!(mine.contains("Your details"), "{mine}");
+        assert_ne!(mine, block);
+    }
+
+    /// Every spec the pack has, both identities, with long values: within the
+    /// length, and what must stay stays.
+    #[test]
+    fn checklist_prompt_block_fits_and_keeps_what_must_stay() {
+        let long = "x".repeat(300);
+        let mut checked = 0;
+        for (place, action) in bageo_packs::errand_spec::spec_ids() {
+            let Some(r) = spec(SpecId { place, action }) else { continue };
+            for fill in [false, true] {
+                let mut c = Checklist::from_spec(&r);
+                if fill {
+                    for item in c.items.iter_mut().filter(|i| i.role != Role::Get && i.id != "id_number") {
+                        if item.id.len() % 2 == 0 {
+                            item.set_owner(val(&long, Value::Null), "answers");
+                        }
+                    }
+                }
+                for as_owner in [false, true] {
+                    let block = prompt_block(&c, &ctx(as_owner));
+                    let top = head(&block);
+                    assert!(top.chars().count() <= BLOCK_MAX, "{place}.{action}: {}", top.chars().count());
+                    let labels = Labels::of(&c);
+                    for item in &c.items {
+                        let must = match item.role {
+                            Role::Request => item.owner.is_some() || matches!(item.need, Need::BeforeDial | Need::Required),
+                            Role::Give | Role::Decide => item.owner.is_none(),
+                            Role::Get => false,
+                        };
+                        if must {
+                            assert!(top.contains(&labels.get(&item.id)), "{place}.{action} {}: {top}", item.id);
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 4, "{checked}");
+    }
+
+    /// The whole script: [LOCAL WAYS] stays, the old details list goes, six
+    /// languages and both identities.
+    #[test]
+    fn checklist_prompt_script_keeps_local_ways() {
+        let c = book();
+        for lang in [Lang::ZhTw, Lang::En, Lang::Ja, Lang::Es, Lang::Ko, Lang::De] {
+            for identity in ["assistant", "owner"] {
+                let script = crate::errands::script_with_checklist_for_test(lang, identity, &c);
+                assert!(script.contains("[CHECKLIST]"), "{lang:?} {identity}");
+                assert!(script.contains("[LOCAL WAYS]"), "{lang:?} {identity}");
+                assert!(!script.contains("[AUTHORIZED DETAILS]"), "{lang:?} {identity}");
+                assert_eq!(script.matches("[THEIR SIDE]").count(), 1, "{lang:?} {identity}");
+            }
+        }
+    }
+
+    /// An identity document number goes in only by name: the AI asks for it.
+    #[test]
+    fn checklist_prompt_keeps_the_id_number_out() {
+        let r = spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = Checklist::from_spec(&r);
+        c.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "answers");
+        c.item_mut("birth_date").unwrap().set_owner(val("1990-01-02", json!("1990-01-02")), "answers");
+        let block = prompt_block(&c, &ctx(false));
+        assert!(!block.contains("SYNTH-ID-9K2"), "{block}");
+        assert!(block.contains("(id_number)"), "{block}");
+        assert!(block.contains("1990-01-02"), "a birth date given for this errand is said when asked: {block}");
+    }
+
+    #[test]
+    fn checklist_prompt_tool_items_and_declaration() {
+        let c = book();
+        let items = tool_items(&c);
+        assert_eq!(items.note.last().map(String::as_str), Some("other"));
+        assert!(items.note.iter().any(|i| i == "accepted") && items.note.iter().any(|i| i == "time"));
+        assert!(items.ask.iter().any(|i| i == "allergy") && items.ask.iter().any(|i| i == "deposit"));
+        assert!(!items.ask.iter().any(|i| i == "time" || i == "accepted"));
+        let d = note_item_declaration(&items);
+        assert_eq!(d["name"], NOTE_ITEM);
+        assert_eq!(d["behavior"], "NON_BLOCKING");
+        assert_eq!(d["parameters"]["required"], json!(["item", "event"]));
+        assert_eq!(d["parameters"]["properties"]["item"]["enum"], json!(items.note));
+        assert!(!d["description"].as_str().unwrap_or("").is_empty());
+        let r = note_item_response("n1", json!({"ok": true}));
+        assert_eq!(r["toolResponse"]["functionResponses"][0]["scheduling"], "SILENT");
+        assert_eq!(r["toolResponse"]["functionResponses"][0]["name"], NOTE_ITEM);
+    }
+
+    #[test]
+    fn checklist_prompt_status_and_before_bye() {
+        let mut c = book();
+        let bye = before_bye(&c).expect("nothing settled");
+        assert!(bye.contains("the day and time") && bye.contains("how many people"), "{bye}");
+        assert!(bye.starts_with("[System note"), "{bye}");
+        let status = status_note(&c).unwrap();
+        assert!(status.contains("the day and time"), "{status}");
+        for id in ["time", "party"] {
+            c.item_mut(id).unwrap().state = State::Confirmed;
+        }
+        c.item_mut("accepted").unwrap().state = State::Confirmed;
+        assert_eq!(before_bye(&c), None);
+        let status = status_note(&c).unwrap();
+        assert!(status.contains("the day and time"), "{status}");
+        assert!(status.contains(&EN_CHECKLIST_NONE.get().to_string()), "{status}");
+        // They said no: settled too.
+        let mut no = book();
+        no.item_mut("accepted").unwrap().state = State::Declined;
+        assert_eq!(before_bye(&no), None);
+    }
+
+    /// The snapshot made before the dial reads the same way.
+    #[test]
+    fn checklist_prompt_from_a_built_snapshot() {
+        let clock = crate::errands::CallClock::for_number("+886223456789", "tw");
+        let answers: BTreeMap<String, String> = [("phone".to_string(), "0912345678".to_string())].into();
+        let c = build(
+            SpecId { place: "restaurant", action: "book" },
+            None,
+            "明天晚上七點兩位",
+            &answers,
+            &BTreeMap::new(),
+            &OwnerFacts { name: "Wang" },
+            &clock,
+            "+886223456789",
+            "tw",
+            Lang::ZhTw,
+            None,
+        )
+        .expect("restaurant.book");
+        let block = prompt_block(&c, &ctx(false));
+        assert!(block.contains("0912345678"), "{block}");
+        assert!(head(&block).chars().count() <= BLOCK_MAX);
+    }
+}

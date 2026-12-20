@@ -2214,7 +2214,7 @@ const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
 fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         match tools::declare(
-            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None },
+            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None, errand_items: None },
             non_blocking,
             explicit_blocking,
         ) {
@@ -2232,10 +2232,16 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 /// blocking: the AI settles nothing while the owner is asked). `as_owner`: it
 /// speaks as the owner.
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
+    with_errand_tools_items(setup, explicit_blocking, as_owner, false, None);
+}
+
+/// [`with_errand_tools`] for an errand with a checklist (`items`): `note_item`
+/// too when `non_blocking` ([`crate::errands::tool_declarations_with`]).
+fn with_errand_tools_items(setup: &mut Value, explicit_blocking: bool, as_owner: bool, non_blocking: bool, items: Option<&crate::errands::ToolItems>) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         if let Some(v) = tools::declare(
-            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner) },
-            false,
+            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner), errand_items: items.cloned() },
+            non_blocking,
             explicit_blocking,
         ) {
             s.insert("tools".into(), v);
@@ -6028,6 +6034,8 @@ pub async fn run_session(
     let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
     let errand_lang = errand.as_ref().map(|h| h.script_lang()).unwrap_or_else(crate::locale::current);
+    // An errand with a checklist: note_item, and ask_owner's item (plan §5.2).
+    let errand_items = errand.as_ref().and_then(|h| h.tool_items());
     // A late or incomplete media hello must not change the language of an
     // already written script. Older hooks can still use the media plan.
     let lang_plan = errand.as_ref().and_then(|h| h.script_plan.clone()).unwrap_or(lang_plan);
@@ -6211,15 +6219,17 @@ pub async fn run_session(
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
         if errand.is_some() {
-            with_errand_tools(&mut setup, explicit_blocking, errand_as_owner);
+            with_errand_tools_items(&mut setup, explicit_blocking, errand_as_owner, non_blocking, errand_items.as_ref());
         }
         setup
     };
     // Appointments: propose_appointment goes NON_BLOCKING unless the API refused
     // that before; a setup that fails with it is sent once more without it.
     // end_call too goes NON_BLOCKING (its closing line is not held up), and
-    // without end_call when a setup with it is refused.
-    let mut non_blocking = (appt.is_some() || end_call_on) && !NON_BLOCKING_REFUSED[fam.idx()].load(Ordering::Relaxed);
+    // without end_call when a setup with it is refused. An errand's checklist
+    // declares note_item NON_BLOCKING; refused, the setup goes again without it.
+    let mut non_blocking =
+        (appt.is_some() || end_call_on || errand_items.is_some()) && !NON_BLOCKING_REFUSED[fam.idx()].load(Ordering::Relaxed);
     let mut end_call_tool = end_call_on;
     let mut debug_raw_left = debug_raw_budget();
     // Every key tried takes no longer, together, than one key could.
@@ -7016,6 +7026,11 @@ pub async fn run_session(
     let mut errand_queue = false;
     let mut errand_queue_wait = Duration::ZERO;
     let mut errand_queue_time = ErrandQueueTime::default();
+    // An errand's checklist: the AI started to close with something open; the
+    // note that has it ask once more goes when its turn is over (plan §5.7).
+    let mut checklist_bye_note: Option<String> = None;
+    // The turn count when that note went: its answer does not arm the goodbye.
+    let mut checklist_bye_hold: Option<u64> = None;
     // Testing only: rotate once after N s so it is testable without ~8 min.
     let test_rotate_after: Option<u64> = std::env::var("GEMINI_TEST_ROTATE_AFTER_SECS")
         .ok()
@@ -7284,6 +7299,9 @@ pub async fn run_session(
                     wrap_force_secs = wrap_force_secs.saturating_sub(back);
                     max_secs = max_secs.saturating_sub(back);
                     e.note_menu(false);
+                    if errand_vm_at.is_none() {
+                        e.checklist_menu(false);
+                    }
                     info!("Errand call: the AI talks after the voice menu (a person came on) serial={serial} cap_s={max_secs}");
                 } else if errand_queue {
                     if t0.elapsed() >= errand_queue_wait {
@@ -7590,8 +7608,13 @@ pub async fn run_session(
                     .as_ref()
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
                     .map(|t| {
-                        if errand.is_some() {
-                            history_turns_noted(&t, LIVE_HISTORY_MAX_CHARS, crate::errands::history_note())
+                        if let Some(e) = &errand {
+                            // Where the checklist stands goes with the note (plan §5.8).
+                            let note = match e.checklist_status() {
+                                Some(status) => format!("{} {status}", crate::errands::history_note()),
+                                None => crate::errands::history_note(),
+                            };
+                            history_turns_noted(&t, LIVE_HISTORY_MAX_CHARS, note)
                         } else {
                             history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect, note_lang, cantonese, lang_plan.region)
                         }
@@ -9068,14 +9091,15 @@ pub async fn run_session(
                                 // its answer (no audio meanwhile); each runs on its own task.
                                 let tool_calls = crate::appointments::parse_tool_calls(&v);
                                 if !tool_calls.is_empty() {
-                                    if errand.is_some() {
+                                    // A checklist note is silent: the turn goes on as it was.
+                                    if errand.is_some() && tool_calls.iter().any(|c| c.name != crate::errands::NOTE_ITEM) {
                                         repeat_guard.clear();
                                     }
                                     let now = tokio::time::Instant::now();
                                     last_activity_at = now;
                                     for call in tool_calls {
                                         tool_seq += 1;
-                                        if call.name != crate::end_call::NAME {
+                                        if call.name != crate::end_call::NAME && call.name != crate::errands::NOTE_ITEM {
                                             last_tool_turn = Some(turns_done);
                                         }
                                         let key = if call.id.is_empty() {
@@ -9141,6 +9165,24 @@ pub async fn run_session(
                                                 warn!("end_call toolResponse send failed serial={serial}: {e:#}");
                                             }
                                             continue;
+                                        }
+                                        // An errand's checklist note: answered here at once,
+                                        // SILENT, never in tool_open (nothing waits on it).
+                                        if call.name == crate::errands::NOTE_ITEM {
+                                            if let Some(e) = errand.as_ref().filter(|e| e.checklist_on()) {
+                                                let response = e.checklist_note(&call.args);
+                                                if let Err(err) = send_text_before_deadline(
+                                                    &mut sink,
+                                                    crate::errands::note_item_response(&call.id, response).to_string(),
+                                                    now + API_SEND_TIMEOUT,
+                                                    "gemini note_item toolResponse send",
+                                                )
+                                                .await
+                                                {
+                                                    warn!("Gemini Live note_item toolResponse send failed serial={serial}: {err:#}");
+                                                }
+                                                continue;
+                                            }
                                         }
                                         // An errand: ask_owner, answered on its own task (the
                                         // owner may take up to ASK_WAIT).
@@ -9703,6 +9745,37 @@ pub async fn run_session(
                                         if closing && stall_on && !wrap_up_sent {
                                             continue;
                                         }
+                                        // An errand's checklist with something still open and
+                                        // they have not said goodbye: not armed; the AI is told
+                                        // once to ask again when its turn is over (plan §5.7).
+                                        if closing && !goodbye_pending && !wrap_up_sent && caller_had_voice {
+                                            // The turn the note answers is not a goodbye either.
+                                            if checklist_bye_note.is_some() || checklist_bye_hold.is_some_and(|t| turns_done <= t) {
+                                                continue;
+                                            }
+                                            let note = errand.as_ref().and_then(|e| e.checklist_before_bye(bye_from_caller || caller_end_signal));
+                                            if let Some(note) = note {
+                                                info!("Errand checklist: the AI closes with something still open serial={serial} — it asks once more");
+                                                if ai_turn_open || model_generating {
+                                                    checklist_bye_note = Some(note);
+                                                } else {
+                                                    checklist_bye_hold = Some(turns_done);
+                                                    model_turn_pending = true;
+                                                    reply_clock.disarm();
+                                                    if let Err(e) = send_text_before_deadline(
+                                                        &mut sink,
+                                                        note,
+                                                        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                                                        "gemini errand checklist before-bye send",
+                                                    )
+                                                    .await
+                                                    {
+                                                        warn!("Gemini Live errand checklist before-bye send failed serial={serial}: {e:#}");
+                                                    }
+                                                }
+                                                continue;
+                                            }
+                                        }
                                         if closing && (caller_had_voice || wrap_up_sent) {
                                             if !goodbye_pending {
                                                 info!(
@@ -9884,6 +9957,7 @@ pub async fn run_session(
                                             errand_menu_since = Some(tokio::time::Instant::now());
                                             errand_menu_chunks = audio_chunks_out;
                                             e.note_menu(true);
+                                            e.checklist_menu(true);
                                             info!(
                                                 "Errand call: voice menu serial={serial} — the AI waits up to {}s for a person",
                                                 crate::errands::MENU_WAIT.as_secs()
@@ -9907,6 +9981,7 @@ pub async fn run_session(
                                         if errand_carrier.is_none() && !errand_voicemail && recording_may_end && e.redial() {
                                             if crate::errands::voicemail_message(&in_tx_window) {
                                                 errand_voicemail = true;
+                                                e.checklist_menu(true);
                                             } else if crate::errands::busy_message(&in_tx_window) {
                                                 errand_carrier = Some(in_tx_window.clone());
                                             }
@@ -9919,6 +9994,7 @@ pub async fn run_session(
                                             && crate::errands::voicemail_message(&in_tx_window)
                                         {
                                             errand_vm_at = Some(if ai_mid_turn { AFTER_THIS_TURN } else { audio_chunks_out });
+                                            e.checklist_menu(true);
                                             info!("Errand call: voicemail greeting serial={serial} — the line closes once the AI's message is over");
                                         }
                                         // …while a queue's recording keeps it on the line: its
@@ -9940,6 +10016,7 @@ pub async fn run_session(
                                             errand_queue = true;
                                             errand_queue_wait = e.queue_wait();
                                             e.note_menu(false);
+                                            e.checklist_menu(true);
                                             errand_menu_since = Some(tokio::time::Instant::now());
                                             errand_menu_chunks = if ai_mid_turn { AFTER_THIS_TURN } else { audio_chunks_out };
                                             let wait = errand_queue_wait.as_secs();
@@ -10755,6 +10832,27 @@ pub async fn run_session(
                                         }
                                         if errand_vm_at == Some(AFTER_THIS_TURN) {
                                             errand_vm_at = Some(audio_chunks_out);
+                                        }
+                                    }
+                                    // The checklist reads the turns so far: theirs before
+                                    // this answer is over (plan §5.2).
+                                    if let Some(e) = &errand {
+                                        e.checklist_their_turn();
+                                    }
+                                    if let Some(note) = checklist_bye_note.take() {
+                                        checklist_bye_hold = Some(turns_done);
+                                        model_turn_pending = true;
+                                        reply_clock.disarm();
+                                        match send_text_before_deadline(
+                                            &mut sink,
+                                            note,
+                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                                            "gemini errand checklist before-bye send",
+                                        )
+                                        .await
+                                        {
+                                            Ok(()) => info!("Gemini Live errand checklist: asked once more before goodbye serial={serial}"),
+                                            Err(e) => warn!("Gemini Live errand checklist before-bye send failed serial={serial}: {e:#}"),
                                         }
                                     }
                                     store_turn_text.clear();
@@ -12930,7 +13028,15 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
     if hung_up && !ctx.ws_dead && crate::caller_tail::recent(ctx.last_caller_voice_at, ctx.activity_open) {
         let t0 = tokio::time::Instant::now();
         let ended = end_caller_audio(ctx.sink, ctx.uplink_buf, ctx.server_vad, ctx.activity_open).await;
+        let mark = ctx.transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| g.len()));
         let got = read_last_words(ctx.stream, ctx.transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+        // An errand's checklist reads those last words too.
+        if let (Some(e), Some(mark)) = (ctx.errand.filter(|e| e.checklist_on()), mark) {
+            let late = ctx.transcript_out.as_ref().and_then(|b| b.lock().ok().and_then(|g| g.get(mark..).map(str::to_string))).unwrap_or_default();
+            for piece in late.lines().filter_map(|l| l.strip_prefix("對方：")) {
+                e.caption(true, piece);
+            }
+        }
         info!(
             "Gemini Live read on for the caller's last words after hangup serial={serial} pieces={} why={} turn_end_sent={ended} waited_ms={}",
             got.pieces,
@@ -12956,6 +13062,8 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
     // An errand's question still waiting for the owner is not answered now.
     if let Some(e) = ctx.errand {
         e.end_questions();
+        // Every word of the attempt is in: the checklist reads it once more.
+        e.checklist_settle();
     }
     // A function call may still be writing to the calendar: let it finish (at
     // most TOOL_WAIT) so the end of the call sees the event it wrote.
