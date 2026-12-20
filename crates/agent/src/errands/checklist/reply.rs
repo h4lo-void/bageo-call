@@ -7,7 +7,8 @@
 //! lines follow the question order and are not reshuffled. What does not fit
 //! stays in [Filled::left_over] and is not written into a missing item: a note
 //! does not clear a required question. The chat never takes an address, a
-//! birthday or an id number: nothing here reads them.
+//! birthday or an id number: those are cut out of the reply before anything
+//! else reads it, and only their kind is kept ([Filled::private]).
 //!
 //! A value is the words the owner wrote for it, cut from the line as one run of
 //! neighbouring words ("明天 晚上 7點", "오후 7시", "7:00 pm", "2 people"). Words
@@ -31,6 +32,10 @@ pub struct Filled {
     pub extra: BTreeMap<String, String>,
     /// Words that fit no item. A note. It does not fill a missing item.
     pub left_over: String,
+    /// The kinds of private value the reply held (`address`, `birth_date`,
+    /// `id_number`), in the order written. Their words were dropped: they are in
+    /// no answer, no detail and no note.
+    pub private: Vec<String>,
 }
 
 /// An item the card named, under the label the owner saw.
@@ -52,11 +57,18 @@ const SEPARATORS: &[char] = &[',', '，', '、', ';', '；', '。', '!', '！', 
 /// The most words a value starts from, and the most it grows to.
 const CORE_MAX: usize = 3;
 const SPAN_MAX: usize = 5;
+/// Words that join a day to its time and change nothing by themselves. A value
+/// grows past at most [LINK_MAX] of them.
+const LINKING: &[&str] = &["at", "on", "around", "by", "a", "las", "la", "à", "vers", "um", "gegen", "às", "as", "ao", "por", "volta", "de", "del", "le"];
+const LINK_MAX: usize = 2;
 
 /// Fill `missing` (item ids, in the order the card asked) from `text`.
 pub fn parse_reply(text: &str, missing: &[String], lang: Lang) -> Filled {
-    parse_at(text, missing, &[], lang, &default_dest())
+    parse_reply_for(text, missing, &[], &[], &[], lang, DEFAULT_NUMBER, DEFAULT_HOME)
 }
+
+const DEFAULT_NUMBER: &str = "+886212345678";
+const DEFAULT_HOME: &str = "tw";
 
 /// [parse_reply] with clock choices, the called number's clock, the labels of
 /// the items asked and the details the card offered. Those are taken when
@@ -77,42 +89,58 @@ pub fn parse_reply_for(
     let clock = crate::errands::CallClock::for_number(number, home);
     let dest = Destination::from_clock(&clock, number, home);
     let text = without_markers(text);
+    let bounds: Vec<&str> = asked.iter().chain(optional).map(|o| o.label.trim()).filter(|l| !l.is_empty()).collect();
+    let (text, private) = drop_private(&text, &bounds, lang);
     let wanted = wanted_of(missing, choices);
     let cut_here = |tail: &str| finds_structured(tail, &wanted, lang, &dest);
+    let starts_here = |tail: &str| starts_structured(tail, &wanted, lang, &dest);
     let accept_named = |id: &str, value: &str| match type_of(id) {
         Some(ty) if structured(ty) => fits(ty, value, lang, &dest),
         Some(_) => !value.trim().is_empty(),
         None => false,
     };
-    let (rest, named) = take_labeled(&text, asked, &cut_here, &accept_named);
-    let (rest, extra) = take_labeled(&rest, optional, &cut_here, &|_, _| true);
+    let (rest, named, extra) = take_labeled(&text, asked, optional, &Cuts { at_mark: &cut_here, at_space: &starts_here }, &accept_named);
     let still: Vec<String> = missing.iter().filter(|id| !named.contains_key(*id)).cloned().collect();
     let mut filled = parse_at(&rest, &still, choices, lang, &dest);
     filled.answers.extend(named);
     filled.extra = extra;
+    filled.private = private;
     filled
 }
 
-/// Lines, or the tail of a line, written as `label: detail`. What comes before a
-/// label stays in the reply. The detail ends at the next label, or at a clause
-/// mark when what follows it reads as an answer (`cut_here`). A label with
-/// nothing after it is dropped.
+/// Where a labelled detail may end early: at a clause mark when what follows
+/// reads as an answer anywhere in it, at a space when what follows starts with one.
+struct Cuts<'a> {
+    at_mark: &'a dyn Fn(&str) -> bool,
+    at_space: &'a dyn Fn(&str) -> bool,
+}
+
+/// Lines, or the tail of a line, written as `label: detail`, for the items asked
+/// (`asked`, to the first map) and the details offered (`optional`, to the
+/// second), read in one pass so one label never swallows the next. What comes
+/// before a label stays in the reply. The detail ends at the next label, or
+/// where what follows reads as an answer ([Cuts]). A label with nothing after
+/// it is dropped.
 fn take_labeled(
     text: &str,
-    offered: &[Offered],
-    cut_here: &dyn Fn(&str) -> bool,
+    asked: &[Offered],
+    optional: &[Offered],
+    cuts: &Cuts,
     accept: &dyn Fn(&str, &str) -> bool,
-) -> (String, BTreeMap<String, String>) {
-    let mut found = BTreeMap::new();
-    let mut labels: Vec<&Offered> = offered.iter().filter(|o| !o.label.trim().is_empty()).collect();
+) -> (String, BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut named = BTreeMap::new();
+    let mut extra = BTreeMap::new();
+    let mut labels: Vec<(&Offered, bool)> =
+        asked.iter().map(|o| (o, false)).chain(optional.iter().map(|o| (o, true))).filter(|(o, _)| !o.label.trim().is_empty()).collect();
     if labels.is_empty() {
-        return (text.to_string(), found);
+        return (text.to_string(), named, extra);
     }
-    labels.sort_by_key(|o| std::cmp::Reverse(o.label.trim().chars().count()));
+    labels.sort_by_key(|(o, _)| std::cmp::Reverse(o.label.trim().chars().count()));
+    let words: Vec<&str> = labels.iter().map(|(o, _)| o.label.trim()).collect();
     let edge = |c: char| c.is_whitespace() || SEPARATORS.contains(&c);
     let mut kept: Vec<String> = Vec::new();
     for line in text.lines() {
-        let hits = label_hits(line, &labels);
+        let hits = label_hits(line, &words);
         let Some(first) = hits.first() else {
             kept.push(line.to_string());
             continue;
@@ -122,16 +150,22 @@ fn take_labeled(
         if !before.is_empty() {
             pieces.push(before.to_string());
         }
-        for (k, (start, value_at, o)) in hits.iter().enumerate() {
+        for (k, (start, value_at, which)) in hits.iter().enumerate() {
+            let (o, more) = labels[*which];
             let stop = hits.get(k + 1).map_or(line.len(), |h| h.0);
-            let (value, tail) = split_value(&line[*value_at..stop], cut_here);
+            // A structured item asked by its label ("時間：明天 晚上 7點") keeps its spaces.
+            let spaced = more || type_of(&o.id).is_none_or(|ty| !structured(ty));
+            let (value, tail) = split_value(&line[*value_at..stop], cuts, spaced);
             let value = value.trim_matches(edge);
             if !value.is_empty() {
-                if !accept(&o.id, value) {
+                if more {
+                    extra.entry(o.id.clone()).or_insert_with(|| value.to_string());
+                } else if accept(&o.id, value) {
+                    named.entry(o.id.clone()).or_insert_with(|| value.to_string());
+                } else {
                     pieces.push(line[*start..stop].trim().to_string());
                     continue;
                 }
-                found.entry(o.id.clone()).or_insert_with(|| value.to_string());
             }
             let tail = tail.trim_matches(edge);
             if !tail.is_empty() {
@@ -143,24 +177,33 @@ fn take_labeled(
             kept.push(joined);
         }
     }
-    (kept.join("\n"), found)
+    (kept.join("\n"), named, extra)
+}
+
+/// A letter of a script with upper and lower case: words of those scripts are
+/// cut at spaces, so a label is never found inside one.
+fn cased(c: char) -> bool {
+    c.is_lowercase() || c.is_uppercase()
+}
+
+fn inside_word(prev: Option<char>, ch: char) -> bool {
+    prev.is_some_and(|p| cased(p) || p.is_ascii_digit()) && cased(ch)
 }
 
 /// Every `label:` in `line`, left to right: where it starts, where its detail
-/// starts, and which one it is. A label inside a word is not one.
-fn label_hits<'a>(line: &str, labels: &[&'a Offered]) -> Vec<(usize, usize, &'a Offered)> {
+/// starts, and which label it is (an index into `labels`). A label inside a
+/// word is not one.
+fn label_hits(line: &str, labels: &[&str]) -> Vec<(usize, usize, usize)> {
     let idx: Vec<(usize, char)> = line.char_indices().collect();
-    let cased = |c: char| c.is_lowercase() || c.is_uppercase();
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
     let mut k = 0;
     while k < idx.len() {
         let (start, ch) = idx[k];
-        let inside_word = prev.is_some_and(|p| cased(p) || p.is_ascii_digit()) && cased(ch);
-        if !inside_word {
-            if let Some((o, used)) = labels.iter().find_map(|o| after_label(&line[start..], o.label.trim()).map(|n| (*o, n))) {
+        if !inside_word(prev, ch) {
+            if let Some((which, used)) = labels.iter().enumerate().find_map(|(n, l)| after_label(&line[start..], l).map(|used| (n, used))) {
                 let end = start + used;
-                out.push((start, end, o));
+                out.push((start, end, which));
                 while k < idx.len() && idx[k].0 < end {
                     prev = Some(idx[k].1);
                     k += 1;
@@ -175,17 +218,262 @@ fn label_hits<'a>(line: &str, labels: &[&'a Offered]) -> Vec<(usize, usize, &'a 
 }
 
 /// A detail and what follows it: cut at the first clause mark whose tail reads
-/// as an answer, else the whole region is the detail ("peanuts, shellfish").
-fn split_value<'a>(region: &'a str, cut_here: &dyn Fn(&str) -> bool) -> (&'a str, &'a str) {
+/// as an answer, or (`spaced`) at a space whose tail starts with one; else the
+/// whole region is the detail ("peanuts, shellfish").
+fn split_value<'a>(region: &'a str, cuts: &Cuts, spaced: bool) -> (&'a str, &'a str) {
+    let mut seen_word = false;
     for (p, ch) in region.char_indices() {
         if SEPARATORS.contains(&ch) {
             let tail = &region[p + ch.len_utf8()..];
-            if cut_here(tail) {
+            if (cuts.at_mark)(tail) {
                 return (&region[..p], tail);
             }
+        } else if ch.is_whitespace() {
+            if spaced && seen_word && (cuts.at_space)(region[p..].trim_start()) {
+                return (&region[..p], &region[p..]);
+            }
+        } else {
+            seen_word = true;
         }
     }
     (region, "")
+}
+
+/// The labels an address, a birthday or an id number is written under, in the
+/// nine languages, besides the owner's own word for each item.
+const PRIVATE_LABELS: &[(&str, &[&str])] = &[
+    (
+        "address",
+        &[
+            "地址", "住址", "通訊地址", "通讯地址", "居住地址", "住所", "주소", "address", "home address", "dirección", "direccion", "domicilio",
+            "adresse", "anschrift", "endereço", "endereco", "morada",
+        ],
+    ),
+    (
+        "birth_date",
+        &[
+            "生日", "出生日期", "出生年月日", "生年月日", "誕生日", "생년월일", "생일", "birthday", "date of birth", "birth date", "birthdate", "dob",
+            "fecha de nacimiento", "date de naissance", "geburtsdatum", "data de nascimento",
+        ],
+    ),
+    (
+        "id_number",
+        &[
+            "證件號", "證件號碼", "证件号", "证件号码", "身分證", "身份證", "身分證字號", "身份證字號", "身分證號", "身分證號碼", "身份證號碼", "身份证",
+            "身份证号", "身份证号码", "居留證", "居留证", "健保卡號", "保険証", "保険証番号", "証明書番号", "身分証", "マイナンバー", "個人番号", "주민등록번호",
+            "주민번호", "신분증", "신분증 번호", "id number", "id no", "id card", "identity number", "identity card", "national id", "passport number",
+            "social security number", "ssn", "número de documento", "documento de identidad", "dni", "nie", "numéro de pièce d'identité",
+            "pièce d'identité", "carte d'identité", "ausweisnummer", "personalausweis", "número do documento", "documento de identidade", "cpf", "rg",
+        ],
+    ),
+];
+
+/// Short words, or words with another everyday meaning ("a domicilio" is
+/// delivery), that count as a label only with a mark after them.
+const PRIVATE_MARKED_ONLY: &[&str] = &["dob", "ssn", "dni", "nie", "cpf", "rg", "domicilio"];
+
+/// Words between a label and its value that say "is": 地址是…, 住所は…, 주소는…, address is….
+const PRIVATE_IS: &[&str] = &["是", "為", "为", "は", "는", "은", "이", "가", "is ", "es ", "est ", "ist ", "é "];
+
+/// What ends a private value besides the end of the line and the next label.
+const PRIVATE_END: &[char] = &['。', '！', '!', '？', '?', '；', ';'];
+
+struct PrivateLabel {
+    kind: &'static str,
+    label: String,
+    marked_only: bool,
+}
+
+fn private_labels(lang: Lang) -> Vec<PrivateLabel> {
+    let mut out: Vec<PrivateLabel> = Vec::new();
+    let own = crate::locales_store::texts(crate::locales_store::TextFile::Errand, lang);
+    for &(kind, words) in PRIVATE_LABELS {
+        let shown = own.get(&format!("ek_item_{kind}")).map(str::to_string).filter(|l| !l.trim().is_empty() && !l.starts_with("ek_item_"));
+        for word in words.iter().map(|w| w.to_string()).chain(shown) {
+            let label = word.trim().to_lowercase();
+            if label.is_empty() || out.iter().any(|p| p.label == label) {
+                continue;
+            }
+            let latin = label.chars().all(|c| c.is_ascii() || cased(c) || c == '\'' || c == ' ');
+            let marked_only = PRIVATE_MARKED_ONLY.contains(&label.as_str()) || (latin && label.chars().count() < 4);
+            out.push(PrivateLabel { kind, label, marked_only });
+        }
+    }
+    out.sort_by_key(|p| std::cmp::Reverse(p.label.chars().count()));
+    out
+}
+
+/// `text` without the address, birthday or id number in it, and the kinds that
+/// were there. A value starts at its label and runs to the next label, a
+/// sentence end or the end of the line; a Taiwan ID number is dropped wherever it
+/// stands. `bounds`: the card's other labels, where a value stops. Text with
+/// none of these comes back as it was.
+fn drop_private(text: &str, bounds: &[&str], lang: Lang) -> (String, Vec<String>) {
+    let labels = private_labels(lang);
+    let mut kinds: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let before = kinds.len();
+        let cleaned = drop_id_numbers(&drop_labelled(line, &labels, bounds, &mut kinds), &mut kinds);
+        if kinds.len() == before && cleaned == line {
+            lines.push(line.to_string());
+            continue;
+        }
+        let words: Vec<&str> = cleaned.split_whitespace().collect();
+        let joined = words.join(" ");
+        if !trim_edges(&joined).is_empty() {
+            lines.push(joined);
+        }
+    }
+    if kinds.is_empty() {
+        return (text.to_string(), kinds);
+    }
+    (lines.join("\n"), kinds)
+}
+
+fn note_kind(kinds: &mut Vec<String>, kind: &str) {
+    if !kinds.iter().any(|k| k == kind) {
+        kinds.push(kind.to_string());
+    }
+}
+
+fn drop_labelled(line: &str, labels: &[PrivateLabel], bounds: &[&str], kinds: &mut Vec<String>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut prev: Option<char> = None;
+    let mut i = 0;
+    while i < line.len() {
+        let Some(ch) = line[i..].chars().next() else { break };
+        if !inside_word(prev, ch) {
+            if let Some((kind, value_at)) = private_at(&line[i..], labels) {
+                let from = i + value_at;
+                let end = from + value_end(&line[from..], labels, bounds);
+                if !line[from..end].trim().is_empty() {
+                    note_kind(kinds, kind);
+                    out.push(' ');
+                    prev = Some(' ');
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        prev = Some(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Bytes of `s` taken by `label`, ignoring case. A label in a cased script ends
+/// at a word edge.
+fn label_len(s: &str, label: &str) -> Option<usize> {
+    let mut chars = s.char_indices();
+    let mut used = 0;
+    for want in label.chars() {
+        let (i, got) = chars.next()?;
+        if !got.to_lowercase().eq(want.to_lowercase()) {
+            return None;
+        }
+        used = i + got.len_utf8();
+    }
+    let ends_cased = label.chars().last().is_some_and(cased);
+    if ends_cased && s[used..].chars().next().is_some_and(|c| cased(c) || c.is_ascii_digit()) {
+        return None;
+    }
+    Some(used)
+}
+
+/// A mark or an "is" after a label: the bytes it takes, spaces before it included.
+fn mark_len(rest: &str) -> Option<usize> {
+    let lead = rest.len() - rest.trim_start().len();
+    let r = &rest[lead..];
+    let first = r.chars().next()?;
+    if matches!(first, ':' | '：' | '=' | '＝') {
+        return Some(lead + first.len_utf8());
+    }
+    let low = r.to_lowercase();
+    PRIVATE_IS.iter().find(|w| low.starts_with(**w)).map(|w| lead + w.len())
+}
+
+/// A private label at the start of `s`, and where its value starts.
+fn private_at(s: &str, labels: &[PrivateLabel]) -> Option<(&'static str, usize)> {
+    for p in labels {
+        let Some(n) = label_len(s, &p.label) else { continue };
+        if let Some(m) = mark_len(&s[n..]) {
+            return Some((p.kind, n + m));
+        }
+        if p.marked_only {
+            continue;
+        }
+        let rest = &s[n..];
+        let first = rest.split(|c: char| c.is_whitespace() || SEPARATORS.contains(&c)).find(|w| !w.is_empty()).unwrap_or("");
+        // "生日聚餐" or "birthday dinner" is a note; a birthday without a mark is taken only when a date follows.
+        let takes = if p.kind == "birth_date" { looks_like_date(first) } else { !first.is_empty() };
+        if takes {
+            return Some((p.kind, n));
+        }
+    }
+    None
+}
+
+fn looks_like_date(word: &str) -> bool {
+    let digits = word.chars().filter(|c| digit(*c).is_some()).count();
+    let month = word.chars().any(|c| matches!(c, '月' | '월'));
+    let marks = word.chars().any(|c| matches!(c, '-' | '/' | '.' | '－' | '／' | '年' | '년'));
+    (digits >= 2 && month) || (digits >= 4 && marks) || ((6..=8).contains(&digits) && digits == word.chars().count())
+}
+
+/// Where a private value that starts `s` ends: a sentence end, another label
+/// written with its mark, or the end.
+fn value_end(s: &str, labels: &[PrivateLabel], bounds: &[&str]) -> usize {
+    let mut prev: Option<char> = None;
+    for (p, ch) in s.char_indices() {
+        if PRIVATE_END.contains(&ch) {
+            return p;
+        }
+        if p > 0 && !inside_word(prev, ch) {
+            let rest = &s[p..];
+            let other = bounds.iter().any(|b| after_label(rest, b).is_some());
+            let private = labels.iter().any(|l| label_len(rest, &l.label).is_some_and(|n| mark_len(&rest[n..]).is_some()));
+            if other || private {
+                return p;
+            }
+        }
+        prev = Some(ch);
+    }
+    s.len()
+}
+
+/// A Taiwan ID or resident number (one letter, then nine digits that pass its
+/// check digit) standing alone is dropped, with or without a label.
+fn drop_id_numbers(text: &str, kinds: &mut Vec<String>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let alone_before = i == 0 || !chars[i - 1].is_alphanumeric();
+        let alone_after = chars.get(i + 10).is_none_or(|c| !c.is_alphanumeric());
+        if alone_before && alone_after && i + 10 <= chars.len() && tw_id(&chars[i..i + 10]) {
+            note_kind(kinds, "id_number");
+            out.push(' ');
+            i += 10;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn tw_id(c: &[char]) -> bool {
+    const AREA: &str = "ABCDEFGHJKLMNPQRSTUVXYWZIO";
+    let Some(pos) = AREA.find(c[0].to_ascii_uppercase()) else { return false };
+    if !c[0].is_ascii_alphabetic() || !matches!(c[1], '1' | '2' | '8' | '9') || !c[1..].iter().all(char::is_ascii_digit) {
+        return false;
+    }
+    let area = 10 + pos as u32;
+    let d: Vec<u32> = c[1..].iter().filter_map(|ch| ch.to_digit(10)).collect();
+    let weighted: u32 = d[..8].iter().zip((1..=8).rev()).map(|(v, w)| v * w).sum();
+    (area / 10 + (area % 10) * 9 + weighted + d[8]).is_multiple_of(10)
 }
 
 /// Bytes of `s` taken by `label`, spaces, and one `:` or `=`, ignoring case.
@@ -238,10 +526,10 @@ fn parse_at(text: &str, missing: &[String], choices: &[Choice], lang: Lang, dest
     fill_line(lines.first().copied().unwrap_or(""), missing, choices, lang, dest)
 }
 
+#[cfg(test)]
 fn default_dest() -> Destination {
-    let number = "+886212345678";
-    let clock = crate::errands::CallClock::for_number(number, "tw");
-    Destination::from_clock(&clock, number, "tw")
+    let clock = crate::errands::CallClock::for_number(DEFAULT_NUMBER, DEFAULT_HOME);
+    Destination::from_clock(&clock, DEFAULT_NUMBER, DEFAULT_HOME)
 }
 
 fn type_of(id: &str) -> Option<ValueType> {
@@ -286,6 +574,15 @@ fn wanted_of(missing: &[String], choices: &[Choice]) -> Vec<(String, ValueType)>
 fn finds_structured(text: &str, wanted: &[(String, ValueType)], lang: Lang, dest: &Destination) -> bool {
     let mut block = Block::new(text);
     wanted.iter().any(|(_, ty)| block.take(*ty, &[], false, lang, dest).is_some())
+}
+
+/// `text` starts with words that read as one of the `wanted` items ("7點 2位").
+fn starts_structured(text: &str, wanted: &[(String, ValueType)], lang: Lang, dest: &Destination) -> bool {
+    let block = Block::new(text);
+    let Some(first) = block.toks.first() else { return false };
+    (0..CORE_MAX.min(block.toks.len()))
+        .take_while(|j| block.toks[*j].seg == first.seg)
+        .any(|j| wanted.iter().any(|(_, ty)| fits(*ty, block.text(0, j), lang, dest)))
 }
 
 /// The API hides an address, a birthday or an id number as `{"set": true}`.
@@ -449,6 +746,11 @@ impl<'a> Block<'a> {
         self.toks[i].seg == self.toks[j].seg && self.toks[i..=j].iter().all(|t| !t.used)
     }
 
+    fn linking(&self, i: usize) -> bool {
+        let word = self.text(i, i).to_lowercase();
+        LINKING.contains(&word.as_str())
+    }
+
     fn mark(&mut self, i: usize, j: usize) {
         for t in &mut self.toks[i..=j] {
             t.used = true;
@@ -512,11 +814,15 @@ impl<'a> Block<'a> {
         for _ in 1..SPAN_MAX {
             let current = norm(self.text(i, j));
             let mut options = Vec::new();
-            if i > 0 {
-                options.push((i - 1, j, i - 1));
-            }
-            if j + 1 < n {
-                options.push((i, j + 1, j + 1));
+            // The word next to the value, or the one past a linking word or two
+            // ("tomorrow at 7pm", "mañana a las 7pm", "demain à 19h", "morgen um 19 Uhr").
+            for k in 1..=LINK_MAX + 1 {
+                if i >= k && (i + 1 - k..i).all(|m| self.linking(m)) {
+                    options.push((i - k, j, i - k));
+                }
+                if j + k < n && (j + 1..j + k).all(|m| self.linking(m)) {
+                    options.push((i, j + k, j + k));
+                }
             }
             let grown = options.into_iter().find(|(a, b, added)| {
                 if !self.free(*a, *b) || others.iter().any(|o| fits(*o, self.text(*added, *added), lang, dest)) {
@@ -604,8 +910,51 @@ fn push_units(line: &str, s: usize, e: usize, seg: usize, out: &mut Vec<Tok>) {
     }
 }
 
+fn is_hour_unit(c: char) -> bool {
+    matches!(c, '點' | '点' | '時' | '时' | '시')
+}
+
+fn cjk_numeral(c: char) -> bool {
+    "零〇一二三四五六七八九十兩两".contains(c)
+}
+
+/// Minutes written after an hour ("30分", "三十分", "30분"): where the minute
+/// mark is, when `i` starts them.
+fn minutes_end(chars: &[char], i: usize) -> Option<usize> {
+    let mut k = i;
+    while chars.get(k).is_some_and(|c| digit(*c).is_some() || cjk_numeral(*c)) {
+        k += 1;
+    }
+    (k > i && matches!(chars.get(k), Some('分' | '분'))).then_some(k)
+}
+
+/// The hour mark a half or a minute mark at `i` belongs to ("7點半", "7點30分").
+fn after_hour(chars: &[char], i: usize) -> bool {
+    match chars[i] {
+        '半' | '반' | '整' | '正' => i > 0 && is_hour_unit(chars[i - 1]),
+        '分' | '분' => {
+            let mut k = i;
+            while k > 0 && (digit(chars[k - 1]).is_some() || cjk_numeral(chars[k - 1])) {
+                k -= 1;
+            }
+            k < i && k > 0 && is_hour_unit(chars[k - 1])
+        }
+        _ => false,
+    }
+}
+
 fn cuts_after(chars: &[char], i: usize) -> bool {
-    let unit = matches!(chars[i], '點' | '点' | '時' | '时' | '시' | '位' | '名' | '명' | '인');
+    let c = chars[i];
+    // "7點半2位", "7點30分2位", "19時半2名": the half or the minutes stay with the hour.
+    if is_hour_unit(c) && chars.get(i + 1).is_some_and(|n| matches!(n, '半' | '반' | '整' | '正') || minutes_end(chars, i + 1).is_some()) {
+        return false;
+    }
+    // "2人7點": a number of people before the time.
+    let people = c == '人'
+        && i > 0
+        && (digit(chars[i - 1]).is_some() || cjk_numeral(chars[i - 1]))
+        && chars.get(i + 1).is_none_or(|n| !matches!(n, '份' | '數' | '数' | '員' | '员' | '們' | '们' | '次'));
+    let unit = matches!(c, '點' | '点' | '時' | '时' | '시' | '位' | '名' | '명' | '인') || after_hour(chars, i) || people;
     if unit {
         let Some(next) = chars.get(i + 1).copied() else { return false };
         if next == '份' {
@@ -836,7 +1185,153 @@ mod tests {
         for line in [format!("Address: {secret}"), format!("地址：{secret}"), format!("證件號：{secret}"), format!("生日：1991-03-04\n{secret}"), "地址：SYNTH-ADDR-1 生日：1990-01-02".to_string()] {
             let filled = parse_reply_for(&line, &ids(&["time"]), &[], &[], &[], Lang::En, "+886212345678", "tw");
             assert!(filled.answers.is_empty() && filled.extra.is_empty(), "{line}: {filled:?}");
+            assert!(!filled.private.is_empty(), "{line}: {filled:?}");
+            let all = format!("{filled:?}");
+            assert!(!all.contains("1991-03-04") && !all.contains("1990-01-02"), "{line}: {all}");
+            // A line with no label of its own is not known to be private.
+            assert!(line.contains('\n') || !all.contains("SYNTH"), "{line}: {all}");
         }
+    }
+
+    /// Nothing of a private value is left anywhere in what the reply gives back.
+    fn keeps_none(filled: &Filled, secrets: &[&str]) {
+        let all = format!("{filled:?}");
+        for s in secrets {
+            assert!(!all.contains(s), "{s} left in {all}");
+        }
+    }
+
+    #[test]
+    fn checklist_reply_private_values_are_cut_out_before_anything_reads_them() {
+        // PRIV_CLINIC_MULTILINE: one per line, under the card's own questions.
+        let lines = "生日：1991-03-04\n證件號：SYNTH-ID-9K2\n地址：SYNTH-ADDR-1";
+        let filled = parse_reply(lines, &ids(&["item", "visit_type", "for_whom"]), Lang::ZhTw);
+        assert!(filled.answers.is_empty() && filled.extra.is_empty() && filled.left_over.is_empty(), "PRIV_CLINIC_MULTILINE {filled:?}");
+        assert_eq!(filled.private, ids(&["birth_date", "id_number", "address"]), "{filled:?}");
+        keeps_none(&filled, &["1991-03-04", "SYNTH-ID-9K2", "SYNTH-ADDR-1"]);
+        // PRIVATE_EATEN_BY_LONE_NAME: the one question is a name, the line is an address.
+        let lone = parse_reply("地址：測試市範例路", &ids(&["name"]), Lang::ZhTw);
+        assert!(lone.answers.is_empty() && lone.left_over.is_empty(), "PRIVATE_EATEN_BY_LONE_NAME {lone:?}");
+        assert_eq!(lone.private, ids(&["address"]));
+        keeps_none(&lone, &["測試市範例路"]);
+        // Each language's label, with a mark or an "is".
+        for (lang, line, secret) in [
+            (Lang::En, "Address: SYNTH-A1", "SYNTH-A1"),
+            (Lang::En, "my address is SYNTH-A2", "SYNTH-A2"),
+            (Lang::En, "Date of birth: 1991-03-04", "1991-03-04"),
+            (Lang::En, "ID number: SYNTH-A3", "SYNTH-A3"),
+            (Lang::ZhCn, "身份证号：SYNTH-A4", "SYNTH-A4"),
+            (Lang::ZhTw, "地址是SYNTH-A5", "SYNTH-A5"),
+            (Lang::Ja, "住所はSYNTH-A6", "SYNTH-A6"),
+            (Lang::Ja, "生年月日：1991年3月4日", "1991年3月4日"),
+            (Lang::Ja, "保険証：SYNTH-A7", "SYNTH-A7"),
+            (Lang::Ko, "주소는 SYNTH-A8", "SYNTH-A8"),
+            (Lang::Ko, "생년월일: 1991-03-04", "1991-03-04"),
+            (Lang::Es, "Dirección: SYNTH-A9", "SYNTH-A9"),
+            (Lang::Fr, "Adresse : SYNTH-B1", "SYNTH-B1"),
+            (Lang::De, "Geburtsdatum: 04.03.1991", "04.03.1991"),
+            (Lang::Pt, "Endereço: SYNTH-B2", "SYNTH-B2"),
+            (Lang::Pt, "Morada: SYNTH-B3", "SYNTH-B3"),
+            (Lang::ZhTw, "生日 1991/3/4", "1991/3/4"),
+            (Lang::ZhTw, "住址 SYNTH-B4", "SYNTH-B4"),
+        ] {
+            let filled = parse_reply(line, &ids(&["name", "time"]), lang);
+            assert_eq!(filled.private.len(), 1, "{lang:?} {line}: {filled:?}");
+            keeps_none(&filled, &[secret]);
+        }
+        // The answers around it are still read.
+        let around = parse_reply("7點 2位 地址：SYNTH-ADDR-3", &ids(&["time", "party"]), Lang::ZhTw);
+        assert_eq!((got(&around, "time").as_str(), got(&around, "party").as_str()), ("7點", "2位"), "{around:?}");
+        keeps_none(&around, &["SYNTH-ADDR-3"]);
+        let first = parse_reply("地址：SYNTH-ADDR-4\n7點 2位", &ids(&["time", "party"]), Lang::ZhTw);
+        assert_eq!((got(&first, "time").as_str(), got(&first, "party").as_str()), ("7點", "2位"), "{first:?}");
+        keeps_none(&first, &["SYNTH-ADDR-4"]);
+        // A value stops at the card's next label.
+        let named = parse_reply_for("地址：SYNTH-ADDR-5 名字：王小明", &ids(&["name"]), &[], &offered(&[("name", "名字")]), &[], Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(got(&named, "name"), "王小明", "{named:?}");
+        keeps_none(&named, &["SYNTH-ADDR-5"]);
+        // A Taiwan ID number (the well-known sample) is dropped with no label; a code that fails its check digit is not one.
+        let id = parse_reply("A123456789 7點", &ids(&["time"]), Lang::ZhTw);
+        assert_eq!((got(&id, "time").as_str(), id.private.clone()), ("7點", ids(&["id_number"])), "{id:?}");
+        keeps_none(&id, &["A123456789"]);
+        let code = parse_reply("A123456788 7點", &ids(&["time"]), Lang::ZhTw);
+        assert!(code.private.is_empty() && code.left_over == "A123456788", "{code:?}");
+    }
+
+    #[test]
+    fn checklist_reply_a_birthday_dinner_is_a_note_not_a_birthday() {
+        for (lang, line, note) in [(Lang::ZhTw, "生日聚餐 7點", "生日聚餐"), (Lang::En, "birthday dinner 7pm", "birthday dinner"), (Lang::Ko, "생일 파티 7시", "생일 파티")] {
+            let filled = parse_reply(line, &ids(&["time"]), lang);
+            assert!(filled.private.is_empty(), "{line}: {filled:?}");
+            assert_eq!(filled.left_over, note, "{line}: {filled:?}");
+        }
+        let delivery = parse_reply("a domicilio 7pm", &ids(&["time"]), Lang::Es);
+        assert!(delivery.private.is_empty(), "{delivery:?}");
+    }
+
+    #[test]
+    fn checklist_reply_linking_words_keep_the_day_with_the_time() {
+        let local = |v: &serde_json::Value| v["local"].as_str().unwrap_or("").to_string();
+        for (name, lang, line, bare) in [
+            ("EN_AT_PREP", Lang::En, "tomorrow at 7pm", "7pm"),
+            ("ES_ALAS_PREP", Lang::Es, "mañana a las 7pm", "7pm"),
+            ("FR_A_PREP", Lang::Fr, "demain à 19h", "19h"),
+            ("DE_UM_PREP", Lang::De, "morgen um 19 Uhr", "19 Uhr"),
+        ] {
+            let filled = parse_reply(line, &ids(&["time"]), lang);
+            assert_eq!(got(&filled, "time"), line, "{name}: {filled:?}");
+            assert!(filled.left_over.is_empty(), "{name}: {filled:?}");
+            let day = local(&norm_of(line, lang));
+            assert!(day.ends_with("T19:00") && day != local(&norm_of(bare, lang)), "{name}: {day}");
+        }
+        // A linking word with nothing after it stays in the note.
+        let tail = parse_reply("7pm at the window", &ids(&["time"]), Lang::En);
+        assert_eq!((got(&tail, "time").as_str(), tail.left_over.as_str()), ("7pm", "at the window"), "{tail:?}");
+    }
+
+    #[test]
+    fn checklist_reply_cjk_half_hours_minutes_and_people_without_spaces() {
+        let missing = ids(&["time", "party"]);
+        for (name, lang, line, time, party) in [
+            ("ZH_HALF_NOSPACE", Lang::ZhTw, "7點半2位", "7點半", "2位"),
+            ("ZH_MIN_NOSPACE", Lang::ZhTw, "7點30分2位", "7點30分", "2位"),
+            ("JA_HALF_NOSPACE", Lang::Ja, "19時半2名", "19時半", "2名"),
+            ("ZH_PARTY_BEFORE_TIME_REN", Lang::ZhTw, "2人7點", "7點", "2人"),
+            ("KO_HALF_NOSPACE", Lang::Ko, "7시반2명", "7시반", "2명"),
+            ("ZH_CJK_MIN", Lang::ZhTw, "七點三十分兩位", "七點三十分", "兩位"),
+        ] {
+            let filled = parse_reply(line, &missing, lang);
+            assert_eq!((got(&filled, "time").as_str(), got(&filled, "party").as_str()), (time, party), "{name}: {filled:?}");
+            assert!(filled.left_over.is_empty(), "{name}: {filled:?}");
+        }
+        let half = norm_of("7點半", Lang::ZhTw);
+        assert_eq!(half["m"], serde_json::json!(30), "{half}");
+        // A number of portions is not a number of people.
+        let portions = parse_reply("2人份", &missing, Lang::ZhTw);
+        assert!(!portions.answers.contains_key("time"), "{portions:?}");
+    }
+
+    #[test]
+    fn checklist_reply_labels_on_one_line_end_at_the_next_label_or_answer() {
+        let more = offered(&[("seating_pref", "座位偏好"), ("allergy", "過敏")]);
+        let asked = offered(&[("name", "名字")]);
+        let both = parse_reply_for("名字：王小明，過敏：花生", &ids(&["name"]), &[], &asked, &more, Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(got(&both, "name"), "王小明", "ASKED_BEFORE_OPT {both:?}");
+        assert_eq!(both.extra.get("allergy").map(String::as_str), Some("花生"), "ASKED_BEFORE_OPT {both:?}");
+        assert!(both.left_over.is_empty(), "{both:?}");
+        let tail = reply("座位偏好：靠窗 7點 2位", &["time", "party"], &more, Lang::ZhTw);
+        assert_eq!(tail.extra.get("seating_pref").map(String::as_str), Some("靠窗"), "OPT_NO_COMMA_TAIL {tail:?}");
+        assert_eq!((got(&tail, "time").as_str(), got(&tail, "party").as_str()), ("7點", "2位"), "OPT_NO_COMMA_TAIL {tail:?}");
+        assert!(tail.left_over.is_empty(), "{tail:?}");
+        let en = reply("Allergies: peanuts 7pm", &["time"], &offered(&[("allergy", "Allergies")]), Lang::En);
+        assert_eq!((en.extra.get("allergy").map(String::as_str), got(&en, "time").as_str()), (Some("peanuts"), "7pm"), "{en:?}");
+        // A time asked under its own label keeps all its words.
+        let when = parse_reply_for("時間：明天 晚上 7點", &ids(&["time"]), &[], &offered(&[("time", "時間")]), &[], Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(got(&when, "time"), "明天 晚上 7點", "{when:?}");
+        assert!(when.left_over.is_empty(), "{when:?}");
+        // A detail of several words with no answer after it stays whole.
+        let words = reply("座位偏好：靠窗 安靜的位子", &["time"], &more, Lang::ZhTw);
+        assert_eq!(words.extra.get("seating_pref").map(String::as_str), Some("靠窗 安靜的位子"), "{words:?}");
     }
 
     #[test]
