@@ -505,6 +505,9 @@ fn merge_filled(body: &mut Value, filled: &crate::errands::checklist::Filled) {
     for (k, v) in &filled.each_time {
         map.insert(k.clone(), json!(v));
     }
+    for (k, v) in &filled.extra {
+        map.insert(k.clone(), json!(v));
+    }
     if !filled.left_over.trim().is_empty() {
         let prev = map.get("note").and_then(Value::as_str).unwrap_or("").trim();
         let note = if prev.is_empty() { filled.left_over.clone() } else { format!("{prev}\n{}", filled.left_over) };
@@ -551,7 +554,7 @@ fn shown_piece(text: &str) -> Option<String> {
 }
 
 fn filled_echo(lang: locale::Lang, filled: &crate::errands::checklist::Filled) -> String {
-    let mut parts: Vec<String> = filled.answers.values().filter_map(|v| shown_piece(v)).collect();
+    let mut parts: Vec<String> = filled.answers.values().chain(filled.extra.values()).filter_map(|v| shown_piece(v)).collect();
     if !filled.each_time.is_empty() {
         let got = chat_phrase(lang, "ck_card_received");
         if !got.is_empty() {
@@ -592,10 +595,12 @@ fn again_block(lang: locale::Lang, ids: &[String], choices: &[crate::errands::ch
 
 struct Offer {
     spec: String,
+    sure: bool,
     text: String,
     missing: Vec<String>,
     choices: Value,
     popup: Vec<String>,
+    optional: Vec<String>,
     gaps: bool,
 }
 
@@ -625,7 +630,7 @@ fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_r
     let asked = asked_pairs(missing_rows);
     let missing: Vec<String> = asked.iter().map(|(key, _)| key.clone()).collect();
     let mut lines = Vec::new();
-    if let Some(label) = view.get("label").and_then(Value::as_str).and_then(|s| shown_piece(s)) {
+    if let Some(label) = view.get("label").and_then(Value::as_str).and_then(shown_piece) {
         lines.push(label);
     }
     if !confirm.is_empty() {
@@ -649,13 +654,17 @@ fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_r
             }
         }
     }
-    for (id, question) in asked_pairs(optional_rows) {
-        if missing.iter().any(|k| k == &id) || popup.iter().any(|k| k == &id) {
-            continue;
+    let mut optional: Vec<String> = Vec::new();
+    for (id, _) in asked_pairs(optional_rows) {
+        if !missing.contains(&id) && !popup.contains(&id) && !optional.contains(&id) {
+            optional.push(id);
         }
-        let line = shown_piece(&question).unwrap_or_else(|| item_label(lang, &id));
-        if !hidden_marker(&line) {
-            lines.push(format!("- {line}"));
+    }
+    if !optional.is_empty() {
+        let labels: Vec<String> = optional.iter().map(|id| item_label(lang, id)).collect();
+        let head = chat_phrase(lang, "ck_card_more");
+        if !head.is_empty() {
+            lines.push(words::fmt(&head, &[&join_labels(lang, &labels)]));
         }
     }
     if !popup.is_empty() {
@@ -672,8 +681,9 @@ fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_r
             }
         }
     }
-    let gaps = !missing.is_empty() || choices.as_array().is_some_and(|a| !a.is_empty()) || !popup.is_empty();
-    Offer { spec, text: lines.join("\n"), missing, choices, popup, gaps }
+    let gaps = !missing.is_empty() || choices.as_array().is_some_and(|a| !a.is_empty()) || !popup.is_empty() || !optional.is_empty();
+    let sure = view.get("sure").and_then(Value::as_bool) == Some(true);
+    Offer { spec, sure, text: lines.join("\n"), missing, choices, popup, optional, gaps }
 }
 
 fn spec_label(lang: locale::Lang, spec: &str) -> String {
@@ -1197,10 +1207,14 @@ impl Controller {
         let home = errands::home_region(rt);
         let missing = json_strings(body.get("ck_missing"));
         let already = json_strings(body.get("ck_again"));
-        let popup = json_strings(body.get("ck_popup"));
+        let offered = |key: &str| -> Vec<crate::errands::checklist::Offered> {
+            json_strings(body.get(key)).into_iter().map(|id| crate::errands::checklist::Offered { label: item_label(lang, &id), id }).collect()
+        };
+        let popup = offered("ck_popup");
+        let optional = offered("ck_optional");
         let choices = json_choices(body.get("ck_choices"));
         let open: Vec<String> = missing.iter().filter(|id| !body_has_answer(&body, id)).cloned().collect();
-        let filled = crate::errands::checklist::parse_reply_for(text, &open, &choices, &popup, lang, number, &home);
+        let filled = crate::errands::checklist::parse_reply_for(text, &open, &choices, &popup, &optional, lang, number, &home);
         merge_filled(&mut body, &filled);
         let still: Vec<String> = missing.iter().filter(|id| !body_has_answer(&body, id)).cloned().collect();
         let mut ask_now: Vec<String> = still.into_iter().filter(|id| !already.contains(id)).collect();
@@ -1268,13 +1282,18 @@ impl Controller {
         let view = crate::errands::checklist::card(guess, &rt.errand_checklist, known.region.as_deref(), task, &owner, &clock, number, &home, &rt.country_code, lang)?;
         let (missing, optional) = crate::errands::checklist::asked(id, known.region.as_deref(), task, &owner, &clock, number, &home, lang).unwrap_or_default();
         let offer = offer_of(lang, &view, &missing, &optional);
-        body["spec"] = json!(offer.spec);
+        // Only a read that was sure names the spec: a named spec can be refused
+        // (`need_reference`, `spec_mismatch`), a guess goes the old way when unsure.
+        if offer.sure {
+            body["spec"] = json!(offer.spec);
+        }
         if offer.gaps {
             body["ck_on"] = json!(true);
             body["ck_missing"] = json!(offer.missing);
             body["ck_again"] = json!([]);
             body["ck_choices"] = offer.choices;
             body["ck_popup"] = json!(offer.popup);
+            body["ck_optional"] = json!(offer.optional);
         }
         Some(offer.text)
     }
@@ -1863,7 +1882,7 @@ impl Controller {
                 }
                 if let Some(o) = body.as_object_mut() {
                     o.remove(CARD_KEY);
-                    for key in ["ck_on", "ck_missing", "ck_again", "ck_choices", "ck_popup"] {
+                    for key in ["ck_on", "ck_missing", "ck_again", "ck_choices", "ck_popup", "ck_optional"] {
                         o.remove(key);
                     }
                 }

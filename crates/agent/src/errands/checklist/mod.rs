@@ -17,7 +17,7 @@ mod state;
 
 pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, OwnerFacts};
 #[allow(unused_imports)]
-pub use reply::{parse_reply, parse_reply_for, Choice, Filled};
+pub use reply::{parse_reply, parse_reply_for, Choice, Filled, Offered};
 #[allow(unused_imports)]
 pub use data::{each_time_ids, enabled, spec, DoneRule, Need, Resolved, Role, Share, SpecId, SpecItem, ValueType};
 #[allow(unused_imports)]
