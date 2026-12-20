@@ -449,6 +449,42 @@ mod tests {
     }
 
     #[test]
+    fn checklist_data_batch_b_kinds_resolve() {
+        let places = [
+            ("hotel", &["book", "reschedule", "cancel", "ask"][..]),
+            ("transport", &["book", "reschedule", "cancel", "ask"][..]),
+            ("home_service", &["book", "reschedule", "cancel", "ask"][..]),
+            ("repair", &["reschedule", "cancel", "ask", "report"][..]),
+        ];
+        for (place, actions) in places {
+            for action in actions {
+                let r = spec(SpecId { place, action }).unwrap_or_else(|| panic!("{place}.{action}"));
+                assert!(!r.items.is_empty(), "{place}.{action}");
+            }
+        }
+        let hotel = spec(SpecId { place: "hotel", action: "book" }).unwrap();
+        assert!(hotel.items.iter().all(|i| i.id != "time"));
+        let checkin = item(&hotel, "checkin_out");
+        assert_eq!((checkin.role, checkin.need, checkin.order, checkin.ty), (Role::Request, Need::BeforeDial, 1, ValueType::CheckinOut));
+        assert_eq!(item(&hotel, "guests").role, Role::Request);
+        assert!(hotel.done.accept.iter().any(|g| g == &["guests".to_string()]));
+        let ride = spec(SpecId { place: "transport", action: "book" }).unwrap();
+        assert_eq!(item(&ride, "pickup_place").order, 2);
+        assert_eq!(item(&ride, "dropoff_place").order, 3);
+        let home = spec(SpecId { place: "home_service", action: "book" }).unwrap();
+        let address = item(&home, "address");
+        assert_eq!((address.need, address.order, address.share), (Need::BeforeDial, 3, Share::EachTime));
+        assert_eq!(item(&home, "floor_elevator").need, Need::IfAsked);
+        let report = spec(SpecId { place: "repair", action: "report" }).unwrap();
+        assert_eq!(item(&report, "vehicle_plate").need, Need::IfAsked);
+        assert!(report.done.accept.iter().any(|g| g == &["item".to_string()]));
+        assert!(report.done.accept.iter().any(|g| g == &["time".to_string()]));
+        assert_eq!(report.done.or_heard, ["next_step".to_string()]);
+        assert!(report.done.calendar);
+        assert!(spec(SpecId { place: "hotel", action: "order" }).is_none());
+    }
+
+    #[test]
     fn checklist_data_places_match_types_and_old_codes_are_kept() {
         assert_eq!(errand_spec::PLACES, crate::place_habits::TYPES);
         let mut codes: std::collections::BTreeSet<&str> =
