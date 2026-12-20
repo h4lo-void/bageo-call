@@ -102,6 +102,8 @@ use crate::tasks::{TaskRecord, TaskStatus};
 use command::{Action, CallQuery, Only, Parsed};
 use confirm::{Confirmations, Job};
 use words::{for_lang, Words};
+#[cfg(test)]
+use words::words;
 
 /// The environment's Telegram bot (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID), as
 /// the notifications name it.
