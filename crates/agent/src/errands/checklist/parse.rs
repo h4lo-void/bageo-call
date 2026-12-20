@@ -569,6 +569,13 @@ fn clocks_in(text: &str) -> Vec<Clock> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < c.len() {
+        // Never retry a suffix of a rejected numeric token, including its minutes.
+        if digit(c[i]).is_some() && i > 0
+            && (digit(c[i - 1]).is_some() || (matches!(c[i - 1], ':' | '：') && i >= 2 && digit(c[i - 2]).is_some()))
+        {
+            i += 1;
+            continue;
+        }
         if let Some((clock, end)) = clock_at(&c, i) {
             if !out.iter().any(|k: &Clock| k.h == clock.h && k.m == clock.m) {
                 out.push(clock);
@@ -1512,8 +1519,29 @@ fn parse_date(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
     Some(date_norm(day, dest, relative))
 }
 
+// Reject a malformed year-first date before looking for shorter dates
+// inside it or falling back to the current day.
+fn invalid_calendar_date(text: &str, base: NaiveDate) -> bool {
+    let c: Vec<_> = text.chars().collect();
+    (0..c.len()).any(|i| {
+        if i > 0 && digit(c[i - 1]).is_some() {
+            return false;
+        }
+        let Some((_, 4)) = read_digits(&c, i, 4) else { return false };
+        let Some(&sep @ ('-' | '/' | '.')) = c.get(i + 4) else { return false };
+        let Some((_, n)) = read_digits(&c, i + 5, 2) else { return false };
+        if c.get(i + 5 + n) != Some(&sep) || !c.get(i + 6 + n).is_some_and(|ch| digit(*ch).is_some()) {
+            return false;
+        }
+        abs_at(&c, i, base).is_none_or(|(_, len, _)| c.get(i + len).is_some_and(|ch| digit(*ch).is_some()))
+    })
+}
+
 fn one_day(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, bool)> {
     let (base, _) = base_day(dest);
+    if invalid_calendar_date(text, base) {
+        return None;
+    }
     let mut hits: Vec<DayHit> = Vec::new();
     let phrases = rel_words(lang);
     for (phrase, off) in &phrases {
@@ -1564,7 +1592,7 @@ fn day_for(text: &str, lang: Lang, dest: &Destination) -> Option<(NaiveDate, boo
     if let Some(hit) = one_day(text, lang, dest) {
         return Some(hit);
     }
-    if crate::preflight::names_date(text) {
+    if crate::preflight::names_date(text) || invalid_calendar_date(text, base_day(dest).0) {
         return None;
     }
     let (base, _) = base_day(dest);
@@ -1582,9 +1610,14 @@ fn clock_value(day: NaiveDate, c: &Clock, dest: &Destination, relative: bool) ->
         obj.insert("ambiguous_ampm".into(), json!(true));
         obj.insert("date".into(), json!(ymd(day)));
         obj.insert("candidates".into(), json!([hhmm(c.h, c.m), hhmm(c.h + 12, c.m)]));
-        if dest.day_unknown && relative {
+        let readings = [c.h, c.h + 12].map(|h| {
+            let wall = day.and_hms_opt(h, c.m, 0).expect("validated clock");
+            datetime_norm(&format!("{}T{}", ymd(day), hhmm(h, c.m)), dest, relative, wall)
+        });
+        if readings.iter().any(|v| v["ambiguous"] == true) {
             obj.insert("ambiguous".into(), json!(true));
         }
+        obj.insert("readings".into(), json!(readings));
         return Value::Object(obj);
     }
     let wall = match chrono::NaiveTime::from_hms_opt(c.h, c.m, 0) {
@@ -1595,8 +1628,30 @@ fn clock_value(day: NaiveDate, c: &Clock, dest: &Destination, relative: bool) ->
 }
 
 fn parse_datetime(text: &str, lang: Lang, dest: &Destination) -> Option<Value> {
-    let clock = clocks_in(text).into_iter().next().or_else(|| range_hours(text).map(|(a, _)| a))?;
     let (day, relative) = day_for(text, lang, dest)?;
+    let clocks = clocks_in(text);
+    if let [first, second] = clocks.as_slice() {
+        let lower = text.to_lowercase();
+        if ["或", " or ", " ou ", " o ", " oder ", "または", "또는"].iter().any(|sep| {
+            lower.split_once(sep).is_some_and(|(l, r)| !clocks_in(l).is_empty() && !clocks_in(r).is_empty())
+        }) {
+            let mut other = *second;
+            if !first.ambiguous && other.ambiguous && first.h >= 12 {
+                other.h += 12;
+                other.ambiguous = false;
+            }
+            if !first.ambiguous && !other.ambiguous && first.day_off == other.day_off {
+                let readings = [first, &other].map(|c| clock_value(day, c, dest, relative));
+                let times = [hhmm(first.h, first.m), hhmm(other.h, other.m)];
+                return Some(json!({
+                    "date": ymd(add_days(day, first.day_off)?), "tz": readings[0]["tz"],
+                    "alternatives": times, "candidates": times, "readings": readings,
+                    "ambiguous": readings.iter().any(|v| v["ambiguous"] == true)
+                }));
+            }
+        }
+    }
+    let clock = clocks.into_iter().next().or_else(|| range_hours(text).map(|(a, _)| a))?;
     let value = clock_value(day, &clock, dest, relative);
     (!value.is_null()).then_some(value)
 }
@@ -1636,7 +1691,22 @@ fn parse_checkin_out(text: &str, _lang: Lang, dest: &Destination) -> Option<Valu
 
 // ---------------------------------------------------------------- party, money, phone, the rest
 
+fn party_number(text: &str) -> Option<u64> {
+    let c: Vec<_> = text.chars().collect();
+    read_number(&c, 0).filter(|(_, n)| *n == c.len()).map(|(n, _)| n)
+        .or_else(|| latin_number(text).map(u64::from))
+}
+
 fn parse_party(text: &str, lang: Lang) -> Option<Value> {
+    let t = text.trim().to_lowercase();
+    if t.starts_with(['-', '−', '－', '負', '负']) || t.contains("negative ") || t.contains("minus ") {
+        return None;
+    }
+    let party = party_parts(text, lang)?;
+    (party["adults"].as_u64().unwrap_or(0) > 0 || party["children"].as_u64().unwrap_or(0) > 0).then_some(party)
+}
+
+fn party_parts(text: &str, lang: Lang) -> Option<Value> {
     if let Some((a, c)) = big_small(text) {
         return Some(json!({"adults": a, "children": c}));
     }
@@ -1727,8 +1797,11 @@ fn number_ending_at(text: &str, at: usize) -> Option<u64> {
         start -= 1;
     }
     if start < i {
+        if matches!(c[..start].iter().rev().find(|ch| !ch.is_whitespace()), Some('-' | '−' | '－' | '負' | '负' | '.' | '．')) {
+            return None;
+        }
         if let Some((v, n)) = read_number(&c, start) {
-            if start + n == i || start + n <= i {
+            if start + n == i {
                 return Some(v);
             }
         }
@@ -1764,6 +1837,16 @@ fn generic_party(text: &str, lang: Lang) -> Option<u64> {
         return Some(n);
     }
     let t = text.trim().to_lowercase();
+    if let Some(n) = party_number(&t) {
+        return Some(n);
+    }
+    if let Some((_, tail)) = t.split_once("table for ") {
+        let mut words = tail.split_whitespace();
+        let token = words.next()?.trim_end_matches([',', '.', '!', '?']);
+        if !matches!(words.next(), Some("am" | "pm" | "a.m." | "p.m.")) {
+            return party_number(token);
+        }
+    }
     if matches!(t.as_str(), "solo" | "alone" | "alleine") || (lang == Lang::Es && t == "solo") {
         return Some(1);
     }
@@ -2233,6 +2316,63 @@ mod tests {
 
     fn lang(code: &str) -> Lang {
         Lang::parse_any(code).unwrap()
+    }
+
+    #[test]
+    fn checklist_parse_rejects_bad_calendar_dates() {
+        for s in ["2026-02-30", "2027-02-29", "2026/13/21", "2026-04-31", "2026-00-01"] {
+            let input = format!("{s} 19:00");
+            let val = parse_value(ValueType::Datetime, &input, Lang::En, &taipei());
+            assert!(val.norm.is_null(), "{input} {val:?}");
+            assert_eq!(val.text, input);
+        }
+        assert_eq!(parse_value(ValueType::Datetime, "2028-02-29 19:00", Lang::En, &taipei()).norm["local"], "2028-02-29T19:00");
+    }
+
+    #[test]
+    fn checklist_parse_does_not_retry_clock_suffixes() {
+        for s in ["25:00", "29:30", "17:99", "２８：３０", "123:45", "26:30 pm"] {
+            assert!(parse_value(ValueType::Datetime, &format!("2026-12-20 {s}"), Lang::En, &taipei()).norm.is_null(), "{s}");
+        }
+        assert_eq!(parse_value(ValueType::Time, "23:59", Lang::En, &taipei()).norm, "23:59");
+    }
+
+    #[test]
+    fn checklist_parse_party_answers() {
+        for s in ["2", "２", "two", "Two", "2位", "٢", "二", "table for two at 7 pm"] {
+            assert_eq!(parse_value(ValueType::Party, s, Lang::En, &taipei()).norm, json!({"adults":2}), "{s}");
+        }
+        for s in ["0", "０位", "-2", "-2位", "−２人", "negative two people", "0 adults", "1.5 people", "table for 7 pm"] {
+            assert!(parse_value(ValueType::Party, s, Lang::En, &taipei()).norm.is_null(), "{s}");
+        }
+    }
+
+    #[test]
+    fn checklist_parse_dst_candidates_checked_separately() {
+        let ny = dest_of("2026-03-01T12:00:00+08:00", "+12125550100");
+        for (day, hour) in [("2026-03-08", 2), ("2026-11-01", 1)] {
+            let norm = parse_value(ValueType::Datetime, &format!("{day} {hour}:30"), Lang::En, &ny).norm;
+            assert_eq!(norm["readings"][0]["ambiguous"], true, "{norm}");
+            assert!(norm["readings"][1]["ambiguous"].is_null());
+            assert_eq!(norm["readings"][1]["local"], format!("{day}T{}:30", hour + 12));
+            for (suffix, invalid) in [("am", true), ("pm", false)] {
+                let selected = parse_value(ValueType::Datetime, &format!("{day} {hour}:30 {suffix}"), Lang::En, &ny).norm;
+                assert_eq!(selected["ambiguous"] == true, invalid);
+            }
+        }
+    }
+
+    #[test]
+    fn checklist_parse_discrete_options_are_not_ranges() {
+        for (s, second) in [("明晚七點或八點都可以", "20:00"), ("tomorrow at 7 pm or 9 pm", "21:00")] {
+            let norm = parse_value(ValueType::Datetime, s, Lang::En, &taipei()).norm;
+            assert_eq!(norm["alternatives"], json!(["19:00", second]), "{norm}");
+            assert!(norm["ambiguous_ampm"].is_null());
+            assert!(norm["local"].is_null());
+        }
+        for s in ["tomorrow at 7 pm", "7 pm to 9 pm", "at 7 pm, two or three people"] {
+            assert!(parse_value(ValueType::Datetime, s, Lang::En, &taipei()).norm["alternatives"].is_null());
+        }
     }
 
     #[test]
