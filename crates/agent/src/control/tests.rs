@@ -1076,3 +1076,167 @@ async fn a_matrix_chat_finishes_the_open_card_and_an_mcp_card_is_not_pushed_ther
     assert!(!c.confirms.waiting(&matrix_key));
     assert!(c.confirms.waiting(&access::chat_key(ENV_TELEGRAM, "42")));
 }
+
+fn reply_owner(text: &str) -> Inbound {
+    let mut m = owner(text);
+    m.reply_to_bot = true;
+    m
+}
+
+async fn phone_for(rig: &Rig, serial: &str) {
+    let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+    rig.state.control.register_client(serial.into(), sink).await;
+    rig.state.errands.sims.note(serial, 1, "tw");
+}
+
+fn chat_head(key: &str) -> String {
+    let lang = crate::locale::notify_lang();
+    crate::locales_store::texts(crate::locales_store::TextFile::Chat, lang).get(key).unwrap_or("").split("{1}").next().unwrap_or("").to_string()
+}
+
+#[tokio::test]
+async fn checklist_reply_flag_off_card_and_note_match_the_old_bytes() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": ""}));
+    phone_for(&rig, "pixel-ck-off").await;
+    let c = rig.controller();
+    let number = "0223459811";
+    let task = "訂餐廳";
+    let out = c.handle(&owner(&format!("/errand {number} {task}"))).await.unwrap();
+    let rt = rig.state.settings_store.snapshot();
+    let w = for_lang(crate::locale::notify_lang());
+    let known = crate::preflight::Known {
+        owner_named: !rt.owner_name.trim().is_empty(),
+        region: crate::place_habits::for_number(number, &crate::errands::home_region(&rt)),
+    };
+    let ask = words::ask_errand(w, "", number, task);
+    let gaps = crate::preflight::chat_gaps(task, &known);
+    let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(crate::locale::notify_lang(), &gaps, false)) };
+    let note = crate::preflight::local_note(crate::locale::notify_lang(), task, &known);
+    let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
+    let summary = format!("{ask}{asked}{note}");
+    let code = confirm_code_of(&out).expect(&out.text);
+    let shown: String = code.chars().take(confirm::CODE_SHOWN).collect();
+    let expected = format!("{summary}\n\n{}", words::fmt(w.confirm_how, &[&shown]));
+    assert_eq!(out.text, expected, "flag off must match the old card");
+    c.handle(&press(&out.buttons[1].data)).await.unwrap();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let old = json!({"number": number, "task": task, "preflight_gaps": true, "scheduled_at": "2030-01-01T10:00:00+08:00", CARD_KEY: ["ask", ""]});
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: old }).unwrap();
+    let again = c.handle(&reply_owner("4 位，靠窗")).await.unwrap();
+    let kept = confirm_code_of(&again).expect(&again.text);
+    let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&kept)) else { panic!("{}", again.text) };
+    assert_eq!(body["answers"]["note"], json!("4 位，靠窗"));
+    assert!(body.get("ck_on").is_none());
+}
+
+#[tokio::test]
+async fn checklist_reply_note_does_not_clear_the_gate_and_asks_once() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    phone_for(&rig, "pixel-ck-again").await;
+    let c = rig.controller();
+    let number = "0223459812";
+    let card = c.handle(&owner(&format!("/errand {number} 訂餐廳"))).await.unwrap();
+    assert!(card.text.contains(chat_head("ck_card_confirm").trim()), "{}", card.text);
+    assert!(card.buttons.len() == 2, "{}", card.text);
+    let first = c.handle(&reply_owner("靠窗")).await.unwrap();
+    assert!(first.text.contains(chat_head("ck_card_again").trim()), "re-ask once: {}", first.text);
+    assert!(rig.state.errands.list().iter().all(|e| e.number != number), "a note must not dial");
+    let second = c.handle(&reply_owner("還是靠窗")).await.unwrap();
+    assert!(!second.text.contains(chat_head("ck_card_again").trim()), "no third ask: {}", second.text);
+    let saved = rig.state.errands.list().into_iter().find(|e| e.number == number).unwrap_or_else(|| panic!("{}", second.text));
+    assert!(saved.answers.get("time").is_none(), "note did not fill time: {:?}", saved.answers);
+    assert!(saved.answers.get("note").is_some_and(|n| n.contains("靠窗")));
+    assert!(saved.checklist.is_some(), "skipped items stay on the snapshot");
+    let open = saved.checklist.unwrap().items.iter().any(|i| i.id == "time" && i.owner.is_none());
+    assert!(open, "a skipped required item stays open");
+}
+
+#[tokio::test]
+async fn checklist_reply_time_choices_take_one_or_two() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    phone_for(&rig, "pixel-ck-time").await;
+    let c = rig.controller();
+    let card = c.handle(&owner("/errand 0223459813 訂餐廳 7點")).await.unwrap();
+    assert!(card.text.contains("07:00") && card.text.contains("19:00"), "{}", card.text);
+    let picked = c.handle(&reply_owner("1")).await.unwrap();
+    assert!(rig.state.errands.list().iter().all(|e| e.number != "0223459813"), "1 picks a time, it is not yes: {}", picked.text);
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let code = confirm_code_of(&picked).expect(&picked.text);
+    let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", picked.text) };
+    assert_eq!(body["answers"]["time"], json!("07:00"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn checklist_reply_popup_value_is_not_in_the_note_log_or_echo() {
+    let rig = Rig::with_env_bot();
+    let c = rig.controller();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let secret = "SYNTH-ADDR-9K2";
+    let body = json!({
+        "number": "0223459814",
+        "task": "訂餐廳",
+        "preflight_gaps": true,
+        "ck_on": true,
+        "ck_missing": ["time"],
+        "ck_again": [],
+        "ck_choices": [],
+        "ck_popup": ["address"],
+        CARD_KEY: ["ask", ""]
+    });
+    c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
+    let log = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = log.clone();
+    let sub = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_ansi(false).without_time().with_writer(move || LogSink(sink.clone())).finish();
+    let _guard = tracing::subscriber::set_default(sub);
+    let out = c.handle(&reply_owner(secret)).await.unwrap();
+    assert!(!out.text.contains(secret), "echo: {}", out.text);
+    assert!(out.text.contains(chat_head("ck_card_received").trim()) || out.text.contains("Got it") || out.text.contains("已收到"), "{}", out.text);
+    let code = confirm_code_of(&out).expect(&out.text);
+    let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", out.text) };
+    let note = body["answers"]["note"].as_str().unwrap_or("");
+    assert!(!note.contains(secret), "note: {note}");
+    assert_eq!(body["answers"]["address"], json!(secret), "stored on this errand only");
+    let written = log.lock().unwrap().clone();
+    assert!(!written.contains(secret), "log: {written}");
+}
+
+struct LogSink(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl std::io::Write for LogSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().push_str(&String::from_utf8_lossy(buf));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn checklist_reply_list_adds_a_state_line_only_when_a_checklist_is_saved() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    phone_for(&rig, "pixel-ck-list").await;
+    let c = rig.controller();
+    let day = chrono::Local::now().date_naive() + chrono::Duration::days(4);
+    let ask = c.handle(&owner(&format!("/errand {} 09:00 0223459815 訂餐廳", day.format("%Y-%m-%d")))).await.unwrap();
+    c.handle(&press(&ask.buttons[0].data)).await.unwrap();
+    let listed = c.handle(&owner("/errands")).await.unwrap();
+    let saved = rig.state.errands.list().into_iter().find(|e| e.number == "0223459815").expect(&listed.text);
+    assert!(saved.checklist.is_some(), "the saved call keeps the checklist");
+    assert!(listed.text.lines().count() >= 3, "a state line under the row: {}", listed.text);
+    let off = Rig::with_env_bot();
+    off.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "off"}));
+    phone_for(&off, "pixel-ck-list-off").await;
+    let c = off.controller();
+    let ask = c.handle(&owner(&format!("/errand {} 09:00 0223459816 訂餐廳", day.format("%Y-%m-%d")))).await.unwrap();
+    c.handle(&press(&ask.buttons[0].data)).await.unwrap();
+    let listed = c.handle(&owner("/errands")).await.unwrap();
+    assert!(!listed.text.contains('\n') || listed.text.lines().all(|l| !l.contains("還沒填") && !l.contains("Still open")), "{}", listed.text);
+    let saved = off.state.errands.list().into_iter().find(|e| e.number == "0223459816").expect(&listed.text);
+    assert!(saved.checklist.is_none());
+    assert_eq!(listed.text.lines().count(), 2, "heading plus one row, no extra state line: {}", listed.text);
+}
