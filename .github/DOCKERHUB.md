@@ -1,26 +1,24 @@
-![Bageo: your number, answered by AI. Answers calls, stalls scammers, runs errands.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v1.6.9/docs/images/banner.en.svg)
+![Bageo: your number, answered by AI.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/banner.en.svg)
 
-**An AI phone assistant for the phone number you already have.** Gemini Live answers your calls and makes calls for you. It is self-hosted and open source: a spare rooted Android phone with your SIM, this container on a computer or NAS that stays on, and your own Gemini key.
+**An AI phone assistant for the number you already have.** It answers calls, and can place calls for you. You run it yourself: a spare rooted Android phone with your SIM, this container on a computer or NAS that stays on, and your own Gemini key.
 
-**Ready in about 3 minutes** once the phone is rooted. One ring, and the AI answers.
-
-[GitHub](https://github.com/h4lo-void/bageo-call) · [Releases](https://github.com/h4lo-void/bageo-call/releases) · [Getting started](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/GETTING_STARTED.md) · [All features](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md) · [繁體中文](#繁體中文)
+[GitHub](https://github.com/h4lo-void/bageo-call) · [Releases](https://github.com/h4lo-void/bageo-call/releases) · [Getting started](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/GETTING_STARTED.md) · [Features](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md) · [繁體中文](#繁體中文)
 
 ## What it does
 
-- **Answers your calls.** It picks up after one ring, talks like a person and waits for the caller to say goodbye. You get a summary after every call.
-- **Stalls scammers.** It spots sales and scam calls, then plays a slow, curious customer for up to 30 minutes. It never gives out real details. Honest calls are left alone: a bank checking a charge, a clinic, a courier, family.
-- **Runs your errands.** Write one line, like "book a table for four tomorrow at 7 pm", and it makes the call. When the other side asks something you did not cover, it asks you on screen first. It never agrees to anything on its own.
-- **Speaks nine languages.** English, Traditional and Simplified Chinese, Japanese, Korean, Spanish, French, German and Portuguese. When the caller switches language, it follows. Each SIM on a dual-SIM phone can have its own language.
-- **Forwards urgent calls to you.** You choose who can be forwarded: the Whitelist, other contacts or numbers not in your contacts. When it is urgent, the AI can call you and join you into the call (trial).
-- **Appointments wait for you.** A caller who wants to set a time lands on your to-do list. You accept or decline, and the AI texts or calls them back.
-- **Knows who is calling.** Import contacts from vCard, Excel, PDF or a photo of a business card, and put people on a Whitelist, Blacklist or stall list.
-- **32 notification channels.** A summary after every call on Telegram, Discord, Slack, LINE and more. Act on it with one tap, or send commands from the chat.
-- **Your data stays yours.** Recordings, transcripts and settings are plain files in the container's volume. Backups can be automatic and encrypted. There is no account with us.
+- **Answers calls.** It lets the phone ring once (3 seconds by default), then picks up in the answer style you chose. It hangs up when the other person says goodbye. You get a summary after every call.
+- **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing. "Longest such call" is 30 minutes by default (3 to 360). A bank check, a clinic, a courier or family should not be stalled.
+- **Places calls for you.** Write what needs doing. If it is not sure, it asks you on screen. It does not agree on its own.
+- **Answers in the caller's language.** Only languages the voice model officially supports. The console has 9 built in. The phone app has 72. [How many, and Cantonese](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
+- **32 notification services.** Telegram, LINE, Discord, email, and more. You can add up to 30 channels. Each message goes to every channel that is on.
+- **Urgent calls and appointments.** "Forward to your phone" is under "Settings" → "How it answers". "Appointments" is under "Settings" → "Summary & calendar", and stays off until you turn it on.
+- **Your data stays on your disk.** Recordings, transcripts and settings are plain files in this container's volume. Backups can run on a schedule, and can be encrypted. There is no account with us.
 
-![A scammer calls and Bageo keeps them talking for 27 minutes without giving out any details.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v1.6.9/docs/images/scene-stall.en.svg)
+![Live call screen with the transcript](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/en-live-call.webp)
 
-![An AI errand: Bageo books a table for four and accepts 7:30 pm when 7 pm is full.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v1.6.9/docs/images/scene-errand.en.svg)
+![A scammer calls and Bageo keeps them talking without giving out any details.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/scene-stall.en.svg)
+
+![An AI errand: Bageo places the call, and checks with you before it agrees.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/scene-errand.en.svg)
 
 ## Why Bageo
 
@@ -33,13 +31,20 @@
 
 ## How it works
 
-![How Bageo works: the caller reaches your spare phone; the phone passes the call audio over Wi-Fi to Bageo, which talks to Gemini Live. Recordings stay on your disk and notifications go to your chat apps.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v1.6.9/docs/images/how-it-works.en.svg)
+![How Bageo works: the caller reaches your spare phone; the phone passes the call audio over Wi-Fi to Bageo, which talks to Gemini Live. Recordings stay on your disk and notifications go to your chat apps.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/how-it-works.en.svg)
 
-The phone only carries the call. Everything else runs in this container.
+The phone carries the call. Everything else runs in this container.
+
+**Install only one phone module.** Installing one removes the other at the next reboot. Do not unzip the zip, and do not install the `base.apk` inside it as a normal app. [How to install](https://github.com/h4lo-void/bageo-call#how-to-install).
+
+| Install file | Use it when |
+|---|---|
+| `bageo-phone-module-<version>.zip` | This container, a computer, or a NAS. Module ID `pixelcallai_uplink`. The manager shows **Bageo Uplink (for Bageo on a computer)**. |
+| `bageo-phone-standalone-<version>.zip` | No computer. All of Bageo runs on that phone. Module ID `bageo_ai_call_agent`. The manager shows **Bageo AI Call Agent**. |
 
 ## What you need
 
-1. **A spare Android phone** with your SIM, rooted with Magisk or KernelSU, Android 10 or newer. Tested: Google Pixel (7, 7a, 8 and 9) and Redmi K60 Ultra; other rooted phones are supported too, but test yours. Install `bageo-phone-module-<version>.zip` from [Releases](https://github.com/h4lo-void/bageo-call/releases) as a module.
+1. **A spare Android phone** with your SIM, Android 10 or newer, rooted with Magisk or KernelSU. Tried on a real device: Google Pixel (7, 7a, 8, 9) and the MediaTek Redmi K60 Ultra. Other rooted phones have not been tested. Phones with a Samsung Exynos chip mostly do not work.
 2. **A Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey). Google bills per use.
 3. **A computer or NAS that stays on** and runs Docker, on the same network as the phone.
 
@@ -51,24 +56,27 @@ docker run -d --name bageo-call --restart unless-stopped \
   -e CALLS_UI_TOKEN=choose-a-console-password \
   -e DEVICE_TOKEN=choose-a-phone-password \
   -e PUBLIC_URL=http://192.168.1.20:8787 \
-  -e TZ=Europe/London \
-  -v bageo_data:/data/calls \
+  -e TZ=Asia/Taipei \
+  -v calls_data:/data/calls \
   bageo/bageo-call:latest
 ```
 
-1. Open `http://<this host>:8787/` and type the `CALLS_UI_TOKEN` value as the password.
-2. Under **Settings**, fill in your Gemini key, your name and the language.
-3. Pair the phone by IP address ([Phone setup → Wi-Fi](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/PHONE.md#wi-fi)):
-   1. In the console open **System** and, under **Pair a phone by IP address**, click **Get a pairing code**.
-   2. In the **Bageo** app on the phone tap **Connect by IP address** and enter this host's IP, for example `192.168.1.20:8787`, and the code.
-   3. Only port 8787 is needed. If you publish another host port (`-p 9000:8787`), type that port in the app. The phone and this host must be on the same network. Pairing with a code keeps the connection encrypted; an unencrypted `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused (`-e PHONE_WIFI_ALLOW_PLAIN=true` allows it again, but then anyone on your network can read that password and connect as your phone).
-4. Call your number from another phone: one ring, and the AI answers.
+`TZ=Asia/Taipei` is an example. On a Linux host, leave `TZ` unset and mount `/etc/localtime` read-only if you want the host's zone. `CALLS_RETENTION_DAYS` defaults to 15 when unset. The same image is also `ghcr.io/h4lo-void/bageo-call:latest`.
 
-Or with Docker Compose:
+1. Open `http://<this host>:8787/` and type the `CALLS_UI_TOKEN` value as the password.
+2. Open "Settings" → "Basics". Fill in "Gemini API key", "Your name" and "Language".
+3. Pair the phone by IP address. A container cannot see USB.
+   1. Open "System". Under "Pair a phone by IP address", press "Get a pairing code". The code is good for 10 minutes, and works once.
+   2. In the Bageo app, tap "Connect by IP address". Enter this host's address and the code, for example `192.168.1.20:8787`.
+   3. Only port 8787 is needed. If you publish another host port (`-p 9000:8787`), type that port in the app. The phone and this host must be on the same network.
+4. An unencrypted `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused. `-e PHONE_WIFI_ALLOW_PLAIN=true` allows it again, but then anyone on your network can read that password and connect as your phone.
+5. Call this number from another phone.
+
+Or with Docker Compose. This snippet uses the ready-made image. In the repo, delete `build:` from `docker-compose.yml`, set `image` to `bageo/bageo-call:latest` (or `ghcr.io/h4lo-void/bageo-call:latest`), then run `docker compose up -d`.
 
 ```yaml
 services:
-  bageo:
+  agent:
     image: bageo/bageo-call:latest
     container_name: bageo-call
     restart: unless-stopped
@@ -78,24 +86,26 @@ services:
       CALLS_UI_TOKEN: choose-a-console-password
       DEVICE_TOKEN: choose-a-phone-password
       PUBLIC_URL: http://192.168.1.20:8787
-      TZ: Europe/London
+      TZ: Asia/Taipei
     volumes:
-      - bageo_data:/data/calls
+      - calls_data:/data/calls
 
 volumes:
-  bageo_data:
+  calls_data:
 ```
+
+The service name `agent`, the volume `calls_data`, and the container name `bageo-call` match `docker-compose.yml`.
 
 ## Settings for the container
 
 | | What it does |
 |---|---|
 | `CALLS_UI_TOKEN` | The console password. Required. |
-| `DEVICE_TOKEN` | A phone password for connections without a pairing code (encrypted only). Required. |
-| `PUBLIC_URL` | The address used in notification links, like `http://192.168.1.20:8787`. |
-| `TZ` | Time zone for notification times and "today", like `Asia/Taipei`. |
-| `CALLS_RETENTION_DAYS` | How many days call records are kept. Default 15. |
-| `/data/calls` | Volume with your settings, call records, recordings and backups. |
+| `DEVICE_TOKEN` | Password for a phone that connects without a pairing code, over encrypted `wss://` only. Required. |
+| `PUBLIC_URL` | Address used in notification links, for example `http://192.168.1.20:8787`. A container does not fill one in. "Address in notifications" in the console wins if you set it. |
+| `TZ` | Time zone for notification times and "today", for example `Asia/Taipei`. Unset means the host's zone. |
+| `CALLS_RETENTION_DAYS` | How many days records are kept. Default `15`. |
+| `/data/calls` | Volume for settings, call records, recordings and backups. |
 | `8787` | Port of the web console and of the phone connection. |
 
 Everything else is set in the web console. Full list: [Settings reference](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/SETTINGS.md).
@@ -105,16 +115,16 @@ Everything else is set in the web console. Full list: [Settings reference](https
 | Tag | Meaning |
 |---|---|
 | `latest` | The newest release |
-| `1.6.9` | Exactly this version |
+| `2.7.4` | Exactly this version. Each release is tagged `X.Y.Z` the same way. |
 
 Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h4lo-void/bageo-call`.
 
 ## Good to know
 
-- A container cannot see USB phones, so the phone pairs by IP address and connects over Wi-Fi.
+- A container cannot see a phone on USB, so the phone pairs by IP address and then stays on Wi-Fi.
 - `http://bageo.local/` does not work inside a container. Use the host's IP address.
-- On a Windows or Mac desktop, the installer from [Releases](https://github.com/h4lo-void/bageo-call/releases) is easier: one click to start, and USB works too.
-- Recording calls and letting an AI talk for you is regulated differently from place to place. Read [Use it responsibly](https://github.com/h4lo-void/bageo-call#use-it-responsibly) before you start.
+- Windows, macOS and Linux all have a download on [Releases](https://github.com/h4lo-void/bageo-call/releases). On a desktop, that download is easier, and USB works too.
+- Recording calls, and letting an AI talk for you, is regulated differently from place to place. Read [Use it responsibly](https://github.com/h4lo-void/bageo-call#use-it-responsibly) before you start.
 
 ## License
 
@@ -122,18 +132,25 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 
 ## 繁體中文
 
-![Bageo：你的門號，由 AI 接聽。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v1.6.9/docs/images/banner.zh-TW.svg)
+![Bageo：你的門號，由 AI 接聽。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/banner.zh-TW.svg)
 
-**用你原本的門號，讓 AI 幫你接電話、替你打電話。** 由 Gemini Live 負責講話，整套自己架設、開放原始碼：一支已 root、插著你 SIM 卡的備用 Android 手機，這個容器跑在一直開著的電腦或 NAS 上，再加上你自己的 Gemini 金鑰。手機已經 root 好的話，大約 3 分鐘就能用。
+**用你原本的門號，讓 AI 接電話，也可以替你打。** 自己架設、開放原始碼：一支已 root、插著你 SIM 卡的備用 Android 手機，這個容器跑在一直開著的電腦或 NAS 上，再加上你自己的 Gemini 金鑰。
 
-- **接電話：** 響一聲就接，講話像真人，等對方說再見才掛，每通都有摘要。
-- **擋詐騙：** 認出推銷和詐騙電話，裝成慢吞吞、好奇的客人陪他聊，最長 30 分鐘，不給任何真實資料。
-- **代打電話：** 寫一句話，例如「明天晚上 7 點訂 4 位」，AI 就幫你打；對方問到你沒交代的事，會先在畫面上問你。
-- **會講九種語言：** 對方換語言，AI 跟著換。
-- **轉接到你的手機：** 誰打來可以轉由你決定；有急事時，AI 可以打給你、三方一起講（試驗中）。
-- **資料留在自己手上：** 錄音、逐字稿、設定都是你磁碟上的檔案，備份可以自動、也可以加密。
+- **接電話。** 響一下再接（預設 3 秒），用你選的身分講話。對方說再見才掛。每通都有摘要。
+- **擋推銷和詐騙。** 「陪他聊、拖時間」開著時，AI 會一直問、不給資料、不答應任何事。「這類電話最長」預設 30 分鐘。
+- **AI 代打。** 寫清楚要辦的事。拿不準會在畫面上問你，不會自己答應。
+- **照對方的語言回。** 只用語音模型官方支援的語言。控制台內建 9 種，手機 App 內建 72 種。
+- **32 種通知管道。** 掛斷後送摘要。最多可加 30 個管道。
+- **急事和預約。** 「轉接到你的手機」在「設定」→「接聽方式」。「行程預約」在「設定」→「摘要與行事曆」，要自己打開。
+- **資料在你的磁碟上。** 沒有帳號。
 
-快速開始：
+![通話中的畫面，有逐字稿。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/zh-TW-live-call.webp)
+
+這個容器要配電腦連動版模組 `bageo-phone-module-<版本>.zip`（模組 ID `pixelcallai_uplink`，管理器顯示 **Bageo Uplink (for Bageo on a computer)**）。
+
+不想用電腦：裝手機獨立版 `bageo-phone-standalone-<版本>.zip`（模組 ID `bageo_ai_call_agent`，管理器顯示 **Bageo AI Call Agent**）。兩個模組只裝一個。裝了其中一個，另一個會在下次重新開機時移除。不要解壓縮，也不要把裡面的 `base.apk` 當一般 App 安裝。見 [怎麼裝](https://github.com/h4lo-void/bageo-call/blob/main/README.zh-TW.md#怎麼裝)。
+
+實測過：Google Pixel（7、7a、8、9）和聯發科的 Redmi K60 Ultra。其他已 root 的手機沒測過。需要 Android 10 或更新，並用 Magisk 或 KernelSU root。
 
 ```bash
 docker run -d --name bageo-call --restart unless-stopped \
@@ -142,17 +159,21 @@ docker run -d --name bageo-call --restart unless-stopped \
   -e DEVICE_TOKEN=自己設的手機連線密碼 \
   -e PUBLIC_URL=http://192.168.1.20:8787 \
   -e TZ=Asia/Taipei \
-  -v bageo_data:/data/calls \
+  -v calls_data:/data/calls \
   bageo/bageo-call:latest
 ```
 
-打開 `http://<這台主機>:8787/`，輸入 `CALLS_UI_TOKEN` 的值當密碼，在「設定」填好 Gemini 金鑰、名字和語言。容器看不到 USB 手機，也不能用 `bageo.local`，請用主機的 IP。在 Windows 或 Mac 桌機上，用 [Releases](https://github.com/h4lo-void/bageo-call/releases) 的安裝檔比較方便。
+打開 `http://<這台主機>:8787/`，把 `CALLS_UI_TOKEN` 的值當密碼。到「設定」→「基本設定」，填「Gemini API 金鑰」、「你的名字」和「語言」。Compose 的服務名稱是 `agent`，資料卷是 `calls_data`，見上面英文段。
 
-手機用 IP 位址配對：
+用 IP 位址配對（容器看不到 USB）：
 
-1. 控制台打開「系統」頁，在「**用 IP 位址配對手機**」按「**產生配對碼**」。
-2. 手機的 **Bageo** App 點「**用 IP 位址連線**」，輸入這台主機的 IP（例如 `192.168.1.20:8787`）和配對碼。
-3. 只要開 8787。主機上的埠換成別的號碼也可以（`-p 9000:8787`），手機輸入的位址就填你對外開的那個埠。手機和主機要在同一個網路。用配對碼配對，連線會加密；手動填沒加密的 `ws://<這台主機>:8787/ws?token=<DEVICE_TOKEN>` 會被拒絕（加 `-e PHONE_WIFI_ALLOW_PLAIN=true` 可以再打開，但同一個網路上的人都能看到這組密碼，拿去冒充你的手機連線）。
+1. 打開「系統」，在「用 IP 位址配對手機」按「產生配對碼」。配對碼 10 分鐘內有效，而且只能用一次。
+2. 手機的 Bageo App 點「用 IP 位址連線」，輸入這台主機的位址和配對碼，例如 `192.168.1.20:8787`。
+3. 只要開 8787。換成別的主機埠（`-p 9000:8787`）時，手機填你對外開的那個埠。手機和主機要在同一個網路。手動填未加密的 `ws://<這台主機>:8787/ws?token=<DEVICE_TOKEN>` 會被拒絕。加 `-e PHONE_WIFI_ALLOW_PLAIN=true` 可以再打開，但同一個網路上的人都能看到這組密碼。
+
+Windows、macOS、Linux 都有 [Releases](https://github.com/h4lo-void/bageo-call/releases) 下載檔。桌機用下載檔比較方便，USB 也能用。容器裡不能用 `bageo.local`，請用主機的 IP。
+
+標籤：`latest` 是最新版，`2.7.4` 是這個版本。每個版本都是 `X.Y.Z`。平台是 `linux/amd64` 和 `linux/arm64`。
 
 完整說明：[中文 README](https://github.com/h4lo-void/bageo-call/blob/main/README.zh-TW.md) · [開始使用](https://github.com/h4lo-void/bageo-call/blob/main/docs/zh-TW/GETTING_STARTED.md)
 
