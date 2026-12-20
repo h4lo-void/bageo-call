@@ -7,7 +7,9 @@
 //! a built program still runs every errand on the old path.
 
 mod data;
+mod evidence;
 mod parse;
 mod resolve;
+mod state;
 
 pub use data::{enabled, spec, DoneRule, Need, Resolved, Role, Share, SpecId, SpecItem, ValueType, DEFAULT_SPECS};
