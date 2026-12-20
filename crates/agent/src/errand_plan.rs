@@ -926,7 +926,9 @@ pub fn has_zone(text: &str) -> bool {
 // ---------------------------------------------------------------- the owner's words
 
 /// "12/1（週一）08:00": a scheduled time as the owner reads it, the year
-/// only when it is not this one.
+/// only when it is not this one. An extra language uses its notification
+/// date format when that format is its own ([ext_when_label]); otherwise a
+/// numeric day, never an English weekday or month name.
 pub fn when_label(lang: Lang, at: NaiveDateTime, now: NaiveDateTime) -> String {
     let wd = at.weekday().num_days_from_monday() as usize;
     let other_year = at.year() != now.year();
@@ -968,12 +970,26 @@ pub fn when_label(lang: Lang, at: NaiveDateTime, now: NaiveDateTime) -> String {
             let m = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][mo as usize - 1];
             if other_year { format!("{w}, {d} {m} {y}, {hm}") } else { format!("{w}, {d} {m}, {hm}") }
         }
-        Lang::En | Lang::Ext(_) => {
+        Lang::En => {
             let w = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][wd];
             let m = EN_M[mo as usize - 1];
             if other_year { format!("{w}, {m} {d}, {y}, {hm}") } else { format!("{w}, {m} {d}, {hm}") }
         }
+        Lang::Ext(e) => ext_when_label(e, at),
     }
+}
+
+/// A scheduled time for a language beyond the nine. Notifications already
+/// write a date with [crate::locale::date_time] from that language's `dt_fmt`.
+/// Use it when the pack has one that is not the English format. With none
+/// (no pack, or the English format left in place), write `2027-01-04 08:00`:
+/// digits only, so an Arabic notice is not "Mon, Jan 4".
+fn ext_when_label(e: crate::locale::Ext, at: NaiveDateTime) -> String {
+    let own = crate::locales_store::current().words(e).is_some_and(|w| w.dt_fmt != crate::locale::words(Lang::En).dt_fmt);
+    if own {
+        return crate::locale::date_time(Lang::Ext(e), &at);
+    }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", at.year(), at.month(), at.day(), at.hour(), at.minute())
 }
 
 /// [when_label] of an RFC 3339 stamp, in the local zone; empty when unreadable.
@@ -1095,54 +1111,95 @@ impl crate::core_pack::export::ToWord for Words {
         })
     }
 }
-/// The `plan_*` lines of the errand language file. `'static` so a caller can
-/// take one field (`words(lang).grab`) without holding the file. An extra
-/// language reads its pack; a missing key is the English line.
-#[derive(Clone, Copy)]
-pub struct OwnerWords {
-    pub scheduled: &'static str,
-    pub started: &'static str,
-    pub when: &'static str,
-    pub line: &'static str,
-    pub line_auto: &'static str,
-    pub grab: &'static str,
-    pub once: &'static str,
-    pub status: &'static str,
-    pub missed: &'static str,
-    pub not_open: &'static str,
-    pub queue_long: &'static str,
-    pub e_bad_time: &'static str,
-    pub e_past_time: &'static str,
-    pub e_too_far: &'static str,
-    pub e_need_line: &'static str,
-    pub e_line_taken: &'static str,
-    pub e_line_reserved: &'static str,
-    pub e_not_scheduled: &'static str,
-    pub e_number_taken: &'static str,
-    pub e_too_many_open: &'static str,
-    pub e_time_skipped: &'static str,
-    pub e_bad_grab_min: &'static str,
-    pub e_grab_needs_time: &'static str,
-    pub restored: &'static str,
+/// One `plan_*` line, owned. A language pack's text lives only as long as the
+/// [OwnerWords] that copied it (and any [std::sync::Arc] the caller still holds).
+/// Dropping that drops the line: a newer pack does not leave the old one behind.
+#[derive(Clone, Eq)]
+pub struct PlanLine(std::sync::Arc<str>);
+
+impl PlanLine {
+    fn from_text(s: &str) -> Self {
+        PlanLine(std::sync::Arc::from(s))
+    }
 }
 
-fn plan_line(t: &crate::locales_store::Texts, key: &str) -> &'static str {
-    let s = t.get(key).unwrap_or_else(|| panic!("errand language file is missing {key}"));
-    // Built-in files are `'static`. A pack is not: keep each distinct line for
-    // the life of the process so a caller can take one field and drop the file.
-    static KEPT: std::sync::Mutex<Option<std::collections::HashMap<String, &'static str>>> = std::sync::Mutex::new(None);
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    let map = kept.get_or_insert_with(std::collections::HashMap::new);
-    if let Some(found) = map.get(s) {
-        return found;
+impl std::ops::Deref for PlanLine {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
     }
-    let leaked: &'static str = Box::leak(s.to_string().into_boxed_str());
-    map.insert(leaked.to_string(), leaked);
-    leaked
+}
+
+impl AsRef<str> for PlanLine {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for PlanLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq for PlanLine {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl PartialEq<str> for PlanLine {
+    fn eq(&self, other: &str) -> bool {
+        self.0.as_ref() == other
+    }
+}
+
+impl PartialEq<&str> for PlanLine {
+    fn eq(&self, other: &&str) -> bool {
+        self.0.as_ref() == *other
+    }
+}
+
+impl PartialEq<String> for PlanLine {
+    fn eq(&self, other: &String) -> bool {
+        self.0.as_ref() == other
+    }
+}
+
+/// The `plan_*` lines of the errand language file. Each line is owned, so a
+/// caller can take one field (`words(lang).grab`) and drop the file without
+/// keeping every pack version for the life of the process. An extra language
+/// reads its pack; a missing key is the English line.
+#[derive(Clone)]
+pub struct OwnerWords {
+    pub scheduled: PlanLine,
+    pub started: PlanLine,
+    pub when: PlanLine,
+    pub line: PlanLine,
+    pub line_auto: PlanLine,
+    pub grab: PlanLine,
+    pub once: PlanLine,
+    pub status: PlanLine,
+    pub missed: PlanLine,
+    pub not_open: PlanLine,
+    pub queue_long: PlanLine,
+    pub e_bad_time: PlanLine,
+    pub e_past_time: PlanLine,
+    pub e_too_far: PlanLine,
+    pub e_need_line: PlanLine,
+    pub e_line_taken: PlanLine,
+    pub e_line_reserved: PlanLine,
+    pub e_not_scheduled: PlanLine,
+    pub e_number_taken: PlanLine,
+    pub e_too_many_open: PlanLine,
+    pub e_time_skipped: PlanLine,
+    pub e_bad_grab_min: PlanLine,
+    pub e_grab_needs_time: PlanLine,
+    pub restored: PlanLine,
 }
 
 fn plan_from(t: &crate::locales_store::Texts) -> OwnerWords {
-    let s = |k: &str| plan_line(t, k);
+    let s = |k: &str| PlanLine::from_text(t.get(k).unwrap_or_else(|| panic!("errand language file is missing {k}")));
     OwnerWords {
         scheduled: s("plan_scheduled"),
         started: s("plan_started"),
@@ -1178,7 +1235,7 @@ pub fn words(lang: Lang) -> OwnerWords {
     }
     static CACHE: [OnceLock<OwnerWords>; 9] = [const { OnceLock::new() }; 9];
     let i = crate::locale::ALL.iter().position(|c| *c == lang).unwrap_or(0);
-    *CACHE[i].get_or_init(|| load(crate::locale::ALL[i]))
+    CACHE[i].get_or_init(|| load(crate::locale::ALL[i])).clone()
 }
 
 /// `template` with `{gap}` from [GRAB] and `{min}`: the errand's minutes.
@@ -1490,6 +1547,97 @@ mod tests {
             assert!(error_text(lang, "line_taken").is_some_and(|s| s.contains("{who}") && s.contains("{when}")), "{lang:?}");
         }
         assert_eq!(error_text(Lang::En, "busy"), None);
+    }
+
+    /// No notification date of its own: digits, not "Mon, Jan 4".
+    #[test]
+    fn an_extra_language_without_its_own_date_format_uses_numbers() {
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                crate::locales_store::testing::use_builtin();
+            }
+        }
+        let _back = Back;
+        crate::locales_store::testing::use_empty();
+        let ar = Lang::Ext(crate::locale::Ext::from_code("ar").unwrap());
+        let label = when_label(ar, at(2027, 1, 4, 8, 0), at(2026, 11, 28, 10, 0));
+        assert_eq!(label, "2027-01-04 08:00");
+        assert!(!label.contains("Mon") && !label.contains("Jan"), "{label}");
+    }
+
+    /// A pack whose `dt_fmt` is not the English one: the same date notifications use.
+    #[test]
+    fn an_extra_language_uses_its_notification_date_format() {
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                crate::locales_store::testing::use_builtin();
+            }
+        }
+        let _back = Back;
+        let version = crate::locales_store::builtin().version + 1;
+        crate::locales_store::testing::use_gz(&crate::locales_store::testing::gz(version, |v| {
+            v["langs"]["it"]["notify"]["formats"]["dt_fmt"] = serde_json::json!("%d.%m.%Y %H:%M");
+        }));
+        let it = Lang::Ext(crate::locale::Ext::from_code("it").unwrap());
+        let t = at(2027, 1, 4, 8, 0);
+        let label = when_label(it, t, at(2026, 11, 28, 10, 0));
+        assert_eq!(label, crate::locale::date_time(it, &t));
+        assert_eq!(label, "04.01.2027 08:00");
+        assert!(!label.contains("Mon") && !label.contains("Jan"), "{label}");
+    }
+
+    /// Replacing a language pack drops the previous lines. The old `Box::leak`
+    /// map would still hold them.
+    #[test]
+    fn a_replaced_pack_does_not_keep_the_previous_lines() {
+        struct Back(std::path::PathBuf);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                crate::locales_store::testing::use_builtin();
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("bageo-c3-leak-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _back = Back(dir.clone());
+        let ar = crate::locale::Ext::from_code("ar").unwrap();
+        let install = |version: u64, line: &str| {
+            let builtin = crate::locales_store::builtin();
+            let loc = builtin.get(ar).expect("ar is a shipped language");
+            let pack = serde_json::json!({
+                "format": bageo_packs::extras::EXTRAS_FORMAT,
+                "code": "ar",
+                "version": version,
+                "built_at": "2026-12-20T08:00:00Z",
+                "source_commit": "test",
+                "names": serde_json::to_value(&loc.names).unwrap(),
+                "status": "ai_checked",
+                "notify": crate::locales_store::testing::notify(&loc.names.native, &[]),
+                "errand": { "strings": { "plan_once": line } },
+            });
+            let gz = {
+                use flate2::{write::GzEncoder, Compression};
+                use std::io::Write;
+                let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+                enc.write_all(&serde_json::to_vec(&pack).unwrap()).unwrap();
+                enc.finish().unwrap()
+            };
+            let staged = dir.join(format!("staged-{version}.json.gz"));
+            std::fs::write(&staged, gz).unwrap();
+            let table = crate::locales_store::install_extra_lang_in(&dir, &staged, ar, None, None).unwrap_or_else(|e| panic!("{}", e[0]));
+            crate::call_snap::publish(|s| s.locales = table);
+        };
+        install(2026122001, "سطر أول محفوظ");
+        let w1 = words(Lang::Ext(ar));
+        assert_eq!(w1.once.as_ref(), "سطر أول محفوظ");
+        let weak = std::sync::Arc::downgrade(&w1.once.0);
+        drop(w1);
+        install(2026122002, "سطر ثان جديد");
+        let w2 = words(Lang::Ext(ar));
+        assert_eq!(w2.once.as_ref(), "سطر ثان جديد");
+        assert!(weak.upgrade().is_none(), "the previous pack's line is still held");
     }
 
     /// Each errand redials for its own minutes (1 to 120, 30 unless set):

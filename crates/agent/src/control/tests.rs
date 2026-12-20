@@ -623,6 +623,16 @@ fn every_result_reads_in_traditional_chinese_and_english() {
     assert!(!help.contains("\n/block "), "{help}");
 }
 
+/// A store name that itself says `{when}` is written as it is. Two
+/// `.replace` calls would turn the name into the time.
+#[test]
+fn a_store_name_that_contains_a_placeholder_is_left_as_written() {
+    let o = Outcome::LineHeld { code: "line_taken".into(), who: "店家 {when}".into(), when: "2027-01-04 08:00".into() };
+    let text = words::render(&o, words(Lang::ZhTw));
+    assert!(text.contains("店家 {when}"), "{text}");
+    assert_eq!(text.matches("2027-01-04 08:00").count(), 1, "{text}");
+}
+
 #[test]
 fn every_language_has_a_menu_telegram_takes() {
     for lang in crate::locale::ALL {

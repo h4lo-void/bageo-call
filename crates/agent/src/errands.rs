@@ -1952,13 +1952,13 @@ mod errand_words_moved {
         assert_eq!(w.title.as_str(), "مكالمة", "a pack key is read");
         assert_eq!(w.outcomes[0].as_str(), en.outcomes[0].as_str(), "a missing key reads English");
         assert_eq!(w.unconfirmed.as_str(), en.unconfirmed.as_str(), "placeholders that differ: the whole line reads English");
-        assert_eq!(p.once, "مرة");
-        assert_eq!(p.grab, en_plan_grab(), "a plan line with other placeholders reads English");
+        assert_eq!(p.once.as_ref(), "مرة");
+        assert_eq!(p.grab.as_ref(), en_plan_grab(), "a plan line with other placeholders reads English");
         assert_eq!(words(Lang::Ext(th)).title.as_str(), en.title.as_str(), "a language with no pack still reads English");
     }
 
-    fn en_plan_grab() -> &'static str {
-        plan::words(Lang::En).grab
+    fn en_plan_grab() -> String {
+        plan::words(Lang::En).grab.to_string()
     }
 }
 
@@ -2315,7 +2315,7 @@ impl ErrandStore {
         let mut list = file.unwrap_or_default().errands;
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
-        let restored = plan_w.restored;
+        let restored = plan_w.restored.as_ref();
         for e in list.iter_mut().filter(|e| !e.is_final()) {
             // A scheduled one is cancelled, and says so.
             let (status, code, summary) =
@@ -7516,7 +7516,7 @@ async fn start_scheduled(env: &Env<'_>, id: &str) {
         env.store.persist().await;
         return;
     }
-    env.store.line(id, "system", w.started);
+    env.store.line(id, "system", w.started.as_ref());
     info!(errand = id, at = e.scheduled_at.as_str(), "scheduled errand: its time came");
     match pick_phone_abroad(&env.phones, &e.number, &e.phone_asked, e.sub_id_asked, &home_region(env.rt), e.abroad_ok) {
         Ok(pick) => {
@@ -13917,7 +13917,7 @@ mod tests {
         rig.store.reload();
         let back = rig.store.get(&e.id).unwrap();
         assert_eq!((back.status.as_str(), back.call_code.as_str()), (CANCELLED, "restored"));
-        assert_eq!(back.result.unwrap().summary, plan::words(locale::notify_lang()).restored);
+        assert_eq!(back.result.unwrap().summary.as_str(), plan::words(locale::notify_lang()).restored.as_ref());
         assert_eq!(rig.store.next_due(), None);
     }
 

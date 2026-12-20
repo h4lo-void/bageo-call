@@ -258,6 +258,12 @@ pub fn person(w: &Words, who: &str, number: &str) -> String {
     }
 }
 
+/// `{who}` and `{when}` in one pass ([crate::prompt_book::fill_in]): a store
+/// name that itself says `{when}` is written as it is, not turned into the time.
+fn fill_held(text: &str, who: &str, when: &str) -> String {
+    crate::prompt_book::fill_in(text, &[("who", &who), ("when", &when)])
+}
+
 /// The text for an error code of an action (the codes of the web API).
 pub fn error_text(w: &Words, code: &str) -> String {
     match code {
@@ -274,7 +280,7 @@ pub fn error_text(w: &Words, code: &str) -> String {
         "already_decided" => w.e_decided.to_string(),
         other => match crate::errand_plan::error_text(crate::locale::notify_lang(), other) {
             // The errand holding the line comes with LineHeld; without it, a dash.
-            Some(text) => text.replace("{who}", "—").replace("{when}", "—"),
+            Some(text) => fill_held(&text, "—", "—"),
             None => fmt(w.failed, &[other]),
         },
     }
@@ -395,7 +401,7 @@ pub fn render(o: &Outcome, w: &Words) -> String {
             }
         }
         Outcome::LineHeld { code, who, when } => match crate::errand_plan::error_text(crate::locale::notify_lang(), code) {
-            Some(text) => text.replace("{who}", who).replace("{when}", when),
+            Some(text) => fill_held(&text, who, when),
             None => error_text(w, code),
         },
         Outcome::Failed { code } => error_text(w, code),
