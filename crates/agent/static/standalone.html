@@ -5881,15 +5881,30 @@ async function loadErrands() {
 // The phone's call link is up (always in AI answering; in normal-phone mode while the app is
 // open). Unknown yet (the list did not load): not held back, Bageo says if no phone can call.
 function erPhoneReady() { return !devices || !Array.isArray(devices.connected) || devices.connected.length > 0; }
+// A chosen line that the phone no longer has must not stay selected: the next call would
+// send that sub_id. Dropping it also drops a card that was checked for the old line.
+function erSimStillThere(subId) {
+  if (subId == null || subId === "") return true;
+  const id = Number(subId);
+  if (!Number.isFinite(id) || id < 0) return true;
+  return currentPhoneSims().some((s) => s && Number(s.sub_id) === id);
+}
 function erRenderSimField() {
   const ready = erPhoneReady();
   $("erAiOffBanner").hidden = ready;
   if (!er.sending) $("erGo").disabled = !ready;
   const realSims = currentPhoneSims().filter((s) => s && Number(s.sub_id) >= 0);
-  $("erSimField").hidden = realSims.length <= 1;
-  if (realSims.length <= 1) return;
   const sel = $("erSimSel");
   const keep = sel.value;
+  if (realSims.length <= 1) {
+    $("erSimField").hidden = true;
+    const changed = keep !== "";
+    sel.value = "";
+    clear(sel);
+    if (changed) erPreInvalidate("line");
+    return;
+  }
+  $("erSimField").hidden = false;
   clear(sel).append(h("option", { value: "", text: t("er_phone_auto") }));
   realSims.forEach((sim, idx) => {
     const num = String(sim.effective_number || "").trim();
@@ -5898,6 +5913,7 @@ function erRenderSimField() {
     sel.append(h("option", { value: String(sim.sub_id), text: label }));
   });
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  if (sel.value !== keep) erPreInvalidate("line");
 }
 
 function erDefaultIdentity() { return S && S.errand_identity === "owner" ? "owner" : "assistant"; }
@@ -6054,7 +6070,7 @@ function erFormErr(msg, el) {
 // a known kind also holds its answers, times and kinds still, so nothing typed is lost.
 function erPreLock() {
   const busy = !!(er.sending || (erPre && erPre.waiting));
-  for (const id of ["erPreOk", "erPreGo", "erPreNo", "erPreKind"]) if ($(id)) $(id).disabled = busy;
+  for (const id of ["erPreOk", "erPreGo", "erPreNo", "erPreKind", "erPrePopOk", "erPrePopSkip"]) if ($(id)) $(id).disabled = busy;
   const still = busy && !!(erPre && erPre.checklist);
   for (const el of document.querySelectorAll("#erPreList input, #erPreList button, #erPreOptList input, #erPreOptList button, #erPreTime button, #erPreKindList button")) el.disabled = still;
   if (erPre && erPre.checklist) $("erPre").setAttribute("aria-busy", String(busy));
@@ -6109,8 +6125,17 @@ function erCallBody(strict) {
   body.identity = erIdentity();
   body.redial = $("erRedial").checked;
   body.serial = native.serial || "";
-  const sid = parseInt($("erSimSel").value, 10);
-  if (Number.isFinite(sid) && sid >= 0) body.sub_id = sid;
+  const rawSim = $("erSimSel").value;
+  const sid = parseInt(rawSim, 10);
+  if (rawSim !== "" && Number.isFinite(sid) && sid >= 0) {
+    if (!erSimStillThere(sid)) {
+      $("erSimSel").value = "";
+      if (strict) {
+        erFormErr(t("er_err_stale"), $("erSimSel"));
+        return null;
+      }
+    } else body.sub_id = sid;
+  }
   return body;
 }
 function erPreflight(task, number, spec) {
@@ -6222,8 +6247,15 @@ function erPreEnsureOpt(fold) {
     det.className = "er-pre-opt fold more";
     const sum = document.createElement("summary");
     sum.tabIndex = 0;
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("class", "ic");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
+    icon.append(path);
     const label = el.querySelector("b") || h("b", { id: "erPreOptT" });
-    sum.append(label);
+    sum.append(icon, label);
     det.append(sum, $("erPreOptList"));
     el.replaceWith(det);
     det.addEventListener("toggle", () => { if (erPre) erPre.optOpen = det.open; });
@@ -6309,7 +6341,11 @@ function erPreReadFields() {
 function erPreWriteFields(saved) {
   for (const [k, v] of Object.entries(saved || {})) {
     const el = $("erPre_" + k);
-    if (el) el.value = v;
+    if (!el) continue;
+    el.value = v;
+    const box = el.closest(".bfld");
+    const note = box && box.querySelector(".er-pre-len");
+    if (note) note.hidden = !erPreTooLong(v);
   }
 }
 function erPreKeptAnswers() {
@@ -6356,6 +6392,12 @@ function erPrePopTooLong() {
 }
 function erPreSubmit(skip) {
   if (!erPre || er.sending || erPre.waiting) return;
+  if (erPre.body && !erSimStillThere(erPre.body.sub_id)) {
+    if ($("erSimSel") && !erSimStillThere($("erSimSel").value)) $("erSimSel").value = "";
+    erFormErr(t("er_err_stale"));
+    erPreInvalidate("line");
+    return;
+  }
   if (erPre.sig !== erPreSnap()) {
     erFormErr(t("er_err_stale"));
     erPreInvalidate("submit");
@@ -6368,6 +6410,11 @@ function erPreSubmit(skip) {
   }
   const over = erPreOverField();
   if (over) {
+    const det = over.closest("details");
+    if (det && !det.open) {
+      det.open = true;
+      if (erPre) erPre.optOpen = true;
+    }
     erFormErr(t("er_err_answer_too_long"), over);
     return;
   }
@@ -6401,6 +6448,10 @@ function erPreField(m, number, dirAuto) {
       onclick: () => {
         input.value = !plain && m.key === "contact" && input.value.trim() ? input.value.trim() + " " + number : number;
         input.focus();
+        if (!plain) {
+          erBump();
+          note.hidden = !erPreTooLong(input.value);
+        }
       },
     }));
   }
@@ -6488,11 +6539,19 @@ async function erPreFetch(spec, picked) {
   const active = document.activeElement;
   const focusId = active && active.id && $("erPre").contains(active) ? active.id : "";
   const op = erOp();
-  prev.waiting = { spec, picked };
+  prev.waiting = { spec, picked, gen: op.gen };
   erPreLock();
   let got = null;
   try { got = await erPreflight(prev.body.task, prev.body.number, spec); } catch (_) { got = null; }
-  if (!erOpLive(op) || erPre !== prev) return;
+  // A change while this check is out (the private window, a new generation) must not
+  // leave the card locked. Only the check that still owns the wait may clear it.
+  if (!erOpLive(op) || erPre !== prev) {
+    if (erPre === prev && prev.waiting && prev.waiting.gen === op.gen) {
+      prev.waiting = null;
+      erPreLock();
+    }
+    return;
+  }
   prev.waiting = null;
   const card = got && got.checklist && typeof got.checklist === "object" ? got.checklist : null;
   if (!card || !card.spec || (picked && card.spec !== spec)) {
@@ -6697,11 +6756,12 @@ function erPrePopOver() {
     if (note) note.hidden = !bad;
     if (bad) over = true;
   });
-  if ($("erPrePopOk")) $("erPrePopOk").disabled = over;
+  if ($("erPrePopOk")) $("erPrePopOk").disabled = over || !!(er.sending || (erPre && erPre.waiting));
   return over;
 }
 function erPrePopClose(keep, focusAfter) {
   const d = $("erPrePop");
+  if (keep && erPre && (erPre.waiting || er.sending)) return;
   if (keep && erPre) {
     if (erPrePopOver()) return;
     erBump();
@@ -10949,6 +11009,11 @@ window.__bageoHandleBack = function () {
     const openDlgs = Array.from(document.querySelectorAll("dialog[open]"));
     if (openDlgs.length > 0) {
       openDlgs[openDlgs.length - 1].close();
+      return true;
+    }
+    if (view === "errands" && $("erPreKindList") && !$("erPreKindList").hidden) {
+      erPreKindOpen(false);
+      if ($("erPreKind")) $("erPreKind").focus();
       return true;
     }
     if (view === "contacts" && !$("ctImp").hidden) {
