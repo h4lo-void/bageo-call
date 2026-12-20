@@ -7935,6 +7935,41 @@ pub async fn create(env: &Env<'_>, body: &Value) -> Result<Errand, &'static str>
 /// The longest `spec` string accepted, in characters. Real codes are shorter.
 const SPEC_MAX_CHARS: usize = 64;
 
+/// `legacy: true` is the owner choosing the original errand. Anything else,
+/// including a missing field, is not: an old client that omits it is unchanged.
+fn read_legacy_field(body: &Value) -> bool {
+    body.get("legacy") == Some(&Value::Bool(true))
+}
+
+/// Which checklist a preflight should build. `Guess` is the read from the
+/// task. `Spec` is the one the owner named (the card is computed for that
+/// spec, not guessed again). `Old` is a complaint or an account matter: no
+/// card, even with a `spec`. An empty or `off` setting does not read `spec`.
+/// Answers in the body are never read here.
+#[derive(Debug, PartialEq, Eq)]
+enum PreflightForce {
+    Guess,
+    Spec(checklist::SpecId),
+    Old,
+}
+
+fn preflight_force(body: &Value, setting: &str, task: &str) -> Result<PreflightForce, Refusal> {
+    if checklist::open_codes(setting).is_empty() {
+        return Ok(PreflightForce::Guess);
+    }
+    let Some(code) = read_spec_field(body)? else {
+        return Ok(PreflightForce::Guess);
+    };
+    if checklist::forbidden(task) {
+        return Ok(PreflightForce::Old);
+    }
+    let id = checklist::spec_of(&code).ok_or_else(|| Refusal::from("bad_spec"))?;
+    if !checklist::enabled(id, setting) || checklist::spec(id).is_none() {
+        return Err("bad_spec".into());
+    }
+    Ok(PreflightForce::Spec(id))
+}
+
 /// `spec` as the client sent it. A missing or empty field is none. An object,
 /// a number, or a string past [SPEC_MAX_CHARS] is `bad_spec`, before any lookup.
 fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
@@ -7982,6 +8017,11 @@ async fn checklist_for(
     if carried.is_none() && checklist::open_codes(&setting).is_empty() {
         return Ok(None);
     }
+    // The owner picked "Other": the original errand, before any guess, and
+    // even when the task clearly names a booking. An omitted field is not this.
+    if read_legacy_field(body) {
+        return Ok(None);
+    }
     let spec_field = read_spec_field(body)?;
     let asked_id = match spec_field.as_deref() {
         Some(code) => Some(checklist::spec_of(code).ok_or_else(|| Refusal::from("bad_spec"))?),
@@ -8027,6 +8067,11 @@ async fn checklist_for(
     // that is only a guess leaves the owner's pick.
     if spec_field.is_some() && checklist::clashes(id, task) {
         return Err("spec_mismatch".into());
+    }
+    // A value given only for this errand that is past the grapheme limit is
+    // refused whole. It is not cut: a cut address can drop a floor or a door.
+    if crate::preflight::each_time_too_long(body.get("answers")) {
+        return Err("answer_too_long".into());
     }
     let mut full = crate::preflight::sanitize_item_answers(body.get("answers"));
     if checklist::moves_booking(id) && !checklist::has_reference(task, &full, carried, lang, &clock, number, &home) {
@@ -9070,10 +9115,34 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     // With a spec turned on, the existing look's model request carries the
     // task as little as the kind read's does (no birthday, address, id, phone).
     let minimal = !checklist::open_codes(&setting).is_empty();
-    let (v, guess) = tokio::join!(
-        crate::preflight::check_keys_with(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
-        checklist::kind_alongside(&state.http, crate::preflight::GEMINI_BASE, &key, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
-    );
+    // A named spec is the owner's pick: the card is that spec, not a new guess.
+    // Answers are not read. A private value sent here does not fill the card.
+    let forced = match preflight_force(&body, &setting, &task) {
+        Ok(v) => v,
+        Err(r) => return bad(r.code),
+    };
+    let (v, guess) = match forced {
+        PreflightForce::Spec(id) => {
+            let v = crate::preflight::check_keys_with(
+                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+            )
+            .await;
+            (v, checklist::KindGuess { spec: Some(id), sure: true })
+        }
+        PreflightForce::Old => {
+            let v = crate::preflight::check_keys_with(
+                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+            )
+            .await;
+            (v, checklist::KindGuess { spec: None, sure: false })
+        }
+        PreflightForce::Guess => {
+            tokio::join!(
+                crate::preflight::check_keys_with(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
+                checklist::kind_alongside(&state.http, crate::preflight::GEMINI_BASE, &key, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
+            )
+        }
+    };
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let optional: Vec<Value> = v.optional.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let region = known.region.as_deref().map(|r| r.region.as_str()).unwrap_or("");
@@ -9561,6 +9630,82 @@ mod tests {
         // null: as if not sent; the kind is read from the task.
         let null = create_with(&rig.env(phones()), &body(Value::Null, 240)).await.unwrap_or_else(|e| panic!("{}", e.code));
         assert_eq!(null.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+    }
+
+    /// `legacy: true` is the original errand, before any guess, even when the
+    /// task clearly names a booking and a spec is also sent. Omitting the
+    /// field still reads the kind.
+    #[tokio::test]
+    async fn checklist_legacy_true_skips_a_clear_booking() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let phones = || vec![phone("pixel-legacy", &[(1, "tw")])];
+        let body = |legacy: bool, i: i64| {
+            json!({
+                "number": "0223456789", "task": "幫我訂餐廳 明晚七點 兩位",
+                "spec": "restaurant.book", "legacy": legacy,
+                "serial": "pixel-legacy", "sub_id": 1, "scheduled_at": in_minutes(400 + i),
+            })
+        };
+        let old = create_with(&rig.env(phones()), &body(true, 0)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert!(old.checklist.is_none(), "a clear booking still stays on the old path");
+        let kept = create_with(&rig.env(phones()), &body(false, 120)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        assert_eq!(kept.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+    }
+
+    /// A named spec on preflight is that spec. A missing field is a guess.
+    /// A complaint is the old path. Answers are not part of the choice.
+    #[test]
+    fn checklist_preflight_uses_a_named_spec_and_ignores_answers() {
+        let setting = "restaurant.book,restaurant.cancel,clinic.ask,clinic.book";
+        let named = preflight_force(&json!({"spec": " restaurant.cancel ", "answers": {"id_number": "SYNTH-ID-9K2"}}), setting, "訂位 明晚七點").unwrap();
+        assert_eq!(named, PreflightForce::Spec(checklist::SpecId { place: "restaurant", action: "cancel" }));
+        assert_eq!(preflight_force(&json!({"task": "訂位", "answers": {"address": "SYNTH-ADDR"}}), setting, "訂位").unwrap(), PreflightForce::Guess);
+        assert_eq!(preflight_force(&json!({"spec": "restaurant.book"}), setting, "我要投訴餐廳服務").unwrap(), PreflightForce::Old);
+        assert_eq!(preflight_force(&json!({"spec": "no.such"}), setting, "訂位").unwrap_err().code, "bad_spec");
+        assert_eq!(preflight_force(&json!({"spec": "no.such"}), "off", "訂位").unwrap(), PreflightForce::Guess, "an off setting does not read spec");
+        let id = checklist::spec_of("clinic.ask").unwrap();
+        let clock = CallClock::for_number("0223456789", "tw");
+        let owner = checklist::OwnerFacts { name: "" };
+        let view = checklist::card(
+            checklist::KindGuess { spec: Some(id), sure: true },
+            setting,
+            None,
+            "幫我問診所",
+            &owner,
+            &clock,
+            "0223456789",
+            "tw",
+            "886",
+            Lang::ZhTw,
+        )
+        .unwrap();
+        assert_eq!(view["spec"], "clinic.ask");
+        let popup = view["popup"].as_array().unwrap();
+        assert!(popup.iter().all(|p| p["item"] != "id_number"), "clinic.ask has no id number: {popup:?}");
+        let (missing, _) = checklist::asked(id, None, "幫我問診所", &owner, &clock, "0223456789", "tw", Lang::ZhTw).unwrap();
+        assert!(missing.iter().all(|m| m["item"] != "id_number"));
+    }
+
+    /// An address past 80 graphemes is refused, not cut. One at the limit is kept whole.
+    #[tokio::test]
+    async fn checklist_each_time_over_the_grapheme_limit_is_refused() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "home_service.book".into();
+        let phones = || vec![phone("pixel-legacy", &[(1, "tw")])];
+        let body = |address: String, i: i64| {
+            json!({
+                "number": "0223456789", "task": "到府服務", "spec": "home_service.book",
+                "answers": {"address": address},
+                "serial": "pixel-legacy", "sub_id": 1, "scheduled_at": in_minutes(500 + i),
+            })
+        };
+        let over = create_with(&rig.env(phones()), &body("a".repeat(81), 0)).await.unwrap_err();
+        assert_eq!(over.code, "answer_too_long");
+        let mark = "e\u{0301}".repeat(80);
+        let kept = create_with(&rig.env(phones()), &body(mark.clone(), 120)).await.unwrap_or_else(|e| panic!("{}", e.code));
+        let text = kept.checklist.as_ref().unwrap().item("address").unwrap().owner.as_ref().unwrap().text.clone();
+        assert_eq!(text, mark, "80 graphemes are kept, not cut at 80 characters");
     }
 
     /// A move the owner picked must name the booking (400); a move only

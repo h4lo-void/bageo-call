@@ -1774,6 +1774,24 @@
     "m_nset_fwd_on": "Benachrichtigungen auch an Chats senden",
     "m_nset_fwd_h": "Telegram, Discord, Webhook … Handy-Benachrichtigungen bleiben unberührt.",
     "m_nset_sv_perm_off": "Erlaubnis aus",
-    "m_nset_sv_count": "{n} an"
+    "m_nset_sv_count": "{n} an",
+    "er_pre_more": "Weitere Angaben",
+    "er_pre_other": "Sonstiges",
+    "er_pre_time": "Eine Uhrzeit wählen",
+    "er_pre_pop_t": "Für diesen Anruf mitgeben?",
+    "er_pre_pop_b": "Leer lassen: wir fragen dich, wenn es zur Sprache kommt.",
+    "er_pre_pop_skip": "Weglassen",
+    "er_pre_pop_ok": "Mitgeben",
+    "er_pre_ref": "Buchungsnummer",
+    "er_pre_orig": "Ursprüngliche Zeit",
+    "er_err_bad_spec": "Diese Art gibt es noch nicht. Wähl eine andere oder schreib es neu.",
+    "er_err_spec_mismatch": "Das passt nicht zur gewählten Art. Wähl noch einmal.",
+    "er_err_need_reference": "Zum Absagen oder Verschieben brauchst du die Buchungsnummer oder die ursprüngliche Zeit.",
+    "er_err_need_ampm": "Wähl eine Uhrzeit.",
+    "er_pre_time_new": "Diese Uhrzeit",
+    "er_pre_time_orig": "Ursprüngliche Uhrzeit",
+    "er_pre_pop_id": "Ohne Nummer prüft die Praxis das später mit dir.",
+    "er_err_answer_too_long": "Zu lang. Bitte kürzer.",
+    "er_err_stale": "Das hat sich geändert. Drück noch einmal auf „Anruf starten“."
   }
 }

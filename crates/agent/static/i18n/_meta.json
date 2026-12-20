@@ -9245,5 +9245,95 @@
     "placeholders": [
       "{n}"
     ]
+  },
+  "er_pre_more": {
+    "where": "Summary of the folded extra details on the dial-before card, only when a kind was recognized. The owner may open it and fill any of them. English: More details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_other": {
+    "where": "Last item in the kind list on the dial-before card. Picking it uses the original errand and asks no extra details. English: Other",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time": {
+    "where": "Label above the two times on the dial-before card, when the task named an hour with no morning or evening. English: Pick a time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_t": {
+    "where": "Title of the small window that asks whether to add an address, a birthday, or a medical id number for this one errand. English: Add for this call?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_b": {
+    "where": "One line in that window when it does not ask for a medical id number. Skipping is the default; the value is not saved. English: Skip, and you'll be asked if they bring it up.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_skip": {
+    "where": "Default button of that window. Closes it without sending the value. English: Skip",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_ok": {
+    "where": "The other button of that window. Sends what was typed for this errand only. English: Add",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_ref": {
+    "where": "Label of the booking-number field shown when cancelling or changing a time needs the original booking. English: Booking number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_orig": {
+    "where": "Label of the original-time field shown in that same case. Either this or the booking number is enough. English: Original time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_bad_spec": {
+    "where": "Error on the dial-before card when the chosen kind is not one Bageo can use. No error code. Tell the owner to pick another or rewrite the task. English: This kind isn't available. Pick another, or rewrite it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_spec_mismatch": {
+    "where": "Error on the dial-before card when the task does not match the kind that was picked. No error code. Tell the owner to pick again. English: That doesn't match what you picked. Pick again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_need_reference": {
+    "where": "Error on the dial-before card when cancelling or changing a time needs the booking number or the original time. No error code. The fields appear under the message. English: To cancel or change the time, add the booking number or the original time.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_need_ampm": {
+    "where": "Error on the dial-before card when a time had no morning or evening and the owner has not picked one. English: Pick a time first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_new": {
+    "where": "Label above the two times for the time being booked, when that hour had no morning or evening. Distinct from the original booking's time. English: Pick this time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_orig": {
+    "where": "Label above the two times for the booking already made, when that hour had no morning or evening. English: Pick the original time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_id": {
+    "where": "One line in the small window when it asks for a medical id number. Skipping does not ask the owner again; the clinic checks it with them later. English: Skip the ID. The clinic checks it with you later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_answer_too_long": {
+    "where": "Shown under a field when what was typed is longer than Bageo keeps. The extra is not cut off. English: Too long. Shorten it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_stale": {
+    "where": "Error when the number, task, identity, line or schedule changed after the questions were asked. The owner starts again. English: That changed. Press Start the call again.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

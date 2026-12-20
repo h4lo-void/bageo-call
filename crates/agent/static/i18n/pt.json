@@ -1774,6 +1774,24 @@
     "m_nset_fwd_on": "Enviar avisos também para chats",
     "m_nset_fwd_h": "Telegram, Discord, Webhook… Não afeta os avisos do telefone.",
     "m_nset_sv_perm_off": "Permissão desligada",
-    "m_nset_sv_count": "{n} ligados"
+    "m_nset_sv_count": "{n} ligados",
+    "er_pre_more": "Mais informações",
+    "er_pre_other": "Outro",
+    "er_pre_time": "Escolha um horário",
+    "er_pre_pop_t": "Incluir nesta ligação?",
+    "er_pre_pop_b": "Se pular, perguntamos se pedirem.",
+    "er_pre_pop_skip": "Pular",
+    "er_pre_pop_ok": "Incluir",
+    "er_pre_ref": "Número da reserva",
+    "er_pre_orig": "Horário original",
+    "er_err_bad_spec": "Esse tipo ainda não dá. Escolha outro ou escreva de novo.",
+    "er_err_spec_mismatch": "Isso não bate com o tipo escolhido. Escolha de novo.",
+    "er_err_need_reference": "Para cancelar ou mudar o horário, coloque o número da reserva ou o horário original.",
+    "er_err_need_ampm": "Escolha um horário.",
+    "er_pre_time_new": "Este horário",
+    "er_pre_time_orig": "Horário original",
+    "er_pre_pop_id": "Sem o documento, a clínica confirma depois com você.",
+    "er_err_answer_too_long": "Longo demais. Encurte.",
+    "er_err_stale": "Isso mudou. Prime «Ligar» de novo."
   }
 }
