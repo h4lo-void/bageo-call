@@ -37,16 +37,23 @@
 //! needs a commitment phrase of the language.
 //!
 //! An AI line that negates the plan, takes it back or gives it as an example
-//! is no plan. People counted ("seven people", "兩大一小") are read apart
-//! from the time and the day: a count the owner's party does not have is
-//! another value, and two people is not two adults and a child.
+//! is no plan; one that only turns down a wish with it ("no smoking") still
+//! is. People counted ("seven people", "table for seven", "兩位大人一位小孩")
+//! are read apart from the time and the day: a count the owner's party does
+//! not have is another value, two people is not two adults and a child, and
+//! naming only the adults of a party with children confirms nothing. A time
+//! that is not the booking's ("we close at 11", "ラストオーダーは21時") is
+//! not read as one.
 //!
 //! Hold-on and waitlist words set the turn aside: their next turn answers.
-//! A payment term ("pending a deposit") is a condition: no yes, and the terms
-//! are kept on `deposit` for the owner. A yes that a later negation (of a
-//! value or the booked day), full words, a cancellation, a waitlist, payment
-//! terms or a correction to another value or count takes back is heard again,
-//! or declined when they say they are full or cancelled it.
+//! A payment term ("pending a deposit", "a card to hold it") is a condition:
+//! no yes, and the terms are kept on `deposit` for the owner. Terms the owner
+//! agreed to, once the AI took them up, are no new condition. Walk-ins only,
+//! first come first served or closed that day is no yes either. After a yes,
+//! another time, day or count they say takes it back to heard, corrected or
+//! not; so do a negation of a value or the booked day, a waitlist, new
+//! payment terms, a restriction or "let me check" (their next turn answers
+//! again). They are full or cancelled it: declined.
 //!
 //! Their words and values are kept without any value given only for this
 //! errand ([Checklist::private_item]).
@@ -58,9 +65,10 @@ use serde_json::Value;
 
 use crate::core_pack::words::closing::EXTRA_NEGATIONS;
 use crate::core_pack::words::errand_cues::{
-    ACCEPT_ALONE_PHRASES, ACCEPT_CONTEXT_PHRASES, ACCEPT_PHRASES, CANCEL_DONE_PHRASES, CONDITION_PHRASES, CONTEXT_TRAPS, CORRECTION_PHRASES, DAY_PART_AM,
-    DAY_PART_PM, DEPOSIT_CONDITION_PHRASES, FULL_PHRASES, HEDGE_PHRASES, HOLD_DONE_PHRASES, HOLD_ON_PHRASES, HOUR_LEADS, HOUR_UNITS, NEGATION_PHRASES,
-    NEXT_STEP_PHRASES, NON_OFFER_PHRASES, QUESTION_ENDINGS, QUESTION_OPENERS, WAITLIST_PHRASES, WITHDRAWAL_PHRASES,
+    ACCEPT_ALONE_PHRASES, ACCEPT_CONTEXT_PHRASES, ACCEPT_PHRASES, CANCEL_DONE_PHRASES, CHECK_PHRASES, CONDITION_PHRASES, CONTEXT_TRAPS, CORRECTION_PHRASES,
+    DAY_PART_AM, DAY_PART_PM, DEPOSIT_CONDITION_PHRASES, FULL_PHRASES, HEDGE_PHRASES, HOLD_DONE_PHRASES, HOLD_ON_PHRASES, HOUR_LEADS, HOUR_UNITS,
+    NEGATION_PHRASES, NEXT_STEP_PHRASES, NON_OFFER_PHRASES, NOT_BOOKING_TIME_LEADS, NOT_BOOKING_TIME_TAILS, QUESTION_ENDINGS, QUESTION_OPENERS,
+    RESTRICTION_PHRASES, WAITLIST_PHRASES, WITHDRAWAL_PHRASES,
 };
 use crate::core_pack::words::gemini_live::{ACK_CHARS, ACK_WORDS};
 use crate::core_pack::words::lang_lock::NEGATION_WORDS;
@@ -69,7 +77,7 @@ use crate::core_pack::words::preflight::KO_HOURS;
 use crate::locale::Lang;
 
 use super::parse::{self, Destination, Val};
-use super::state::{Checklist, ItemState, Note, State, AI_OUT_OF_RANGE};
+use super::state::{amount_of, same_terms, Checklist, ItemState, Note, State, AI_OUT_OF_RANGE};
 use super::{Role, ValueType};
 
 /// Made only here: what [super::state::ItemState::confirm] asks for.
@@ -150,7 +158,7 @@ fn reread(c: &mut Checklist, lines: &[Line<'_>], lang: Lang, once: Option<&Note>
     }
     c.warnings.retain(|w| w.code != AI_OUT_OF_RANGE);
     let evs = events(lines);
-    let walk = Walk::new(c, lang);
+    let walk = Walk::new(c, lang).with_paid(deposit.as_ref().and_then(ItemState::agreed_terms));
     walk.run(c, &evs);
     apply_notes(c, &evs, lang, once);
     // The owner's answer stands only for the payment terms it answered.
@@ -218,7 +226,7 @@ fn echo(theirs: &str, ai: &str) -> bool {
 // ---------------------------------------------------------------- text
 
 /// Lower case, full-width Latin as ASCII, every Nd digit as ASCII, one apostrophe.
-fn norm_text(s: &str) -> String {
+pub(super) fn norm_text(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
@@ -515,14 +523,31 @@ const CHILD_UNITS: &[&str] = &[
     "طفل", "बच्चे", "बच्चा", "बच्चों",
 ];
 /// A one the number reader leaves out (an article, a lone "一"), counted
-/// when adults or children follow it: "one child", "一小".
-const ONE_WORDS: &[&str] = &["one", "un", "une", "uno", "una", "ein", "eine", "um", "uma", "一"];
+/// when adults, children or people follow it: "one child", "一小", "one
+/// person". "a" and "an" count adults and children only ("a child").
+const ONE_WORDS: &[&str] = &["one", "un", "une", "uno", "una", "ein", "eine", "um", "uma", "一", "a", "an"];
+/// Words right before a number that count the whole party: "table for seven", "party of 7".
+const COUNT_LEADS: &[&str] = &["table for", "tables for", "table of", "party of", "group of", "seats for", "mesa para", "table pour", "tisch für", "tavolo per"];
+/// A measure word between a CJK number and whom it counts: "兩位大人", "兩個小孩".
+const MEASURE_WORDS: &[&str] = &["位", "名", "個", "个"];
 
 /// Whom the counting word `t` opens with counts (the longest one). "분" counts
 /// people only after a Korean number word ("두 분"; "30분" is minutes); "小時"
-/// is an hour and "一大早" early in the morning.
+/// is an hour and "一大早" early in the morning. After a measure word, the
+/// adults or children named: "位大人" counts adults.
 fn count_word(t: &str, hangul_number: bool) -> Option<Who> {
-    let mut best: Option<(Who, usize)> = None;
+    for m in MEASURE_WORDS {
+        if let Some((who, w)) = t.strip_prefix(m).and_then(|r| unit_of(r.trim_start(), false)) {
+            if who != Who::All && !matches!(w, "大" | "小") {
+                return Some(who);
+            }
+        }
+    }
+    unit_of(t, hangul_number).map(|(who, _)| who)
+}
+
+fn unit_of(t: &str, hangul_number: bool) -> Option<(Who, &'static str)> {
+    let mut best: Option<(Who, &'static str)> = None;
     for (who, words) in [(Who::All, PEOPLE_UNITS), (Who::Adults, ADULT_UNITS), (Who::Children, CHILD_UNITS)] {
         for w in words {
             if !starts_word(t, w) || (*w == "분" && !hangul_number) {
@@ -532,12 +557,18 @@ fn count_word(t: &str, hangul_number: bool) -> Option<Who> {
             if matches!(*w, "小" | "大") && matches!(next, Some('時' | '时' | '早')) {
                 continue;
             }
-            if best.is_none_or(|(_, n)| w.len() > n) {
-                best = Some((who, w.len()));
+            if best.is_none_or(|(_, n)| w.len() > n.len()) {
+                best = Some((who, *w));
             }
         }
     }
-    best.map(|(who, _)| who)
+    best
+}
+
+/// "table for", "party of" right before a number.
+fn count_lead_before(low: &str, s: usize) -> bool {
+    let before = low[..s].trim_end();
+    COUNT_LEADS.iter().any(|l| before.ends_with(l) && !before[..before.len() - l.len()].chars().next_back().is_some_and(latin))
 }
 
 /// Adults or children named right before a number: "大人2名", "어른 두 명".
@@ -557,24 +588,36 @@ fn count_word_before(low: &str, s: usize) -> Option<Who> {
 /// word after them.
 fn counts_of(low: &str, nums: &[Num], used: &[bool]) -> Vec<(Who, u64)> {
     let mut out = Vec::new();
-    for (n, _) in nums.iter().zip(used).filter(|(n, u)| !**u && !n.half) {
+    for (n, _) in nums.iter().zip(used).filter(|(n, u)| !**u && !n.half && !measured(low, n)) {
         let (_, t) = ahead(low, n.e);
         let hangul = low[n.s..].chars().next().is_some_and(is_hangul);
         if let Some(who) = count_word(t, hangul) {
             let who = if who == Who::All { count_word_before(low, n.s).unwrap_or(Who::All) } else { who };
             out.push((who, n.v));
+        } else if count_lead_before(low, n.s) {
+            out.push((Who::All, n.v));
         }
     }
+    // "a child" counts only along with another count ("two adults and a child"), not in "a child seat".
+    let mut with_article = Vec::new();
     for w in ONE_WORDS {
+        let article = matches!(*w, "a" | "an");
         for (s, e) in spans(low, w) {
             if nums.iter().any(|n| n.s == s) {
                 continue;
             }
             let (_, t) = ahead(low, e);
-            if let Some(who @ (Who::Adults | Who::Children)) = count_word(t, false) {
-                out.push((who, 1));
+            match count_word(t, false) {
+                Some(who @ (Who::Adults | Who::Children)) if article => with_article.push((who, 1)),
+                Some(who @ (Who::Adults | Who::Children)) => out.push((who, 1)),
+                Some(Who::All) if !article => out.push((Who::All, 1)),
+                None if !article && *w != "一" && count_lead_before(low, s) => out.push((Who::All, 1)),
+                _ => {}
             }
         }
+    }
+    if !out.is_empty() {
+        out.extend(with_article);
     }
     out
 }
@@ -595,6 +638,8 @@ struct Clock {
     h: u32,
     m: u32,
     part: Option<Part>,
+    /// Where it stands in the normalized text (bytes); (0, 0) when not said.
+    span: (usize, usize),
 }
 
 impl Clock {
@@ -814,7 +859,7 @@ fn clocks_of(low: &str, nums: &[Num], lang: Lang) -> (Vec<Clock>, Vec<bool>) {
             let from = parts.iter().filter(|q| q.s <= n.s).map(|q| q.s).max().unwrap_or(0);
             part_before(low, from, n.s)
         });
-        out.push(Clock { h: n.v as u32, m, part });
+        out.push(Clock { h: n.v as u32, m, part, span: (n.s, e) });
         used[k] = true;
         if took_next {
             used[k + 1] = true;
@@ -823,6 +868,26 @@ fn clocks_of(low: &str, nums: &[Num], lang: Lang) -> (Vec<Clock>, Vec<bool>) {
         k += 1;
     }
     (out, used)
+}
+
+/// A time said that is not the booking's: when they close or open, the last
+/// order, how long the table is held ("we close at 11", "十點打烊",
+/// "ラストオーダーは21時"). The word before it in the same clause, or after it.
+fn not_booking_time(low: &str, (s, e): (usize, usize), lang: Lang) -> bool {
+    let near = |gap: &str, max: usize| gap.chars().count() <= max && !gap.chars().any(|c| CLAUSE_ENDS.contains(c));
+    spans_of(low, of_lang_en(&NOT_BOOKING_TIME_LEADS, lang)).iter().any(|&(_, b)| b <= s && near(&low[b..s], 8))
+        || spans_of(low, of_lang_en(&NOT_BOOKING_TIME_TAILS, lang)).iter().any(|&(a, _)| a >= e && near(&low[e..a], 2))
+}
+
+/// Units that make a number something else than a value of the plan:
+/// "15 minutes", "a 90-minute limit", "the 3rd floor", "2時間", "3樓".
+const MEASURE_UNITS: &[&str] = &["minutes", "minute", "mins", "min", "hours", "hour", "hrs", "floor", "分鐘", "分钟", "分", "小時", "小时", "時間", "樓", "楼", "階"];
+
+fn measured(low: &str, n: &Num) -> bool {
+    let (_, t) = ahead(low, n.e);
+    let t = t.trim_start_matches('-');
+    let t = ["st", "nd", "rd", "th"].iter().find_map(|o| t.strip_prefix(o).filter(|r| !r.chars().next().is_some_and(latin))).unwrap_or(t).trim_start();
+    MEASURE_UNITS.iter().any(|u| starts_word(t, u))
 }
 
 // ---------------------------------------------------------------- days said
@@ -948,10 +1013,15 @@ struct Cues {
     waitlist: bool,
     correction: bool,
     hedge: bool,
+    /// An if or a but. Payment terms are [Cues::deposit].
     condition: bool,
     /// Payment terms: a deposit, a card or prepayment first.
     deposit: bool,
-    /// They cancelled the booking ("the reservation is cancelled").
+    /// Walk-ins only, first come first served, closed that day.
+    limit: bool,
+    /// "Let me check the book": not sure of their own yes.
+    check: bool,
+    /// They cancelled the booking ("the reservation is cancelled", "we have to cancel it").
     withdrawn: bool,
     /// Some part of it is a question.
     question: bool,
@@ -970,53 +1040,107 @@ fn negations(low: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// After a negation, words that make it about the plan itself ("not
+/// possible", "不能訂", "not tomorrow"), not about a wish that goes with it
+/// ("no smoking", "not near the door", "不要靠窗").
+const PLAN_WORDS: &[&str] = &[
+    "possible", "available", "able", "work", "works", "ok", "okay", "fine", "do", "make", "book", "reserve", "come", "today", "tonight", "tomorrow", "訂",
+    "订", "預約", "预约", "可以", "可能", "方便", "行", "能", "今天", "今晚", "明天", "後天", "后天", "予約", "できる", "できま", "今日", "明日", "가능", "예약",
+    "오늘", "내일", "posible", "möglich", "possível", "reservar", "réserver", "reservieren",
+];
+
 /// An AI line that puts no plan to them: it takes one back or gives an
 /// example ("scratch that", "例如"), or negates a part that has numbers in it
-/// ("We cannot do 7 pm for 2", "七點兩位不能訂"). "No, two people at 7" still puts one.
+/// ("We cannot do 7 pm for 2", "七點兩位不能訂"). "No, two people at 7" and
+/// "two people at 7 with no smoking" still put one.
 fn no_offer(text: &str, lang: Lang) -> bool {
     let low = norm_text(text);
     if !spans_of(&low, of_lang_en(&NON_OFFER_PHRASES, lang)).is_empty() {
         return true;
     }
     let neg = negations(&low);
-    clauses(&low).iter().any(|q| neg.iter().any(|&(s, _)| q.s <= s && s < q.e) && !nums_at(&low[q.s..q.e], lang).is_empty())
+    clauses(&low).iter().filter(|q| !nums_at(&low[q.s..q.e], lang).is_empty()).any(|q| {
+        neg.iter().filter(|&&(s, _)| q.s <= s && s < q.e).any(|&(_, e)| {
+            let after = &low[e.min(q.e)..q.e];
+            after.trim().is_empty() || !nums_at(after, lang).is_empty() || !spans_of(after, PLAN_WORDS.iter().copied()).is_empty()
+        })
+    })
+}
+
+/// Letters and digits a question after a commitment may have and still only
+/// ask it back: "right?", "對嗎？", "isn't it?".
+const TAG_MAX: usize = 7;
+/// Ends of a sentence after a commitment said alone: "訂好了喔".
+const FINAL_PARTICLES: &str = "喔哦囉啰唷呦啦ねよ";
+/// An if in the clause of a cancellation: "if you need to cancel your reservation, call us".
+const IF_WORDS: &[&str] = &["if", "in case", "如果", "要是", "假如", "的話", "的话", "場合", "なら", "でしたら", "경우", "으면", "si", "falls", "wenn", "caso"];
+
+/// §14.0: a whole commitment said alone ("Confirmed.", "Yes confirmed",
+/// "訂好了喔"), or going on with what it is for ("Confirmed for 7 pm").
+/// "once it's confirmed" and "not confirmed" are not.
+fn alone_commitment(part: &str, lang: Lang) -> bool {
+    let mut f = fold(part);
+    while let Some(c) = f.chars().next_back().filter(|c| FINAL_PARTICLES.contains(*c)) {
+        f.truncate(f.len() - c.len_utf8());
+    }
+    let t = part.trim_matches(|c: char| !c.is_alphanumeric());
+    let ack = |lead: &str| of_lang(&ACCEPT_CONTEXT_PHRASES, lang).chain(ACK_WORDS.iter().copied()).any(|w| fold(w) == lead);
+    !f.is_empty()
+        && of_lang(&ACCEPT_ALONE_PHRASES, lang).any(|w| {
+            f.strip_suffix(fold(w).as_str()).is_some_and(|lead| lead.is_empty() || ack(lead))
+                || (opens_with(t, w) && ["for ", "at ", "on "].iter().any(|x| t[w.len()..].trim_start().starts_with(x)))
+        })
 }
 
 fn cues(text: &str, lang: Lang, act: Act) -> Cues {
     let low = norm_text(text);
-    let neg = !negations(&low).is_empty();
+    let negs = negations(&low);
+    let neg = !negs.is_empty();
     let clauses = clauses(&low);
+    let clause_at = |pos: usize| clauses.iter().position(|q| q.s <= pos && pos <= q.e);
     let question_at = |pos: usize| clauses.iter().any(|q| q.question && q.s <= pos && pos <= q.e);
+    // "It's confirmed, right?": a commitment asked back is none.
+    let tagged = |i: usize| {
+        clauses.get(i + 1).is_some_and(|q| {
+            let part = &low[q.s..q.e];
+            q.question && fold(part).chars().count() <= TAG_MAX && spans_of(part, of_lang(&NEXT_STEP_PHRASES, lang)).is_empty()
+        })
+    };
     let asks_numbers = clauses.iter().any(|q| q.question && !numbers(&low[q.s..q.e], lang).is_empty());
     let done = spans_of(&low, of_lang(act.done(), lang));
-    // §14.0: a whole commitment said alone ("Confirmed.") is one; "once it's confirmed" is not.
-    let alone = act == Act::Book
-        && clauses.iter().any(|q| {
-            let part = fold(&low[q.s..q.e]);
-            !q.question && !part.is_empty() && of_lang(&ACCEPT_ALONE_PHRASES, lang).any(|w| fold(w) == part)
-        });
-    let strong = alone || done.iter().any(|&(s, _)| !question_at(s));
+    let alone = act == Act::Book && clauses.iter().enumerate().any(|(i, q)| !q.question && !tagged(i) && alone_commitment(&low[q.s..q.e], lang));
+    let strong = alone || done.iter().any(|&(s, _)| !question_at(s) && !clause_at(s).is_some_and(tagged));
     let traps = spans_of(&low, of_lang(&CONTEXT_TRAPS, lang));
     let words: Vec<(usize, usize)> = spans_of(&low, of_lang(&ACCEPT_CONTEXT_PHRASES, lang)).into_iter().filter(|&span| !inside(span, &traps)).collect();
     let next_step = !spans_of(&low, of_lang(&NEXT_STEP_PHRASES, lang)).is_empty();
     let context = act == Act::Book && next_step && words.iter().any(|&(s, _)| !question_at(s));
-    let other_act = act != Act::Cancel && !spans_of(&low, of_lang(&CANCEL_DONE_PHRASES, lang)).is_empty();
+    let cancelled = spans_of(&low, of_lang(&CANCEL_DONE_PHRASES, lang));
+    let other_act = act != Act::Cancel && !cancelled.is_empty();
     let hedge = !spans_of(&low, of_lang_en(&HEDGE_PHRASES, lang)).is_empty();
-    let deposit = !spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, lang)).is_empty();
-    let condition = deposit || !spans_of(&low, of_lang_en(&CONDITION_PHRASES, lang)).is_empty();
-    let withdrawn = act == Act::Book && !spans_of(&low, of_lang_en(&WITHDRAWAL_PHRASES, lang)).is_empty();
+    let in_clause = |pos: usize, found: &[(usize, usize)]| clause_at(pos).is_some_and(|i| found.iter().any(|&(a, _)| clauses[i].s <= a && a < clauses[i].e));
+    // "No deposit needed" is no payment term.
+    let deposit = spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, lang)).iter().any(|&(s, _)| !in_clause(s, &negs));
+    let condition = !spans_of(&low, of_lang_en(&CONDITION_PHRASES, lang)).is_empty();
+    let limit = !spans_of(&low, of_lang_en(&RESTRICTION_PHRASES, lang)).is_empty();
+    let ifs = spans_of(&low, IF_WORDS.iter().copied());
+    // A booking cancelled, not asked about or told how to: "we have to cancel your reservation", "幫您取消了".
+    let withdrawn = act == Act::Book
+        && spans_of(&low, of_lang_en(&WITHDRAWAL_PHRASES, lang)).iter().chain(&cancelled).any(|&(s, _)| !question_at(s) && !in_clause(s, &ifs));
+    let check = hits(&low, &CHECK_PHRASES);
     Cues {
-        yes: (strong || context) && !asks_numbers && !other_act && !hedge && !condition && !withdrawn,
+        yes: (strong || context) && !asks_numbers && !other_act && !hedge && !condition && !limit && !withdrawn,
         strong,
         said_yes: !done.is_empty() || alone || (act == Act::Book && !words.is_empty()),
         neg,
         full: hits(&low, &FULL_PHRASES),
-        hold: hits(&low, &HOLD_ON_PHRASES),
+        hold: check || hits(&low, &HOLD_ON_PHRASES),
         waitlist: hits(&low, &WAITLIST_PHRASES),
         correction: hits(&low, &CORRECTION_PHRASES),
         hedge,
         condition,
         deposit,
+        limit,
+        check,
         withdrawn,
         question: clauses.iter().any(|q| q.question),
         filler: ack_only(text),
@@ -1180,26 +1304,54 @@ fn ambiguous(v: &Val) -> bool {
         || ["from", "to", "in", "out"].iter().any(|k| v.norm.get(k).and_then(|x| x.get("ambiguous")).and_then(Value::as_bool).unwrap_or(false))
 }
 
-/// The owner value cannot be held to the time `t` they settled on. A bare
-/// hour's readings each checked in the shop's zone (`readings`): the one
-/// settled on decides, and one that is not there is not sure. Without that
-/// check (a zone named, no readings), a time from 22:00 to 04:59, when
-/// clocks change, is not sure either.
-fn unsure_at(v: &Val, t: Option<(u32, u32)>) -> bool {
+/// The owner value cannot be held to the time `t` they settled on, on `day`.
+/// A bare hour's readings each checked in the shop's zone (`readings`): the
+/// one settled on decides. A time of the owner's range that is neither
+/// reading, or a value saved before readings were kept, is checked here in
+/// the value's zone ([skipped_or_repeated]).
+fn unsure_at(v: &Val, t: Option<(u32, u32)>, day: Option<NaiveDate>) -> bool {
     let flagged = |x: &Value| x.get("ambiguous").and_then(Value::as_bool).unwrap_or(false);
+    let zone = v.norm.get("tz").and_then(Value::as_str).map(str::trim).filter(|z| !z.is_empty());
     if let Some(readings) = v.norm.get("readings").and_then(Value::as_array) {
         let Some(t) = t else { return ambiguous(v) };
         if ambiguous(v) && !readings.iter().any(flagged) {
             return true;
         }
-        return readings.iter().find(|r| local_of(r).and_then(hm_of) == Some(t)).is_none_or(flagged);
+        if let Some(r) = readings.iter().find(|r| local_of(r).and_then(hm_of) == Some(t)) {
+            return flagged(r);
+        }
+        let zone = zone.or_else(|| readings.iter().find_map(|r| r.get("tz").and_then(Value::as_str)));
+        return zone.is_none_or(|z| skipped_or_repeated(z, day, t));
     }
     if ambiguous(v) {
         return true;
     }
-    let unchecked = v.norm.get("ambiguous_ampm").and_then(Value::as_bool).unwrap_or(false)
-        && v.norm.get("tz").and_then(Value::as_str).is_some_and(|z| !z.trim().is_empty());
-    unchecked && t.is_some_and(|(h, _)| !(5..22).contains(&h))
+    let unchecked = v.norm.get("ambiguous_ampm").and_then(Value::as_bool).unwrap_or(false);
+    match (unchecked, zone, t) {
+        (true, Some(z), Some(t)) => skipped_or_repeated(z, day, t),
+        _ => false,
+    }
+}
+
+/// The wall time `t` on `day` is one `zone` skips (spring forward) or keeps
+/// twice (fall back), by the built-in rule of the zone. A zone with no
+/// built-in rule, or no day: any time from 00:00 to 03:59, when clocks
+/// change, is taken as one.
+fn skipped_or_repeated(zone: &str, day: Option<NaiveDate>, (h, m): (u32, u32)) -> bool {
+    let at_night = h < 4;
+    let (Some(rule), Some(wall)) = (crate::tz_rules::rule_by_zone(zone), day.and_then(|d| d.and_hms_opt(h, m, 0))) else {
+        return at_night;
+    };
+    let offset = |t: i64| super::super::zones::posix_offset(rule.rule, t);
+    let wall = wall.and_utc().timestamp();
+    let (Some(before), Some(after)) = (offset(wall - 86_400), offset(wall + 86_400)) else {
+        return at_night;
+    };
+    if before == after {
+        return false;
+    }
+    let fits = |o: i32| offset(wall - i64::from(o)) == Some(o);
+    fits(before) == fits(after)
 }
 
 /// The times an owner value of a time item allows, its range included.
@@ -1214,7 +1366,7 @@ fn allowed_of(item: &ItemState) -> Option<Allowed> {
         a.exact.extend(list.iter().filter_map(Value::as_str).filter_map(hm_of));
     } else if let (Some(h), true) = (norm.get("h").and_then(Value::as_u64), norm.get("ambiguous_ampm").and_then(Value::as_bool).unwrap_or(false)) {
         let m = norm.get("m").and_then(Value::as_u64).unwrap_or(0) as u32;
-        a.exact.extend(Clock { h: h as u32, m, part: None }.times());
+        a.exact.extend(Clock { h: h as u32, m, part: None, span: (0, 0) }.times());
     }
     a.add_range(norm);
     if let Some(r) = item.range.as_ref() {
@@ -1283,6 +1435,7 @@ struct Said {
 }
 
 /// An AI line (or their own words) naming something for every accept group.
+#[derive(Clone)]
 struct Plan {
     /// Items named other than the time.
     fixed: Vec<String>,
@@ -1332,6 +1485,8 @@ struct Agreed {
     time: Option<(u32, u32)>,
     said: Vec<u64>,
     allowed: Vec<u64>,
+    /// Put to them again when they go back to check.
+    plan: Plan,
 }
 
 struct Walk {
@@ -1353,6 +1508,8 @@ struct Walk {
     refs: Vec<String>,
     /// The owner's party: adults and children.
     party: Option<(u64, u64)>,
+    /// Payment terms heard on this attempt that the owner said yes to.
+    paid: Option<Val>,
 }
 
 impl Walk {
@@ -1430,14 +1587,27 @@ impl Walk {
             day,
             refs,
             party,
+            paid: None,
         }
+    }
+
+    /// The owner said yes to these payment terms: their amount is the owner's
+    /// too, for the AI to say back.
+    fn with_paid(mut self, paid: Option<Val>) -> Self {
+        if let Some(n) = paid.as_ref().and_then(amount_of) {
+            self.explained.push(n);
+            self.other.push(n);
+        }
+        self.paid = paid;
+        self
     }
 
     fn said(&self, text: &str) -> Said {
         let low = norm_text(text);
         let nums = nums_at(&low, self.lang);
-        let (clocks, used) = clocks_of(&low, &nums, self.lang);
-        let rest = nums.iter().zip(&used).filter(|(_, u)| !**u).map(|(n, _)| n.v).collect();
+        let (mut clocks, used) = clocks_of(&low, &nums, self.lang);
+        clocks.retain(|k| !not_booking_time(&low, k.span, self.lang));
+        let rest = nums.iter().zip(&used).filter(|(n, u)| !**u && !measured(&low, n)).map(|(n, _)| n.v).collect();
         let counts = counts_of(&low, &nums, &used);
         Said { clocks, rest, day: day_said(text, self.lang, self.today), counts }
     }
@@ -1457,13 +1627,18 @@ impl Walk {
         }))
     }
 
-    /// The counts name the owner's whole party: its count, or its adults and
-    /// (when it has any) its children.
+    /// The counts name the owner's whole party: its count, or its adults
+    /// and its children (each when it has any).
     fn counts_name(&self, counts: &[(Who, u64)]) -> bool {
-        let Some((_, k)) = self.party else { return false };
-        self.counts_fit(counts) == Some(true)
-            && (counts.iter().any(|(w, _)| *w == Who::All)
-                || (counts.iter().any(|(w, _)| *w == Who::Adults) && (k == 0 || counts.iter().any(|(w, _)| *w == Who::Children))))
+        let Some((a, k)) = self.party else { return false };
+        let has = |who: Who| counts.iter().any(|(w, _)| *w == who);
+        self.counts_fit(counts) == Some(true) && (has(Who::All) || ((a == 0 || has(Who::Adults)) && (k == 0 || has(Who::Children))))
+    }
+
+    /// They counted part of the party right and left the rest out: "two
+    /// adults" for two adults and a child.
+    fn counts_short(&self, counts: &[(Who, u64)]) -> bool {
+        self.counts_fit(counts) == Some(true) && !self.counts_name(counts)
     }
 
     /// The day said is the owner's day.
@@ -1549,7 +1724,7 @@ impl Walk {
                     let hours = a.hours();
                     let at = rest.iter().position(|n| *n <= 24 && hours.iter().any(|h| same_hours(*n).contains(&u64::from(*h))))?;
                     let n = rest.remove(at);
-                    clocks.push(Clock { h: n as u32, m: if half_said(&low) { 30 } else { a.minute() }, part: None });
+                    clocks.push(Clock { h: n as u32, m: if half_said(&low) { 30 } else { a.minute() }, part: None, span: (0, 0) });
                 }
                 if clock.is_none() {
                     clock = Some(id.clone());
@@ -1620,43 +1795,70 @@ impl Walk {
     fn run(&self, c: &mut Checklist, evs: &[Ev]) {
         let mut pending: Option<Plan> = None;
         let mut standing: Option<Agreed> = None;
+        // The last plan put to them, and whether they named payment terms and the AI then took up the agreed ones.
+        let mut last: Option<Plan> = None;
+        let mut terms_heard = false;
+        let mut terms_taken = false;
         for ev in evs {
             match ev {
                 Ev::Ai(_, text) => {
+                    let takes = terms_heard && self.takes_terms(text);
+                    terms_taken |= takes;
                     if let Some(p) = self.plan(text).filter(|_| !no_offer(text, self.lang)) {
+                        last = Some(p.clone());
                         pending = Some(p);
+                    } else if takes {
+                        // "Yes, the USD 50 deposit is fine": the plan is put to them again, its terms taken.
+                        pending.clone_from(&last);
                     } else if !ai_filler(text) {
                         pending = None;
                     }
                 }
-                Ev::Them(seq, text) => self.their_turn(c, *seq, text, &mut pending, &mut standing),
+                Ev::Them(seq, text) => terms_heard |= self.their_turn(c, *seq, text, &mut pending, &mut standing, terms_taken),
             }
         }
     }
 
-    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>) {
+    /// The AI takes up the payment terms the owner said yes to: it names them
+    /// or their amount, with no negation and not as a question.
+    fn takes_terms(&self, text: &str) -> bool {
+        let Some(paid) = self.paid.as_ref() else { return false };
+        let low = norm_text(text);
+        let named = !spans_of(&low, of_lang_en(&DEPOSIT_CONDITION_PHRASES, self.lang)).is_empty()
+            || amount_of(paid).is_some_and(|n| numbers(&low, self.lang).contains(&n));
+        named && negations(&low).is_empty() && !is_question(text)
+    }
+
+    /// Reads their turn. True when they named payment terms.
+    fn their_turn(&self, c: &mut Checklist, seq: u64, text: &str, pending: &mut Option<Plan>, standing: &mut Option<Agreed>, terms_taken: bool) -> bool {
         let k = cues(text, self.lang, self.act);
         if k.filler {
             // §14.0: a bare "好", "OK" to a plan is heard, never taken; the plan stays put to them.
             if let Some(p) = pending.as_ref() {
                 self.set(c, &p.ids(), State::Heard, seq, text);
             }
-            return;
+            return false;
         }
-        if k.deposit {
-            let norm = parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm;
-            c.deposit_terms(Val { text: text.trim().to_string(), norm }, text, seq);
+        let terms = k.deposit.then(|| Val { text: text.trim().to_string(), norm: parse::parse_value(ValueType::Money, text, self.lang, &NEUTRAL).norm });
+        // The terms the owner said yes to, said again after the AI took them up, are no new condition.
+        let fresh = terms.as_ref().is_some_and(|t| !(terms_taken && self.paid.as_ref().is_some_and(|p| same_terms(p, t))));
+        if let Some(t) = terms {
+            c.deposit_terms(t, text, seq);
         }
+        let yes = k.yes && !fresh;
         let said = self.said(text);
         let wrong_ref = self.wrong_ref(text);
         let count_off = self.counts_fit(&said.counts) == Some(false);
+        let count_short = self.counts_short(&said.counts);
         if let Some(a) = standing.as_ref() {
             let names = said.rest.iter().any(|n| a.said.contains(n))
                 || said.clocks.iter().any(|x| a.time.is_some_and(|t| x.can_be(t)))
                 || self.day_same(said.day)
                 || count_off;
+            // Another time, day or count than the one they took, said in any way: their booking moved.
             let other_time = said.clocks.iter().any(|x| a.time.is_some_and(|t| !x.can_be(t)));
-            let differs = other_time || said.rest.iter().any(|n| !a.allowed.contains(n)) || self.day_differs(said.day) || wrong_ref || count_off;
+            let moved = other_time || self.day_differs(said.day) || wrong_ref || count_off;
+            let rest_differs = said.rest.iter().any(|n| !a.allowed.contains(n));
             let nothing = said.rest.is_empty() && said.clocks.is_empty();
             if k.withdrawn && !k.strong {
                 // "Sorry, the reservation is cancelled."
@@ -1665,61 +1867,75 @@ impl Walk {
             } else if (k.neg || k.full) && (names || (nothing && k.full)) {
                 self.set(c, &a.ids, if k.full { State::Declined } else { State::Heard }, seq, text);
                 *standing = None;
-            } else if (k.correction && differs) || (count_off && !k.question) {
+            } else if moved || (k.correction && rest_differs) {
                 self.set(c, &a.ids, State::Heard, seq, text);
                 self.alt(c, seq, text);
                 *standing = None;
-            } else if k.waitlist || k.deposit {
-                // Put on a waitlist, or payment terms after the yes: no booking the owner has not decided on.
+            } else if count_short || k.waitlist || fresh || k.limit {
+                // Part of the party, a waitlist, payment terms, walk-ins only or closed after the yes: no booking to rely on.
                 self.set(c, &a.ids, State::Heard, seq, text);
                 *standing = None;
+            } else if k.check {
+                // "Let me check the book" after the yes: their next turn answers the plan again.
+                let again = a.plan.clone();
+                self.set(c, &a.ids, State::Heard, seq, text);
+                *standing = None;
+                *pending = Some(again);
             }
         }
         if k.hold || k.waitlist {
             if k.waitlist {
                 hear(c, "waitlist", State::Heard, text, seq);
             }
-            return;
+            return k.deposit;
         }
-        if pending.is_none() && !k.yes && self.outside_owner(&said) {
+        if pending.is_none() && !yes && self.outside_owner(&said) {
             // Their own offer before any full plan: "How about 19:40 tomorrow for two".
             self.alt(c, seq, text);
         }
         if let Some(p) = pending.take() {
-            let differs = said.rest.iter().any(|n| !p.allowed.contains(n)) || p.other_time(&said) || self.day_differs(said.day) || wrong_ref || count_off;
+            // The amount of payment terms is not another value of the plan.
+            let rest_differs = !k.deposit && said.rest.iter().any(|n| !p.allowed.contains(n));
+            let differs = rest_differs || p.other_time(&said) || self.day_differs(said.day) || wrong_ref || count_off;
             if k.full || k.neg || k.withdrawn {
                 // A yes with a "but not ..." in it is no answer either way.
-                let to = if k.full || !k.yes { State::Declined } else { State::Heard };
+                let to = if k.full || !yes { State::Declined } else { State::Heard };
                 self.set(c, &p.ids(), to, seq, text);
                 if differs {
                     self.alt(c, seq, text);
                 }
                 *standing = None;
-                return;
+                return k.deposit;
             }
             if differs {
                 self.set(c, &p.ids(), State::Heard, seq, text);
                 self.alt(c, seq, text);
-                return;
+                return k.deposit;
             }
-            if self.tabled && k.yes {
+            if count_short || k.limit {
+                // "Two adults" for two adults and a child; walk-ins only, closed that day.
+                self.set(c, &p.ids(), State::Heard, seq, text);
+                return k.deposit;
+            }
+            if self.tabled && yes {
                 self.take(c, &p, Some(&said), seq, text, standing, true);
-                return;
+                return k.deposit;
             }
             if self.tabled && k.said_yes {
-                // A maybe, an if, a question or a bare "OK": heard, not taken.
+                // A maybe, an if, a question, payment terms or a bare "OK": heard, not taken.
                 self.set(c, &p.ids(), State::Heard, seq, text);
             }
         }
         // They said the whole plan themselves, with their yes.
         let quote = if self.tabled { Some(text) } else { self.agreed.iter().map(String::as_str).find(|q| said_in(q, text)) };
-        let Some(words) = quote else { return };
-        let yes = if self.tabled { k.yes } else { k.strong && !k.question && !k.hedge && !k.condition && !k.withdrawn };
+        let Some(words) = quote else { return k.deposit };
+        let yes = if self.tabled { yes } else { k.strong && !k.question && !k.hedge && !k.condition && !k.limit && !fresh && !k.withdrawn };
         if yes && !k.neg && !k.full && !wrong_ref {
             if let Some(p) = self.plan(words) {
                 self.take(c, &p, None, seq, text, standing, false);
             }
         }
+        k.deposit
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1745,7 +1961,7 @@ impl Walk {
             }
             Outcome::Settled(hits) => hits,
         };
-        if hits.iter().any(|(id, t)| c.item(id).and_then(|i| i.owner.as_ref()).is_some_and(|v| unsure_at(v, *t))) {
+        if hits.iter().any(|(id, t)| c.item(id).is_some_and(|i| i.owner.as_ref().is_some_and(|v| unsure_at(v, *t, owner_day(i))))) {
             self.set(c, &p.ids(), State::Heard, seq, text);
             return;
         }
@@ -1767,7 +1983,7 @@ impl Walk {
                 c.hear(id, Val { text: text.trim().to_string(), norm: Value::Bool(true) }, text, seq);
             }
         }
-        *standing = Some(Agreed { ids: p.ids(), time, said: p.said.clone(), allowed: p.allowed.clone() });
+        *standing = Some(Agreed { ids: p.ids(), time, said: p.said.clone(), allowed: p.allowed.clone(), plan: p.clone() });
     }
 
     /// The commitment and the requests named go to `to`, with their words and no value.

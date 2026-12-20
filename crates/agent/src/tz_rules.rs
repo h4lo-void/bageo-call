@@ -153,6 +153,14 @@ pub(crate) fn prefix_rule(e164: &str) -> Option<Option<ZoneRule>> {
     Some(Some(ZoneRule { name, rule }))
 }
 
+/// The built-in rule of a zone name ("America/New_York", "Asia/Taipei"): an
+/// area code's clock or a one-clock country's. None for any other zone.
+pub(crate) fn rule_by_zone(name: &str) -> Option<ZoneRule> {
+    const NAMED: [ZoneRule; 15] =
+        [EAST, CENTRAL, MOUNTAIN, PACIFIC, ARIZONA, ALASKA, HAWAII, ATLANTIC, NEWFOUNDLAND, SASKATCHEWAN, BRITISH_COLUMBIA, ALBERTA, MANITOBA, SYDNEY, BRISBANE];
+    NAMED.iter().copied().chain(single::SINGLE.iter().map(|&(_, name, rule)| ZoneRule { name, rule })).find(|r| r.name == name)
+}
+
 /// The one clock of a country, from the built-in table. None when the country
 /// has more than one, or is not in the table.
 pub(crate) fn single_rule(iso: &str) -> Option<ZoneRule> {

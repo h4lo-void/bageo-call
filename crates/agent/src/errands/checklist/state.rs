@@ -267,11 +267,18 @@ impl ItemState {
     }
 
     /// Payment terms they said. Other terms than the ones the owner answered
-    /// take the answer away: the owner is asked again.
+    /// take the answer away: the owner is asked again. The same terms said
+    /// another way ([same_terms]) keep it, and a mention without an amount
+    /// keeps the amount heard.
     fn record_deposit_terms(&mut self, terms: Val, quote: &str, seq: u64) {
-        if self.theirs.as_ref() != Some(&terms) {
+        let same = self.theirs.as_ref().is_some_and(|t| same_terms(t, &terms));
+        if !same {
             self.clear_deposit_reply();
         }
+        let terms = match self.theirs.take() {
+            Some(old) if same && amount_of(&terms).is_none() => old,
+            _ => terms,
+        };
         self.hear(terms, quote, seq);
         if !matches!(self.state, State::Asked | State::Decided) {
             self.state = State::Heard;
@@ -281,10 +288,17 @@ impl ItemState {
     /// The owner's answer of `before`, when the terms read again are the
     /// ones it answered.
     pub(super) fn restore_deposit_reply(&mut self, before: &Self) {
-        if before.deposit_reply.is_some() && self.theirs.is_some() && self.theirs == before.theirs {
+        let same = matches!((&before.theirs, &self.theirs), (Some(b), Some(now)) if same_terms(b, now));
+        if before.deposit_reply.is_some() && same {
             self.deposit_reply.clone_from(&before.deposit_reply);
             self.state = State::Decided;
         }
+    }
+
+    /// The payment terms heard on this attempt, when the owner's answer to
+    /// them was a yes.
+    pub(super) fn agreed_terms(&self) -> Option<Val> {
+        self.deposit_reply.as_ref().filter(|r| says_yes(r)).and(self.theirs.clone())
     }
 
     /// The owner's answer to payment terms goes: a new attempt, other terms,
@@ -502,8 +516,9 @@ impl Checklist {
     }
 
     /// The owner's values of the [Checklist::private_item]s, folded to
-    /// lower-case letters and digits; short ones are left out.
-    fn private_values(&self) -> Vec<String> {
+    /// lower-case letters and digits, a date in each way it is said; the
+    /// shortest are left out ([private_values]).
+    fn private_values(&self) -> Vec<Private> {
         private_values(&self.items)
     }
 
@@ -643,6 +658,29 @@ impl Checklist {
     }
 }
 
+/// The whole amount of payment terms (`{"amount": "50.00"}` is 50).
+pub(super) fn amount_of(terms: &Val) -> Option<u64> {
+    terms.norm.get("amount").and_then(Value::as_str)?.split('.').next()?.trim().parse().ok()
+}
+
+/// Payment terms said again are the same terms: the same amount (and
+/// currency, when both name one), or a later mention with no amount.
+/// Another amount, or an amount where there was none, is new terms.
+pub(super) fn same_terms(heard: &Val, again: &Val) -> bool {
+    let currency = |v: &Val| v.norm.get("currency").and_then(Value::as_str).map(str::to_ascii_uppercase);
+    match (amount_of(heard), amount_of(again)) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(a), Some(b)) => a == b && (currency(heard).is_none() || currency(again).is_none() || currency(heard) == currency(again)),
+    }
+}
+
+/// The owner's answer to payment terms is a yes.
+fn says_yes(reply: &Val) -> bool {
+    const YES: &[&str] = &["yes", "y", "ok", "okay", "agree", "agreed", "accept", "true", "同意", "可以", "好", "好的", "はい", "네", "sí", "si", "oui", "ja", "sim"];
+    reply.norm == Value::Bool(true) || std::iter::once(reply.text.as_str()).chain(reply.norm.as_str()).any(|s| YES.contains(&s.trim().to_lowercase().as_str()))
+}
+
 /// Every string of a norm: `{"text": ...}`, a date, each part of an object.
 fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
     match value {
@@ -653,27 +691,118 @@ fn norm_strings(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
     }
 }
 
-/// See [Checklist::private_values]. Shorter than 4 letters and digits is too
-/// common to hide by.
-fn private_values(items: &[ItemState]) -> Vec<String> {
-    items
+/// A value given only for this errand, folded to lower-case letters and
+/// digits, as it is looked for in other words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Private {
+    folded: String,
+    /// Short Latin letters and digits ("A12"): only as whole words, not
+    /// inside another ("a12" is not in "ka123").
+    whole: bool,
+}
+
+/// See [Checklist::private_values]. A date ("1990-05-12") is looked for in
+/// the ways it is said too ("May 12, 1990", "1990年5月12日", "民國79年5月12日").
+/// Two CJK characters or three Latin letters and digits are hidden too;
+/// shorter is too common to hide by.
+fn private_values(items: &[ItemState]) -> Vec<Private> {
+    let mut out: Vec<Private> = Vec::new();
+    let strings = items
         .iter()
         .filter(|i| i.id == "id_number" || i.share == Share::EachTime)
         .filter_map(|i| i.owner.as_ref())
-        .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)))
-        .map(super::evidence::fold)
-        .filter(|s| s.chars().count() >= 4)
-        .collect()
-}
-
-fn carries_private(text: &str, private: &[String]) -> bool {
-    !private.is_empty() && {
-        let folded = super::evidence::fold(text);
-        private.iter().any(|p| folded.contains(p))
+        .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)));
+    for s in strings {
+        for folded in std::iter::once(super::evidence::fold(s)).chain(date_forms(s)) {
+            let n = folded.chars().count();
+            let cjk = folded.chars().any(|c| c as u32 >= 0x2E80);
+            let p = match n {
+                4.. => Private { folded, whole: false },
+                2..=3 if cjk => Private { folded, whole: false },
+                3 => Private { folded, whole: true },
+                _ => continue,
+            };
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
     }
+    out
 }
 
-fn redact_value(value: &mut Val, private: &[String]) {
+/// The ways a date `YYYY-MM-DD` is said, folded: digits in each order with
+/// and without leading zeros, the month's English name, and the CJK forms
+/// with the year as written, of the Republic of China, or of the Japanese era.
+fn date_forms(s: &str) -> Vec<String> {
+    let t = s.trim();
+    let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
+    let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else { return Vec::new() };
+    if !matches!(t.as_bytes().get(4), Some(b'-' | b'/' | b'.')) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Vec::new();
+    }
+    const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let name = MONTHS[(m - 1) as usize];
+    let short = &name[..3];
+    let mut v = Vec::new();
+    for (mm, dd) in [(format!("{m:02}"), format!("{d:02}")), (m.to_string(), d.to_string())] {
+        v.extend([format!("{y}{mm}{dd}"), format!("{mm}{dd}{y}"), format!("{dd}{mm}{y}"), format!("{y}年{mm}月{dd}日"), format!("{y}년{mm}월{dd}일")]);
+    }
+    for n in [name, short] {
+        v.extend([format!("{n}{d}{y}"), format!("{d}{n}{y}"), format!("{n}{d}th{y}"), format!("{d}th{n}{y}")]);
+    }
+    let roc = y.checked_sub(1911).filter(|r| *r > 0);
+    let era = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from).map(|(from, e)| format!("{e}{}年{m}月{d}日", y - from + 1));
+    v.extend(roc.map(|r| format!("{r}年{m}月{d}日")));
+    v.extend(era);
+    v.into_iter().map(|f| super::evidence::fold(&f)).collect()
+}
+
+/// The words of `text`, Latin letters and digits apart from other scripts:
+/// "patient ID A12號" is `patient`, `id`, `a12`, `號`.
+fn words_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut prev: Option<bool> = None;
+    for c in super::evidence::norm_text(text).chars() {
+        if !c.is_alphanumeric() {
+            prev = None;
+            continue;
+        }
+        let latin = c.is_ascii_alphanumeric();
+        match out.last_mut() {
+            Some(w) if prev == Some(latin) => w.push(c),
+            _ => out.push(c.to_string()),
+        }
+        prev = Some(latin);
+    }
+    out
+}
+
+fn carries_private(text: &str, private: &[Private]) -> bool {
+    if private.is_empty() {
+        return false;
+    }
+    let folded = super::evidence::fold(text);
+    let words = if private.iter().any(|p| p.whole) { words_of(text) } else { Vec::new() };
+    // A whole value is one word, or words said one after another ("A 12").
+    let whole = |p: &str| {
+        (0..words.len()).any(|i| {
+            let mut run = String::new();
+            for w in &words[i..] {
+                run.push_str(w);
+                if !p.starts_with(run.as_str()) {
+                    return false;
+                }
+                if run == p {
+                    return true;
+                }
+            }
+            false
+        })
+    };
+    private.iter().any(|p| if p.whole { whole(&p.folded) } else { folded.contains(&p.folded) })
+}
+
+fn redact_value(value: &mut Val, private: &[Private]) {
     if carries_private(&value.text, private) {
         value.text.clear();
     }
@@ -682,7 +811,7 @@ fn redact_value(value: &mut Val, private: &[String]) {
     }
 }
 
-fn redact_note(note: &mut Note, private: &[String], private_item: bool) {
+fn redact_note(note: &mut Note, private: &[Private], private_item: bool) {
     if private_item || [&note.value, &note.norm, &note.their_words].iter().any(|s| carries_private(s, private)) {
         note.value.clear();
         note.norm.clear();
@@ -690,7 +819,7 @@ fn redact_note(note: &mut Note, private: &[String], private_item: bool) {
     }
 }
 
-fn scrub_items(items: &mut [ItemState], private: &[String]) {
+fn scrub_items(items: &mut [ItemState], private: &[Private]) {
     for item in items {
         if carries_private(&item.quote, private) {
             item.quote.clear();

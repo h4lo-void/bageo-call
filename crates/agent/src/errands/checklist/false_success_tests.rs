@@ -735,3 +735,373 @@ fn checklist_evidence_false_success_replay_keeps_the_menu() {
     replay(&mut c, &ls, lang("zh-TW"));
     assert_eq!(st(&c, "accepted"), State::Confirmed);
 }
+
+// Below: the second review of 2026-12-20 (its table numbers in each comment).
+
+/// restaurant.book for `party` (a party norm), its words `text`.
+fn book_for(text: &str, party: Value) -> Checklist {
+    let mut c = book();
+    c.item_mut("party").unwrap().set_owner(val(text, party), "task");
+    c
+}
+
+/// #2, #3: people counted any way they are said: "table for seven", "party
+/// of 7", "one person", only the adults of a party with a child.
+#[test]
+fn checklist_audit_ev_counts_said_any_way() {
+    for reply in ["t:You're all set, table for seven at 7 pm.", "t:You're all set for a party of 7.", "t:You're all set for one person."] {
+        let mut c = book();
+        run(&mut c, &[PLAN, reply], "en");
+        assert_eq!(st(&c, "accepted"), State::Heard, "{reply}");
+        assert_eq!(st(&c, "alt_offer"), State::Heard, "{reply}");
+    }
+    for (code, plan, reply) in [
+        ("en", "a:Two adults and one child at 7 pm tomorrow, please.", "t:You're all set for two adults."),
+        ("ja", "a:明日の19時に大人2名、子供1名で予約をお願いします", "t:ご予約を承りました。大人2名様ですね。"),
+        ("en", "a:Two adults and one child at 7 pm tomorrow, please.", "t:You're all set, table for two."),
+    ] {
+        let mut c = book_with_child();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Heard, "{reply}");
+        assert!(c.item("party").unwrap().theirs.as_ref().is_none_or(|v| v.norm.is_null()), "{reply}");
+    }
+    // Still a yes: the whole party said back, however it is counted.
+    for (code, plan, reply) in [
+        ("en", "a:Two adults and one child at 7 pm tomorrow, please.", "t:You're all set for two adults and one child."),
+        ("ja", "a:明日の19時に大人2名、子供1名で予約をお願いします", "t:ご予約を承りました。大人2名様、子供1名様ですね。"),
+        ("zh-TW", "a:明天晚上七點兩位大人一位小孩", "t:好，沒問題，請問貴姓"),
+        ("zh-TW", "a:明天晚上七點兩個大人一個小孩", "t:好，沒問題，請問貴姓"),
+        ("en", "a:Two adults and a child at 7 pm tomorrow, please.", YES),
+    ] {
+        let mut c = book_with_child();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{plan} / {reply}");
+        assert!(c.warnings.is_empty(), "{plan}: {:?}", c.warnings);
+    }
+    for reply in ["t:You're all set, table for two at 7 pm.", "t:You're all set for a party of 2.", "t:You're all set, we'll have a child seat ready."] {
+        let mut c = book();
+        run(&mut c, &[PLAN, reply], "en");
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{reply}");
+    }
+    let mut c = book_for("1", json!({"adults": 1}));
+    run(&mut c, &["a:One person at 7 pm tomorrow, please.", YES], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    let mut c = book_for("2 children", json!({"adults": 0, "children": 2}));
+    run(&mut c, &["a:Two children at 7 pm tomorrow, please.", YES], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+}
+
+/// #5 and the rule after it: once they said yes, another time, day or count
+/// they say takes it back, with or without "actually". The same values said
+/// again, or a time that is not the booking's, do not.
+#[test]
+fn checklist_audit_ev_another_value_after_the_yes_takes_it_back() {
+    for (code, script) in [
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:So that's two people at 8 pm."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Actually, table for seven instead."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:So we'll see you on December 17 at 7 pm."]),
+        ("zh-TW", vec!["a:明天晚上七點兩位", "t:好，沒問題，請問貴姓", "a:謝謝", "t:那幫您改成八點兩位喔"]),
+        ("ja", vec!["a:明日の19時に2名で予約をお願いします", "t:かしこまりました。19時、2名様でご予約を承りました。", "a:ありがとうございます", "t:それでは20時、2名様でお待ちしております。"]),
+    ] {
+        let mut c = book();
+        run(&mut c, &script, code);
+        for id in BOOKED {
+            assert_eq!(st(&c, id), State::Heard, "{id}: {script:?}");
+        }
+        assert_eq!(st(&c, "alt_offer"), State::Heard, "{script:?}");
+    }
+    for (code, script) in [
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:So that's two people at 7 pm."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Actually, we close at 11."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Actually, we hold tables for 15 minutes."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Actually, we're on the 3rd floor."]),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Actually, we have a 90-minute dining limit."]),
+        ("en", vec![PLAN, "t:You're all set, we close at 11."]),
+        ("zh-TW", vec!["a:明天晚上七點兩位", "t:好，沒問題，請問貴姓", "a:謝謝", "t:對了，我們十點打烊喔"]),
+        ("ja", vec!["a:明日の19時に2名で予約をお願いします", "t:かしこまりました。19時、2名様でご予約を承りました。", "a:ありがとうございます", "t:それでは19時、2名様でお待ちしております。"]),
+        ("ja", vec!["a:明日の19時に2名で予約をお願いします", "t:かしこまりました。19時、2名様でご予約を承りました。", "a:ありがとうございます", "t:ラストオーダーは21時です。"]),
+    ] {
+        let mut c = book();
+        run(&mut c, &script, code);
+        for id in BOOKED {
+            assert_eq!(st(&c, id), State::Confirmed, "{id}: {script:?}");
+        }
+        assert_eq!(st(&c, "alt_offer"), State::Open, "{script:?}");
+    }
+}
+
+/// #6: a cancellation after the yes is declined; closed that day is heard.
+#[test]
+fn checklist_audit_ev_cancelled_or_closed_after_the_yes() {
+    for (code, script, state) in [
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Sorry, we have to cancel your reservation."], State::Declined),
+        ("en", vec![PLAN, YES, "a:Thank you.", "t:Sorry, we're closed tomorrow."], State::Heard),
+        ("zh-TW", vec!["a:明天晚上七點兩位", "t:好，沒問題，請問貴姓", "a:謝謝", "t:不好意思，剛才的訂位先幫您取消了。"], State::Declined),
+        (
+            "ja",
+            vec!["a:明日の19時に2名で予約をお願いします", "t:かしこまりました。19時、2名様でご予約を承りました。", "a:ありがとうございます", "t:申し訳ございません、先ほどのご予約はキャンセルとさせていただきます。"],
+            State::Declined,
+        ),
+    ] {
+        let mut c = book();
+        run(&mut c, &script, code);
+        assert_eq!(st(&c, "accepted"), state, "{script:?}");
+    }
+    // How to cancel is no cancellation.
+    let mut c = book();
+    run(&mut c, &[PLAN, YES, "a:Thank you.", "t:If you need to cancel your reservation, just call us."], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+}
+
+/// #7, #8: payment terms in any words (a card, a link, an amount), walk-ins
+/// only, first come first served and "let me check first" are no yes; terms
+/// with an amount wait on `deposit`, not as another offer.
+#[test]
+fn checklist_audit_ev_payment_terms_and_checks() {
+    for (code, plan, reply) in [
+        ("en", PLAN, "t:You're all set, we'll just need a credit card to hold the table."),
+        ("zh-TW", "a:明天晚上七點兩位", "t:幫您訂好了，會寄訂金連結給您"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:ご予約を承りました。事前にクレジットカードの登録が必要です。"),
+        ("en", PLAN, "t:You're all set, we need a $50 deposit."),
+        ("zh-TW", "a:明天晚上七點兩位", "t:好，每位要收500元訂金喔"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:かしこまりました。3000円のデポジットをお願いします。"),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{reply}");
+        assert_eq!(st(&c, "deposit"), State::Heard, "{reply}");
+        assert_eq!(st(&c, "alt_offer"), State::Open, "{reply}");
+    }
+    for (code, plan, reply) in [
+        ("en", PLAN, "t:No problem, first come first served."),
+        ("en", PLAN, "t:No problem, can I look at the book first?"),
+        ("zh-TW", "a:明天晚上七點兩位", "t:沒問題，我先幫您看一下"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:問題ございません。先に確認してもよろしいですか。"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:当日直接お越しください。"),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{reply}");
+    }
+    // After the yes: a restriction takes it back; "let me check" too, until their next yes.
+    let mut c = book();
+    run(&mut c, &[PLAN, YES, "a:Thank you.", "t:Oh, tomorrow is first come first served."], "en");
+    assert_eq!(st(&c, "accepted"), State::Heard);
+    let mut c = book();
+    run(&mut c, &[PLAN, YES, "a:Thank you.", "t:Hmm, let me double-check the book."], "en");
+    assert_eq!(st(&c, "accepted"), State::Heard);
+    run(&mut c, &[PLAN, YES, "a:Thank you.", "t:Hmm, let me double-check the book.", "a:OK.", "t:Yes, you're all set."], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    // Still a yes, and no payment terms.
+    for (code, plan, reply) in [("en", PLAN, "t:You're all set, may I have your name?"), ("zh-TW", "a:明天晚上七點兩位", "t:好，沒問題，請問貴姓")] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{reply}");
+        assert_eq!(st(&c, "deposit"), State::Open, "{reply}");
+    }
+    let mut c = book();
+    run(&mut c, &[PLAN, YES, "a:Do you need a deposit?", "t:No, we don't need a deposit."], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    assert_eq!(st(&c, "deposit"), State::Open);
+}
+
+/// #9 and the third judgement: terms the owner said yes to, once the AI took
+/// them up, are no new condition when they are said again; other terms are.
+#[test]
+fn checklist_audit_ev_agreed_terms_said_again() {
+    const TERMS: &str = "t:You're all set pending a deposit of USD 50 by noon.";
+    let agreed = |answer: &str| {
+        let mut c = book();
+        run(&mut c, &[PLAN, TERMS], "en");
+        c.item_mut("deposit").unwrap().set_owner(val(answer, json!(answer)), "ask_owner");
+        assert_eq!(st(&c, "deposit"), State::Decided);
+        c
+    };
+    for script in [
+        vec![PLAN, TERMS, "a:The USD 50 deposit is fine, two people at 7 pm tomorrow, please.", YES],
+        vec![PLAN, TERMS, "a:Yes, the USD 50 deposit is fine.", YES],
+        vec![PLAN, TERMS, "a:The deposit is fine.", "t:You're all set, we'll send a link for the deposit of USD 50."],
+        vec![PLAN, TERMS, "a:The deposit is fine.", YES, "a:Thank you.", "t:Just a reminder, we require a deposit of USD 50."],
+    ] {
+        let mut c = agreed("yes");
+        run(&mut c, &script, "en");
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{script:?}");
+        assert_eq!(st(&c, "deposit"), State::Decided, "{script:?}");
+        assert!(c.warnings.is_empty(), "{script:?}: {:?}", c.warnings);
+    }
+    // Before the AI took the terms up, other terms, or the owner said no: no yes.
+    for (answer, script) in [
+        ("yes", vec![PLAN, TERMS]),
+        ("yes", vec![PLAN, TERMS, "a:The deposit is fine.", "t:You're all set, the deposit is USD 80."]),
+        ("no", vec![PLAN, TERMS, "a:The deposit is fine.", "t:You're all set, we'll send a link for the deposit of USD 50."]),
+    ] {
+        let mut c = agreed(answer);
+        run(&mut c, &script, "en");
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{answer}: {script:?}");
+    }
+}
+
+/// #33: a commitment asked back is none; short commitments and the next step
+/// asked in other common words are.
+#[test]
+fn checklist_audit_ev_tag_questions_and_short_commitments() {
+    for (code, plan, reply) in [
+        ("en", PLAN, "t:It's confirmed, right?"),
+        ("en", PLAN, "t:Confirmed, right?"),
+        ("zh-TW", "a:明天晚上七點兩位", "t:已確認，對嗎？"),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{reply}");
+    }
+    let mut c = book();
+    run(&mut c, &[PLAN, "t:Confirmed for 8 pm."], "en");
+    assert_eq!(st(&c, "accepted"), State::Heard);
+    assert_eq!(st(&c, "alt_offer"), State::Heard);
+    for (code, plan, reply) in [
+        ("en", PLAN, "t:Yes confirmed"),
+        ("en", PLAN, "t:Confirmed for 7 pm."),
+        ("en", PLAN, "t:OK, what's your phone number?"),
+        ("en", PLAN, "t:OK, can I have your name?"),
+        ("zh-TW", "a:明天晚上七點兩位", "t:訂好了喔"),
+        ("zh-TW", "a:明天晚上七點兩位", "t:好的，麻煩留一下電話"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:予約確定です。"),
+        ("ja", "a:明日の19時に2名で予約をお願いします", "t:かしこまりました。お名前を教えていただけますか。"),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{reply}");
+    }
+}
+
+/// #4: an AI line that takes the plan back puts none; one with a wish that
+/// has "no" or "not" in it still puts one.
+#[test]
+fn checklist_audit_ev_ai_lines_taken_back_or_with_wishes() {
+    for (code, plan, reply) in [
+        ("en", "a:Please disregard two people at 7 pm tomorrow.", YES),
+        ("ja", "a:明日の19時に2名はやっぱりやめます。", "t:問題ございません。"),
+        ("en", "a:Two people at 7 pm tomorrow is not possible then?", YES),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_ne!(st(&c, "accepted"), State::Confirmed, "{plan}");
+    }
+    for (code, plan, reply) in [
+        ("en", "a:Two people at 7 pm tomorrow with no smoking please.", YES),
+        ("en", "a:Table for two at 7 pm tomorrow not near the door please.", YES),
+        ("zh-TW", "a:明天晚上七點兩位不要靠窗", "t:好，沒問題，請問貴姓"),
+    ] {
+        let mut c = book();
+        run(&mut c, &[plan, reply], code);
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{plan}");
+    }
+}
+
+/// #11 and the first judgement: a late hour is held back only where the
+/// zone's clocks skip or repeat it that day, whether or not the parser kept
+/// its readings; a time of the owner's range that is neither reading is
+/// checked the same way.
+#[test]
+fn checklist_audit_ev_late_hours_only_held_back_when_clocks_change() {
+    let bare = |date: &str, h: u32, m: u32, tz: &str| {
+        let t = |hh: u32| format!("{hh:02}:{m:02}");
+        json!({"date": date, "h": h, "m": m, "ambiguous_ampm": true, "candidates": [t(h), t(h + 12)], "tz": tz})
+    };
+    for (code, owner, script) in [
+        ("zh-TW", bare("2026-12-16", 10, 30, "Asia/Taipei"), ["a:明天晚上十點半兩位", "t:好，沒問題，請問貴姓"]),
+        ("zh-TW", bare("2026-12-16", 1, 0, "Asia/Taipei"), ["a:明天凌晨一點兩位", "t:好，沒問題，請問貴姓"]),
+        ("ja", bare("2026-12-16", 11, 0, "Asia/Tokyo"), ["a:明日の夜11時に2名で予約をお願いします", "t:かしこまりました。ご予約を承りました。"]),
+        ("en", bare("2026-12-16", 10, 0, "America/New_York"), ["a:Two people at 10 pm tomorrow, please.", YES]),
+        ("en", bare("2026-12-16", 1, 30, "America/New_York"), ["a:Two people at 1:30 am tomorrow, please.", YES]),
+    ] {
+        let mut c = book_at(owner);
+        run(&mut c, &script, code);
+        assert_eq!(st(&c, "accepted"), State::Confirmed, "{script:?}");
+    }
+    // The day the clocks change, at the hour they skip or repeat: heard.
+    for (date, h, m, line) in [("2026-03-08", 2, 30, "a:Two people at 2:30 am on 2026-03-08."), ("2026-11-01", 1, 30, "a:Two people at 1:30 am on 2026-11-01.")] {
+        let mut c = book_at(bare(date, h, m, "America/New_York"));
+        run(&mut c, &[line, YES], "en");
+        assert_eq!(st(&c, "accepted"), State::Heard, "{line}");
+    }
+    // Readings of 7 and a range of the evening: 7:30 pm is in the range and is no changed hour.
+    let reading = |local: &str, flagged: bool| {
+        let mut r = json!({"local": local, "tz": "America/New_York"});
+        if flagged {
+            r["ambiguous"] = json!(true);
+        }
+        r
+    };
+    let range = |from: &str, to: &str| {
+        val("range", json!({"from": {"local": from, "tz": "America/New_York"}, "to": {"local": to, "tz": "America/New_York"}}))
+    };
+    let mut c = book_at(json!({"date": "2026-12-16", "h": 7, "m": 0, "ambiguous_ampm": true, "candidates": ["07:00", "19:00"], "tz": "America/New_York",
+        "readings": [reading("2026-12-16T07:00", false), reading("2026-12-16T19:00", false)]}));
+    c.item_mut("time").unwrap().range = Some(range("2026-12-16T19:00", "2026-12-16T20:00"));
+    run(&mut c, &["a:Two people at 7:30 pm tomorrow, please.", YES], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    let mut c = book_at(json!({"date": "2026-03-08", "h": 2, "m": 30, "ambiguous_ampm": true, "candidates": ["02:30", "14:30"], "tz": "America/New_York", "ambiguous": true,
+        "readings": [reading("2026-03-08T02:30", true), reading("2026-03-08T14:30", false)]}));
+    c.item_mut("time").unwrap().range = Some(range("2026-03-08T02:00", "2026-03-08T03:00"));
+    run(&mut c, &["a:Two people at 2:45 am on 2026-03-08.", YES], "en");
+    assert_eq!(st(&c, "accepted"), State::Heard);
+}
+
+/// #1: a date given for this errand said another way, and a value of three
+/// letters or of three CJK characters, are hidden in every quote and value,
+/// before saving, after sealing and in an earlier attempt. A longer word with
+/// the short value in it is not.
+#[test]
+fn checklist_audit_ev_private_values_said_another_way() {
+    let clinic = || {
+        let mut c = Checklist::from_spec(&spec(SpecId { place: "clinic", action: "book" }).unwrap());
+        c.owner_frozen_at = book().owner_frozen_at;
+        c.item_mut("time").unwrap().set_owner(val("19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
+        c.item_mut("item").unwrap().set_owner(val("dental", json!("dental")), "task");
+        c
+    };
+    let clear = |c: &Checklist, secret: &[&str]| {
+        let mut all = vec![serde_json::to_string(c).unwrap(), format!("{c:?}")];
+        for seal_first in [false, true] {
+            let mut next = c.clone();
+            if seal_first {
+                next.seal();
+            }
+            next.begin_retry();
+            all.push(serde_json::to_string(&next).unwrap());
+        }
+        let words: Vec<String> = c.items.iter().filter(|i| !c.private_item(&i.id)).flat_map(|i| [i.quote.clone(), format!("{:?}", i.theirs)]).collect();
+        // all[0] is the errand before it is over: the owner's own value is still there.
+        secret.iter().all(|s| words.iter().all(|w| !w.contains(s)) && all[1..].iter().all(|j| !j.contains(s)))
+    };
+    let mut born = clinic();
+    assert!(born.private_item("birth_date"));
+    born.item_mut("birth_date").unwrap().set_owner(val("1990-05-12", json!("1990-05-12")), "answers");
+    for (code, reply) in [
+        ("en", "t:You're all set. Birth date May 12, 1990 noted."),
+        ("en", "t:You're all set. That's 12 May 1990."),
+        ("ja", "t:ご予約を承りました。生年月日は1990年5月12日ですね。"),
+        ("zh-TW", "t:幫您訂好了，生日是民國79年5月12日"),
+        ("zh-TW", "t:幫您訂好了，生日是1990/5/12"),
+    ] {
+        let mut c = born.clone();
+        run(&mut c, &["a:Dental tomorrow at 7 pm, please.", reply], code);
+        assert!(c.items.iter().any(|i| i.quote_seq == 2), "{reply}: nothing kept to check");
+        assert!(clear(&c, &["1990", "79年", "May 12", "12 May", "5月12日"]), "{reply}");
+    }
+    let mut c = clinic();
+    c.item_mut("id_number").unwrap().set_owner(val("A12", json!("A12")), "answers");
+    run(&mut c, &["a:Dental tomorrow at 7 pm, please.", "t:You're all set, patient ID A12."], "en");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    assert!(clear(&c, &["A12"]));
+    // "A123" is another word: kept.
+    run(&mut c, &["a:Dental tomorrow at 7 pm, please.", "t:You're all set, room A123."], "en");
+    assert_eq!(c.item("accepted").unwrap().quote, "You're all set, room A123.");
+    let mut c = book();
+    c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+    c.item_mut("address").unwrap().set_owner(val("忠孝路", json!("忠孝路")), "answers");
+    run(&mut c, &["a:明天晚上七點兩位", "t:沒問題，忠孝路幫您訂好了"], "zh-TW");
+    assert_eq!(st(&c, "accepted"), State::Confirmed);
+    assert!(clear(&c, &["忠孝路"]));
+}
