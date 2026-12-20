@@ -35,7 +35,8 @@ Zwei Wege. Installiere nur ein Telefonmodul. Wenn du eines installierst, wird da
 | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
 | macOS (Apple-Chip) | `bageo-call-<version>-macos-arm64.dmg` |
 | macOS (Intel) | `bageo-call-<version>-macos-x64.dmg` |
-| Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 Auf dem Telefon installierst du `bageo-phone-module-<version>.zip` mit KernelSU oder Magisk (Modul-ID `pixelcallai_uplink`). Du kannst auch das fertige Image `bageo/bageo-call` oder `ghcr.io/h4lo-void/bageo-call` nutzen und das Telefon per IP koppeln. Siehe [Erste Schritte](docs/en/GETTING_STARTED.md#with-docker).
 
@@ -45,7 +46,7 @@ Auf dem Telefon installierst du `bageo-phone-module-<version>.zip` mit KernelSU 
 
 Wenn das Telefon schon gerootet ist, führen diese fünf Schritte vom Download zum ersten Anruf. Wenn du hängst, siehe [Erste Schritte](docs/en/GETTING_STARTED.md).
 
-1. Installiere Bageo und öffne es. Unter Windows klickst du auf die Verknüpfung „Bageo“. Unter macOS ziehst du Bageo in Programme und öffnest es. Unter Linux entpackst du es und startest `./start.sh`. Die Konsole ist unter <http://localhost:8787/>. Nachdem du ein Passwort gesetzt hast, geht im selben WLAN auch <http://bageo.local/>.
+1. Installiere Bageo und öffne es. Unter Windows klickst du auf die Verknüpfung „Bageo“. Unter macOS ziehst du Bageo in Programme und öffnest es. Unter Linux entpackst du es und startest `./start.sh`. Im Hintergrund: `./start.sh --install-service`. Die Konsole ist unter <http://localhost:8787/>. Nachdem du ein Passwort gesetzt hast, geht im selben WLAN auch <http://bageo.local/>.
 2. Unter „Einstellungen → Grundlagen“ füllst du „Gemini-API-Schlüssel“, „Dein Name“ und „Sprache“ aus. Den Schlüssel beantragst du bei [Google AI Studio](https://aistudio.google.com/apikey). Zum Kontingent siehe [Erste Schritte](docs/en/GETTING_STARTED.md#1-what-you-need).
 3. Wähle eine Stimme. Das Menü listet nur ein paar örtliche Vorschläge. Den Rest findest du über das Suchfeld. Wenn eine Hörprobe schon da ist, drücke „Anhören“. Wenn nicht, drücke „Hörprobe erstellen“. Siehe [Funktionen](docs/en/FEATURES.md#voices).
 4. Installiere das Modul oben auf dem Telefon, starte neu, öffne die Bageo-App, mach die Einrichtung fertig und schließe USB an.

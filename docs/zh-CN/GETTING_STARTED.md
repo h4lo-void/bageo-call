@@ -32,12 +32,13 @@
    | Windows | `bageo-call-<版本>-windows-x64-setup.exe` |
    | macOS（Apple 芯片） | `bageo-call-<版本>-macos-arm64.dmg` |
    | macOS（Intel） | `bageo-call-<版本>-macos-x64.dmg` |
-   | Linux | `bageo-call-<版本>-linux-x64.tar.gz` |
+   | Linux（x64） | `bageo-call-<版本>-linux-x64.tar.gz` |
+   | Linux（ARM64） | `bageo-call-<版本>-linux-arm64.tar.gz` |
 
 2. 安装并启动：
    - **Windows：** 运行安装文件。不需要系统管理员权限，会装到 `%LOCALAPPDATA%\Programs\Bageo`。再点「Bageo」。若出现「Windows 已保护你的电脑」，按「更多信息 → 仍要运行」。
    - **macOS：** 打开 `.dmg`，把 Bageo 拖进「应用程序」，再打开。数据在 `~/Library/Application Support/Bageo`。若说无法验证开发者：在 Finder 对 Bageo 按右键 →「打开」。
-   - **Linux：** 解压缩后运行 `./start.sh`。
+   - **Linux：** 解压缩后运行 `./start.sh`。ARM64 那一包给树莓派或 ARM NAS。要在后台运行：`./start.sh --install-service`。
 3. Windows 和 macOS 的图标会留在系统托盘或菜单栏。在图标菜单按「退出 Bageo」才会停。见[在系统托盘或菜单栏看状态](#在系统托盘或菜单栏看状态)。
 4. 第一次要设控制台密码。从别的设备打开之前，先在跑 Bageo 的这台电脑上设好。用图标以外的方式启动时，还要输入设置码，在文件夹的 `console-setup-code.txt`（启动记录会写出文件夹位置）。设好后，这台电脑用 <http://localhost:8787/>，同一个 Wi-Fi 用 <http://bageo.local/>。Windows 若问防火墙，选「专用网络」。从旧版升级、又有用[短信转发](../../tools/sms_forward/README.md)的，要把这组密码填进 `AGENT_TOKEN`，否则转发会停。
 5. USB 连接需要 `adb`。没装的话，点图标后按「下载」。
@@ -140,7 +141,8 @@ docker compose up -d --build
 Bageo 在跑，才接得到电话。手机请接着充电器。
 
 - **Windows / macOS：** 点图标，在「设置」打开「开机时自动启动」，并避免睡眠。
-- **Linux：** 用 systemd 用户服务运行 `start.sh --no-browser --yes`，并 `loginctl enable-linger`，没登录也会跑。
+- **Linux：** `./start.sh --install-service` 会在后台运行，登录时也会自己启动。没登录也要开机就跑，再运行一次 `loginctl enable-linger`。要移除：`./start.sh --remove-service`。记录：`journalctl --user -u bageo`。
+- `adb devices` 出现 `no permissions` 时，见[故障排查](TROUBLESHOOTING.md)。
 - **Docker：** `docker-compose.yml` 的 `restart: unless-stopped` 会在重启后把它带起来。
 
 ### 在系统托盘或菜单栏看状态

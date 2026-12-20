@@ -35,7 +35,8 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
 | macOS(Apple 실리콘) | `bageo-call-<version>-macos-arm64.dmg` |
 | macOS(Intel) | `bageo-call-<version>-macos-x64.dmg` |
-| Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux(x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux(ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 휴대폰에는 KernelSU 또는 Magisk로 `bageo-phone-module-<version>.zip`을 설치합니다(모듈 ID `pixelcallai_uplink`). 만들어 둔 이미지 `bageo/bageo-call` 또는 `ghcr.io/h4lo-void/bageo-call`도 쓸 수 있고, 그때는 휴대폰을 IP로 연결합니다. [시작하기](docs/en/GETTING_STARTED.md#with-docker)를 보세요.
 
@@ -45,7 +46,7 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 
 휴대폰이 이미 root되어 있으면, 다운로드부터 첫 통화까지 이 다섯 단계입니다. 막히면 [시작하기](docs/en/GETTING_STARTED.md)를 보세요.
 
-1. Bageo를 설치하고 엽니다. Windows에서는 「Bageo」 바로 가기를 누릅니다. macOS에서는 Bageo를 「응용 프로그램」으로 끌어다 놓은 다음 엽니다. Linux에서는 푼 다음 `./start.sh`를 실행합니다. 콘솔은 <http://localhost:8787/> 입니다. 비밀번호를 정하면 같은 Wi-Fi에서 <http://bageo.local/> 로도 열 수 있습니다.
+1. Bageo를 설치하고 엽니다. Windows에서는 「Bageo」 바로 가기를 누릅니다. macOS에서는 Bageo를 「응용 프로그램」으로 끌어다 놓은 다음 엽니다. Linux에서는 푼 다음 `./start.sh`를 실행합니다. 배경에서 실행하려면 `./start.sh --install-service` 입니다. 콘솔은 <http://localhost:8787/> 입니다. 비밀번호를 정하면 같은 Wi-Fi에서 <http://bageo.local/> 로도 열 수 있습니다.
 2. 「설정 → 기본 설정」에 「Gemini API 키」, 「내 이름」, 「언어」를 넣습니다. 키는 [Google AI Studio](https://aistudio.google.com/apikey)에서 신청합니다. 사용 한도는 [시작하기](docs/en/GETTING_STARTED.md#1-what-you-need)를 보세요.
 3. 목소리를 고릅니다. 메뉴에는 그 지역에서 권하는 몇 개만 나옵니다. 나머지는 검색창에서 찾습니다. 미리 듣기가 있으면 「미리 듣기」, 없으면 「미리 듣기 만들기」를 누릅니다. [기능 안내](docs/en/FEATURES.md#voices)를 보세요.
 4. 위의 모듈을 휴대폰에 설치하고, 다시 켜고, Bageo 앱을 열어 설정을 마친 다음 USB로 연결합니다.

@@ -10,6 +10,7 @@
 |---|---|
 | `cannot listen on 0.0.0.0:8787` 或 `127.0.0.1:8787` | 这个端口已经被占用。关掉另一个 Bageo，或在 `.env` 设 `AGENT_PORT=8790`。 |
 | 找不到程序 | 从源代码启动却没装 [Rust](https://rustup.rs)。装好再运行一次，或改从 [Releases](https://github.com/h4lo-void/bageo-call/releases) 安装。 |
+| Linux 后台服务 | 记录：`journalctl --user -u bageo`。移除：`./start.sh --remove-service`。 |
 | Windows：已停用脚本运行 | 点「Bageo」捷径，或运行 `start.cmd`。不要直接运行 `start.ps1`。 |
 | macOS：无法验证开发者 | 安装包没有 Apple 公证。在 Finder 对 Bageo 按右键 →「打开」。 |
 | 控制台要求输入密码 | 输入你设的密码。还没设的话，先到跑 Bageo 的那台电脑上设。 |
@@ -21,6 +22,7 @@
 | 你看到的 | 怎么修 |
 |---|---|
 | 找不到 adb | 点 Bageo Status 图标按「下载」，或自己安装 Android platform-tools。 |
+| `adb devices` 出现 `no permissions` | 加 udev 规则，加入 plugdev 后重新登录。Debian／Ubuntu 装 android-sdk-platform-tools-common。Fedora／Arch 装 android-udev，或自己加规则，并加入 plugdev 或 adbusers。 |
 | 没有列出任何手机 | 换一条能传数据的线，打开 USB 调试。Windows 视需要安装手机的 USB 驱动程序。 |
 | `unauthorized` 或「等待授权」 | 解锁手机，在「允许 USB 调试吗？」按允许。窗口没出来：开发者选项 →「撤销 USB 调试授权」，再重新插线。 |
 | 这部手机还没安装 Bageo App | root 模块没装或还没重启。见[手机设置](PHONE.md)。 |

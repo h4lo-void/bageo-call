@@ -51,7 +51,8 @@ Two ways. Install only one phone module. Installing one removes the other at the
 | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
 | macOS (Apple silicon) | `bageo-call-<version>-macos-arm64.dmg` |
 | macOS (Intel) | `bageo-call-<version>-macos-x64.dmg` |
-| Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 On the phone, install `bageo-phone-module-<version>.zip` with KernelSU or Magisk (module ID `pixelcallai_uplink`). You can also use the image `bageo/bageo-call` or `ghcr.io/h4lo-void/bageo-call`, and pair the phone by IP. See [Getting started](docs/en/GETTING_STARTED.md#with-docker).
 
@@ -61,7 +62,7 @@ On the phone, install `bageo-phone-module-<version>.zip` with KernelSU or Magisk
 
 If the phone is already rooted, these five steps go from the download to the first call. If you get stuck, see [Getting started](docs/en/GETTING_STARTED.md).
 
-1. Install Bageo and open it. On Windows, click the "Bageo" shortcut. On macOS, drag Bageo into Applications, then open it. On Linux, unpack it and run `./start.sh`. The console is at <http://localhost:8787/>. After you set a password, the same Wi-Fi can also open <http://bageo.local/>.
+1. Install Bageo and open it. On Windows, click the "Bageo" shortcut. On macOS, drag Bageo into Applications, then open it. On Linux, unpack it and run `./start.sh`. To run it in the background: `./start.sh --install-service`. The console is at <http://localhost:8787/>. After you set a password, the same Wi-Fi can also open <http://bageo.local/>.
 2. Under "Settings → Basics", fill in "Gemini API key", "Your name" and "Language". Get a key at [Google AI Studio](https://aistudio.google.com/apikey). For the quota, see [Getting started](docs/en/GETTING_STARTED.md#1-what-you-need).
 3. Pick a voice. The menu lists only a few local suggestions. Use the search box for the rest. If a preview is ready, press "Preview". If not, press "Make a preview". See [Features](docs/en/FEATURES.md#voices).
 4. Install the module above on the phone, reboot, open the Bageo app, finish the setup steps, then connect USB.

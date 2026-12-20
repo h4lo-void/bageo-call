@@ -5,33 +5,45 @@
 # Bageo - start the agent on macOS / Linux.
 #
 #   ./start.sh            (macOS: or double-click start.command)
+#   ./start.sh --install-service   (Linux: run in the background, and at login)
 #
 # On macOS in a downloaded release (agent and "Bageo Status.app" next to this
 # script) it opens Bageo Status and ends. Bageo then runs in the background,
 # with an icon in the menu bar. Bageo Status reads .env, offers the adb download
 # and opens the web console the first time. Use --console to run Bageo in this
-# terminal instead.
+# terminal instead. --install-service and --remove-service are for Linux;
+# on macOS they only explain that, and do not start Bageo.
+#
+# On Linux, ./start.sh runs in this terminal (Ctrl+C stops it).
+# --install-service writes a systemd user service, starts it, and starts it
+# again at login. --remove-service stops that service and deletes it.
+# If that service is already running, ./start.sh does not start a second copy.
 #
 # With --console or --build, on Linux, or when Bageo Status is not there, in order:
 #   1. reads settings from .env next to this script (optional, see .env.example)
 #   2. finds the agent program (a downloaded release, or builds it with Rust)
 #   3. makes sure adb (Android platform-tools) is there, offering to download it
+#      (on Linux, if adb says "no permissions", it prints how to fix that)
 #   4. starts the agent and opens the web console
 #   5. the first time the agent answers, puts a "Bageo Console" shortcut to the
 #      web console on the desktop (macOS: .webloc; Linux: an app menu entry,
-#      copied to the desktop folder when there is one)
+#      copied to the desktop folder when there is one; the icon is bageo.png
+#      when that file is next to this script)
 #
-# Options: --console      run Bageo in this terminal, not in the background
-#          --no-browser   do not open the web console
-#          --yes          answer "yes" to the platform-tools download
-#          --build        build from source even when a program is already there
-#          --no-shortcut  no desktop shortcut (or BAGEO_NO_SHORTCUT=1)
+# Options: --console           run Bageo in this terminal, not in the background
+#          --no-browser        do not open the web console
+#          --yes               answer "yes" to the platform-tools download
+#          --build             build from source even when a program is already there
+#          --no-shortcut       no desktop shortcut (or BAGEO_NO_SHORTCUT=1)
+#          --install-service   Linux: run in the background, and at login
+#          --remove-service    Linux: stop that background service and remove it
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$root"
 
 console=0; no_browser=0; yes=0; build=0; no_shortcut=0
+install_service=0; remove_service=0
 for arg in "$@"; do
   case "$arg" in
     --console) console=1 ;;
@@ -39,11 +51,89 @@ for arg in "$@"; do
     --yes) yes=1 ;;
     --build) build=1 ;;
     --no-shortcut) no_shortcut=1 ;;
+    --install-service) install_service=1 ;;
+    --remove-service) remove_service=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 say() { printf '[bageo] %s\n' "$*"; }
+
+load_env() {
+  if [ ! -f .env ]; then return 0; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|'#'*) continue ;; esac
+    case "$line" in *=*) ;; *) continue ;; esac
+    key=$(printf '%s' "${line%%=*}" | tr -d ' \t')
+    val=${line#*=}
+    val=$(printf '%s' "$val" | sed -e 's/^[ \t]*//' -e 's/[ \t\r]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
+    case "$key" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    if eval "[ -z \"\${$key+x}\" ]"; then export "$key=$val"; fi
+  done < .env
+}
+
+# Linux background service. Always exits. macOS only explains Bageo Status.
+linux_service() {
+  if [ "$(uname -s)" = Darwin ]; then
+    say "On macOS, use Bageo Status. It runs Bageo in the background."
+    say "--install-service and --remove-service are for Linux."
+    exit 0
+  fi
+  if ! command -v systemctl >/dev/null 2>&1; then
+    say "systemd was not found, so this cannot install a background service."
+    say "That is normal in some WSL setups, in containers, and on computers that do not use systemd."
+    say "Run ./start.sh in this terminal instead. Closing it stops Bageo."
+    exit 1
+  fi
+  load_env
+  unit_dir="$HOME/.config/systemd/user"
+  unit="$unit_dir/bageo.service"
+  if [ "$remove_service" -eq 1 ]; then
+    systemctl --user stop bageo || true
+    systemctl --user disable bageo || true
+    rm -f "$unit"
+    systemctl --user daemon-reload || true
+    say "The Bageo background service is removed."
+    exit 0
+  fi
+  mkdir -p "$unit_dir"
+  # Quoted paths: systemd accepts them, and a folder name with spaces still works.
+  cat > "$unit" <<EOF
+[Unit]
+Description=Bageo
+
+[Service]
+Type=simple
+WorkingDirectory="$root"
+ExecStart="$root/start.sh" --console --no-browser --no-shortcut
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+EOF
+  if ! systemctl --user daemon-reload; then
+    say "systemd did not accept the service. This computer may not be running systemd."
+    exit 1
+  fi
+  if ! systemctl --user enable --now bageo; then
+    say "systemd could not start the Bageo service."
+    exit 1
+  fi
+  svc_port=${AGENT_PORT:-8787}
+  say "Bageo is running in the background."
+  say "web console: http://localhost:$svc_port/"
+  say "logs: journalctl --user -u bageo"
+  say "To start at boot even when you are not logged in, run: loginctl enable-linger"
+  exit 0
+}
+
+if [ "$install_service" -eq 1 ] && [ "$remove_service" -eq 1 ]; then
+  echo "use only one of --install-service and --remove-service" >&2
+  exit 2
+fi
+if [ "$install_service" -eq 1 ] || [ "$remove_service" -eq 1 ]; then
+  linux_service
+fi
 
 # A downloaded release on macOS: hand over to Bageo Status, which runs Bageo in the background.
 if [ "$console" -eq 0 ] && [ "$build" -eq 0 ] && [ "$(uname -s)" = Darwin ] \
@@ -55,20 +145,31 @@ if [ "$console" -eq 0 ] && [ "$build" -eq 0 ] && [ "$(uname -s)" = Darwin ] \
 fi
 
 # 1. .env -> environment (real environment variables win)
-if [ -f .env ]; then
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in ''|'#'*) continue ;; esac
-    case "$line" in *=*) ;; *) continue ;; esac
-    key=$(printf '%s' "${line%%=*}" | tr -d ' \t')
-    val=${line#*=}
-    val=$(printf '%s' "$val" | sed -e 's/^[ \t]*//' -e 's/[ \t\r]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
-    case "$key" in ''|*[!A-Za-z0-9_]*) continue ;; esac
-    if eval "[ -z \"\${$key+x}\" ]"; then export "$key=$val"; fi
-  done < .env
-fi
+load_env
 case "$(printf '%s' "${BAGEO_NO_SHORTCUT:-}" | tr '[:upper:]' '[:lower:]')" in
   1|true|yes|on) no_shortcut=1 ;;
 esac
+
+port=${AGENT_PORT:-8787}
+url="http://localhost:$port/"
+
+# The service's own start.sh is the main process (systemd sets INVOCATION_ID).
+# A second ./start.sh must not bind the same port.
+if [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 \
+  && [ -z "${INVOCATION_ID:-}" ]; then
+  svc_state=$(systemctl --user is-active bageo 2>/dev/null || true)
+  svc_state=$(printf '%s' "$svc_state" | tr -d '[:space:]')
+  if [ "$svc_state" = active ] || [ "$svc_state" = activating ]; then
+    say "Bageo is already running in the background."
+    say "web console: $url"
+    if [ "$no_browser" -eq 0 ]; then
+      if command -v open >/dev/null 2>&1; then open "$url" || true
+      elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
+      fi
+    fi
+    exit 0
+  fi
+fi
 
 # 2. the agent program
 agent=""
@@ -145,9 +246,31 @@ if [ "$usb_off" -eq 0 ] && [ -z "${ADB_BIN:-}" ]; then
   fi
 fi
 
+# Print only. Do not change udev rules or group membership.
+if [ "$(uname -s)" = Linux ] && [ "$usb_off" -eq 0 ]; then
+  adb_bin=""
+  if [ -n "${ADB_BIN:-}" ] && [ -x "${ADB_BIN}" ]; then
+    adb_bin=$ADB_BIN
+  elif [ -x "$root/platform-tools/adb" ]; then
+    adb_bin=$root/platform-tools/adb
+  elif command -v adb >/dev/null 2>&1; then
+    adb_bin=$(command -v adb)
+  fi
+  if [ -n "$adb_bin" ]; then
+    if command -v timeout >/dev/null 2>&1; then
+      adb_out=$(timeout 8 "$adb_bin" devices 2>&1 || true)
+    else
+      adb_out=$("$adb_bin" devices 2>&1 || true)
+    fi
+    case "$adb_out" in
+      *"no permissions"*)
+        say "adb says no permissions: add a udev rule and join the plugdev group, then log in again (Debian/Ubuntu: sudo apt install android-sdk-platform-tools-common and sudo usermod -aG plugdev; Fedora/Arch: install android-udev or add a udev rule, and join plugdev or adbusers)."
+        ;;
+    esac
+  fi
+fi
+
 # 4. run
-port=${AGENT_PORT:-8787}
-url="http://localhost:$port/"
 say "starting $agent"
 say "web console: $url   (Ctrl+C here stops the agent)"
 if [ "$no_browser" -eq 0 ]; then
@@ -196,13 +319,15 @@ EOF
   file="$apps/bageo-console.desktop"
   if [ -e "$file" ]; then return 0; fi
   mkdir -p "$apps"
+  icon=web-browser
+  if [ -f "$root/bageo.png" ]; then icon=$root/bageo.png; fi
   cat > "$file" <<EOF
 [Desktop Entry]
 Type=Application
 Name=$label
 Comment=$url
 Exec=xdg-open $url
-Icon=web-browser
+Icon=$icon
 Terminal=false
 Categories=Network;
 EOF

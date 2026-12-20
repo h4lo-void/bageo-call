@@ -35,7 +35,8 @@ Hay dos formas. Instala un solo módulo en el teléfono. Si instalas uno, el otr
 | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
 | macOS (chip de Apple) | `bageo-call-<version>-macos-arm64.dmg` |
 | macOS (Intel) | `bageo-call-<version>-macos-x64.dmg` |
-| Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 En el teléfono, instala `bageo-phone-module-<version>.zip` con KernelSU o Magisk (ID del módulo `pixelcallai_uplink`). También puedes usar la imagen `bageo/bageo-call` o `ghcr.io/h4lo-void/bageo-call` y emparejar el teléfono por IP. Mira [Primeros pasos](docs/en/GETTING_STARTED.md#with-docker).
 
@@ -45,7 +46,7 @@ En el teléfono, instala `bageo-phone-module-<version>.zip` con KernelSU o Magis
 
 Si el teléfono ya tiene root, estos cinco pasos van de la descarga a la primera llamada. Si te atascas, mira [Primeros pasos](docs/en/GETTING_STARTED.md).
 
-1. Instala Bageo y ábrelo. En Windows, haz clic en el acceso directo «Bageo». En macOS, arrastra Bageo a Aplicaciones y ábrelo. En Linux, descomprímelo y ejecuta `./start.sh`. La consola está en <http://localhost:8787/>. Cuando pongas una contraseña, la misma Wi-Fi también puede usar <http://bageo.local/>.
+1. Instala Bageo y ábrelo. En Windows, haz clic en el acceso directo «Bageo». En macOS, arrastra Bageo a Aplicaciones y ábrelo. En Linux, descomprímelo y ejecuta `./start.sh`. Para dejarlo en segundo plano: `./start.sh --install-service`. La consola está en <http://localhost:8787/>. Cuando pongas una contraseña, la misma Wi-Fi también puede usar <http://bageo.local/>.
 2. En «Ajustes → Lo básico», rellena «Clave de API de Gemini», «Tu nombre» e «Idioma». La clave se pide en [Google AI Studio](https://aistudio.google.com/apikey). La cuota está en [Primeros pasos](docs/en/GETTING_STARTED.md#1-what-you-need).
 3. Elige una voz. El menú solo lista unas pocas recomendadas para tu zona. El resto se busca en el cuadro de búsqueda. Si ya hay una muestra, pulsa «Probar». Si no, pulsa «Crear muestra». Mira [Funciones](docs/en/FEATURES.md#voices).
 4. Instala el módulo de arriba en el teléfono, reinicia, abre la app Bageo, termina los pasos de configuración y conecta el USB.

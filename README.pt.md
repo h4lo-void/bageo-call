@@ -35,7 +35,8 @@ Há dois jeitos. Instale só um módulo no celular. Se instalar um, o outro é r
 | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
 | macOS (chip da Apple) | `bageo-call-<version>-macos-arm64.dmg` |
 | macOS (Intel) | `bageo-call-<version>-macos-x64.dmg` |
-| Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+| Linux (ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 No celular, instale `bageo-phone-module-<version>.zip` com KernelSU ou Magisk (ID do módulo `pixelcallai_uplink`). Também dá para usar a imagem pronta `bageo/bageo-call` ou `ghcr.io/h4lo-void/bageo-call` e parear o celular por IP. Veja [Começar](docs/en/GETTING_STARTED.md#with-docker).
 
@@ -45,7 +46,7 @@ No celular, instale `bageo-phone-module-<version>.zip` com KernelSU ou Magisk (I
 
 Se o celular já tem root, estes cinco passos vão do download à primeira ligação. Se travar, veja [Começar](docs/en/GETTING_STARTED.md).
 
-1. Instale o Bageo e abra. No Windows, clique no atalho “Bageo”. No macOS, arraste o Bageo para Aplicativos e abra. No Linux, descompacte e execute `./start.sh`. O console fica em <http://localhost:8787/>. Depois de definir uma senha, o mesmo Wi-Fi também abre <http://bageo.local/>.
+1. Instale o Bageo e abra. No Windows, clique no atalho “Bageo”. No macOS, arraste o Bageo para Aplicativos e abra. No Linux, descompacte e execute `./start.sh`. Para ficar em segundo plano: `./start.sh --install-service`. O console fica em <http://localhost:8787/>. Depois de definir uma senha, o mesmo Wi-Fi também abre <http://bageo.local/>.
 2. Em “Configurações → O básico”, preencha “Chave de API do Gemini”, “Seu nome” e “Idioma”. A chave se pede em [Google AI Studio](https://aistudio.google.com/apikey). A cota está em [Começar](docs/en/GETTING_STARTED.md#1-what-you-need).
 3. Escolha uma voz. O menu só lista algumas recomendadas para a sua região. O resto se acha na caixa de pesquisa. Se já houver uma prévia, toque em “Ouvir”. Se não houver, toque em “Criar prévia”. Veja [Funções](docs/en/FEATURES.md#voices).
 4. Instale o módulo acima no celular, reinicie, abra o app Bageo, termine os passos de configuração e conecte o USB.
