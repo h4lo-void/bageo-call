@@ -14,8 +14,8 @@
 //! - [VERSIONS_TABLE]: one row per kind of data (`packs`, `locales`, `scams`,
 //!   `prompts`), field `version`, the data version of its tables.
 //!
-//! Word lists and OpenCC dictionaries are never in it: they change with the
-//! code that reads them.
+//! Word lists, OpenCC dictionaries and the errand checklist tables are never
+//! in it: they change with the code that reads them.
 
 use std::path::Path;
 
@@ -83,7 +83,7 @@ pub fn update_input(data: &Path, scams: &ScamBundle, prompts: &PromptsPack, lock
 mod tests {
     use super::*;
     use crate::prompts::PromptText;
-    use crate::vpk::{build, OPENCC_TABLE, WORDS_TABLE};
+    use crate::vpk::{build, errands, OPENCC_TABLE, WORDS_TABLE};
     use cretula::frozen::pack::{Frozen, OpenCheck, ValueRef};
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -131,6 +131,7 @@ mod tests {
         pack.selftest().unwrap();
         // Never the tables that change with the code.
         assert!(pack.table(WORDS_TABLE).is_none() && pack.table(OPENCC_TABLE).is_none());
+        assert!(pack.table(errands::ITEMS_TABLE).is_none() && pack.table(errands::ACTIONS_TABLE).is_none() && pack.table(errands::KINDS_TABLE).is_none());
         for t in ["heads", "regions", "call_locale", "scam_info", "scam_keywords", VERSIONS_TABLE] {
             assert!(pack.table(t).is_some_and(|t| !t.is_empty()), "{t}");
         }

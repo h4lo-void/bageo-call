@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "action": "report",
+  "items": [
+    {"id": "item", "role": "request", "need": "before_dial", "order": 1},
+    {"id": "time", "role": "request", "need": "if_asked"},
+    {"id": "phone", "role": "give", "need": "before_dial", "order": 2},
+    {"id": "name", "role": "give", "need": "if_asked"},
+    {"id": "address", "role": "give", "need": "if_asked"},
+    {"id": "extra_fee", "role": "decide", "need": "if_asked"},
+    {"id": "alt_offer", "role": "decide", "need": "if_asked"},
+    {"id": "accepted", "role": "get", "need": "optional"},
+    {"id": "next_step", "role": "get", "need": "optional"}
+  ],
+  "done": {"accept": [["item"], ["time"]], "heard": [], "or_heard": ["next_step"], "calendar": true}
+}

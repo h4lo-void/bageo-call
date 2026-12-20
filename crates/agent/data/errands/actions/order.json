@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "action": "order",
+  "items": [
+    {"id": "spec", "role": "request", "need": "before_dial", "order": 1},
+    {"id": "pickup", "role": "request", "need": "before_dial", "order": 2},
+    {"id": "name", "role": "give", "need": "before_dial", "order": 3},
+    {"id": "phone", "role": "give", "need": "before_dial", "order": 4},
+    {"id": "customization", "role": "give", "need": "if_asked"},
+    {"id": "allergy", "role": "give", "need": "if_asked"},
+    {"id": "substitute", "role": "decide", "need": "if_asked"},
+    {"id": "extra_fee", "role": "decide", "need": "if_asked"},
+    {"id": "accepted", "role": "get", "need": "required"},
+    {"id": "price", "role": "get", "need": "optional"}
+  ],
+  "done": {"accept": [["spec"], ["pickup"]], "heard": [], "calendar": true}
+}

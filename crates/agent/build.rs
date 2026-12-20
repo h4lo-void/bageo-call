@@ -11,8 +11,9 @@
 //! prompt texts and OpenCC dictionaries from (`bageo-core.vpk`, gzip-compressed
 //! into `OUT_DIR`) out of `data/words/<module>.json`,
 //! `data/prompts/<language>.json`, `data/opencc/*.txt` (and the region data
-//! and call wording of `data/packs`, `bageo_packs::vpk::call_data`) and the
-//! scam database `data/packs/bageo-scams.json.gz`, and
+//! and call wording of `data/packs`, `bageo_packs::vpk::call_data`), the
+//! scam database `data/packs/bageo-scams.json.gz`, and the errand checklist
+//! tables `data/errands` (`bageo_packs::vpk::errands`), and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -99,6 +100,10 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let mut input = vpk::core_input(&lists, &prompts, &opencc).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     // The region data and the other languages' call wording (data/packs).
     vpk::call_data::add_tables(&mut input, &dir.join("data")).unwrap_or_else(|e| panic!("data: {e}"));
+
+    // Errand checklist tables (data/errands). Not in the download pack.
+    vpk::errands::add_tables(&mut input, &dir.join("data/errands")).unwrap_or_else(|e| panic!("data/errands: {e}"));
+
     println!("cargo:rerun-if-changed={SCAMS_REL}");
     let scams = vpk::scams::load(&dir.join(SCAMS_REL)).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
     vpk::scams::add_tables(&mut input, &scams).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
