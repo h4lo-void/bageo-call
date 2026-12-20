@@ -9561,7 +9561,15 @@ fn ai_talk_tg_summary_now(
             } else {
                 summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
             };
-            summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>())
+            let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
+            // Every model reads the call as this: the summary, a summary
+            // written again later and a calendar suggestion. An errand's
+            // checklist keeps the owner's private values out of it (plan §14.0).
+            if errand_call {
+                errands::for_models(&errand_store, callback_task.as_deref(), &call_id, &input)
+            } else {
+                input
+            }
         } else {
             String::new()
         };
@@ -9878,7 +9886,15 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
-                errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
+                // On a checklist the result is worked out after the summary:
+                // its "to do" line says what the result says (plan §6.2).
+                if let Some(todo) = errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await {
+                    let p = locale::notify_words();
+                    let set = calls.update_notes(&call_id, |n| errands::checklist::set_todo_line(&mut n.summary, &p.s_todo, &p.sep, &todo)).await;
+                    if let Err(e) = set {
+                        warn!("errand call summary: to-do line not saved id={call_id}: {e:#}");
+                    }
+                }
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
@@ -10070,14 +10086,17 @@ impl summary_retry::Redo for SummaryRedo {
         let state = &self.state;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
+        // An errand's result on a checklist set the summary's "to do" line: it stays (plan §6.2).
+        let checked = errands::checklist_result_of(&state.errands, &p.call_id);
+        let lang = locale::notify_lang();
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
-                n.summary = if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary.replacen(&p.stand_in, text, 1)
-                } else {
-                    text.to_string()
-                };
+                let old = std::mem::take(&mut n.summary);
+                n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
+                if let Some(r) = &checked {
+                    errands::keep_checklist_todo(r, &old, &mut n.summary, lang);
+                }
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
                 n.updated_at = now;

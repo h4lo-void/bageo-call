@@ -522,6 +522,47 @@ impl Checklist {
         private_values(&self.items)
     }
 
+    /// `text` as a model may read it, and as a model's words about the call
+    /// are kept (plan §14.0 question 4): the owner's address, birth date,
+    /// document number and phone number, and any value given only for this
+    /// errand, masked where written as given (a number also with spaces or
+    /// dashes in it, a phone number also with or without its country code or
+    /// trunk 0); a line that still carries one in another form (a date said
+    /// another way) is masked whole.
+    pub fn redact_for_model(&self, text: &str) -> String {
+        const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
+        self.redact_where(text, |i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
+    }
+
+    fn redact_where(&self, text: &str, hide: impl Fn(&ItemState) -> bool) -> String {
+        let hidden: Vec<ItemState> = self.items.iter().filter(|i| hide(i)).map(|i| ItemState { share: Share::EachTime, ..i.clone() }).collect();
+        let private = private_values(&hidden);
+        if private.is_empty() {
+            return text.to_string();
+        }
+        let raws: Vec<(&str, bool)> = hidden
+            .iter()
+            .flat_map(|i| {
+                let phone = i.id == "phone" || i.ty == ValueType::Phone;
+                i.owner.iter().flat_map(move |v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)).map(move |s| (s.trim(), phone)))
+            })
+            .filter(|(s, _)| s.chars().count() >= 2)
+            .collect();
+        text.lines()
+            .map(|line| {
+                let mut out = line.to_string();
+                for (raw, phone) in &raws {
+                    out = replace_folded_case(&out, raw);
+                    for digits in digit_keys(raw, *phone) {
+                        out = mask_digit_runs(&out, &digits);
+                    }
+                }
+                if carries_private(&out, &private) { super::outcome::MASK.to_string() } else { out }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Their value, words and line on `id`, without any of this errand's
     /// [Checklist::private_values] in them: a quote that carries one is not
     /// kept, nor is the value's text or norm that does (plan §14.0).
@@ -613,17 +654,21 @@ impl Checklist {
     pub fn on_restart(&mut self) {}
 
     /// An errand that is over (done, failed, cancelled, restarted) keeps no
-    /// document number, in this attempt, in an earlier one or in a report;
-    /// an earlier attempt keeps no value of a detail given only for this errand.
+    /// value of a detail given only for this errand (a document number, a
+    /// birth date, an address: plan §14.0 question 4), in this attempt, in
+    /// an earlier one or in a report.
     pub fn seal(&mut self) {
         let private = self.private_values();
         scrub_items(&mut self.items, &private);
-        if let Some(item) = self.item_mut("id_number") {
-            item.clear_owner();
-            item.mask_values();
+        let once: Vec<String> = self.items.iter().filter(|i| self.private_item(&i.id)).map(|i| i.id.clone()).collect();
+        for id in &once {
+            if let Some(item) = self.item_mut(id) {
+                item.clear_owner();
+                item.mask_values();
+            }
         }
         for note in &mut self.notes {
-            let private_item = note.item == "id_number";
+            let private_item = note.item == "id_number" || once.contains(&note.item);
             redact_note(note, &private, private_item);
         }
         for past in &mut self.past {
@@ -750,7 +795,10 @@ fn private_values(items: &[ItemState]) -> Vec<Private> {
 /// number or an ordinal ("May 2nd", "2nd of May", "May 02"), and the CJK
 /// forms with the year as written, of the Republic of China ("79/05/12" too)
 /// or of the Japanese era, the day with 日 or 號, in digits or in CJK
-/// numerals ("一九九零年五月十二日", "民國七十九年五月十二號").
+/// numerals ("一九九零年五月十二日", "民國七十九年五月十二號"); the month
+/// named in French, German, Spanish, Portuguese, Italian or Dutch, with the
+/// day before or after it ("12 mai 1990", "12. Mai 1990", "12 de mayo de
+/// 1990", "1er mai 1990").
 fn date_forms(s: &str) -> Vec<String> {
     let t = s.trim();
     let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
@@ -785,6 +833,14 @@ fn date_forms(s: &str) -> Vec<String> {
             }
         }
     }
+    for n in month_names(m) {
+        for day in [d.to_string(), format!("{d:02}")] {
+            v.extend([format!("{day}{n}{y}"), format!("{n}{day}{y}"), format!("{day}de{n}de{y}"), format!("{y}{n}{day}")]);
+            if d == 1 {
+                v.push(format!("{day}er{n}{y}"));
+            }
+        }
+    }
     if let Some((from, e)) = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from) {
         v.push(format!("{e}{}年{m}月{d}日", y - from + 1));
     }
@@ -797,6 +853,47 @@ fn date_forms(s: &str) -> Vec<String> {
         }
     }
     v.into_iter().map(|f| super::evidence::fold(&f)).collect()
+}
+
+/// Month names of the other languages a call is held in (the core nine's
+/// and common destinations'), each also cut to 3 and 4 letters ("févr",
+/// "Dez") and without its accents ("fevrier", "maerz").
+const MONTH_NAMES: [[&str; 12]; 6] = [
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+    ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"],
+    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+    ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+    ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+    ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"],
+];
+
+/// The names of month `m` (1 to 12) in [MONTH_NAMES], each once.
+fn month_names(m: u32) -> Vec<String> {
+    let plain = |s: &str| -> String {
+        s.chars()
+            .map(|c| match c {
+                'à' | 'â' | 'ä' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' | 'ö' => 'o',
+                'û' | 'ü' | 'ù' => 'u',
+                'ç' => 'c',
+                other => other,
+            })
+            .collect()
+    };
+    let mut out: Vec<String> = Vec::new();
+    let Some(i) = (m as usize).checked_sub(1).filter(|i| *i < 12) else { return out };
+    for lang in MONTH_NAMES {
+        let full = lang[i];
+        let cut = |n: usize| full.chars().take(n).collect::<String>();
+        for name in [full.to_string(), cut(3), cut(4), plain(full), full.replace('ä', "ae")] {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
 /// A digit as a CJK numeral, `zero` for 0.
@@ -864,6 +961,91 @@ fn carries_private(text: &str, private: &[Private]) -> bool {
         })
     };
     private.iter().any(|p| if p.whole { whole(&p.folded) } else { folded.contains(&p.folded) })
+}
+
+/// `text` with every `raw` in it, in any case, masked.
+fn replace_folded_case(text: &str, raw: &str) -> String {
+    let low = text.to_lowercase();
+    let want = raw.to_lowercase();
+    // Lower-casing kept every byte offset: the match is at the same place in `text`.
+    if want.is_empty() || low.len() != text.len() || !low.contains(&want) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(i) = low[at..].find(&want) {
+        let start = at + i;
+        let (Some(before), true) = (text.get(at..start), text.is_char_boundary(start + want.len())) else {
+            // Offsets moved after all: left whole, for the line check after it.
+            return text.to_string();
+        };
+        out.push_str(before);
+        out.push_str(super::outcome::MASK);
+        at = start + want.len();
+    }
+    out.push_str(text.get(at..).unwrap_or(""));
+    out
+}
+
+/// The digits a value is found by in a run of digits: all of them (four or
+/// more); for a phone number also without its trunk 0 and, written with a
+/// country code (`+`, `00`), without a code of one to three digits, so
+/// "0900 123 987" and "+886 900 123 987" find each other (seven or more).
+fn digit_keys(raw: &str, phone: bool) -> Vec<String> {
+    // Full-width signs and digits as ASCII: "＋886" has its country code too.
+    let raw = super::evidence::norm_text(raw);
+    let digits: String = raw.chars().filter_map(super::parse::digit).filter_map(|d| char::from_digit(d, 10)).collect();
+    if digits.len() < 4 {
+        return Vec::new();
+    }
+    let mut out = vec![digits.clone()];
+    if phone {
+        let body = digits.strip_prefix("00").unwrap_or(&digits);
+        let coded = raw.trim_start().starts_with('+') || digits.starts_with("00");
+        let mut keys = vec![digits.trim_start_matches('0').to_string()];
+        if coded {
+            keys.extend((1..=3).filter_map(|cc| body.get(cc..)).map(|rest| rest.trim_start_matches('0').to_string()));
+        }
+        for k in keys {
+            if k.len() >= 7 && !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
+/// `text` with every run of digits (spaces, dashes, dots, brackets and a
+/// plus between them) whose digits hold `digits` masked.
+fn mask_digit_runs(text: &str, digits: &str) -> String {
+    const JOINS: &[char] =
+        &[' ', '-', '.', '(', ')', '+', '\u{3000}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{FF0D}', '\u{FF0B}', '\u{FF08}', '\u{FF09}', '\u{FF0E}'];
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |c: char| super::parse::digit(c).filter(|d| *d < 10);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if digit(chars[i]).is_none() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let (mut j, mut end, mut seen) = (i, i, String::new());
+        while j < chars.len() && (digit(chars[j]).is_some() || JOINS.contains(&chars[j])) {
+            if let Some(d) = digit(chars[j]) {
+                seen.extend(char::from_digit(d, 10));
+                end = j + 1;
+            }
+            j += 1;
+        }
+        if seen.contains(digits) {
+            out.push_str(super::outcome::MASK);
+        } else {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    out
 }
 
 fn redact_value(value: &mut Val, private: &[Private]) {
@@ -1208,6 +1390,126 @@ mod tests {
         assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
         assert!(c.item("id_number").unwrap().owner.is_none());
         assert!(c.past[0].items.iter().all(|i| !matches!(i.id.as_str(), "birth_date" | "id_number") || (i.owner.is_none() && i.theirs.is_none())));
+    }
+
+    /// plan §14.0 question 4: a birth date or an address is for this errand
+    /// only, like a document number: an errand that is over keeps none of
+    /// them, nor a report that names one. A normal value stays.
+    #[test]
+    fn checklist_outcome_seal_clears_birth_date_and_address_too() {
+        let mut c = clinic_with_private();
+        c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+        c.item_mut("address").unwrap().set_owner(val("SYNTH-ADDR-9K2 Road 1", json!("SYNTH-ADDR-9K2 Road 1")), "answers");
+        c.notes.push(Note { attempt: 1, item: "birth_date".into(), event: "i_gave".into(), value: "SYNTH".into(), ..Note::default() });
+        let before = serde_json::to_string(&c).unwrap();
+        assert!(before.contains("1990-01-02") && before.contains("SYNTH-ADDR-9K2"), "the control: {before}");
+        c.seal();
+        let saved = serde_json::to_string(&c).unwrap();
+        for secret in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!saved.contains(secret), "{secret}: {saved}");
+        }
+        assert!(c.item("birth_date").unwrap().owner.is_none() && c.item("address").unwrap().owner.is_none());
+        assert_eq!(c.item("name").unwrap().owner.as_ref().map(|v| v.text.as_str()), Some("Wang"));
+    }
+
+    /// What a model reads keeps none of the owner's address, birth date,
+    /// document number or phone number, written as given, in another case,
+    /// with dashes or spaces, or (a date) said another way.
+    #[test]
+    fn checklist_review_redacts_private_values_for_the_model() {
+        let mut c = clinic_with_private();
+        c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+        c.item_mut("address").unwrap().set_owner(val("SYNTH-ADDR-9K2 Road 1", json!("SYNTH-ADDR-9K2 Road 1")), "answers");
+        c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+        c.item_mut("phone").unwrap().set_owner(val("0912-000-111", json!("0912000111")), "answers");
+        let text = "AI: The number is 0912 000 111, id synth-id-9k2.\nOther side: Born May 2, 1990? No, 1990年1月2日 right\nAI: Address SYNTH-ADDR-9K2 Road 1\nOther side: OK, 7 pm for two is fine.";
+        let out = c.redact_for_model(text);
+        for secret in ["0912", "000 111", "SYNTH-ID-9K2", "synth-id-9k2", "1990", "SYNTH-ADDR-9K2"] {
+            assert!(!out.contains(secret), "{secret}: {out}");
+        }
+        assert!(out.contains("OK, 7 pm for two is fine."), "{out}");
+        assert!(out.contains("The number is"), "a line keeps what is not private: {out}");
+        assert_eq!(out.lines().count(), 4);
+    }
+
+    /// #379 review P1-1: the owner's phone number written with its country
+    /// code is found by the local one, and the other way round; another
+    /// number (theirs) stays.
+    #[test]
+    fn checklist_review_redacts_a_phone_number_with_or_without_its_country_code() {
+        for (given, said) in [
+            ("0900-123-987", "AI: 電話是 +886 900 123 987。"),
+            ("0900-123-987", "AI: phone 00886-900-123-987"),
+            ("+886-900-123-987", "AI: 電話是 0900 123 987。"),
+            ("+886 900123987", "AI: 電話是 0900-123-987"),
+            ("+81 90-1234-5678", "AI: 090 1234 5678 です"),
+        ] {
+            let mut c = clinic_with_private();
+            c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+            c.item_mut("phone").unwrap().set_owner(val(given, json!(given)), "answers");
+            let text = format!("{said}\nOther side: 我們的電話是 02 2345 6789，另一支 +886 900 555 111");
+            let out = c.redact_for_model(&text);
+            for secret in ["900 123 987", "900-123-987", "123 987", "123-987", "1234 5678", "1234-5678"] {
+                assert!(!out.contains(secret), "{given} / {secret}: {out}");
+            }
+            assert!(out.contains("02 2345 6789") && out.contains("+886 900 555 111"), "their numbers stay: {out}");
+        }
+    }
+
+    /// #379 second review (secondpass): the owner's phone number saved with
+    /// a full-width plus is found by the local number and the other way
+    /// round, full-width digits too; another number stays.
+    #[test]
+    fn checklist_outcome_rv2_full_width_plus_phone_is_redacted() {
+        for (given, said) in [
+            ("＋886 900 123 987", "AI: 電話是 0900 123 987。"),
+            ("＋886 900 123 987", "AI: phone +886-900-123-987"),
+            ("＋８８６９００１２３９８７", "AI: 電話 0900-123-987"),
+            ("0900-123-987", "AI: 電話是 ＋886 900 123 987。"),
+            ("0900-123-987", "AI: 電話是 ０９００ １２３ ９８７。"),
+            ("＋81 90-1234-5678", "AI: 090 1234 5678 です"),
+        ] {
+            let mut c = clinic_with_private();
+            c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+            c.item_mut("phone").unwrap().set_owner(val(given, json!(given)), "answers");
+            let text = format!("{said}\nOther side: 我們的電話是 02 2345 6789，另一支 ＋886 900 555 111");
+            let out = c.redact_for_model(&text);
+            for secret in ["900 123 987", "900-123-987", "123 987", "123-987", "１２３", "９８７", "1234 5678"] {
+                assert!(!out.contains(secret), "{given} / {secret}: {out}");
+            }
+            assert!(out.contains("02 2345 6789") && out.contains("900 555 111"), "the control: their numbers stay: {out}");
+        }
+    }
+
+    /// #379 second review (secondpass): a birth date said with its month
+    /// named in the call's language (French, German, Spanish, Portuguese,
+    /// Italian, Dutch), the day before or after it, is redacted; another
+    /// date stays.
+    #[test]
+    fn checklist_outcome_rv2_birth_date_month_names_are_redacted() {
+        for (given, said) in [
+            ("1987-03-04", "Autre: Vous êtes né le 4 mars 1987 ?"),
+            ("1987-03-04", "Autre: Né le 04 Mars 1987"),
+            ("1987-03-04", "Andere: Geboren am 4. März 1987?"),
+            ("1987-03-04", "Andere: geboren 4. Maerz 1987"),
+            ("1987-03-04", "Otro: ¿Nació el 4 de marzo de 1987?"),
+            ("1987-03-04", "Outro: Nasceu em 4 de março de 1987?"),
+            ("1987-03-04", "Altro: nato il 4 marzo 1987"),
+            ("1987-03-04", "Ander: geboren op 4 maart 1987"),
+            ("1987-03-04", "Other: born March 4th, 1987"),
+            ("1987-05-01", "Autre: le 1er mai 1987, c'est ça ?"),
+            ("1987-05-01", "Otro: el 1 de mayo de 1987"),
+            ("1987-12-24", "Autre: 24 déc. 1987"),
+            ("1987-12-24", "Andere: 24. Dez. 1987"),
+            ("1987-02-09", "Autre: 9 fevrier 1987"),
+        ] {
+            let mut c = clinic_with_private();
+            c.item_mut("birth_date").unwrap().set_owner(val(given, json!(given)), "answers");
+            let text = format!("{said}\nOther side: 5 mars 1987 est complet, OK pour 19h.");
+            let out = c.redact_for_model(&text);
+            assert_eq!(out.lines().next(), Some(super::super::outcome::MASK), "{given} / {said}: {out}");
+            assert!(out.ends_with("5 mars 1987 est complet, OK pour 19h."), "the control: another date stays: {out}");
+        }
     }
 
     #[test]

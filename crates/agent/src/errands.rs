@@ -384,6 +384,12 @@ pub struct Outcome {
     /// speech ("4:30" heard as "4"), so the owner is told to check them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unconfirmed: Vec<String>,
+    /// On a checklist: each item and where it stands ([checklist::CheckLine]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checklist_lines: Vec<checklist::CheckLine>,
+    /// On a checklist: `code:item` of each warning, no value in it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// An earlier try of an errand (kept when it is tried again).
@@ -508,10 +514,21 @@ impl Errand {
     }
 
     /// Over (done, failed, cancelled, restarted): its checklist keeps no
-    /// document number ([checklist::Checklist::seal]). One under way keeps it.
+    /// document number ([checklist::Checklist::seal]), nor do its results,
+    /// this try's and earlier ones, nor the owner's phone number in them
+    /// ([checklist::Checklist::redact_for_model]; the checklist keeps the
+    /// number itself: it is the owner's own, kept like their settings, for
+    /// a follow-up). One under way keeps it.
     fn seal_if_over(&mut self) {
         if self.is_final() {
             if let Some(c) = self.checklist.as_mut() {
+                for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
+                    for_result_text(r, |s| {
+                        if !s.is_empty() {
+                            *s = c.redact_for_model(s);
+                        }
+                    });
+                }
                 c.seal();
             }
         }
@@ -2002,7 +2019,11 @@ pub fn owner_status(e: &Errand) -> String {
     let w = words(locale::notify_lang());
     if let Some(r) = e.result.as_ref() {
         let label = outcome_label(&w, &r.outcome);
-        let summary = one_line(&r.summary, 160);
+        // A result saved before its private values were kept out of it shows none either.
+        let summary = match e.checklist.as_ref() {
+            Some(c) => one_line(&c.redact_for_model(&r.summary), 160),
+            None => one_line(&r.summary, 160),
+        };
         return if summary.is_empty() { label.to_string() } else { format!("{label}{}{summary}", locale::notify_kv_sep()) };
     }
     if e.redial_waits() && e.redial_try() > 1 {
@@ -2336,7 +2357,8 @@ pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
     // Every code of such a detail, whether this errand's items still list it or not.
     let mut codes = checklist::each_time_ids();
     codes.push("id_number".to_string());
-    for c in list.iter_mut().filter_map(|e| e.checklist.as_mut()) {
+    for e in list.iter_mut() {
+        let Some(c) = e.checklist.as_mut() else { continue };
         let private: Vec<String> = c.items.iter().filter(|i| c.private_item(&i.id)).map(|i| i.id.clone()).collect();
         let hidden = |id: &str, share: checklist::Share| share == checklist::Share::EachTime || private.iter().chain(&codes).any(|p| p == id);
         // Their values, as written and read, wherever else they were repeated.
@@ -2385,8 +2407,41 @@ pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
                 note.their_words.clear();
             }
         }
+        // The results too: the summary model may have repeated one.
+        for r in e.result.iter_mut().chain(e.history.iter_mut().filter_map(|a| a.result.as_mut())) {
+            for_result_text(r, |s| {
+                if leaks(s) {
+                    *s = s.lines().map(|l| if leaks(l) { checklist::MASK } else { l }).collect::<Vec<_>>().join("\n");
+                }
+            });
+        }
     }
     serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+}
+
+/// Every text of a result the owner reads, one at a time.
+fn for_result_text(r: &mut Outcome, mut f: impl FnMut(&mut String)) {
+    f(&mut r.summary);
+    f(&mut r.details);
+    f(&mut r.follow_up);
+    r.options.iter_mut().chain(r.unconfirmed.iter_mut()).for_each(&mut f);
+    if let Some(ev) = r.event.as_mut() {
+        f(&mut ev.title);
+    }
+    for l in &mut r.checklist_lines {
+        f(&mut l.value);
+    }
+}
+
+/// `r` without the owner's private values of checklist `c` in any of its
+/// texts ([checklist::Checklist::redact_for_model]): the summary model's
+/// words may repeat one (plan §14.0 question 4).
+fn redact_result(r: &mut Outcome, c: &checklist::Checklist) {
+    for_result_text(r, |s| {
+        if !s.is_empty() {
+            *s = c.redact_for_model(s);
+        }
+    });
 }
 
 /// Letters and digits only, lower-case: a value found again however it was spaced.
@@ -6778,6 +6833,7 @@ fn parse_report(reply: &str) -> Option<(Outcome, Claims)> {
             options,
             event,
             unconfirmed,
+            ..Default::default()
         },
         claims,
     ))
@@ -6831,13 +6887,38 @@ fn settle_claims(r: &mut Outcome, claims: &Claims, dialogue: &str, w: &Words) {
 /// How the call went, from the summary model, with what it says it went by
 /// ([`settle_claims`]); a cautious "not done, see the transcript" when none answers.
 pub async fn read_result(http: &Client, settings: &Settings, e: &Errand, dialogue: &str, call_summary: &str) -> (Outcome, Claims) {
+    match read_model_result(http, settings, e, dialogue).await {
+        Some(read) => read,
+        None => {
+            let mut o = fallback_from(dialogue, call_summary);
+            note_unconfirmed_details(&mut o, e, dialogue);
+            (o, Claims::default())
+        }
+    }
+}
+
+/// [`read_result`] from the summary model only: None when no model answered
+/// with a result that reads.
+async fn read_model_result(http: &Client, settings: &Settings, e: &Errand, dialogue: &str) -> Option<(Outcome, Claims)> {
+    read_model_reply(http, settings, e, dialogue, None).await.map(|(o, claims, _)| (o, claims))
+}
+
+/// [`read_model_result`], on a checklist (`checked`) with the model's
+/// `items` too ([checklist::model_items_ask]); the request on a checklist
+/// carries none of the owner's private values, the call's words included
+/// ([checklist::Checklist::redact_for_model]).
+async fn read_model_reply(http: &Client, settings: &Settings, e: &Errand, dialogue: &str, checked: Option<&checklist::Checklist>) -> Option<(Outcome, Claims, Vec<Value>)> {
     let lang = locale::notify_lang();
     if let Some(endpoint) = crate::summary::summary_endpoint(settings) {
         let owner = crate::prompts::owner_label(lang, &locale::active().owner);
         let system = result_prompt(&owner, lang, chrono::Local::now());
         // The country the call went out from reads the number as it was dialed.
         let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(settings)) } else { e.sim_country.clone() };
-        let user = result_input(e, dialogue, &home);
+        let mut user = result_input(e, dialogue, &home);
+        if let Some(c) = checked {
+            user.push_str(&checklist::model_items_ask(c));
+            user = c.redact_for_model(&user);
+        }
         for model in &endpoint.models {
             // A busy service (503) answers at once: one more try a moment later.
             let started = Instant::now();
@@ -6863,7 +6944,8 @@ pub async fn read_result(http: &Client, settings: &Settings, e: &Errand, dialogu
                         }
                         info!(errand = e.id.as_str(), model = model.as_str(), outcome = o.outcome.as_str(), "errand result read");
                         note_unconfirmed_details(&mut o, e, dialogue);
-                        return (o, claims);
+                        let items = if checked.is_some() { report_items(&reply) } else { Vec::new() };
+                        return Some((o, claims, items));
                     }
                     None => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result unreadable"),
                 },
@@ -6871,9 +6953,97 @@ pub async fn read_result(http: &Client, settings: &Settings, e: &Errand, dialogu
             }
         }
     }
-    let mut o = fallback_from(dialogue, call_summary);
-    note_unconfirmed_details(&mut o, e, dialogue);
-    (o, Claims::default())
+    None
+}
+
+/// The `items` of the summary model's answer (plan §6.1), as written.
+fn report_items(reply: &str) -> Vec<Value> {
+    let (Some(start), Some(end)) = (reply.find('{'), reply.rfind('}')) else { return Vec::new() };
+    if end <= start {
+        return Vec::new();
+    }
+    serde_json::from_str::<Value>(&reply[start..=end]).ok().and_then(|v| v.get("items").and_then(Value::as_array).cloned()).unwrap_or_default()
+}
+
+/// How sure a result is, for comparing the summary model's with the checklist's.
+fn sureness(outcome: &str) -> u8 {
+    match outcome {
+        "done" => 3,
+        "partial" => 2,
+        "need_owner" => 1,
+        _ => 0,
+    }
+}
+
+/// The result of a call on a checklist (plan §6.1, §14.0): the checklist
+/// decides it, a done is looked at once more by the summary model
+/// ([checklist::review]), and the summary model's words (`read`; None: it
+/// did not answer) are kept only where they are not surer than that; its
+/// `items` fill in what the other side gave that the checklist missed
+/// ([checklist::merge_model_items]). Also the "to do" line for the call's
+/// summary. No text of it keeps one of the owner's private values.
+async fn checklist_result(
+    cb: &CallbackCtx<'_>,
+    e: &Errand,
+    c: &checklist::Checklist,
+    dialogue: &str,
+    read: Option<Outcome>,
+    items: &[Value],
+    call_summary: &str,
+) -> (Outcome, String) {
+    use chrono::TimeZone as _;
+    let lang = locale::notify_lang();
+    let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(cb.settings)) } else { e.sim_country.clone() };
+    let owner = |utc: chrono::NaiveDateTime| chrono::Local.offset_from_utc_datetime(&utc);
+    let at = checklist::Where { number: &e.number, home: &home, owner: &owner, who: e.who() };
+    let mut merged = c.clone();
+    let disputed = checklist::merge_model_items(&mut merged, items, dialogue, locale::current(), lang);
+    let c = &merged;
+    let mut k = checklist::compute(c, lang, &at);
+    k.unconfirmed.extend(disputed);
+    if k.outcome == "done" {
+        let verdict = checklist::review(cb.http, cb.settings, c, dialogue).await;
+        info!(errand = e.id.as_str(), verdict = ?verdict, "errand result check");
+        checklist::apply_review(&mut k, &verdict, lang);
+    }
+    let reason = k.reason.clone().unwrap_or_default();
+    let w = words(lang);
+    let sep_held = locale::words(lang);
+    let sep = sep_held.sep.as_str();
+    let mut r = Outcome { outcome: k.outcome.to_string(), ..Default::default() };
+    match read {
+        Some(m) => {
+            let surer = sureness(&m.outcome) > sureness(k.outcome);
+            r.summary = if surer || m.summary.trim().is_empty() { reason.clone() } else { m.summary };
+            if !surer {
+                r.details = m.details;
+                if k.outcome == "need_owner" {
+                    r.options = m.options;
+                }
+            }
+        }
+        None => {
+            r.summary = reason.clone();
+            r.details = clip(&clean_text(call_summary), 800);
+            if let Some(line) = checklist::outcome_words(lang, "ek_out_no_summary") {
+                r.details = if r.details.trim().is_empty() { line } else { format!("{}\n{line}", r.details.trim_end()) };
+            }
+        }
+    }
+    for note in &k.notes {
+        r.details = if r.details.trim().is_empty() { note.clone() } else { format!("{}\n{note}", r.details.trim_end()) };
+    }
+    if !reason.is_empty() && r.summary != reason {
+        r.follow_up = reason.clone();
+    }
+    r.event = k.event.map(|(start, title)| Slot { start, end: String::new(), title });
+    r.unconfirmed = k.unconfirmed;
+    r.checklist_lines = k.lines;
+    r.warnings = k.warnings;
+    redact_result(&mut r, c);
+    let labels = checklist::NoticeLabels { sep, not_confirmed: &w.not_confirmed, decide: &w.decide };
+    let todo = todo_or_result(lang, &r.outcome, checklist::todo_text(lang, &r.outcome, &r.checklist_lines, &reason, &labels));
+    (r, todo)
 }
 
 /// A summary that failed at once is tried again after this, when it failed
@@ -6921,7 +7091,8 @@ fn status_of(outcome: &str) -> &'static str {
 /// The errand's call is over and its summary written (`record_id`: its call
 /// record; `dialogue`: its merged dialogue; `answered`: the other side spoke):
 /// what came of it, and the notification. An errand cancelled meanwhile only
-/// keeps its record.
+/// keeps its record. On a checklist, the "to do" the call's summary should
+/// say (plan §6.2); None on the old path.
 pub async fn after_call(
     cb: &CallbackCtx<'_>,
     store: &ErrandStore,
@@ -6930,7 +7101,7 @@ pub async fn after_call(
     dialogue: &str,
     call_summary: &str,
     answered: bool,
-) {
+) -> Option<String> {
     // An end reported for an earlier try (redialing or not: its next one
     // waits, is already dialing on another call record, or the owner called
     // again) is done with: the try under way keeps its line and its result.
@@ -6949,13 +7120,14 @@ pub async fn after_call(
         if store.get(id).is_some() {
             info!(errand = id, "errand: the end of an earlier try, nothing more to do");
         }
-        return;
+        return None;
     };
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
-        return;
+        return None;
     }
+    let mut todo = None;
     // The try this end belongs to: what comes of it after the result is read
     // (an await) goes in only while the errand is still on that try.
     let on = TryOf { attempt: e.attempts, record_id: e.record_id.clone() };
@@ -6988,9 +7160,31 @@ pub async fn after_call(
         }
         None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
         None => {
-            let (mut r, claims) = read_result(cb.http, cb.settings, &e, dialogue, call_summary).await;
-            settle_unanswered(&mut r, &e, &w);
-            settle_claims(&mut r, &claims, dialogue, &w);
+            let checked = e.checklist.as_ref().filter(|c| checklist::applies(c));
+            let read = match checked {
+                Some(c) => read_model_reply(cb.http, cb.settings, &e, dialogue, Some(c)).await,
+                None => None,
+            };
+            let r = match checked {
+                // Voicemail took a message: a technical end, as on the old path.
+                Some(c) if read.as_ref().is_none_or(|(m, _, _)| m.outcome != "voicemail") => {
+                    let (m, items) = read.map_or((None, Vec::new()), |(m, _, items)| (Some(m), items));
+                    let (r, line) = checklist_result(cb, &e, c, dialogue, m, &items, call_summary).await;
+                    todo = Some(line);
+                    r
+                }
+                Some(c) => {
+                    let mut r = read.map(|(m, _, _)| m).unwrap_or_default();
+                    redact_result(&mut r, c);
+                    r
+                }
+                None => {
+                    let (mut r, claims) = read_result(cb.http, cb.settings, &e, dialogue, call_summary).await;
+                    settle_unanswered(&mut r, &e, &w);
+                    settle_claims(&mut r, &claims, dialogue, &w);
+                    r
+                }
+            };
             if r.outcome == "voicemail" {
                 // Voicemail took a message after all: still nobody picked up,
                 // and the errand says so (not "answered").
@@ -7006,6 +7200,78 @@ pub async fn after_call(
         }
     };
     end_try(cb, store, id, result, code, plan::dials_again(case), at).await;
+    todo
+}
+
+/// The result the checklist read for the errand try that was call record
+/// `record_id`: the "to do" line of its call summary is the result's, a
+/// summary written again later included ([keep_checklist_todo]). None for
+/// any other call.
+pub fn checklist_result_of(store: &ErrandStore, record_id: &str) -> Option<Outcome> {
+    let record_id = record_id.trim();
+    if record_id.is_empty() {
+        return None;
+    }
+    let read = |r: &Outcome| !r.checklist_lines.is_empty() || !r.warnings.is_empty();
+    store.list().into_iter().find_map(|e| {
+        let this = (e.record_id == record_id).then_some(e.result).flatten().filter(read);
+        this.or_else(|| e.history.into_iter().filter(|a| a.record_id == record_id).find_map(|a| a.result.filter(read)))
+    })
+}
+
+/// A summary written again (`new`, in `lang`) for a call whose errand
+/// result `r` was read on a checklist and set the "to do" line of the
+/// summary before it (`old`): the line says what the result says (plan
+/// §6.2). Written in the same language, the result's line stays word for
+/// word; in another (the owner changed it meanwhile), or not found, it is
+/// made again from `r` in `lang`.
+pub fn keep_checklist_todo(r: &Outcome, old: &str, new: &mut String, lang: Lang) {
+    let here = locale::words(lang);
+    let (label, sep) = (here.s_todo.as_str(), here.sep.as_str());
+    if !checklist::keep_todo_line(old, new, label, sep) {
+        checklist::set_todo_line(new, label, sep, &todo_of_result(r, lang));
+    }
+}
+
+/// The "to do" of a result read on a checklist, made again in `lang` from it as saved.
+fn todo_of_result(r: &Outcome, lang: Lang) -> String {
+    let w = words(lang);
+    let held = locale::words(lang);
+    let labels = checklist::NoticeLabels { sep: held.sep.as_str(), not_confirmed: &w.not_confirmed, decide: &w.decide };
+    let lines: Vec<checklist::CheckLine> = r.checklist_lines.iter().map(|l| checklist::CheckLine { label: checklist::item_label(lang, &l.item), ..l.clone() }).collect();
+    todo_or_result(lang, &r.outcome, checklist::todo_text(lang, &r.outcome, &lines, &r.follow_up, &labels))
+}
+
+/// `todo`, else what the result itself says: nothing to do for done, its label otherwise.
+fn todo_or_result(lang: Lang, outcome: &str, todo: Option<String>) -> String {
+    todo.unwrap_or_else(|| match outcome {
+        "done" => locale::words(lang).s_nothing.clone(),
+        other => outcome_label(&words(lang), other).to_string(),
+    })
+}
+
+/// The words of errand `id`'s call (else of the errand whose try is call
+/// record `record_id`) as any model may read them: on a checklist, without
+/// the owner's address, birth date, document number, phone number or a
+/// value given only for this errand ([checklist::Checklist::redact_for_model]).
+/// The call's summary, a summary written again later and a calendar
+/// suggestion all read this text. Unchanged without a checklist.
+pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> String {
+    let record_id = record_id.trim();
+    let errand = id.and_then(|id| store.get(id)).or_else(|| {
+        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
+    });
+    match errand.and_then(|e| e.checklist) {
+        Some(c) => c.redact_for_model(text),
+        None => text.to_string(),
+    }
+}
+
+/// Where errand `id`'s result stands on its checklist: item codes and
+/// states only ([checklist::brief]). None without one.
+pub fn checklist_brief(store: &ErrandStore, id: &str) -> Option<Value> {
+    let lines = store.get(id)?.result?.checklist_lines;
+    (!lines.is_empty()).then(|| checklist::brief(&lines))
 }
 
 /// The end of a call that belongs to an earlier try of `e` than the one under
@@ -7283,15 +7549,22 @@ fn local_notice_body(lang: Lang, e: &Errand) -> String {
     let mut lines: Vec<String> = Vec::new();
     let summary = r.summary.trim();
     lines.push(if summary.is_empty() || summary == label { label.to_string() } else { format!("{label}{sep}{summary}") });
+    // On a checklist: the fixed lines of what was confirmed, missing and to decide (plan §6.2).
+    let checked = !r.checklist_lines.is_empty() || !r.warnings.is_empty();
+    if checked {
+        let options: &[String] = if r.outcome == "need_owner" { &r.options } else { &[] };
+        let labels = checklist::NoticeLabels { sep, not_confirmed: &w.not_confirmed, decide: &w.decide };
+        lines.extend(checklist::notice_lines(lang, &r.checklist_lines, &r.warnings, options, &labels));
+    }
     let details = r.details.trim();
     if !details.is_empty() && details != summary {
         lines.push(format!("{}{sep}{details}", w.details));
     }
     // Right after the facts they qualify: the owner checks these before relying on them.
-    if !r.unconfirmed.is_empty() {
+    if !checked && !r.unconfirmed.is_empty() {
         lines.push(format!("{}{sep}{}", w.not_confirmed, r.unconfirmed.join(" / ")));
     }
-    if r.outcome == "need_owner" && !r.options.is_empty() {
+    if !checked && r.outcome == "need_owner" && !r.options.is_empty() {
         lines.push(format!("{}{sep}{}", w.decide, r.options.join(" / ")));
     }
     if !r.follow_up.trim().is_empty() {
@@ -7299,7 +7572,9 @@ fn local_notice_body(lang: Lang, e: &Errand) -> String {
     }
     if let Some(ev) = &r.event {
         if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&ev.start) {
-            let when = locale::date_time(lang, &t.with_timezone(&chrono::Local).naive_local());
+            // A checklist's time is the place's own clock (its line above adds the owner's).
+            let at = if checked { t.naive_local() } else { t.with_timezone(&chrono::Local).naive_local() };
+            let when = locale::date_time(lang, &at);
             lines.push(format!("{}{sep}{when} {}", w.when, ev.title).trim_end().to_string());
         }
     }
@@ -7458,8 +7733,10 @@ async fn stop_if_time_passed(env: &Env<'_>, id: &str) -> bool {
         return false;
     }
     warn!(errand = id, "errand not dialed: the time it books is over");
-    let w = words(locale::notify_lang());
-    let result = Outcome { outcome: "need_owner".into(), summary: outcome_label(&w, "need_owner").to_string(), ..Default::default() };
+    let lang = locale::notify_lang();
+    let w = words(lang);
+    let summary = checklist::outcome_words(lang, "ek_out_time_passed").unwrap_or_else(|| outcome_label(&w, "need_owner").to_string());
+    let result = Outcome { outcome: "need_owner".into(), summary, ..Default::default() };
     finish(&env.cb(), env.store, id, result, TIME_PASSED, None).await;
     true
 }
@@ -8849,6 +9126,9 @@ pub(crate) use tests::replay_script;
 
 #[cfg(test)]
 mod role_tests;
+
+#[cfg(test)]
+mod outcome_tests;
 
 #[cfg(test)]
 mod tests {

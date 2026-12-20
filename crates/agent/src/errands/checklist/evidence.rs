@@ -329,6 +329,11 @@ fn hits(low: &str, table: &Table) -> bool {
     !spans_of(low, every(table)).is_empty()
 }
 
+/// Their words say they are full ("客滿", "fully booked"), in any language of the list.
+pub(super) fn says_full(text: &str) -> bool {
+    !text.trim().is_empty() && hits(&norm_text(text), &FULL_PHRASES)
+}
+
 fn inside(span: (usize, usize), of: &[(usize, usize)]) -> bool {
     of.iter().any(|&(a, b)| a <= span.0 && span.1 <= b)
 }
