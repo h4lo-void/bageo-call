@@ -23,7 +23,9 @@ pub use evidence::{note, on_their_turn, replay, Change, Line, Side};
 pub use parse::Val;
 #[cfg(test)]
 pub(crate) use prompt::ALL_TEXTS as PROMPT_TEXTS;
-pub use prompt::{ask_item_property, before_bye, note_item_declaration, note_item_response, prompt_block, status_note, tool_items, ScriptCtx, ToolItems, NOTE_EVENTS, NOTE_ITEM};
+pub use prompt::{
+    ask_item_property, before_bye, note_item_declaration, note_item_response, prompt_block, status_note, tool_items, without_note_item, ScriptCtx, ToolItems, NOTE_EVENTS, NOTE_ITEM,
+};
 #[allow(unused_imports)]
 pub use resolve::{forbidden, kind_alongside, kind_of, open_codes, KindGuess};
 pub use state::Checklist;

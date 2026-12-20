@@ -6179,6 +6179,13 @@ pub async fn run_session(
     let thinking = live_thinking_level(model, thinking_level);
     // Low-latency turn-taking: high EOU sensitivity + short silence.
     let build_setup = |non_blocking: bool, end_call: bool| -> Value {
+        // An errand's checklist on a model that refused NON_BLOCKING: no
+        // note_item, so the script does not name it either.
+        let system_prompt = if errand_items.is_some() && !non_blocking {
+            crate::errands::without_note_item(&system_prompt)
+        } else {
+            system_prompt.clone()
+        };
         let mut setup = json!({
             "setup": {
                 "model": model_path,
@@ -9092,14 +9099,16 @@ pub async fn run_session(
                                 let tool_calls = crate::appointments::parse_tool_calls(&v);
                                 if !tool_calls.is_empty() {
                                     // A checklist note is silent: the turn goes on as it was.
-                                    if errand.is_some() && tool_calls.iter().any(|c| c.name != crate::errands::NOTE_ITEM) {
+                                    // Only when it was declared (NON_BLOCKING taken).
+                                    let silent_note = |name: &str| non_blocking && name == crate::errands::NOTE_ITEM;
+                                    if errand.is_some() && tool_calls.iter().any(|c| !silent_note(&c.name)) {
                                         repeat_guard.clear();
                                     }
                                     let now = tokio::time::Instant::now();
                                     last_activity_at = now;
                                     for call in tool_calls {
                                         tool_seq += 1;
-                                        if call.name != crate::end_call::NAME && call.name != crate::errands::NOTE_ITEM {
+                                        if call.name != crate::end_call::NAME && !silent_note(&call.name) {
                                             last_tool_turn = Some(turns_done);
                                         }
                                         let key = if call.id.is_empty() {
@@ -9167,10 +9176,12 @@ pub async fn run_session(
                                             continue;
                                         }
                                         // An errand's checklist note: answered here at once,
-                                        // SILENT, never in tool_open (nothing waits on it).
-                                        if call.name == crate::errands::NOTE_ITEM {
+                                        // SILENT, never in tool_open (nothing waits on it); it
+                                        // is read off the call's task. Not declared (the model
+                                        // refused NON_BLOCKING): an unknown function below.
+                                        if silent_note(&call.name) {
                                             if let Some(e) = errand.as_ref().filter(|e| e.checklist_on()) {
-                                                let response = e.checklist_note(&call.args);
+                                                let response = e.checklist_note_soon(call.args.clone());
                                                 if let Err(err) = send_text_before_deadline(
                                                     &mut sink,
                                                     crate::errands::note_item_response(&call.id, response).to_string(),
@@ -9548,6 +9559,17 @@ pub async fn run_session(
                                 let (in_tx, out_tx) = extract_transcription_snippets(v_tx);
                                 // An errand: live captions for the owner's web console.
                                 if let Some(e) = &errand {
+                                    // The AI's voice after a voice menu or a queue: a person came
+                                    // on (the menu ends at the top of the loop). Their line, which
+                                    // the AI's words below close, is theirs, not the menu's.
+                                    if errand_menu_since.is_some()
+                                        && errand_vm_at.is_none()
+                                        && errand_menu_chunks != AFTER_THIS_TURN
+                                        && has_audio
+                                        && !(out_leak_turn || repeat_drop || intl_drop)
+                                    {
+                                        e.checklist_menu(false);
+                                    }
                                     for s in &in_tx {
                                         e.caption(true, s);
                                     }
@@ -10835,11 +10857,18 @@ pub async fn run_session(
                                         }
                                     }
                                     // The checklist reads the turns so far: theirs before
-                                    // this answer is over (plan §5.2).
+                                    // this answer is over (plan §5.2), off the call's task.
                                     if let Some(e) = &errand {
-                                        e.checklist_their_turn();
+                                        e.checklist_their_turn_soon();
                                     }
-                                    if let Some(note) = checklist_bye_note.take() {
+                                    // They said goodbye while the AI's closing turn ran: no
+                                    // note to ask again (plan §5.7).
+                                    let bye_meanwhile = goodbye_pending || bye_from_caller || caller_end_signal || wrap_up_sent;
+                                    let bye_note = checklist_bye_note.take();
+                                    if bye_note.is_some() && bye_meanwhile {
+                                        info!("Gemini Live errand checklist: they said goodbye meanwhile, no note before goodbye serial={serial}");
+                                    }
+                                    if let Some(note) = bye_note.filter(|_| !bye_meanwhile) {
                                         checklist_bye_hold = Some(turns_done);
                                         model_turn_pending = true;
                                         reply_clock.disarm();
@@ -13062,8 +13091,9 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
     // An errand's question still waiting for the owner is not answered now.
     if let Some(e) = ctx.errand {
         e.end_questions();
-        // Every word of the attempt is in: the checklist reads it once more.
-        e.checklist_settle();
+        // Every word of the attempt is in: the checklist reads it once more,
+        // after the reads still running.
+        e.checklist_settle_soon().await;
     }
     // A function call may still be writing to the calendar: let it finish (at
     // most TOOL_WAIT) so the end of the call sees the event it wrote.

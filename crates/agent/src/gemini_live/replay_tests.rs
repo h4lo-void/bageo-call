@@ -1391,6 +1391,133 @@ async fn checklist_replay_basic_note_item_is_silent() {
     assert!(!force);
 }
 
+/// A setup refused for NON_BLOCKING: the script sent again names no
+/// note_item, and a note_item the model calls anyway is answered as a
+/// function it was not given, with no SILENT scheduling.
+#[tokio::test]
+async fn checklist_replay_basic_refused_non_blocking_script_and_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let refused = server_error(400, "INVALID_ARGUMENT", "Invalid JSON payload received. Unknown name \"behavior\" at 'setup.tools[0].function_declarations[1]'");
+    let fake = Fake::start(vec![
+        vec![Step::Await("setup", 1), Step::Send(refused)],
+        vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Await("clientContent", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(tool_call("n1", crate::errands::NOTE_ITEM, json!({ "item": "accepted", "event": "they_agreed" }))),
+            Step::Await("toolResponse", 1),
+        ],
+    ])
+    .await;
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-checklist");
+    let script = crate::errands::replay_checklist_script(&store, "replay-checklist");
+    let call = Call::start(Opts { persona: true, system: Some(script), errand: Some(store.attach_call("replay-checklist", "")), ..Opts::default() });
+    assert!(wait_until(|| fake.count(1, "toolResponse") == 1).await);
+    let (r, force) = call.hang_up().await;
+    report("checklist_refused_script", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    reset_refused_flags();
+    let first = sent_prompt(&fake.of(0, "setup")[0]);
+    let second = sent_prompt(&fake.of(1, "setup")[0]);
+    let resp = fake.of(1, "toolResponse").remove(0);
+    eprintln!("REPLAY checklist refused first_names_note_item={} second_names_note_item={} toolResponse={resp}", first.contains("note_item"), second.contains("note_item"));
+    assert!(first.contains("note_item"), "{first}");
+    assert!(!second.contains("note_item"), "{second}");
+    assert!(second.contains("[CHECKLIST]"), "{second}");
+    let f = &resp["toolResponse"]["functionResponses"][0];
+    assert_eq!(f["name"], crate::errands::NOTE_ITEM);
+    assert!(f.get("scheduling").is_none(), "{f}");
+    assert_eq!(f["response"]["error"], "unavailable", "{f}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// The AI closes with the plan still open; their goodbye comes while that
+/// turn is still running (`bye`): no note to ask again. Without it, the
+/// note goes when the turn is over (plan §5.7).
+#[tokio::test]
+async fn checklist_replay_basic_no_note_before_bye_once_they_said_goodbye() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for bye in [true, false] {
+        reset_refused_flags();
+        let mut steps = vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Send(in_text("您好。")),
+            Step::Send(model_audio(300)),
+            Step::Send(out_text("明天晚上七點兩位，麻煩幫我訂位。")),
+            Step::Send(turn_complete()),
+            Step::Send(in_text("我看一下。")),
+            Step::Send(model_audio(300)),
+            Step::Send(out_text("好，謝謝，再見。")),
+        ];
+        if bye {
+            steps.push(Step::Send(in_text("好，掰掰，再見。")));
+        }
+        steps.push(Step::Send(turn_complete()));
+        steps.push(Step::Pause(600));
+        let fake = Fake::start(vec![steps]).await;
+        let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+        let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-checklist");
+        let call = Call::start(Opts {
+            persona: true,
+            callback: true,
+            server_vad: true,
+            errand: Some(store.attach_call("replay-checklist", "")),
+            ..Opts::default()
+        });
+        assert!(wait_until(|| fake.sent() >= if bye { 10 } else { 9 }).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let (r, force) = call.hang_up().await;
+        report(if bye { "checklist_bye_after_their_goodbye" } else { "checklist_bye_note" }, &fake, &r, force);
+        let _ = std::fs::remove_dir_all(&root);
+        let texts = client_texts(&fake, 0);
+        eprintln!("REPLAY checklist before-bye bye={bye} clientContents={texts:?} end={}", reason(&r));
+        if bye {
+            assert!(texts.is_empty(), "{texts:?}");
+        } else {
+            assert_eq!(texts.len(), 1, "{texts:?}");
+            assert!(texts[0].contains("Before you say goodbye"), "{texts:?}");
+        }
+    }
+}
+
+/// A voice menu, then a person whose yes the AI answers in the frame that
+/// carries its first sound and words: their line is theirs, not the menu's.
+#[tokio::test]
+async fn checklist_replay_basic_person_after_the_menu_in_the_same_frame() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut answer = model_audio(300);
+    answer["serverContent"]["outputTranscription"] = json!({ "text": "我姓王。" });
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Send(in_text("您好，歡迎致電好味餐廳，查詢營業時間請按1，訂位請按2，外帶自取請按3，宴會包廂請按4，查詢會員點數請按5，其他服務請按9，我們將竭誠為您服務，謝謝您的來電，祝您有美好的一天。")),
+        Step::Pause(300),
+        Step::Send(in_text("您好，明天晚上七點兩位幫您訂好了，請問貴姓？")),
+        Step::Send(answer),
+        Step::Send(turn_complete()),
+        Step::Pause(300),
+    ]])
+    .await;
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-checklist");
+    let call = Call::start(Opts { persona: true, callback: true, server_vad: true, errand: Some(store.attach_call("replay-checklist", "")), ..Opts::default() });
+    assert!(wait_until(|| fake.sent() >= 5).await);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (r, force) = call.hang_up().await;
+    report("checklist_menu_then_person", &fake, &r, force);
+    let state = |item: &str| crate::errands::replay_checklist_state(&store, "replay-checklist", item);
+    let (accepted, time) = (state("accepted"), state("time"));
+    let _ = std::fs::remove_dir_all(&root);
+    eprintln!("REPLAY checklist menu then person accepted={accepted:?} time={time:?}");
+    assert_eq!(accepted, Some("confirmed"));
+    assert_eq!(time, Some("confirmed"));
+}
+
 // ------------------------------------------------------------ E11 exits
 
 /// A cold call that has opened and played its first audio.
