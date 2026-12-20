@@ -645,8 +645,10 @@ fn every_language_has_a_menu_telegram_takes() {
             assert!(t.contains("{1}"), "{lang:?}: {t}");
         }
         assert!(!w.untranslated.trim().is_empty() && !w.untranslated.contains('{'), "{lang:?}: {}", w.untranslated);
-        assert!(!w.help_more.trim().is_empty() && w.help_more.contains("CHAT_COMMANDS.md"), "{lang:?}: {}", w.help_more);
+        let more = format!("{}{}", w.help_more, w.help_url);
+        assert!(!more.trim().is_empty() && w.help_url.contains("CHAT_COMMANDS.md") && !w.help_more.contains("http"), "{lang:?}: {more}");
         assert!(w.ask_errand.contains("{2}") && w.question.contains("{2}"), "{lang:?}");
+        assert!(w.confirm_how.contains('1') && w.confirm_how.contains('2'), "{lang:?}: the typed 1 and 2 stay digits: {}", w.confirm_how);
     }
 }
 
