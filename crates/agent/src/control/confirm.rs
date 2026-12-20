@@ -171,6 +171,29 @@ impl Confirmations {
         self.open().get(chat).is_some_and(|cards| cards.values().any(|p| !is_mcp(p) && is_gapped(&p.job)))
     }
 
+    /// A typed digit answers the card it is meant for instead of being a yes or
+    /// a no: that card is the one the reply goes to ([Self::live_gapped] is 1
+    /// for this sender, else the one live MCP card that asked questions), and it
+    /// has an open question a digit answers ([digit_question]). A reply to the
+    /// bot always names that card; a digit typed alone does only when it is the
+    /// only live card in the chat. Another card never makes a digit an answer.
+    pub fn digit_answers(&self, chat: &str, sender: &str, replied: bool) -> bool {
+        let open = self.open();
+        let Some(cards) = open.get(chat) else { return false };
+        let live = cards.values().filter(|p| p.at.elapsed() <= self.ttl).count();
+        let own = collect_gapped(cards, sender, self.ttl).live;
+        if own.len() == 1 {
+            return (replied || live == 1) && digit_question(&own[0].1);
+        }
+        if replied && own.is_empty() {
+            let mut mcp = cards.values().filter(|p| is_mcp(p) && is_gapped(&p.job) && p.at.elapsed() <= self.ttl);
+            if let (Some(p), None) = (mcp.next(), mcp.next()) {
+                return digit_question(&p.job);
+            }
+        }
+        false
+    }
+
     /// How many of this sender's cards asked questions and can still be
     /// answered: not from an MCP client, and not expired.
     pub fn live_gapped(&self, chat: &str, sender: &str) -> usize {
@@ -271,6 +294,23 @@ impl Confirmations {
 
 fn is_mcp(p: &Pending) -> bool {
     p.sender == ANY_SENDER
+}
+
+/// A checklist card with an open question a typed number answers: one of two
+/// clock readings it listed (`ck_choices`), or how many people (`ck_digits`).
+/// Answered ones do not count.
+pub fn digit_question(job: &Job) -> bool {
+    let Job::Errand { body } = job else { return false };
+    if body.get("ck_on").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let answered = |id: &str| body.get("answers").and_then(|a| a.get(id)).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    let choice_open = body
+        .get("ck_choices")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|r| r.get("item").and_then(Value::as_str).is_some_and(|id| !answered(id))));
+    let count_open = body.get("ck_digits").and_then(Value::as_array).is_some_and(|ids| ids.iter().filter_map(Value::as_str).any(|id| !answered(id)));
+    choice_open || count_open
 }
 
 fn is_gapped(job: &Job) -> bool {
