@@ -24,19 +24,19 @@
     "value": [
       ["zh-TW", ["查餘額", "餘額", "停卡", "轉帳", "改方案", "報案", "理賠", "簽證", "驗證碼"]],
       ["zh-CN", ["查余额", "余额", "停卡", "转账", "改方案", "报案", "理赔", "签证", "验证码"]],
-      ["en", ["check the balance", "account balance", "freeze the card", "wire transfer", "change my plan", "file a police report", "insurance claim", "visa application"]],
-      ["ja", ["残高照会", "残高確認", "カード停止", "振込"]],
-      ["ko", ["잔액 조회", "잔액 확인", "카드 정지", "계좌 이체"]],
-      ["es", ["consultar el saldo", "saldo de la cuenta", "congelar la tarjeta", "transferencia"]],
-      ["fr", ["solde du compte", "opposition carte", "virement"]],
+      ["en", ["check the balance", "account balance", "my balance", "freeze the card", "freeze my card", "wire transfer", "transfer money", "change my plan", "file a police report", "insurance claim", "visa application"]],
+      ["ja", ["残高照会", "残高確認", "残高", "カード停止", "振込"]],
+      ["ko", ["잔액 조회", "잔액 확인", "잔액", "카드 정지", "계좌 이체", "이체"]],
+      ["es", ["consultar el saldo", "saldo de la cuenta", "saldo", "congelar la tarjeta", "congelar", "transferencia"]],
+      ["fr", ["solde du compte", "solde", "opposition carte", "virement"]],
       ["de", ["kontostand", "karte sperren", "überweisung"]],
-      ["pt", ["saldo da conta", "bloquear o cartão", "transferência"]],
-      ["ar", ["رصيد الحساب", "تجميد البطاقة"]],
-      ["ru", ["баланс счёта", "баланс счета", "заблокировать карту"]],
-      ["th", ["เช็คยอด", "ระงับบัตร"]],
-      ["hi", ["बैलेंस चेक", "कार्ड बंद"]],
-      ["vi", ["số dư tài khoản", "khóa thẻ"]],
-      ["id", ["cek saldo", "blokir kartu"]]
+      ["pt", ["saldo da conta", "saldo", "bloquear o cartão", "transferência"]],
+      ["ar", ["رصيد الحساب", "رصيد", "تجميد البطاقة", "تحويل"]],
+      ["ru", ["баланс счёта", "баланс счета", "баланс", "заблокировать карту", "перевод денег"]],
+      ["th", ["เช็คยอด", "ยอดเงิน", "ระงับบัตร", "โอนเงิน"]],
+      ["hi", ["बैलेंस चेक", "बैलेंस", "कार्ड बंद"]],
+      ["vi", ["số dư tài khoản", "số dư", "khóa thẻ", "chuyển tiền"]],
+      ["id", ["cek saldo", "saldo", "blokir kartu"]]
     ]
   },
   "ASK_WORDS": {
@@ -104,19 +104,19 @@
     "value": [
       ["zh-TW", ["投訴", "客訴", "索賠", "和解", "我要投訴"]],
       ["zh-CN", ["投诉", "客诉", "索赔", "和解"]],
-      ["en", ["file a complaint", "i want to complain", "compensation claim"]],
+      ["en", ["file a complaint", "i want to complain", "complain", "complaint", "compensation claim"]],
       ["ja", ["クレーム", "苦情"]],
-      ["ko", ["불만 접수", "항의"]],
-      ["es", ["quiero quejarme", "reclamación"]],
-      ["fr", ["je veux me plaindre", "réclamation"]],
+      ["ko", ["불만 접수", "불만", "항의"]],
+      ["es", ["quiero quejarme", "queja", "reclamación"]],
+      ["fr", ["je veux me plaindre", "plainte", "réclamation"]],
       ["de", ["beschwerde", "ich will mich beschweren"]],
-      ["pt", ["quero reclamar", "reclamação"]],
-      ["ar", ["أريد الشكوى"]],
-      ["ru", ["хочу пожаловаться"]],
-      ["th", ["ต้องการร้องเรียน"]],
-      ["hi", ["शिकायत करनी है"]],
-      ["vi", ["tôi muốn khiếu nại"]],
-      ["id", ["saya ingin komplain"]]
+      ["pt", ["quero reclamar", "reclamar", "reclamação"]],
+      ["ar", ["أريد الشكوى", "شكوى"]],
+      ["ru", ["хочу пожаловаться", "пожаловаться", "жалоба", "жалобу"]],
+      ["th", ["ต้องการร้องเรียน", "ร้องเรียน"]],
+      ["hi", ["शिकायत करनी है", "शिकायत"]],
+      ["vi", ["tôi muốn khiếu nại", "khiếu nại"]],
+      ["id", ["saya ingin komplain", "komplain"]]
     ]
   },
   "CORRECTION_PHRASES": {

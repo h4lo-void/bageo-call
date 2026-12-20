@@ -9,7 +9,8 @@
 //! already made (`cancel`, `reschedule`), [KindGuess::sure] is false so the
 //! owner confirms it on the card. When they agree, the model's code is the
 //! one kept. A timeout, an offline model, or a code that is not on the open
-//! list falls back to the literal read. Still nothing: [KindGuess::spec] is
+//! list falls back to the literal read, and only when that spec is itself on
+//! the open list. Still nothing: [KindGuess::spec] is
 //! [None] and the caller keeps the old path.
 
 use std::time::Duration;
@@ -97,10 +98,10 @@ pub async fn kind_alongside(
     let local = crate::preflight::local_with(task, known);
     let code = crate::preflight::model_spec_code(http, base, key, task, &local, known, lang, &refs, limit).await;
     let model = code.as_deref().and_then(|c| in_list(c, &refs));
-    decide(literal, model, task)
+    decide(literal, model, task, &refs)
 }
 
-fn decide(literal: KindGuess, model: Option<SpecId>, task: &str) -> KindGuess {
+fn decide(literal: KindGuess, model: Option<SpecId>, task: &str, allowed: &[&str]) -> KindGuess {
     if forbidden(task) {
         return none();
     }
@@ -110,11 +111,12 @@ fn decide(literal: KindGuess, model: Option<SpecId>, task: &str) -> KindGuess {
             KindGuess { spec: Some(picked), sure: same && !moves_booking(picked.action) }
         }
         None => {
-            let mut guess = literal;
-            if guess.spec.is_some_and(|s| moves_booking(s.action)) {
-                guess.sure = false;
-            }
-            guess
+            // No usable model answer. The literal read is kept only when that
+            // spec is on the open list; otherwise the old path stands.
+            let Some(spec) = literal.spec.and_then(|s| in_list(&format!("{}.{}", s.place, s.action), allowed)) else {
+                return none();
+            };
+            KindGuess { spec: Some(spec), sure: literal.sure && !moves_booking(spec.action) }
         }
     }
 }
@@ -160,23 +162,28 @@ fn cues_of(low: &str) -> Cues {
     let not_book = hit(low, &NOT_BOOK_WORDS);
     let cancel = hit(low, &CANCEL_WORDS) && !not_cancel;
     let reschedule = hit(low, &RESCHEDULE_WORDS) && !not_change;
-    let ask = hit(low, &ASK_WORDS) || not_change || not_book;
+    // 「不要取消」is the same shape as 「先不要改」: not that action. The 訂位
+    // it mentions is the booking already made, so it is not a new booking
+    // either. Ask, and let the owner say what they do want.
+    let ask = hit(low, &ASK_WORDS) || not_change || not_book || not_cancel;
     let order = hit(low, &ORDER_WORDS);
     let hold = hit(low, &HOLD_WORDS);
     let track = hit(low, &TRACK_WORDS);
     let report = hit(low, &REPORT_WORDS);
-    let book = hit(low, &BOOK_WORDS) && !not_book;
+    let book = hit(low, &BOOK_WORDS) && !not_book && !not_cancel;
     let flagged = [cancel, reschedule, ask, order, hold, track, report, book].into_iter().filter(|on| *on).count();
     Cues { cancel, reschedule, ask, order, hold, track, report, book, contested: flagged > 1, explicit: flagged > 0 }
 }
 
 /// Place before action. [PLACE_WORDS] first, so a change word does not throw
-/// the shop away. A restaurant is not in that list; the table words name it.
+/// the shop away. A named shop (a restaurant named as one, a clinic, a salon)
+/// wins over a generic seat word. 「位子」「空位」also sit in the restaurant
+/// cues, and must not turn 「看醫生，問有沒有位子」into a restaurant.
 fn place_of(low: &str) -> Option<&'static str> {
     if let Some(&(place, _)) = PLACE_WORDS.iter().find(|(_, words)| words.iter().any(|w| has_word(low, w))) {
         return Some(place);
     }
-    if restaurant(low) {
+    if restaurant_named(low) {
         return Some("restaurant");
     }
     if has_any(low, &CLINIC_WORDS) {
@@ -188,11 +195,24 @@ fn place_of(low: &str) -> Option<&'static str> {
     if has_any(low, &REPAIR_WORDS) {
         return Some("repair");
     }
+    if generic_seat(low) {
+        return Some("restaurant");
+    }
     None
 }
 
-fn restaurant(low: &str) -> bool {
-    has_any(low, &RESTAURANT_WORDS) || hit(low, &RESTAURANT_CUES) || (has_any(low, &EATING_WORDS) && has_any(low, &PLACE_BOOK))
+fn restaurant_named(low: &str) -> bool {
+    has_any(low, &RESTAURANT_WORDS)
+        || RESTAURANT_CUES.iter().flat_map(|(_, words)| words.iter()).any(|w| !generic_seat_word(w) && has_word(low, w))
+        || (has_any(low, &EATING_WORDS) && has_any(low, &PLACE_BOOK))
+}
+
+fn generic_seat(low: &str) -> bool {
+    RESTAURANT_CUES.iter().flat_map(|(_, words)| words.iter()).any(|w| generic_seat_word(w) && has_word(low, w))
+}
+
+fn generic_seat_word(w: &str) -> bool {
+    matches!(w, "位子" | "空位" | "有沒有位" | "有没有位子" | "有没有位")
 }
 
 fn fallback_place(cues: &Cues) -> Option<&'static str> {
@@ -478,5 +498,111 @@ mod tests {
             open_codes(OPEN),
             vec!["restaurant.book".to_string(), "restaurant.reschedule".to_string(), "restaurant.cancel".to_string(), "restaurant.ask".to_string()]
         );
+    }
+
+    fn redacted(task: &str) -> String {
+        crate::preflight::redact_for_model(task)
+    }
+
+    #[test]
+    fn checklist_kind_of_redacts_a_birth_date_around_the_word() {
+        let after = redacted("生日是1990年1月15日 訂蛋糕");
+        assert!(!after.contains("1990") && !after.contains("15日"), "{after}");
+        assert!(after.contains("訂蛋糕"), "{after}");
+        let before = redacted("我1990年1月15日出生，幫我訂位");
+        assert!(!before.contains("1990") && !before.contains("15日"), "{before}");
+        assert!(before.contains("幫我訂位"), "{before}");
+        let en = redacted("Birthday 15 January 1990. Book a table");
+        assert!(!en.contains("15 January 1990"), "{en}");
+        assert!(en.contains("Book a table"), "{en}");
+    }
+
+    #[test]
+    fn checklist_kind_of_redacts_addresses_and_id_numbers() {
+        let en = redacted("Address: 123 Main St, Apt 4, Taipei, Taiwan");
+        assert!(!en.contains("123 Main") && !en.contains("Apt 4") && !en.contains("Taipei"), "{en}");
+        let zh = redacted("地址：台北市中正區重慶南路一段122號，5樓");
+        assert!(!zh.contains("重慶南路") && !zh.contains("122") && !zh.contains("5樓"), "{zh}");
+        let long = redacted("地址：台北市大安區敦化南路二段205號16樓之3");
+        assert!(!long.contains("205") && !long.contains("16樓"), "{long}");
+        let live = redacted("我住在台北市信義區松仁路100號");
+        assert!(!live.contains("松仁路") && !live.contains("100"), "{live}");
+        let passport = redacted("Passport number: TK1234567");
+        assert!(!passport.contains("TK1234567"), "{passport}");
+        let tw = redacted("護照號碼 TK1234567");
+        assert!(!tw.contains("TK1234567"), "{tw}");
+        let license = redacted("driver license number AB123456");
+        assert!(!license.contains("AB123456"), "{license}");
+    }
+
+    #[test]
+    fn checklist_kind_of_keeps_a_booking_time_and_a_birthday_dinner() {
+        let dinner = redacted("birthday dinner at 7pm tomorrow for four");
+        assert!(dinner.contains("birthday dinner") && dinner.contains("7pm") && dinner.contains("four"), "{dinner}");
+        let name = redacted("Book at Dobson's for 4 at 7pm");
+        assert!(name.contains("Dobson") && name.contains("7pm") && name.contains("4"), "{name}");
+        let iso = redacted("2026-12-25 19:00 4 people");
+        assert!(iso.contains("2026-12-25") && iso.contains("19:00") && iso.contains("4 people"), "{iso}");
+        let written = redacted("Dec 25 2026 7 30 table for 4");
+        assert!(written.contains("Dec 25") && written.contains("2026") && written.contains("7 30") && written.contains("table for 4"), "{written}");
+        let party = redacted("慶生餐 7 點 4 位");
+        assert!(party.contains("慶生") && party.contains("7") && party.contains("4"), "{party}");
+        let meal = redacted("生日餐今晚七點兩位");
+        assert!(meal.contains("生日餐") && meal.contains("七點") && meal.contains("兩位"), "{meal}");
+        let dropoff = redacted("請送到餐廳訂位");
+        assert!(dropoff.contains("餐廳訂位"), "{dropoff}");
+    }
+
+    #[test]
+    fn checklist_kind_of_a_seat_word_does_not_override_the_place() {
+        let clinic = guess("我想掛號看醫生，問有沒有位子", "zh-TW");
+        assert_eq!(pair(clinic), Some(("clinic", "ask")));
+        assert!(clinic.sure);
+        let salon = guess("幫我問美髮院今天有沒有位子", "zh-TW");
+        assert_eq!(pair(salon), Some(("beauty", "ask")));
+        assert!(salon.sure);
+        assert_eq!(pair(guess("問一下餐廳還有沒有位子", "zh-TW")), Some(("restaurant", "ask")));
+    }
+
+    /// 「不要取消」is ask, not a new booking. Same shape as 「先不要改」: the
+    /// negated action is not the one they want, and 訂位 names the booking
+    /// already made. sure=false would still offer 訂位 on the card.
+    #[test]
+    fn checklist_kind_of_do_not_cancel_is_not_a_new_booking() {
+        for task in ["先不要取消餐廳的訂位", "不要取消餐廳訂位"] {
+            let g = guess(task, "zh-TW");
+            assert_eq!(pair(g), Some(("restaurant", "ask")), "{task} {:?}", pair(g));
+            assert_ne!(g.spec.map(|s| s.action), Some("book"), "{task}");
+        }
+        let en = guess("Don't cancel the restaurant reservation", "en");
+        assert_eq!(pair(en), Some(("restaurant", "ask")));
+        assert_ne!(en.spec.map(|s| s.action), Some("book"));
+    }
+
+    #[test]
+    fn checklist_kind_of_complaint_variants_are_no_spec() {
+        for task in ["I'd like to complain about the restaurant", "I have a complaint about the restaurant", "tengo una queja del restaurante", "khiếu nại nhà hàng", "жалоба на ресторан"] {
+            assert_eq!(guess(task, "en").spec, None, "{task}");
+        }
+    }
+
+    #[tokio::test]
+    async fn checklist_kind_of_account_and_complaint_variants_override_the_model() {
+        for task in ["Check my balance", "Transfer money to my account", "Freeze my card", "I'd like to complain about the restaurant", "I have a complaint about the restaurant", "meu saldo"] {
+            let g = ask(task, 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await;
+            assert_eq!(g.spec, None, "{task}");
+            assert!(!g.sure, "{task}");
+        }
+    }
+
+    #[tokio::test]
+    async fn checklist_kind_of_literal_fallback_stays_on_the_open_list() {
+        let only = "restaurant.book";
+        let (base, _) = stand_in(200, 5, gemini(r#"{"spec":"clinic.book"}"#)).await;
+        let off = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_secs(2)).await;
+        assert_eq!(off.spec, None, "clinic.book is not on the open list");
+        let (base, _) = stand_in(200, 800, gemini(r#"{"spec":"restaurant.book"}"#)).await;
+        let late = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_millis(80)).await;
+        assert_eq!(late.spec, None, "a late model does not keep a spec off the list");
     }
 }
