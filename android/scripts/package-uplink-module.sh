@@ -6,11 +6,52 @@
 #
 #   ./scripts/package-uplink-module.sh                  # bridge (PC-connected) module
 #   ./scripts/package-uplink-module.sh --standalone     # standalone phone-only module
+#   ./scripts/package-uplink-module.sh --rewrite-standalone-prop module.prop
 #
 # Output:
 #   android/magisk/dist/bageo-phone-module-<versionName>.zip
 #   android/magisk/dist/bageo-phone-standalone-<versionName>.zip
 set -euo pipefail
+
+# Same text the phone-only zip's module.prop must carry. Kept here so the
+# packaging step and --rewrite-standalone-prop cannot drift apart.
+STANDALONE_UPDATE_JSON='https://github.com/h4lo-void/bageo-call/releases/latest/download/bageo-phone-standalone-update.json'
+STANDALONE_DESCRIPTION='Runs Bageo on this phone, with no computer. The computer edition is Bageo Uplink. Before you remove this, switch to a normal phone in the app.'
+
+# Rewrite a computer-edition module.prop into the phone-only edition.
+# Prints the result. Fails if id, updateJson or description did not change.
+rewrite_standalone_prop() {
+    local out
+    out=$(sed \
+        -e 's/^id=.*/id=bageo_ai_call_agent/' \
+        -e 's/^name=.*/name=Bageo AI Call Agent/' \
+        -e "s|^updateJson=.*|updateJson=${STANDALONE_UPDATE_JSON}|" \
+        -e "s|^description=.*|description=${STANDALONE_DESCRIPTION}|" \
+        "$1") || return 1
+    printf '%s\n' "$out" | grep -F -x 'id=bageo_ai_call_agent' >/dev/null || {
+        echo "standalone module.prop is missing id=bageo_ai_call_agent" >&2
+        return 1
+    }
+    printf '%s\n' "$out" | grep -F -x "updateJson=${STANDALONE_UPDATE_JSON}" >/dev/null || {
+        echo "standalone module.prop is missing updateJson" >&2
+        return 1
+    }
+    printf '%s\n' "$out" | grep -F -x "description=${STANDALONE_DESCRIPTION}" >/dev/null || {
+        echo "standalone module.prop description was not set" >&2
+        return 1
+    }
+    printf '%s\n' "$out"
+}
+
+# Proof path: rewrite one module.prop and exit. Does not build an APK.
+if [ "${1:-}" = "--rewrite-standalone-prop" ]; then
+    if [ -z "${2:-}" ] || [ ! -f "$2" ]; then
+        echo "usage: $0 --rewrite-standalone-prop module.prop" >&2
+        exit 2
+    fi
+    rewrite_standalone_prop "$2"
+    exit 0
+fi
 
 STANDALONE=0
 SKIP_RUST_BUILD=0
@@ -113,10 +154,7 @@ if [ "$STANDALONE" -eq 1 ]; then
     sh "$REPO_ROOT/scripts/bundle-assets.sh" copy "$REPO_ROOT/assets" "$PKG_DIR/bageo_assets"
     # The phone-only edition is its own module: store ID bageo_ai_call_agent on
     # modules.kernelsu.org. customize.sh removes pixelcallai_uplink if present.
-    sed -e 's/^id=.*/id=bageo_ai_call_agent/' \
-      -e 's/^name=.*/name=Bageo AI Call Agent/' \
-      -e 's/^description=.*/description=Phone only: runs all of Bageo on this phone, no computer needed. To remove: switch to a normal phone in the app, then disable or remove this module and reboot. Do not also install the APK as a normal user app./' \
-      "$STAGE/module.prop" > "$STAGE/module.prop.new"
+    rewrite_standalone_prop "$STAGE/module.prop" > "$STAGE/module.prop.new"
     mv "$STAGE/module.prop.new" "$STAGE/module.prop"
 fi
 
