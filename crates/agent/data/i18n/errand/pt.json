@@ -142,6 +142,7 @@
     "ek_rv_cancel": "Cancelamento",
     "ek_rv_unreviewed": "Este resultado não passou pela revisão do modelo",
     "ek_out_refused": "Disseram que não é possível",
+    "ek_out_no_event": "Este horário cai numa mudança de horário de verão, por isso não foi adicionado à agenda. Confira o horário",
     "ek_res_item_accepted": "O sim deles",
     "ek_res_item_cancel_ok": "Cancelamento confirmado",
     "ek_res_item_held": "Reservado",

@@ -103,6 +103,20 @@ fn checklist_review_only_lowers_a_done() {
     }
 }
 
+/// #379 second review P0-1: an answer the service stopped at the token limit
+/// reads as cut off (`finish_reason` `length`, Gemini's `MAX_TOKENS`), a
+/// whole `agreed: yes` at its start or not; one that ended on its own does not.
+#[test]
+fn checklist_review_rv2_reads_where_the_answer_ended() {
+    let yes = r#"{"agreed": "yes", "differs": []}"#;
+    for (finish, cut) in [(json!("length"), true), (json!("MAX_TOKENS"), true), (json!("max_tokens"), true), (json!("stop"), false), (Value::Null, false)] {
+        let body = json!({"choices": [{"message": {"content": format!("  {yes}\n")}, "finish_reason": finish}]});
+        let r = crate::summary::reply_of(&body);
+        assert_eq!((r.text.as_str(), r.cut), (yes, cut), "{finish}");
+    }
+    assert_eq!(crate::summary::reply_of(&json!({})), crate::summary::Reply { text: String::new(), cut: false });
+}
+
 /// The model reads what was asked and the call, never the owner's address,
 /// birth date, document number or phone number.
 #[test]

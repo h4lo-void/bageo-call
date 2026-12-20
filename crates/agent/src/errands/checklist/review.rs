@@ -5,9 +5,9 @@
 //! 2026-12-20): the summary model reads the call once more and says whether
 //! the other side agreed clearly and without a condition. Done stands only
 //! when it says yes; a no or a condition makes it the owner's to confirm,
-//! with what did not match. No answer, a late one or one that cannot be read
-//! leaves the result as the checklist read it: this look never makes a
-//! result better.
+//! with what did not match. No answer, a late one, one cut off at the token
+//! limit or one that cannot be read leaves the result as the checklist read
+//! it: this look never makes a result better.
 //!
 //! The model never sees the owner's address, birth date, document number or
 //! phone number ([Checklist::redact_for_model]).
@@ -156,8 +156,10 @@ pub async fn review(http: &Client, settings: &Settings, c: &Checklist, dialogue:
     let (system, user) = request(c, dialogue);
     let ask = async {
         for model in &endpoint.models {
-            match crate::summary::chat_at(http, &endpoint, model, &system, &user, REVIEW_MAX_TOKENS).await {
-                Ok(reply) => match parse(&reply) {
+            match crate::summary::chat_reply_at(http, &endpoint, model, &system, &user, REVIEW_MAX_TOKENS).await {
+                // Cut off at the token limit: a whole-looking yes may have had a "but" after it.
+                Ok(reply) if reply.cut => warn!(model = model.as_str(), "errand result check: answer cut off at the token limit"),
+                Ok(reply) => match parse(&reply.text) {
                     Some(v) => return v,
                     None => warn!(model = model.as_str(), "errand result check: answer unreadable"),
                 },

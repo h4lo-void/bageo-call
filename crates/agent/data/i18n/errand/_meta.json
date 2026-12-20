@@ -140,6 +140,7 @@
   "ek_rv_cancel": {"where": "errand result: what did not match, a cancellation", "who": "the owner", "placeholders": []},
   "ek_rv_unreviewed": {"where": "errand result details and notice: the result stays done, but the second check by the summary model did not answer (timed out, offline). Traditional Chinese: 這次結果沒經過模型複核", "who": "the owner", "placeholders": []},
   "ek_out_refused": {"where": "errand result reason for anything but a booking (a cancellation, an order, a hold, a repair): the other side said they cannot do it", "who": "the owner", "placeholders": []},
+  "ek_out_no_event": {"where": "errand result details: a booking is done but its time is skipped or repeated by a daylight saving change at the place, so no calendar event was made; the owner should check the time. Traditional Chinese: 這個時間碰上日光節約時間切換，沒有加進行事曆，請確認時間", "who": "the owner", "placeholders": []},
   "ek_res_item_accepted": {"where": "errand result item: the other side's yes to the booking", "who": "the owner", "placeholders": []},
   "ek_res_item_cancel_ok": {"where": "errand result item: the other side confirmed the cancellation", "who": "the owner", "placeholders": []},
   "ek_res_item_held": {"where": "errand result item: the other side put the item aside", "who": "the owner", "placeholders": []},

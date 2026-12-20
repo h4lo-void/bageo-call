@@ -142,6 +142,7 @@
     "ek_rv_cancel": "キャンセル",
     "ek_rv_unreviewed": "今回の結果はモデルによる再確認を経ていません",
     "ek_out_refused": "対応できないとのことです",
+    "ek_out_no_event": "この時刻は夏時間の切り替えに重なるため、カレンダーに追加していません。時刻をご確認ください",
     "ek_res_item_accepted": "相手の承諾",
     "ek_res_item_cancel_ok": "キャンセル確認",
     "ek_res_item_held": "取り置き",

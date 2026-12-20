@@ -71,12 +71,14 @@ impl Drop for Rig {
 /// Words of the second look's request (its instructions), to tell it from the summary's.
 const REVIEW_MARK: &str = "clearly agreed, without any condition";
 
-/// What the stand-in answers: the summary's reply, the second look's reply
-/// and how long it waits before it.
+/// What the stand-in answers: the summary's reply, the second look's reply,
+/// how long it waits before it and why it ended (`stop`; `length`: cut off
+/// at the token limit).
 struct Replies {
     summary: Value,
     review: String,
     review_after: Duration,
+    review_finish: &'static str,
 }
 
 /// A stand-in summary service; every request body is kept in `seen`.
@@ -109,13 +111,13 @@ async fn stand_in(replies: Replies, seen: Arc<StdMutex<Vec<String>>>) -> String 
                 let body = String::from_utf8_lossy(&buf[body_at..]).to_string();
                 let review = body.contains(REVIEW_MARK);
                 seen.lock().unwrap().push(body);
-                let content = if review {
+                let (content, finish) = if review {
                     tokio::time::sleep(replies.review_after).await;
-                    replies.review.clone()
+                    (replies.review.clone(), replies.review_finish)
                 } else {
-                    replies.summary.to_string()
+                    (replies.summary.to_string(), "stop")
                 };
-                let out = json!({"choices": [{"message": {"content": content}}]}).to_string();
+                let out = json!({"choices": [{"message": {"content": content}, "finish_reason": finish}]}).to_string();
                 let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
                 let _ = sock.write_all(resp.as_bytes()).await;
                 let _ = sock.shutdown().await;
@@ -203,7 +205,7 @@ fn ek(key: &str) -> String {
 /// "nothing to do" in the call's summary.
 #[tokio::test]
 async fn checklist_review_agreed_keeps_done() {
-    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes", "differs": []}"#.into(), review_after: Duration::ZERO };
+    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes", "differs": []}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (r, todo, bodies, e) = ended(booking(true), Some(replies)).await;
     assert_eq!(r.outcome, "done", "{r:?}");
     assert_eq!(r.summary, "已訂好明晚七點兩位");
@@ -225,7 +227,7 @@ async fn checklist_review_not_agreed_is_the_owners_to_confirm() {
         (r#"{"agreed": "no", "differs": ["time", "party"]}"#, vec![ek("ek_rv_time")]),
         (r#"{"agreed": "no"}"#, vec![]),
     ] {
-        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: Duration::ZERO };
+        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: Duration::ZERO, review_finish: "stop" };
         let (r, todo, _, e) = ended(booking(true), Some(replies)).await;
         assert_eq!(r.outcome, "need_owner", "{reply}: {r:?}");
         assert!(r.event.is_none(), "{reply}");
@@ -247,12 +249,12 @@ async fn checklist_review_not_agreed_is_the_owners_to_confirm() {
 #[tokio::test]
 async fn checklist_review_timeout_or_junk_keeps_the_checklists_result() {
     for (reply, after) in [(r#"{"agreed": "yes"}"#, Duration::from_secs(8)), ("I think they agreed", Duration::ZERO), (r#"{"agreed": 1}"#, Duration::ZERO)] {
-        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after };
+        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after, review_finish: "stop" };
         let (r, _, _, _) = ended(booking(true), Some(replies)).await;
         assert_eq!(r.outcome, "done", "{reply}: {r:?}");
     }
     // Nor does a yes raise a result the checklist read lower.
-    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO };
+    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (r, todo, bodies, _) = ended(booking(false), Some(replies)).await;
     assert_eq!(r.outcome, "not_done", "{r:?}");
     assert!(!bodies.iter().any(|b| b.contains(REVIEW_MARK)), "no second look at what is not done");
@@ -264,7 +266,7 @@ async fn checklist_review_timeout_or_junk_keeps_the_checklists_result() {
 /// any form the call said them.
 #[tokio::test]
 async fn checklist_review_request_carries_no_private_value() {
-    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO };
+    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (_, _, bodies, _) = ended(booking(true), Some(replies)).await;
     let review: Vec<&String> = bodies.iter().filter(|b| b.contains(REVIEW_MARK)).collect();
     assert_eq!(review.len(), 1);
@@ -323,7 +325,7 @@ async fn checklist_legacy_after_call_matches_the_baseline_fixture() {
     for (name, task, c) in legacy_cases() {
         let mut rig = Rig::new();
         let seen = Arc::new(StdMutex::new(Vec::new()));
-        let replies = Replies { summary: done_reply(), review: r#"{"agreed": "no"}"#.into(), review_after: Duration::ZERO };
+        let replies = Replies { summary: done_reply(), review: r#"{"agreed": "no"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
         rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
         rig.eff.summary_api_key = "stand-in".into();
         rig.eff.summary_model = "stand-in-model".into();
@@ -357,14 +359,14 @@ async fn checklist_legacy_after_call_matches_the_baseline_fixture() {
 async fn checklist_review_unreviewed_done_says_so_in_the_result_and_notice() {
     let line = ek("ek_rv_unreviewed");
     for (reply, after) in [(r#"{"agreed": "yes"}"#, Duration::from_secs(6)), ("I think they agreed", Duration::ZERO)] {
-        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after };
+        let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after, review_finish: "stop" };
         let (r, todo, _, e) = ended(booking(true), Some(replies)).await;
         assert_eq!(r.outcome, "done", "{reply}: {r:?}");
         assert!(r.details.contains(&line), "{reply}: {r:?}");
         assert!(local_notice_body(locale::notify_lang(), &e).contains(&line), "{reply}");
         assert_eq!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()), "still done: {reply}");
     }
-    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO };
+    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (r, _, bodies, e) = ended(booking(true), Some(replies)).await;
     assert!(!r.details.contains(&line) && !local_notice_body(locale::notify_lang(), &e).contains(&line), "the control: {r:?}");
     let review = bodies.iter().find(|b| b.contains(REVIEW_MARK)).expect("a second look");
@@ -404,7 +406,7 @@ async fn checklist_outcome_rv_no_private_value_to_a_model_or_on_disk() {
                "follow_up": "", "options": ["送到 SYNTH-ADDR-7Q4 Lane 9", "接受訂金"], "event": null, "unconfirmed": [], "pending": [], "confirmed": "好，沒問題，幫您訂好了。"})
     };
     for (c, outcome, reviewed) in [(private_booking(true, false), "done", true), (private_booking(false, true), "need_owner", false)] {
-        let replies = Replies { summary: leaky(outcome), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO };
+        let replies = Replies { summary: leaky(outcome), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
         let (r, _, bodies, e, saved) = ended_with(c, Some(replies), PRIVATE_DIALOGUE).await;
         assert_eq!(r.outcome, outcome, "{r:?}");
         assert_eq!(bodies.len(), if reviewed { 2 } else { 1 }, "the read and the second look");
@@ -481,7 +483,7 @@ async fn checklist_outcome_rv_model_items_reach_the_result() {
     for (value, their_words, heard) in [("R-5521", "訂位編號是 R-5521", true), ("Q-9", "編號 Q-9", false)] {
         let mut reply = done_reply();
         reply["items"] = json!([{"item": "booking_ref", "value": value, "their_words": their_words}]);
-        let replies = Replies { summary: reply, review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO };
+        let replies = Replies { summary: reply, review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
         let (r, _, bodies, _, _) = ended_with(booking(true), Some(replies), dialogue).await;
         let read = bodies.iter().find(|b| !b.contains(REVIEW_MARK)).expect("the result's read");
         assert!(read.contains("- booking_ref"), "{read}");
@@ -516,4 +518,226 @@ async fn checklist_outcome_time_passed_says_why() {
         let t = checklist::outcome_words(lang, "ek_out_time_passed").unwrap_or_default();
         assert!(!t.is_empty() && t != "ek_out_time_passed", "{lang:?}");
     }
+}
+
+// ---------------------------------------------------------------- #379 second review
+
+/// Taipei's clock, for a result read by hand.
+fn taipei(_: chrono::NaiveDateTime) -> chrono::FixedOffset {
+    chrono::FixedOffset::east_opt(8 * 3600).unwrap()
+}
+
+/// #379 second review P0-1 (independent): a second look the service cut off
+/// at the token limit (`finish_reason` `length`, Gemini's `MAX_TOKENS`) is
+/// no verdict, a whole `agreed: yes` at its start or not: the done stands
+/// with the line that says it was not checked, in each of the nine
+/// languages. The control: the same answer ended normally.
+#[tokio::test]
+async fn checklist_review_rv2_cut_off_answer_is_no_verdict() {
+    let line = ek("ek_rv_unreviewed");
+    let yes = r#"{"agreed": "yes", "differs": []}"#;
+    for (finish, review, unchecked) in [("length", yes, true), ("MAX_TOKENS", yes, true), ("length", r#"{"agreed": "yes"} 不過要先付"#, true), ("stop", yes, false)] {
+        let replies = Replies { summary: done_reply(), review: review.into(), review_after: Duration::ZERO, review_finish: finish };
+        let (r, todo, _, e) = ended(booking(true), Some(replies)).await;
+        assert_eq!(r.outcome, "done", "{finish}: {r:?}");
+        assert_eq!(r.details.contains(&line), unchecked, "{finish}: {r:?}");
+        assert_eq!(local_notice_body(locale::notify_lang(), &e).contains(&line), unchecked, "{finish}");
+        assert_eq!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()), "{finish}");
+    }
+    for (finish, unchecked) in [("length", true), ("stop", false)] {
+        let mut rig = Rig::new();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let replies = Replies { summary: done_reply(), review: yes.into(), review_after: Duration::ZERO, review_finish: finish };
+        rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
+        rig.eff.summary_api_key = "stand-in".into();
+        rig.eff.summary_model = "stand-in-model".into();
+        let c = booking(true);
+        let verdict = checklist::review(&rig.http, &rig.eff, &c, DIALOGUE).await;
+        let number = crate::phone_region::routing_example("tw");
+        for lang in locale::ALL {
+            let at = checklist::Where { number: &number, home: "tw", owner: &taipei, who: "王記" };
+            let mut k = checklist::compute(&c, lang, &at);
+            checklist::apply_review(&mut k, &verdict, lang);
+            let words = checklist::outcome_words(lang, "ek_rv_unreviewed").unwrap();
+            assert_eq!(k.outcome, "done", "{finish} {lang:?}");
+            assert_eq!(k.notes.contains(&words), unchecked, "{finish} {lang:?}: {k:?}");
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1, "one model, asked once");
+    }
+}
+
+/// `private_booking` with the owner's phone number saved with a full-width plus.
+fn wide_plus_booking(confirmed: bool) -> checklist::Checklist {
+    let mut c = private_booking(confirmed, false);
+    c.item_mut("phone").unwrap().set_owner(val("＋886 900 123 987", json!("＋886900123987")), "answers");
+    c
+}
+
+/// The call says the phone number the local way, the address, and the birth
+/// date with its month in French.
+const SECOND_DIALOGUE: &str =
+    "對方：您好，王記餐廳。\n接聽：您好，想訂明天晚上七點兩位，電話 0900 123 987，地址 SYNTH-ADDR-7Q4 Lane 9，生日 4 mars 1987。\n對方：好，沒問題，幫您訂好了。";
+
+/// The owner's private values of [wide_plus_booking] in every form [SECOND_DIALOGUE] and the model's echo use.
+const SECOND_PRIVATE: [&str; 9] = ["SYNTH-ADDR-7Q4", "4 mars", "mars 1987", "1987", "0900 123", "900 123 987", "123 987", "＋886", "886 900"];
+
+/// #379 second review P0-2 (independent): the call's words every model
+/// reads (the summary, the summary written again later, a calendar
+/// suggestion) carry none of the owner's private values once they are
+/// built for an errand on a checklist, found by the errand or by its call
+/// record. The control: an errand without a checklist reads the call as said.
+#[tokio::test]
+async fn checklist_outcome_rv2_summary_and_calendar_read_no_private_value() {
+    let mut rig = Rig::new();
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
+    rig.eff.summary_api_key = "stand-in".into();
+    rig.eff.summary_model = "stand-in-model".into();
+    for (id, record, c) in [("ck-src", "rec-src", Some(wide_plus_booking(false))), ("plain", "rec-plain", None)] {
+        rig.store.insert(Errand {
+            id: id.into(),
+            record_id: record.into(),
+            number: crate::phone_region::routing_example("tw"),
+            task: "訂位".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            checklist: c,
+            ..Default::default()
+        });
+    }
+    let input = crate::summary::build_errand_summary_input(60_000, SECOND_DIALOGUE, "", "電話 ＋886 900 123 987");
+    let input = crate::summary::add_owner_notes_with_delivery(&input, &[("生日是 1987年3月4日", true)]);
+    let text = for_models(&rig.store, Some("ck-src"), "rec-src", &input);
+    assert_eq!(for_models(&rig.store, None, "rec-src", &input), text, "found by the call record too");
+    assert_eq!(for_models(&rig.store, Some("plain"), "rec-plain", &input), input, "the control: no checklist, the call as said");
+    let summary = crate::summary::summarize_full(&rig.http, &rig.eff, "", &text, false, true).await;
+    assert!(summary.answered, "{summary:?}");
+    let _ = crate::calendar::suggest(&rig.http, &rig.eff, &text).await;
+    // A summary written again later reads the same text (`summary_retry::Pending::input`).
+    let _ = crate::summary::summarize_full(&rig.http, &rig.eff, "", &text, false, true).await;
+    let bodies = seen.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 3, "the summary, the calendar suggestion and the summary again");
+    for b in &bodies {
+        for secret in SECOND_PRIVATE {
+            assert!(!b.contains(secret), "{secret}: {b}");
+        }
+        assert!(b.contains("幫您訂好了"), "the call is there: {b}");
+    }
+    assert!(input.contains("0900 123 987") && input.contains("4 mars 1987"), "the control: the input had them");
+}
+
+/// #379 second review P0-2 (secondpass): a birth date said with its month
+/// in French and a phone number saved with a full-width plus reach no
+/// model request (the result's read, the second look), nor the result, the
+/// notice, the call list's line (chat and MCP), the result in errands.json
+/// or a backup, when the summary model repeats them. The owner's own phone
+/// number stays in the checklist (plan §14.0: only the values given for
+/// one errand are kept out of it; the phone is the owner's, kept like their
+/// settings).
+#[tokio::test]
+async fn checklist_outcome_rv2_month_names_and_wide_plus_reach_nothing() {
+    let leaky = json!({"outcome": "done", "summary": "已訂好，電話 ＋886 900 123 987", "details": "店家說訂好了\n生日 4 mars 1987，地址 SYNTH-ADDR-7Q4 Lane 9",
+                       "follow_up": "", "options": [], "event": null, "unconfirmed": [], "pending": [], "confirmed": "好，沒問題，幫您訂好了。"});
+    let replies = Replies { summary: leaky, review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    let (r, _, bodies, e, saved) = ended_with(wide_plus_booking(true), Some(replies), SECOND_DIALOGUE).await;
+    assert_eq!(r.outcome, "done", "{r:?}");
+    assert_eq!(bodies.len(), 2, "the read and the second look");
+    let file: Value = serde_json::from_str(&saved).unwrap();
+    let saved_result = file["errands"][0]["result"].to_string();
+    let backup: Value = serde_json::from_slice(&backup_copy(saved.as_bytes()).expect("errands")).unwrap();
+    let backup_result = backup["errands"][0]["result"].to_string();
+    let result = serde_json::to_string(&r).unwrap();
+    let notice = local_notice_body(locale::notify_lang(), &e);
+    let status = owner_status(&e);
+    for secret in SECOND_PRIVATE {
+        for (what, text) in bodies.iter().map(|b| ("a model request", b)).chain([
+            ("the result", &result),
+            ("the notice", &notice),
+            ("the list line", &status),
+            ("errands.json's result", &saved_result),
+            ("the backup's result", &backup_result),
+        ]) {
+            assert!(!text.contains(secret), "{what}: {secret}: {text}");
+        }
+    }
+    for secret in ["SYNTH-ADDR-7Q4", "1987-03-04", "mars 1987"] {
+        assert!(!saved.contains(secret), "errands.json: {secret}");
+    }
+    assert!(r.summary.contains("已訂好") && r.details.contains("店家說訂好了"), "the rest of the words stay: {r:?}");
+    assert!(saved.contains("＋886900123987"), "the control: the owner's own phone number stays in the checklist");
+}
+
+/// #379 second review P0-2 (secondpass): a result saved by an earlier build
+/// with the owner's phone number and address in it shows neither in the
+/// call list's line (the chat's list and MCP's `list_errands` `state`):
+/// under way, and over once the store reads it again. The control: an
+/// errand without a checklist shows its words as saved.
+#[tokio::test]
+async fn checklist_outcome_rv2_old_results_show_no_private_value() {
+    let leaky = Outcome { outcome: "done".into(), summary: "已訂好，電話 ＋886 900 123 987，地址 SYNTH-ADDR-7Q4 Lane 9".into(), ..Default::default() };
+    let errand = |id: &str, status: &str, c: Option<checklist::Checklist>| Errand {
+        id: id.into(),
+        number: crate::phone_region::routing_example("tw"),
+        task: "訂位".into(),
+        status: status.into(),
+        attempts: 1,
+        checklist: c,
+        result: Some(leaky.clone()),
+        ..Default::default()
+    };
+    let under_way = errand("old-on", ON_CALL, Some(wide_plus_booking(true)));
+    let line = owner_status(&under_way);
+    let rig = Rig::new();
+    let file = json!({"errands": [errand("old-done", DONE, Some(wide_plus_booking(true))), errand("old-plain", DONE, None)]});
+    std::fs::write(rig.root.join("old.json"), file.to_string()).unwrap();
+    let store = ErrandStore::open(rig.root.join("old.json"), SimBook::in_memory());
+    let over = owner_status(&store.get("old-done").unwrap());
+    for (what, text) in [("under way", &line), ("over", &over)] {
+        for secret in ["SYNTH-ADDR-7Q4", "900 123 987", "＋886"] {
+            assert!(!text.contains(secret), "{what}: {secret}: {text}");
+        }
+        assert!(text.contains("已訂好"), "{what}: the rest stays: {text}");
+    }
+    assert!(owner_status(&store.get("old-plain").unwrap()).contains("SYNTH-ADDR-7Q4"), "the control: no checklist, as saved");
+}
+
+/// #379 second review P2 (secondpass): a summary written again after the
+/// owner changed the language keeps what the result says to do, made again
+/// in the new language from the saved result; in the same language the
+/// result's line stays word for word. A call record of no such errand has
+/// no result to keep.
+#[tokio::test]
+async fn checklist_outcome_rv2_summary_again_in_another_language_keeps_the_todo() {
+    let rig = Rig::new();
+    let lines = vec![checklist::CheckLine { item: "deposit".into(), label: "訂金".into(), value: "500".into(), status: "decide".into(), state: "heard".into() }];
+    let result = Outcome { outcome: "need_owner".into(), summary: "要你決定".into(), checklist_lines: lines, ..Default::default() };
+    rig.store.insert(Errand {
+        id: "again".into(),
+        record_id: "rec-2".into(),
+        task: "訂位".into(),
+        status: DONE.into(),
+        attempts: 2,
+        result: Some(Outcome { outcome: "done".into(), checklist_lines: vec![checklist::CheckLine { item: "time".into(), status: "confirmed".into(), ..Default::default() }], ..Default::default() }),
+        history: vec![Attempt { attempt: 1, record_id: "rec-1".into(), result: Some(result.clone()), ..Default::default() }],
+        ..Default::default()
+    });
+    rig.store.insert(Errand { id: "plain".into(), record_id: "rec-plain".into(), result: Some(Outcome { outcome: "done".into(), ..Default::default() }), ..Default::default() });
+    let r = checklist_result_of(&rig.store, "rec-1").expect("the earlier try's result");
+    assert_eq!(r, result);
+    assert!(checklist_result_of(&rig.store, "rec-plain").is_none() && checklist_result_of(&rig.store, "").is_none(), "the control");
+
+    let zh = locale::words(Lang::ZhTw);
+    let old = format!("對方：王記\n{}{}要你決定：訂金", zh.s_todo, zh.sep);
+    let en = locale::words(Lang::En);
+    let mut new = format!("Caller: Wang's\n{}{}{}", en.s_todo, en.sep, en.s_nothing);
+    keep_checklist_todo(&r, &old, &mut new, Lang::En);
+    let want = format!("{}{}{}", words(Lang::En).decide, en.sep, checklist::item_label(Lang::En, "deposit"));
+    assert!(new.ends_with(&format!("{}{}{want}", en.s_todo, en.sep)), "{new}");
+    assert!(!new.contains(en.s_nothing.as_str()) && !new.contains("訂金"), "made again in English: {new}");
+    assert_eq!(new.lines().count(), 2, "{new}");
+
+    let mut same = format!("對方：王記\n{}{}{}", zh.s_todo, zh.sep, zh.s_nothing);
+    keep_checklist_todo(&r, &old, &mut same, Lang::ZhTw);
+    assert_eq!(same, old, "the same language: the result's line word for word");
 }

@@ -123,9 +123,11 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     let refused = c.items.iter().any(|i| i.state == State::Declined && (i.role == Role::Request || Some(i.id.as_str()) == commit));
     let offered = matches!(state("alt_offer"), Some(State::Heard | State::Asked | State::Decided));
     if refused && !offered && !committed {
-        // "Full" is a booking's word; a cancel, a hold or a repair is just turned down.
+        // "Full" only when they said so on a booking; any other no (closed
+        // for repairs, a cancel, a hold) is just turned down.
         let action = c.spec.rsplit('.').next().unwrap_or("");
-        k.reason = text(lang, if matches!(action, "book" | "reschedule") { "ek_out_full" } else { "ek_out_refused" });
+        let full = matches!(action, "book" | "reschedule") && said_full(c, commit);
+        k.reason = text(lang, if full { "ek_out_full" } else { "ek_out_refused" });
         return k;
     }
     // 2b: only through their website or app.
@@ -155,7 +157,10 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     // 4: done.
     if done_holds(c, commit, committed) {
         k.outcome = "done";
-        k.event = event_of(c, lang, w);
+        match event_of(c, lang, w) {
+            Ok(event) => k.event = event,
+            Err(NoMoment) => k.notes.extend(text(lang, "ek_out_no_event")),
+        }
         if c.spec.ends_with(".reschedule") {
             k.notes.extend(text(lang, "ek_out_old_event"));
         }
@@ -170,9 +175,26 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     k
 }
 
+/// Rule 2 of [compute]: their no on the request or their yes was that they
+/// are full, in their words as kept with it.
+fn said_full(c: &Checklist, commit: Option<&str>) -> bool {
+    c.items
+        .iter()
+        .filter(|i| i.state == State::Declined && (i.role == Role::Request || Some(i.id.as_str()) == commit))
+        .any(|i| super::evidence::says_full(&i.quote) || i.theirs.as_ref().is_some_and(|v| super::evidence::says_full(&v.text)))
+}
+
+/// A value with something in it.
+fn usable(v: Option<&Val>) -> bool {
+    v.is_some_and(|v| !v.text.trim().is_empty() || v.norm.as_str().map_or(!v.norm.is_null(), |s| !s.trim().is_empty()))
+}
+
 /// Rule 4 of [compute]: the spec's `done` holds. Every accept group holds,
-/// one of its items being enough (`[["reference_no", "orig_time"]]`); an
-/// item the checklist does not have holds nothing.
+/// one of its items being enough (`[["reference_no", "orig_time"]]`): a
+/// request they confirmed, or a detail that names the booking (a value the
+/// owner gave, one they said, or their words on it). An item the checklist
+/// does not have holds nothing, nor does one left without a value: their
+/// "cancelled" without the booking it cancels is not done.
 fn done_holds(c: &Checklist, commit: Option<&str>, committed: bool) -> bool {
     let d = &c.done;
     if d.accept.is_empty() && d.heard.is_empty() {
@@ -180,7 +202,12 @@ fn done_holds(c: &Checklist, commit: Option<&str>, committed: bool) -> bool {
     }
     let state = |id: &str| c.item(id).map(|i| i.state);
     let said = |id: &str| matches!(state(id), Some(State::Heard | State::Confirmed));
-    let holds = |id: &String| c.item(id).is_some_and(|i| i.role != Role::Request || i.state == State::Confirmed);
+    let holds = |id: &String| {
+        c.item(id).is_some_and(|i| match i.role {
+            Role::Request => i.state == State::Confirmed,
+            _ => usable(i.owner.as_ref()) || usable(i.theirs.as_ref()) || (matches!(i.state, State::Heard | State::Confirmed) && !i.quote.trim().is_empty()),
+        })
+    };
     let accept = d.accept.is_empty()
         || d.or_heard.iter().any(|id| said(id))
         || ((commit.is_none() || committed) && d.accept.iter().all(|group| group.iter().any(holds)));
@@ -294,19 +321,50 @@ fn when_text(v: &Val, lang: Lang, w: &Where<'_>) -> Option<String> {
     Some(s)
 }
 
+/// The confirmed time names no one moment on the place's clock: a clock
+/// change skips it or goes through it twice.
+#[derive(Debug, PartialEq, Eq)]
+struct NoMoment;
+
 /// A calendar entry: only for a spec that keeps one, with its time confirmed
-/// and placed on a known clock. Never the model's time.
-fn event_of(c: &Checklist, lang: Lang, w: &Where<'_>) -> Option<(String, String)> {
+/// and placed on a known clock at one moment only. Never the model's time.
+fn event_of(c: &Checklist, lang: Lang, w: &Where<'_>) -> Result<Option<(String, String)>, NoMoment> {
     if !c.done.calendar {
-        return None;
+        return Ok(None);
     }
-    let item = c.items.iter().find(|i| i.role == Role::Request && i.state == State::Confirmed && matches!(i.ty, ValueType::Datetime))?;
-    let val = item.theirs.as_ref().filter(|v| !v.norm.is_null()).or(item.owner.as_ref())?;
-    let (at, off) = wall_time(val, w)?;
-    let start = off?.from_local_datetime(&at).single()?.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let Some(item) = c.items.iter().find(|i| i.role == Role::Request && i.state == State::Confirmed && matches!(i.ty, ValueType::Datetime)) else { return Ok(None) };
+    let Some(val) = item.theirs.as_ref().filter(|v| !v.norm.is_null()).or(item.owner.as_ref()) else { return Ok(None) };
+    let Some(local) = val.norm.as_str().or_else(|| val.norm.get("local").and_then(Value::as_str)) else { return Ok(None) };
+    let Ok(at) = NaiveDateTime::parse_from_str(local.trim(), "%Y-%m-%dT%H:%M") else { return Ok(None) };
+    let Some(tz) = val.norm.get("tz").and_then(Value::as_str) else { return Ok(None) };
+    let off = one_offset(&at, |t| crate::errands::zone_offset(tz, w.number, w.home, t))?;
+    let Some(off) = off else { return Ok(None) };
+    let start = off.from_local_datetime(&at).single().ok_or(NoMoment)?.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let kind = spec_label(c, lang);
     let title = [kind.as_str(), w.who.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-    Some((start, title))
+    Ok(Some((start, title)))
+}
+
+/// The one offset of a zone (`at_utc`: its offset at a UTC second) at which
+/// the wall time `at` happens, read back: the moment it gives shows `at` on
+/// that clock. None: the zone is not known. [NoMoment]: no offset reads
+/// back (a skipped hour) or two do (an hour gone through twice).
+fn one_offset(at: &NaiveDateTime, at_utc: impl Fn(i64) -> Option<chrono::FixedOffset>) -> Result<Option<chrono::FixedOffset>, NoMoment> {
+    let wall = chrono::Utc.from_utc_datetime(at).timestamp();
+    // The offsets in force within a day of it: both sides of any clock change near it.
+    let mut seen: Vec<chrono::FixedOffset> = Vec::new();
+    for probe in [wall - 86_400, wall - 43_200, wall, wall + 43_200, wall + 86_400] {
+        match at_utc(probe) {
+            Some(o) if !seen.contains(&o) => seen.push(o),
+            Some(_) => {}
+            None => return Ok(None),
+        }
+    }
+    let fits: Vec<chrono::FixedOffset> = seen.into_iter().filter(|o| at_utc(wall - i64::from(o.local_minus_utc())) == Some(*o)).collect();
+    match fits.as_slice() {
+        [one] => Ok(Some(*one)),
+        _ => Err(NoMoment),
+    }
 }
 
 /// The action's name ("訂位", "Table") of the checklist's spec.
@@ -467,15 +525,18 @@ pub fn keep_todo_line(old: &str, new: &mut String, label: &str, sep: &str) -> bo
 }
 
 /// The text after `label` and its colon when `line` is a "to do" line:
-/// spaces and bold marks around the label, its case and an ASCII or
-/// full-width colon do not matter.
+/// a list mark before it ("- ", "• ", "1. "), spaces and bold marks around
+/// the label, its case and an ASCII or full-width colon do not matter.
 fn todo_after<'a>(line: &'a str, label: &str) -> Option<&'a str> {
     let marks = |c: char| c.is_whitespace() || c == '*' || c == '_';
     let label = label.trim();
     if label.is_empty() {
         return None;
     }
-    let s = line.trim_start_matches(marks);
+    let s = line.trim_start();
+    let s = s.strip_prefix(|c: char| matches!(c, '-' | '+' | '•' | '・' | '‧' | '·' | '–')).unwrap_or(s);
+    let numbered = s.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0).and_then(|n| s[n..].strip_prefix(|c: char| c == '.' || c == ')'));
+    let s = numbered.unwrap_or(s).trim_start_matches(marks);
     let n = label.chars().count();
     let end = s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
     if s.chars().count() < n || s[..end].to_lowercase() != label.to_lowercase() {
@@ -507,7 +568,7 @@ pub fn model_items_ask(c: &Checklist) -> String {
         return String::new();
     }
     format!(
-        "\nAlso put \"items\" in the JSON: one {{\"item\": its code, \"value\": what the other side said, \"their_words\": their exact words in the transcript}} for each of these the other side said, none for one they did not say:\n{}\n",
+        "\nAlso put \"items\" in the JSON: one {{\"item\": its code, \"value\": what the other side said, in their words, \"their_words\": their exact words in the transcript}} for each of these the other side said, none for one they did not say:\n{}\n",
         open.join("\n")
     )
 }
@@ -536,6 +597,11 @@ pub fn merge_model_items(c: &mut Checklist, items: &[Value], dialogue: &str, cal
         }
         match item.state {
             State::Open => {
+                // A time or a number is checked against their words by the
+                // evidence rules; words alone must stand in them as said.
+                if !super::evidence::fold(&value).chars().any(|ch| ch.is_ascii_digit()) && !in_their_turn(&lines, &value, &s("their_words")) {
+                    continue;
+                }
                 let mut trial = c.clone();
                 let args = serde_json::json!({"item": id, "event": "they_said", "value": value, "their_words": s("their_words")});
                 let attempt = trial.attempt;
@@ -558,6 +624,28 @@ pub fn merge_model_items(c: &mut Checklist, items: &[Value], dialogue: &str, cal
         }
     }
     disputed
+}
+
+/// `value` stands, folded, in one turn of theirs (their lines with no line
+/// of the AI's between them) that also holds `their_words`.
+fn in_their_turn(lines: &[Line<'_>], value: &str, their_words: &str) -> bool {
+    use super::evidence::fold;
+    let value = fold(value);
+    let quote: Vec<String> = their_words.split(['…', '⋯']).flat_map(|p| p.split("...")).map(fold).filter(|p| !p.is_empty()).collect();
+    if value.is_empty() {
+        return false;
+    }
+    let mut turns: Vec<String> = Vec::new();
+    let mut theirs = false;
+    for l in lines {
+        match (l.who, theirs) {
+            (Side::Them, true) => turns.last_mut().into_iter().for_each(|t| t.push_str(&fold(l.text))),
+            (Side::Them, false) => turns.push(fold(l.text)),
+            _ => {}
+        }
+        theirs = l.who == Side::Them;
+    }
+    turns.iter().any(|t| t.contains(&value) && quote.iter().all(|q| t.contains(q.as_str())))
 }
 
 /// The owner's words of a result-only key (`ek_out_*`, `ek_rv_*`).

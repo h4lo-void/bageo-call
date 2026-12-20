@@ -142,6 +142,7 @@
     "ek_rv_cancel": "Cancellation",
     "ek_rv_unreviewed": "This result wasn't double-checked by the model",
     "ek_out_refused": "They said they can't do it",
+    "ek_out_no_event": "This time falls on a daylight saving change, so it wasn't added to the calendar. Please check the time",
     "ek_res_item_accepted": "Their yes",
     "ek_res_item_cancel_ok": "Cancellation confirmed",
     "ek_res_item_held": "Item held",

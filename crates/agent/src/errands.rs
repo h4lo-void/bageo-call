@@ -515,15 +515,17 @@ impl Errand {
 
     /// Over (done, failed, cancelled, restarted): its checklist keeps no
     /// document number ([checklist::Checklist::seal]), nor do its results,
-    /// this try's and earlier ones ([checklist::Checklist::redact_private]).
-    /// One under way keeps it.
+    /// this try's and earlier ones, nor the owner's phone number in them
+    /// ([checklist::Checklist::redact_for_model]; the checklist keeps the
+    /// number itself: it is the owner's own, kept like their settings, for
+    /// a follow-up). One under way keeps it.
     fn seal_if_over(&mut self) {
         if self.is_final() {
             if let Some(c) = self.checklist.as_mut() {
                 for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
                     for_result_text(r, |s| {
                         if !s.is_empty() {
-                            *s = c.redact_private(s);
+                            *s = c.redact_for_model(s);
                         }
                     });
                 }
@@ -2017,7 +2019,11 @@ pub fn owner_status(e: &Errand) -> String {
     let w = words(locale::notify_lang());
     if let Some(r) = e.result.as_ref() {
         let label = outcome_label(&w, &r.outcome);
-        let summary = one_line(&r.summary, 160);
+        // A result saved before its private values were kept out of it shows none either.
+        let summary = match e.checklist.as_ref() {
+            Some(c) => one_line(&c.redact_for_model(&r.summary), 160),
+            None => one_line(&r.summary, 160),
+        };
         return if summary.is_empty() { label.to_string() } else { format!("{label}{}{summary}", locale::notify_kv_sep()) };
     }
     if e.redial_waits() && e.redial_try() > 1 {
@@ -7036,10 +7042,7 @@ async fn checklist_result(
     r.warnings = k.warnings;
     redact_result(&mut r, c);
     let labels = checklist::NoticeLabels { sep, not_confirmed: &w.not_confirmed, decide: &w.decide };
-    let todo = checklist::todo_text(lang, &r.outcome, &r.checklist_lines, &reason, &labels).unwrap_or_else(|| match r.outcome.as_str() {
-        "done" => locale::notify_words().s_nothing.clone(),
-        other => outcome_label(&w, other).to_string(),
-    });
+    let todo = todo_or_result(lang, &r.outcome, checklist::todo_text(lang, &r.outcome, &r.checklist_lines, &reason, &labels));
     (r, todo)
 }
 
@@ -7200,14 +7203,68 @@ pub async fn after_call(
     todo
 }
 
-/// Call record `record_id` is a try of an errand whose result the checklist
-/// read: the "to do" line of its call summary is the result's, a summary
-/// written again later included ([checklist::keep_todo_line]).
-pub fn on_checklist(store: &ErrandStore, record_id: &str) -> bool {
+/// The result the checklist read for the errand try that was call record
+/// `record_id`: the "to do" line of its call summary is the result's, a
+/// summary written again later included ([keep_checklist_todo]). None for
+/// any other call.
+pub fn checklist_result_of(store: &ErrandStore, record_id: &str) -> Option<Outcome> {
     let record_id = record_id.trim();
-    let read = |r: &Option<Outcome>| r.as_ref().is_some_and(|r| !r.checklist_lines.is_empty() || !r.warnings.is_empty());
-    !record_id.is_empty()
-        && store.list().iter().any(|e| (e.record_id == record_id && read(&e.result)) || e.history.iter().any(|a| a.record_id == record_id && read(&a.result)))
+    if record_id.is_empty() {
+        return None;
+    }
+    let read = |r: &Outcome| !r.checklist_lines.is_empty() || !r.warnings.is_empty();
+    store.list().into_iter().find_map(|e| {
+        let this = (e.record_id == record_id).then_some(e.result).flatten().filter(read);
+        this.or_else(|| e.history.into_iter().filter(|a| a.record_id == record_id).find_map(|a| a.result.filter(read)))
+    })
+}
+
+/// A summary written again (`new`, in `lang`) for a call whose errand
+/// result `r` was read on a checklist and set the "to do" line of the
+/// summary before it (`old`): the line says what the result says (plan
+/// §6.2). Written in the same language, the result's line stays word for
+/// word; in another (the owner changed it meanwhile), or not found, it is
+/// made again from `r` in `lang`.
+pub fn keep_checklist_todo(r: &Outcome, old: &str, new: &mut String, lang: Lang) {
+    let here = locale::words(lang);
+    let (label, sep) = (here.s_todo.as_str(), here.sep.as_str());
+    if !checklist::keep_todo_line(old, new, label, sep) {
+        checklist::set_todo_line(new, label, sep, &todo_of_result(r, lang));
+    }
+}
+
+/// The "to do" of a result read on a checklist, made again in `lang` from it as saved.
+fn todo_of_result(r: &Outcome, lang: Lang) -> String {
+    let w = words(lang);
+    let held = locale::words(lang);
+    let labels = checklist::NoticeLabels { sep: held.sep.as_str(), not_confirmed: &w.not_confirmed, decide: &w.decide };
+    let lines: Vec<checklist::CheckLine> = r.checklist_lines.iter().map(|l| checklist::CheckLine { label: checklist::item_label(lang, &l.item), ..l.clone() }).collect();
+    todo_or_result(lang, &r.outcome, checklist::todo_text(lang, &r.outcome, &lines, &r.follow_up, &labels))
+}
+
+/// `todo`, else what the result itself says: nothing to do for done, its label otherwise.
+fn todo_or_result(lang: Lang, outcome: &str, todo: Option<String>) -> String {
+    todo.unwrap_or_else(|| match outcome {
+        "done" => locale::words(lang).s_nothing.clone(),
+        other => outcome_label(&words(lang), other).to_string(),
+    })
+}
+
+/// The words of errand `id`'s call (else of the errand whose try is call
+/// record `record_id`) as any model may read them: on a checklist, without
+/// the owner's address, birth date, document number, phone number or a
+/// value given only for this errand ([checklist::Checklist::redact_for_model]).
+/// The call's summary, a summary written again later and a calendar
+/// suggestion all read this text. Unchanged without a checklist.
+pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> String {
+    let record_id = record_id.trim();
+    let errand = id.and_then(|id| store.get(id)).or_else(|| {
+        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
+    });
+    match errand.and_then(|e| e.checklist) {
+        Some(c) => c.redact_for_model(text),
+        None => text.to_string(),
+    }
 }
 
 /// Where errand `id`'s result stands on its checklist: item codes and

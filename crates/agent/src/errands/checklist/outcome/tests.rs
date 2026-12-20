@@ -506,6 +506,7 @@ fn checklist_outcome_words_in_nine_languages() {
         ("ek_rv_cancel", false),
         ("ek_rv_unreviewed", false),
         ("ek_out_refused", false),
+        ("ek_out_no_event", false),
     ];
     let items = bageo_packs::errand_spec::ITEM_IDS;
     for lang in locale::ALL {
@@ -519,4 +520,136 @@ fn checklist_outcome_words_in_nine_languages() {
             assert!(!label.is_empty() && label != *id, "{lang:?}: {id} has no name");
         }
     }
+}
+
+// ---------------------------------------------------------------- #379 second review
+
+/// #379 second review P1 (independent), rule 4: a cancel they confirmed
+/// with neither the booking's number nor its time to name it is not done;
+/// either one, the owner's or said back by them, is. A reschedule likewise.
+#[test]
+fn checklist_outcome_rv2_cancel_needs_the_booking_it_cancels() {
+    let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "cancel" }).expect("restaurant.cancel"));
+    confirmed(&mut c, &["cancel_ok"]);
+    assert!(["reference_no", "orig_time"].iter().all(|id| c.item(id).is_some_and(|i| i.state == State::Open && i.owner.is_none())));
+    let k = run(&c);
+    assert_ne!(k.outcome, "done", "{k:?}");
+    let mut blank = c.clone();
+    blank.item_mut("reference_no").unwrap().set_owner(val(" ", Value::Null), "task");
+    assert_ne!(run(&blank).outcome, "done", "an empty value names nothing");
+    // The controls.
+    let mut by_ref = c.clone();
+    by_ref.item_mut("reference_no").unwrap().set_owner(val("R-5521", json!("R-5521")), "task");
+    assert_eq!(run(&by_ref).outcome, "done", "{:?}", run(&by_ref));
+    let mut by_time = c.clone();
+    let t = by_time.item_mut("orig_time").unwrap();
+    t.go(State::Heard);
+    t.hear(val("12月16日 19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "您 16 號晚上七點那筆對嗎", 2);
+    assert_eq!(run(&by_time).outcome, "done", "{:?}", run(&by_time));
+
+    let mut r = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "reschedule" }).expect("restaurant.reschedule"));
+    r.item_mut("time").unwrap().set_owner(val("20:00", json!({"local": "2026-12-17T20:00", "tz": "Asia/Taipei"})), "task");
+    confirmed(&mut r, &["time", "accepted"]);
+    assert_ne!(run(&r).outcome, "done", "{:?}", run(&r));
+    r.item_mut("orig_time").unwrap().set_owner(val("12月16日 19:00", json!({"local": "2026-12-16T19:00", "tz": "Asia/Taipei"})), "task");
+    assert_eq!(run(&r).outcome, "done", "the control: {:?}", run(&r));
+}
+
+/// #379 second review P1 (independent): a detail the summary model reports
+/// in words (no time, no number) stands only when those words are in the
+/// turn of theirs it quotes: "refundable any time" over "indoor seats
+/// only" is not heard, nor words from another turn; the words as they said
+/// them are.
+#[test]
+fn checklist_outcome_rv2_model_words_must_be_in_their_turn() {
+    let only_indoor = "接聽：明天晚上七點兩位，麻煩幫我訂位\n對方：好的，不過我們只有室內座位。";
+    let two_turns = "接聽：明天晚上七點兩位，麻煩幫我訂位\n對方：好的，不過我們只有室內座位。\n接聽：好的。\n對方：訂金一律可退款。";
+    for (dialogue, value, words) in [
+        (only_indoor, "一律可退款", "只有室內座位"),
+        (only_indoor, "Refundable any time", "只有室內座位"),
+        (two_turns, "一律可退款", "只有室內座位"),
+        (two_turns, "Refundable any time", "訂金一律可退款"),
+    ] {
+        let mut c = book();
+        let items = vec![json!({"item": "fee_terms", "value": value, "their_words": words})];
+        merge_model_items(&mut c, &items, dialogue, Lang::ZhTw, Lang::ZhTw);
+        assert_eq!(c.item("fee_terms").unwrap().state, State::Open, "{value} / {words}");
+    }
+    let mut c = book();
+    let items = vec![json!({"item": "fee_terms", "value": "一律可退款", "their_words": "訂金一律可退款"})];
+    merge_model_items(&mut c, &items, two_turns, Lang::ZhTw, Lang::ZhTw);
+    let f = c.item("fee_terms").unwrap();
+    assert_eq!(f.state, State::Heard, "the control: {f:?}");
+    assert!(f.theirs.as_ref().is_some_and(|v| v.text.contains("一律可退款")), "{f:?}");
+}
+
+/// #379 second review P2 (independent): the summary's "to do" line written
+/// as an item of a Markdown list is that line, replaced once; a list item
+/// that only starts with the same words stays.
+#[test]
+fn checklist_outcome_rv2_todo_line_in_a_markdown_list() {
+    for summary in ["Caller: X\n- **To do**: Nothing", "Caller: X\n* To do: Nothing", "Caller: X\n1. To do: Nothing", "Caller: X\n  • **To do:** Nothing", "Caller: X\n+ to do : Nothing"] {
+        let mut s = summary.to_string();
+        assert!(set_todo_line(&mut s, "To do", ": ", "TODO-X"), "{summary}");
+        assert_eq!(s, "Caller: X\nTo do: TODO-X", "{summary}");
+    }
+    let mut s = "對方：王記\n- **要處理**：不用\n- 要處理：不用".to_string();
+    assert!(set_todo_line(&mut s, "要處理", "：", "要你決定：訂金"));
+    assert_eq!(s, "對方：王記\n要處理：要你決定：訂金");
+    let mut s = "- To dos left: 3\n- **To do**: Nothing".to_string();
+    assert!(set_todo_line(&mut s, "To do", ": ", "TODO-X"));
+    assert_eq!(s, "- To dos left: 3\nTo do: TODO-X", "the control");
+    assert_eq!(todo_of("Caller: X\n- **To do**: Ask about the deposit", "To do").as_deref(), Some("Ask about the deposit"));
+}
+
+/// #379 second review P2 (independent): a calendar entry only for a time
+/// that is one moment on the place's clock. 02:30 on the day New York's
+/// clocks go forward does not exist and 01:30 on the day they go back is
+/// there twice: done, no entry, and the details say why. 03:00 that day
+/// is the control.
+#[test]
+fn checklist_outcome_rv2_calendar_only_for_one_moment() {
+    let utc = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap().and_utc().timestamp();
+    let (forward, back) = (utc("2026-03-08T07:00"), utc("2026-11-01T06:00"));
+    let zone = |t: i64| chrono::FixedOffset::west_opt((if t >= forward && t < back { 4 } else { 5 }) * 3600);
+    let wall = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+    let west = |h: i32| chrono::FixedOffset::west_opt(h * 3600);
+    assert_eq!(one_offset(&wall("2026-03-08T02:30"), zone), Err(NoMoment));
+    assert_eq!(one_offset(&wall("2026-11-01T01:30"), zone), Err(NoMoment));
+    for (at, h) in [("2026-03-08T03:00", 4), ("2026-03-08T01:59", 5), ("2026-11-01T02:00", 5), ("2026-11-01T00:59", 4), ("2026-07-01T12:00", 4)] {
+        assert_eq!(one_offset(&wall(at), zone), Ok(west(h)), "{at}");
+    }
+    assert_eq!(one_offset(&wall("2026-03-08T03:00"), |_| None), Ok(None), "an unknown zone");
+
+    for (local, want) in [("2026-03-08T02:30", None), ("2026-11-01T01:30", None), ("2026-03-08T03:00", Some("2026-03-08T03:00:00-04:00"))] {
+        let mut c = book();
+        c.item_mut("time").unwrap().set_owner(val(&local[11..], json!({"local": local, "tz": "America/New_York"})), "task");
+        confirmed(&mut c, &["time", "party", "accepted"]);
+        let k = compute(&c, Lang::ZhTw, &Where { number: "+12125550123", home: "us", owner: &taipei, who: "NYC" });
+        assert_eq!(k.outcome, "done", "{local}: {k:?}");
+        assert_eq!(k.event.as_ref().map(|e| e.0.as_str()), want, "{local}");
+        assert_eq!(k.notes.contains(&word("ek_out_no_event")), want.is_none(), "{local}: {k:?}");
+    }
+}
+
+/// #379 second review P3 (independent): "full" only when they said they are
+/// full; turned down for another reason (closed for repairs) is "they
+/// can't", on a booking too.
+#[test]
+fn checklist_outcome_rv2_full_only_when_they_said_full() {
+    let declined = |quote: &str| {
+        let mut c = book();
+        let a = c.item_mut("accepted").unwrap();
+        a.go(State::Declined);
+        a.hear(val(quote, Value::Null), quote, 2);
+        c
+    };
+    for quote in ["不好意思，我們那週整修，沒辦法訂位", "Sorry, we're closed for renovation that week", "Désolés, nous sommes fermés pour travaux"] {
+        let k = run(&declined(quote));
+        assert_eq!((k.outcome, k.reason.clone()), ("not_done", Some(word("ek_out_refused"))), "{quote}: {k:?}");
+    }
+    for quote in ["不好意思，我們客滿了", "Sorry, we're fully booked"] {
+        assert_eq!(run(&declined(quote)).reason, Some(word("ek_out_full")), "the control: {quote}");
+    }
+    assert_ne!(run(&said("不好意思，我們那週整修，沒辦法訂位")).reason, Some(word("ek_out_full")), "through the evidence rules");
 }

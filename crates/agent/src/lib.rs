@@ -9561,7 +9561,15 @@ fn ai_talk_tg_summary_now(
             } else {
                 summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
             };
-            summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>())
+            let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
+            // Every model reads the call as this: the summary, a summary
+            // written again later and a calendar suggestion. An errand's
+            // checklist keeps the owner's private values out of it (plan §14.0).
+            if errand_call {
+                errands::for_models(&errand_store, callback_task.as_deref(), &call_id, &input)
+            } else {
+                input
+            }
         } else {
             String::new()
         };
@@ -10079,17 +10087,15 @@ impl summary_retry::Redo for SummaryRedo {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
         // An errand's result on a checklist set the summary's "to do" line: it stays (plan §6.2).
-        let todo_words = errands::on_checklist(&state.errands, &p.call_id).then(|| {
-            let w = locale::notify_words();
-            (w.s_todo.to_string(), w.sep.to_string())
-        });
+        let checked = errands::checklist_result_of(&state.errands, &p.call_id);
+        let lang = locale::notify_lang();
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
                 let old = std::mem::take(&mut n.summary);
                 n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
-                if let Some((label, sep)) = &todo_words {
-                    errands::checklist::keep_todo_line(&old, &mut n.summary, label, sep);
+                if let Some(r) = &checked {
+                    errands::keep_checklist_todo(r, &old, &mut n.summary, lang);
                 }
                 n.source = "model".to_string();
                 n.summary_retry_at = None;

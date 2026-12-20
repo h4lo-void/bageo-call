@@ -288,13 +288,33 @@ fn gemini_keys_of(main: &str) -> Vec<String> {
 /// once with the next backup key when a key reaches its limit or is refused
 /// ([`crate::gemini_live::key_ring::with_keys`], the resting times Live calls share).
 pub async fn chat_at(
-    _http: &Client,
+    http: &Client,
     endpoint: &Endpoint,
     model: &str,
     system: &str,
     user: &str,
     max_tokens: u32,
 ) -> Result<String> {
+    chat_reply_at(http, endpoint, model, system, user, max_tokens).await.map(|r| r.text)
+}
+
+/// A chat completion's answer, and whether the service stopped it at the
+/// token limit (a reply cut off may read as a whole one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub text: String,
+    pub cut: bool,
+}
+
+/// [`chat_at`], with whether the answer was cut off ([`Reply`]).
+pub async fn chat_reply_at(
+    _http: &Client,
+    endpoint: &Endpoint,
+    model: &str,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<Reply> {
     if is_gemini(endpoint) && !endpoint.key.trim().is_empty() {
         let keys = gemini_keys_of(&endpoint.key);
         return crate::gemini_live::key_ring::with_keys(&keys, "summary chat", |key| async move {
@@ -305,8 +325,16 @@ pub async fn chat_at(
     chat_with_key(endpoint, &endpoint.key, model, system, user, max_tokens).await
 }
 
+/// The answer of a chat completion's body: its text, and whether it ended
+/// at the token limit (`finish_reason` `length`, or Gemini's `MAX_TOKENS`).
+pub fn reply_of(data: &Value) -> Reply {
+    let text = data.pointer("/choices/0/message/content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let finish = data.pointer("/choices/0/finish_reason").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+    Reply { text, cut: matches!(finish.as_str(), "length" | "max_tokens") }
+}
+
 /// [`chat_at`] with one key.
-async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<String> {
+async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<Reply> {
     let payload = chat_payload(endpoint, model, system, user, max_tokens);
     let http = crate::notify::guarded_client(&endpoint.url).await?;
     let mut req = http.post(&endpoint.url).json(&payload).timeout(std::time::Duration::from_secs(120));
@@ -320,12 +348,7 @@ async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str
         return Err(Refused { model: model.to_string(), status, body }.into());
     }
     let data: Value = resp.json().await.context("summary chat json")?;
-    Ok(data
-        .pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string())
+    Ok(reply_of(&data))
 }
 
 /// A summary service's answer that was no success: its status and body as sent.
