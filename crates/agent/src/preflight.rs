@@ -1589,7 +1589,7 @@ pub(crate) fn redact_for_model(task: &str) -> String {
 }
 
 const BIRTH_KEYS: &[&str] = &[
-    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "생일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
+    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "誕生日", "생일", "생년월일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
 ];
 const ADDR_KEYS: &[&str] = &[
     "地址", "住址", "住在", "送到", "address", "住所", "주소", "dirección", "adresse", "endereço", "عنوان", "адрес", "ที่อยู่", "पता", "địa chỉ", "alamat",
@@ -1868,7 +1868,7 @@ fn skip_connectors(s: &str) -> usize {
         if rest.is_empty() {
             break;
         }
-        let ws = rest.chars().take_while(|c| c.is_whitespace() || matches!(c, ':' | '：' | '是' | '為' | '为')).map(char::len_utf8).sum::<usize>();
+        let ws = rest.chars().take_while(|c| c.is_whitespace() || matches!(c, ':' | '：' | '是' | '為' | '为' | 'は' | 'が' | '은' | '는')).map(char::len_utf8).sum::<usize>();
         if ws > 0 {
             n += ws;
             continue;
@@ -1961,7 +1961,7 @@ fn date_body_len(body: &str) -> usize {
         }
         run = 0;
         run_len = 0;
-        if matches!(c, '年' | '月' | '日' | '号' | '號') {
+        if matches!(c, '年' | '月' | '日' | '号' | '號' | '년' | '월' | '일') {
             cjk = true;
             ci += 1;
             continue;

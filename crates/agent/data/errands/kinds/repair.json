@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "place": "repair",
+  "actions": {
+    "reschedule": {},
+    "cancel": {},
+    "ask": {},
+    "report": {"add": [{"id": "vehicle_plate", "role": "give", "need": "if_asked"}]}
+  }
+}

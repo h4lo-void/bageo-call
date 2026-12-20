@@ -95,7 +95,7 @@ mod tests {
         pack.selftest().unwrap();
         let head = pack.get(ITEMS_TABLE, ITEMS_HEAD).unwrap().unwrap();
         assert!(matches!(head.field("schema").unwrap().unwrap(), ValueRef::Int(i) if i == 1));
-        assert!(matches!(head.field("version").unwrap().unwrap(), ValueRef::Int(i) if i == 2026122001));
+        assert!(matches!(head.field("version").unwrap().unwrap(), ValueRef::Int(i) if i == 2026122002));
         let time = pack.get(ITEMS_TABLE, "time").unwrap().unwrap();
         assert!(matches!(time.field("type").unwrap().unwrap(), ValueRef::Str("datetime")));
         assert!(matches!(time.field("share").unwrap().unwrap(), ValueRef::Str("normal")));

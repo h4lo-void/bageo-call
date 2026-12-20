@@ -4865,7 +4865,7 @@ async fn quick_action_run(
         }
     }
     if method != axum::http::Method::POST {
-        let w = crate::control::words::words(lang);
+        let w = crate::control::words::for_lang(lang);
         let p = crate::locale::words(lang);
         let name = q.name.as_deref().unwrap_or("").trim();
         let detail = match op {
@@ -4949,7 +4949,7 @@ async fn quick_action_run(
             }
         }
     }
-    let w = crate::control::words::words(lang);
+    let w = crate::control::words::for_lang(lang);
     let rt = state.settings_store.snapshot();
     match op {
         "confirm_task" | "ignore_task" => {

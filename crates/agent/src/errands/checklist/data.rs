@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn checklist_data_restaurant_book_merges() {
         let r = book();
-        assert_eq!(r.version, 2026122001);
+        assert_eq!(r.version, 2026122002);
         assert_eq!(r.spec.place, "restaurant");
         let time = item(&r, "time");
         assert_eq!(time.role, Role::Request);
@@ -449,6 +449,42 @@ mod tests {
     }
 
     #[test]
+    fn checklist_data_batch_b_kinds_resolve() {
+        let places = [
+            ("hotel", &["book", "reschedule", "cancel", "ask"][..]),
+            ("transport", &["book", "reschedule", "cancel", "ask"][..]),
+            ("home_service", &["book", "reschedule", "cancel", "ask"][..]),
+            ("repair", &["reschedule", "cancel", "ask", "report"][..]),
+        ];
+        for (place, actions) in places {
+            for action in actions {
+                let r = spec(SpecId { place, action }).unwrap_or_else(|| panic!("{place}.{action}"));
+                assert!(!r.items.is_empty(), "{place}.{action}");
+            }
+        }
+        let hotel = spec(SpecId { place: "hotel", action: "book" }).unwrap();
+        assert!(hotel.items.iter().all(|i| i.id != "time"));
+        let checkin = item(&hotel, "checkin_out");
+        assert_eq!((checkin.role, checkin.need, checkin.order, checkin.ty), (Role::Request, Need::BeforeDial, 1, ValueType::CheckinOut));
+        assert_eq!(item(&hotel, "guests").role, Role::Request);
+        assert!(hotel.done.accept.iter().any(|g| g == &["guests".to_string()]));
+        let ride = spec(SpecId { place: "transport", action: "book" }).unwrap();
+        assert_eq!(item(&ride, "pickup_place").order, 2);
+        assert_eq!(item(&ride, "dropoff_place").order, 3);
+        let home = spec(SpecId { place: "home_service", action: "book" }).unwrap();
+        let address = item(&home, "address");
+        assert_eq!((address.need, address.order, address.share), (Need::BeforeDial, 3, Share::EachTime));
+        assert_eq!(item(&home, "floor_elevator").need, Need::IfAsked);
+        let report = spec(SpecId { place: "repair", action: "report" }).unwrap();
+        assert_eq!(item(&report, "vehicle_plate").need, Need::IfAsked);
+        assert!(report.done.accept.iter().any(|g| g == &["item".to_string()]));
+        assert!(report.done.accept.iter().any(|g| g == &["time".to_string()]));
+        assert_eq!(report.done.or_heard, ["next_step".to_string()]);
+        assert!(report.done.calendar);
+        assert!(spec(SpecId { place: "hotel", action: "order" }).is_none());
+    }
+
+    #[test]
     fn checklist_data_places_match_types_and_old_codes_are_kept() {
         assert_eq!(errand_spec::PLACES, crate::place_habits::TYPES);
         let mut codes: std::collections::BTreeSet<&str> =
@@ -488,5 +524,84 @@ mod tests {
         assert!(matches!(address.field("share").unwrap().unwrap(), ValueRef::Str("each_time")));
         let birth = pack.get(ITEMS_TABLE, "birth_date").unwrap().unwrap();
         assert!(matches!(birth.field("type").unwrap().unwrap(), ValueRef::Str("date")));
+        let idn = pack.get(ITEMS_TABLE, "id_number").unwrap().unwrap();
+        assert!(matches!(idn.field("share").unwrap().unwrap(), ValueRef::Str("each_time")));
+        assert!(matches!(idn.field("type").unwrap().unwrap(), ValueRef::Str("ref")));
+    }
+
+    /// The eight action templates stay in the pack. These five places' actions
+    /// (restaurant's four, plus clinic, beauty, pet and activity) all resolve.
+    /// Places not shipped yet do not. `DEFAULT_SPECS` stays empty.
+    #[test]
+    fn checklist_data_shipped_kinds_resolve() {
+        let want = [
+            "restaurant.book",
+            "restaurant.reschedule",
+            "restaurant.cancel",
+            "restaurant.ask",
+            "clinic.book",
+            "clinic.reschedule",
+            "clinic.cancel",
+            "clinic.ask",
+            "beauty.book",
+            "beauty.reschedule",
+            "beauty.cancel",
+            "beauty.ask",
+            "pet.book",
+            "pet.reschedule",
+            "pet.cancel",
+            "pet.ask",
+            "activity.book",
+            "activity.reschedule",
+            "activity.cancel",
+            "activity.ask",
+        ];
+        let mut got = Vec::new();
+        for code in want {
+            let (place, action) = code.split_once('.').unwrap();
+            let r = spec(SpecId { place, action }).unwrap_or_else(|| panic!("{code}"));
+            assert!(!r.items.is_empty(), "{code}");
+            assert_eq!(r.version, 2026122002, "{code}");
+            got.push(code);
+        }
+        assert_eq!(got, want);
+        assert_eq!(errand_spec::ACTIONS.len(), 8);
+        assert!(DEFAULT_SPECS.is_empty());
+
+        let clinic = spec(SpecId { place: "clinic", action: "book" }).unwrap();
+        assert_eq!(
+            (item(&clinic, "item").role, item(&clinic, "item").need, item(&clinic, "item").order),
+            (Role::Request, Need::BeforeDial, 2)
+        );
+        assert_eq!(item(&clinic, "visit_type").order, 3);
+        let whom = item(&clinic, "for_whom");
+        assert_eq!((whom.role, whom.need, whom.order, whom.ty), (Role::Give, Need::BeforeDial, 4, ValueType::Text));
+        assert_eq!(item(&clinic, "name").order, 5);
+        assert_eq!(item(&clinic, "phone").order, 6);
+        assert!(clinic.done.accept.iter().any(|g| g == &["item".to_string()]));
+        let requests = clinic.items.iter().filter(|i| i.role == Role::Request && i.need == Need::BeforeDial).count();
+        assert!(requests <= 3, "{requests}");
+        for action in ["book", "reschedule", "cancel"] {
+            let r = spec(SpecId { place: "clinic", action }).unwrap();
+            let idn = item(&r, "id_number");
+            assert_eq!((idn.role, idn.need, idn.share, idn.ty), (Role::Give, Need::IfAsked, Share::EachTime, ValueType::Ref));
+        }
+        let ask = spec(SpecId { place: "clinic", action: "ask" }).unwrap();
+        assert!(ask.items.iter().all(|i| i.id != "id_number"));
+        for place in ["restaurant", "beauty", "pet", "activity"] {
+            for action in ["book", "reschedule", "cancel", "ask"] {
+                let r = spec(SpecId { place, action }).unwrap();
+                assert!(r.items.iter().all(|i| i.id != "id_number"), "{place}.{action}");
+            }
+        }
+        let beauty = spec(SpecId { place: "beauty", action: "book" }).unwrap();
+        assert_eq!(item(&beauty, "item").order, 2);
+        assert!(beauty.done.accept.iter().any(|g| g == &["item".to_string()]));
+        let pet = spec(SpecId { place: "pet", action: "book" }).unwrap();
+        assert_eq!((item(&pet, "item").order, item(&pet, "pet_detail").order), (2, 3));
+        assert_eq!(item(&pet, "pet_detail").role, Role::Give);
+        let activity = spec(SpecId { place: "activity", action: "book" }).unwrap();
+        assert_eq!(item(&activity, "party").order, 3);
+        assert!(activity.done.accept.iter().any(|g| g == &["party".to_string()]));
     }
 }
