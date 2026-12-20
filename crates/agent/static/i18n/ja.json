@@ -1774,6 +1774,19 @@
     "m_nset_fwd_on": "通知をチャットにも送る",
     "m_nset_fwd_h": "Telegram、Discord、Webhook など。端末の通知には影響しません。",
     "m_nset_sv_perm_off": "許可がオフ",
-    "m_nset_sv_count": "{n} 件オン"
+    "m_nset_sv_count": "{n} 件オン",
+    "er_pre_more": "ほかの情報",
+    "er_pre_other": "その他",
+    "er_pre_time": "時間を選ぶ",
+    "er_pre_pop_t": "この1件に足しますか？",
+    "er_pre_pop_b": "空欄なら、聞かれたときにもう一度聞きます。",
+    "er_pre_pop_skip": "入れない",
+    "er_pre_pop_ok": "足す",
+    "er_pre_ref": "予約番号",
+    "er_pre_orig": "元の時間",
+    "er_err_bad_spec": "この種類はまだ使えません。選び直すか、書き直してください。",
+    "er_err_spec_mismatch": "内容と選んだ種類が違います。選び直してください。",
+    "er_err_need_reference": "キャンセルや変更には、予約番号か元の時間が必要です。足してください。",
+    "er_err_need_ampm": "時間を一つ選んでください。"
   }
 }

@@ -1774,6 +1774,19 @@
     "m_nset_fwd_on": "Enviar avisos también a chats",
     "m_nset_fwd_h": "Telegram, Discord, Webhook… No afecta a los avisos del móvil.",
     "m_nset_sv_perm_off": "Permiso desactivado",
-    "m_nset_sv_count": "{n} activados"
+    "m_nset_sv_count": "{n} activados",
+    "er_pre_more": "Más datos",
+    "er_pre_other": "Otro",
+    "er_pre_time": "Elige una hora",
+    "er_pre_pop_t": "¿Los añades a esta llamada?",
+    "er_pre_pop_b": "Si los omites, te preguntamos si los piden.",
+    "er_pre_pop_skip": "Omitir",
+    "er_pre_pop_ok": "Añadir",
+    "er_pre_ref": "Número de reserva",
+    "er_pre_orig": "Hora original",
+    "er_err_bad_spec": "Este tipo aún no está. Elige otro o escríbelo de nuevo.",
+    "er_err_spec_mismatch": "No coincide con lo que elegiste. Elige de nuevo.",
+    "er_err_need_reference": "Para cancelar o cambiar la hora, añade el número de reserva o la hora original.",
+    "er_err_need_ampm": "Elige una hora."
   }
 }

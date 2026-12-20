@@ -1774,6 +1774,19 @@
     "m_nset_fwd_on": "알림을 채팅으로도 보내기",
     "m_nset_fwd_h": "Telegram, Discord, Webhook 등. 휴대폰 알림에는 영향이 없습니다.",
     "m_nset_sv_perm_off": "권한 꺼짐",
-    "m_nset_sv_count": "{n}개 켜짐"
+    "m_nset_sv_count": "{n}개 켜짐",
+    "er_pre_more": "더 적을 내용",
+    "er_pre_other": "기타",
+    "er_pre_time": "시간 고르기",
+    "er_pre_pop_t": "이번 통화에 넣을까요?",
+    "er_pre_pop_b": "비우면, 상대가 물을 때 다시 물어봅니다.",
+    "er_pre_pop_skip": "넣지 않기",
+    "er_pre_pop_ok": "넣기",
+    "er_pre_ref": "예약 번호",
+    "er_pre_orig": "원래 시간",
+    "er_err_bad_spec": "이 종류는 아직 쓸 수 없어요. 다시 고르거나 다시 쓰세요.",
+    "er_err_spec_mismatch": "내용이 고른 종류와 달라요. 다시 고르세요.",
+    "er_err_need_reference": "취소나 시간 변경은 예약 번호나 원래 시간이 필요해요. 적어 주세요.",
+    "er_err_need_ampm": "시간을 하나 고르세요."
   }
 }

@@ -1774,6 +1774,19 @@
     "m_nset_fwd_on": "把通知傳到聊天室",
     "m_nset_fwd_h": "Telegram、Discord、Webhook 等。不影響手機通知。",
     "m_nset_sv_perm_off": "權限已關閉",
-    "m_nset_sv_count": "{n} 項開啟"
+    "m_nset_sv_count": "{n} 項開啟",
+    "er_pre_more": "更多資訊",
+    "er_pre_other": "其他",
+    "er_pre_time": "選一個時間",
+    "er_pre_pop_t": "這一筆要帶嗎？",
+    "er_pre_pop_b": "不填的話，對方問到再問你。",
+    "er_pre_pop_skip": "略過",
+    "er_pre_pop_ok": "帶上",
+    "er_pre_ref": "訂位編號",
+    "er_pre_orig": "原本的時間",
+    "er_err_bad_spec": "這類還不能用，請改選或重寫。",
+    "er_err_spec_mismatch": "和選的不一樣，請改選。",
+    "er_err_need_reference": "取消或改時間要有訂位編號或原本的時間，請補上。",
+    "er_err_need_ampm": "請先選一個時間。"
   }
 }

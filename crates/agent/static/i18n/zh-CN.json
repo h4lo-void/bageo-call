@@ -1774,6 +1774,19 @@
     "m_nset_fwd_on": "把通知发到聊天室",
     "m_nset_fwd_h": "Telegram、Discord、Webhook 等。不影响手机通知。",
     "m_nset_sv_perm_off": "权限已关闭",
-    "m_nset_sv_count": "{n} 项开启"
+    "m_nset_sv_count": "{n} 项开启",
+    "er_pre_more": "更多信息",
+    "er_pre_other": "其他",
+    "er_pre_time": "选一个时间",
+    "er_pre_pop_t": "这一笔要带吗？",
+    "er_pre_pop_b": "不填的话，对方问到再问你。",
+    "er_pre_pop_skip": "略过",
+    "er_pre_pop_ok": "带上",
+    "er_pre_ref": "订位编号",
+    "er_pre_orig": "原来的时间",
+    "er_err_bad_spec": "这类还不能用，请改选或重写。",
+    "er_err_spec_mismatch": "和选的不一样，请改选。",
+    "er_err_need_reference": "取消或改时间要有订位编号或原来的时间，请补上。",
+    "er_err_need_ampm": "请先选一个时间。"
   }
 }
