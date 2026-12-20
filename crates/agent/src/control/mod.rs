@@ -979,6 +979,11 @@ impl Controller {
         self.state.settings_store.snapshot()
     }
 
+    /// The errands ([crate::mcp]'s list adds where each one's checklist stands).
+    pub fn errand_store(&self) -> &errands::ErrandStore {
+        &self.state.errands
+    }
+
     /// Messages the agent starts (the AI's questions during a call).
     pub fn subscribe(&self) -> broadcast::Receiver<Push> {
         self.pushes.subscribe()

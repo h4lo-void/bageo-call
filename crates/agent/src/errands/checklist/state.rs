@@ -522,6 +522,46 @@ impl Checklist {
         private_values(&self.items)
     }
 
+    /// `text` as a model may read it (plan §14.0 question 4): the owner's
+    /// address, birth date, document number and phone number, and any value
+    /// given only for this errand, masked where written as given (a number
+    /// also with spaces or dashes in it); a line that still carries one in
+    /// another form (a date said another way) is masked whole.
+    pub(super) fn redact_for_model(&self, text: &str) -> String {
+        const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
+        let hidden: Vec<ItemState> = self
+            .items
+            .iter()
+            .filter(|i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
+            .map(|i| ItemState { share: Share::EachTime, ..i.clone() })
+            .collect();
+        let private = private_values(&hidden);
+        if private.is_empty() {
+            return text.to_string();
+        }
+        let raws: Vec<&str> = hidden
+            .iter()
+            .filter_map(|i| i.owner.as_ref())
+            .flat_map(|v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)))
+            .map(str::trim)
+            .filter(|s| s.chars().count() >= 2)
+            .collect();
+        text.lines()
+            .map(|line| {
+                let mut out = line.to_string();
+                for raw in &raws {
+                    out = replace_folded_case(&out, raw);
+                    let digits: String = raw.chars().filter_map(super::parse::digit).filter_map(|d| char::from_digit(d, 10)).collect();
+                    if digits.len() >= 4 {
+                        out = mask_digit_runs(&out, &digits);
+                    }
+                }
+                if carries_private(&out, &private) { super::outcome::MASK.to_string() } else { out }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Their value, words and line on `id`, without any of this errand's
     /// [Checklist::private_values] in them: a quote that carries one is not
     /// kept, nor is the value's text or norm that does (plan §14.0).
@@ -613,17 +653,21 @@ impl Checklist {
     pub fn on_restart(&mut self) {}
 
     /// An errand that is over (done, failed, cancelled, restarted) keeps no
-    /// document number, in this attempt, in an earlier one or in a report;
-    /// an earlier attempt keeps no value of a detail given only for this errand.
+    /// value of a detail given only for this errand (a document number, a
+    /// birth date, an address: plan §14.0 question 4), in this attempt, in
+    /// an earlier one or in a report.
     pub fn seal(&mut self) {
         let private = self.private_values();
         scrub_items(&mut self.items, &private);
-        if let Some(item) = self.item_mut("id_number") {
-            item.clear_owner();
-            item.mask_values();
+        let once: Vec<String> = self.items.iter().filter(|i| self.private_item(&i.id)).map(|i| i.id.clone()).collect();
+        for id in &once {
+            if let Some(item) = self.item_mut(id) {
+                item.clear_owner();
+                item.mask_values();
+            }
         }
         for note in &mut self.notes {
-            let private_item = note.item == "id_number";
+            let private_item = note.item == "id_number" || once.contains(&note.item);
             redact_note(note, &private, private_item);
         }
         for past in &mut self.past {
@@ -864,6 +908,62 @@ fn carries_private(text: &str, private: &[Private]) -> bool {
         })
     };
     private.iter().any(|p| if p.whole { whole(&p.folded) } else { folded.contains(&p.folded) })
+}
+
+/// `text` with every `raw` in it, in any case, masked.
+fn replace_folded_case(text: &str, raw: &str) -> String {
+    let low = text.to_lowercase();
+    let want = raw.to_lowercase();
+    // Lower-casing kept every byte offset: the match is at the same place in `text`.
+    if want.is_empty() || low.len() != text.len() || !low.contains(&want) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(i) = low[at..].find(&want) {
+        let start = at + i;
+        let (Some(before), true) = (text.get(at..start), text.is_char_boundary(start + want.len())) else {
+            // Offsets moved after all: left whole, for the line check after it.
+            return text.to_string();
+        };
+        out.push_str(before);
+        out.push_str(super::outcome::MASK);
+        at = start + want.len();
+    }
+    out.push_str(text.get(at..).unwrap_or(""));
+    out
+}
+
+/// `text` with every run of digits (spaces, dashes, dots, brackets and a
+/// plus between them) whose digits hold `digits` masked.
+fn mask_digit_runs(text: &str, digits: &str) -> String {
+    const JOINS: &[char] = &[' ', '-', '.', '(', ')', '+', '\u{3000}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{FF0D}'];
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |c: char| super::parse::digit(c).filter(|d| *d < 10);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if digit(chars[i]).is_none() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let (mut j, mut end, mut seen) = (i, i, String::new());
+        while j < chars.len() && (digit(chars[j]).is_some() || JOINS.contains(&chars[j])) {
+            if let Some(d) = digit(chars[j]) {
+                seen.extend(char::from_digit(d, 10));
+                end = j + 1;
+            }
+            j += 1;
+        }
+        if seen.contains(digits) {
+            out.push_str(super::outcome::MASK);
+        } else {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    out
 }
 
 fn redact_value(value: &mut Val, private: &[Private]) {
@@ -1208,6 +1308,46 @@ mod tests {
         assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
         assert!(c.item("id_number").unwrap().owner.is_none());
         assert!(c.past[0].items.iter().all(|i| !matches!(i.id.as_str(), "birth_date" | "id_number") || (i.owner.is_none() && i.theirs.is_none())));
+    }
+
+    /// plan §14.0 question 4: a birth date or an address is for this errand
+    /// only, like a document number: an errand that is over keeps none of
+    /// them, nor a report that names one. A normal value stays.
+    #[test]
+    fn checklist_outcome_seal_clears_birth_date_and_address_too() {
+        let mut c = clinic_with_private();
+        c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+        c.item_mut("address").unwrap().set_owner(val("SYNTH-ADDR-9K2 Road 1", json!("SYNTH-ADDR-9K2 Road 1")), "answers");
+        c.notes.push(Note { attempt: 1, item: "birth_date".into(), event: "i_gave".into(), value: "SYNTH".into(), ..Note::default() });
+        let before = serde_json::to_string(&c).unwrap();
+        assert!(before.contains("1990-01-02") && before.contains("SYNTH-ADDR-9K2"), "the control: {before}");
+        c.seal();
+        let saved = serde_json::to_string(&c).unwrap();
+        for secret in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!saved.contains(secret), "{secret}: {saved}");
+        }
+        assert!(c.item("birth_date").unwrap().owner.is_none() && c.item("address").unwrap().owner.is_none());
+        assert_eq!(c.item("name").unwrap().owner.as_ref().map(|v| v.text.as_str()), Some("Wang"));
+    }
+
+    /// What a model reads keeps none of the owner's address, birth date,
+    /// document number or phone number, written as given, in another case,
+    /// with dashes or spaces, or (a date) said another way.
+    #[test]
+    fn checklist_review_redacts_private_values_for_the_model() {
+        let mut c = clinic_with_private();
+        c.items.push(ItemState { id: "address".into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+        c.item_mut("address").unwrap().set_owner(val("SYNTH-ADDR-9K2 Road 1", json!("SYNTH-ADDR-9K2 Road 1")), "answers");
+        c.items.push(ItemState { id: "phone".into(), role: Role::Give, share: Share::Normal, ty: ValueType::Phone, ..ItemState::default() });
+        c.item_mut("phone").unwrap().set_owner(val("0912-000-111", json!("0912000111")), "answers");
+        let text = "AI: The number is 0912 000 111, id synth-id-9k2.\nOther side: Born May 2, 1990? No, 1990年1月2日 right\nAI: Address SYNTH-ADDR-9K2 Road 1\nOther side: OK, 7 pm for two is fine.";
+        let out = c.redact_for_model(text);
+        for secret in ["0912", "000 111", "SYNTH-ID-9K2", "synth-id-9k2", "1990", "SYNTH-ADDR-9K2"] {
+            assert!(!out.contains(secret), "{secret}: {out}");
+        }
+        assert!(out.contains("OK, 7 pm for two is fine."), "{out}");
+        assert!(out.contains("The number is"), "a line keeps what is not private: {out}");
+        assert_eq!(out.lines().count(), 4);
     }
 
     #[test]

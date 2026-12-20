@@ -9878,7 +9878,15 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
-                errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
+                // On a checklist the result is worked out after the summary:
+                // its "to do" line says what the result says (plan §6.2).
+                if let Some(todo) = errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await {
+                    let p = locale::notify_words();
+                    let set = calls.update_notes(&call_id, |n| errands::checklist::set_todo_line(&mut n.summary, &p.s_todo, &p.sep, &todo)).await;
+                    if let Err(e) = set {
+                        warn!("errand call summary: to-do line not saved id={call_id}: {e:#}");
+                    }
+                }
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }

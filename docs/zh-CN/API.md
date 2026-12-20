@@ -257,6 +257,8 @@ curl -s -H "Authorization: Bearer 你的密码" \
 
 `call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算；用对方所在时区的时间判断，时区不明时用该号码国家最西边的时区）。
 
+走清单的代打，结果（`outcome`）按对方确认了什么来定。`done` 会再请摘要模型看一次，看不出对方明确、无条件答应就改成 `need_owner`；模型没回应就维持原结果。这时 `result` 另有 `checklist_lines` 和 `warnings`，空的就不出现。每一行是 `{item, label, value, status, state}`，`status` 是 `confirmed`、`heard`、`unconfirmed`、`missing`、`decide`、`not_talked`、`declined`、`refused` 其中之一；只给这一通用的值会遮起来。`warnings` 是 `code:item`（`ai_number`、`ai_answered`、`ai_out_of_range`、`role_swap`），不含值。MCP 的 `list_errands` 会给这种代打多加 `checklist`，只有 `{item, status}`。
+
 通话中 AI 可以问主人（`ask_owner`）。你开着这笔代打的即时画面（最近 6 秒内有读取），问题才出现在控制台；开了可下指令的聊天室，也会送到那里。有一边问到了才等，最多 40 秒，一通最多 5 次。两边都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
 
 ### 用脚本测试代打
