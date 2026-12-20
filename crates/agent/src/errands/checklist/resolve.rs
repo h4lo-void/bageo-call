@@ -254,7 +254,7 @@ fn has_any(low: &str, words: &[&str]) -> bool {
 
 fn in_list(code: &str, allowed: &[&str]) -> Option<SpecId> {
     let code = code.trim();
-    if !allowed.iter().any(|s| *s == code) {
+    if !allowed.contains(&code) {
         return None;
     }
     let (place, action) = code.split_once('.')?;
