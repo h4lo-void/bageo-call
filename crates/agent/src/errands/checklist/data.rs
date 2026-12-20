@@ -36,7 +36,8 @@ pub struct SpecItem {
 }
 
 /// When the spec counts as done.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DoneRule {
     pub accept: Vec<Vec<String>>,
     pub heard: Vec<String>,
@@ -157,6 +158,20 @@ pub fn spec(id: SpecId) -> Option<Resolved> {
         return None;
     };
     Some(Resolved { spec: id, version: tables.version, items, done: map_done(done) })
+}
+
+/// How an item id is parsed, from the items table. None when the pack has no such id.
+pub fn value_type(id: &str) -> Option<ValueType> {
+    let tables = TABLES.as_ref()?;
+    ValueType::parse(&tables.items.get(id)?.ty)
+}
+
+/// Item ids whose saved value may be said only for the errand it was given on.
+pub fn each_time_ids() -> Vec<String> {
+    let Some(tables) = TABLES.as_ref() else {
+        return Vec::new();
+    };
+    tables.items.iter().filter(|(_, bits)| bits.share == "each_time").map(|(id, _)| id.clone()).collect()
 }
 
 /// Whether `id` is switched on. An empty setting uses [DEFAULT_SPECS]. `off`

@@ -20,7 +20,8 @@
 //! numbers are read too. A choice confirms only when they settle on that one
 //! choice and it is inside what the owner gave; the value kept is the one they
 //! settled on. A plan outside what the owner gave that they take is heard,
-//! with an `ai_out_of_range` warning. A relative day ("後天") is counted from
+//! with an `ai_out_of_range` warning. A relative day ("後天") said on the call
+//! is counted from the day the call went out (`call_at`), else from
 //! `owner_frozen_at` (or the owner's own "明天"); with no today to count from
 //! it is not settled.
 //!
@@ -768,6 +769,12 @@ fn owner_day(item: &ItemState) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()
 }
 
+/// The destination's today on this attempt's call ([Checklist::call_at]):
+/// "今天" and "明天" said on the call count from it. None before it dials.
+fn call_day(c: &Checklist) -> Option<NaiveDate> {
+    chrono::DateTime::parse_from_rfc3339(c.call_at.trim()).ok().map(|t| t.date_naive())
+}
+
 /// The destination's today when the owner's values were frozen: from
 /// `owner_frozen_at`, or from the owner's own words ("明天 19:00" kept as the
 /// 16th was said on the 15th).
@@ -1233,7 +1240,9 @@ impl Walk {
             other,
             commit,
             agreed,
-            today: today_of(c, lang),
+            // The words of the call are read with the day it went out; the
+            // owner's values were already made absolute when they were frozen.
+            today: call_day(c).or_else(|| today_of(c, lang)),
             day,
             refs,
         }
@@ -1824,6 +1833,26 @@ mod tests {
         let mut c = book();
         run(&mut c, &[ai(proposal), them(reply)], lang);
         c
+    }
+
+    /// Made on the 15th for the 16th at 19:00, called on the 16th: their
+    /// "今天" is the 16th, their "明天" the 17th.
+    #[test]
+    fn checklist_evidence_a_call_the_next_day_reads_their_today_from_the_call() {
+        let called = |c: &mut Checklist| c.set_call_at("2026-12-16T10:00:00+08:00");
+        let mut c = book();
+        called(&mut c);
+        run(&mut c, &[ai("今天晚上七點兩位，麻煩幫我訂位"), them("好，沒問題，請問貴姓？")], zh());
+        assert_eq!(st(&c, "accepted"), State::Confirmed);
+        assert_eq!(st(&c, "time"), State::Confirmed);
+        assert_eq!(c.item("time").unwrap().theirs.as_ref().unwrap().norm["local"], "2026-12-16T19:00");
+        let mut c = book();
+        called(&mut c);
+        run(&mut c, &[ai("明天晚上七點兩位，麻煩幫我訂位"), them("好，沒問題，請問貴姓？")], zh());
+        assert_ne!(st(&c, "time"), State::Confirmed, "the 17th is not the owner's 16th");
+        // Not dialed yet: the day it was made stands, as before.
+        let c = agreed("明天晚上七點兩位，麻煩幫我訂位", "好，沒問題，請問貴姓？", zh());
+        assert_eq!(st(&c, "time"), State::Confirmed);
     }
 
     #[test]

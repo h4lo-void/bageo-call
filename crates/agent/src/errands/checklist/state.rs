@@ -116,7 +116,7 @@ impl<'de> Deserialize<'de> for State {
 }
 
 /// One item of the checklist of one attempt.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ItemState {
     pub id: String,
@@ -227,6 +227,78 @@ impl ItemState {
         self.quote = crate::errands::take_graphemes(quote.trim(), QUOTE_MAX);
         self.quote_seq = seq;
     }
+
+    /// A new attempt starts. What the last call heard, the question it sent
+    /// the owner and whether that went unanswered go; so does "the AI said
+    /// it". The owner's values stay.
+    fn begin_attempt(&mut self) {
+        self.reset_evidence();
+        self.qid.clear();
+        self.unanswered = false;
+        self.at.clear();
+        if matches!(self.state, State::Asked | State::Told) {
+            self.state = match (self.role, self.owner.is_some()) {
+                (Role::Give, true) => State::Given,
+                (Role::Decide, true) => State::Decided,
+                _ => State::Open,
+            };
+        }
+    }
+
+    /// The owner's value, theirs and their words, gone. Kept in an earlier
+    /// attempt for an item that may be said only this once.
+    fn mask_values(&mut self) {
+        self.owner = None;
+        self.range = None;
+        self.theirs = None;
+        self.quote.clear();
+        self.quote_seq = 0;
+    }
+
+    /// Drop the owner's value. Used when a value may be said only this once.
+    pub fn clear_owner(&mut self) {
+        self.owner = None;
+        self.owner_from.clear();
+        self.range = None;
+        if matches!(self.state, State::Given | State::Decided | State::Told) {
+            self.state = State::Open;
+        }
+    }
+}
+
+impl std::fmt::Debug for ItemState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hide = matches!(self.id.as_str(), "address" | "birth_date" | "id_number");
+        f.debug_struct("ItemState")
+            .field("id", &self.id)
+            .field("role", &self.role)
+            .field("need", &self.need)
+            .field("share", &self.share)
+            .field("ty", &self.ty)
+            .field("owner", &redacted(hide, &self.owner))
+            .field("owner_from", &self.owner_from)
+            .field("range", &redacted(hide, &self.range))
+            .field("theirs", &redacted(hide, &self.theirs))
+            .field("quote", &redacted_text(hide, &self.quote))
+            .field("quote_seq", &self.quote_seq)
+            .field("state", &self.state)
+            .field("qid", &self.qid)
+            .field("unanswered", &self.unanswered)
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+fn redacted(hide: bool, val: &Option<Val>) -> String {
+    match (hide, val) {
+        (true, Some(_)) => "set".into(),
+        (_, Some(v)) => format!("{v:?}"),
+        (_, None) => "None".into(),
+    }
+}
+
+fn redacted_text(hide: bool, text: &str) -> String {
+    if hide && !text.is_empty() { "set".into() } else { text.to_string() }
 }
 
 /// Graphemes of their words kept with an item.
@@ -265,17 +337,23 @@ pub struct Note {
     pub their_words: String,
 }
 
-/// An earlier attempt's items, kept when a new attempt starts.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// An earlier attempt's items, kept when a new attempt starts. A detail
+/// given only for this errand ([Checklist::private_item]) is kept without
+/// its value, theirs or their words.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AttemptSummary {
     pub attempt: u32,
     pub items: Vec<ItemState>,
     pub warnings: Vec<Warning>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<Blocked>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub call_at: String,
 }
 
 /// The checklist of one errand, frozen when it is made.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Checklist {
     pub schema: u32,
@@ -290,6 +368,11 @@ pub struct Checklist {
     /// When the owner's values were frozen, RFC 3339 in the destination's
     /// clock: the today a relative day ("明天", "後天") is counted from.
     pub owner_frozen_at: String,
+    /// When this attempt's call went out, RFC 3339 in the destination's
+    /// clock: the today their "今天" and "明天" are counted from. Empty until
+    /// it dials ([Checklist::set_call_at]); then `owner_frozen_at` is used.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub call_at: String,
     pub attempt: u32,
     pub items: Vec<ItemState>,
     pub blocked: Vec<Blocked>,
@@ -309,6 +392,7 @@ impl Default for Checklist {
             overlay_derived: false,
             done: empty_done(),
             owner_frozen_at: String::new(),
+            call_at: String::new(),
             attempt: 0,
             items: Vec::new(),
             blocked: Vec::new(),
@@ -401,6 +485,90 @@ impl Checklist {
             self.warnings.push(Warning { code: code.to_string(), item: item.to_string() });
         }
     }
+
+    /// The time this attempt's call went out, RFC 3339 in the destination's
+    /// clock. The errand's dial sets it each time it places a call (the
+    /// first, a redial, "call again"); a caller that places the call another
+    /// way (E1-5) sets it the same way before the call's words are read.
+    pub fn set_call_at(&mut self, at: &str) {
+        self.call_at = at.trim().to_string();
+    }
+
+    /// A grab redial that nobody answered. A new attempt, no dialogue to carry.
+    /// A value that may be said only this once is dropped, so the next try asks again.
+    pub fn begin_redial(&mut self) {
+        self.next_attempt();
+    }
+
+    /// The owner's "call again". Owner values of a normal share stay. A value
+    /// that may be said only this once does not. The other side's last value
+    /// stays in [Checklist::past], not as this attempt's confirmation.
+    pub fn begin_retry(&mut self) {
+        self.next_attempt();
+    }
+
+    /// The attempt so far goes to [Checklist::past]; its warnings, refused
+    /// details, questions to the owner and call time do not stay on the new
+    /// one. The new attempt's call time is set when it dials.
+    fn next_attempt(&mut self) {
+        self.archive_attempt();
+        for item in &mut self.items {
+            item.begin_attempt();
+            if item.share == Share::EachTime {
+                item.clear_owner();
+            }
+        }
+        self.warnings.clear();
+        self.blocked.clear();
+        self.call_at.clear();
+    }
+
+    /// plan_final.md §3.9 line 416: a restart that lacks this attempt's full
+    /// evidence leaves `heard` as `heard` and does not promote it. The plan
+    /// does not demote `confirmed`, so nothing here rewrites item states.
+    pub fn on_restart(&mut self) {}
+
+    /// An errand that is over (done, failed, cancelled, restarted) keeps no
+    /// document number, in this attempt, in an earlier one or in a report;
+    /// an earlier attempt keeps no value of a detail given only for this errand.
+    pub fn seal(&mut self) {
+        if let Some(item) = self.item_mut("id_number") {
+            item.clear_owner();
+            item.mask_values();
+        }
+        for note in &mut self.notes {
+            if note.item == "id_number" {
+                note.value.clear();
+                note.norm.clear();
+                note.their_words.clear();
+            }
+        }
+        for past in &mut self.past {
+            for item in &mut past.items {
+                if item.id == "id_number" || item.share == Share::EachTime {
+                    item.mask_values();
+                }
+            }
+        }
+    }
+
+    fn archive_attempt(&mut self) {
+        let mut items = self.items.clone();
+        for item in &mut items {
+            if self.private_item(&item.id) {
+                item.mask_values();
+            }
+        }
+        self.past.push(AttemptSummary {
+            attempt: self.attempt,
+            items,
+            warnings: std::mem::take(&mut self.warnings),
+            blocked: std::mem::take(&mut self.blocked),
+            call_at: std::mem::take(&mut self.call_at),
+        });
+        self.attempt = self.attempt.saturating_add(1);
+        self.notes.clear();
+    }
 }
 
 fn fold_private(s: &str) -> String {
@@ -427,7 +595,7 @@ fn need_str(n: Need) -> &'static str {
     }
 }
 
-fn type_str(t: ValueType) -> &'static str {
+pub(super) fn type_str(t: ValueType) -> &'static str {
     match t {
         ValueType::Date => "date",
         ValueType::Time => "time",
@@ -674,6 +842,83 @@ mod tests {
         assert!(c.keep_note(Note { attempt: 1, item: "booking_ref".into(), event: "they_said".into(), ..Note::default() }));
         assert!(!c.keep_note(Note { attempt: 2, item: "booking_ref".into(), event: "they_said".into(), ..Note::default() }));
         assert_eq!(c.notes.len(), 1);
+    }
+
+    fn clinic() -> Checklist {
+        Checklist::from_spec(&super::super::spec(super::super::SpecId { place: "clinic", action: "book" }).expect("clinic.book"))
+    }
+
+    /// The private values of a clinic booking given for this errand, and theirs heard back.
+    fn clinic_with_private() -> Checklist {
+        let mut c = clinic();
+        c.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "answers");
+        c.item_mut("birth_date").unwrap().set_owner(val("1990-01-02", json!("1990-01-02")), "answers");
+        let id = c.item_mut("id_number").unwrap();
+        id.hear(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "是 SYNTH-ID-9K2 對嗎", 4);
+        id.range = Some(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")));
+        c.item_mut("name").unwrap().set_owner(val("Wang", json!({"text": "Wang"})), "answers");
+        c
+    }
+
+    #[test]
+    fn checklist_state_past_keeps_no_private_value() {
+        for redial in [true, false] {
+            let mut c = clinic_with_private();
+            if redial {
+                c.begin_redial();
+            } else {
+                c.begin_retry();
+            }
+            let saved = serde_json::to_string(&c).unwrap();
+            assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
+            assert!(!saved.contains("1990-01-02"), "{saved}");
+            let past = &c.past[0];
+            assert!(past.items.iter().any(|i| i.id == "name" && i.owner.is_some()), "a normal value stays in the past");
+            let id = past.items.iter().find(|i| i.id == "id_number").unwrap();
+            assert!(id.owner.is_none() && id.theirs.is_none() && id.range.is_none() && id.quote.is_empty());
+        }
+    }
+
+    #[test]
+    fn checklist_state_seal_clears_the_id_number_in_every_attempt() {
+        let mut c = clinic_with_private();
+        // A past attempt saved by an earlier build, with the value still in it.
+        c.past.push(AttemptSummary { attempt: 0, items: clinic_with_private().items, ..AttemptSummary::default() });
+        c.seal();
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("SYNTH-ID-9K2"), "{saved}");
+        assert!(c.item("id_number").unwrap().owner.is_none());
+        assert!(c.past[0].items.iter().all(|i| !matches!(i.id.as_str(), "birth_date" | "id_number") || (i.owner.is_none() && i.theirs.is_none())));
+    }
+
+    #[test]
+    fn checklist_state_new_attempt_drops_the_last_calls_warnings_and_questions() {
+        for redial in [true, false] {
+            let mut c = book();
+            c.item_mut("name").unwrap().set_owner(val("Wang", json!({"text": "Wang"})), "answers");
+            assert!(c.item_mut("name").unwrap().go(State::Told));
+            let deposit = c.item_mut("deposit").unwrap();
+            assert!(deposit.go(State::Asked));
+            deposit.qid = "q7".into();
+            deposit.unanswered = true;
+            c.warn(AI_OUT_OF_RANGE, "time");
+            c.blocked.push(Blocked { code: "blocked_card".into(), at: "2026-12-16T19:01:00+08:00".into() });
+            c.set_call_at("2026-12-16T10:00:00+08:00");
+            if redial {
+                c.begin_redial();
+            } else {
+                c.begin_retry();
+            }
+            assert!(c.warnings.is_empty() && c.blocked.is_empty() && c.call_at.is_empty());
+            let deposit = c.item("deposit").unwrap();
+            assert_eq!((deposit.state, deposit.qid.as_str(), deposit.unanswered), (State::Open, "", false));
+            assert_eq!(c.item("name").unwrap().state, State::Given, "the AI says the name again on the new call");
+            let past = c.past.last().unwrap();
+            assert_eq!(past.warnings.len(), 1);
+            assert_eq!(past.blocked.len(), 1);
+            assert_eq!(past.call_at, "2026-12-16T10:00:00+08:00");
+            assert!(past.items.iter().any(|i| i.id == "deposit" && i.state == State::Asked && i.qid == "q7" && i.unanswered));
+        }
     }
 
     #[test]
