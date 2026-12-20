@@ -5185,7 +5185,10 @@ fn errand_prompt_checked(s: &Script, redial: bool, spoken: Option<&str>, clock: 
     let task = fenced(s.task);
     let clock = clock.map_or(String::new(), |c| format!("\n{}", clock_block(c, &owner)));
     let details = match checklist {
-        Some(c) => checklist::prompt_block(c, &checklist::ScriptCtx { owner: &owner, as_owner: !assistant, get_back: &get_back }),
+        Some(c) => {
+            let note = s.answers.iter().find(|(k, _)| k == "note").map_or("", |(_, v)| v.as_str());
+            checklist::prompt_block(c, &checklist::ScriptCtx { owner: &owner, as_owner: !assistant, get_back: &get_back, note })
+        }
         None => owner_details(s, &owner, &get_back),
     };
     let values: &[crate::prompt_book::Fill<'_>] = &[
@@ -9616,17 +9619,16 @@ mod tests {
         let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::TRACE).with_writer(move || writer.clone()).finish();
         let rig = Rig::new();
         let r = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
-        let mut c = checklist::Checklist::from_spec(&r);
-        c.owner_frozen_at = "2026-12-15T09:00:00+08:00".into();
-        c.item_mut("id_number").unwrap().set_owner(checklist_val("SYNTH-ID-9K2"), "answers");
-        c.item_mut("birth_date").unwrap().set_owner(checklist_val("1990-01-02"), "answers");
-        let h = checklist_call(&rig, "e-private", c);
-        tracing::subscriber::with_default(subscriber, || {
-            // A line another test logged first, while this subscriber was being
-            // set, may have been cached as wanted by nobody: asked again here.
-            tracing::callsite::rebuild_interest_cache();
-            checklist_say(&h, true, "請問生日是幾號？證件號碼是 SYNTH-ID-9K2 嗎");
-            checklist_say(&h, false, "生日是1990-01-02");
+        let call = |id: &str| {
+            let mut c = checklist::Checklist::from_spec(&r);
+            c.owner_frozen_at = "2026-12-15T09:00:00+08:00".into();
+            c.item_mut("id_number").unwrap().set_owner(checklist_val("SYNTH-ID-9K2"), "answers");
+            c.item_mut("birth_date").unwrap().set_owner(checklist_val("1990-01-02"), "answers");
+            checklist_call(&rig, id, c)
+        };
+        let talk = |h: &CallHooks| {
+            checklist_say(h, true, "請問生日是幾號？證件號碼是 SYNTH-ID-9K2 嗎");
+            checklist_say(h, false, "生日是1990-01-02");
             h.checklist_note(&json!({"item": "birth_date", "event": "i_gave", "value": "1990-01-02", "norm": "1990-01-02"}));
             h.checklist_note(&json!({"item": "SYNTH-ID-9K2", "event": "1990-01-02", "their_words": "SYNTH-ID-9K2"}));
             h.checklist_note(&json!({"item": "id_number", "event": "they_asked", "value": "SYNTH-ID-9K2", "their_words": "證件號碼是 SYNTH-ID-9K2 嗎"}));
@@ -9634,6 +9636,18 @@ mod tests {
             let _ = h.checklist_before_bye(false);
             let _ = h.checklist_status();
             h.checklist_settle();
+        };
+        let h = call("e-private");
+        tracing::subscriber::with_default(subscriber, || {
+            // A line is first logged only while a subscriber is set. While this is
+            // the only one, a line first logged on another test's thread is cached
+            // as wanted by nobody (tracing asks only that thread's subscriber then).
+            // So every line looked for is logged once first, then the cache is asked
+            // again with each of them known, and only the second call is read.
+            talk(&call("e-private-first"));
+            tracing::callsite::rebuild_interest_cache();
+            buf.0.lock().unwrap().clear();
+            talk(&h);
         });
         let logged = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(logged.contains("errand checklist note item=birth_date event=i_gave"), "{logged}");

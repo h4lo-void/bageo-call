@@ -1696,20 +1696,35 @@ fn checklist_reply_the_list_of_more_details_has_no_internal_names_and_no_calls_f
             assert!(shows_a_code(&offer.text).is_none(), "{code} {lang:?}: {}", offer.text);
             let items = crate::errands::checklist::spec(id).unwrap().items;
             for listed in &offer.optional {
+                // The card lists only what the checklist offers; a choice made ahead
+                // (a waiting list) is offered when it has a question, never one the
+                // other side makes on the call.
+                let row = optional.iter().find(|r| r.get("key").and_then(Value::as_str) == Some(listed.as_str()));
+                let question = row.and_then(|r| r.get("question")).and_then(Value::as_str).unwrap_or("");
+                assert!(!question.trim().is_empty(), "{code} {lang:?}: {listed} is not on the checklist's list, or has no question");
+                assert!(!matches!(listed.as_str(), "alt_offer" | "extra_fee"), "{code} {lang:?}: {listed}");
                 let item = items.iter().find(|i| &i.id == listed);
-                assert!(item.is_none_or(|i| matches!(i.role, Role::Give | Role::Request)), "{code} {listed}");
+                assert!(item.is_none_or(|i| i.role != Role::Get), "{code} {listed}");
                 assert!(super::known_label(lang, listed).is_some(), "{code} {listed} has no name in {lang:?}");
             }
             checked += 1;
         }
     }
     assert!(checked > 100, "every kind, every language: {checked}");
-    let decide = asked(spec_of("restaurant.book").unwrap(), None, "task", &owner_facts, &clock, number, "tw", Lang::En).unwrap().1;
-    let ids: Vec<&str> = decide.iter().filter_map(|r| r.get("key").and_then(Value::as_str)).collect();
-    assert!(ids.contains(&"alt_offer") || ids.contains(&"extra_fee"), "the probe still sees the raw rows: {ids:?}");
-    let offer = super::offer_of(Lang::En, &json!({"spec": "restaurant.book", "sure": true}), &[], &decide);
+    let rows = asked(spec_of("restaurant.book").unwrap(), None, "task", &owner_facts, &clock, number, "tw", Lang::En).unwrap().1;
+    let ids: Vec<&str> = rows.iter().filter_map(|r| r.get("key").and_then(Value::as_str)).collect();
+    assert!(ids.contains(&"waitlist") && !ids.contains(&"alt_offer") && !ids.contains(&"extra_fee"), "{ids:?}");
+    let offer = super::offer_of(Lang::En, &json!({"spec": "restaurant.book", "sure": true}), &[], &rows);
+    assert!(offer.optional.contains(&"waitlist".to_string()), "a choice made ahead with a question is offered: {:?}", offer.optional);
+    // Rows for their other offer and an extra fee (none come from the checklist,
+    // and they have no name): the card still never shows one.
+    let mut raw = rows.clone();
+    raw.push(json!({"key": "alt_offer", "item": "alt_offer", "type": "text", "question": "alt_offer"}));
+    raw.push(json!({"key": "extra_fee", "item": "extra_fee", "type": "text", "question": "extra_fee"}));
+    let offer = super::offer_of(Lang::En, &json!({"spec": "restaurant.book", "sure": true}), &[], &raw);
     assert!(!offer.optional.contains(&"alt_offer".to_string()) && !offer.optional.contains(&"extra_fee".to_string()), "{:?}", offer.optional);
     assert!(!offer.text.contains("alt_offer") && !offer.text.contains("extra_fee"), "{}", offer.text);
+    assert!(shows_a_code(&offer.text).is_none(), "{}", offer.text);
 }
 
 #[tokio::test]

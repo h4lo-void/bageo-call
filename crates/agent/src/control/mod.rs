@@ -641,21 +641,17 @@ fn asked_pairs(rows: &[Value]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the card may list `id` under "can also add": the owner gives it or
-/// the call asks for it, and it has a name in the owner's language. A choice the
-/// other side makes (an alternative they offer, an extra fee) is decided on the
-/// call, not written in ahead.
-fn listable(lang: locale::Lang, items: &[crate::errands::checklist::SpecItem], id: &str) -> bool {
-    use crate::errands::checklist::Role;
-    if items.iter().find(|i| i.id == id).is_some_and(|i| !matches!(i.role, Role::Give | Role::Request)) {
-        return false;
-    }
+/// Whether the card may list `id` under "can also add": it has a name in the
+/// owner's language. Which details are offered is the checklist's own list
+/// (its `optional`): a choice made ahead with a question (a waiting list, a
+/// substitute) is on it, an alternative they offer or an extra fee is not, as
+/// it is decided on the call. The card only never shows one by its code.
+fn listable(lang: locale::Lang, id: &str) -> bool {
     known_label(lang, id).is_some()
 }
 
 fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_rows: &[Value]) -> Offer {
     let spec = view.get("spec").and_then(Value::as_str).unwrap_or("").to_string();
-    let items = crate::errands::checklist::spec_of(&spec).and_then(crate::errands::checklist::spec).map(|r| r.items).unwrap_or_default();
     let confirm = json_strings(view.get("confirm"));
     // An address, a birthday or an id number is filled in the console or the phone app, never here.
     let popup: Vec<String> = view
@@ -695,7 +691,7 @@ fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_r
     }
     let mut optional: Vec<String> = Vec::new();
     for (id, _) in asked_pairs(optional_rows) {
-        if !missing.contains(&id) && !popup.contains(&id) && !optional.contains(&id) && listable(lang, &items, &id) {
+        if !missing.contains(&id) && !popup.contains(&id) && !optional.contains(&id) && listable(lang, &id) {
             optional.push(id);
         }
     }

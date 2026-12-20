@@ -73,6 +73,9 @@ pub struct ScriptCtx<'a> {
     pub as_owner: bool,
     /// What the AI says when the owner cannot be asked now.
     pub get_back: &'a str,
+    /// The owner's own words added to the errand that fill no item (its
+    /// `note` answer): given with their details, as the old list gave it.
+    pub note: &'a str,
 }
 
 /// The item names each function takes on this call ([tool_items]).
@@ -208,7 +211,7 @@ struct Parts {
     worth: Vec<String>,
 }
 
-fn parts(c: &Checklist, labels: &Labels, max: usize) -> Parts {
+fn parts(c: &Checklist, labels: &Labels, max: usize, note: &str) -> Parts {
     let mut p = Parts {
         agree: Vec::new(),
         give: Vec::new(),
@@ -244,6 +247,12 @@ fn parts(c: &Checklist, labels: &Labels, max: usize) -> Parts {
             Role::Get if item.need == Need::Optional => p.worth.push(label),
             Role::Get => p.learn.push(label),
         }
+    }
+    // As long as the old list let a note be (120 at [VALUE_MAX]), shortened with the values.
+    let note = crate::errands::prompt_safe(note, max.saturating_mul(3) / 2);
+    if !note.is_empty() {
+        let label = crate::preflight::detail_labels().find(|(k, _)| *k == "note").map_or("note", |(_, l)| l);
+        p.give.push(format!("{label}: {note}"));
     }
     if p.agree.is_empty() {
         if let Some(commit) = c.commit_item() {
@@ -347,7 +356,7 @@ pub fn prompt_block(c: &Checklist, s: &ScriptCtx<'_>) -> String {
     ];
     for (short, max, cut, owner_max) in steps {
         labels.1 = short;
-        block = render(&parts(c, &labels, max), s, cut, owner_max);
+        block = render(&parts(c, &labels, max, s.note), s, cut, owner_max);
         if block.chars().count() <= BLOCK_MAX {
             break;
         }
@@ -431,7 +440,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn ctx(as_owner: bool) -> ScriptCtx<'static> {
-        ScriptCtx { owner: "Wang", as_owner, get_back: "that Wang will get back to them" }
+        ScriptCtx { owner: "Wang", as_owner, get_back: "that Wang will get back to them", note: "" }
     }
 
     fn val(text: &str, norm: Value) -> Val {
@@ -495,7 +504,7 @@ mod tests {
                 }
                 for as_owner in [false, true] {
                     for name in ["Wang", owner.as_str()] {
-                        let s = ScriptCtx { owner: name, as_owner, get_back: "that they will get back to them" };
+                        let s = ScriptCtx { owner: name, as_owner, get_back: "that they will get back to them", note: "" };
                         let block = prompt_block(&c, &s);
                         let top = head(&block);
                         let n = top.chars().count();
@@ -526,7 +535,7 @@ mod tests {
         // A name of hundreds of letters: cut at the length, its rule kept.
         let c = Checklist::from_spec(&spec(SpecId { place: "clinic", action: "book" }).expect("clinic.book"));
         let huge = "W".repeat(2000);
-        let top = prompt_block(&c, &ScriptCtx { owner: &huge, as_owner: false, get_back: "later" });
+        let top = prompt_block(&c, &ScriptCtx { owner: &huge, as_owner: false, get_back: "later", note: "" });
         let top = head(&top);
         assert!(top.chars().count() <= BLOCK_MAX && top.ends_with(&*EN_CHECKLIST_NOTE_RULE.get()), "{}", top.chars().count());
     }
@@ -552,10 +561,10 @@ mod tests {
                 for as_owner in [false, true] {
                     for n in [74, 120, 150, 400, 2000] {
                         let name = "W".repeat(n);
-                        let block = prompt_block(&c, &ScriptCtx { owner: &name, as_owner, get_back: "later" });
+                        let block = prompt_block(&c, &ScriptCtx { owner: &name, as_owner, get_back: "later", note: "" });
                         let top = head(&block);
                         assert!(top.chars().count() <= BLOCK_MAX, "{place}.{action} fill={fill} name={n}: {}", top.chars().count());
-                        let p = parts(&c, &Labels::of(&c), VALUE_MAX);
+                        let p = parts(&c, &Labels::of(&c), VALUE_MAX, "");
                         let musts = [
                             (!p.agree.is_empty(), EN_CHECKLIST_AGREE.get()),
                             (!p.not_given.is_empty(), if as_owner { EN_CHECKLIST_NOT_GIVEN_OWNER.get() } else { EN_CHECKLIST_NOT_GIVEN.get() }),
@@ -580,7 +589,7 @@ mod tests {
             item.set_owner(val(&long, Value::Null), "answers");
         }
         let name = "N".repeat(150);
-        let top = prompt_block(&c, &ScriptCtx { owner: &name, as_owner: false, get_back: "later" });
+        let top = prompt_block(&c, &ScriptCtx { owner: &name, as_owner: false, get_back: "later", note: "" });
         let top = head(&top);
         let decide = EN_CHECKLIST_DECIDE.get();
         let has_decide = top.lines().any(|l| l.starts_with(decide.split('{').next().unwrap_or("")));
@@ -648,7 +657,7 @@ mod tests {
         clinic.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2", json!("SYNTH-ID-9K2")), "answers");
         let mut table = book();
         table.item_mut("deposit").unwrap().set_owner(val("up to 500", json!({"amount": "500"})), "answers");
-        let as_ = |as_owner: bool| ScriptCtx { owner: "OWNERLABEL", as_owner, get_back: "later" };
+        let as_ = |as_owner: bool| ScriptCtx { owner: "OWNERLABEL", as_owner, get_back: "later", note: "" };
         for (c, lead) in [(&clinic, EN_CHECKLIST_ON_ASK_OWNER.get()), (&table, EN_CHECKLIST_DECIDED_OWNER.get())] {
             let mine = prompt_block(c, &as_(true));
             let top = head(&mine);

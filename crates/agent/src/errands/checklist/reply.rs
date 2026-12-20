@@ -621,6 +621,21 @@ fn bare_number(text: &str) -> bool {
     cs.len() == 1 && "一二兩两三四五六七八九十".contains(cs[0])
 }
 
+/// A number with no word for people next to it ("2", "２", "兩", "two"). It
+/// answers how many only as the whole reply to that question; otherwise the
+/// run with its word ("2 people", "2位", "2名") is the answer.
+fn unitless(text: &str, lang: Lang, dest: &Destination) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.contains(char::is_whitespace) {
+        return false;
+    }
+    if t.chars().all(|c| digit(c).is_some() || cjk_numeral(c)) {
+        return true;
+    }
+    // A number in letters; a CJK or Hangul word carries its own unit (兩位, 두명).
+    t.chars().all(|c| c.is_alphabetic() && (c as u32) < 0x2E80) && fits(ValueType::Count, t, lang, dest)
+}
+
 fn trim_edges(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || SEPARATORS.contains(&c))
 }
@@ -668,12 +683,14 @@ fn fill_line(line: &str, missing: &[String], choices: &[Choice], lang: Lang, des
     let mut answers = BTreeMap::new();
     let wanted = wanted_of(missing, choices);
     let lone = missing.len() == 1;
+    // The whole reply is one number: it answers how many, when that is asked.
+    let lone_number = unitless(trim_edges(line), lang, dest);
     for (k, (id, ty)) in wanted.iter().enumerate() {
         if answers.contains_key(id) {
             continue;
         }
         let others: Vec<ValueType> = wanted.iter().enumerate().filter(|(m, (other, _))| *m != k && !answers.contains_key(other)).map(|(_, (_, t))| *t).collect();
-        let bare = lone && missing.first() == Some(id);
+        let bare = (lone && missing.first() == Some(id)) || (lone_number && missing.contains(id));
         if let Some(text) = block.take(*ty, &others, bare, lang, dest) {
             answers.insert(id.clone(), text);
         }
@@ -793,19 +810,30 @@ impl<'a> Block<'a> {
     /// The shortest run of words that reads as `ty`, grown by the neighbouring
     /// words that change what it reads as (a part of the day, a day, am/pm) and
     /// are not themselves another asked value. None when no run reads as `ty`.
+    /// How many people is the run with its word for people ("2 people", "2位");
+    /// a number on its own ([unitless]) only with `bare_party`, when no such run is there.
     fn take(&mut self, ty: ValueType, others: &[ValueType], bare_party: bool, lang: Lang, dest: &Destination) -> Option<String> {
         let n = self.toks.len();
-        let reads = |text: &str| fits(ty, text, lang, dest) || (bare_party && ty == ValueType::Party && bare_number(text));
+        let party = ty == ValueType::Party;
+        let reads = |text: &str, bare: bool| {
+            if party && unitless(text, lang, dest) {
+                return bare && (fits(ty, text, lang, dest) || bare_number(text));
+            }
+            fits(ty, text, lang, dest)
+        };
+        let passes: &[bool] = if party && bare_party { &[false, true] } else { &[false] };
         let mut core = None;
-        'find: for len in 1..=CORE_MAX {
-            for i in 0..n {
-                if i + len > n {
-                    break;
-                }
-                let j = i + len - 1;
-                if self.free(i, j) && reads(self.text(i, j)) {
-                    core = Some((i, j));
-                    break 'find;
+        'find: for &bare in passes {
+            for len in 1..=CORE_MAX {
+                for i in 0..n {
+                    if i + len > n {
+                        break;
+                    }
+                    let j = i + len - 1;
+                    if self.free(i, j) && reads(self.text(i, j), bare) {
+                        core = Some((i, j));
+                        break 'find;
+                    }
                 }
             }
         }
@@ -1157,11 +1185,25 @@ mod tests {
         let party = parse_reply("2", &ids(&["party"]), Lang::En);
         assert_eq!(got(&party, "party"), "2", "BARE2_PARTY {party:?}");
         assert!(party.left_over.is_empty(), "{party:?}");
-        // With other questions open a lone number is not guessed.
+        // A reply that is only a number reads as how many when that is asked, with
+        // other questions open too: a number of people is read from a bare number
+        // now, and no time is read from one.
         let two_asked = parse_reply("2", &ids(&["time", "party"]), Lang::En);
-        assert!(two_asked.answers.is_empty() && two_asked.left_over == "2", "{two_asked:?}");
+        assert_eq!(got(&two_asked, "party"), "2", "{two_asked:?}");
+        assert!(!two_asked.answers.contains_key("time") && two_asked.left_over.is_empty(), "{two_asked:?}");
         let other = parse_reply("2", &ids(&["time"]), Lang::En);
         assert!(other.answers.is_empty(), "{other:?}");
+        // A number among other words is how many only with its word for people.
+        let in_line = parse_reply("7pm 2", &ids(&["time", "party"]), Lang::En);
+        assert!(!in_line.answers.contains_key("party") && in_line.left_over == "2", "{in_line:?}");
+        for (line, lang, party) in [("2 people", Lang::En, "2 people"), ("2位", Lang::ZhTw, "2位"), ("2名", Lang::Ja, "2名")] {
+            let alone = parse_reply(line, &ids(&["party"]), lang);
+            assert_eq!(got(&alone, "party"), party, "{line}: {alone:?}");
+            assert!(alone.left_over.is_empty(), "{line}: {alone:?}");
+        }
+        let by_line = parse_reply("7點\n2 people", &ids(&["time", "party"]), Lang::ZhTw);
+        assert_eq!(got(&by_line, "party"), "2 people", "{by_line:?}");
+        assert!(by_line.left_over.is_empty(), "{by_line:?}");
     }
 
     #[test]
