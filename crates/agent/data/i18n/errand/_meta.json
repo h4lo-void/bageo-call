@@ -108,6 +108,8 @@
   "ek_item_seating_pref": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
   "ek_item_customization": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
   "ek_item_waitlist": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
+  "ek_item_substitute": {"where": "item label on the pre-dial card; words that list a sold-out substitute under more details", "who": "the owner", "placeholders": []},
+  "ek_item_deposit": {"where": "item label on the pre-dial card; words that list a deposit under more details", "who": "the owner", "placeholders": []},
   "ek_item_vehicle_plate": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
   "ek_item_spec": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
   "ek_item_pickup": {"where": "item label on the pre-dial card", "who": "the owner", "placeholders": []},
