@@ -23,6 +23,7 @@
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
 pub(crate) mod checklist;
+pub(crate) mod universal;
 
 pub use checklist::{ToolItems, NOTE_ITEM};
 #[cfg(test)]
@@ -259,13 +260,20 @@ pub const NO_ANSWER: &str = "no_answer";
 pub const FAILED: &str = "failed";
 pub const CANCELLED: &str = "cancelled";
 
-/// What became of an errand ([`Outcome::outcome`]).
-const OUTCOMES: [&str; 7] = ["done", "partial", "not_done", "need_owner", "no_answer", "voicemail", "failed"];
+/// What became of an errand ([`Outcome::outcome`]). `fallback`: the main
+/// ask could not be done and the owner's own backup was followed (plan of
+/// 2026-12-21 §10.4 P7.3); it shows as partly done, never as done.
+const OUTCOMES: [&str; 8] = ["done", "partial", "not_done", "need_owner", "no_answer", "voicemail", "failed", "fallback"];
 
 /// The call record's event for a call that was an errand.
 pub const ERRAND_EVENT: &str = "ai_errand";
 /// The function the AI calls to ask the owner something.
 pub const ASK_OWNER: &str = "ask_owner";
+/// The function the AI calls before it accepts an offer on a universal
+/// errand ([universal::evaluate_proposal]); wired into the Live session in a
+/// later batch.
+#[allow(dead_code)]
+pub const CHECK_PROPOSAL: &str = "check_proposal";
 
 const LIST_MAX: usize = 200;
 const KEEP_MAX: usize = 500;
@@ -388,6 +396,27 @@ pub struct Outcome {
     /// On a checklist: `code:item` of each warning, no value in it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// On a universal errand: why, as one of [universal::REASON_CODES].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason_code: String,
+    /// What the AI said it would do or gave out; beyond the owner's leave
+    /// by the program's reading ([universal::AiCommitment]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said_commitments: Vec<universal::AiCommitment>,
+    /// What the other side asked that nobody answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered_by_owner: Vec<String>,
+    /// Whether and when to call again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_call_hint: Option<universal::NextCallHint>,
+    /// They said it is placed, past the owner's limit: the owner's, never
+    /// done, never dialed again on its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub over_limit_accepted: bool,
+    /// The model's words when they came in another language than the
+    /// owner's: the summary is then the program's own line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub original_text: String,
 }
 
 /// An earlier try of an errand (kept when it is tried again).
@@ -501,6 +530,11 @@ pub struct Errand {
     /// When this run's latest tries were dialed (the per-minute safety cap).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dialed_at: Vec<String>,
+    /// The versioned brief of a universal errand (plan of 2026-12-21 §4.1,
+    /// §10.5): its result is read once, on it ([universal_result]). Absent on
+    /// a record saved before, and on every errand of the older paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<universal::UniversalBrief>,
 }
 
 /// The errands read over already ([checklist::Checklist::mark_sealed_before]).
@@ -2064,7 +2098,9 @@ pub fn owner_status(e: &Errand) -> String {
 }
 
 fn outcome_label<'a>(w: &'a Words, outcome: &str) -> &'a str {
-    let i = OUTCOMES.iter().position(|o| *o == outcome).unwrap_or(6);
+    // The owner's backup followed has no line of its own yet: partly done, never done.
+    let outcome = if outcome == "fallback" { "partial" } else { outcome };
+    let i = OUTCOMES.iter().position(|o| *o == outcome).unwrap_or(6).min(w.outcomes.len() - 1);
     w.outcomes[i].as_str()
 }
 
@@ -2466,6 +2502,15 @@ fn for_result_text(r: &mut Outcome, mut f: impl FnMut(&mut String)) {
     for l in &mut r.checklist_lines {
         f(&mut l.value);
     }
+    for c in &mut r.said_commitments {
+        f(&mut c.text);
+        f(&mut c.quote);
+    }
+    r.unanswered_by_owner.iter_mut().for_each(&mut f);
+    if let Some(h) = r.next_call_hint.as_mut() {
+        f(&mut h.hours_note);
+    }
+    f(&mut r.original_text);
 }
 
 /// `r` without the owner's private values of checklist `c` in any of its
@@ -4731,6 +4776,25 @@ pub fn tool_declarations_with(explicit_blocking: bool, non_blocking: bool, as_ow
         }
     }
     decl
+}
+
+/// The `check_proposal` declaration of a universal errand's Live session
+/// (plan of 2026-12-21 §4.3), apart from [tool_declarations_with]: wired in
+/// a later batch.
+#[allow(dead_code)]
+pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
+    let mut decl = universal::check_proposal_declaration(CHECK_PROPOSAL);
+    if explicit_blocking {
+        decl["behavior"] = json!("BLOCKING");
+    }
+    decl
+}
+
+/// The answer to one `check_proposal` call: the next step only, never the
+/// owner's limit ([universal::ProposalVerdict::to_live_json]).
+#[allow(dead_code)]
+pub fn check_proposal_response(id: &str, verdict: &universal::ProposalVerdict) -> Value {
+    crate::gemini_live::tools::function_response(id, CHECK_PROPOSAL, verdict.to_live_json(), None)
 }
 
 /// The answer to one `note_item` call: `SILENT`, the model goes on talking.
@@ -7358,7 +7422,7 @@ fn report_items(reply: &str) -> Vec<Value> {
 fn sureness(outcome: &str) -> u8 {
     match outcome {
         "done" => 3,
-        "partial" => 2,
+        "partial" | "fallback" => 2,
         "need_owner" => 1,
         _ => 0,
     }
@@ -7391,7 +7455,7 @@ async fn checklist_result(
     let c = &merged;
     let mut k = checklist::compute(c, lang, &at);
     k.unconfirmed.extend(disputed);
-    let verdict = checklist::review(cb.http, cb.settings, c, dialogue).await;
+    let verdict = checklist::review(cb.http, cb.settings, c, dialogue, &review_context(e)).await;
     info!(errand = e.id.as_str(), verdict = ?verdict, "errand result check");
     checklist::apply_review(&mut k, c, &verdict, lang, &at);
     let reason = k.reason.clone().unwrap_or_default();
@@ -7432,6 +7496,103 @@ async fn checklist_result(
     let labels = checklist::NoticeLabels { sep, not_confirmed: &w.not_confirmed, decide: &w.decide };
     let todo = todo_or_result(lang, &r.outcome, checklist::todo_text(lang, &r.outcome, &r.checklist_lines, &reason, &labels));
     (r, todo)
+}
+
+/// What the result's look on a checklist reads besides the checklist (plan
+/// of 2026-12-21 §4.4, R01): the owner's words, the limits of a brief, the
+/// owner's answers and what they typed during the call. Masked by the look.
+fn review_context(e: &Errand) -> universal::ReviewContext {
+    universal::ReviewContext {
+        task: e.task.clone(),
+        limits: e.brief.as_ref().map(|b| b.limit_lines()).unwrap_or_default(),
+        owner_instructions: e.owner_instructions.clone(),
+        answered: e
+            .questions
+            .iter()
+            .filter(|q| q.answered_by.as_deref() == Some("owner"))
+            .filter_map(|q| Some((q.text.clone(), q.answer.clone()?)))
+            .collect(),
+    }
+}
+
+/// The questions to the owner as the one result request reads them: the
+/// question, and the owner's answer (None: not answered).
+fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
+    e.questions
+        .iter()
+        .filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED))
+        .map(|q| (q.text.clone(), q.answer.clone().filter(|_| q.answered_by.as_deref() == Some("owner"))))
+        .collect()
+}
+
+/// The result of a call on a universal brief (plan of 2026-12-21 §4.4,
+/// §10.5): one request with the whole brief and the call, checked by the
+/// program ([universal::parse_and_verify_outcome]); an answer that does not
+/// read or reads garbled is asked once more; none: the owner's, with the
+/// call's record, never dialed again.
+async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::UniversalBrief, dialogue: &str, call_summary: &str) -> (Outcome, universal::Effects) {
+    let lang = locale::notify_lang();
+    let w = words(lang);
+    let unreadable = || universal::unreadable_outcome(w.no_result.clone(), clip(&clean_text(call_summary), 800));
+    let Some(endpoint) = crate::summary::summary_endpoint(cb.settings) else {
+        return unreadable();
+    };
+    let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(cb.settings)) } else { e.sim_country.clone() };
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M (%A)").to_string();
+    let system = universal::result_prompt(lang.name_en(), &now);
+    let mut user = universal::result_input(b, dialogue, &e.owner_instructions, &owner_answers(e));
+    if let Some(c) = e.checklist.as_ref() {
+        user = c.redact_for_model(&user);
+    }
+    let label = |o: &str| outcome_label(&w, o).to_string();
+    let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
+    let ctx = universal::VerifyCtx { brief: b, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
+    let mut tries = 0;
+    'models: for model in &endpoint.models {
+        loop {
+            if tries >= 2 {
+                break 'models;
+            }
+            tries += 1;
+            match crate::summary::chat_reply_at(cb.http, &endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
+                Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
+                Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
+                    Ok(v) => {
+                        info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
+                        return (v.outcome, v.effects);
+                    }
+                    Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
+                },
+                Err(err) => {
+                    warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                    continue 'models;
+                }
+            }
+        }
+    }
+    unreadable()
+}
+
+/// What the result of a universal errand leaves on it: no more tries when the
+/// other side asked not to be called again or took the order past the
+/// owner's limit; the commit state kept for the next call (plan §5.1).
+fn keep_effects(store: &ErrandStore, id: &str, fx: &universal::Effects) {
+    store.update(id, |e| {
+        if fx.stop_redial {
+            e.redial = false;
+        }
+        let attempt = e.attempts;
+        if let Some(b) = e.brief.as_mut() {
+            if fx.do_not_call {
+                b.commit_guard.do_not_call_again = true;
+            }
+            if let Some(state) = fx.commit {
+                b.commit_guard.state = state;
+                b.commit_guard.attempt = attempt;
+                b.commit_guard.revision = b.revision;
+            }
+        }
+    });
 }
 
 /// A summary that failed at once is tried again after this, when it failed
@@ -7548,25 +7709,39 @@ pub async fn after_call(
         }
         None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
         None => {
-            let checked = e.checklist.as_ref().filter(|c| checklist::applies(c));
+            let checked = e.checklist.as_ref().filter(|c| checklist::applies(c)).filter(|_| e.brief.is_none());
             let read = match checked {
                 Some(c) => read_model_reply(cb.http, cb.settings, &e, dialogue, Some(c)).await,
                 None => None,
             };
-            let r = match checked {
+            // A rule that dials again on its own (not open yet) may: never
+            // after a result that could not be read, a do-not-call, or a
+            // possible order (plan of 2026-12-21 §4.4, §5.1).
+            let mut redial_ok = true;
+            let r = match (e.brief.as_ref(), checked) {
+                // A universal errand: one result request, no second look.
+                (Some(b), _) => {
+                    let (mut r, fx) = universal_result(cb, &e, b, dialogue, call_summary).await;
+                    if let Some(c) = e.checklist.as_ref() {
+                        redact_result(&mut r, c);
+                    }
+                    keep_effects(store, id, &fx);
+                    redial_ok = fx.redial_ok;
+                    r
+                }
                 // Voicemail took a message: a technical end, as on the old path.
-                Some(c) if read.as_ref().is_none_or(|(m, _, _)| m.outcome != "voicemail") => {
+                (None, Some(c)) if read.as_ref().is_none_or(|(m, _, _)| m.outcome != "voicemail") => {
                     let (m, items) = read.map_or((None, Vec::new()), |(m, _, items)| (Some(m), items));
                     let (r, line) = checklist_result(cb, &e, c, dialogue, m, &items, call_summary).await;
                     todo = Some(line);
                     r
                 }
-                Some(c) => {
+                (None, Some(c)) => {
                     let mut r = read.map(|(m, _, _)| m).unwrap_or_default();
                     redact_result(&mut r, c);
                     r
                 }
-                None => {
+                (None, None) => {
                     let (mut r, claims) = read_result(cb.http, cb.settings, &e, dialogue, call_summary).await;
                     settle_unanswered(&mut r, &e, &w);
                     settle_claims(&mut r, &claims, dialogue, &w);
@@ -7577,7 +7752,7 @@ pub async fn after_call(
                 // Voicemail took a message after all: still nobody picked up,
                 // and the errand says so (not "answered").
                 (r, "voicemail", plan::GrabCase::Voicemail)
-            } else if e.redial && !matches!(r.outcome.as_str(), "done" | "partial") && not_open_yet(&store.callee_tail(id, NOT_OPEN_LINES)) {
+            } else if redial_ok && e.redial && !matches!(r.outcome.as_str(), "done" | "partial") && not_open_yet(&store.callee_tail(id, NOT_OPEN_LINES)) {
                 // Not open yet: the AI ended politely; the next try goes in seconds.
                 let said = plan::words(locale::notify_lang()).not_open.to_string();
                 let r = Outcome { outcome: "not_done".into(), summary: said, details: r.summary, ..Default::default() };
