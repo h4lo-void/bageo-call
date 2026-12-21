@@ -800,6 +800,11 @@ const BAKERY: &str = "對方：Hello, Sunny Bakery.\n接聽：Hi, two gift boxes
 /// stand-in answering `reply` to every request: the result, every request
 /// body and the errand after it.
 async fn ended_universal(brief: universal::UniversalBrief, reply: Value, dialogue: &str) -> (Outcome, Vec<String>, Errand) {
+    ended_universal_on(brief, reply, dialogue, false).await
+}
+
+/// [ended_universal]; `vm_silent`: a recording answered and no message was left.
+async fn ended_universal_on(brief: universal::UniversalBrief, reply: Value, dialogue: &str, vm_silent: bool) -> (Outcome, Vec<String>, Errand) {
     let mut rig = Rig::new();
     let seen = Arc::new(StdMutex::new(Vec::new()));
     let replies = Replies { summary: reply, review: r#"{"result": "done"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
@@ -818,6 +823,9 @@ async fn ended_universal(brief: universal::UniversalBrief, reply: Value, dialogu
         brief: Some(brief),
         ..Default::default()
     });
+    if vm_silent {
+        rig.store.live().entry("ue".to_string()).or_default().vm_silent = true;
+    }
     let env = rig.env();
     assert_eq!(after_call(&env.cb(), &rig.store, "ue", "rec-ue", dialogue, "", true).await, None);
     let e = rig.store.get("ue").expect("the errand");
@@ -871,6 +879,95 @@ async fn universal_errand_unreadable_twice_is_the_owners() {
     assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", universal::MODEL_UNREADABLE));
     assert!(!r.summary.is_empty() && r.event.is_none());
     assert_eq!(e.status, DONE, "not queued for another try");
+    assert!(!e.redial, "no rule dials it again");
+}
+
+/// A recording answered and no message was left, but the result could not
+/// be read, or something may have been placed: it stays the owner's, never a
+/// voicemail dialed again.
+#[tokio::test]
+async fn universal_errand_voicemail_never_hides_an_unreadable_result_or_an_order() {
+    let (r, _, e) = ended_universal_on(gift_brief(), Value::String("no idea".into()), BAKERY, true).await;
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", universal::MODEL_UNREADABLE), "{r:?}");
+    assert!(e.status == DONE && !e.redial, "{e:?}");
+    let placed = json!({"outcome": "need_owner", "summary": "可能已下單", "confirmed": {"line": 4, "quote": "I've put the order in"}, "accepted": true});
+    let (r, _, e) = ended_universal_on(gift_brief(), placed, BAKERY, true).await;
+    assert_eq!(r.outcome, "need_owner", "{r:?}");
+    assert!(e.status == DONE && !e.redial, "{e:?}");
+    assert_eq!(e.brief.as_ref().map(|b| b.commit_guard.state), Some(universal::CommitState::PossibleCommit));
+}
+
+/// A voicemail result where the AI ordered on the call: a possible order,
+/// so no rule dials it again (its run stops and the errand is over).
+#[tokio::test]
+async fn universal_errand_voicemail_with_a_possible_order_is_not_redialed() {
+    let reply = json!({"outcome": "voicemail", "summary": "只有語音信箱",
+        "commitments": [{"line": 2, "quote": "two gift boxes for Friday pickup", "kind": "order", "action": "order"}]});
+    let (r, _, e) = ended_universal(gift_brief(), reply, BAKERY).await;
+    assert_eq!(r.outcome, "voicemail", "{r:?}");
+    assert!(r.next_call_hint.as_ref().is_some_and(|h| !h.can_redial), "{r:?}");
+    assert_eq!(e.status, DONE, "not queued for another try: {e:?}");
+    assert!(!e.redial && e.redial_at.is_empty(), "{e:?}");
+}
+
+/// The other side asked not to be called again: the owner's "call again"
+/// is refused too; an errand without that is not refused for it.
+#[tokio::test]
+async fn universal_errand_do_not_call_refuses_a_retry_by_hand() {
+    let rig = Rig::new();
+    for (id, dnc) in [("ue-dnc", true), ("ue-ok", false)] {
+        let mut brief = gift_brief();
+        brief.commit_guard.do_not_call_again = dnc;
+        rig.store.insert(Errand {
+            id: id.into(),
+            number: crate::phone_region::routing_example("tw"),
+            task: brief.task.clone(),
+            identity: "assistant".into(),
+            status: DONE.into(),
+            attempts: 1,
+            brief: Some(brief),
+            ..Default::default()
+        });
+    }
+    let refused = retry_with(&rig.env(), "ue-dnc", false).await.map(|e| e.id).unwrap_err();
+    assert_eq!(refused.code, "do_not_call");
+    assert_eq!(rig.store.get("ue-dnc").map(|e| (e.status, e.attempts)), Some((DONE.to_string(), 1)), "nothing changed");
+    let other = retry_with(&rig.env(), "ue-ok", false).await.map(|e| e.id);
+    assert!(other.as_ref().err().is_none_or(|r| r.code != "do_not_call"), "{:?}", other.map_err(|r| r.code));
+}
+
+/// The owner's yes reaches the call only for the offer still on the table:
+/// after a newer quote it is out of date, once something may be placed only
+/// the existing one is asked about; neither changes the commit state.
+#[tokio::test]
+async fn universal_errand_owner_reply_for_an_older_offer_is_not_a_yes() {
+    let rig = Rig::new();
+    rig.store.insert(Errand { id: "ue-q".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(gift_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call("ue-q", "");
+    let args = |total: i64| json!({"action": "order", "total_minor": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let ask = |v: universal::ProposalVerdict| match v {
+        universal::ProposalVerdict::AskOwner(a) => a,
+        v => panic!("{v:?}"),
+    };
+    let (v1, p1) = hooks.check_proposal(&args(6000)).await.expect("a brief");
+    let q1 = hooks.proposal_question(&ask(v1), &p1).expect("a question");
+    let (v2, p2) = hooks.check_proposal(&args(5800)).await.expect("a brief");
+    let q2 = hooks.proposal_question(&ask(v2), &p2).expect("a question");
+    let guard = || rig.store.get("ue-q").and_then(|e| e.brief).map(|b| b.commit_guard).unwrap();
+    let old = hooks.proposal_answer(&q1, &p1, &json!({"answer": q1.accept.clone()}));
+    assert_eq!(old["decision"], "stale_revision", "{old}");
+    assert!(guard().state == universal::CommitState::PendingCheck && guard().proposal_id == p1.proposal_id, "{:?}", guard());
+    let declined_old = hooks.proposal_answer(&q1, &p1, &json!({"answer": q1.decline.clone()}));
+    assert_eq!(declined_old["decision"], "stale_revision", "{declined_old}");
+    let yes = hooks.proposal_answer(&q2, &p2, &json!({"answer": q2.accept.clone()}));
+    assert_eq!(yes["decision"], "owner_approved", "{yes}");
+    assert!(guard().state == universal::CommitState::PossibleCommit && guard().proposal_id == p2.proposal_id, "{:?}", guard());
+    let again = hooks.proposal_answer(&q2, &p2, &json!({"answer": q2.accept.clone()}));
+    assert_eq!(again["decision"], "query_existing_only", "{again}");
+    assert_eq!(guard().proposal_id, p2.proposal_id);
+    let said = hooks.proposal_answer(&q2, &p2, &json!({"answer": "tell them 50 dollars at most"}));
+    assert_eq!(said["decision"], "owner_replied", "their own words still go: {said}");
+    assert!(!said["answer"].as_str().unwrap_or("50").contains("50"), "the limit cut: {said}");
 }
 
 /// The old path (no brief) gets the look's fixes too (§9.3 R01, R02): the

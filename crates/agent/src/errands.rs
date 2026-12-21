@@ -4413,24 +4413,41 @@ impl CallHooks {
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
     /// an approval of that exact offer keeps it as possibly placed (plan §5.1).
+    /// Checked under the store's lock: an offer the owner decided after a
+    /// newer quote or terms came, or once something may have been placed, is
+    /// not approved (nor declined) for the call; it hears what the check of
+    /// the offer would say now.
     pub fn proposal_answer(&self, q: &universal::OwnerQuestion, p: &universal::Proposal, response: &Value) -> Value {
         let lang = locale::notify_lang();
         let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
         let reply = universal::owner_reply(q, response, same);
+        let decided = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Declined);
         let mut brief = None;
+        let mut not_now: Option<universal::ProposalVerdict> = None;
+        let mut approved = false;
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             if let Some(b) = e.brief.as_mut() {
-                if reply == universal::OwnerReply::Approved {
+                let g = &b.commit_guard;
+                if decided && matches!(g.state, universal::CommitState::PossibleCommit | universal::CommitState::ConfirmedCommit) {
+                    not_now = Some(universal::ProposalVerdict::QueryExistingOnly);
+                } else if decided && (p.brief_revision != b.revision || p.quote_revision < g.quote_revision) {
+                    not_now = Some(universal::ProposalVerdict::StaleRevision);
+                } else if reply == universal::OwnerReply::Approved {
                     b.commit_guard.state = universal::CommitState::PossibleCommit;
                     b.commit_guard.proposal_id = p.proposal_id.clone();
                     b.commit_guard.revision = b.revision;
                     b.commit_guard.attempt = attempt;
+                    approved = true;
                 }
                 brief = Some(b.clone());
             }
         });
-        if reply == universal::OwnerReply::Approved {
+        if let Some(v) = not_now {
+            info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), decision = v.code(), "errand offer: the owner's reply came for an older offer");
+            return v.to_live_json();
+        }
+        if approved {
             self.store.persist_later();
         }
         let label = match reply {
@@ -5011,13 +5028,24 @@ pub fn history_note() -> String {
 /// the ones still waiting, as the AI wrote them, named in the note: told of
 /// "the matter" only, a model answered the question itself a few turns later.
 pub fn still_asking_context(as_owner: bool, lang: Lang, questions: &[&str]) -> String {
+    still_asking_context_for(as_owner, lang, questions, None)
+}
+
+/// [`still_asking_context`] on a universal errand (`brief`): each question
+/// named in it without the owner's limits and private words (plan §4.3: the
+/// limit and the difference never reach the call).
+pub fn still_asking_context_for(as_owner: bool, lang: Lang, questions: &[&str], brief: Option<&universal::UniversalBrief>) -> String {
     let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let said = owner_as_said(lang, &owner);
     let (asking, _) = asking_lines(as_owner, &said);
     let get_back = by_identity(as_owner, &said, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
     let asked: Vec<String> = questions
         .iter()
-        .map(|q| one_line(q, SAY_MAX_CHARS).replace(['«', '»'], "\""))
+        .map(|q| match brief {
+            Some(b) => b.scrub(q),
+            None => q.to_string(),
+        })
+        .map(|q| one_line(&q, SAY_MAX_CHARS).replace(['«', '»'], "\""))
         .filter(|q| !q.trim().is_empty())
         .map(|q| format!("«{}»", q.trim()))
         .collect();
@@ -7728,16 +7756,19 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
 /// A universal errand's call that only a recording answered, no message left
 /// (plan §10.4 P4, §10.7 #3): the result is voicemail, whatever the read
 /// made of it, and keeps what the recording said (its hours, when to call
-/// again) for the owner and the next try.
-fn voicemail_kept(r: &mut Outcome, dialogue: &str) {
+/// again) for the owner and the next try. A result that could not be read, or
+/// one where something may have been placed, stays the owner's (never made a
+/// voicemail that is dialed again); the recording's words are kept with it.
+fn voicemail_kept(r: &mut Outcome, dialogue: &str, fx: &universal::Effects) {
+    let owners = r.reason_code == universal::MODEL_UNREADABLE || fx.commit == Some(universal::CommitState::PossibleCommit);
     let lang = locale::notify_lang();
-    if r.outcome != "voicemail" {
+    if !owners && r.outcome != "voicemail" {
         r.outcome = "voicemail".into();
         r.reason_code = "voicemail_only".into();
         r.summary = redial_words(lang).voicemail;
     }
     let said = universal::recording_note(dialogue);
-    let hint = r.next_call_hint.get_or_insert_with(|| universal::NextCallHint { can_redial: true, ..Default::default() });
+    let hint = r.next_call_hint.get_or_insert_with(|| universal::NextCallHint { can_redial: !owners, ..Default::default() });
     if hint.hours_note.trim().is_empty() {
         hint.hours_note = said.clone();
     }
@@ -7746,12 +7777,13 @@ fn voicemail_kept(r: &mut Outcome, dialogue: &str) {
     }
 }
 
-/// What the result of a universal errand leaves on it: no more tries when the
-/// other side asked not to be called again or took the order past the
-/// owner's limit; the commit state kept for the next call (plan §5.1).
+/// What the result of a universal errand leaves on it: no more tries unless
+/// the result lets a rule dial again (never after a do-not-call, an order past
+/// the owner's limit, a possible order, a done or a result that could not be
+/// read); the commit state kept for the next call (plan §5.1).
 fn keep_effects(store: &ErrandStore, id: &str, fx: &universal::Effects) {
     store.update(id, |e| {
-        if fx.stop_redial {
+        if !fx.redial_ok {
             e.redial = false;
         }
         let attempt = e.attempts;
@@ -7900,7 +7932,7 @@ pub async fn after_call(
                         redact_result(&mut r, c);
                     }
                     if vm_silent {
-                        voicemail_kept(&mut r, dialogue);
+                        voicemail_kept(&mut r, dialogue, &fx);
                     }
                     keep_effects(store, id, &fx);
                     redial_ok = fx.redial_ok;
@@ -7927,8 +7959,9 @@ pub async fn after_call(
             };
             if r.outcome == "voicemail" {
                 // Voicemail took a message after all: still nobody picked up,
-                // and the errand says so (not "answered").
-                (r, "voicemail", plan::GrabCase::Voicemail)
+                // and the errand says so (not "answered"). Dialed again only
+                // when the result lets a rule dial again.
+                (r, "voicemail", if redial_ok { plan::GrabCase::Voicemail } else { plan::GrabCase::PickedUp })
             } else if redial_ok && e.redial && !matches!(r.outcome.as_str(), "done" | "partial") && not_open_yet(&store.callee_tail(id, NOT_OPEN_LINES)) {
                 // Not open yet: the AI ended politely; the next try goes in seconds.
                 let said = plan::words(locale::notify_lang()).not_open.to_string();
@@ -8852,7 +8885,8 @@ const CALL_LANG_WAIT: Duration = Duration::from_secs(4);
 /// once by the summary model; no model, too slow or no usable answer: the
 /// masked words as they are ([universal::set_call_lang]).
 async fn put_in_call_lang(env: &Env<'_>, b: &mut universal::UniversalBrief, lang: Lang) {
-    let task = b.public_task.clone();
+    // The owner's limits and private words are cut out before any model reads it.
+    let task = b.scrub(&b.public_task);
     if b.call_lang == lang.code() && !b.public_task_call_lang.trim().is_empty() {
         let kept = b.public_task_call_lang.clone();
         universal::set_call_lang(b, lang.code(), Some(&kept));
@@ -9349,6 +9383,10 @@ pub async fn retry_with(env: &Env<'_>, id: &str, abroad_ok: bool) -> Result<Erra
     // Its last call may still be on the phone (hung up, its end not reported yet).
     if !e.is_final() || appointments::errand_call_known(id) {
         return Err("busy".into());
+    }
+    // The other side asked not to be called again: not by hand either.
+    if e.brief.as_ref().is_some_and(|b| b.commit_guard.do_not_call_again) {
+        return Err("do_not_call".into());
     }
     let abroad_ok = abroad_ok || e.abroad_ok;
     let home = home_region(env.rt);
@@ -17848,8 +17886,9 @@ mod tests {
     }
 
     /// Plan §10.4 P4: a universal errand only a recording answered, no message
-    /// left: the result is voicemail with the recording's hours in its next
-    /// step and details, even when no model can read the call.
+    /// left: the recording's hours are in the result's next step and details,
+    /// even when no model can read the call. A result no model could read
+    /// stays the owner's (never a voicemail dialed again).
     #[tokio::test]
     async fn universal_preflight_voicemail_result_keeps_the_recordings_hours() {
         for (recording, hours) in [
@@ -17873,10 +17912,12 @@ mod tests {
             hooks.note_voicemail_silent();
             let env = rig.env(vec![]);
             after_call(&env.cb(), &rig.store, id, "rec-vm", recording, "", true).await;
-            let r = rig.store.get(id).and_then(|e| e.result).expect("a result");
-            assert_eq!(r.outcome, "voicemail", "{recording}: {r:?}");
+            let e = rig.store.get(id).expect("the errand");
+            let r = e.result.clone().expect("a result");
+            assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", universal::MODEL_UNREADABLE), "{recording}: {r:?}");
             let hint = r.next_call_hint.clone().expect("when to call again");
             assert!(hint.hours_note.contains(hours) && r.details.contains(hours), "{recording}: {r:?}");
+            assert!(!hint.can_redial && !e.redial && e.status == DONE, "{recording}: {e:?}");
         }
     }
 

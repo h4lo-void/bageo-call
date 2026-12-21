@@ -7946,6 +7946,64 @@ async fn replay_universal_l10_allows_at_the_limit_and_l05_never_orders_twice() {
     assert!(!force);
 }
 
+/// L01 when the model drops its offer while the owner has the question (the
+/// other side spoke over the wait): the note that it is still asking names
+/// the offer alone, never the owner's limit or their question.
+#[tokio::test]
+async fn replay_universal_l01_still_asking_after_a_dropped_offer_leaks_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "u-l01-drop";
+    let (root, store) = universal_errand(id, true, false);
+    let mut s = opened();
+    s.push(Step::Send(check_proposal("cp-1", 6000)));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(tool_cancel("cp-1")));
+    s.push(Step::Pause(1500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| still_asking_notes(&fake, 0) >= 1).await, "the still-asking note goes");
+    let question = store.get(id).and_then(|e| e.questions.into_iter().next()).expect("the owner's question");
+    let first = tool_answer(&fake, 0);
+    let texts = client_texts(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("universal_l01_drop", &fake, &r, force);
+    assert_eq!(first["response"]["sent"], true, "the question is with the owner: {first}");
+    assert!(question.text.contains("USD 50.00"), "the owner reads the limit: {}", question.text);
+    let notes: Vec<&String> = texts.iter().filter(|t| t.contains(STILL_ASKING_MARK)).collect();
+    assert!(notes.iter().any(|t| t.contains("order") && t.contains("USD 60.00")), "the offer is named: {notes:?}");
+    for t in &texts {
+        for private in ["USD 50", "5000", "總額最多", "Over your limit"] {
+            assert!(!t.contains(private), "{private} reached the call: {t}");
+        }
+        assert!(!t.contains(&question.text), "never the owner's question: {t}");
+    }
+    for t in &notes {
+        assert!(!t.contains("50") && !t.contains("limit"), "{t}");
+    }
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// What a fresh session and a still-asking note carry of the owner's words
+/// on a universal errand: never the limit; the older errand keeps them as said.
+#[test]
+fn universal_owner_notes_and_still_asking_carry_no_limit() {
+    let b = gift_brief(false);
+    let turns = vec![("user", "Hello".to_string())];
+    let notes = vec!["Tell them 總額最多 50 美元 is fine".to_string(), "Pickup at six".to_string()];
+    let with = with_owner_notes_for(turns.clone(), &notes, Some(&b));
+    let all: String = with.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(!b.leaks(&all) && all.contains("Pickup at six"), "{all}");
+    let plain = with_owner_notes_for(turns, &notes, None);
+    assert!(plain[0].1.contains("總額最多 50 美元"), "{:?}", plain);
+    let asked = ["They offer: order · USD 60.00 · ×2. Over USD 50.00 (總額最多 50 美元)?"];
+    let note = crate::errands::still_asking_context_for(false, crate::locale::Lang::En, &asked, Some(&b));
+    assert!(!b.leaks(&note) && note.contains("USD 60.00"), "{note}");
+    assert!(crate::errands::still_asking_context_for(false, crate::locale::Lang::En, &asked, None).contains("USD 50.00"), "the older errand: as asked");
+}
+
 /// Plan §10.4 P4, §10.7 #3 on a universal errand: no message asked for, a
 /// closed-hours recording that takes one gets 0 bytes, and its hours stay in
 /// the transcript for the result; one that asked for a message leaves it.

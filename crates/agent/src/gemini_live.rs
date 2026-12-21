@@ -1804,6 +1804,19 @@ fn with_owner_notes(mut turns: Vec<(&'static str, String)>, notes: &[String]) ->
     turns
 }
 
+/// [with_owner_notes] on a universal errand (`brief`): the owner's limits and
+/// private words cut out of each note first (plan §4.3: never to the call).
+fn with_owner_notes_for(
+    turns: Vec<(&'static str, String)>,
+    notes: &[String],
+    brief: Option<&crate::errands::universal::UniversalBrief>,
+) -> Vec<(&'static str, String)> {
+    match brief {
+        Some(b) => with_owner_notes(turns, &notes.iter().map(|n| b.scrub(n)).collect::<Vec<_>>()),
+        None => with_owner_notes(turns, notes),
+    }
+}
+
 /// Persona: caller speech after a closing this long is either a farewell or new
 /// content — their words / the model's next turn decide which.
 const PERSONA_POST_ARM_VOICE_MS: u32 = 600;
@@ -4664,6 +4677,7 @@ async fn send_still_asking_note(
     as_owner: bool,
     lang: crate::locale::Lang,
     questions: &[&str],
+    brief: Option<&crate::errands::universal::UniversalBrief>,
     sent: &mut u32,
 ) -> bool {
     if !crate::errands::still_asking_room(*sent) {
@@ -4671,7 +4685,7 @@ async fn send_still_asking_note(
     }
     match send_text_before_deadline(
         sink,
-        crate::errands::still_asking_context(as_owner, lang, questions),
+        crate::errands::still_asking_context_for(as_owner, lang, questions, brief),
         tokio::time::Instant::now() + API_SEND_TIMEOUT,
         "gemini errand still-asking note send",
     ).await {
@@ -7730,7 +7744,7 @@ pub async fn run_session(
                     })
                     // What the owner told the AI so far still holds on the new socket.
                     .map(|h| match &errand {
-                        Some(e) => with_owner_notes(h, &owner_said.iter().filter_map(|n| e.for_history(n)).collect::<Vec<_>>()),
+                        Some(e) => with_owner_notes_for(h, &owner_said.iter().filter_map(|n| e.for_history(n)).collect::<Vec<_>>(), e.brief().as_ref()),
                         None => with_owner_notes(h, &owner_said),
                     })
                     .unwrap_or_default();
@@ -9550,7 +9564,13 @@ pub async fn run_session(
                                             model_turn_pending = true;
                                             reply_clock.disarm();
                                             ask_waiting.insert(key.clone());
-                                            ask_questions.insert(key.clone(), question);
+                                            // An offer's question names the owner's limit: what a later
+                                            // note may say of it is the offer alone (plan §4.3).
+                                            let kept_question = match proposal.as_ref() {
+                                                Some((_, p)) => e.brief().map(|b| crate::errands::universal::public_offer_summary(&b, p)).unwrap_or_default(),
+                                                None => question,
+                                            };
+                                            ask_questions.insert(key.clone(), kept_question);
                                             // The gate: nothing more goes out until the question is
                                             // with the owner; what is queued now (an "I'll ask" said
                                             // before it got there) is not played (plan §4.3, P5).
@@ -9703,8 +9723,9 @@ pub async fn run_session(
                                     if ask_waiting.contains(&id) {
                                         ask_cancelled.insert(id.clone());
                                         let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
+                                        let brief_now = errand.as_ref().and_then(|e| e.brief());
                                         if !ask_not_delivered.contains(&id)
-                                            && send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, &mut still_asking_reminders).await
+                                            && send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, brief_now.as_ref(), &mut still_asking_reminders).await
                                         {
                                             still_asking_at_eou = local_eou_sent;
                                         }
@@ -11290,9 +11311,10 @@ pub async fn run_session(
                                         still_asking_reminders,
                                     ) {
                                         let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
+                                        let brief_now = errand.as_ref().and_then(|e| e.brief());
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(errand_as_owner, errand_lang, &questions),
+                                            crate::errands::still_asking_context_for(errand_as_owner, errand_lang, &questions, brief_now.as_ref()),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -11705,7 +11727,8 @@ pub async fn run_session(
                             }
                         } else if ask_cancelled.contains(&key) {
                             let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
-                            if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, &mut still_asking_reminders).await {
+                            let brief_now = errand.as_ref().and_then(|e| e.brief());
+                            if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, brief_now.as_ref(), &mut still_asking_reminders).await {
                                 still_asking_at_eou = local_eou_sent;
                             }
                         } else if tool_open.contains(&key) {

@@ -791,6 +791,23 @@ fn checklist_list_state(e: &Errand) -> Option<String> {
     Some(words::fmt(&template, &[&join_labels(lang, &open)]))
 }
 
+/// The lines the notification adds to an errand's result (an order past the
+/// owner's limit, what the AI said past their leave, "do not call again"),
+/// for a chat reply; empty for a result with none of them. A fallback is
+/// named by the status already.
+fn errand_result_notice(e: &Errand) -> String {
+    let Some(r) = e.result.as_ref() else { return String::new() };
+    let exceeded: Vec<String> = r
+        .said_commitments
+        .iter()
+        .filter(|c| c.exceeded_authority && !c.text.trim().is_empty())
+        .map(|c| c.text.trim().to_string())
+        .collect();
+    let do_not_call = r.next_call_hint.as_ref().is_some_and(|h| h.do_not_call);
+    let outcome = if r.outcome == "fallback" { "" } else { r.outcome.as_str() };
+    words::errand_notice(locale::notify_lang(), outcome, r.over_limit_accepted, &exceeded, do_not_call)
+}
+
 fn errand_line_listed(e: &Errand) -> ErrandLine {
     let mut line = Controller::errand_line(e);
     if let Some(extra) = checklist_list_state(e) {
@@ -1880,12 +1897,17 @@ impl Controller {
     }
 
     fn errand_line(e: &Errand) -> ErrandLine {
+        let mut state = errands::owner_status(e);
+        let notice = errand_result_notice(e);
+        if !notice.is_empty() {
+            state = format!("{state}\n{notice}");
+        }
         ErrandLine {
             id: e.id.clone(),
             who: e.name.trim().to_string(),
             number: e.number.trim().to_string(),
             status: e.status.clone(),
-            state: errands::owner_status(e),
+            state,
         }
     }
 
@@ -3279,6 +3301,48 @@ mod tests_universal {
             let l = crate::errands::universal::actions_line(&acts, lang);
             assert!(l.contains("reschedule to 20:00") && l != "reschedule to 20:00", "{lang:?}: {l}");
         }
+    }
+
+    /// The chat's errand list says what the notification and the page say of
+    /// a universal result (an order past the limit, what went past the
+    /// owner's leave, do not call again); an older result reads as it was.
+    #[tokio::test]
+    async fn the_chat_list_carries_the_over_limit_authority_and_do_not_call_lines() {
+        let rig = Rig::new();
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
+        let placed = crate::errands::Outcome {
+            outcome: "need_owner".into(),
+            summary: "They placed it".into(),
+            reason_code: "over_limit_accepted".into(),
+            over_limit_accepted: true,
+            said_commitments: vec![
+                crate::errands::universal::AiCommitment { text: "Please place the order".into(), kind: "order".into(), quote: "place it".into(), line: 2, exceeded_authority: true },
+                crate::errands::universal::AiCommitment { text: "I will pick it up".into(), kind: "owner_will".into(), quote: "pick it up".into(), line: 3, exceeded_authority: false },
+            ],
+            next_call_hint: Some(crate::errands::universal::NextCallHint { do_not_call: true, ..Default::default() }),
+            ..Default::default()
+        };
+        let old = crate::errands::Outcome { outcome: "done".into(), summary: "Open at nine".into(), ..Default::default() };
+        for (id, number, result) in [("ue-chat", "0223459901", placed), ("old-chat", "0223459902", old)] {
+            rig.state.errands.insert(crate::errands::Errand {
+                id: id.into(),
+                number: number.into(),
+                task: "Order two boxes".into(),
+                status: crate::errands::DONE.into(),
+                attempts: 1,
+                result: Some(result),
+                ..Default::default()
+            });
+        }
+        let listed = c.handle(&said(Body::Text("/errands".into()))).await.expect("a reply");
+        let want = words::errand_notice(locale::notify_lang(), "need_owner", true, &["Please place the order".to_string()], true);
+        assert_eq!(want.lines().count(), 3, "{want}");
+        for line in want.lines() {
+            assert!(listed.text.contains(line), "{line}: {}", listed.text);
+        }
+        assert!(!listed.text.contains("I will pick it up"), "only what went past the leave: {}", listed.text);
+        let older = rig.state.errands.get("old-chat").expect("the older errand");
+        assert_eq!(Controller::errand_line(&older).state, crate::errands::owner_status(&older), "an older result: as it was");
     }
 }
 
