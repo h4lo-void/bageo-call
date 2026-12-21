@@ -7994,6 +7994,19 @@ pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, errand
     }
 }
 
+/// `lines` of call record `record_id` going on now, sent to be translated
+/// after `before` (its lines sent just before), as a model may read them
+/// ([checklist::Checklist::redact_live]: a number said over two requests
+/// is found as one). None when an errand's values can no longer be masked.
+pub fn live_for_models(store: &ErrandStore, record_id: &str, errand_record: bool, before: &[String], lines: &[String]) -> Option<Vec<String>> {
+    match mask_of(store, None, record_id) {
+        Mask::By(c) => Some(c.redact_live(before, lines)),
+        Mask::Plain => Some(lines.to_vec()),
+        Mask::NotFound if !errand_record => Some(lines.to_vec()),
+        Mask::NotFound | Mask::Lost => None,
+    }
+}
+
 /// `dialogue` as [for_models] reads it, or empty when that is the same text
 /// (or nothing may be read).
 pub fn model_dialogue(store: &ErrandStore, id: Option<&str>, record_id: &str, dialogue: &str) -> String {

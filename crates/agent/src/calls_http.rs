@@ -928,13 +928,51 @@ async fn call_label_dismiss(
 }
 
 
+/// The lines of calls going on last sent to be translated, as said: a few
+/// of each of the latest calls, in memory only ([live_lines_before]).
+static LIVE_LINES: std::sync::Mutex<Vec<(String, Vec<(usize, String)>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The lines of a call kept for the next request ([LIVE_LINES]).
+const LIVE_LINES_KEPT: usize = 2;
+
+/// The calls whose lines are kept ([LIVE_LINES]): the oldest goes first.
+const LIVE_LINES_CALLS: usize = 8;
+
+/// Call `id`'s lines sent before line `first`, oldest first: a number
+/// said over two requests is masked as one ([crate::errands::live_for_models]).
+fn live_lines_before(id: &str, first: usize) -> Vec<String> {
+    let kept = LIVE_LINES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((_, lines)) = kept.iter().find(|(call, _)| call == id) else { return Vec::new() };
+    let mut before: Vec<&(usize, String)> = lines.iter().filter(|(i, _)| *i < first).collect();
+    before.sort_by_key(|(i, _)| *i);
+    before.iter().rev().take(LIVE_LINES_KEPT).rev().map(|(_, t)| t.clone()).collect()
+}
+
+/// Keeps the last [LIVE_LINES_KEPT] of `asked` for call `id`'s next request.
+fn keep_live_lines(id: &str, asked: &[(usize, String)]) {
+    let mut kept = LIVE_LINES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut lines: Vec<(usize, String)> = kept.iter().position(|(call, _)| call == id).map(|p| kept.remove(p).1).unwrap_or_default();
+    lines.retain(|(i, _)| !asked.iter().any(|(a, _)| a == i));
+    lines.extend(asked.iter().cloned());
+    lines.sort_by_key(|(i, _)| *i);
+    let skip = lines.len().saturating_sub(LIVE_LINES_KEPT);
+    lines.drain(..skip);
+    if kept.len() >= LIVE_LINES_CALLS {
+        kept.remove(0);
+    }
+    kept.push((id.to_string(), lines));
+}
+
 /// `POST /api/call/{id}/live/translate` `{"lines":[{"i","text"}]}`: lines of a call
 /// going on now that the phone could not translate, translated by the summary's
 /// service into the owner's language (one request; lines already in it are left
-/// out). An errand's private values are masked first ([crate::errands::for_models]);
-/// a call that is not an errand is sent as said. Answers `{"lines":[{"i","text"}]}`;
-/// 503 `translate_unavailable`; 409 `private_unmasked` when an errand's values
-/// can no longer be masked (nothing is sent).
+/// out). An errand's private values are masked first, with the call's lines
+/// sent just before ([crate::errands::live_for_models]): a number said over
+/// two requests is masked, and digits ending a request that may begin one
+/// are masked too. A call that is not an errand is sent as said. Answers
+/// `{"lines":[{"i","text"}]}`; 503 `translate_unavailable`; 409
+/// `private_unmasked` when an errand's values can no longer be masked
+/// (nothing is sent).
 async fn call_live_translate(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -968,13 +1006,18 @@ async fn call_live_translate(
     if asked.is_empty() {
         return Json(json!({ "lines": [] })).into_response();
     }
-    let dialogue = asked.iter().map(|(_, t)| format!("對方：{t}")).collect::<Vec<_>>().join("\n");
     // Same mask as the summary and a calendar suggestion: the summary service
     // never reads an address, birth date, document number, phone number or a
-    // value given only for this errand.
-    let Some(dialogue) = crate::errands::for_models(&state.errands, None, &id, errand_record, &dialogue) else {
+    // value given only for this errand, nor one said over this and the
+    // request before it.
+    let before = live_lines_before(&id, asked.iter().map(|(i, _)| *i).min().unwrap_or(0));
+    let texts: Vec<String> = asked.iter().map(|(_, t)| t.clone()).collect();
+    let masked = crate::errands::live_for_models(&state.errands, &id, errand_record, &before, &texts);
+    keep_live_lines(&id, &asked);
+    let Some(masked) = masked else {
         return private_unmasked();
     };
+    let dialogue = masked.iter().map(|t| format!("對方：{t}")).collect::<Vec<_>>().join("\n");
     let eff = state.settings_store.snapshot().effective(&state.settings);
     let owner = crate::locale::notify_lang();
     let got = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
@@ -8157,6 +8200,86 @@ pub(crate) mod tests {
         assert!(leaked.is_empty(), "leaked={leaked:?} answers={answers:?}");
         assert!(bodies.iter().any(|b| b.contains("予約済み")), "a cancelled errand's masked words are still translated: {answers:?}");
         assert!(answers.contains(&"ck-legacy=409".to_string()), "an old record with nothing to mask by is refused: {answers:?}");
+    }
+
+    /// #390 third review P1-5: the phone sends a call's lines to translate a
+    /// few at a time; a phone number or a code said over two or three
+    /// requests reaches the summary service in no part. A price and a time
+    /// ending a line go as said. On 3a7b202b each part goes out.
+    #[tokio::test]
+    async fn privtr3_p1_5_a_number_said_over_live_requests_is_masked() {
+        let saved_lang = crate::locale::active();
+        let saved_provider = crate::summary::provider();
+        let root = std::env::temp_dir().join(format!("bageo-tr-live-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let (base_url, seen) = translation_stand_in().await;
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "summary_api_base": base_url,
+                "summary_model": "stand-in-model",
+                "summary_provider": "custom",
+            }))
+            .unwrap();
+        let mut active = crate::locale::active();
+        active.notify_lang = crate::locale::Lang::ZhTw;
+        crate::locale::set_active(active);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let mut live = state.store.start("pixel-test-tr", "0900000999", 16000, "active").await.unwrap();
+        live.push_event(crate::errands::ERRAND_EVENT);
+        let live_id = live.id.clone();
+        state.errands.insert(crate::errands::Errand {
+            id: "ck-live-split".into(),
+            record_id: live_id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: crate::errands::ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(clinic_with_secrets()),
+            ..Default::default()
+        });
+        let said = [
+            "お電話番号は0900",
+            "123-987でよろしいですか",
+            "確認コードは839",
+            "261ですね",
+            "もう一度、番号は0900",
+            "123",
+            "987ですね",
+            "お会計は3500円です",
+            "ご予約は19時",
+        ];
+        let mut answers = Vec::new();
+        for (i, text) in said.iter().enumerate() {
+            let res = client
+                .post(format!("{base}/api/call/{live_id}/live/translate"))
+                .header("content-type", "application/json")
+                .body(json!({"lines": [{"i": i, "text": text}]}).to_string())
+                .send()
+                .await
+                .unwrap();
+            answers.push(res.status().as_u16());
+        }
+        let bodies = seen.lock().unwrap().clone();
+        crate::locale::set_active(saved_lang);
+        crate::summary::set_provider(saved_provider);
+        let _ = std::fs::remove_dir_all(&root);
+        let _keep = live;
+        let mut leaked = Vec::new();
+        for body in &bodies {
+            for secret in ["0900", "123-987", "コードは839", "261です", "987です"] {
+                if body.contains(secret) {
+                    leaked.push(secret);
+                }
+            }
+        }
+        leaked.sort();
+        leaked.dedup();
+        eprintln!("PRIVTR3 P1-5 answers={answers:?} requests={} leaked={leaked:?}", bodies.len());
+        assert!(leaked.is_empty(), "leaked={leaked:?}");
+        assert!(bodies.iter().any(|b| b.contains("3500円")) && bodies.iter().any(|b| b.contains("19時")), "a price and a time go as said");
     }
 
     /// The call's page gets where each line starts in the recording (a line

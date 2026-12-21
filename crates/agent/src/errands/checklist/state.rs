@@ -589,6 +589,23 @@ impl Checklist {
         (shielded, slots)
     }
 
+    /// `lines` of a call going on, as [Checklist::redact_for_model] reads
+    /// them after `before` (the lines of the same call sent just before): a
+    /// number begun there is found with them, and digits ending `lines` that
+    /// may begin a private number said on in a later line are masked too.
+    pub fn redact_live(&self, before: &[String], lines: &[String]) -> Vec<String> {
+        let m = self.model_matchers();
+        let text = before.iter().chain(lines).map(String::as_str).collect::<Vec<_>>().join("\n");
+        let chars: Vec<char> = text.chars().collect();
+        let ranges = line_ranges(&chars);
+        let mut found = m.spans(&text);
+        if let Some(&(first_new, _)) = ranges.get(before.len()) {
+            found.extend(open_number_spans(&chars, &ranges, &m.keys).into_iter().filter(|(s, _)| *s >= first_new));
+        }
+        let masked = replace_spans(&text, &merge_spans(found), |_| super::outcome::MASK.to_string());
+        masked.split('\n').skip(before.len()).map(str::to_string).collect()
+    }
+
     /// What finds, for a model, the owner's address, birth date, document
     /// number and phone number, and every value given only for this errand.
     fn model_matchers(&self) -> Matchers {
@@ -1444,6 +1461,35 @@ fn split_number_spans(chars: &[char], lines: &[(usize, usize)], keys: &[String],
         found.push((i, end));
         i = end;
     }
+}
+
+/// The digits the last of `lines` ends with, and those of the lines before
+/// it said on as the same number ([split_number_spans]), when together
+/// they begin a private number (three digits or more of it, not all): the
+/// rest may come in the next line.
+fn open_number_spans(chars: &[char], lines: &[(usize, usize)], keys: &[String]) -> Vec<(usize, usize)> {
+    let Some(&(start, end)) = lines.last() else { return Vec::new() };
+    let Some(tail) = number_end(chars, start, end) else { return Vec::new() };
+    // The runs said on as one number, the last line's first.
+    let mut parts = vec![tail];
+    let mut whole = number_start(chars, start, end) == Some(tail);
+    let mut li = lines.len() - 1;
+    while whole && li > 0 && parts.len() < 3 {
+        let (ps, pe) = lines[li - 1];
+        let Some(prev) = number_end(chars, ps, pe) else { break };
+        parts.push(prev);
+        whole = number_start(chars, ps, pe) == Some(prev);
+        li -= 1;
+    }
+    let digits_of = |(s, e): (usize, usize)| -> String { chars[s..e].iter().filter_map(|c| mask_digit(*c)).filter_map(|d| char::from_digit(d, 10)).collect() };
+    let mut out = Vec::new();
+    for k in 1..=parts.len() {
+        let joined: String = parts[..k].iter().rev().map(|p| digits_of(*p)).collect();
+        if joined.len() >= 3 && keys.iter().any(|key| key.len() >= 4 && key.len() > joined.len() && key.starts_with(&joined)) {
+            out.extend(parts[..k].iter().copied());
+        }
+    }
+    out
 }
 
 /// The run of digits line `chars[start..end]` ends with: nothing but signs
