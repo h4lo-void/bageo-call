@@ -95,9 +95,9 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再带 `typology`。错的回 `invalid_verdict` 或 `invalid_typology`。 |
 | POST | `/calls/api/call/{id}/label-dismiss` | 关掉这一通的短标签。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。较轻的关掉就保持关掉；后来判成诈骗再出现一次。现在没有标签回 `not_live`。 |
 | GET | `/calls/api/call/{id}/translate` | 读还没翻的逐字稿行。不送模型。 |
-| POST | `/calls/api/call/{id}/translate` | 产生逐字稿翻译。空 body 或 `{}` 由摘要服务翻。代打送出的是通话结束时存下的遮罩版，取消、封存或代打记录不在了也遮得掉。没有遮罩版、私密值又已清掉的旧代打记录，什么都不送，回 409 `private_unmasked`。`{"lines":[{"i","text"}]}` 存手机自己翻好的，不经过模型。没有要翻的回 `source: "none"`；摘要服务失败回 503 `translate_unavailable`。 |
+| POST | `/calls/api/call/{id}/translate` | 产生逐字稿翻译。空 body 或 `{}` 由摘要服务翻；代打的通话一律不送，回 409 `errand_no_service`（请在手机上翻，或看原文）。`{"lines":[{"i","text"}]}` 存手机自己翻好的，代打也可以，不经过模型。没有要翻的回 `source: "none"`；摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/call/{id}/live` | 这一笔的即时内容。 |
-| POST | `/calls/api/call/{id}/live/translate` | 即时翻译。Body `{"lines":[{"i","text"}]}`。同样先遮掉，并连同这通刚送过的前几行一起看：拆成两次送的号码会遮掉，结尾可能是私密号码开头的数字也先遮。代打的私密值已经遮不了时回 409 `private_unmasked`；摘要服务失败回 503 `translate_unavailable`。 |
+| POST | `/calls/api/call/{id}/live/translate` | 由摘要服务即时翻译。Body `{"lines":[{"i","text"}]}`。代打的通话不送，回 409 `errand_no_service`：手机自己翻，不能翻就显示原文。摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/audio/{id}` | 整通录音。新的是 FLAC，旧的是 WAV。没有回 404 `no_audio`。 |
 | GET | `/calls/api/audio/{id}/listen` | 听的那一轨（AI 说话时对方音量会压低）。 |
 | GET | `/calls/api/audio/{id}/tts` | 只有 AI 的声音。 |
@@ -255,7 +255,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | POST | `/calls/api/errands/{id}/schedule` | 改拨出时间。Body `{scheduled_at}`，可另带 `serial`、`sub_id` 换手机与 SIM、`abroad_ok`。不是排定时间的代打回 `not_scheduled`。 |
 | POST | `/calls/api/errands/{id}/retry` | 再打一次。 |
 | GET | `/calls/api/errands/{id}/live` | 通话中的即时内容。`?after=` 带上次拿到的最后一句的序号，只回之后的。回 `{status, lines, question, watching}`。 |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成这通电话的语言，代打的私密值不送去翻，翻完再放回。再由 AI 用自己的话转述。翻不出来，或译文没有把每个值原样放回原位，就照你打的。 |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。照你打的原文交给 AI，由 AI 用这通电话的语言、自己的话转述。不送翻译服务。 |
 
 `call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算；用对方所在时区的时间判断，时区不明时用该号码国家最西边的时区）。
 
