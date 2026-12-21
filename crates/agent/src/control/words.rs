@@ -287,6 +287,16 @@ pub fn error_text(w: &Words, code: &str) -> String {
     }
 }
 
+/// The same facts the notification lists, for a chat reply. One line each,
+/// label then the separator, no emoji. Empty when none of them apply.
+pub fn errand_notice(lang: crate::locale::Lang, outcome: &str, over_limit: bool, exceeded: &[String], do_not_call: bool) -> String {
+    crate::notify::errand_notice_lines(
+        lang,
+        &crate::notify::ErrandNotice { outcome, over_limit, exceeded, do_not_call },
+    )
+    .join("\n")
+}
+
 /// The reply text of an action's result.
 pub fn render(o: &Outcome, w: &Words) -> String {
     match o {
@@ -668,6 +678,20 @@ pub(crate) fn export_sentences() -> String {
 #[cfg(test)]
 mod export_tests {
     use super::export_sentences;
+
+    #[test]
+    fn chat_errand_notice_matches_the_notification() {
+        let exceeded = vec!["Please place the order".to_string()];
+        let chat = super::errand_notice(crate::locale::Lang::En, "fallback", true, &exceeded, true);
+        let note = crate::notify::errand_notice_lines(
+            crate::locale::Lang::En,
+            &crate::notify::ErrandNotice { outcome: "fallback", over_limit: true, exceeded: &exceeded, do_not_call: true },
+        )
+        .join("\n");
+        assert_eq!(chat, note);
+        assert!(chat.contains("Used fallback") && chat.contains("don't call again") && !chat.contains('✅'));
+        assert!(super::errand_notice(crate::locale::Lang::ZhTw, "done", false, &[], false).is_empty());
+    }
 
     #[test]
     fn chat_words_export_writes_when_asked() {

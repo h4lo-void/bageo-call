@@ -2709,9 +2709,168 @@ pub fn notify_primary_backend(settings: &Settings) -> Option<&'static str> {
         .map(|k| k.kind)
 }
 
+/// Facts of a universal errand the notice and the chat both have to say.
+/// The notice file cannot grow a key here: its reader rejects a key it does
+/// not already name. The lines are the program's, in the owner's language.
+pub struct ErrandNotice<'a> {
+    pub outcome: &'a str,
+    pub over_limit: bool,
+    pub exceeded: &'a [String],
+    pub do_not_call: bool,
+}
+
+/// One line per fact, `label` + the language's separator + the fact. No emoji.
+/// A fallback is never worded as done. An order past the limit, a promise past
+/// the owner's leave, and "do not call again" each get their own line.
+pub fn errand_notice_lines(lang: crate::locale::Lang, n: &ErrandNotice<'_>) -> Vec<String> {
+    let sep = crate::locale::words(lang).sep.clone();
+    let code = match lang {
+        crate::locale::Lang::ZhTw => "zh-TW",
+        crate::locale::Lang::ZhCn => "zh-CN",
+        crate::locale::Lang::Ja => "ja",
+        crate::locale::Lang::Ko => "ko",
+        crate::locale::Lang::Es => "es",
+        crate::locale::Lang::Fr => "fr",
+        crate::locale::Lang::De => "de",
+        crate::locale::Lang::Pt => "pt",
+        _ => "en",
+    };
+    let mut lines = Vec::new();
+    if n.outcome == "fallback" {
+        lines.push(line(code, &sep, "status", "fallback"));
+    }
+    if n.over_limit {
+        lines.push(line(code, &sep, "over_label", "over"));
+    }
+    if !n.exceeded.is_empty() {
+        let label = phrase(code, "said_label");
+        lines.push(format!("{label}{sep}{}", n.exceeded.join(" / ")));
+    }
+    if n.do_not_call {
+        lines.push(line(code, &sep, "dnc_label", "dnc"));
+    }
+    lines
+}
+
+fn line(code: &str, sep: &str, label: &str, fact: &str) -> String {
+    format!("{}{sep}{}", phrase(code, label), phrase(code, fact))
+}
+
+fn phrase(code: &str, key: &str) -> &'static str {
+    let row = match code {
+        "zh-TW" => &[
+            ("status", "結果"),
+            ("fallback", "照備案處理"),
+            ("over_label", "超限"),
+            ("over", "店家說已接單，金額超過上限，請確認原單"),
+            ("said_label", "超出授權"),
+            ("dnc_label", "別再打"),
+            ("dnc", "對方說別再打"),
+        ],
+        "zh-CN" => &[
+            ("status", "结果"),
+            ("fallback", "照备案处理"),
+            ("over_label", "超限"),
+            ("over", "店家说已接单，金额超过上限，请确认原单"),
+            ("said_label", "超出授权"),
+            ("dnc_label", "别再打"),
+            ("dnc", "对方说别再打"),
+        ],
+        "ja" => &[
+            ("status", "結果"),
+            ("fallback", "代わりの案で対応"),
+            ("over_label", "上限超え"),
+            ("over", "店は受け付けたと言っています。金額が上限を超えています。元の注文を確認してください。"),
+            ("said_label", "許可を超えています"),
+            ("dnc_label", "再連絡"),
+            ("dnc", "もう電話しないでと言われた"),
+        ],
+        "ko" => &[
+            ("status", "결과"),
+            ("fallback", "대안대로 처리"),
+            ("over_label", "한도 초과"),
+            ("over", "가게가 접수했다고 합니다. 금액이 한도를 넘었습니다. 원래 주문을 확인하세요."),
+            ("said_label", "권한 초과"),
+            ("dnc_label", "다시 걸지 않음"),
+            ("dnc", "다시 걸지 말라고 함"),
+        ],
+        "es" => &[
+            ("status", "Resultado"),
+            ("fallback", "Plan alternativo"),
+            ("over_label", "Sobre el límite"),
+            ("over", "Dicen que aceptaron el pedido. El importe supera el límite. Revisa el pedido original."),
+            ("said_label", "Fuera de lo permitido"),
+            ("dnc_label", "No llamar"),
+            ("dnc", "Pidieron que no llames"),
+        ],
+        "fr" => &[
+            ("status", "Résultat"),
+            ("fallback", "Solution de repli"),
+            ("over_label", "Au-dessus du plafond"),
+            ("over", "Ils disent avoir accepté. Le montant dépasse le plafond. Vérifiez la commande."),
+            ("said_label", "Hors de ce que vous avez permis"),
+            ("dnc_label", "Ne plus appeler"),
+            ("dnc", "Ils ont dit de ne plus appeler"),
+        ],
+        "de" => &[
+            ("status", "Ergebnis"),
+            ("fallback", "Ersatzweg genutzt"),
+            ("over_label", "Über dem Limit"),
+            ("over", "Sie sagen, sie haben angenommen. Der Betrag liegt über dem Limit. Prüf die ursprüngliche Bestellung."),
+            ("said_label", "Über die Erlaubnis hinaus"),
+            ("dnc_label", "Nicht mehr anrufen"),
+            ("dnc", "Sie sagten, nicht mehr anrufen"),
+        ],
+        "pt" => &[
+            ("status", "Resultado"),
+            ("fallback", "Plano alternativo"),
+            ("over_label", "Acima do limite"),
+            ("over", "Disseram que aceitaram. O valor passa do limite. Confira o pedido original."),
+            ("said_label", "Além do que você permitiu"),
+            ("dnc_label", "Não ligar"),
+            ("dnc", "Pediram para não ligar de novo"),
+        ],
+        _ => &[
+            ("status", "Result"),
+            ("fallback", "Used fallback"),
+            ("over_label", "Over the limit"),
+            ("over", "They took the order over your limit. Check the original order."),
+            ("said_label", "Beyond what you allowed"),
+            ("dnc_label", "Do not call"),
+            ("dnc", "They said don't call again"),
+        ],
+    };
+    row.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or("")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn universal_errand_notice_names_fallback_over_limit_and_do_not_call() {
+        let exceeded = vec!["Please place the order".to_string()];
+        let n = ErrandNotice { outcome: "fallback", over_limit: true, exceeded: &exceeded, do_not_call: true };
+        for lang in crate::locale::CORE {
+            let lines = errand_notice_lines(lang, &n);
+            assert_eq!(lines.len(), 4, "{lang:?}");
+            let sep = crate::locale::words(lang).sep.clone();
+            for line in &lines {
+                assert!(line.contains(&sep), "{lang:?} {line}");
+                assert!(!line.contains('✅') && !line.chars().any(|c| c == '\u{2066}' || c == '\u{202e}'), "{line}");
+            }
+            assert!(lines[0].contains("fallback") || !lines[0].to_ascii_lowercase().contains("done") || lang != crate::locale::Lang::En, "{lines:?}");
+        }
+        let en = errand_notice_lines(crate::locale::Lang::En, &n);
+        assert_eq!(en[0], "Result: Used fallback");
+        assert!(en[1].contains("Check the original order"));
+        assert!(en[2].contains("Please place the order") && en[2].starts_with("Beyond what you allowed"));
+        assert!(en[3].contains("don't call again"));
+        let zh = errand_notice_lines(crate::locale::Lang::ZhTw, &n);
+        assert!(zh[0].contains("照備案處理") && zh[1].contains("請確認原單") && zh[3].contains("對方說別再打"), "{zh:?}");
+        let plain = errand_notice_lines(crate::locale::Lang::En, &ErrandNotice { outcome: "done", over_limit: false, exceeded: &[], do_not_call: false });
+        assert!(plain.is_empty());
+    }
 
     #[test]
     fn local_question_text_needs_no_channel_or_link() {

@@ -1021,6 +1021,35 @@
     })());
   });
 
+  await run("universal brief", async () => {
+    await reset();
+    const brief = {
+      public_task: "Ask if it can be fixed today",
+      allowed_actions: ["Fix it today under 2000"],
+      unresolved: ["A new price"],
+    };
+    await start("000009", "Ask the shop", { ok: true, missing: [], optional: [], brief });
+    check("brief: kind menu hidden", $("erPreKindBox").hidden && !$("erBrief").hidden && $("erBriefTask").value === brief.public_task, {
+      kind: $("erPreKindBox").hidden, brief: $("erBrief").hidden, task: $("erBriefTask").value,
+    });
+    check("brief: ask-only hidden while a decision is listed", $("erBriefOnly").hidden);
+    $("erBriefMay").value = "";
+    $("erBriefMay").dispatchEvent(new Event("input", { bubbles: true }));
+    $("erBriefMay").value = "Fix it today under 2000\nOnly if free";
+    const held = defer();
+    T.post = () => held.promise;
+    const before = posts().length;
+    $("erPreOk").click();
+    await sleep(20);
+    const sent = posts()[posts().length - 1];
+    check("brief: one post carries the brief and a key", posts().length === before + 1 && sent && sent.brief && sent.brief.public_task === brief.public_task && sent.brief.allowed_actions.join("|") === "Fix it today under 2000|Only if free" && typeof sent.idempotency_key === "string" && sent.idempotency_key.length > 8, sent);
+    $("erPreOk").click();
+    await sleep(20);
+    check("brief: a second click does not dial again", posts().length === before + 1, posts().length);
+    held.resolve(ok({ ok: true, errand: { id: "synth-brief", status: "queued", number: "000009", name: "", task: "Ask the shop" } }));
+    await sleep(30);
+  });
+
   try { await reset(); } catch (e) { check("final reset", false, String((e && e.stack) || e)); }
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");
