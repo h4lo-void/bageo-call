@@ -4234,22 +4234,39 @@ impl CallHooks {
         // out, or that never said how much or by when, holds for none: the
         // model hears so and asks again (plan §5.4).
         let mut void = None;
+        // A reply that is a card number or a verification code is not passed
+        // to the AI, and is not kept where a summary or a notice would read it
+        // (plan §14.0, 2026-12-21).
+        let blocked_reply = answer.as_deref().and_then(|a| checklist::reply_blocked(a, &question));
         let saved = self.store.update(&self.errand_id, |e| {
             if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
                 // An ID number the owner gave is for this call only: the
                 // record (and the result and notification read from it) keeps it masked.
-                q.answer = answer.as_deref().map(mask_id_numbers);
+                // A card or a code is not stored at all.
+                q.answer = answer.as_deref().map(|a| if blocked_reply.is_some() { checklist::MASK.to_string() } else { mask_id_numbers(a) });
                 q.answered_by = Some(by.to_string());
                 q.callback_needed = used_notification && matches!(by, "absent" | "timeout") && !leaving;
             }
             // The owner's answer is this question's item's value on this attempt only (plan §5.4).
+            // A card or a code is not that value.
             if let Some(c) = e.checklist.as_mut().filter(|c| Some(c.attempt) == attempt && !superseded) {
-                void = answer.as_ref().and_then(|_| checklist::answer_void(c, &qid));
-                checklist::answered(c, &qid, answer.as_deref());
+                if let Some(code) = blocked_reply {
+                    c.block(code, &now_stamp());
+                } else {
+                    void = answer.as_ref().and_then(|_| checklist::answer_void(c, &qid));
+                    checklist::answered(c, &qid, answer.as_deref());
+                }
             }
         });
         self.store.persist_later();
         info!(errand = self.errand_id.as_str(), question = qid.as_str(), by, "errand question to the owner");
+        if let Some(code) = blocked_reply {
+            info!(errand = self.errand_id.as_str(), question = qid.as_str(), "errand question: the owner's reply was not passed on ({code})");
+            if let Some(line) = checklist::outcome_words(locale::notify_lang(), &format!("ek_out_{code}")) {
+                self.store.line(&self.errand_id, "system", &line);
+            }
+            return checklist::withheld_answer(self.as_owner(), &owner);
+        }
         if unclear {
             return checklist::unclear_response(&owner, self.as_owner());
         }
@@ -7347,11 +7364,12 @@ fn sureness(outcome: &str) -> u8 {
     }
 }
 
-/// The result of a call on a checklist (plan §6.1, §14.0): the checklist
-/// decides it, a done is looked at once more by the summary model
-/// ([checklist::review]), and the summary model's words (`read`; None: it
-/// did not answer) are kept only where they are not surer than that; its
-/// `items` fill in what the other side gave that the checklist missed
+/// The result of a call on a checklist (plan §6.1, §14.0, 2026-12-21): the
+/// summary model reads the call and sets the result ([checklist::review]),
+/// for every language, not only a done the checklist had read. Word lists do
+/// not. The summary model's words (`read`; None: it did not answer) are kept
+/// only where they are not surer than that; its `items` fill in what the
+/// other side gave that the checklist missed
 /// ([checklist::merge_model_items]). Also the "to do" line for the call's
 /// summary. No text of it keeps one of the owner's private values.
 async fn checklist_result(
@@ -7373,11 +7391,9 @@ async fn checklist_result(
     let c = &merged;
     let mut k = checklist::compute(c, lang, &at);
     k.unconfirmed.extend(disputed);
-    if k.outcome == "done" {
-        let verdict = checklist::review(cb.http, cb.settings, c, dialogue).await;
-        info!(errand = e.id.as_str(), verdict = ?verdict, "errand result check");
-        checklist::apply_review(&mut k, &verdict, lang);
-    }
+    let verdict = checklist::review(cb.http, cb.settings, c, dialogue).await;
+    info!(errand = e.id.as_str(), verdict = ?verdict, "errand result check");
+    checklist::apply_review(&mut k, c, &verdict, lang, &at);
     let reason = k.reason.clone().unwrap_or_default();
     let w = words(lang);
     let sep_held = locale::words(lang);
@@ -10908,27 +10924,66 @@ mod tests {
         }
     }
 
-    /// plan §5.4 bottom line: a card number, a code, an ID number asked for
-    /// under `other` or `id_number` is refused at once, the owner never asked,
-    /// and the attempt keeps each code once for the result (#379 reads
-    /// `blocked_card`, `blocked_code`, `blocked_id`).
+    /// plan §5.4 bottom line: an ID number asked for under `other` or
+    /// `id_number` is refused at once, the owner never asked, and the attempt
+    /// keeps `blocked_id`. A card or a code is not judged from the question.
     #[tokio::test]
     async fn checklist_ask_hooks_never_asked_details_are_kept_for_the_result() {
         let rig = Rig::new();
         let h = checklist_call(&rig, "e-ck-block", checklist_book("2026-12-15T09:00:00+08:00"));
         rig.store.set_question_hook(Arc::new(|_| true));
-        for (question, item) in [("請問信用卡卡號？", "other"), ("信用卡卡號是多少？", "other"), ("簡訊驗證碼是多少？", "other"), ("身分證字號？", "id_number"), ("What's the passport number?", "other")] {
+        for (question, item) in [("身分證字號？", "id_number"), ("What's the passport number?", "other")] {
             match h.checklist_ask(&json!({"question": question, "item": item})) {
-                Some(checklist::AskRoute::Answer(a)) => assert!(a.blocked.is_some() && a.response["answer"].is_null(), "{question}: {a:?}"),
+                Some(checklist::AskRoute::Answer(a)) => assert!(a.blocked == Some("blocked_id") && a.response["answer"].is_null(), "{question}: {a:?}"),
                 other => panic!("{question}: {other:?}"),
             }
         }
+        for question in ["請問信用卡卡號？", "簡訊驗證碼是多少？"] {
+            assert!(matches!(h.checklist_ask(&json!({"question": question, "item": "other"})), Some(checklist::AskRoute::Legacy)), "{question}");
+        }
         let e = rig.store.get("e-ck-block").unwrap();
-        assert!(e.questions.is_empty(), "the owner is never asked: {:?}", e.questions);
+        assert!(e.questions.is_empty(), "the owner is never asked for an ID: {:?}", e.questions);
         let codes: Vec<String> = e.checklist.unwrap().blocked.into_iter().map(|b| b.code).collect();
-        assert_eq!(codes, vec!["blocked_card", "blocked_code", "blocked_id"]);
+        assert_eq!(codes, vec!["blocked_id"]);
         // An ordinary question under `other` still goes as before.
         assert!(matches!(h.checklist_ask(&json!({"question": "可以帶蛋糕嗎？", "item": "other"})), Some(checklist::AskRoute::Legacy)));
+    }
+
+    /// The owner's reply that is a card number, or a 4–8 digit code when the
+    /// question asked for one, is not passed to the AI. The attempt keeps
+    /// `blocked_card` / `blocked_code`, the owner is told to handle it, and
+    /// the digits are not stored. A phone number is passed on.
+    #[tokio::test]
+    async fn checklist_ask_hooks_a_card_or_code_in_the_reply_is_not_passed_on() {
+        let rig = Rig::new();
+        let h = checklist_call(&rig, "e-ck-reply", checklist_book("2026-12-15T09:00:00+08:00"));
+        rig.store.set_question_hook(Arc::new(|_| true));
+        h.picked_up();
+        let cases = [
+            ("請問可以留卡號嗎？", "4242 4242 4242 4242", true, "blocked_card"),
+            ("簡訊驗證碼是多少？", "839261", true, "blocked_code"),
+            ("What's the OTP?", "123456", true, "blocked_code"),
+            ("請問電話幾號？", "0912-345-678", false, ""),
+            ("訂位代號是多少？", "5521", false, ""),
+        ];
+        for (i, (question, reply, blocked, code)) in cases.into_iter().enumerate() {
+            let qid = format!("q{}", i + 1);
+            let t = h.ask_send(&json!({"question": question, "item": "other"}), ASK_WAIT).unwrap();
+            assert_eq!(say(&rig.store, "e-ck-reply", reply, Some(&qid)), Ok(()), "{question}");
+            let r = h.ask_wait(t).await;
+            let stored = rig.store.get("e-ck-reply").unwrap().questions.iter().find(|q| q.id == qid).and_then(|q| q.answer.clone());
+            if blocked {
+                assert!(r["answer"].is_null(), "{question}: {r}");
+                assert!(r["instruction"].as_str().is_some_and(|s| !s.is_empty()), "{question}: {r}");
+                assert!(!r.to_string().contains(reply.split_whitespace().next().unwrap_or(reply)), "{question}: digits in the model's answer: {r}");
+                assert_eq!(stored.as_deref(), Some(checklist::MASK), "{question}: stored {stored:?}");
+                let codes: Vec<String> = rig.store.get("e-ck-reply").unwrap().checklist.unwrap().blocked.into_iter().map(|b| b.code).collect();
+                assert!(codes.iter().any(|c| c == code), "{question}: {codes:?}");
+            } else {
+                assert_eq!(r["answer"].as_str(), Some(reply), "{question}: {r}");
+                assert_eq!(stored.as_deref(), Some(reply), "{question}");
+            }
+        }
     }
 
     /// #380 review P0: the owner answers a deposit question while their

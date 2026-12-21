@@ -326,6 +326,36 @@ fn when_text(v: &Val, lang: Lang, w: &Where<'_>) -> Option<String> {
 #[derive(Debug, PartialEq, Eq)]
 struct NoMoment;
 
+/// A done the summary model confirmed (plan §14.0, 2026-12-21: the result is
+/// the model's). The calendar entry is the one the spec already allows, and
+/// only when the time is confirmed. A done already read, with its entry, is
+/// left as it is.
+pub(super) fn seal_agreed(k: &mut Computed, c: &Checklist, lang: Lang, w: &Where<'_>) {
+    if k.outcome == "done" && k.event.is_some() {
+        return;
+    }
+    k.outcome = "done";
+    k.reason = None;
+    match event_of(c, lang, w) {
+        Ok(event) => k.event = event,
+        Err(NoMoment) => {
+            k.event = None;
+            if let Some(t) = text(lang, "ek_out_no_event") {
+                if !k.notes.iter().any(|n| n == &t) {
+                    k.notes.push(t);
+                }
+            }
+        }
+    }
+    if c.spec.ends_with(".reschedule") {
+        if let Some(t) = text(lang, "ek_out_old_event") {
+            if !k.notes.iter().any(|n| n == &t) {
+                k.notes.push(t);
+            }
+        }
+    }
+}
+
 /// A calendar entry: only for a spec that keeps one, with its time confirmed
 /// and placed on a known clock at one moment only. Never the model's time.
 fn event_of(c: &Checklist, lang: Lang, w: &Where<'_>) -> Result<Option<(String, String)>, NoMoment> {

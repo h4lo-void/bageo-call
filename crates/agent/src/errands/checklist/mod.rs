@@ -20,7 +20,9 @@ mod resolve;
 mod review;
 mod state;
 
-pub use ask::{answer_void, answered, asked_terms, auto_ask, auto_note, deposit_moved, deposit_terms, mark_asked, on_ask, owner_question, unclear_response, void_response, AskCtx, AskRoute};
+pub use ask::{
+    answer_void, answered, asked_terms, auto_ask, auto_note, deposit_moved, deposit_terms, mark_asked, on_ask, owner_question, reply_blocked, unclear_response, void_response, withheld_answer, AskCtx, AskRoute,
+};
 pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, time_passed, OwnerFacts};
 pub use detect::{after_ai_turn, Nudge, Seen, TurnCtx};
 #[allow(unused_imports)]
