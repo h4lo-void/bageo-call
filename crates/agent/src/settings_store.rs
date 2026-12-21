@@ -6076,7 +6076,7 @@ mod tests {
         assert_eq!(sanitize_errand_booking_name("  Wang\nLee\t"), "Wang Lee");
         assert_eq!(sanitize_errand_booking_name("Wang\u{0007}Lee"), "Wang Lee");
         // Direction marks that would reorder the name on a page or a call go.
-        assert_eq!(sanitize_errand_booking_name("\u{202e}gnaW\u{202c} \u{2066}Lee\u{2069}\u{200b}\u{feff}\u{200f}"), "gnaW Lee");
+        assert_eq!(sanitize_errand_booking_name("\u{061c}\u{202e}gnaW\u{202c} \u{2066}Lee\u{2069}\u{200b}\u{feff}\u{200f}"), "gnaW Lee");
         assert_eq!(sanitize_errand_booking_name("وانغ\u{200f} Lee"), "وانغ Lee");
         assert_eq!(sanitize_errand_callback_number("  +1  555-0100\n"), "+1 555-0100");
         assert_eq!(sanitize_errand_callback_number("0912abc345678"), "0912345678");

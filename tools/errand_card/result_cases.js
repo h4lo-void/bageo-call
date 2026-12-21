@@ -164,12 +164,12 @@
     },
   }));
   // Direction marks from a call or a model: dropped, each value isolated, the number left to right.
-  const BIDI = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+  const BIDI = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
   list.push(base("bidi", "Bidi Cafe", "done", {
     number: "+1 555\u202e 0100",
     result: {
       outcome: "need_owner",
-      summary: "Total \u202eUSD 60.00\u202c for two",
+      summary: "Total \u061c\u202eUSD 60.00\u202c for two",
       details: "\u2067مرحبا\u2069 at 18:00\u200f",
       unconfirmed: ["\u202d18:30\u202c", "\u2066Table 4\u2069"],
       said_commitments: [{ text: "Pick up \u202e18:00", exceeded_authority: true }],

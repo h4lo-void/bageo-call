@@ -876,9 +876,10 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
             }
             let over = if m.unit_scope {
                 let Some(u) = p.unit_minor else { return ProposalVerdict::ClarifyWithCallee(Clarify::Total) };
+                let Some(q) = p.quantity else { return ProposalVerdict::ClarifyWithCallee(Clarify::Quantity) };
                 // A charge on top of the unit price counts too: the total, the
                 // unit price times the quantity or more, within the limit per unit.
-                m.over(u) || p.quantity.is_some_and(|q| m.over_for(*total, q))
+                m.over(u) || m.over_for(*total, q)
             } else {
                 m.over(*total)
             };
@@ -1470,7 +1471,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let over_quote = quotes.iter().filter(|q| money.iter().any(|m| q.over(m))).max_by_key(|q| q.line);
     let over = over_quote.is_some();
     let differs = priced.as_ref().is_some_and(|(_, c)| money.iter().any(|m| m.currency.as_deref() != Some(c.as_str())));
-    let unverified = !money.is_empty() && priced.is_none();
+    let unit_unverified = money.iter().any(|m| m.unit_scope) && last.is_none_or(|q| q.unit.is_none() && q.quantity.is_none());
+    let unverified = !money.is_empty() && (priced.is_none() || unit_unverified);
     let shown = priced.clone().or_else(|| over_quote.and_then(|q| Some((q.total?, q.currency.clone()?))));
     let money_text = shown.as_ref().map(|(t, c)| format_money(*t, c)).unwrap_or_default();
 
@@ -2104,7 +2106,7 @@ pub fn detect_garbled_text(text: &str) -> bool {
 /// hide what a line shows. The joiners (U+200C, U+200D) stay: emoji and
 /// several scripts are written with them.
 pub fn is_bidi_format(c: char) -> bool {
-    matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
 /// One line: breaks and runs of spaces become one space, control characters
@@ -2121,7 +2123,8 @@ fn cut_any_case(text: &str, needle: &str) -> String {
         return text.to_string();
     }
     let t: Vec<char> = text.chars().collect();
-    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let norm = |c: char| if c == 'ς' { 'σ' } else { c };
+    let same = |a: char, b: char| a == b || a.to_lowercase().map(norm).eq(b.to_lowercase().map(norm));
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < t.len() {
@@ -2799,7 +2802,7 @@ mod tests {
     /// Direction marks never reach a result's text; the joiners of an emoji stay.
     #[test]
     fn bidi_marks_go_from_every_line() {
-        assert_eq!(one_line("a\u{202e}b\u{2066}c\u{2069}\u{200b}d\u{feff}\u{200f}", 50), "abcd");
+        assert_eq!(one_line("a\u{061c}\u{202e}b\u{2066}c\u{2069}\u{200b}d\u{feff}\u{200f}", 50), "abcd");
         let family = "👨\u{200d}👩\u{200d}👧";
         assert_eq!(one_line(family, 50), family);
         let b = UniversalBrief { revision: 1, task: "問營業時間".into(), ..Default::default() };

@@ -4431,7 +4431,7 @@ impl CallHooks {
                 let g = &b.commit_guard;
                 if decided && matches!(g.state, universal::CommitState::PossibleCommit | universal::CommitState::ConfirmedCommit) {
                     not_now = Some(universal::ProposalVerdict::QueryExistingOnly);
-                } else if decided && (p.brief_revision != b.revision || p.quote_revision < g.quote_revision) {
+                } else if decided && (p.brief_revision != b.revision || p.quote_revision != g.quote_revision) {
                     not_now = Some(universal::ProposalVerdict::StaleRevision);
                 } else if reply == universal::OwnerReply::Approved {
                     b.commit_guard.state = universal::CommitState::PossibleCommit;

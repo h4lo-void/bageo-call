@@ -12220,7 +12220,7 @@ function erNoRedial(e) {
 // Text from a call or a model without the marks that would reorder or hide
 // what it shows (the joiners of an emoji stay); its direction comes from <bdi>.
 function erPlainText(text) {
-  return String(text == null ? "" : text).replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+  return String(text == null ? "" : text).replace(/[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
 }
 function erBdiText(text) {
   return h("bdi", { text: erPlainText(text || ""), dir: "auto" });
