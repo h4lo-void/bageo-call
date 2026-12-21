@@ -1385,8 +1385,9 @@ impl Controller {
         if crate::errands::checklist::open_codes(&rt.errand_checklist).is_empty() {
             return None;
         }
-        // A call in a language the checklist has no words for goes the old way.
-        if !errands::checklist_reads_call(rt, number, None) {
+        // A call in a language the checklist has no words for, on the line
+        // the errand would take (`body`'s `serial` when set), goes the old way.
+        if !errands::checklist_reads_line(rt, &errands::now_of(&self.state).await.phones, number, body) {
             return None;
         }
         let lang = locale::notify_lang();

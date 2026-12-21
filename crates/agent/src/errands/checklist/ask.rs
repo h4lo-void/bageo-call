@@ -20,16 +20,20 @@
 //! the AI declines, the attempt keeps a [super::state::Blocked], and the
 //! owner reads in the result that they handle it themselves.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use serde_json::{json, Value};
 
 use crate::core_pack::words::errand_cues::{
     ASK_PHRASES_ADDRESS, ASK_PHRASES_ALLERGY, ASK_PHRASES_BIRTH_DATE, ASK_PHRASES_EMAIL, ASK_PHRASES_INSURANCE, ASK_PHRASES_KIDS_DETAIL, ASK_PHRASES_NAME,
     ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_CARD_PARTS, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PARTS, BLOCKED_CODE_PHRASES, BLOCKED_EXPIRY_PHRASES, BLOCKED_ID_PARTS,
-    BLOCKED_ID_PHRASES, CARD_CONTEXT_PHRASES, CARD_NAME_WORDS, GIFT_CARD_PHRASES, ID_NAME_WORDS, NUMBER_WORDS,
+    BLOCKED_ID_PHRASES, CARD_CONTEXT_PHRASES, CARD_NAME_WORDS, GIFT_CARD_PHRASES, ID_NAME_WORDS, LIST_JOINS, NOT_NEEDED_PHRASES, NUMBER_WORDS, REFERENCE_WORDS,
+    SPOKEN_DIGITS, STILL_ASKS_WORDS,
 };
 use crate::locale::Lang;
 
-use super::evidence::{norm_text, terms_norm};
+use super::evidence::{clause_parts, negator_spans, norm_text, terms_norm};
 use super::parse::Val;
 use super::prompt::{
     item_words, EN_CHECKLIST_AUTO_ASKED, EN_CHECKLIST_AUTO_ASKED_OWNER, EN_CHECKLIST_AUTO_UNREACHED, EN_CHECKLIST_AUTO_UNREACHED_OWNER, EN_CHECKLIST_GIVEN, EN_CHECKLIST_GIVEN_OWNER, EN_CHECKLIST_ID_NONE, EN_CHECKLIST_ID_NONE_OWNER, EN_CHECKLIST_ID_ONCE, EN_CHECKLIST_ID_SAID,
@@ -191,8 +195,9 @@ pub fn deposit_moved(item: &ItemState) -> bool {
 /// a code or password, the owner's bank details, an ID number. By the item
 /// the model names (`id_number`), by the words of its question in any
 /// language whatever item it names (it may name `phone` for "votre numéro de
-/// carte"), and, for any item outside the checklist (`other`, none), by a
-/// card number in their words (`their`). An ID
+/// carte": then by the lists of words only, [blocked_in]), and, for any item
+/// outside the checklist (`other`, none), by a card number in their words
+/// (`their`). An ID
 /// number goes to [id_answer] on an errand whose spec has one (medical); on
 /// any other it is refused like a card. None: not one of these.
 fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, their: &str, fill: &dyn Fn(&crate::prompt_book::Text) -> String) -> Option<Answer> {
@@ -201,7 +206,7 @@ fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, their: &str, fill: 
     let kind = if named == ID_NUMBER {
         Some(BLOCKED_ID)
     } else if item_of(c, args).is_some() {
-        blocked_kind(question)
+        blocked_in(question, false)
     } else {
         blocked_kind(question).or_else(|| card_digits(&norm_text(their)).then_some(BLOCKED_CARD))
     }?;
@@ -221,38 +226,89 @@ fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, their: &str, fill: 
 
 /// What `text` asks for that is never said on a call, in any language: a
 /// card or the owner's bank details, a code or password, an ID number.
+/// Read part by part ([clause_parts]): a part that says it is not needed
+/// ([declined]: "不用卡號", "We don't need a card number") asks for none.
+/// Card digits ([card_digits]) are read over the whole of it.
 pub fn blocked_kind(text: &str) -> Option<&'static str> {
+    blocked_in(text, true)
+}
+
+/// [blocked_kind]. `loose` false: by the lists of words only, not a number
+/// word near a card or a document ([named_near]) nor digits: the read of a
+/// question the model put on an item of the checklist ("Your phone number
+/// and card type", "the deposit by card, and what number should they call").
+fn blocked_in(text: &str, loose: bool) -> Option<&'static str> {
     if text.trim().is_empty() {
         return None;
     }
-    let every = |t: &Table| t.iter().flat_map(|(_, w)| w.iter().copied()).collect::<Vec<_>>();
-    let found = [(BLOCKED_CARD, *BLOCKED_CARD_PHRASES), (BLOCKED_CODE, *BLOCKED_CODE_PHRASES), (BLOCKED_ID, *BLOCKED_ID_PHRASES)]
-        .into_iter()
-        .find(|(_, t)| says_any(text, &every(t)))
-        .map(|(code, _)| code);
-    if found.is_some() {
-        return found;
+    let found = clause_parts(text).iter().filter(|(part, _)| !declined(part)).find_map(|(part, _)| blocked_part(part, loose));
+    found.or_else(|| (loose && card_digits(&norm_text(text))).then_some(BLOCKED_CARD))
+}
+
+/// Every word of every language of `table`.
+fn all_of(table: &Table) -> Vec<&'static str> {
+    table.iter().flat_map(|(_, w)| w.iter().copied()).collect()
+}
+
+/// `low` ([norm_text]) with the words of `table` blanked out, inside longer
+/// words too ("Kundenkartennummer").
+fn blank(low: &str, table: &Table) -> String {
+    let mut out = low.to_string();
+    for w in all_of(table) {
+        let w = norm_text(w);
+        if !w.is_empty() {
+            out = out.replace(&w, " ");
+        }
     }
+    out
+}
+
+/// A part ([clause_parts]) that says the detail is not needed: a negating
+/// word ([negator_spans]; "unfortunately" and the like are no such word) or
+/// [NOT_NEEDED_PHRASES] in it, and no word that keeps it an ask
+/// ([STILL_ASKS_WORDS]: "We can't hold the table without your card number",
+/// "Не подскажете номер карты?", "… được không?").
+fn declined(part: &str) -> bool {
+    let negated = !negator_spans(part).is_empty() || says_any(part, &all_of(*NOT_NEEDED_PHRASES));
+    negated && !says_any(part, &all_of(*STILL_ASKS_WORDS))
+}
+
+/// What one part `part` ([clause_parts], lower case) asks for that is never
+/// said ([blocked_in]).
+fn blocked_part(part: &str, loose: bool) -> Option<&'static str> {
     // A gift card's, a voucher's or a loyalty card's details are no payment
-    // card's ("When does the gift voucher expire?", "Kundenkartennummer").
-    let mut low = norm_text(text);
-    for gift in every(*GIFT_CARD_PHRASES) {
-        low = low.replace(&norm_text(gift), " ");
-    }
-    // German writes them inside longer words ("Kreditkartennummer").
-    let part = [(BLOCKED_CARD, *BLOCKED_CARD_PARTS), (BLOCKED_CODE, *BLOCKED_CODE_PARTS), (BLOCKED_ID, *BLOCKED_ID_PARTS)]
-        .into_iter()
-        .find(|(_, t)| every(t).iter().any(|p| low.contains(&norm_text(p))))
-        .map(|(code, _)| code);
-    if part.is_some() {
-        return part;
-    }
-    // An expiry date is a card's only with a card named.
-    let expiry = says_any(&low, &every(*BLOCKED_EXPIRY_PHRASES)) && says_any(&low, &every(*CARD_CONTEXT_PHRASES));
-    if expiry || card_digits(&low) || named_near(&low, *CARD_NAME_WORDS) {
+    // card's ("When does the gift voucher expire?", "Kundenkartennummer"),
+    // nor is an ID card's number ("เลขบัตรประชาชน", "आधार कार्ड नंबर").
+    let gifts = blank(part, *GIFT_CARD_PHRASES);
+    let cards = blank(&gifts, *BLOCKED_ID_PHRASES);
+    if says_any(&cards, &all_of(*BLOCKED_CARD_PHRASES)) {
         return Some(BLOCKED_CARD);
     }
-    named_near(&low, *ID_NAME_WORDS).then_some(BLOCKED_ID)
+    if says_any(part, &all_of(*BLOCKED_CODE_PHRASES)) {
+        return Some(BLOCKED_CODE);
+    }
+    if says_any(part, &all_of(*BLOCKED_ID_PHRASES)) {
+        return Some(BLOCKED_ID);
+    }
+    // German writes them inside longer words ("Kreditkartennummer").
+    let inside = [(BLOCKED_CARD, *BLOCKED_CARD_PARTS), (BLOCKED_CODE, *BLOCKED_CODE_PARTS), (BLOCKED_ID, *BLOCKED_ID_PARTS)]
+        .into_iter()
+        .find(|(_, t)| all_of(t).iter().any(|p| gifts.contains(&norm_text(p))))
+        .map(|(code, _)| code);
+    if inside.is_some() {
+        return inside;
+    }
+    // An expiry date is a card's only with a card named.
+    if says_any(&gifts, &all_of(*BLOCKED_EXPIRY_PHRASES)) && says_any(&gifts, &all_of(*CARD_CONTEXT_PHRASES)) {
+        return Some(BLOCKED_CARD);
+    }
+    if !loose {
+        return None;
+    }
+    if named_near(&cards, *CARD_NAME_WORDS) {
+        return Some(BLOCKED_CARD);
+    }
+    named_near(&gifts, *ID_NAME_WORDS).then_some(BLOCKED_ID)
 }
 
 /// Words a number word and the card or document it is of may stand apart by
@@ -263,53 +319,122 @@ const NUMBER_WORDS_APART: usize = 3;
 const SENTENCE_ENDS: [char; 11] = ['.', '?', '!', ';', '¿', '¡', '。', '？', '！', '؟', '।'];
 
 /// A number word and one of `names` (a card, an ID document) of one
-/// language close together in one sentence of `low` (lower case, [norm_text]).
+/// language close together in one sentence of `low` (lower case,
+/// [norm_text]), with no "and" or "or" between them ([LIST_JOINS]: "your
+/// number and the card holder's name" names two things).
 fn named_near(low: &str, names: &Table) -> bool {
+    let joins: Vec<String> = LIST_JOINS.iter().map(|w| norm_text(w)).collect();
     low.split(SENTENCE_ENDS).any(|sentence| {
         let words: Vec<&str> = sentence
             .split(|c: char| c.is_whitespace() || c == '\'')
-            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '&'))
             .filter(|w| !w.is_empty())
             .collect();
         let at = |list: &[&str]| words.iter().enumerate().filter(|(_, w)| list.iter().any(|x| norm_text(x) == **w)).map(|(i, _)| i).collect::<Vec<_>>();
+        let apart = |n: usize, k: usize| {
+            let (a, b) = (n.min(k), n.max(k));
+            b > a && b - a <= NUMBER_WORDS_APART && !words[a + 1..b].iter().any(|w| joins.iter().any(|j| j.as_str() == *w))
+        };
         NUMBER_WORDS.iter().any(|(code, numbers)| {
             let Some((_, named)) = names.iter().find(|(c, _)| c == code) else { return false };
             let named = at(&named[..]);
-            at(&numbers[..]).iter().any(|n| named.iter().any(|k| n.abs_diff(*k) <= NUMBER_WORDS_APART))
+            at(&numbers[..]).iter().any(|&n| named.iter().any(|&k| apart(n, k)))
         })
     })
 }
 
-/// The digits of a payment card in `low` ([norm_text]): one number of 13 to
-/// 19 digits, in groups apart by a space or a hyphen, with the card's check
-/// digit (Luhn). A number written after "+" is a phone number.
-fn card_digits(low: &str) -> bool {
-    let chars: Vec<char> = low.chars().collect();
+/// Number words as digits ([SPOKEN_DIGITS]: "four", "quatre", "四", "사").
+static DIGIT_WORDS: LazyLock<HashMap<String, char>> = LazyLock::new(|| {
+    SPOKEN_DIGITS
+        .iter()
+        .flat_map(|(digit, words)| {
+            let d = digit.chars().next().unwrap_or('0');
+            words.iter().map(move |w| (norm_text(w), d))
+        })
+        .collect()
+});
+
+/// `low` with each number word of its own ([DIGIT_WORDS]: a word of a
+/// spaced script or of Korean, or one Chinese numeral) as its digit:
+/// "four one one one" is "4 1 1 1", "四一一一" is "4111".
+fn spoken_digits(low: &str) -> String {
+    fn flush(word: &mut String, out: &mut String) {
+        match DIGIT_WORDS.get(word.as_str()) {
+            Some(d) => out.push(*d),
+            None => out.push_str(word),
+        }
+        word.clear();
+    }
+    let mut out = String::with_capacity(low.len());
+    let mut word = String::new();
+    for c in low.chars() {
+        if spaced(c) || matches!(c as u32, 0xAC00..=0xD7A3) {
+            word.push(c);
+            continue;
+        }
+        flush(&mut word, &mut out);
+        let mut buf = [0u8; 4];
+        let one: &str = c.encode_utf8(&mut buf);
+        match DIGIT_WORDS.get(one) {
+            Some(d) => out.push(*d),
+            None => out.push(c),
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// Each number in `s`: where it starts and its digits, groups apart by up
+/// to two of a space, a hyphen and a comma. None after "+" or starting with
+/// 0: a phone number (no card number starts with 0).
+fn numbers_in(s: &str) -> Vec<(usize, Vec<u32>)> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if !chars[i].is_ascii_digit() {
+        if !chars[i].1.is_ascii_digit() {
             i += 1;
             continue;
         }
-        let phone = chars[..i].iter().rev().find(|c| !c.is_whitespace()) == Some(&'+');
+        let phone = chars[..i].iter().rev().map(|(_, c)| *c).find(|c| !c.is_whitespace()) == Some('+');
         let mut digits = Vec::new();
         let mut j = i;
         while j < chars.len() {
-            if chars[j].is_ascii_digit() {
-                digits.push(u32::from(chars[j]) - u32::from('0'));
+            if let Some(d) = chars[j].1.to_digit(10).filter(|_| chars[j].1.is_ascii_digit()) {
+                digits.push(d);
                 j += 1;
-            } else if matches!(chars[j], ' ' | '-') && chars.get(j + 1).is_some_and(char::is_ascii_digit) {
-                j += 1;
+                continue;
+            }
+            let gap = chars[j..].iter().take_while(|(_, c)| matches!(c, ' ' | '-' | ',' | '、')).count();
+            if (1..=2).contains(&gap) && chars.get(j + gap).is_some_and(|(_, c)| c.is_ascii_digit()) {
+                j += gap;
             } else {
                 break;
             }
         }
-        if !phone && (13..=19).contains(&digits.len()) && luhn(&digits) {
-            return true;
+        if !phone && digits.first().is_some_and(|d| *d != 0) {
+            out.push((chars[i].0, digits));
         }
         i = j;
     }
-    false
+    out
+}
+
+/// A payment card's digits in `low` ([norm_text]): one number of 13 to 19
+/// digits ([numbers_in]), said as digits or as number words ([spoken_digits]).
+/// In a sentence that names a card ([CARD_CONTEXT_PHRASES]) any such number
+/// is one (a digit misheard breaks the check digit); in any other, only one
+/// whose check digit holds ([luhn]) and that no booking reference word comes
+/// before ([REFERENCE_WORDS]: "booking reference", "予約番号").
+fn card_digits(low: &str) -> bool {
+    let low = spoken_digits(low);
+    low.split(SENTENCE_ENDS).any(|sentence| {
+        let card = says_any(&blank(sentence, *GIFT_CARD_PHRASES), &all_of(*CARD_CONTEXT_PHRASES));
+        numbers_in(sentence)
+            .into_iter()
+            .filter(|(_, d)| (13..=19).contains(&d.len()))
+            .any(|(at, d)| card || (luhn(&d) && !says_any(&sentence[..at], &all_of(*REFERENCE_WORDS))))
+    })
 }
 
 /// The card check digit holds.
@@ -485,18 +610,22 @@ fn word_in(low: &str, w: &str) -> bool {
 /// The detail of the owner's their turn asks for, which the owner did not
 /// give and the program asks them for itself (plan §5.4): one the AI may
 /// give, not given, not an ID number (never asked for), and not in `skip`
-/// (asked on this call already). None in a language with no ask phrases,
-/// and for a turn that asks for a detail never said ([blocked_kind]: "votre
-/// numéro de carte" is no phone number).
+/// (asked on this call already). None in a language with no ask phrases.
+/// A part of the turn that asks for a detail never said ([blocked_kind]:
+/// "votre numéro de carte" is no phone number) is left out; the rest is read
+/// ("No hace falta la tarjeta, solo su teléfono" still asks for the phone).
+/// None for a turn with card digits in it.
 pub fn auto_ask(c: &Checklist, their_turn: &str, lang: Lang, skip: &[String]) -> Option<String> {
-    if their_turn.trim().is_empty() || blocked_kind(their_turn).is_some() {
+    if their_turn.trim().is_empty() || card_digits(&norm_text(their_turn)) {
         return None;
     }
+    let rest: Vec<String> = clause_parts(their_turn).into_iter().filter(|(part, _)| declined(part) || blocked_part(part, true).is_none()).map(|(part, _)| part).collect();
+    let rest = rest.join(". ");
     c.items
         .iter()
         .filter(|i| i.role == Role::Give && i.id != ID_NUMBER && given(i).is_none() && i.qid.is_empty())
         .filter(|i| !skip.contains(&i.id))
-        .find(|i| says_any(their_turn, &ask_phrases(&i.id, lang)))
+        .find(|i| says_any(&rest, &ask_phrases(&i.id, lang)))
         .map(|i| i.id.clone())
 }
 

@@ -7599,7 +7599,7 @@ async fn checklist_result(
     let mut merged = c.clone();
     let disputed = checklist::merge_model_items(&mut merged, items, dialogue, locale::current(), lang);
     let c = &merged;
-    let mut k = checklist::compute(c, lang, &at);
+    let mut k = checklist::compute_with(c, lang, &at, Some(dialogue));
     k.unconfirmed.extend(disputed);
     if k.outcome == "done" {
         let verdict = checklist::review(cb.http, cb.settings, c, dialogue).await;
@@ -8598,6 +8598,31 @@ fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
 pub(crate) fn checklist_reads_call(rt: &RuntimeSettings, number: &str, sim: Option<&str>) -> bool {
     let (speaks, _) = script_plan(number, sim, rt.lang(), &rt.effective_country_code(), &rt.sim_languages, &rt.cantonese_choice());
     speaks.spoken.is_none() && checklist::has_call_words(speaks.lang)
+}
+
+/// [checklist_reads_call] on the line [create_with] would take for an errand
+/// `body` to `number` now, so the card before dialling (console and chat)
+/// reads the call as the errand made of it does: the SIM its `serial`
+/// (`"serial:sub"`, or with `sub_id`) names, else the one [pick_phone_abroad]
+/// picks (a hk SIM set to Cantonese for a +852 number, a Turkish SIM picked
+/// for a local number). A SIM of another country than the number's counts as
+/// confirmed: the errand is made on it once the owner confirms. No line fits:
+/// the owner's country stands for it (the errand is refused then anyway).
+pub(crate) fn checklist_reads_line(rt: &RuntimeSettings, phones: &[PhoneView], number: &str, body: &Value) -> bool {
+    let raw = body_str(body, "serial").trim().to_string();
+    let (asked, sub) = match raw.split_once(':') {
+        Some((s, sub)) => (s.trim().to_string(), sub.trim().parse::<i64>().ok().filter(|n| *n >= 0)),
+        None => (raw, None),
+    };
+    let sub = body.get("sub_id").and_then(Value::as_i64).filter(|n| *n >= 0).or(sub);
+    let home = home_region(rt);
+    let sim = clean_number(number).and_then(|n| {
+        pick_phone_abroad(phones, &n, &asked, sub, &home, false).or_else(|_| pick_phone_abroad(phones, &n, &asked, sub, &home, true)).ok().map(|p| (n, p.country))
+    });
+    match sim {
+        Some((n, country)) => checklist_reads_call(rt, &n, Some(&country)),
+        None => checklist_reads_call(rt, number, None),
+    }
 }
 
 /// The snapshot for a new errand, or none when it stays on the old path: the
@@ -9738,8 +9763,13 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         Ok(v) => v,
         Err(r) => return bad(r.code),
     };
-    // A call in a language the checklist has no words for: no card, as on the old path.
-    let forced = if minimal && !checklist_reads_call(&rt, &number, None) { PreflightForce::Old } else { forced };
+    // A call in a language the checklist has no words for, on the line the
+    // errand would take: no card, as on the old path.
+    let forced = if minimal && !checklist_reads_line(&rt, &phone_view(&state.control, &state.phones, &state.store, &state.errands.sims).await, &number, &body) {
+        PreflightForce::Old
+    } else {
+        forced
+    };
     let (v, guess) = match forced {
         PreflightForce::Spec(id) => {
             let v = crate::preflight::check_keys_with(
@@ -14349,16 +14379,17 @@ mod tests {
         assert!(ask_again(&mut answered, 3, &waiting, "要付訂金三百元嗎？").is_none());
     }
 
-    /// The checklist takes a call only in a language `errand_cues.json` has
-    /// its yes and its never-said words for: the core nine and the languages
-    /// already listed, not Turkish or Dutch, not Cantonese (no words of its
+    /// The checklist takes a call only in the core nine and Italian (plan
+    /// §14.0, 2026-12-21): not Arabic, Russian, Hindi, Thai, Vietnamese or
+    /// Indonesian (their yes words too few yet, though their never-said words
+    /// are there), not Turkish or Dutch, not Cantonese (no words of its
     /// own), and by the call's language, not the owner's.
     #[test]
     fn checklist_reads_call_only_in_a_language_with_its_words() {
-        for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "it", "ar", "ru", "hi", "th", "vi", "id"] {
+        for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "it"] {
             assert!(checklist::has_call_words(Lang::parse_any(code).unwrap()), "{code}");
         }
-        for code in ["tr", "nl", "pl", "sv", "ms", "fa"] {
+        for code in ["ar", "ru", "hi", "th", "vi", "id", "tr", "nl", "pl", "sv", "ms", "fa"] {
             assert!(!checklist::has_call_words(Lang::parse_any(code).unwrap_or_else(|| panic!("{code}"))), "{code}");
         }
         let mut rt = RuntimeSettings::from_base(&Settings::from_env());
@@ -14367,7 +14398,8 @@ mod tests {
         rt.sim_languages.clear();
         assert!(checklist_reads_call(&rt, "0223456789", Some("tw")));
         assert!(checklist_reads_call(&rt, "0223456789", None), "no line picked yet: the owner's country");
-        assert!(checklist_reads_call(&rt, "+20223456789", Some("eg")));
+        assert!(!checklist_reads_call(&rt, "+20223456789", Some("eg")), "Arabic waits for its words");
+        assert!(checklist_reads_call(&rt, "+390612345678", Some("it")));
         assert!(!checklist_reads_call(&rt, "+902123456789", Some("tr")));
         assert!(!checklist_reads_call(&rt, "+902123456789", None), "a call abroad speaks their language, not the owner's");
         let row = |speak: &str| -> std::collections::BTreeMap<String, crate::settings_store::SimLang> {

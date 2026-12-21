@@ -68,7 +68,7 @@ use serde_json::{json, Value};
 use crate::core_pack::words::closing::EXTRA_NEGATIONS;
 use crate::core_pack::words::errand_cues::{
     ACCEPT_ALONE_PHRASES, ACCEPT_CONTEXT_PHRASES, ACCEPT_PHRASES, CANCEL_DONE_PHRASES, CHECK_PHRASES, CONDITION_PHRASES, CONTEXT_TRAPS, CORRECTION_PHRASES,
-    DAY_PART_AM, DAY_PART_PM, DEPOSIT_CONDITION_PHRASES, FULL_PHRASES, HEDGE_PHRASES, HOLD_DONE_PHRASES, HOLD_ON_PHRASES, HOUR_LEADS, HOUR_UNITS,
+    DAY_PART_AM, DAY_PART_PM, DEPOSIT_CONDITION_PHRASES, FULL_NEGATED_BEFORE, FULL_PHRASES, FULL_TAKEN_BACK, HEDGE_PHRASES, HOLD_DONE_PHRASES, HOLD_ON_PHRASES, HOUR_LEADS, HOUR_UNITS,
     NEGATION_PHRASES, NEXT_STEP_PHRASES, NON_OFFER_PHRASES, NOT_BOOKING_TIME_LEADS, NOT_BOOKING_TIME_TAILS, QUESTION_ENDINGS, QUESTION_OPENERS,
     RESTRICTION_PHRASES, WAITLIST_PHRASES, WITHDRAWAL_PHRASES,
 };
@@ -330,9 +330,39 @@ fn hits(low: &str, table: &Table) -> bool {
     !spans_of(low, every(table)).is_empty()
 }
 
-/// Their words say they are full ("客滿", "fully booked"), in any language of the list.
+/// Their words say they are full ("客滿", "fully booked"), in any language of the list ([full_in]).
 pub(super) fn says_full(text: &str) -> bool {
-    !text.trim().is_empty() && hits(&norm_text(text), &FULL_PHRASES)
+    if text.trim().is_empty() {
+        return false;
+    }
+    let low = norm_text(text);
+    full_in(&low, &clauses(&low))
+}
+
+/// A part of `low` ([clauses]) says they are full ([FULL_PHRASES]) and does
+/// not take it back: no negating word right before the phrase, or before a
+/// longer one holding it ("not fully booked", "no está completo", "non siamo
+/// al completo", "沒有客滿"), nothing after it in the part that turns it
+/// ([FULL_TAKEN_BACK]: "만석은 아니라서", "꽉 찼었는데"), and no yes of
+/// theirs in the part ("창가 자리가 없어서 안쪽 자리로 예약해 드렸습니다").
+fn full_in(low: &str, parts: &[Clause]) -> bool {
+    let yes = spans_of(low, every(&ACCEPT_PHRASES));
+    let negs = negator_spans(low);
+    let full = spans_of(low, every(&FULL_PHRASES));
+    let part_of = |s: usize| parts.iter().find(|q| q.s <= s && s < q.e);
+    let negated = |(s, _): (usize, usize)| {
+        let Some(q) = part_of(s) else { return false };
+        let before = low[q.s..s].trim_end();
+        negs.iter().any(|&(a, b)| q.s <= a && b <= s && low[b..s].trim().is_empty()) || every(&FULL_NEGATED_BEFORE).any(|w| before.ends_with(&*lower(w)))
+    };
+    full.iter().any(|&(s, e)| {
+        let Some(q) = part_of(s) else { return true };
+        let taken_back = full.iter().any(|&(a, b)| a < e && s < b && negated((a, b)));
+        let after = &low[e.min(q.e)..q.e];
+        let turned = every(&FULL_TAKEN_BACK).any(|w| after.contains(&*lower(w)));
+        let yes_here = yes.iter().any(|&(a, _)| q.s <= a && a < q.e);
+        !taken_back && !turned && !yes_here
+    })
 }
 
 fn inside(span: (usize, usize), of: &[(usize, usize)]) -> bool {
@@ -1148,6 +1178,17 @@ fn negations(low: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The negating words of [negations] only ("not", "no", "keine", "не",
+/// "không", "ไม่ต้อง"), without its regrets ("unfortunately", "leider",
+/// [NEGATION_PHRASES]), which go with a request as well as with a no.
+pub(super) fn negator_spans(low: &str) -> Vec<(usize, usize)> {
+    let yes_any = spans_of(low, every(&ACCEPT_PHRASES).chain(every(&ACCEPT_CONTEXT_PHRASES)).chain(every(&CANCEL_DONE_PHRASES)).chain(every(&HOLD_DONE_PHRASES)));
+    spans_of(low, NEGATION_WORDS.iter().chain(NEGATIONS.iter()).chain(EXTRA_NEGATIONS.iter()).chain(TH_NEGATIONS.iter()).copied())
+        .into_iter()
+        .filter(|&span| !inside(span, &yes_any))
+        .collect()
+}
+
 /// After a negation, words that make it about the plan itself ("not
 /// possible", "不能訂", "not tomorrow"), not about a wish that goes with it
 /// ("no smoking", "not near the door", "不要靠窗").
@@ -1534,7 +1575,7 @@ fn cues(text: &str, lang: Lang, act: Act) -> Cues {
         strong,
         said_yes: !done.is_empty() || alone || (act == Act::Book && !words.is_empty()),
         neg,
-        full: hits(&low, &FULL_PHRASES),
+        full: full_in(&low, &clauses),
         hold: check || hits(&low, &HOLD_ON_PHRASES),
         waitlist: hits(&low, &WAITLIST_PHRASES),
         correction: hits(&low, &CORRECTION_PHRASES),

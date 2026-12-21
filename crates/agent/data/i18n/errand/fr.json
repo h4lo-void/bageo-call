@@ -131,6 +131,7 @@
     "ek_out_time_passed": "L'heure voulue est déjà passée",
     "ek_out_no_summary": "Le service de résumé n'a pas répondu. Consultez la transcription",
     "ek_out_unread": "Impossible de savoir d'après l'appel ce qu'ils ont répondu. Consultez la transcription",
+    "ek_out_silent": "Ils n'ont rien dit pendant l'appel",
     "ek_out_your_time": " (votre heure : {})",
     "ek_out_old_event": "Pensez à supprimer l'ancien événement du calendrier",
     "ek_alert_ai_number": "L'IA a dit un numéro que vous n'avez pas donné. Vérifiez.",

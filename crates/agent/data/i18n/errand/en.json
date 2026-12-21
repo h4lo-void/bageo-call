@@ -131,6 +131,7 @@
     "ek_out_time_passed": "The time to book has already passed",
     "ek_out_no_summary": "The summary service didn't respond. Please check the transcript",
     "ek_out_unread": "Couldn't tell from the call how they answered. Please check the transcript",
+    "ek_out_silent": "They didn't say anything on the call",
     "ek_out_your_time": " (your time {})",
     "ek_out_old_event": "Remember to delete the old calendar event",
     "ek_alert_ai_number": "The AI said a number you didn't give. Please check.",

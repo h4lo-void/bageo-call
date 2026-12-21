@@ -131,6 +131,7 @@
     "ek_out_time_passed": "要訂的時間已經過了",
     "ek_out_no_summary": "摘要服務沒回應，請看逐字稿",
     "ek_out_unread": "從通話看不出對方怎麼回答，請看逐字稿確認",
+    "ek_out_silent": "對方在通話中沒有說話",
     "ek_out_your_time": "（你的時間 {}）",
     "ek_out_old_event": "記得刪掉原本的行事曆事件",
     "ek_alert_ai_number": "AI 說了一個你沒給的號碼，請確認。",

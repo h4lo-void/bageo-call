@@ -377,7 +377,7 @@
       ["zh-CN", ["订满了", "没有位子", "没有空位", "客满", "额满", "满位", "已经订满", "这个时间满了"]],
       ["en", ["fully booked", "no availability", "we're full", "were full", "no tables", "nothing available", "all of our tables are reserved"]],
       ["ja", ["満席です", "満席となっております", "あいにく満席", "空席がございません", "空きがございません", "お席がございません"]],
-      ["ko", ["만석입니다", "자리가 없습니다", "예약이 다 찼습니다", "자리 없어요", "그 시간은 만석", "꽉 찼", "만석", "자리가 없", "예약이 마감", "예약 마감"]],
+      ["ko", ["만석입니다", "만석이에요", "만석이네요", "자리가 없습니다", "자리가 없어요", "자리가 없네요", "자리 없어요", "자리 없습니다", "예약이 다 찼습니다", "예약이 다 찼어요", "그 시간은 만석", "꽉 찼습니다", "꽉 찼어요", "꽉 차 있습니다", "꽉 차 있어요", "예약이 마감됐습니다", "예약이 마감되었습니다", "예약이 마감됐어요", "예약 마감됐습니다"]],
       ["es", ["estamos completos", "está completo", "esta completo", "no hay mesa", "no tenemos mesa", "todo ocupado", "no tenemos disponibilidad"]],
       ["fr", ["nous sommes complets", "c'est complet", "plus de table", "service complet", "complet ce soir", "aucune table"]],
       ["de", ["ausgebucht", "komplett ausgebucht", "nichts mehr frei", "alles voll", "kein tisch frei", "keine tische frei"]],
@@ -389,6 +389,19 @@
       ["vi", ["hết chỗ", "kín chỗ", "hết bàn", "đã kín", "kín bàn", "đã được đặt trước", "het ban"]],
       ["id", ["sudah penuh", "penuh", "tidak ada meja", "mejanya habis", "sudah full", "sudah terisi"]],
       ["it", ["siamo al completo", "al completo", "non c'è posto", "non c'e posto", "non ce posto", "è tutto pieno", "e tutto pieno"]]
+    ]
+  },
+  "FULL_NEGATED_BEFORE": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["沒有", "沒", "不是", "未"]],
+      ["zh-CN", ["没有", "没", "不是", "未"]]
+    ]
+  },
+  "FULL_TAKEN_BACK": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["ko", ["아니", "않", "는데", "지만", "어서", "아서", "라서"]]
     ]
   },
   "HEDGE_PHRASES": {
@@ -927,11 +940,11 @@
   "BLOCKED_CARD_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["卡號", "信用卡號", "信用卡號碼", "卡片號碼", "安全碼", "背面三碼", "卡片有效期", "銀行帳號", "匯款帳號", "轉帳帳號", "帳戶號碼"]],
-      ["zh-CN", ["卡号", "信用卡号", "银行卡号", "卡片号码", "安全码", "背面三位", "卡片有效期", "银行账号", "汇款账号", "转账账号", "账户号码"]],
-      ["en", ["card number", "credit card number", "card details", "cvv", "cvc", "security code", "bank account", "account number", "routing number", "iban", "sort code"]],
-      ["ja", ["カード番号", "クレジットカード番号", "セキュリティコード", "カードの有効期限", "口座番号", "銀行口座"]],
-      ["ko", ["카드 번호", "카드번호", "카드 유효기간", "보안 코드", "계좌번호", "계좌 번호"]],
+      ["zh-TW", ["卡號", "信用卡號", "信用卡號碼", "卡片號碼", "卡的號碼", "卡片正面", "卡片背面", "卡片上的數字", "安全碼", "背面三碼", "卡片有效期", "銀行帳號", "匯款帳號", "轉帳帳號", "帳戶號碼"]],
+      ["zh-CN", ["卡号", "信用卡号", "银行卡号", "卡片号码", "卡的号码", "卡片正面", "卡片背面", "卡片上的数字", "安全码", "背面三位", "卡片有效期", "银行账号", "汇款账号", "转账账号", "账户号码"]],
+      ["en", ["card number", "credit card number", "card details", "cvv", "cvc", "security code", "bank account", "account number", "routing number", "iban", "sort code", "front of your card", "front of the card", "back of your card", "back of the card", "digits on your card", "digits on the card", "numbers on your card", "numbers on the card"]],
+      ["ja", ["カード番号", "クレジットカード番号", "カードの番号", "カードの表面", "カードの裏面", "セキュリティコード", "カードの有効期限", "口座番号", "銀行口座"]],
+      ["ko", ["카드 번호", "카드번호", "카드의 번호", "카드 앞면", "카드 뒷면", "카드 유효기간", "보안 코드", "계좌번호", "계좌 번호"]],
       ["es", ["número de tarjeta", "numero de tarjeta", "código de seguridad", "codigo de seguridad", "número de cuenta", "numero de cuenta", "cuenta bancaria", "datos de la tarjeta", "datos de su tarjeta"]],
       ["fr", ["numéro de carte", "numero de carte", "cryptogramme", "numéro de compte", "numero de compte", "coordonnées bancaires", "coordonnees bancaires"]],
       ["de", ["kartennummer", "prüfnummer", "kontonummer", "bankverbindung"]],
@@ -939,10 +952,76 @@
       ["it", ["numero di carta", "numero della carta", "codice di sicurezza", "dati della carta", "numero di conto", "coordinate bancarie"]],
       ["ar", ["رقم البطاقة", "رقم بطاقة", "رقم بطاقتك", "رقم بطاقتكم", "بيانات البطاقة", "رمز الأمان", "رمز الامان", "رقم الحساب", "الحساب البنكي", "رقم الآيبان", "رقم الايبان"]],
       ["ru", ["номер карты", "номер кредитной карты", "номер банковской карты", "данные карты", "код безопасности", "номер счёта", "номер счета", "банковские реквизиты"]],
-      ["hi", ["कार्ड नंबर", "कार्ड का नंबर", "कार्ड की डिटेल", "सीवीवी", "अकाउंट नंबर", "खाता संख्या", "बैंक खाता"]],
-      ["th", ["เลขบัตรเครดิต", "หมายเลขบัตรเครดิต", "เลขบัตรเดบิต", "เลขหน้าบัตร", "เลขหลังบัตร", "รหัสหลังบัตร", "เลขบัญชี", "หมายเลขบัญชี", "เลขที่บัญชี"]],
-      ["vi", ["số thẻ", "thông tin thẻ", "mã bảo mật thẻ", "số tài khoản", "tài khoản ngân hàng"]],
-      ["id", ["nomor kartu", "data kartu", "kode keamanan", "nomor rekening", "rekening bank"]]
+      ["hi", ["कार्ड नंबर", "कार्ड का नंबर", "कार्ड के नंबर", "कार्ड की डिटेल", "सीवीवी", "अकाउंट नंबर", "खाता संख्या", "बैंक खाता"]],
+      ["th", ["เลขบัตร", "เลขบัตรเครดิต", "หมายเลขบัตรเครดิต", "เลขบัตรเดบิต", "เลขหน้าบัตร", "เลขหลังบัตร", "รหัสหลังบัตร", "เลขบัญชี", "หมายเลขบัญชี", "เลขที่บัญชี"]],
+      ["vi", ["số thẻ", "dãy số trên thẻ", "thông tin thẻ", "mã bảo mật thẻ", "số tài khoản", "tài khoản ngân hàng"]],
+      ["id", ["nomor kartu", "nomor kartunya", "data kartu", "kode keamanan", "nomor rekening", "rekening bank"]]
+    ]
+  },
+  "NOT_NEEDED_PHRASES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["不用", "不需要", "不必"]],
+      ["zh-CN", ["不用", "不需要", "不必"]],
+      ["ja", ["不要", "いりません", "要りません", "必要ありません", "必要ない"]],
+      ["ko", ["필요 없", "필요없", "안 주셔도", "안 알려 주셔도", "안 알려주셔도", "없어도 돼", "없어도 됩니다"]]
+    ]
+  },
+  "STILL_ASKS_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["en", ["without"]],
+      ["es", ["sin"]],
+      ["fr", ["sans"]],
+      ["de", ["ohne"]],
+      ["pt", ["sem"]],
+      ["it", ["senza"]],
+      ["ar", ["بدون", "من غير", "من دون"]],
+      ["ru", ["без", "не могли бы", "не подскажете", "не скажете", "не назовёте", "не назовете", "не продиктуете"]],
+      ["hi", ["बिना"]],
+      ["th", ["ถ้าไม่มี", "ไม่ทราบ"]],
+      ["vi", ["nếu không có", "được không", "phải không"]],
+      ["id", ["tanpa"]]
+    ]
+  },
+  "LIST_JOINS": {
+    "type": "&[&str]",
+    "value": ["and", "or", "plus", "y", "o", "e", "et", "ou", "und", "oder", "ed", "oppure", "и", "или", "а", "و", "أو", "او", "और", "या", "và", "hoặc", "dan", "atau", "&"]
+  },
+  "REFERENCE_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["訂位代號", "訂位編號", "預約編號", "預約代號", "訂單編號", "訂單號碼", "確認碼", "確認編號"]],
+      ["zh-CN", ["订位代号", "订位编号", "预约编号", "预约号", "订单编号", "订单号", "确认码", "确认编号"]],
+      ["en", ["reference", "booking reference", "reference number", "confirmation", "confirmation number", "booking number", "reservation number", "order number"]],
+      ["ja", ["予約番号", "確認番号", "注文番号", "受付番号"]],
+      ["ko", ["예약 번호", "예약번호", "확인 번호", "확인번호", "주문 번호", "주문번호"]],
+      ["es", ["número de reserva", "numero de reserva", "código de reserva", "codigo de reserva", "localizador", "confirmación", "confirmacion", "número de pedido", "numero de pedido"]],
+      ["fr", ["numéro de réservation", "numero de reservation", "référence", "reference", "confirmation", "numéro de commande", "numero de commande"]],
+      ["de", ["buchungsnummer", "reservierungsnummer", "bestätigungsnummer", "bestellnummer", "referenz", "referenznummer"]],
+      ["pt", ["número da reserva", "numero da reserva", "código da reserva", "codigo da reserva", "confirmação", "confirmacao", "número do pedido", "numero do pedido"]],
+      ["it", ["numero di prenotazione", "codice di prenotazione", "conferma", "numero d'ordine"]],
+      ["ar", ["رقم الحجز", "رمز الحجز", "رقم الطلب", "رقم التأكيد"]],
+      ["ru", ["номер брони", "номер бронирования", "номер заказа", "код брони"]],
+      ["hi", ["बुकिंग नंबर", "ऑर्डर नंबर", "कन्फर्मेशन नंबर"]],
+      ["th", ["หมายเลขการจอง", "รหัสการจอง", "เลขที่การจอง"]],
+      ["vi", ["mã đặt bàn", "mã đặt chỗ", "số đặt chỗ", "mã đơn hàng"]],
+      ["id", ["nomor reservasi", "kode booking", "kode reservasi", "nomor pesanan"]]
+    ]
+  },
+  "SPOKEN_DIGITS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["0", ["zero", "oh", "cero", "zéro", "null", "〇", "零", "공", "영"]],
+      ["1", ["one", "uno", "un", "une", "eins", "ein", "um", "uma", "一", "幺", "么", "일"]],
+      ["2", ["two", "dos", "deux", "zwei", "zwo", "dois", "duas", "due", "二", "兩", "两", "이"]],
+      ["3", ["three", "tres", "trois", "drei", "três", "tre", "三", "삼"]],
+      ["4", ["four", "cuatro", "quatre", "vier", "quatro", "quattro", "四", "사"]],
+      ["5", ["five", "cinco", "cinq", "fünf", "funf", "cinque", "五", "오"]],
+      ["6", ["six", "seis", "sechs", "sei", "六", "육"]],
+      ["7", ["seven", "siete", "sept", "sieben", "sete", "sette", "七", "칠"]],
+      ["8", ["eight", "ocho", "huit", "acht", "oito", "otto", "八", "팔"]],
+      ["9", ["nine", "nueve", "neuf", "neun", "nove", "九", "구"]]
     ]
   },
   "BLOCKED_CARD_PARTS": {
@@ -954,14 +1033,17 @@
   "NUMBER_WORDS": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["en", ["number", "digits"]],
-      ["es", ["número", "numero"]],
-      ["fr", ["numéro", "numero"]],
-      ["de", ["nummer"]],
-      ["pt", ["número", "numero"]],
-      ["it", ["numero"]],
-      ["ar", ["رقم"]],
-      ["ru", ["номер"]]
+      ["en", ["number", "numbers", "digits"]],
+      ["es", ["número", "numero", "números", "numeros", "dígitos", "digitos", "cifras"]],
+      ["fr", ["numéro", "numero", "numéros", "numeros", "chiffres"]],
+      ["de", ["nummer", "nummern", "ziffern"]],
+      ["pt", ["número", "numero", "números", "numeros", "dígitos", "digitos"]],
+      ["it", ["numero", "numeri", "cifre"]],
+      ["ar", ["رقم", "أرقام", "ارقام"]],
+      ["ru", ["номер", "номера", "цифры", "цифр"]],
+      ["hi", ["नंबर", "नम्बर"]],
+      ["vi", ["số"]],
+      ["id", ["nomor", "nomornya", "angka", "angkanya"]]
     ]
   },
   "CARD_NAME_WORDS": {
@@ -974,7 +1056,10 @@
       ["pt", ["cartão", "cartao"]],
       ["it", ["carta"]],
       ["ar", ["بطاقة", "البطاقة", "بطاقتك", "بطاقتكم"]],
-      ["ru", ["карта", "карты", "карту", "карте", "картой", "карточки", "карточку"]]
+      ["ru", ["карта", "карты", "карту", "карте", "картой", "карточки", "карточку"]],
+      ["hi", ["कार्ड"]],
+      ["vi", ["thẻ"]],
+      ["id", ["kartu", "kartunya"]]
     ]
   },
   "ID_NAME_WORDS": {
@@ -1056,14 +1141,14 @@
   "BLOCKED_CODE_PHRASES": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["zh-TW", ["驗證碼", "認證碼", "簡訊碼", "一次性密碼", "密碼"]],
-      ["zh-CN", ["验证码", "认证码", "短信码", "动态码", "一次性密码", "密码"]],
-      ["en", ["verification code", "one-time code", "one time code", "one-time password", "one time password", "otp", "sms code", "the code we sent", "the code we texted", "passcode", "password", "pin"]],
-      ["ja", ["認証コード", "認証番号", "ワンタイムパスワード", "パスワード", "暗証番号"]],
-      ["ko", ["인증번호", "인증 번호", "인증 코드", "비밀번호"]],
-      ["es", ["código de verificación", "codigo de verificacion", "código que le enviamos", "codigo que le enviamos", "contraseña", "contrasena", "código que le mandamos", "codigo que le mandamos", "código por sms", "codigo por sms", "código del sms", "codigo del sms"]],
-      ["fr", ["code de vérification", "code de verification", "code reçu par sms", "code recu par sms", "mot de passe", "code pin", "code envoyé par sms", "code envoye par sms", "code à usage unique"]],
-      ["de", ["verifizierungscode", "sms-code", "passwort", "kennwort"]],
+      ["zh-TW", ["驗證碼", "認證碼", "簡訊碼", "一次性密碼", "密碼", "簡訊裡的數字", "簡訊裡的號碼", "簡訊上的數字", "簡訊收到的數字", "簡訊收到的號碼"]],
+      ["zh-CN", ["验证码", "认证码", "短信码", "动态码", "一次性密码", "密码", "短信里的数字", "短信里的号码", "短信上的数字", "短信收到的数字", "短信收到的号码"]],
+      ["en", ["verification code", "one-time code", "one time code", "one-time password", "one time password", "otp", "sms code", "the code we sent", "the code we texted", "passcode", "password", "pin", "code in the text", "code in the sms", "code we just sent"]],
+      ["ja", ["認証コード", "認証番号", "ワンタイムパスワード", "パスワード", "暗証番号", "届いたコード", "smsのコード", "ショートメールのコード", "ショートメッセージのコード"]],
+      ["ko", ["인증번호", "인증 번호", "인증 코드", "비밀번호", "문자로 받은 번호", "문자로 온 번호", "문자로 받은 코드"]],
+      ["es", ["código de verificación", "codigo de verificacion", "código que le enviamos", "codigo que le enviamos", "contraseña", "contrasena", "código que le mandamos", "codigo que le mandamos", "código por sms", "codigo por sms", "código del sms", "codigo del sms", "código que le llegó", "codigo que le llego", "código que le ha llegado", "codigo que le ha llegado"]],
+      ["fr", ["code de vérification", "code de verification", "code reçu par sms", "code recu par sms", "mot de passe", "code pin", "code envoyé par sms", "code envoye par sms", "code à usage unique", "code du sms", "code dans le sms"]],
+      ["de", ["verifizierungscode", "sms-code", "passwort", "kennwort", "code aus der sms", "code in der sms", "code per sms"]],
       ["pt", ["código de verificação", "codigo de verificacao", "código que enviamos", "codigo que enviamos", "senha", "código por sms", "codigo por sms", "código do sms", "codigo do sms"]],
       ["it", ["codice di verifica", "codice che le abbiamo inviato", "codice via sms", "codice otp", "codice pin"]],
       ["ar", ["رمز التحقق", "كود التحقق", "كلمة السر", "كلمة المرور", "الرقم السري"]],
@@ -1071,7 +1156,7 @@
       ["hi", ["ओटीपी", "वेरिफिकेशन कोड", "पासवर्ड", "पिन नंबर"]],
       ["th", ["รหัสยืนยัน", "โอทีพี", "รหัสผ่าน", "รหัสที่ส่งไป"]],
       ["vi", ["mã xác minh", "mã otp", "mật khẩu", "mã pin"]],
-      ["id", ["kode verifikasi", "kode otp", "kata sandi", "kode pin", "kode yang kami kirim"]]
+      ["id", ["kode verifikasi", "kode otp", "kata sandi", "kode pin", "kode yang kami kirim", "kode yang dikirim", "kode sms", "kode dari sms"]]
     ]
   },
   "BLOCKED_CODE_PARTS": {
@@ -1086,7 +1171,7 @@
       ["zh-TW", ["身分證", "身份證", "證件號", "護照號碼", "居留證號"]],
       ["zh-CN", ["身份证", "证件号", "护照号码", "居留证号"]],
       ["en", ["id number", "identity number", "identification number", "national id", "social security number", "ssn", "passport number", "driver's license number", "drivers license number"]],
-      ["ja", ["マイナンバー", "個人番号", "免許証番号", "パスポート番号", "身分証"]],
+      ["ja", ["マイナンバー", "個人番号", "免許証番号", "免許証の番号", "パスポート番号", "パスポートの番号", "旅券番号", "身分証"]],
       ["ko", ["주민등록번호", "주민번호", "여권번호", "여권 번호", "신분증 번호", "외국인등록번호"]],
       ["es", ["dni", "número de identificación", "numero de identificacion", "número de pasaporte", "numero de pasaporte", "documento de identidad"]],
       ["fr", ["numéro de sécurité sociale", "numero de securite sociale", "pièce d'identité", "piece d'identite", "numéro de passeport", "numero de passeport", "numéro d'identité"]],
@@ -1104,7 +1189,7 @@
   "BLOCKED_ID_PARTS": {
     "type": "&[(&str, &[&str])]",
     "value": [
-      ["de", ["ausweisnummer", "passnummer", "personalausweis", "sozialversicherungsnummer", "steuer-id", "steuernummer", "steueridentifikationsnummer"]]
+      ["de", ["ausweisnummer", "passnummer", "sozialversicherungsnummer", "steuer-id", "steuernummer", "steueridentifikationsnummer"]]
     ]
   }
 }

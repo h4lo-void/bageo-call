@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::ask::{auto_ask, blocked_kind, on_ask, Answer, AskCtx, AskRoute, BLOCKED_CARD, BLOCKED_CODE, BLOCKED_ID};
 use super::evidence::{replay_lines, Line, Side};
-use super::outcome::{compute, words, Computed, Where, NOT_TALKED};
+use super::outcome::{compute, compute_with, words, Computed, Where, NOT_TALKED};
 use super::parse::Val;
 use super::state::{Checklist, State};
 use super::{spec, SpecId};
@@ -43,13 +43,15 @@ fn taipei(_: NaiveDateTime) -> chrono::FixedOffset {
     chrono::FixedOffset::east_opt(8 * 3600).unwrap()
 }
 
-/// The call's lines, the AI's and theirs in turn, read into `book()`; the result.
+/// The call's lines, the AI's and theirs in turn, read into `book()`; the
+/// result, with the call's words as the end of a call keeps them.
 fn called(code: &str, said: &[(Side, &str)]) -> (Checklist, Computed) {
     let mut c = book();
     let lines: Vec<Line<'_>> = said.iter().zip(1u64..).map(|((who, text), seq)| Line { seq, who: *who, text }).collect();
     replay_lines(&mut c, &lines, lang(code));
     let at = Where { number: "+886223456789", home: "tw", owner: &taipei, who: "Bistro" };
-    let k = compute(&c, Lang::ZhTw, &at);
+    let dialogue: Vec<String> = said.iter().map(|(who, text)| format!("{}{text}", if *who == Side::Them { "對方：" } else { "接聽：" })).collect();
+    let k = compute_with(&c, Lang::ZhTw, &at, Some(&dialogue.join("\n")));
     (c, k)
 }
 
@@ -203,15 +205,45 @@ fn checklist_gap_nothing_read_is_never_not_done() {
         assert_ne!(k.outcome, "not_done", "{code}: {:?} {k:?}", c.items.iter().map(|i| (i.id.as_str(), i.state)).collect::<Vec<_>>());
         assert!(k.lines.iter().all(|l| l.status != NOT_TALKED), "{code}: {k:?}");
     }
-    // F7: the lines were never read (nothing read on the call): the same.
-    let (_, k) = called("zh-TW", &[]);
+    // F7: their lines were never read (nothing read on the call): the same.
+    let c = book();
+    let at = Where { number: "+886223456789", home: "tw", owner: &taipei, who: "Bistro" };
+    let k = compute_with(&c, Lang::ZhTw, &at, Some("對方：您好，王記餐廳。\n接聽：您好，想訂明天晚上七點兩位。\n對方：好的，沒問題，幫您訂好了。"));
     assert_eq!(k.outcome, "need_owner", "{k:?}");
     assert!(k.lines.iter().all(|l| l.status != NOT_TALKED), "{k:?}");
     let reason = words(Lang::ZhTw, "ek_out_unread");
     assert!(reason.is_some() && k.reason == reason, "{k:?}");
+    // Their words not at hand: the same.
+    assert_eq!(compute(&c, Lang::ZhTw, &at).reason, reason);
     // The control: their no read is still not done; their yes still done.
     let (_, k) = called("zh-TW", &[(Side::Ai, "明天晚上七點兩位，麻煩幫我訂位"), (Side::Them, "不好意思，我們客滿了")]);
     assert_eq!(k.outcome, "not_done");
     let (_, k) = called("zh-TW", &[(Side::Ai, "明天晚上七點兩位，麻煩幫我訂位"), (Side::Them, "好，沒問題，請問貴姓？")]);
     assert_eq!(k.outcome, "done");
+}
+
+/// P3-1: nothing of theirs read, but their words say they are full: not
+/// done, "full", as they said; no words of theirs at all: they said nothing,
+/// no transcript to send the owner to.
+#[test]
+fn checklist_gap_nothing_read_but_their_words_said_full_or_nothing() {
+    for (code, offer, full) in [
+        ("ru", "Здравствуйте, я хотел бы забронировать столик на двоих на завтра на 19:00.", "Извините, мест нет."),
+        ("ar", "مرحبا، أريد حجز طاولة لشخصين غدا الساعة السابعة مساء.", "آسف، لا توجد طاولات غدا."),
+        ("vi", "Xin chào, tôi muốn đặt bàn cho hai người lúc 7 giờ tối mai.", "Xin lỗi, tối mai hết chỗ rồi."),
+    ] {
+        let (c, k) = called(code, &[(Side::Ai, offer), (Side::Them, full)]);
+        if c.item("accepted").unwrap().state == State::Declined {
+            assert_eq!(k.outcome, "not_done", "{code}: {k:?}");
+            continue;
+        }
+        assert_eq!((k.outcome, k.reason.clone()), ("not_done", words(Lang::ZhTw, "ek_out_full")), "{code}: {k:?}");
+    }
+    let silent = words(Lang::ZhTw, "ek_out_silent");
+    assert!(silent.is_some());
+    for said in [&[][..], &[(Side::Ai, "您好，我想訂明天晚上七點兩位。")][..]] {
+        let (_, k) = called("zh-TW", said);
+        assert_eq!((k.outcome, k.reason.clone()), ("need_owner", silent.clone()), "{said:?}: {k:?}");
+        assert!(k.lines.iter().all(|l| l.status != NOT_TALKED), "{k:?}");
+    }
 }

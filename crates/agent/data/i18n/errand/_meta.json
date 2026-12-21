@@ -129,6 +129,7 @@
   "ek_out_time_passed": {"where": "errand result when it was not dialed: the time to book was already over", "who": "the owner", "placeholders": []},
   "ek_out_no_summary": {"where": "errand result details when the summary service did not answer", "who": "the owner", "placeholders": []},
   "ek_out_unread": {"where": "errand result reason when nothing the other side said on the call could be read (their yes, their no, any detail): the result asks the owner to read the transcript instead of saying it was not done. Traditional Chinese: 從通話看不出對方怎麼回答，請看逐字稿確認", "who": "the owner", "placeholders": []},
+  "ek_out_silent": {"where": "errand result reason when the other side said nothing at all on the call (no words of theirs in it), so nothing was agreed; no transcript to check. Traditional Chinese: 對方在通話中沒有說話", "who": "the owner", "placeholders": []},
   "ek_out_your_time": {"where": "after a time on the other side's clock: the same moment on the owner's clock, {} is that time; keep the leading space where the language puts one", "who": "the owner", "placeholders": ["{}"]},
   "ek_out_old_event": {"where": "errand result details after a booking was moved: delete the old calendar entry", "who": "the owner", "placeholders": []},
   "ek_alert_ai_number": {"where": "warning on top of an errand result: the AI said a number the owner never gave", "who": "the owner", "placeholders": []},

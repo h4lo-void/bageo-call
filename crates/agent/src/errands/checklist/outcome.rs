@@ -103,8 +103,15 @@ pub fn applies(c: &Checklist) -> bool {
     c.schema == SCHEMA && !c.spec.trim().is_empty() && !c.items.is_empty()
 }
 
-/// The result of `c` (plan §6.1), in `lang`.
+/// The result of `c` (plan §6.1), in `lang`, the call's words not at hand.
 pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
+    compute_with(c, lang, w, None)
+}
+
+/// [compute] with the call's words (`dialogue`: their lines `對方：…`, the
+/// AI's `接聽：…`), read when nothing of theirs was ([nothing_read]): they
+/// said they are full, or said nothing at all.
+pub fn compute_with(c: &Checklist, lang: Lang, w: &Where<'_>, dialogue: Option<&str>) -> Computed {
     let commit = c.commit_item();
     let state = |id: &str| c.item(id).map(|i| i.state);
     let committed = commit.is_some_and(|id| state(id) == Some(State::Confirmed));
@@ -177,10 +184,18 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     // 6: nothing of theirs was read at all (their words were not read, or
     // not in words the checklist knows): "not done" or "not talked about"
     // would be a guess; the owner reads the transcript. What was to be
-    // agreed is shown as not confirmed by them.
+    // agreed is shown as not confirmed by them. Their words say they are
+    // full: not done, and why; no words of theirs at all: the owner is told
+    // they said nothing, not sent to a transcript without them.
     if nothing_read(c) {
+        let theirs: Option<Vec<&str>> = dialogue.map(|d| d.lines().filter_map(|l| l.strip_prefix("對方：")).filter(|t| !t.trim().is_empty()).collect());
+        let action = c.spec.rsplit('.').next().unwrap_or("");
+        if matches!(action, "book" | "reschedule") && theirs.as_ref().is_some_and(|t| t.iter().any(|l| super::evidence::says_full(l))) {
+            k.reason = text(lang, "ek_out_full");
+            return k;
+        }
         k.outcome = "need_owner";
-        k.reason = text(lang, "ek_out_unread");
+        k.reason = text(lang, if theirs.as_ref().is_some_and(Vec::is_empty) { "ek_out_silent" } else { "ek_out_unread" });
         for l in k.lines.iter_mut().filter(|l| l.status == NOT_TALKED) {
             l.status = UNCONFIRMED.to_string();
             if let Some(i) = c.item(&l.item).filter(|_| !COMMITS.contains(&l.item.as_str())) {
