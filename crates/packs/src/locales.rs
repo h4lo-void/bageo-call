@@ -7,7 +7,8 @@
 //!
 //! Source layout, per language folder languages/<code>/: names.json,
 //! call.json (schema 2, its optional speech block), notify.json,
-//! console.json, app.json, desktop.json and _review.json (never packed).
+//! console.json, app.json, desktop.json, chat.json, errand.json and
+//! _review.json (never packed).
 //! The English originals and their notes sit in source/en/<file>.json and
 //! source/meta/<file>.json, the fixed terms in source/glossary.json.
 //!
@@ -44,7 +45,8 @@ pub mod lrule {
     pub const CODE: &str = "L02-code";
     /// A key the English source does not have, or a file without English source.
     pub const KEY: &str = "L03-key";
-    /// Placeholders differ from the English (Android also %n$s), or a date format does not parse.
+    /// Placeholders differ from the English (Android also %n$s; chat replies also their
+    /// /commands and typed choices, [typed_words]), or a date format does not parse.
     pub const PLACEHOLDER: &str = "L04-placeholder";
     /// Longer than the notes allow, or than the English length times the script's factor plus 8.
     pub const LENGTH: &str = "L05-length";
@@ -82,7 +84,7 @@ pub const MAX_ALIASES: usize = 12;
 pub const READY_PERCENT: usize = 95;
 /// Review states, lowest first.
 pub const REVIEW_STATES: [&str; 4] = ["needs_fix", "ai_draft", "ai_checked", "local_reviewed"];
-const REVIEW_FILES: [&str; 6] = ["names", "call", "notify", "console", "app", "desktop"];
+const REVIEW_FILES: [&str; 8] = ["names", "call", "notify", "console", "app", "desktop", "chat", "errand"];
 const NOTES_MAX: usize = 1000;
 /// Room for the header around the languages when a download is unpacked.
 const HEAD_BYTES: usize = 64 * 1024;
@@ -128,17 +130,22 @@ fn count_keys<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
     Ok(unique_map::<D, IgnoredAny>(d)?.len())
 }
 
-/// The four translated files besides names and call speech.
+/// The translated files besides names and call speech. Chat (the replies in
+/// chat apps) and errand (what the owner reads about an AI errand) are
+/// written by Bageo itself and read key by key, each missing or broken key
+/// in English; they count toward no readiness share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Notify,
     Console,
     App,
     Desktop,
+    Chat,
+    Errand,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Notify, Kind::Console, Kind::App, Kind::Desktop];
+    pub const ALL: [Kind; 6] = [Kind::Notify, Kind::Console, Kind::App, Kind::Desktop, Kind::Chat, Kind::Errand];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -146,6 +153,8 @@ impl Kind {
             Kind::Console => "console",
             Kind::App => "app",
             Kind::Desktop => "desktop",
+            Kind::Chat => "chat",
+            Kind::Errand => "errand",
         }
     }
 
@@ -153,7 +162,8 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.name() == s)
     }
 
-    /// Shipped in bageo-locales.json.gz; app and desktop are built into the apps.
+    /// Shipped in bageo-locales.json.gz; app and desktop are built into the
+    /// apps, chat and errand ship in the language files only.
     pub fn packed(self) -> bool {
         matches!(self, Kind::Notify | Kind::Console)
     }
@@ -915,6 +925,42 @@ fn mostly_in_script(s: &str, script: Script) -> bool {
     letters == 0 || own * 2 > letters
 }
 
+/// What a chat reply keeps as it is in every language, sorted: the
+/// /commands it names ("/help") and the choices typed after a command
+/// ("ai|normal"). Also the text with them taken out, so they do not count
+/// against the language's script. A slash inside a web address or between
+/// words ("and/or") is no command.
+pub fn typed_words(s: &str) -> (Vec<String>, String) {
+    let c: Vec<char> = s.chars().collect();
+    let word = |ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_';
+    let free = |i: usize| i == 0 || !(c[i - 1].is_ascii_alphanumeric() || "/:._-~%|".contains(c[i - 1]));
+    let (mut words, mut rest) = (Vec::new(), String::with_capacity(s.len()));
+    let mut i = 0;
+    while i < c.len() {
+        if free(i) {
+            let start = if c[i] == '/' { i + 1 } else { i };
+            let mut j = start;
+            while j < c.len() && (word(c[j]) || (c[i] != '/' && c[j] == '|')) {
+                j += 1;
+            }
+            let run: String = c[start..j].iter().collect();
+            let ends = j == c.len() || !(c[j].is_ascii_alphanumeric() || c[j] == '/');
+            let command = c[i] == '/' && run.starts_with(|f: char| f.is_ascii_lowercase());
+            let choice = c[i] != '/' && run.contains('|') && run.split('|').all(|p| !p.is_empty());
+            if ends && (command || choice) {
+                words.push(c[i..j].iter().collect());
+                rest.push(' ');
+                i = j;
+                continue;
+            }
+        }
+        rest.push(c[i]);
+        i += 1;
+    }
+    words.sort();
+    (words, rest)
+}
+
 /// Where a translated file's issues go.
 pub(crate) struct Ctx<'a> {
     pub file: &'a str,
@@ -947,6 +993,14 @@ fn check_value(out: &mut Vec<Issue>, cx: &Ctx, field: &str, tr: &str, en: &str, 
         (Ok(a), Ok(b)) if a != b => push(out, file, field, lrule::PLACEHOLDER, format!("placeholders {a:?} differ from the English {b:?}")),
         _ => {}
     }
+    let mut letters = std::borrow::Cow::Borrowed(tr);
+    if cx.kind == Kind::Chat {
+        let ((a, rest), (b, _)) = (typed_words(tr), typed_words(en));
+        if a != b {
+            push(out, file, field, lrule::PLACEHOLDER, format!("commands and typed choices {a:?} differ from the English {b:?}; they stay as they are"));
+        }
+        letters = std::borrow::Cow::Owned(rest);
+    }
     if format {
         use chrono::format::{Item, StrftimeItems};
         if StrftimeItems::new(tr).any(|i| matches!(i, Item::Error)) {
@@ -970,7 +1024,7 @@ fn check_value(out: &mut Vec<Issue>, cx: &Ctx, field: &str, tr: &str, en: &str, 
         if latin_words(en) >= 2 {
             push(out, file, field, lrule::UNTRANSLATED, "same as the English text (set same_ok in its notes if that is right)");
         }
-    } else if script != Script::Latin && !mostly_in_script(tr, script) {
+    } else if script != Script::Latin && !mostly_in_script(&letters, script) {
         push(out, file, field, lrule::UNTRANSLATED, "most letters are not in this language's script");
     }
 }
@@ -1270,18 +1324,20 @@ fn lang_status(l: &Locale, notify: Option<&LocFile>, console: Option<&LocFile>, 
 }
 
 /// One language after the rules: what bageo-locales.json.gz carries, plus
-/// what only the extra language files carry (the desktop text and the review
-/// state of the text without the call speech).
+/// what only the extra language files carry (the desktop, chat and errand
+/// text and the review state of the text without the call speech).
 pub(crate) struct Checked {
     pub lang: LocaleLang,
     pub desktop: Option<LocFile>,
-    /// The lowest review state of names, notify, console and desktop.
+    pub chat: Option<LocFile>,
+    pub errand: Option<LocFile>,
+    /// The lowest review state of names, notify, console, desktop, chat and errand.
     pub text_status: String,
     /// The lowest review state of names and call speech alone.
     pub call_status: String,
 }
 
-fn text_status(l: &Locale, files: [(Kind, Option<&LocFile>); 3]) -> String {
+fn text_status(l: &Locale, files: [(Kind, Option<&LocFile>); 5]) -> String {
     let mut low = l.names.as_ref().and_then(|n| rank(&n.data.status)).unwrap_or(1);
     for (kind, f) in files {
         for k in f.into_iter().flat_map(|f| f.keys()) {
@@ -1362,18 +1418,28 @@ fn check_lang(out: &mut Vec<Issue>, ls: &LocaleSources, l: &Locale, judge: Optio
     if call_states(l).any(|s| s == "needs_fix") {
         speech = None;
     }
-    let desktop = files.remove(&Kind::Desktop).filter(|f| !f.is_empty());
+    let mut own = |k: Kind| files.remove(&k).filter(|f| !f.is_empty());
+    let (desktop, chat, errand) = (own(Kind::Desktop), own(Kind::Chat), own(Kind::Errand));
     let mut take = |k: Kind| files.remove(&k).filter(|f| k.packed() && !f.is_empty());
     let (notify, console) = (take(Kind::Notify), take(Kind::Console));
     let status = lang_status(l, notify.as_ref(), console.as_ref(), speech.is_some());
-    let text_status = text_status(l, [(Kind::Notify, notify.as_ref()), (Kind::Console, console.as_ref()), (Kind::Desktop, desktop.as_ref())]);
+    let text_status = text_status(
+        l,
+        [
+            (Kind::Notify, notify.as_ref()),
+            (Kind::Console, console.as_ref()),
+            (Kind::Desktop, desktop.as_ref()),
+            (Kind::Chat, chat.as_ref()),
+            (Kind::Errand, errand.as_ref()),
+        ],
+    );
     let call_status = lang_status(l, None, None, speech.is_some());
     let lang = LocaleLang { names, status, speech, notify, console };
     let size = serde_json::to_vec(&lang).map(|v| v.len()).unwrap_or(usize::MAX);
     if size > MAX_LANG_BYTES {
         push(out, &dir, "", lrule::SIZE, format!("{size} bytes packed, the limit for one language is {MAX_LANG_BYTES}"));
     }
-    Some(Checked { lang, desktop, text_status, call_status })
+    Some(Checked { lang, desktop, chat, errand, text_status, call_status })
 }
 
 fn pipeline(ls: &LocaleSources, judge: Option<ClosingJudge>, now: i64) -> (BTreeMap<String, LocaleLang>, Vec<Issue>) {

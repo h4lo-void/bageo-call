@@ -417,6 +417,25 @@ fn collect(lay: &Layout, settings_json: Option<Vec<u8>>, want: &[&str]) -> Vec<(
     for rel in ["contacts.json", "phone_sims.json", "phone-pairing.key", "errands.json"] {
         add(&mut out, rel.to_string());
     }
+    // The errands go in without a detail given only for one errand (plan
+    // §14.0), so no backup holds one and no restore brings one back. A file
+    // that does not read as errands is left out rather than kept whole.
+    out.retain_mut(|(rel, source)| {
+        let Source::File(path) = source else { return true };
+        if rel != "errands.json" {
+            return true;
+        }
+        match std::fs::read(&*path).ok().and_then(|raw| crate::errands::backup_copy(&raw)) {
+            Some(bytes) => {
+                *source = Source::Bytes(bytes);
+                true
+            }
+            None => {
+                warn!("backup: errands.json did not read, left out");
+                false
+            }
+        }
+    });
     if want.iter().any(|i| CALL_ITEMS.contains(i)) {
         add(&mut out, "index.json".to_string());
         for day in names_in(&lay.calls) {
@@ -3742,6 +3761,84 @@ mod tests {
 
     fn code(r: Result<Value, ApiErr>) -> &'static str {
         r.expect_err("refused").1
+    }
+
+    /// A scheduled clinic errand saved with the details given only for it
+    /// (synthetic values), and a name that may stay.
+    fn errand_with_private_details() -> Value {
+        let item = |id: &str, share: &str, ty: &str, text: &str| {
+            json!({"id": id, "role": "give", "need": "if_asked", "share": share, "ty": ty, "owner": {"text": text, "norm": text}, "state": "given"})
+        };
+        let mut birth = item("birth_date", "each_time", "date", "1990-01-02");
+        birth["theirs"] = json!({"text": "1990-01-02", "norm": "1990-01-02"});
+        birth["quote"] = json!("born 1990-01-02, right?");
+        json!({"errands": [{
+            "id": "e-bkp", "task": "幫我掛診所", "number": "0223456789", "status": "scheduled", "scheduled_at": "2099-01-01T10:00:00+08:00",
+            "checklist": {"spec": "clinic.book", "attempt": 2, "items": [
+                item("id_number", "each_time", "ref", "SYNTH-ID-9K2"),
+                birth,
+                item("address", "each_time", "address", "SYNTH-ADDR-9K2 路 1 號"),
+                item("name", "normal", "name", "Synth Wang"),
+            ],
+            "past": [{"attempt": 1, "items": [item("id_number", "each_time", "ref", "SYNTH-ID-9K2"), item("name", "normal", "name", "Synth Wang")]}],
+            "notes": [{"attempt": 2, "item": "birth_date", "event": "said", "value": "1990-01-02", "norm": "1990-01-02", "their_words": "1990-01-02"}]}
+        }]})
+    }
+
+    /// A backup of the errands keeps none of a detail given only for one
+    /// errand, while the errand and its other details go in; put back, the
+    /// errand has none either.
+    #[test]
+    fn a_backup_of_the_errands_keeps_no_detail_given_only_for_one_errand() {
+        let (ra, rb) = (temp_root("errand-private-a"), temp_root("errand-private-b"));
+        std::fs::write(ra.join("errands.json"), serde_json::to_vec(&errand_with_private_details()).unwrap()).unwrap();
+        let a = state_at(&ra);
+        let disk = std::fs::read_to_string(ra.join("errands.json")).unwrap();
+        assert!(disk.contains("SYNTH-ID-9K2") && disk.contains("1990-01-02"), "the control: the saved errand has them");
+        let out = ra.join("errands-backup.zip");
+        let held = write_backup(&Layout::of(&a), b"{}", File::create(&out).unwrap(), Kind::Export, &["errands"], Local::now()).unwrap();
+        assert_eq!(held, ["errands"]);
+        let bytes = std::fs::read(&out).unwrap();
+        let all = unpacked(&bytes);
+        for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!has(&all, private), "{private} is in the backup");
+        }
+        assert!(has(&all, "e-bkp") && has(&all, "Synth Wang") && has(&all, "clinic.book"), "the errand and its other details stay");
+
+        let mut z = ZipIn::open(File::open(&out).unwrap()).unwrap();
+        let name = z.entries.keys().find(|n| n.ends_with("errands.json")).cloned().expect("errands.json in the backup");
+        let kept = z.read_entry(&name, 1 << 30).unwrap().unwrap();
+        std::fs::write(rb.join("errands.json"), &kept).unwrap();
+        let b = state_at(&rb);
+        assert_eq!(b.errands.reload(), 1);
+        let back = serde_json::to_string(&b.errands.get("e-bkp").expect("put back")).unwrap();
+        for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!back.contains(private), "{private} came back: {back}");
+        }
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    /// PR #378 review P2 (#17): a private value repeated in another item's
+    /// words, and a report on a private detail the items no longer list, stay
+    /// out of the backup too; the other words stay in.
+    #[test]
+    fn a_backup_keeps_no_private_value_repeated_elsewhere() {
+        let mut v = errand_with_private_details();
+        let items = v["errands"][0]["checklist"]["items"].as_array_mut().unwrap();
+        items.retain(|i| i["id"] != "birth_date");
+        items.push(json!({"id": "accepted", "role": "get", "need": "required", "share": "normal", "ty": "bool",
+                          "theirs": {"text": "yes, with ID SYNTH-ID-9K2", "norm": true}, "quote": "ok, under SYNTH-ID-9K2", "state": "heard"}));
+        items.push(json!({"id": "party", "role": "request", "need": "before_dial", "share": "normal", "ty": "party",
+                          "owner": {"text": "2", "norm": {"adults": 2}}, "theirs": {"text": "two people", "norm": {"adults": 2}}, "quote": "two people", "state": "heard"}));
+        let raw = serde_json::to_vec(&v).unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("1990-01-02"), "the control: the orphan report has it");
+        let kept = String::from_utf8(crate::errands::backup_copy(&raw).expect("errands")).unwrap();
+        for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
+            assert!(!kept.contains(private), "{private}: {kept}");
+        }
+        assert!(kept.contains("two people") && kept.contains("Synth Wang"), "the other words stay: {kept}");
+        assert!(crate::errands::backup_copy(b"{not json").is_none(), "a broken file is left out");
     }
 
     #[test]

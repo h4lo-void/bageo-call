@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "place": "home_service",
+  "actions": {
+    "book": {
+      "add": [
+        {"id": "item", "role": "request", "need": "before_dial", "order": 2},
+        {"id": "address", "role": "give", "need": "before_dial", "order": 3},
+        {"id": "phone", "role": "give", "need": "before_dial", "order": 4},
+        {"id": "name", "role": "give", "need": "if_asked"},
+        {"id": "floor_elevator", "role": "give", "need": "if_asked"}
+      ],
+      "accept_add": [["item"]]
+    },
+    "reschedule": {"add": [{"id": "address", "role": "give", "need": "if_asked"}]},
+    "cancel": {},
+    "ask": {}
+  }
+}

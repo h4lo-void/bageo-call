@@ -92,7 +92,7 @@ pub async fn run_bot(ctrl: Arc<Controller>, http: Client, api: String, bot: Tele
     };
     let command_chats: Vec<String> = bot.chats.iter().filter(|(id, _)| takes_commands(id)).map(|(_, chat)| chat.clone()).collect();
     let menu = if bot.commands && !command_chats.is_empty() {
-        super::words::menu(super::words::words(crate::locale::notify_lang()))
+        super::words::menu(super::words::for_lang(crate::locale::notify_lang()))
     } else {
         Vec::new()
     };

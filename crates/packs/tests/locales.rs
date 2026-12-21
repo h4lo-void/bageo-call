@@ -13,7 +13,8 @@ use std::process::Command;
 
 use bageo_packs::export::{android_escape, android_qualifier, apply_app_export, export_app, xml_attr, GENERATED_MARK};
 use bageo_packs::guard::{has_web_address, hidden_char, rule_change, Writing};
-use bageo_packs::locales::{lrule, Closing, Locale, SrcSpeech, SrcStrings};
+use bageo_packs::locales::{lrule, typed_words, Closing, EnSource, EnText, Locale, SrcSpeech, SrcStrings};
+use bageo_packs::source::SourceFile;
 use bageo_packs::sync::{keep_same_ok, sync_source};
 use bageo_packs::*;
 use flate2::write::GzEncoder;
@@ -960,4 +961,150 @@ fn a_percent_sign_in_plain_app_text_is_marked_not_a_format() {
     let xml = &export_app(&s, None).android["values-it/strings.xml"];
     assert!(xml.contains(r#"<string name="st_ai_on" formatted="false">L\'IA risponde al 50% di chiamate</string>"#), "{xml}");
     assert!(xml.contains(r#"<string name="header_version">Versione %1$s (%2$d)</string>"#), "{xml}");
+}
+
+// ---- chat replies and errand text --------------------------------------------------------------
+
+/// English chat and errand text (invented samples) for the fixture.
+fn with_chat_and_errand_english(s: &mut LocaleSources) {
+    let en = |pairs: &[(&str, &str)]| EnSource {
+        text: EnText { schema: 1, strings: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..EnText::default() },
+        meta: Default::default(),
+    };
+    s.english.files.insert(
+        Kind::Chat,
+        en(&[
+            ("hint", "I didn't get that. Send /help for the commands."),
+            ("usage", "Use: {1}"),
+            ("cmd_mode", "Switch answering mode"),
+            ("cmd_mode_args", "<phone> ai|normal"),
+        ]),
+    );
+    s.english.files.insert(Kind::Errand, en(&[("ek_progress", "Confirmed {n} of {m}"), ("ek_state_done", "Confirmed")]));
+}
+
+fn put_file(s: &mut LocaleSources, code: &str, kind: Kind, pairs: &[(&str, &str)]) {
+    let data = SrcStrings {
+        schema: 1,
+        lang: code.to_string(),
+        source: None,
+        strings: pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect(),
+        lists: Default::default(),
+        formats: Default::default(),
+    };
+    let file = format!("languages/{code}/{}.json", kind.name());
+    lang(s, code).files.insert(kind, SourceFile { id: code.to_string(), file, sha256: String::new(), data });
+}
+
+const AR_CHAT: [(&str, &str); 4] = [
+    ("hint", "لم أفهم ذلك. أرسل /help لعرض الأوامر."),
+    ("usage", "الاستخدام: {1}"),
+    ("cmd_mode", "تبديل وضع الرد"),
+    ("cmd_mode_args", "<الهاتف> ai|normal"),
+];
+const AR_ERRAND: [(&str, &str); 2] = [("ek_progress", "تم تأكيد {n} من {m}"), ("ek_state_done", "تم التأكيد")];
+
+fn with_arabic_chat(s: &mut LocaleSources) {
+    with_chat_and_errand_english(s);
+    put_file(s, "ar", Kind::Chat, &AR_CHAT);
+    put_file(s, "ar", Kind::Errand, &AR_ERRAND);
+}
+
+#[test]
+fn chat_and_errand_files_pass_the_rules_and_stay_out_of_the_call_download() {
+    let mut s = good();
+    with_arabic_chat(&mut s);
+    put_file(&mut s, "it", Kind::Chat, &[("hint", "Non ho capito. Invia /help per i comandi."), ("cmd_mode_args", "<telefono> ai|normal")]);
+    let issues = check_locales(&s, None);
+    assert!(issues.is_empty(), "{}", show(&issues));
+    // bageo-locales.json.gz carries notify and console only.
+    let b = build_locales_at(&s, VERSION, COMMIT, BUILT, None).unwrap_or_else(|e| panic!("{}", show(&e)));
+    let json = String::from_utf8(unpack_locales(&pack_locales(&b).unwrap(), MAX_LOCALES_BYTES).unwrap()).unwrap();
+    assert!(!json.contains("ek_progress") && !json.contains("cmd_mode_args") && !json.contains("\"chat\""), "{json}");
+    // A review entry may name a chat or errand key.
+    let mut s2 = good();
+    with_arabic_chat(&mut s2);
+    let it = lang(&mut s2, "it");
+    it.review.as_mut().unwrap().data.keys.insert("chat.hint".into(), serde_json::from_value(json!({"status": "ai_checked", "back": "x"})).unwrap());
+    let i = check_locales(&s2, None);
+    expect(&i, lrule::KEY, "keys.chat.hint");
+    assert!(!i.iter().any(|x| x.rule == lrule::FORMAT && x.field.contains("chat.hint")), "{}", show(&i));
+}
+
+#[test]
+fn chat_commands_and_typed_choices_stay_as_they_are() {
+    let bad = |key: &'static str, value: &'static str| {
+        issues_of(move |s| {
+            with_arabic_chat(s);
+            let mut pairs: Vec<(&str, &str)> = AR_CHAT.iter().copied().filter(|(k, _)| *k != key).collect();
+            pairs.push((key, value));
+            put_file(s, "ar", Kind::Chat, &pairs);
+        })
+    };
+    // A translated, re-cased or dropped command.
+    for v in ["لم أفهم ذلك. أرسل /مساعدة لعرض الأوامر.", "لم أفهم ذلك. أرسل /Help لعرض الأوامر.", "لم أفهم ذلك. أرسل أمر المساعدة."] {
+        expect(&bad("hint", v), lrule::PLACEHOLDER, "strings.hint");
+    }
+    // Translated typed choices.
+    expect(&bad("cmd_mode_args", "<الهاتف> ذكاء|عادي"), lrule::PLACEHOLDER, "strings.cmd_mode_args");
+    // A placeholder that differs.
+    expect(&bad("usage", "الاستخدام: {2}"), lrule::PLACEHOLDER, "strings.usage");
+    // Direction marks are refused, right-to-left or not.
+    expect(&bad("cmd_mode", "\u{200F}تبديل وضع الرد"), lrule::CHARSET, "strings.cmd_mode");
+    // Errand placeholders are checked like any other.
+    let i = issues_of(|s| {
+        with_arabic_chat(s);
+        put_file(s, "ar", Kind::Errand, &[("ek_progress", "تم تأكيد {n}")]);
+    });
+    expect(&i, lrule::PLACEHOLDER, "strings.ek_progress");
+    // What counts as a command or a typed choice: not a slash in a web address, between words or numbers.
+    assert_eq!(typed_words("Send /help, or ai|normal; see https://x.example/a/b and/or 1/2").0, ["/help", "ai|normal"]);
+    assert_eq!(typed_words("「/help」を送る").0, ["/help"]);
+    assert_eq!(typed_words("أرسل /help").1, "أرسل  ");
+    assert!(typed_words("<名稱/原因> [name/note] a|").0.is_empty());
+}
+
+#[test]
+fn sync_source_copies_chat_and_errand_and_skips_them_in_an_older_checkout() {
+    let d = tmp("sync-chat");
+    let root = d.join("bageo-call");
+    let w = |rel: &str, body: &str| {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    w("crates/agent/data/i18n/notify/en.json", r#"{"schema":1,"strings":{"n_incoming":"Incoming call"}}"#);
+    w("crates/agent/data/i18n/notify/_meta.json", r#"{"n_incoming":{"where":"title","who":"the owner","placeholders":[]}}"#);
+    w("android/app/src/main/res/values/strings.xml", "<resources>\n    <string name=\"ok\">OK then</string>\n</resources>\n");
+    w("desktop/ui/i18n.json", r#"{"en":{"h_ok":"All good"}}"#);
+    let older = sync_source(&root, None).expect("an older checkout syncs");
+    for kind in ["chat", "errand"] {
+        assert!(older.notes.iter().any(|n| n.starts_with(&format!("{kind}: skipped"))), "{:?}", older.notes);
+        assert!(!older.files.iter().any(|(r, _)| r.ends_with(&format!("/{kind}.json"))));
+    }
+
+    w("crates/agent/data/i18n/chat/en.json", r#"{"schema":1,"strings":{"usage":"Use: {1}"}}"#);
+    w("crates/agent/data/i18n/chat/_meta.json", r#"{"usage":{"where":"chat reply","who":"the owner","placeholders":["{1}"]}}"#);
+    w("crates/agent/data/i18n/errand/en.json", r#"{"schema":1,"strings":{}}"#);
+    w("crates/agent/data/i18n/errand/_meta.json", "{}");
+    let synced = sync_source(&root, Some(EN_SOURCE)).expect("syncs");
+    let get = |rel: &str| -> Value { serde_json::from_str(&synced.files.iter().find(|(r, _)| r == rel).expect(rel).1).unwrap() };
+    assert_eq!(get("source/en/chat.json")["strings"]["usage"], "Use: {1}");
+    assert_eq!(get("source/en/chat.json")["source"], EN_SOURCE);
+    assert_eq!(get("source/meta/chat.json")["usage"]["placeholders"], json!(["{1}"]));
+    assert_eq!(get("source/en/errand.json")["strings"], json!({}));
+    let out = d.join("packs");
+    for (rel, body) in &synced.files {
+        let p = out.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    }
+    let ls = load_locales(&out).expect("loads");
+    assert!(ls.english.files.contains_key(&Kind::Chat) && ls.english.files.contains_key(&Kind::Errand));
+
+    // Every chat key needs its note, like notify.
+    w("crates/agent/data/i18n/chat/_meta.json", "{}");
+    let errs = sync_source(&root, None).unwrap_err();
+    assert!(errs.iter().any(|e| e.contains("chat/_meta.json") && e.contains("usage")), "{errs:?}");
+    let _ = fs::remove_dir_all(&d);
 }

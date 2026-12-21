@@ -609,6 +609,7 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
     let pack = match a.opts.get("--scams").map(|f| vpk::scams::load(Path::new(f))).transpose().and_then(|scams| {
         let mut input = vpk::core_input(&lists, &texts, &dict)?;
         vpk::call_data::add_tables(&mut input, Path::new(data))?;
+        vpk::errands::add_tables(&mut input, &Path::new(data).join("errands"))?;
         if let Some(s) = &scams {
             vpk::scams::add_tables(&mut input, s)?;
         }

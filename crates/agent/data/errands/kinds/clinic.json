@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "place": "clinic",
+  "actions": {
+    "book": {
+      "add": [
+        {"id": "item", "role": "request", "need": "before_dial", "order": 2},
+        {"id": "visit_type", "role": "give", "need": "before_dial", "order": 3},
+        {"id": "for_whom", "role": "give", "need": "before_dial", "order": 4},
+        {"id": "name", "role": "give", "need": "before_dial", "order": 5},
+        {"id": "phone", "role": "give", "need": "before_dial", "order": 6},
+        {"id": "staff_pref", "role": "give", "need": "if_asked"},
+        {"id": "birth_date", "role": "give", "need": "if_asked"},
+        {"id": "insurance", "role": "give", "need": "if_asked"},
+        {"id": "id_number", "role": "give", "need": "if_asked"}
+      ],
+      "accept_add": [["item"]]
+    },
+    "reschedule": {
+      "add": [
+        {"id": "for_whom", "role": "give", "need": "if_asked"},
+        {"id": "birth_date", "role": "give", "need": "if_asked"},
+        {"id": "id_number", "role": "give", "need": "if_asked"}
+      ]
+    },
+    "cancel": {
+      "add": [
+        {"id": "for_whom", "role": "give", "need": "if_asked"},
+        {"id": "birth_date", "role": "give", "need": "if_asked"},
+        {"id": "id_number", "role": "give", "need": "if_asked"}
+      ]
+    },
+    "ask": {}
+  }
+}

@@ -288,13 +288,33 @@ fn gemini_keys_of(main: &str) -> Vec<String> {
 /// once with the next backup key when a key reaches its limit or is refused
 /// ([`crate::gemini_live::key_ring::with_keys`], the resting times Live calls share).
 pub async fn chat_at(
-    _http: &Client,
+    http: &Client,
     endpoint: &Endpoint,
     model: &str,
     system: &str,
     user: &str,
     max_tokens: u32,
 ) -> Result<String> {
+    chat_reply_at(http, endpoint, model, system, user, max_tokens).await.map(|r| r.text)
+}
+
+/// A chat completion's answer, and whether the service stopped it at the
+/// token limit (a reply cut off may read as a whole one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub text: String,
+    pub cut: bool,
+}
+
+/// [`chat_at`], with whether the answer was cut off ([`Reply`]).
+pub async fn chat_reply_at(
+    _http: &Client,
+    endpoint: &Endpoint,
+    model: &str,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<Reply> {
     if is_gemini(endpoint) && !endpoint.key.trim().is_empty() {
         let keys = gemini_keys_of(&endpoint.key);
         return crate::gemini_live::key_ring::with_keys(&keys, "summary chat", |key| async move {
@@ -305,8 +325,16 @@ pub async fn chat_at(
     chat_with_key(endpoint, &endpoint.key, model, system, user, max_tokens).await
 }
 
+/// The answer of a chat completion's body: its text, and whether it ended
+/// at the token limit (`finish_reason` `length`, or Gemini's `MAX_TOKENS`).
+pub fn reply_of(data: &Value) -> Reply {
+    let text = data.pointer("/choices/0/message/content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let finish = data.pointer("/choices/0/finish_reason").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+    Reply { text, cut: matches!(finish.as_str(), "length" | "max_tokens") }
+}
+
 /// [`chat_at`] with one key.
-async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<String> {
+async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<Reply> {
     let payload = chat_payload(endpoint, model, system, user, max_tokens);
     let http = crate::notify::guarded_client(&endpoint.url).await?;
     let mut req = http.post(&endpoint.url).json(&payload).timeout(std::time::Duration::from_secs(120));
@@ -320,12 +348,7 @@ async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str
         return Err(Refused { model: model.to_string(), status, body }.into());
     }
     let data: Value = resp.json().await.context("summary chat json")?;
-    Ok(data
-        .pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string())
+    Ok(reply_of(&data))
 }
 
 /// A summary service's answer that was no success: its status and body as sent.
@@ -1777,50 +1800,6 @@ pub async fn translate_dialogue(http: &Client, settings: &Settings, dialogue: &s
         }
     }
     Vec::new()
-}
-
-/// Short texts (an errand's question to the owner and its choices) translated
-/// into `owner` in one request to the summary's service, as
-/// [`translate_dialogue`] does lines. One entry per text (`None`: left as
-/// written — empty, or the model gave it back unchanged). None when there is
-/// nothing to translate, no service is set or none answered usably.
-pub async fn translate_texts(http: &Client, settings: &Settings, texts: &[String], owner: Lang) -> Option<Vec<Option<String>>> {
-    let asked: Vec<(usize, String)> = texts
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (i, t.trim().chars().take(TRANSLATE_MAX_CHARS).collect::<String>()))
-        .filter(|(_, t)| !t.is_empty() && !t.contains('\n'))
-        .collect();
-    if asked.is_empty() {
-        return None;
-    }
-    let endpoint = summary_endpoint(settings)?;
-    let system = {
-        let active = locale::active();
-        translate_system_prompt(owner, &active.owner, &active.owner_aliases)
-    };
-    let user = translate_request(&asked);
-    let chars: usize = asked.iter().map(|(_, t)| t.chars().count()).sum();
-    let max_tokens = translate_max_tokens(&endpoint, chars);
-    for model in &endpoint.models {
-        match chat_at(http, &endpoint, model, &system, &user, max_tokens).await {
-            Ok(reply) => match parse_translations(&reply, &asked) {
-                Some(found) => {
-                    info!("texts translated model={model} texts={} asked={}", found.len(), asked.len());
-                    let mut out: Vec<Option<String>> = vec![None; texts.len()];
-                    for (i, t) in found {
-                        if let Some(slot) = out.get_mut(i) {
-                            *slot = Some(locale::fix_names(&locale::for_owner_in(owner, &t)));
-                        }
-                    }
-                    return Some(out);
-                }
-                None => warn!("text translation unreadable model={model} reply_chars={}", reply.chars().count()),
-            },
-            Err(e) => warn!("text translation failed model={model}: {e:#}"),
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -37,6 +37,9 @@ pub const BLOCK_MAX_CHARS: usize = 300;
 pub const MISSING_MAX: usize = 3;
 /// Every known key and the note: the owner may answer all the questions.
 const ANSWERS_MAX: usize = KEYS.len() + OPTIONAL_KEYS.len() + 1;
+/// Every item code, the older keys that are not items, and the note
+/// ([sanitize_item_answers]).
+const ITEM_ANSWERS_MAX: usize = 80;
 const ANSWER_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 120;
 /// The most characters of the local note the model words for the owner.
@@ -1513,7 +1516,17 @@ pub struct Answer {
 }
 
 pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
-    let task: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    request_body_for(task, l, known, lang, &[])
+}
+
+/// [request_body], plus the checklist codes the model may pick when `specs`
+/// is not empty. An empty list is that request unchanged: the checklist is
+/// off, and the task is not rewritten. A non-empty list redacts a birthday,
+/// an address, an id number and a phone from the task before it is sent, and
+/// adds the `spec` field the model must fill from the list.
+pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang, specs: &[&str]) -> Value {
+    let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+    let task = if specs.is_empty() { raw } else { redact_for_model(&raw) };
     let place = match known.region.as_deref() {
         Some(r) => format!("The number called is in {} ({}).", r.region_name, r.countries.join(", ")),
         None => "The number called is in no region with local notes: use the general needs below.".to_string(),
@@ -1532,7 +1545,7 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
     );
     let mut types: Vec<&str> = crate::place_habits::TYPES.to_vec();
     types.push("contact");
-    json!({
+    let mut body = json!({
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT.get()}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {
@@ -1550,7 +1563,796 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
                 "required": ["type", "missing", "note"]
             }
         }
+    });
+    if specs.is_empty() {
+        return body;
+    }
+    if let Some(text) = body["contents"][0]["parts"][0]["text"].as_str() {
+        let extra = format!("\n\nChecklist spec codes to choose from, or an empty string if none fits: {}.", specs.join(", "));
+        body["contents"][0]["parts"][0]["text"] = Value::String(format!("{text}{extra}"));
+    }
+    let mut enums = vec![""];
+    enums.extend(specs.iter().copied());
+    body["generationConfig"]["responseSchema"]["properties"]["spec"] = json!({"type": "STRING", "enum": enums});
+    body
+}
+
+/// The task with a birthday, an address, an id number and a phone taken out,
+/// so a checklist model request does not carry them. A reservation time and
+/// a party size stay. A date is removed only when it sits next to a birth
+/// word (before it, or after a connector such as 是), not out of "birthday
+/// dinner" or "慶生". An address runs to the end of the sentence. A short
+/// number, a date, and a clock are not a phone.
+pub(crate) fn redact_for_model(task: &str) -> String {
+    let task = mask_phones(task);
+    let task = mask_ids(&task);
+    let task = mask_keyed(&task, BIRTH_KEYS, birth_span);
+    let task = mask_keyed(&task, ADDR_KEYS, address_span);
+    mask_keyed(&task, ID_KEYS, id_span)
+}
+
+const BIRTH_KEYS: &[&str] = &[
+    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "誕生日", "생일", "생년월일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
+];
+const ADDR_KEYS: &[&str] = &[
+    "地址", "住址", "住在", "送到", "address", "住所", "주소", "dirección", "adresse", "endereço", "عنوان", "адрес", "ที่อยู่", "पता", "địa chỉ", "alamat",
+];
+const ID_KEYS: &[&str] = &[
+    "證件號", "证件号", "證件", "证件", "身分證", "身份证", "護照", "护照", "護照號碼", "护照号码", "駕照", "驾照", "駕駛執照", "驾驶证", "passport", "driver license", "driving licence", "driving license", "id number", "マイナンバー", "주민등록",
+];
+
+fn mask_phones(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if !phone_digit(chars[i]) && chars[i] != '+' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i;
+        let mut groups = Vec::new();
+        let mut cur = 0usize;
+        while j < chars.len() && (phone_digit(chars[j]) || phone_sep(chars[j])) {
+            if phone_digit(chars[j]) {
+                cur += 1;
+            } else if cur > 0 {
+                groups.push(cur);
+                cur = 0;
+            }
+            j += 1;
+        }
+        if cur > 0 {
+            groups.push(cur);
+        }
+        if looks_like_phone(&chars, start, j, &groups) {
+            blank[start..j].fill(true);
+        }
+        i = j.max(start + 1);
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+/// A phone, not a date or a clock. A leading `+` or `0`, or parentheses, is
+/// enough. A spaced number needs phone-shaped groups: a space must not join
+/// `2026-12-25` to `19:00`, or `Dec 25 2026` to `7 30`.
+fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize]) -> bool {
+    let digits: usize = groups.iter().sum();
+    if !(8..=15).contains(&digits) || groups.is_empty() {
+        return false;
+    }
+    if groups.len() >= 3 && ((groups[0] == 4 && groups[1] == 2 && groups[2] == 2) || (groups[0] == 2 && groups[1] == 2 && groups[2] == 4)) {
+        return false;
+    }
+    if groups_have_year(chars, start, end) {
+        return false;
+    }
+    let starts_plus = chars[start] == '+';
+    let starts_zero = digit_val(chars[start]) == Some(0);
+    let has_paren = chars[start..end].iter().any(|c| matches!(c, '(' | ')' | '（' | '）'));
+    if starts_plus || starts_zero || has_paren {
+        return true;
+    }
+    groups.len() >= 2 && groups.iter().all(|g| *g >= 3)
+}
+
+fn groups_have_year(chars: &[char], start: usize, end: usize) -> bool {
+    let mut i = start;
+    while i < end {
+        if digit_val(chars[i]).is_none() {
+            i += 1;
+            continue;
+        }
+        let g0 = i;
+        let mut n = 0u32;
+        while i < end && digit_val(chars[i]).is_some() {
+            n = n.saturating_mul(10).saturating_add(digit_val(chars[i]).unwrap_or(0));
+            i += 1;
+        }
+        if i - g0 == 4 && (1900..=2099).contains(&n) {
+            return true;
+        }
+    }
+    false
+}
+
+fn digit_val(c: char) -> Option<u32> {
+    if c.is_ascii_digit() {
+        Some(c as u32 - '0' as u32)
+    } else if ('０'..='９').contains(&c) {
+        Some(c as u32 - '０' as u32)
+    } else {
+        None
+    }
+}
+
+fn phone_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
+}
+
+fn phone_sep(c: char) -> bool {
+    matches!(c, ' ' | '-' | '(' | ')' | '.' | '+' | '－' | '．' | '（' | '）')
+}
+
+fn mask_ids(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut blank = vec![false; chars.len()];
+    let mut i = 0;
+    while i + 10 <= chars.len() {
+        let letter = chars[i].is_ascii_alphabetic();
+        let marker = chars[i + 1] == '1' || chars[i + 1] == '2';
+        let rest = (2..10).all(|k| chars[i + k].is_ascii_digit());
+        let before = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
+        let after = i + 10 == chars.len() || !chars[i + 10].is_ascii_alphanumeric();
+        if letter && marker && rest && before && after {
+            blank[i..i + 10].fill(true);
+            i += 10;
+            continue;
+        }
+        i += 1;
+    }
+    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
+}
+
+fn mask_keyed(s: &str, keys: &[&str], span: fn(&str, usize, usize) -> Option<(usize, usize)>) -> String {
+    let mut out = s.to_string();
+    for _ in 0..16 {
+        let mut found = None;
+        for (at, end) in key_hits(&out, keys) {
+            if let Some(hit) = span(&out, at, end) {
+                found = Some(hit);
+                break;
+            }
+        }
+        let Some((a, b)) = found else {
+            break;
+        };
+        if a >= b || b > out.len() {
+            break;
+        }
+        out.replace_range(a..b, "…");
+    }
+    out
+}
+
+/// Earliest key first. A longer key at the same start wins (`出生日期` over
+/// `出生`). An ASCII key, including `dob`, is a whole word, so it does not
+/// match inside `Dobson's`.
+fn key_hits(s: &str, keys: &[&str]) -> Vec<(usize, usize)> {
+    let lower = s.to_ascii_lowercase();
+    let mut hits = Vec::new();
+    for key in keys {
+        if key.is_ascii() {
+            let key_l = key.to_ascii_lowercase();
+            if key_l.is_empty() {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(i) = lower[from..].find(&key_l) {
+                let at = from + i;
+                let end = at + key_l.len();
+                if whole_word(&lower, at, end) {
+                    hits.push((at, end));
+                }
+                from = at + 1;
+            }
+        } else {
+            let mut from = 0;
+            while let Some(i) = s[from..].find(key) {
+                let at = from + i;
+                hits.push((at, at + key.len()));
+                from = at + key.len();
+            }
+        }
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut out = Vec::new();
+    for hit in hits {
+        if out.last().is_none_or(|prev: &(usize, usize)| prev.0 != hit.0) {
+            out.push(hit);
+        }
+    }
+    out
+}
+
+fn whole_word(lower: &str, at: usize, end: usize) -> bool {
+    let before = lower[..at].chars().next_back();
+    let after = lower.get(end..).and_then(|rest| rest.chars().next());
+    !before.is_some_and(word_char) && !after.is_some_and(word_char)
+}
+
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}'
+}
+
+fn birth_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let after = date_tail_len(&s[end..]);
+    let before = date_head_len(&s[..at]);
+    if after == 0 && before == 0 {
+        return None;
+    }
+    Some((at - before, end + after))
+}
+
+fn address_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let skipped = skip_connectors(&s[end..]);
+    let body = &s[end + skipped..];
+    let take = address_len(body);
+    if take == 0 {
+        return None;
+    }
+    if loose_addr(&s[at..end]) && !looks_like_address(&body[..take]) {
+        return None;
+    }
+    Some((at, end + skipped + take))
+}
+
+fn id_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
+    let skipped = skip_connectors(&s[end..]);
+    let token = id_token_len(&s[end + skipped..]);
+    if token == 0 {
+        return None;
+    }
+    Some((at, end + skipped + token))
+}
+
+fn loose_addr(key: &str) -> bool {
+    matches!(key, "住在" | "送到")
+}
+
+/// `住在` / `送到` name an address only when a number or a place unit follows.
+/// `送到餐廳` is the task, not a street.
+fn looks_like_address(s: &str) -> bool {
+    if s.chars().any(|c| c.is_ascii_digit() || ('０'..='９').contains(&c)) {
+        return true;
+    }
+    let lower = s.to_ascii_lowercase();
+    const UNITS: &[&str] = &["路", "街", "號", "号", "巷", "弄", "樓", "楼", "室", "區", "区", "市", "縣", "县", "段", "street", "road", "avenue", "lane", "floor", "apt", "blvd"];
+    UNITS.iter().any(|u| if u.is_ascii() { lower.contains(u) } else { s.contains(u) })
+}
+
+fn address_len(body: &str) -> usize {
+    let mut n = 0;
+    for (i, c) in body.chars().enumerate() {
+        if matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '\n' | ';' | '；') || i >= 96 {
+            break;
+        }
+        n += c.len_utf8();
+    }
+    n
+}
+
+fn id_token_len(body: &str) -> usize {
+    let mut n = 0;
+    let mut chars = 0;
+    let mut digits = 0;
+    for c in body.chars() {
+        if !c.is_ascii_alphanumeric() {
+            break;
+        }
+        if c.is_ascii_digit() {
+            digits += 1;
+        }
+        chars += 1;
+        n += c.len_utf8();
+        if chars > 24 {
+            break;
+        }
+    }
+    if chars >= 5 && digits >= 3 { n } else { 0 }
+}
+
+/// Connectors between a keyword and the value it names: 是／為／：／number／號碼／no.
+fn skip_connectors(s: &str) -> usize {
+    let mut n = 0;
+    loop {
+        let rest = &s[n..];
+        if rest.is_empty() {
+            break;
+        }
+        let ws = rest.chars().take_while(|c| c.is_whitespace() || matches!(c, ':' | '：' | '是' | '為' | '为' | 'は' | 'が' | '은' | '는')).map(char::len_utf8).sum::<usize>();
+        if ws > 0 {
+            n += ws;
+            continue;
+        }
+        let lower = rest.to_ascii_lowercase();
+        let mut advanced = false;
+        for w in ["number", "no.", "no", "num", "號碼", "号码", "編號", "编号", "is", "on"] {
+            if starts_word(&lower, rest, w) {
+                n += w.len();
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    n
+}
+
+fn starts_word(lower: &str, raw: &str, w: &str) -> bool {
+    if w.is_ascii() {
+        lower.starts_with(w) && raw[w.len()..].chars().next().is_none_or(|c| !word_char(c))
+    } else {
+        // CJK writes the connector against the value: 號碼TK1234567.
+        raw.starts_with(w)
+    }
+}
+
+fn date_tail_len(after: &str) -> usize {
+    let skipped = skip_connectors(after);
+    let take = date_body_len(&after[skipped..]);
+    if take == 0 { 0 } else { skipped + take }
+}
+
+/// A date sitting immediately before the birth word (`1990年1月15日出生`).
+fn date_head_len(before: &str) -> usize {
+    let trimmed = before.trim_end();
+    let ws = before.len() - trimmed.len();
+    let floor = floor_char(trimmed, trimmed.len().saturating_sub(48));
+    let window = &trimmed[floor..];
+    for (i, _) in window.char_indices() {
+        let take = date_body_len(&window[i..]);
+        if take > 0 && take == window.len() - i {
+            return window.len() - i + ws;
+        }
+    }
+    0
+}
+
+fn floor_char(s: &str, i: usize) -> usize {
+    if i >= s.len() || s.is_char_boundary(i) {
+        return i.min(s.len());
+    }
+    let mut j = i;
+    while j > 0 && !s.is_char_boundary(j) {
+        j -= 1;
+    }
+    j
+}
+
+const MONTHS: &[&str] = &[
+    "september", "february", "november", "december", "january", "october", "august", "march", "april", "june", "july", "sept", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "may",
+];
+
+/// Digits, 年月日, and a month name. A space continues only into another date
+/// token, never into an ordinary English word (`birthday dinner`). A clock
+/// (`7pm`) is not a date: a year, 年月日, or a month name has to be there.
+fn date_body_len(body: &str) -> usize {
+    let lower = body.to_ascii_lowercase();
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let mut ci = 0;
+    let mut digits = 0;
+    let mut run = 0u32;
+    let mut run_len = 0;
+    let mut year = false;
+    let mut cjk = false;
+    let mut month = false;
+    while ci < chars.len() && ci < 40 {
+        let (byte_i, c) = chars[ci];
+        if let Some(d) = digit_val(c) {
+            digits += 1;
+            run = run.saturating_mul(10).saturating_add(d);
+            run_len += 1;
+            if run_len == 4 && (1900..=2099).contains(&run) {
+                year = true;
+            }
+            ci += 1;
+            continue;
+        }
+        run = 0;
+        run_len = 0;
+        if matches!(c, '年' | '月' | '日' | '号' | '號' | '년' | '월' | '일') {
+            cjk = true;
+            ci += 1;
+            continue;
+        }
+        if matches!(c, '-' | '/' | '.') {
+            ci += 1;
+            continue;
+        }
+        if c == ' ' || c == ',' {
+            let next = chars.get(ci + 1).map(|x| x.0).unwrap_or(body.len());
+            if ci > 0 && next_is_date_token(&body[next..]) {
+                ci += 1;
+                continue;
+            }
+            break;
+        }
+        if let Some(mlen) = month_len(&lower[byte_i..]) {
+            month = true;
+            let mut left = mlen;
+            while left > 0 && ci < chars.len() {
+                left -= chars[ci].1.len_utf8();
+                ci += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    if digits == 0 || !(year || cjk || month) {
+        return 0;
+    }
+    chars.get(ci).map(|x| x.0).unwrap_or(body.len())
+}
+
+fn next_is_date_token(s: &str) -> bool {
+    let s = s.trim_start_matches(' ');
+    let c = s.chars().next();
+    c.is_some_and(|ch| digit_val(ch).is_some() || matches!(ch, '年' | '月' | '日' | '号' | '號')) || month_len(&s.to_ascii_lowercase()).is_some()
+}
+
+fn month_len(lower_rest: &str) -> Option<usize> {
+    let mut best = None;
+    for m in MONTHS {
+        if let Some(rest) = lower_rest.strip_prefix(m) {
+            if rest.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) {
+                best = Some(best.unwrap_or(0).max(m.len()));
+            }
+        }
+    }
+    best
+}
+
+/// What one generateContent call for a spec code came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SpecRead {
+    /// The service answered. [None]: it named no spec (empty, missing, blocked, or no JSON in the text).
+    Answered(Option<String>),
+    /// The connection failed, the request timed out, the status was an HTTP error, or the body was not JSON.
+    Unreachable,
+}
+
+/// The spec code from generateContent, trying `keys` in order (the main key, then the
+/// backups). A key at its limit (429) or refused (403) moves on at once
+/// ([crate::gemini_live::key_ring::with_keys]). Every such key failing, or a
+/// connection failure, a timeout, another HTTP error, or a body that is not JSON, is
+/// [SpecRead::Unreachable]. A JSON body that is blocked, has no candidate, or no JSON
+/// in its text is [SpecRead::Answered] with no code. `specs` empty, or no key: no
+/// call, [SpecRead::Answered] with no code. One failed attempt is tried again once,
+/// only with the time still left in `limit`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn model_spec_code(
+    http: &Client,
+    base: &str,
+    keys: &[String],
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> SpecRead {
+    if specs.is_empty() || keys.iter().all(|k| k.trim().is_empty()) {
+        return SpecRead::Answered(None);
+    }
+    let deadline = Instant::now() + limit;
+    let first = ask_spec_keys(http, base, keys, task, l, known, lang, specs, limit).await;
+    if matches!(first, SpecRead::Answered(_)) {
+        return first;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left < Duration::from_millis(20) {
+        return SpecRead::Unreachable;
+    }
+    ask_spec_keys(http, base, keys, task, l, known, lang, specs, left).await
+}
+
+/// One pass over `keys`. A 429 or 403 moves to the next key. Any other error, or no key left, is unreachable.
+#[allow(clippy::too_many_arguments)]
+async fn ask_spec_keys(
+    http: &Client,
+    base: &str,
+    keys: &[String],
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> SpecRead {
+    let deadline = Instant::now() + limit;
+    let asked = crate::gemini_live::key_ring::with_keys(keys, "kind", |key| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        async move {
+            if left < Duration::from_millis(20) {
+                anyhow::bail!("kind model timed out");
+            }
+            ask_spec_result(http, base, &key, task, l, known, lang, specs, left).await
+        }
     })
+    .await;
+    match asked {
+        Ok(read) => read,
+        Err(_) => SpecRead::Unreachable,
+    }
+}
+
+/// One key. `Err` carries the status so a limit or a refused key can move on. A JSON body is `Ok`, even when it names no spec.
+#[allow(clippy::too_many_arguments)]
+async fn ask_spec_result(
+    http: &Client,
+    base: &str,
+    key: &str,
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> anyhow::Result<SpecRead> {
+    let call = async {
+        let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+        let resp = http
+            .post(&url)
+            .header("x-goog-api-key", key)
+            .json(&request_body_for(task, l, known, lang, specs))
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("kind model request: {}", e.without_url()))?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| anyhow::anyhow!("kind model answer: {}", e.without_url()))?;
+        if !status.is_success() {
+            let body: String = body.chars().take(300).collect();
+            anyhow::bail!("kind model status {}: {body}", status.as_u16());
+        }
+        Ok(spec_body_read(&body))
+    };
+    match tokio::time::timeout(limit, call).await {
+        Ok(read) => read,
+        Err(_) => anyhow::bail!("kind model timed out"),
+    }
+}
+
+/// A JSON body names a spec, or names none (blocked, no candidate, empty text, or no JSON in the text). A body that is not JSON cannot be read.
+fn spec_body_read(body: &str) -> SpecRead {
+    let Ok(v) = serde_json::from_str::<Value>(body.trim()) else {
+        return SpecRead::Unreachable;
+    };
+    if v.pointer("/promptFeedback/blockReason").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+        return SpecRead::Answered(None);
+    }
+    if v.pointer("/candidates/0/finishReason").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("SAFETY")) {
+        return SpecRead::Answered(None);
+    }
+    let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(Value::as_array) else {
+        return SpecRead::Answered(None);
+    };
+    let text: String = parts
+        .iter()
+        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect();
+    if text.trim().is_empty() {
+        return SpecRead::Answered(None);
+    }
+    let Some(start) = text.find('{') else {
+        return SpecRead::Answered(None);
+    };
+    let Some(end) = text.rfind('}') else {
+        return SpecRead::Answered(None);
+    };
+    if end <= start {
+        return SpecRead::Answered(None);
+    }
+    let Ok(answer) = serde_json::from_str::<Value>(&text[start..=end]) else {
+        return SpecRead::Answered(None);
+    };
+    match answer.get("spec").and_then(Value::as_str).map(str::trim) {
+        Some(spec) if !spec.is_empty() => SpecRead::Answered(Some(spec.to_string())),
+        _ => SpecRead::Answered(None),
+    }
+}
+
+/// The address kind classification uses. Tests may stand in for it; production is [GEMINI_BASE].
+pub(crate) fn model_base() -> String {
+    #[cfg(test)]
+    {
+        if let Ok(base) = MODEL_BASE_OVERRIDE.try_with(|s| s.clone()) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+        echo_kind_base()
+    }
+    #[cfg(not(test))]
+    {
+        GEMINI_BASE.to_string()
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static MODEL_BASE_OVERRIDE: String;
+}
+
+/// Run `fut` with [model_base] pointing at `base` (tests).
+#[cfg(test)]
+pub(crate) async fn with_model_base<T>(base: &str, fut: impl std::future::Future<Output = T>) -> T {
+    MODEL_BASE_OVERRIDE.scope(base.to_string(), fut).await
+}
+
+/// A stand-in that names the spec the words name, when that code is in the request.
+/// Tests use it so a kind read does not need a real model or a literal fallback.
+#[cfg(test)]
+pub(crate) fn echo_kind_base() -> String {
+    static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else { return };
+                    tokio::spawn(async move { echo_kind_answer(&mut sock).await });
+                }
+            });
+        });
+        rx.recv().unwrap()
+    })
+    .clone()
+}
+
+#[cfg(test)]
+async fn echo_kind_answer(sock: &mut tokio::net::TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut header_at = None;
+    let mut need = 0usize;
+    loop {
+        let n = sock.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if header_at.is_none() {
+            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                need = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                header_at = Some(p + 4);
+            }
+        }
+        if header_at.is_some_and(|at| buf.len() >= at + need) {
+            break;
+        }
+    }
+    let at = header_at.unwrap_or(0);
+    let raw = String::from_utf8_lossy(&buf[at..]).into_owned();
+    let text = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v["contents"][0]["parts"][0]["text"].as_str().map(str::to_string)).unwrap_or_default();
+    let task = text.strip_prefix("Request:\n").and_then(|s| s.split("\n\n").next()).unwrap_or(text.as_str());
+    let guess = crate::errands::checklist::kind_of(task, Lang::En);
+    let code = guess.spec.map(|s| format!("{}.{}", s.place, s.action)).filter(|c| text.contains(c.as_str())).unwrap_or_default();
+    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": serde_json::json!({"spec": code}).to_string()}]}}]}).to_string();
+    let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+    let _ = sock.write_all(resp.as_bytes()).await;
+    let _ = sock.shutdown().await;
+}
+
+/// A local generateContent stand-in. `hang` never answers. `500` is HTTP 500.
+/// `drop` closes after the request. `garbage` is HTTP 200 that is not JSON.
+/// Anything else is a readable answer whose `spec` is that string (empty: none).
+#[cfg(test)]
+pub(crate) async fn failing_model(mode: &str) -> String {
+    let mode = mode.to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let mode = mode.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let mut header_at = None;
+                let mut need = 0usize;
+                loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_at.is_none() {
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            need = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                            header_at = Some(p + 4);
+                        }
+                    }
+                    if header_at.is_some_and(|at| buf.len() >= at + need) {
+                        break;
+                    }
+                }
+                if mode == "hang" {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    return;
+                }
+                if mode == "drop" {
+                    let _ = sock.shutdown().await;
+                    return;
+                }
+                let (status, payload) = if mode == "500" {
+                    (500u16, "no".to_string())
+                } else if mode == "garbage" {
+                    (200, "<<<not-json>>>".to_string())
+                } else {
+                    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": format!(r#"{{"spec":"{mode}"}}"#)}]}}]}).to_string();
+                    (200, answer)
+                };
+                let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    base
+}
+
+/// The main key is answered with `refused`; every other key gets `good` (HTTP 200).
+#[cfg(test)]
+pub(crate) async fn keyed_model(bad: &str, refused: (u16, &str), good: &str) -> String {
+    let bad = bad.to_string();
+    let refused_body = refused.1.to_string();
+    let good = good.to_string();
+    let status = refused.0;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let (bad, refused_body, good) = (bad.clone(), refused_body.clone(), good.clone());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let head = loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                        let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if buf.len() >= p + 4 + want {
+                            break head;
+                        }
+                    }
+                };
+                let key = head.lines().find_map(|l| l.strip_prefix("x-goog-api-key:")).map(|v| v.trim().to_string()).unwrap_or_default();
+                let (code, payload) = if key == bad.to_lowercase() { (status, refused_body) } else { (200, good) };
+                let resp = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    base
 }
 
 /// One clean line of at most [LOCAL_NOTE_MAX_CHARS] characters.
@@ -1609,12 +2411,22 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
 /// The model's answer with one key (`Ok(None)`: an answer it could not read);
 /// an error says why there was none, for [crate::gemini_live::key_ring::with_keys]
 /// to tell a key's limit or a refused key from anything else.
-async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
+#[allow(clippy::too_many_arguments)]
+async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> anyhow::Result<Option<Answer>> {
     let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+    // No spec list on this path, so the request is [request_body]. With the
+    // checklist on (`minimal`), the task in it is the one the kind read sends:
+    // without a birthday, an address, an id number or a phone.
+    let body = if minimal {
+        let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
+        request_body_for(&redact_for_model(&raw), l, known, lang, &[])
+    } else {
+        request_body_for(task, l, known, lang, &[])
+    };
     let resp = http
         .post(&url)
         .header("x-goog-api-key", key)
-        .json(&request_body(task, l, known, lang))
+        .json(&body)
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("preflight request: {}", e.without_url()))?;
@@ -1629,8 +2441,9 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
 
 /// [ask_model] with the first of `keys` that is not resting, on at once to
 /// the next backup key when one reaches its limit or is refused.
-async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
-    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang).await })
+#[allow(clippy::too_many_arguments)]
+async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> Option<Answer> {
+    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang, minimal).await })
         .await
         .ok()
         .flatten()
@@ -1659,6 +2472,15 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
 /// The look described above with the Gemini keys in order (the main key, then
 /// the backup keys: the next one at once when a key reaches its limit or is refused).
 pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration) -> Verdict {
+    check_keys_with(http, base, keys, task, known, lang, limit, false).await
+}
+
+/// [check_keys]; `minimal` (the checklist is on): the task the model reads
+/// has a birthday, an address, an id number and a phone taken out
+/// ([redact_for_model]), as the kind read's does. The local look still reads
+/// the whole task.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_keys_with(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration, minimal: bool) -> Verdict {
     let t0 = Instant::now();
     let l = local_with(task, known);
     let ladder = ladder_of(task, l.kind);
@@ -1675,7 +2497,7 @@ pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, 
     if (settled && !words_wanted) || keys.iter().all(|k| k.trim().is_empty()) {
         return unchecked(l, ladder, "local");
     }
-    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang)).await {
+    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang, minimal)).await {
         Ok(Some(a)) => {
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
@@ -1900,19 +2722,75 @@ pub fn opening(lang: Lang) -> &'static str {
 
 /// The answers a request carries, kept: known keys only, one clean line each.
 pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
+    let keys: Vec<&str> = KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]).collect();
+    sanitize_with(v, &keys, ANSWERS_MAX, false)
+}
+
+/// [sanitize_answers] for an errand that takes a checklist snapshot: every
+/// item code of the errand tables is kept too (`booking_ref`, `email`,
+/// `birth_date`, `id_number`…). Only that path may call it: the old path keeps
+/// [sanitize_answers] as it was.
+pub fn sanitize_item_answers(v: Option<&Value>) -> BTreeMap<String, String> {
+    let mut keys: Vec<&str> = bageo_packs::errand_spec::ITEM_IDS.to_vec();
+    for key in KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    sanitize_with(v, &keys, ITEM_ANSWERS_MAX, true)
+}
+
+/// True when a value given only for this errand (address, birthday, id
+/// number) is longer than [ANSWER_MAX_CHARS] graphemes after it is cleaned.
+/// The checklist path refuses that request. It does not cut the tail.
+pub fn each_time_too_long(v: Option<&Value>) -> bool {
+    let Some(map) = v.and_then(Value::as_object) else {
+        return false;
+    };
+    for id in crate::errands::checklist::each_time_ids() {
+        let Some(Value::String(s)) = map.get(&id) else {
+            continue;
+        };
+        let line = crate::errands::prompt_safe(s, usize::MAX);
+        if crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
+            return true;
+        }
+    }
+    false
+}
+
+fn each_time_key(key: &str) -> bool {
+    crate::errands::checklist::each_time_ids().iter().any(|id| id == key)
+}
+
+/// `whole_each_time`: the checklist path, where a value given only for this
+/// errand is kept whole or not at all. The old path cuts every answer at the
+/// limit, `address` included, as it always has.
+fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize, whole_each_time: bool) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(map) = v.and_then(Value::as_object) else {
         return out;
     };
-    for key in KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]) {
+    for &key in keys {
         let raw = match map.get(key) {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => continue,
         };
-        let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
-        let value = crate::errands::prompt_safe(&raw, max);
-        if !value.is_empty() && out.len() < ANSWERS_MAX {
+        let value = if whole_each_time && each_time_key(key) {
+            // Kept whole up to the grapheme limit. A longer one is empty here;
+            // the checklist path has already refused it ([each_time_too_long]).
+            let line = crate::errands::prompt_safe(&raw, usize::MAX);
+            if line.is_empty() || crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
+                String::new()
+            } else {
+                line
+            }
+        } else {
+            let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
+            crate::errands::prompt_safe(&raw, max)
+        };
+        if !value.is_empty() && out.len() < most {
             out.insert(key.to_string(), value);
         }
     }
@@ -1967,6 +2845,7 @@ pub fn task_gives_phone(task: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -2104,11 +2983,88 @@ mod tests {
         assert!(fastest < Duration::from_millis(100), "fastest {:?}, all {:?}", fastest, runs);
     }
 
+    /// [stand_in] that also keeps every request body it was sent.
+    async fn stand_in_seen(body: String) -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let body = body.clone();
+                let log = Arc::clone(&log);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break;
+                            }
+                        }
+                    }
+                    log.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
+                    let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// Whether the model is asked, apart from how long the look takes
+    /// ([a_clear_request_is_answered_at_once_once_warm]).
     #[tokio::test]
     async fn a_clear_request_never_asks_the_model() {
-        let v = check(&Client::new(), "http://127.0.0.1:1", "key", "訂今晚 7 點 4 位，姓王，0912345678", &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        let (base, seen) = stand_in_seen(gemini_json(r#"{"type":"restaurant","missing":["party"],"note":""}"#)).await;
+        let v = check(&Client::new(), &base, "key", "訂今晚 7 點 4 位，姓王，0912345678", &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
         assert_eq!((v.source, v.missing.is_empty()), ("local", true));
+        assert!(seen.lock().unwrap().is_empty(), "the model was asked");
+        // The control: a request the local look cannot read does reach it.
+        let _ = check(&Client::new(), &base, "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// How long a clear request takes, once the word tables are loaded: the
+    /// first look of a run loads them, and that is not what is timed.
+    #[tokio::test]
+    async fn a_clear_request_is_answered_at_once_once_warm() {
+        let task = "訂今晚 7 點 4 位，姓王，0912345678";
+        let _ = check(&Client::new(), "http://127.0.0.1:1", "key", task, &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        let v = check(&Client::new(), "http://127.0.0.1:1", "key", task, &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        assert_eq!(v.source, "local");
         assert!(v.ms < 250.0, "{}", v.ms);
+    }
+
+    /// With the checklist on, the existing look's model request leaves out
+    /// a birthday, an address and a phone, as the kind read's does; off, it
+    /// is the request it always was.
+    #[tokio::test]
+    async fn checklist_on_the_existing_look_sends_the_least_words() {
+        let task = "Запишите к врачу. Birthday 15 January 1990. Address 99 Other Road. +1 202 555 0199";
+        let answer = gemini_json(r#"{"type":"clinic","missing":[],"note":""}"#);
+        let keys = vec!["key".to_string()];
+        let (base, seen) = stand_in_seen(answer.clone()).await;
+        let v = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, true).await;
+        assert_eq!(v.source, "model");
+        let sent = seen.lock().unwrap().concat();
+        assert!(sent.contains("Запишите"), "the request still goes: {sent}");
+        for private in ["15 January 1990", "99 Other Road", "202 555 0199"] {
+            assert!(!sent.contains(private), "{private} was sent");
+        }
+        let (base, seen) = stand_in_seen(answer).await;
+        let _ = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, false).await;
+        let sent = seen.lock().unwrap().concat();
+        assert!(sent.contains("99 Other Road") && sent.contains("15 January 1990"), "off: the old request, unchanged");
     }
 
     #[tokio::test]
@@ -2264,6 +3220,10 @@ mod tests {
         assert!(cut.chars().count() <= LOCAL_NOTE_MAX_CHARS && cut.ends_with('…') && !cut.contains(" num…"), "{cut}");
         assert_eq!(question_for(Lang::ZhTw, "party", "transport"), "幾位？（幾大幾小）");
         assert_eq!(question_for(Lang::ZhTw, "party", "restaurant"), "幾位用餐？（幾大幾小）");
+        // Checklist off: the request is the one above, and the response has no spec.
+        let off = request_body_for("訂餐廳", &local("訂餐廳"), &none, Lang::ZhTw, &[]);
+        assert_eq!(body.to_string(), off.to_string());
+        assert!(body["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"contact","missing":["time"]}"#), &none).map(|a| a.missing), Some(vec![]));
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"cooking","missing":[]}"#), &none), None);
         // The owner's name is the booking name, but not where whose matter it is counts.
@@ -2273,6 +3233,28 @@ mod tests {
         let hk = Known { owner_named: true, region: crate::place_habits::for_country("hk") };
         let ride = parse_answer(&gemini_json(r#"{"type":"transport","missing":["name","phone"]}"#), &hk).unwrap();
         assert_eq!(ride.missing, ["name", "phone"]);
+    }
+
+    /// The checklist flag is off (no spec list). The model request and the
+    /// verdict the console reads stay the ones this look already returned.
+    #[tokio::test]
+    async fn the_preflight_response_is_unchanged_when_the_checklist_is_off() {
+        let task = "Book a table at Luigi's tomorrow, 7 pm";
+        let known = Known { owner_named: false, region: crate::place_habits::for_country("us") };
+        let l = local_with(task, &known);
+        let plain = request_body(task, &l, &known, Lang::En);
+        let off = request_body_for(task, &l, &known, Lang::En, &[]);
+        assert_eq!(plain.to_string(), off.to_string());
+        assert!(plain["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
+        let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":["party"],"note":"Busy."}"#)).await;
+        let v = check(&Client::new(), &base, "key", task, &known, Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!((v.source, v.kind, v.place.as_str(), v.missing.clone(), v.note.as_str()), ("model", Kind::Restaurant, "restaurant", vec!["party"], "Busy."));
+        let response = json!({
+            "ok": true, "kind": v.kind.as_str(), "type": v.place, "missing": v.missing, "note": v.note,
+            "remind": v.remind, "source": v.source, "unverified": v.unverified,
+        });
+        let text = response.to_string();
+        assert!(!text.contains("checklist") && !text.contains("\"spec\""));
     }
 
     #[test]
@@ -2362,6 +3344,51 @@ mod tests {
         assert_eq!(a["note"].chars().count(), NOTE_MAX_CHARS);
         assert!(sanitize_answers(Some(&json!("text"))).is_empty());
         assert!(sanitize_answers(None).is_empty());
+    }
+
+    /// The old path keeps only the keys it always had; item codes that only
+    /// the checklist knows (a document number among them) are dropped there.
+    #[test]
+    fn checklist_item_codes_are_kept_only_on_the_checklist_path() {
+        let body = json!({
+            "id_number": "SYNTH-ID-9K2", "booking_ref": "SYNTH-REF-9K2", "email": "a@example.com",
+            "birth_date": "1990-01-02", "insurance": "public", "address": "SYNTH-ADDR-9K2", "party": 2, "note": "n",
+        });
+        let old = sanitize_answers(Some(&body));
+        let keys: Vec<&str> = old.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["address", "note", "party"]);
+        let all = sanitize_item_answers(Some(&body));
+        for key in ["id_number", "booking_ref", "email", "birth_date", "insurance", "address", "party", "note"] {
+            assert!(all.contains_key(key), "{key}");
+        }
+        assert!(!sanitize_item_answers(Some(&json!({"evil": "x"}))).contains_key("evil"));
+    }
+
+    /// A private value is counted in graphemes. Past the limit it is not cut
+    /// down to 80 characters; the caller refuses it. At the limit it is kept whole.
+    #[test]
+    fn checklist_each_time_is_counted_in_graphemes_and_not_cut() {
+        let mark = "e\u{0301}".repeat(80);
+        assert_eq!(mark.chars().count(), 160);
+        assert!(!each_time_too_long(Some(&json!({"address": mark}))));
+        let kept = sanitize_item_answers(Some(&json!({"address": mark})));
+        assert_eq!(kept.get("address").map(String::as_str), Some(mark.as_str()));
+        assert!(each_time_too_long(Some(&json!({"address": "a".repeat(81)}))));
+        assert!(sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).get("address").is_none());
+        assert!(!each_time_too_long(Some(&json!({"party": "a".repeat(81)}))), "a normal answer is not this check");
+    }
+
+    /// The old path is unchanged: an address from a client without the
+    /// checklist is cut at the limit as before, not dropped.
+    #[test]
+    fn checklist_old_path_still_cuts_a_long_address() {
+        let long = "a".repeat(81);
+        let old = sanitize_answers(Some(&json!({"address": long})));
+        assert_eq!(old.get("address").map(String::as_str), Some("a".repeat(80).as_str()));
+        let mark = "e\u{0301}".repeat(80);
+        let old = sanitize_answers(Some(&json!({"address": mark})));
+        assert_eq!(old.get("address").map(|s| s.chars().count()), Some(80), "the old cut counts characters, as it did");
+        assert!(sanitize_item_answers(Some(&json!({"address": long}))).get("address").is_none());
     }
 
     #[test]

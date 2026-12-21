@@ -418,6 +418,11 @@ pub struct RuntimeSettings {
     /// in person). Each errand may pick its own.
     #[serde(default = "default_errand_identity")]
     pub errand_identity: String,
+    /// Which errand specs use the checklist. Empty: the built-in list (empty
+    /// until the last batch). `off`: never. Otherwise a comma-separated list of
+    /// `place.action` codes. Not shown on the settings page.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub errand_checklist: String,
     /// Chat commands from the environment's Telegram bot, in its chat
     /// (TELEGRAM_CHAT_ID; [crate::control]). Off by default.
     #[serde(default)]
@@ -859,6 +864,30 @@ pub fn sanitize_sender_ids(list: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// Setting `errand_checklist`: empty, `off`, or a comma-separated list of
+/// known `place.action` codes. Anything else is dropped.
+pub fn sanitize_errand_checklist(s: &str) -> String {
+    let s = s.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.eq_ignore_ascii_case("off") {
+        return "off".into();
+    }
+    let mut out = Vec::new();
+    for part in s.split(',') {
+        let part = part.trim();
+        let Some((place, action)) = part.split_once('.') else { continue };
+        if bageo_packs::errand_spec::is_spec(place, action) {
+            let code = format!("{place}.{action}");
+            if !out.contains(&code) {
+                out.push(code);
+            }
+        }
+    }
+    out.join(",")
 }
 
 /// Setting `errand_identity`: `owner`, else `assistant`.
@@ -1796,6 +1825,7 @@ impl RuntimeSettings {
             appointment_sms: env_bool("APPOINTMENT_SMS", false),
             appointment_reply: crate::appointments::sanitize_reply_setting(&env_or("APPOINTMENT_REPLY", "auto")),
             errand_identity: sanitize_errand_identity(&env_or("ERRAND_IDENTITY", "assistant")),
+            errand_checklist: sanitize_errand_checklist(&env_or("ERRAND_CHECKLIST", "")),
             telegram_control: env_bool("TELEGRAM_CONTROL", false),
             telegram_control_users: sanitize_sender_ids(&[env_or("TELEGRAM_CONTROL_USERS", "")]),
             control_errands_per_hour: env_parse("CONTROL_ERRANDS_PER_HOUR", default_control_errands_per_hour()).min(30),
@@ -2330,6 +2360,7 @@ impl RuntimeSettings {
             calendar_app,
             appointment_reply,
             errand_identity,
+            errand_checklist,
             telegram_control_users,
             mcp_token,
             mcp_calls,
@@ -2480,6 +2511,7 @@ impl RuntimeSettings {
         self.about_message_asks = crate::prompts::clean_about_asks(&self.about_message_asks);
         self.reject_text = crate::voice_preview::clean_reject_text(&self.reject_text);
         self.errand_identity = sanitize_errand_identity(&self.errand_identity);
+        self.errand_checklist = sanitize_errand_checklist(&self.errand_checklist);
         if let Some(v) = &ov.backup_schedule {
             self.backup_schedule = v.clone();
         }
@@ -2972,6 +3004,8 @@ struct Overrides {
     appointment_reply: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     errand_identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    errand_checklist: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     telegram_control: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3720,6 +3754,9 @@ fn masked(rt: &RuntimeSettings) -> Value {
         "gemini_live_ready".into(),
         json!(rt.gemini_live_enabled && rt.gemini_key_set()),
     );
+    // Hidden: the settings page does not show it. An empty value is already
+    // left out by serde; a set value is removed here so the page stays the same.
+    m.remove("errand_checklist");
     // Channels: addresses and tokens never leave the server in full.
     m.insert(
         "notify_channels".into(),
@@ -4382,6 +4419,10 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_string(patch, "errand_identity", &mut ov.errand_identity);
     if let Some(v) = ov.errand_identity.take() {
         ov.errand_identity = Some(sanitize_errand_identity(&v));
+    }
+    p_string(patch, "errand_checklist", &mut ov.errand_checklist);
+    if let Some(v) = ov.errand_checklist.take() {
+        ov.errand_checklist = Some(sanitize_errand_checklist(&v));
     }
     p_bool(patch, "telegram_control", &mut ov.telegram_control);
     p_list(patch, "telegram_control_users", &mut ov.telegram_control_users);

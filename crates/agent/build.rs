@@ -11,8 +11,9 @@
 //! prompt texts and OpenCC dictionaries from (`bageo-core.vpk`, gzip-compressed
 //! into `OUT_DIR`) out of `data/words/<module>.json`,
 //! `data/prompts/<language>.json`, `data/opencc/*.txt` (and the region data
-//! and call wording of `data/packs`, `bageo_packs::vpk::call_data`) and the
-//! scam database `data/packs/bageo-scams.json.gz`, and
+//! and call wording of `data/packs`, `bageo_packs::vpk::call_data`), the
+//! scam database `data/packs/bageo-scams.json.gz`, and the errand checklist
+//! tables `data/errands` (`bageo_packs::vpk::errands`), and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -55,6 +56,11 @@ fn main() {
     let out_dir = Path::new(&out_dir);
     write_slim_meta(&dir.join(CONSOLE_META_REL), &out_dir.join("console_meta_slim.json"));
     write_slim_meta(&dir.join(NOTIFY_META_REL), &out_dir.join("notify_meta_slim.json"));
+    // The chat replies' and errand text's notes, slimmed the same way (locales_store).
+    for (rel, slim) in [("data/i18n/chat/_meta.json", "chat_meta_slim.json"), ("data/i18n/errand/_meta.json", "errand_meta_slim.json")] {
+        println!("cargo:rerun-if-changed={rel}");
+        write_slim_meta(&dir.join(rel), &out_dir.join(slim));
+    }
     // (The agent's tests compile this file without the pack builder.)
     #[cfg(not(test))]
     core_pack(dir, out_dir);
@@ -94,6 +100,10 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let mut input = vpk::core_input(&lists, &prompts, &opencc).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     // The region data and the other languages' call wording (data/packs).
     vpk::call_data::add_tables(&mut input, &dir.join("data")).unwrap_or_else(|e| panic!("data: {e}"));
+
+    // Errand checklist tables (data/errands). Not in the download pack.
+    vpk::errands::add_tables(&mut input, &dir.join("data/errands")).unwrap_or_else(|e| panic!("data/errands: {e}"));
+
     println!("cargo:rerun-if-changed={SCAMS_REL}");
     let scams = vpk::scams::load(&dir.join(SCAMS_REL)).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
     vpk::scams::add_tables(&mut input, &scams).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));

@@ -2192,6 +2192,111 @@
     "who": "the owner",
     "placeholders": []
   },
+  "er_ck_col_item": {
+    "where": "result table column: the item. English: Item",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_col_status": {
+    "where": "result table column: where the item stands. English: Status",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_col_value": {
+    "where": "result table column: the value, masked when it was given only for this call. English: Value",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_item_other": {
+    "where": "result table row name when this result has no name for the item. Never an item code. English: Other item",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_progress": {
+    "where": "one line under the errand title while the call is on: how many items are confirmed. English: Confirmed {n} of {m}",
+    "who": "the owner",
+    "placeholders": ["{n}", "{m}"]
+  },
+  "er_ck_st_confirmed": {
+    "where": "result table status: the other side confirmed it. English: Confirmed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_decide": {
+    "where": "result table status: the owner has to decide this item. The value is what to decide. English: Your decision needed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_declined": {
+    "where": "result table status: the other side said no. English: They said no",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_heard": {
+    "where": "result table status: they said it; nothing to confirm. English: They said",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_missing": {
+    "where": "result table status: they asked for a detail the owner has not given. English: Still missing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_not_talked": {
+    "where": "result table status: this item was not discussed. English: Not discussed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_refused": {
+    "where": "result table status: the AI will not say this detail. English: The AI declined",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_st_unconfirmed": {
+    "where": "result table status: heard, not confirmed by the other side. English: Not confirmed by the other side",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_ai_answered": {
+    "where": "top of the result: the AI answered an item without asking. {item} is the item name, never a value. English: The AI answered without asking you: {item}. Please check.",
+    "who": "the owner",
+    "placeholders": ["{item}"]
+  },
+  "er_ck_warn_ai_answered_plain": {
+    "where": "top of the result: the AI answered without asking, and this result has no name for that item. No item code. English: The AI answered without asking you. Please check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_ai_number": {
+    "where": "top of the result: the AI said a number the owner did not give. No number in the text. English: The AI said a number you didn't give. Please check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_ai_out_of_range": {
+    "where": "top of the result: the AI agreed outside the owner's range. {item} is the item name, never a value. English: The AI agreed to {item} outside what you allowed. Please check.",
+    "who": "the owner",
+    "placeholders": ["{item}"]
+  },
+  "er_ck_warn_ai_out_of_range_plain": {
+    "where": "top of the result: the AI agreed outside the owner's range, and this result has no name for that item. No item code. English: The AI agreed to something outside what you allowed. Please check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_other": {
+    "where": "top of the result: a warning this page does not name. Shown once. No code. English: This call has something to check. Please see the transcript.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_ck_warn_role_swap": {
+    "where": "top of the result: the AI asked them for a detail the owner was to give. {item} is the item name, never a value. English: The AI asked them for {item}, which was yours to give. Please check.",
+    "who": "the owner",
+    "placeholders": ["{item}"]
+  },
+  "er_ck_warn_role_swap_plain": {
+    "where": "top of the result: the AI asked them for a detail the owner was to give, and this result has no name for it. No item code. English: The AI asked them for a detail that was yours to give. Please check.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "er_clear": {
     "where": "a label or sentence in the console. English: Clear",
     "who": "the owner",
@@ -9245,5 +9350,100 @@
     "placeholders": [
       "{n}"
     ]
+  },
+  "er_pre_more": {
+    "where": "Summary of the folded extra details on the dial-before card, only when a kind was recognized. The owner may open it and fill any of them. English: More details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_other": {
+    "where": "Last item in the kind list on the dial-before card. Picking it uses the original errand and asks no extra details. English: Other",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time": {
+    "where": "Label above the two times on the dial-before card, when the task named an hour with no morning or evening. English: Pick a time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_t": {
+    "where": "Title of the small window that asks whether to add an address, a birthday, or a medical id number for this one errand. English: Add for this call?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_b": {
+    "where": "One line in that window when it does not ask for a medical id number. Skipping is the default; the value is not saved. English: Skip, and you'll be asked if they bring it up.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_skip": {
+    "where": "Default button of that window. Closes it without sending the value. English: Skip",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_ok": {
+    "where": "The other button of that window. Sends what was typed for this errand only. English: Add",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_ref": {
+    "where": "Label of the booking-number field shown when cancelling or changing a time needs the original booking. English: Booking number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_orig": {
+    "where": "Label of the original-time field shown in that same case. Either this or the booking number is enough. English: Original time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_bad_spec": {
+    "where": "Error on the dial-before card when the chosen kind is not one Bageo can use. No error code. Tell the owner to pick another or rewrite the task. English: This kind isn't available. Pick another, or rewrite it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_model_unreachable": {
+    "where": "Error on the dial-before card when the kind cannot be read because the AI model cannot be reached. No error code, no technical detail. Tell the owner to try again in a moment. The start button stays so they can retry. English: The AI model can't be reached right now. Try again in a moment.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_spec_mismatch": {
+    "where": "Error on the dial-before card when the task does not match the kind that was picked. No error code. Tell the owner to pick again. English: That doesn't match what you picked. Pick again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_need_reference": {
+    "where": "Error on the dial-before card when cancelling or changing a time needs the booking number or the original time. No error code. The fields appear under the message. English: To cancel or change the time, add the booking number or the original time.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_need_ampm": {
+    "where": "Error on the dial-before card when a time had no morning or evening and the owner has not picked one. English: Pick a time first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_new": {
+    "where": "Label above the two times for the time being booked, when that hour had no morning or evening. Distinct from the original booking's time. English: Pick this time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_time_orig": {
+    "where": "Label above the two times for the booking already made, when that hour had no morning or evening. English: Pick the original time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_pop_id": {
+    "where": "One line in the small window when it asks for a medical id number. Skipping does not ask the owner again; the clinic checks it with them later. English: Skip the ID. The clinic checks it with you later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_answer_too_long": {
+    "where": "Shown under a field when what was typed is longer than Bageo keeps. The extra is not cut off. English: Too long. Shorten it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_err_stale": {
+    "where": "Error when the number, task, identity, line or schedule changed after the questions were asked. The owner starts again. English: That changed. Press Start the call again.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

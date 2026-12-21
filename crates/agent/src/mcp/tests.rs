@@ -173,6 +173,53 @@ async fn the_call_tools_follow_the_setting() {
     assert_eq!(rig.state.settings_store.snapshot().mcp_calls, "off");
 }
 
+/// Timeout, HTTP 500, a dropped connection, and a garbled reply: MCP says so and does not dial.
+#[tokio::test]
+async fn request_call_says_when_the_model_cannot_be_reached() {
+    for mode in ["hang", "500", "drop", "garbage"] {
+        let base = crate::preflight::failing_model(mode).await;
+        let rig = Rig::new();
+        rig.set(json!({"mcp_calls": "direct", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key", "country_code": "886", "call_notify": false}));
+        let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+        rig.state.control.register_client("pixel-mcp-off".into(), sink).await;
+        rig.state.errands.sims.note("pixel-mcp-off", 1, "tw");
+        let c = Controller::with(rig.state.clone(), std::time::Duration::from_secs(120), &base);
+        let rt = rig.state.settings_store.snapshot();
+        let v = crate::preflight::with_model_base(&base, async {
+            call_tool(&c, &rt, "request_call", &json!({"target": "0223456789", "task": "訂餐廳 明晚七點 兩位"})).await
+        })
+        .await;
+        let want = crate::control::owner_fail_line("model_unreachable").unwrap_or_default();
+        let text = v["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains(want.trim()) && !text.contains("model_unreachable"), "{mode}: {text}");
+        assert_eq!(v["isError"], json!(true), "{mode}");
+        assert_eq!(v["structuredContent"]["message"], json!(want), "{mode}");
+        assert!(rig.state.errands.list().is_empty(), "{mode} created an errand");
+    }
+}
+
+/// Only model_unreachable is an owner-language sentence. The other checklist
+/// refusals keep the original JSON result.
+#[test]
+fn mcp_keeps_the_original_refusal_except_model_unreachable() {
+        let rig = Rig::new();
+        let c = rig.controller();
+        let rt = c.settings();
+        for code in ["bad_spec", "spec_mismatch", "need_reference"] {
+            let v = result(&c, &rt, &Outcome::Failed { code: code.into() });
+            assert!(v.get("structuredContent").and_then(|s| s.get("message")).is_none(), "{code} {v}");
+            let text = v["content"][0]["text"].as_str().unwrap_or("");
+            assert!(text.contains(code), "{code}: {text}");
+            assert_eq!(v["structuredContent"]["code"], code);
+            assert_eq!(v["isError"], true);
+        }
+        let v = result(&c, &rt, &Outcome::Failed { code: "model_unreachable".into() });
+        let want = crate::control::owner_fail_line("model_unreachable").unwrap_or_default();
+        assert_eq!(v["content"][0]["text"], want);
+        assert_eq!(v["structuredContent"]["message"], want);
+        assert!(!v["content"][0]["text"].as_str().unwrap_or("").contains("model_unreachable"));
+}
+
 #[tokio::test]
 async fn a_call_request_is_checked_and_counted() {
     let rig = Rig::new();

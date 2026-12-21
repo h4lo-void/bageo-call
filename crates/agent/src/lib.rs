@@ -1747,16 +1747,6 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             Box::pin(async move { notify::notify_errand_question(&http, &eff, &question, sent).await })
         }));
     }
-    // The AI asks them in the language of the call; the summary's service
-    // translates them for the owner (the settings as they are at the time).
-    {
-        let (http, settings_store, base) = (http.clone(), settings_store.clone(), calls_state.settings.clone());
-        let translate: errands::Translator = Arc::new(move |texts: Vec<String>, owner: locale::Lang| -> errands::Translation {
-            let (http, eff) = (http.clone(), settings_store.snapshot().effective(&base));
-            Box::pin(async move { summary::translate_texts(&http, &eff, &texts, owner).await })
-        });
-        errand_store.set_translator(translate);
-    }
     // Telegram: every bot that serves a chat is long-polled
     // (control::telegram). The to-do card buttons of the environment's bot
     // come here and are handled as before. No spam-blocklist dependency.
@@ -6616,6 +6606,8 @@ async fn record_whitelist_direct_transfer(
         let notes = calls::CallNotes {
             summary,
             dialogue: String::new(),
+            model_dialogue: String::new(),
+            model_checked: false,
             dialogue_translations: Vec::new(),
             dialogue_unheard: Vec::new(),
             dialogue_starts_ms: Vec::new(),
@@ -6705,6 +6697,8 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
     let notes = calls::CallNotes {
         summary,
         dialogue: String::new(),
+        model_dialogue: String::new(),
+        model_checked: false,
         dialogue_translations: Vec::new(),
         dialogue_unheard: Vec::new(),
         dialogue_starts_ms: Vec::new(),
@@ -9561,7 +9555,19 @@ fn ai_talk_tg_summary_now(
             } else {
                 summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
             };
-            summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>())
+            let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
+            // Every model reads the call as this: the summary, a summary
+            // written again later and a calendar suggestion. An errand's
+            // checklist keeps the owner's private values out of it (plan §14.0).
+            if errand_call {
+                // Its values no longer known (gone before this end): nothing of it goes out.
+                errands::for_models(&errand_store, callback_task.as_deref(), &call_id, true, &input).unwrap_or_else(|| {
+                    info!("errand call serial={serial} call_id={call_id}: its private values are gone, the summary reads no words");
+                    String::new()
+                })
+            } else {
+                input
+            }
         } else {
             String::new()
         };
@@ -9718,10 +9724,19 @@ fn ai_talk_tg_summary_now(
         };
 
         // The web console keeps the details; the notification stays short.
+        // Speaker labels in the owner's language ("Caller: …"). The masked copy
+        // is taken now, before the errand clears its private values (plan §14.0).
+        let dialogue = gemini_live::localize_dialogue(&live_full, locale::notify_lang());
+        let (model_dialogue, model_checked) = match errand_call.then(|| errands::for_models(&errand_store, callback_task.as_deref(), &call_id, true, &dialogue)) {
+            Some(Some(masked)) if masked == dialogue => (String::new(), true),
+            Some(Some(masked)) => (masked, true),
+            _ => (String::new(), false),
+        };
         let notes = calls::CallNotes {
             summary: body.clone(),
-            // Speaker labels in the owner's language ("Caller: …").
-            dialogue: gemini_live::localize_dialogue(&live_full, locale::notify_lang()),
+            dialogue,
+            model_dialogue,
+            model_checked,
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
             dialogue_unheard: unheard,
@@ -9878,7 +9893,17 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
-                errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
+                // On a checklist the result is worked out after the summary:
+                // its "to do" line says what the result says (plan §6.2).
+                if let Some(todo) = errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await {
+                    let p = locale::notify_words();
+                    let set = calls.update_notes(&call_id, |n| errands::checklist::set_todo_line(&mut n.summary, &p.s_todo, &p.sep, &todo)).await;
+                    if let Err(e) = set {
+                        warn!("errand call summary: to-do line not saved id={call_id}: {e:#}");
+                    }
+                }
+                // Its words are masked and kept: the values held for that go.
+                errands::release_mask(&errand_store, task_id);
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
@@ -10070,14 +10095,17 @@ impl summary_retry::Redo for SummaryRedo {
         let state = &self.state;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
+        // An errand's result on a checklist set the summary's "to do" line: it stays (plan §6.2).
+        let checked = errands::checklist_result_of(&state.errands, &p.call_id);
+        let lang = locale::notify_lang();
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
-                n.summary = if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary.replacen(&p.stand_in, text, 1)
-                } else {
-                    text.to_string()
-                };
+                let old = std::mem::take(&mut n.summary);
+                n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
+                if let Some(r) = &checked {
+                    errands::keep_checklist_todo(r, &old, &mut n.summary, lang);
+                }
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
                 n.updated_at = now;

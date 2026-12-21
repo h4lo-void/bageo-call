@@ -328,6 +328,123 @@ fn a_language_file_without_art_still_reads() {
     assert!(back.get("art").is_none());
 }
 
+// ---- chat replies and errand text ---------------------------------------------------------------
+
+/// The fixture with invented English chat and errand text and an Arabic
+/// translation of both.
+fn sources_with_chat() -> LocaleSources {
+    use bageo_packs::locales::{EnSource, EnText, SrcStrings};
+    use bageo_packs::source::SourceFile;
+    let mut s = sources();
+    let en = |pairs: &[(&str, &str)]| EnSource {
+        text: EnText { schema: 1, strings: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..EnText::default() },
+        meta: Default::default(),
+    };
+    s.english.files.insert(Kind::Chat, en(&[("hint", "I didn't get that. Send /help for the commands."), ("usage", "Use: {1}")]));
+    s.english.files.insert(Kind::Errand, en(&[("ek_state_done", "Confirmed")]));
+    let ar = s.langs.iter_mut().find(|l| l.code == "ar").unwrap();
+    for (kind, pairs) in [
+        (Kind::Chat, vec![("hint", "لم أفهم ذلك. أرسل /help لعرض الأوامر."), ("usage", "الاستخدام: {1}")]),
+        (Kind::Errand, vec![("ek_state_done", "تم التأكيد")]),
+    ] {
+        let data = SrcStrings {
+            schema: 1,
+            lang: "ar".into(),
+            source: None,
+            strings: pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect(),
+            lists: Default::default(),
+            formats: Default::default(),
+        };
+        let file = format!("languages/ar/{}.json", kind.name());
+        ar.files.insert(kind, SourceFile { id: "ar".into(), file, sha256: String::new(), data });
+    }
+    s
+}
+
+#[test]
+fn a_language_file_carries_its_chat_and_errand_text_and_reads_back() {
+    let s = sources_with_chat();
+    let b = build_extras(&s, &art_sources(), &region_langs(), VERSION, COMMIT, BUILT, "1.6.9").unwrap_or_else(|e| panic!("{}", show(&e)));
+    let ar = unpacked(&b.files["lang-ar.json.gz"]);
+    assert_eq!(ar["chat"]["strings"]["usage"], "الاستخدام: {1}");
+    assert_eq!(ar["errand"]["strings"]["ek_state_done"], "تم التأكيد");
+    let (lang, issues) = parse_lang_file(&b.files["lang-ar.json.gz"], "ar", &s.english).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(lang.chat.unwrap().strings["hint"], "لم أفهم ذلك. أرسل /help لعرض الأوامر.");
+    // A language without them has neither field.
+    let ru = unpacked(&b.files["lang-ru.json.gz"]);
+    assert!(ru.get("chat").is_none() && ru.get("errand").is_none());
+    // Without the new English the languages build as before (same bytes as the fixture alone).
+    assert_eq!(built().files["lang-ru.json.gz"], b.files["lang-ru.json.gz"]);
+    // The level still follows notify alone.
+    let level = |c: &str| b.index.langs.iter().find(|l| l.code == c).unwrap().level.clone();
+    assert_eq!(level("ar"), built().index.langs.iter().find(|l| l.code == "ar").unwrap().level);
+}
+
+#[test]
+fn a_chat_line_with_a_translated_command_is_left_out_alone() {
+    let s = sources_with_chat();
+    let b = build_extras(&s, &art_sources(), &region_langs(), VERSION, COMMIT, BUILT, "1.6.9").unwrap();
+    let mut v = unpacked(&b.files["lang-ar.json.gz"]);
+    v["chat"]["strings"]["hint"] = json!("لم أفهم ذلك. أرسل /مساعدة لعرض الأوامر.");
+    v["chat"]["strings"]["usage"] = json!("\u{200F}الاستخدام: {1}");
+    v["errand"]["strings"]["ek_state_done"] = json!("تم التأكيد {n}");
+    let (lang, issues) = parse_lang_file(&gzip(&serde_json::to_vec(&v).unwrap()), "ar", &s.english).unwrap();
+    expect(&issues, lrule::PLACEHOLDER, "chat.strings.hint");
+    expect(&issues, lrule::CHARSET, "chat.strings.usage");
+    expect(&issues, lrule::PLACEHOLDER, "errand.strings.ek_state_done");
+    assert!(lang.chat.is_none() && lang.errand.is_none(), "every line broken: nothing kept");
+    assert!(lang.notify.is_some(), "the rest of the language stays");
+}
+
+/// Bageo 2.7.2's ExtraLang, field for field: what an older Bageo reads a
+/// language file with.
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct ExtraLang272 {
+    format: u32,
+    code: String,
+    version: u64,
+    built_at: String,
+    source_commit: String,
+    #[serde(default)]
+    names: bageo_packs::locales::Names,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    notify: Option<bageo_packs::locales::LocFile>,
+    #[serde(default)]
+    console: Option<bageo_packs::locales::LocFile>,
+    #[serde(default)]
+    desktop: Option<bageo_packs::locales::LocFile>,
+    #[serde(default)]
+    art: BTreeMap<String, Value>,
+}
+
+#[test]
+fn old_and_new_bageo_read_language_files_with_and_without_chat_and_errand() {
+    let s = sources_with_chat();
+    let b = build_extras(&s, &art_sources(), &region_langs(), VERSION, COMMIT, BUILT, "1.6.9").unwrap();
+    // An older Bageo reads a new file: the two fields are ignored, the rest is there.
+    let old: ExtraLang272 = serde_json::from_value(unpacked(&b.files["lang-ar.json.gz"])).unwrap();
+    assert_eq!(old.notify.unwrap().strings["n_incoming"], unpacked(&b.files["lang-ar.json.gz"])["notify"]["strings"]["n_incoming"]);
+    // A newer Bageo reads an old file (no chat, no errand): None, nothing reported.
+    let (lang, issues) = parse_lang_file(&built().files["lang-ar.json.gz"], "ar", &s.english).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert!(lang.chat.is_none() && lang.errand.is_none() && lang.notify.is_some());
+    // Fields a later version adds are ignored too.
+    let mut v = unpacked(&b.files["lang-ar.json.gz"]);
+    v["later"] = json!({"strings": {"x": "y"}});
+    v["chat"]["later_section"] = json!({"x": "y"});
+    let (lang, issues) = parse_lang_file(&gzip(&serde_json::to_vec(&v).unwrap()), "ar", &s.english).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(lang.chat.unwrap().strings["usage"], "الاستخدام: {1}");
+    // A Bageo with no English for them leaves them out and keeps the language.
+    let (lang, issues) = parse_lang_file(&b.files["lang-ar.json.gz"], "ar", &sources().english).unwrap();
+    assert!(lang.chat.is_none() && lang.errand.is_none() && lang.notify.is_some());
+    expect(&issues, lrule::KEY, "chat");
+}
+
 // ---- the drawings built into Bageo --------------------------------------------------------------
 
 #[test]

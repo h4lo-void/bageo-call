@@ -87,16 +87,17 @@ A new password needs at least 8 characters, or the response is 400 `password_too
 | GET | `/calls/api/list` | The call list. Filters: `status`, `serial`, `caller`, `q`, `has_voicemail`, `has_transcript`. Pages with `limit` and `offset`. No `limit` means the whole list. Returns `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`. |
 | GET | `/calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`. |
 | GET | `/calls/api/live` | `{ok, count, calls, contacts_by_number, control_idle_clients, control_idle_serials, normal_mode_serials}`. `contacts_by_number` is the name when the caller is a contact. |
-| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`. Missing records return `not_found`. |
+| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`. `notes` holds the call as said; the masked copy kept for models is not returned. Missing records return `not_found`. |
 | DELETE | `/calls/api/call/{id}` | Deletes one finished record. A call still in progress returns 409 `call_in_progress`. Returns `{ok, id, tasks_deleted}`. |
 | POST | `/calls/api/calls/clear` | Clears finished records. Returns `{ok, deleted, tasks_deleted}`. |
 | GET | `/calls/api/export.csv` | Exports CSV. The query is the same as `list`. |
 | GET | `/calls/api/call/{id}/event.ics` | The calendar file for this record. No event returns 404 `no_calendar`. |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`. You can also send `typology`. A bad value returns `invalid_verdict` or `invalid_typology`. |
 | POST | `/calls/api/call/{id}/label-dismiss` | Close this call's short scam / sales label. Body `{"tag":"scam"\|"sales"\|"stall_list"}`. A softer label stays closed; scam shows once more. No label now returns `not_live`. |
-| GET, POST | `/calls/api/call/{id}/translate` | Reads or creates a transcript translation. |
+| GET | `/calls/api/call/{id}/translate` | Reads the lines still to translate. It does not send anything to a model. |
+| POST | `/calls/api/call/{id}/translate` | Creates a transcript translation. An empty body or `{}` asks the summary service; an errand's call is never sent there and returns 409 `errand_no_service` (translate it on the phone, or read it as said). `{"lines":[{"i","text"}]}` keeps translations the phone made itself, an errand's too; they are not sent to a model. Nothing left to translate returns `source: "none"`; a failed service returns 503 `translate_unavailable`. |
 | GET | `/calls/api/call/{id}/live` | Live content for this record. |
-| POST | `/calls/api/call/{id}/live/translate` | Live translation. |
+| POST | `/calls/api/call/{id}/live/translate` | Live translation by the summary service. Body `{"lines":[{"i","text"}]}`. An errand's call is not sent and returns 409 `errand_no_service`: the phone translates its lines itself or shows them as said. A failed service returns 503 `translate_unavailable`. |
 | GET | `/calls/api/audio/{id}` | The whole recording. New ones are FLAC; older ones are WAV. Missing audio returns 404 `no_audio`. |
 | GET | `/calls/api/audio/{id}/listen` | The track you listen to (the other person's volume is lowered while the AI is speaking). |
 | GET | `/calls/api/audio/{id}/tts` | Only the AI's voice. |
@@ -222,25 +223,45 @@ Body of `POST /calls/api/errands`:
 | `redial` or `grab` | Optional | An errand that calls now does not redial by default. One set for a time has "Redial until answered" on by default. |
 | `grab_min` | Optional | How many minutes "Redial until answered" should keep trying. A whole number from 1 to 120, default 30. Anything else returns `bad_grab_min`. An errand that calls now can set it too, with `redial:true`. MCP and chat use the name `grab_minutes`, and only together with a set time. |
 | `abroad_ok` | Optional | An international call already confirmed. Not confirmed returns `sim_other_country`. |
-| `answers` | Optional | Answers to the questions asked before dialing. |
+| `answers` | Optional | Answers to the questions asked before dialing. An errand on the old path keeps only the keys it always took (and `note`); other keys are dropped. On the checklist path the keys are all item codes. A value the owner gives only for this call (`address`, `birth_date`, and a medical `id_number`) is kept on that errand only. It is not saved in settings, and it is not put in `note`, the summary, the notification, or the log. On the checklist path, such a value longer than 80 graphemes returns `answer_too_long`. The tail is not cut off. The old path cuts `address` at 80 characters, as it always did. |
+| `legacy` | Optional | `true` uses the original errand, decided before any kind is guessed. A task that clearly books a table, even with `spec` sent too, gets no checklist. A client that omits the field is unchanged. |
+| `spec` | Optional | `place.action`, such as `restaurant.book`. When the hidden setting `errand_checklist` turns no kind on, this field is not read and the errand goes the old way. `null` or an empty string counts as not sent. Spaces around it are trimmed before the length is counted. A value that is not a string, longer than 64 characters after trimming, or not a known kind returns `bad_spec`. A complaint or an account matter (closing an account and resetting a password among them) gets no checklist and goes the old way, with no error. When the task's words clearly name another kind of place or another action (`clinic.book` sent for "book a table at the restaurant", `restaurant.book` for "ask the restaurant's opening hours"), the response is `spec_mismatch`. When the words name no action, or two, this field stands. Cancel or reschedule without a reference (`reference_no`, `booking_ref`) or a time marked as the one already booked ("was booked for 7pm", "原本訂明晚七點", "7時に予約していた") returns `need_reference`. A new time alone, or a time the owner only wanted ("originally wanted 7pm"), does not count. An original time in the answers must read as a day or a time, and a reference as one: `unknown` and the like do not count. Without this field, a cancel or reschedule read from the task with no original booking is not an error; it goes the old way. |
 | `follow_up_of` | Optional | Call again, following an earlier errand. Not found returns `not_found`. |
 
-Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `spec_mismatch`, `need_reference`, `model_unreachable`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+
+When the kind cannot be read because the model cannot be reached (the connection fails, the request times out, or the service returns an HTTP error, including 429 and 5xx, or a body that is not JSON), the response is `model_unreachable` (HTTP 503): no errand is created and nothing is dialed. Try again in a moment. A reply that arrives but cannot be classified (blocked, no candidate, empty text, or text with no JSON), a reply that names no open kind, or an account or complaint task, still goes the old way. The model is not called when the checklist is off, or when no Gemini key is set.
+
+`checklist`, when present:
+
+| Field | Meaning |
+|---|---|
+| `spec` | `place.action`, such as `restaurant.book`. |
+| `sure` | `false` for cancel or reschedule, so the owner confirms the kind. `true` when the model picked another kind on the open list. |
+| `label` | Kind label in the owner's language, such as `Restaurant・Table`. |
+| `choices` | `{spec, label}` the owner can switch to. |
+| `confirm` | Labels of what the other side must accept. |
+| `give` | `{item, label, value}` the owner already gave, except values given only for this call. |
+| `warn` | At most two reminder lines. |
+| `popup` | `{item, label}` the owner may fill for this call only (`address`, `birth_date`, and a medical `id_number`). Empty by default. Not counted in `missing`. |
+| `time_choices` | Present only when a time had no morning or evening. An array of `{item: string, candidates: string[], date: string, tz: string\|null}`, for example `[{"item":"time","candidates":["07:00","19:00"],"date":"2026-12-21","tz":"Asia/Taipei"}]`. The card shows both so the owner can pick. Sent back with only the time picked (`answers.time` `"19:00"`), it stays on the day the task names; a whole date moves it. |
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/calls/api/errands` | The errand list. The latest 500 are kept. At most 50 are still open (including ones set for a time). |
 | POST | `/calls/api/errands` | Adds one. See the table above. |
-| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind}`. Each item in `missing` and `optional` is `{key, question}`. |
+| POST | `/calls/api/errands/preflight` | Checks what is still missing before dialing. It does not dial. Body `{task, lang, number}`, and optional `spec` for the kind the card shows (picked by the owner, or kept when the language changes). Without `spec` the kind is read from the task. With `spec` the card is that spec, not a new guess; the rules are the same as `spec` on create (`bad_spec`). A complaint or an account matter still gets no checklist. This request does not read `answers`. Do not send an address, a birthday, or an id number. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`. Each item in `missing` and `optional` is `{key, question}`. When the hidden setting `errand_checklist` names this kind, the same response also has `checklist` (below). Each item in `missing` and `optional` is then `{key, item, type, question}`: `key` and `question` as before, `item` the item code, `type` the value type (such as `datetime`, `party`, `phone`, `text`). `missing` has at most 5: the spec's required items in order, then what the region needs. The rest, the spec's optional items and the region's additions are in `optional` (more options the owner may skip). Choices the owner may make ahead (a waiting list, a substitute, a backup, a budget) are listed there too, for the owner to add or skip; a deposit only when the region usually asks for one or the task mentions it. What to decide on the other side's own offer or an extra fee is asked during the call. An item with no question in that language is left out, never shown as its code. A detail given only for this errand (address, birthday, ID number) is only in `popup`, and not asked when the spec has none. With the original booking's number or time known, the other one moves to `optional`. For an ask it is the question or the whole sentence. When that setting is empty or `off`, the kind is unknown, or the spec is not in the list, `checklist` is absent and the other fields are unchanged. If the kind cannot be read because the model cannot be reached, the response is HTTP 503 `model_unreachable` and nothing else is returned. |
 | GET | `/calls/api/errands/lines` | Phones and SIMs you can pick. |
 | DELETE | `/calls/api/errands/{id}` | Deletes the record. |
 | POST | `/calls/api/errands/{id}/cancel` | Cancels one that has not finished. |
 | POST | `/calls/api/errands/{id}/schedule` | Changes the time to dial. Body `{scheduled_at}`. You can also send `serial` and `sub_id` to change the phone and SIM, and `abroad_ok`. An errand that is not scheduled returns `not_scheduled`. |
 | POST | `/calls/api/errands/{id}/retry` | Calls again. |
 | GET | `/calls/api/errands/{id}/live` | Live content during the call. `?after=` is the sequence number of the last line you already have; only later lines come back. Returns `{status, lines, question, watching}`. |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. It is translated into this call's language first. The AI then says it in its own words. If that fails, it goes out as typed. |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. It goes to the AI as typed, and the AI says it in the call's language in its own words. Nothing is sent to a translation service. |
 
-Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`.
+Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`, `time_passed` (an errand on a checklist whose booked time was already over when it was to dial: not dialed, and the result is "needs your decision"; a time with no morning or evening counts only once both readings are over; the time is read on the clock of the place's zone, and when that zone is not known, on the westernmost clock of the number's country).
+
+On a checklist, the result (`outcome`) comes from what the other side confirmed. The summary model checks a `done` once more; if it finds no clear yes with no conditions, the result becomes `need_owner`. If that check gets no answer, the result stays as it was, and `details` says it was not checked. Your address, birth date, ID number and phone number are masked in every text of the result. `result` then also has `checklist_lines` and `warnings`, each left out when empty. Each line is `{item, label, value, status, state}`. `status` is one of `confirmed`, `heard`, `unconfirmed`, `missing`, `decide`, `not_talked`, `declined`, or `refused`. A value given only for this call is masked. `warnings` are `code:item` (`ai_number`, `ai_answered`, `ai_out_of_range`, `role_swap`) and never hold a value. For such an errand, the MCP tool `list_errands` adds `checklist`, a list of `{item, status}`. During the call, `checklist.items` on the errand has each item's `id`, `role`, `need` and `state`. A value given only for this call is `{"set": true}` and its words are empty. The console counts confirmed items from that for the progress line, and does not show those values.
 
 During the call the AI can ask you (`ask_owner`). The question shows in the console only while you have that errand's live view open (a read in the last 6 seconds). A chat that takes commands also receives it. It waits only if one of those two was reached, at most 40 seconds, and at most 5 times on one call. If neither was reached, it counts as not asked, and the AI must not pick an answer itself. A call lasts at most 10 minutes, and starts wrapping up at 9 minutes 30 seconds. 70 seconds with nobody speaking counts as no answer. A voice menu can wait up to another 90 seconds.
 
@@ -312,6 +333,8 @@ Twelve routes match "Backup & restore" in the console. Files stay on your comput
 | POST | `/calls/api/backup/open-folder` | Opens the backup folder on this computer. |
 
 With no console password set, a download is possible only on the computer running Bageo.
+
+Errands in a backup leave out the details given only for that errand (address, birthday, ID number); a restore cannot bring them back.
 
 ## Local data
 

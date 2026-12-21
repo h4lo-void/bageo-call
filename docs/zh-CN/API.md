@@ -87,16 +87,17 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/list` | 通话清单。可筛 `status`、`serial`、`caller`、`q`、`has_voicemail`、`has_transcript`，分页用 `limit`、`offset`。不带 `limit` 就是整份。回 `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`。 |
 | GET | `/calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`。 |
 | GET | `/calls/api/live` | `{ok, count, calls, contacts_by_number, control_idle_clients, control_idle_serials, normal_mode_serials}`。`contacts_by_number` 是来电者为联系人时的名字。 |
-| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。没有这笔回 `not_found`。 |
+| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。`notes` 是通话原文，给模型用的遮罩版不回传。没有这笔回 `not_found`。 |
 | DELETE | `/calls/api/call/{id}` | 删除已结束的一笔。还在进行回 409 `call_in_progress`。回 `{ok, id, tasks_deleted}`。 |
 | POST | `/calls/api/calls/clear` | 清空已结束的记录。回 `{ok, deleted, tasks_deleted}`。 |
 | GET | `/calls/api/export.csv` | 导出 CSV。查询参数同 `list`。 |
 | GET | `/calls/api/call/{id}/event.ics` | 这一笔的日历文件。没有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再带 `typology`。错的回 `invalid_verdict` 或 `invalid_typology`。 |
 | POST | `/calls/api/call/{id}/label-dismiss` | 关掉这一通的短标签。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。较轻的关掉就保持关掉；后来判成诈骗再出现一次。现在没有标签回 `not_live`。 |
-| GET、POST | `/calls/api/call/{id}/translate` | 读或产生逐字稿翻译。 |
+| GET | `/calls/api/call/{id}/translate` | 读还没翻的逐字稿行。不送模型。 |
+| POST | `/calls/api/call/{id}/translate` | 产生逐字稿翻译。空 body 或 `{}` 由摘要服务翻；代打的通话一律不送，回 409 `errand_no_service`（请在手机上翻，或看原文）。`{"lines":[{"i","text"}]}` 存手机自己翻好的，代打也可以，不经过模型。没有要翻的回 `source: "none"`；摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/call/{id}/live` | 这一笔的即时内容。 |
-| POST | `/calls/api/call/{id}/live/translate` | 即时翻译。 |
+| POST | `/calls/api/call/{id}/live/translate` | 由摘要服务即时翻译。Body `{"lines":[{"i","text"}]}`。代打的通话不送，回 409 `errand_no_service`：手机自己翻，不能翻就显示原文。摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/audio/{id}` | 整通录音。新的是 FLAC，旧的是 WAV。没有回 404 `no_audio`。 |
 | GET | `/calls/api/audio/{id}/listen` | 听的那一轨（AI 说话时对方音量会压低）。 |
 | GET | `/calls/api/audio/{id}/tts` | 只有 AI 的声音。 |
@@ -222,25 +223,45 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | `redial` 或 `grab` | 可空 | 立刻打的代打默认不重拨。指定时间的默认打开「拨到通」。 |
 | `grab_min` | 可空 | 「拨到通」要打几分钟。1 到 120 的整数，默认 30。其他值回 `bad_grab_min`。立刻打的代打带 `redial:true` 也能设。MCP 和聊天室的名字是 `grab_minutes`，而且只能跟指定时间一起用。 |
 | `abroad_ok` | 可空 | 跨国拨号已确认。没确认回 `sim_other_country`。 |
-| `answers` | 可空 | 拨出前补问的答案。 |
+| `answers` | 可空 | 拨出前补问的答案。原本的代打只收原本的键（和 `note`），其他键丢掉。走清单时键是全部项目代码。只给这一笔的值（地址、生日、医疗类的证件号）只存在这一笔，不写进设置，也不进 `note`、摘要、通知、log。走清单时，这类值超过 80 个字（以看到的字算，不切在组合字中间）回 `answer_too_long`，不会截掉尾端。原本的代打照旧把 `address` 截到 80 个字符。 |
+| `legacy` | 可空 | `true` 时走原本的代打，在判断种类之前就决定。交办写了订位、同时带了 `spec`，也不建清单。没带这个字段的旧客户端行为不变。 |
+| `spec` | 可空 | `place.action`，例如 `restaurant.book`。隐藏设定 `errand_checklist` 没开任何种类时不读这个字段，照原本的代打。`null` 或空字符串视同没带；前后空白先去掉，再算长度。不是字符串、去掉空白后超过 64 字、或不是已知种类回 `bad_spec`。投诉或账户类（含销户、重置密码）的交办不建清单，照原本的代打，不回错。交办明确写了别的店家类别或别的动作（例如选 `clinic.book` 却写“帮我订餐厅”，选 `restaurant.book` 却写“帮我问营业时间”）回 `spec_mismatch`；交办没有动作字眼、或同时有两种动作时，照这个字段。取消或改期没有原单号（`reference_no`、`booking_ref`）或明确标成原本订的时间（例如“原本订明晚七点”“was booked for 7pm”“7時に予約していた”）回 `need_reference`；只有新时间、或“原本想订”不算。答案里的原时间要读得出日期或时间、单号要像单号，`unknown` 这类不算。没带这个字段、由交办自动判断出的改期或取消没有原约时不回错，照原本的代打。 |
 | `follow_up_of` | 可空 | 接上一笔再打。找不到回 `not_found`。 |
 
-其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`。紧急电话、短码、加值付费号码不拨。
+其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`、`model_unreachable`。紧急电话、短码、加值付费号码不拨。
+
+判断种类时连不到模型（连接失败、超时、HTTP 错误含 429 与 5xx、或回应不是 JSON）回 `model_unreachable`（HTTP 503）：不建立代打、不拨号，请稍后再试。模型有回应但判断不出（被挡、没有候选、文字是空的、或文字里没有 JSON），或选不到开放清单上的种类，或交办是账户、投诉，仍照原本的代打。清单没开、或没有设置 Gemini 密钥时不调用模型。
+
+有 `checklist` 时：
+
+| 字段 | 意思 |
+|---|---|
+| `spec` | `place.action`，例如 `restaurant.book`。 |
+| `sure` | 取消或改期为 `false`，请主人确认种类。模型选到开放清单上的其他种类为 `true`。 |
+| `label` | 主人语言的种类，例如 `餐厅・订位`。 |
+| `choices` | 可改的 `{spec, label}`。 |
+| `confirm` | 对方要接受的项目标签。 |
+| `give` | 主人已给的 `{item, label, value}`。只给这一笔的值不在这里。 |
+| `warn` | 最多两行提醒。 |
+| `popup` | 只给这一笔、可填可不填的 `{item, label}`（地址、生日、医疗类证件号）。默认不填。不算进 `missing` 的题数。 |
+| `time_choices` | 只有时间没标上午或下午时才有。数组，元素是 `{item: string, candidates: string[], date: string, tz: string\|null}`，例如 `[{"item":"time","candidates":["07:00","19:00"],"date":"2026-12-21","tz":"Asia/Taipei"}]`。卡片显示两个，请主人选。提交时 `answers.time` 只带选的时间（例如 `"19:00"`）就留在交办说的那天；带完整日期才换日。 |
 
 | 方法 | 路径 | 做什么 |
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清单。保留最新 500 笔。还没结束的（含指定时间）最多 50 笔。 |
 | POST | `/calls/api/errands` | 添加一笔。见上表。 |
-| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind}`，`missing` 与 `optional` 每项是 `{key, question}`。 |
+| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，可另带 `spec`（卡片上显示的种类：主人点过的，或切换语言时沿用的）。没带 `spec` 就照交办判断。带了就直接用该规格算卡片，不再猜一次；规则与建立代打的 `spec` 相同（`bad_spec`）。投诉或账户类仍不建清单。这个请求不读 `answers`，不要带地址、生日、证件号。`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。`missing` 与 `optional` 每项变成 `{key, item, type, question}`（`key`、`question` 照旧，`item` 是项目代码，`type` 是值的类型，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 题：规格的必问项依序，再来是当地需要的项目；放不下的、规格的选填、地区加的选填都在 `optional`（更多选项，主人可不填）。主人可先决定的（候补、缺货替代、备案、预算）也列在选填，由主人决定要不要加；订金只在当地常收或交办有提到时才列。对方自己提出的替代、加收费用，通话中再问。这个语言没有题目文字的项目不列，不会显示代码。只给这一笔的项目（地址、生日、证件号）只在 `popup`，规格没有的就不问。原单号和原时间有其一，另一个移到 `optional`。询问则是题目或整句。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。判断种类时连不到模型则回 HTTP 503 `model_unreachable`，不附其他字段。 |
 | GET | `/calls/api/errands/lines` | 可以选的手机与 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 删除记录。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消还没打完的。 |
 | POST | `/calls/api/errands/{id}/schedule` | 改拨出时间。Body `{scheduled_at}`，可另带 `serial`、`sub_id` 换手机与 SIM、`abroad_ok`。不是排定时间的代打回 `not_scheduled`。 |
 | POST | `/calls/api/errands/{id}/retry` | 再打一次。 |
 | GET | `/calls/api/errands/{id}/live` | 通话中的即时内容。`?after=` 带上次拿到的最后一句的序号，只回之后的。回 `{status, lines, question, watching}`。 |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成这通电话的语言，再由 AI 用自己的话转述。翻不出来就照你打的。 |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。照你打的原文交给 AI，由 AI 用这通电话的语言、自己的话转述。不送翻译服务。 |
 
-`call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`。
+`call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算；用对方所在时区的时间判断，时区不明时用该号码国家最西边的时区）。
+
+走清单的代打，结果（`outcome`）按对方确认了什么来定。`done` 会再请摘要模型看一次，看不出对方明确、无条件答应就改成 `need_owner`；模型没回应就维持原结果，`details` 会写这次没有经过复核。结果的每段文字都会遮掉你的地址、生日、证件号和电话。这时 `result` 另有 `checklist_lines` 和 `warnings`，空的就不出现。每一行是 `{item, label, value, status, state}`，`status` 是 `confirmed`、`heard`、`unconfirmed`、`missing`、`decide`、`not_talked`、`declined`、`refused` 其中之一；只给这一通用的值会遮起来。`warnings` 是 `code:item`（`ai_number`、`ai_answered`、`ai_out_of_range`、`role_swap`），不含值。MCP 的 `list_errands` 会给这种代打多加 `checklist`，只有 `{item, status}`。通话中，代打上的 `checklist.items` 有每项的 `id`、`role`、`need`、`state`。只给这一笔的值是 `{"set": true}`，原文是空的。控制台用这个数进度行，不显示那些值。
 
 通话中 AI 可以问主人（`ask_owner`）。你开着这笔代打的即时画面（最近 6 秒内有读取），问题才出现在控制台；开了可下指令的聊天室，也会送到那里。有一边问到了才等，最多 40 秒，一通最多 5 次。两边都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
 
@@ -312,6 +333,8 @@ python3 tools/errand_test/errand_test.py --adb disable
 | POST | `/calls/api/backup/open-folder` | 在这台电脑上打开备份文件夹。 |
 
 没设控制台密码时，只能在运行 Bageo 的这台电脑上下载。
+
+备份里的代打不含只给那一笔的值（地址、生日、证件号），还原也拿不回来。
 
 ## 当地数据
 
