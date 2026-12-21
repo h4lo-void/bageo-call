@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "place": "shop_order",
+  "actions": {
+    "ask": {},
+    "hold": {},
+    "order": {
+      "add": [
+        {"id": "budget", "role": "give", "need": "if_asked"},
+        {"id": "stock", "role": "get", "need": "required"},
+        {"id": "booking_ref", "role": "get", "need": "optional"},
+        {"id": "held", "role": "get", "need": "optional"}
+      ]
+    }
+  }
+}

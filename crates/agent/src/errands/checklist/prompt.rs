@@ -81,6 +81,8 @@ crate::prompt_book::prompt_texts! {
     pub(super) EN_CHECKLIST_NUMBER_FIX_OWNER = "en/errands_checklist_number_fix_owner";
     pub(super) EN_CHECKLIST_ROLE_SWAP = "en/errands_checklist_role_swap";
     pub(super) EN_CHECKLIST_ROLE_SWAP_OWNER = "en/errands_checklist_role_swap_owner";
+    /// Pickup orders: do not place the same order twice.
+    EN_CHECKLIST_SHOP_ORDER = "en/errands_checklist_shop_order";
 }
 
 /// The function the model reports what it heard with.
@@ -442,6 +444,10 @@ pub fn prompt_block(c: &Checklist, s: &ScriptCtx<'_>) -> String {
     let get_back = s.get_back;
     block.push('\n');
     block.push_str(&crate::errands::EN_ERRANDS_DETAILS_RULE.fill(&[("owner", &owner), ("get_back", &get_back)]));
+    if c.spec == "shop_order.order" {
+        block.push('\n');
+        block.push_str(&EN_CHECKLIST_SHOP_ORDER.get());
+    }
     block.push('\n');
     block.push_str(&crate::errands::EN_ERRANDS_THEIR_SIDE.get());
     block
@@ -874,5 +880,24 @@ mod tests {
         let block = prompt_block(&c, &ctx(false));
         assert!(block.contains("0912345678"), "{block}");
         assert!(head(&block).chars().count() <= BLOCK_MAX);
+    }
+
+    /// A shop pickup order tells the model not to place the same order twice.
+    /// Other specs do not get that line.
+    #[test]
+    fn checklist_prompt_shop_order_says_not_to_order_twice() {
+        let c = Checklist::from_spec(&spec(SpecId { place: "shop_order", action: "order" }).expect("shop_order.order"));
+        let rule = EN_CHECKLIST_SHOP_ORDER.get();
+        assert!(rule.contains("do not place it again"), "{rule}");
+        assert!(rule.contains("waiting to be paid"), "{rule}");
+        for as_owner in [false, true] {
+            let block = prompt_block(&c, &ctx(as_owner));
+            assert!(block.contains(rule.trim()), "{block}");
+            assert!(head(&block).chars().count() <= BLOCK_MAX);
+        }
+        let other = prompt_block(&book(), &ctx(false));
+        assert!(!other.contains("do not place it again"), "{other}");
+        let hold = Checklist::from_spec(&spec(SpecId { place: "shop_order", action: "hold" }).expect("shop_order.hold"));
+        assert!(!prompt_block(&hold, &ctx(false)).contains("do not place it again"));
     }
 }

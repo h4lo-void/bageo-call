@@ -329,7 +329,7 @@ fn primary(place: &str) -> Option<&'static str> {
         "restaurant" | "clinic" | "beauty" | "pet" | "hotel" | "activity" | "transport" | "home_service" => "book",
         "repair" | "property" => "report",
         "takeout" => "order",
-        "shop_order" => "hold",
+        "shop_order" => "order",
         "tracking" => "track",
         "customer_service" | "government_school" | "inquiry" => "ask",
         _ => return None,
