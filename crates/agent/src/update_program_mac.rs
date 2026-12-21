@@ -36,11 +36,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(test)]
 use bageo_packs::signing;
 
 use super::{
-    download, fetch_signed_with, parse_sums, pending_fresh, stop, write_closing, write_pending, Answer, Outcome, Pending, Place, Running, Stop, BAGEO_VERSION, CLOSING_FILE,
-    DOWNLOAD_TIMEOUT, MAX_SETUP_BYTES, PENDING_FILE, SUMS_TIMEOUT, UPDATES_DIR,
+    download, fetch_signed_with, file_in_sums, pending_fresh, released_version, stop, writable, write_closing, write_pending, Answer, Outcome, Pending, Place, Running, Stop,
+    BAGEO_VERSION, CLOSING_FILE, DOWNLOAD_TIMEOUT, MAX_SETUP_BYTES, PENDING_FILE, SUMS_TIMEOUT, UPDATES_DIR,
 };
 use crate::calls_http::CallsState;
 use crate::pack_update::{self, Source};
@@ -165,19 +166,12 @@ fn dmg_name(ver: &str, arch: &str) -> String {
 
 /// The version of a disk image's file name for `arch`, when it is one (`x.y.z`).
 fn dmg_version<'a>(name: &'a str, arch: &str) -> Option<&'a str> {
-    let ver = name.strip_prefix("bageo-call-")?.strip_suffix(&format!("-macos-{arch}.dmg"))?;
-    signing::program_seq(ver).map(|_| ver)
+    released_version(name, &format!("-macos-{arch}.dmg"))
 }
 
 /// The one disk image for `arch` a checksum list names: (version, file, sha256).
 fn dmg_in_sums(text: &str, arch: &str) -> Result<(String, String, String), String> {
-    let lines = parse_sums(text).ok_or("the checksum list does not read")?;
-    let mut found = lines.into_iter().filter_map(|(sha, name)| dmg_version(&name, arch).map(|v| (v.to_string(), name.clone(), sha)));
-    match (found.next(), found.next()) {
-        (Some(one), None) => Ok(one),
-        (None, _) => Err(format!("the checksum list names no disk image for macos-{arch}")),
-        (Some(_), Some(_)) => Err(format!("the checksum list names more than one disk image for macos-{arch}")),
-    }
+    file_in_sums(text, &format!("disk image for macos-{arch}"), |name| dmg_version(name, arch))
 }
 
 /// The version an app's `Info.plist` gives (`CFBundleShortVersionString`).
@@ -209,15 +203,6 @@ fn old_copy(app: &Path) -> Option<PathBuf> {
 /// The system runs the app from a temporary, read-only copy.
 fn translocated(app: &Path) -> bool {
     app.components().any(|c| c.as_os_str() == TRANSLOCATION)
-}
-
-/// A file can be made in `dir` (the app can be renamed there).
-fn writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".bageo-write-check-{}", std::process::id()));
-    let _ = std::fs::remove_file(&probe);
-    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
-    let _ = std::fs::remove_file(&probe);
-    ok
 }
 
 /// `exe`, the program file a process runs, is the status app of `app`.
