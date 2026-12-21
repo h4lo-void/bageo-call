@@ -2719,6 +2719,22 @@ pub struct ErrandNotice<'a> {
     pub do_not_call: bool,
 }
 
+/// Localized label for the `"fallback"` errand outcome (used by notifications and chat status).
+pub fn errand_fallback_label(lang: crate::locale::Lang) -> &'static str {
+    let code = match lang {
+        crate::locale::Lang::ZhTw => "zh-TW",
+        crate::locale::Lang::ZhCn => "zh-CN",
+        crate::locale::Lang::Ja => "ja",
+        crate::locale::Lang::Ko => "ko",
+        crate::locale::Lang::Es => "es",
+        crate::locale::Lang::Fr => "fr",
+        crate::locale::Lang::De => "de",
+        crate::locale::Lang::Pt => "pt",
+        _ => "en",
+    };
+    phrase(code, "fallback")
+}
+
 /// One line per fact, `label` + the language's separator + the fact. No emoji.
 /// A fallback is never worded as done. An order past the limit, a promise past
 /// the owner's leave, and "do not call again" each get their own line.

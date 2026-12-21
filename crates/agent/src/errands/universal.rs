@@ -355,13 +355,28 @@ impl UniversalBrief {
         }
     }
 
-    /// The call's script block: the six lines and the four public boxes.
+    /// The call's script block: the six lines and the four public boxes (assistant identity).
     pub fn six_sentence_prompt_block(&self, identity_line: &str) -> String {
+        self.six_sentence_prompt_block_for(identity_line, false, false)
+    }
+
+    /// The call's script block, respecting assistant vs owner identity and
+    /// `persona_stay_owner` (2026-12-04 identity disclosure rule).
+    pub fn six_sentence_prompt_block_for(&self, identity_line: &str, as_owner: bool, stay_owner: bool) -> String {
         let o = self.outbound_context();
         let identity = one_line(identity_line, 300);
         let mut s = String::new();
         for (i, line) in SIX_LINES.iter().enumerate() {
-            s.push_str(&format!("{}. {}\n", i + 1, line.replace("{identity}", &identity)));
+            let text = if i == 1 && as_owner {
+                if stay_owner {
+                    format!("You are calling as the person themselves. Introduce yourself with this line: {identity}")
+                } else {
+                    format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. Introduce yourself with this line: {identity}")
+                }
+            } else {
+                line.replace("{identity}", &identity)
+            };
+            s.push_str(&format!("{}. {}\n", i + 1, text));
         }
         s.push_str(&format!("\nWhat to get done: {}\n", o.task));
         if o.allowed_actions.is_empty() {

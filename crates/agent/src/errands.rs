@@ -2072,9 +2072,14 @@ fn redial_wait_line(lang: Lang, e: &Errand) -> String {
 /// Where an errand stands, in the owner's words: its result, else its state
 /// (the chats that take commands list errands with it, [crate::control]).
 pub fn owner_status(e: &Errand) -> String {
-    let w = words(locale::notify_lang());
+    let lang = locale::notify_lang();
+    let w = words(lang);
     if let Some(r) = e.result.as_ref() {
-        let label = outcome_label(&w, &r.outcome);
+        let label = if r.outcome == "fallback" {
+            crate::notify::errand_fallback_label(lang)
+        } else {
+            outcome_label(&w, &r.outcome)
+        };
         // A result saved before its private values were kept out of it shows none either.
         let summary = match e.checklist.as_ref() {
             Some(c) => one_line(&c.redact_for_model(&r.summary), 160),
@@ -5885,7 +5890,7 @@ fn universal_script(env: &Env<'_>, e: &Errand, b: &universal::UniversalBrief, la
     if b.call_lang != lang.code() {
         universal::set_call_lang(&mut b, lang.code(), None);
     }
-    let mut s = b.six_sentence_prompt_block(&identity);
+    let mut s = b.six_sentence_prompt_block_for(&identity, as_owner, env.rt.persona_stay_owner);
     s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
@@ -8368,10 +8373,31 @@ fn local_notice_body(lang: Lang, e: &Errand) -> String {
     let sep_held = locale::words(lang);
     let sep = sep_held.sep.as_str();
     let r = e.result.clone().unwrap_or_default();
-    let label = outcome_label(&w, &r.outcome);
+    let label = if r.outcome == "fallback" {
+        crate::notify::errand_fallback_label(lang)
+    } else {
+        outcome_label(&w, &r.outcome)
+    };
     let mut lines: Vec<String> = Vec::new();
     let summary = r.summary.trim();
     lines.push(if summary.is_empty() || summary == label { label.to_string() } else { format!("{label}{sep}{summary}") });
+    let exceeded: Vec<String> = r
+        .said_commitments
+        .iter()
+        .filter(|c| c.exceeded_authority && !c.text.trim().is_empty())
+        .map(|c| c.text.trim().to_string())
+        .collect();
+    let do_not_call = r.next_call_hint.as_ref().is_some_and(|h| h.do_not_call);
+    let extra_notice = crate::notify::errand_notice_lines(
+        lang,
+        &crate::notify::ErrandNotice {
+            outcome: if r.outcome == "fallback" { "" } else { &r.outcome },
+            over_limit: r.over_limit_accepted,
+            exceeded: &exceeded,
+            do_not_call,
+        },
+    );
+    lines.extend(extra_notice);
     // On a checklist: the fixed lines of what was confirmed, missing and to decide (plan §6.2).
     let checked = !r.checklist_lines.is_empty() || !r.warnings.is_empty();
     if checked {
