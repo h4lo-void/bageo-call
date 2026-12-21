@@ -6012,7 +6012,7 @@ function erChoose(c, number) {
 // the card came up, never the form read again.
 let erGen = 0;
 let erPreTimer = 0;
-let erPopClosing = false;
+let erPopCloseSkip = 0;
 const ER_ANSWER_MAX = 80;
 const ER_PRIVATE = ["address", "birth_date", "id_number"];
 function erBump() { return ++erGen; }
@@ -6075,6 +6075,7 @@ function erPreLock() {
   for (const el of document.querySelectorAll("#erPreList input, #erPreList button, #erPreOptList input, #erPreOptList button, #erPreTime button, #erPreKindList button")) el.disabled = still;
   if (erPre && erPre.checklist) $("erPre").setAttribute("aria-busy", String(busy));
   else $("erPre").removeAttribute("aria-busy");
+  if ($("erPrePop") && $("erPrePop").open) erPrePopOver();
 }
 function erPreHide(focusBack) {
   const back = focusBack !== false && erPre && erPre.trigger;
@@ -6233,9 +6234,8 @@ function erPreClearPrivate() {
   if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
   const pop = $("erPrePop");
   if (pop && pop.open) {
-    erPopClosing = true;
+    erPopCloseSkip++;
     pop.close();
-    erPopClosing = false;
   }
 }
 function erPreEnsureOpt(fold) {
@@ -6780,9 +6780,8 @@ function erPrePopClose(keep, focusAfter) {
   const list = $("erPrePopList");
   if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
   if (d && d.open) {
-    erPopClosing = true;
+    erPopCloseSkip++;
     d.close();
-    erPopClosing = false;
   }
   if (focusAfter) erPreFocusAfterPop();
 }
@@ -6920,8 +6919,11 @@ $("erPreKindList").addEventListener("keydown", (ev) => {
 });
 $("erPrePopForm").addEventListener("submit", (ev) => { ev.preventDefault(); erPrePopClose(true, true); });
 $("erPrePopSkip").addEventListener("click", () => erPrePopClose(false, true));
+// The close event comes later than close(): one the page closed itself is skipped,
+// and one that arrives after the window opened again is not about that window.
 $("erPrePop").addEventListener("close", () => {
-  if (erPopClosing) return;
+  if (erPopCloseSkip > 0) { erPopCloseSkip--; return; }
+  if ($("erPrePop").open) return;
   if (!erPre || erPre.popAsked) { erPreFocusAfterPop(); return; }
   erPre.popupAnswers = {};
   erPre.popAsked = true;

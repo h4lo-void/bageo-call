@@ -20,6 +20,19 @@
   const skip = (name, why) => { out.push("SKIP " + name + " :: " + why); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  // A dialog's close event waits for the next frame, which comes in real time, not in the
+  // virtual time sleep() uses. Keep the page busy with messages (no timers) until it comes.
+  const nextEvent = (target, type) => new Promise((resolve) => {
+    let done = false;
+    target.addEventListener(type, () => { done = true; }, { once: true });
+    const ch = new MessageChannel();
+    let n = 0;
+    ch.port1.onmessage = () => {
+      if (done || ++n > 2000000) { ch.port1.close(); resolve(done); return; }
+      ch.port2.postMessage(0);
+    };
+    ch.port2.postMessage(0);
+  });
   const posts = () => T.calls.filter((c) => c[0] === "errands").map((c) => c[1]);
   const pres = () => T.calls.filter((c) => c[0] === "preflight").map((c) => c[1]);
   const input = (id, v) => { const el = typeof id === "string" ? $(id) : id; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
@@ -53,7 +66,12 @@
   const pickKind = async (text) => { $("erPreKind").click(); const b = kindOption(text); if (b) b.click(); await sleep(30); return !!b; };
   const popupFill = (item, v) => { input("erPrePop_" + item, v); $("erPrePopOk").click(); };
   async function reset() {
-    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    // Wait for each close event here, so none lands in the next case.
+    for (const d of document.querySelectorAll("dialog[open]")) {
+      const closed = nextEvent(d, "close");
+      d.close();
+      await closed;
+    }
     if (lang !== "en") setLang("en");
     if (typeof erPreHide === "function") erPreHide(false);
     if (typeof erResetForm === "function") erResetForm();
@@ -579,6 +597,61 @@
     await sleep(40);
     check("back: kinds close next, still on errands", second === true && $("erPreKindList").hidden && view === "errands" && !$("erPre").hidden, {
       second, kindHidden: $("erPreKindList").hidden, view, preHidden: $("erPre").hidden,
+    });
+  });
+
+  // P2: the private window's close event comes after close(). A refusal that opens the window
+  // again first must keep its value; a close by the person after that still clears it.
+  await run("fast refusal keeps private", async () => {
+    if (!phone) { skip("fast refusal keeps private", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    const pop = $("erPrePop");
+    const realApi = erApi;
+    erApi = async (path, opts) => {
+      T.calls.push(["errands", opts && opts.body ? JSON.parse(opts.body) : null]);
+      throw new ApiError("too long", 400, "answer_too_long", { ok: false, error: "answer_too_long", code: "answer_too_long" });
+    };
+    let closed;
+    try {
+      input("erPrePop_id_number", "SYNTH-ID-LONG");
+      $("erPrePopOk").click();
+      $("erPreGo").click();
+      closed = nextEvent(pop, "close");
+    } finally {
+      erApi = realApi;
+    }
+    const fired = await closed;
+    check("fast refusal: window open again with the value", fired && pop.open && $("erPrePop_id_number").value === "SYNTH-ID-LONG" && erPre && erPre.popupAnswers.id_number === "SYNTH-ID-LONG" && !erPre.popAsked && posts().length === 1, {
+      fired, open: pop.open, val: $("erPrePop_id_number") && $("erPrePop_id_number").value, asked: erPre && erPre.popAsked, answers: erPre && erPre.popupAnswers, posts: posts().length,
+    });
+    const back = nextEvent(pop, "close");
+    window.__bageoHandleBack();
+    const backFired = await back;
+    check("fast refusal: back after that still clears", backFired && !pop.open && erPre && erPre.popAsked && !erPre.popupAnswers.id_number && $("erPrePop_id_number").value === "", {
+      backFired, open: pop.open, asked: erPre && erPre.popAsked, answers: erPre && erPre.popupAnswers, val: $("erPrePop_id_number") && $("erPrePop_id_number").value,
+    });
+  });
+  // P3: a too-long private value keeps its OK button off when a language refetch unlocks the card.
+  await run("relang keeps long private off", async () => {
+    if (!phone) { skip("relang keeps long private off", "phone page only"); return; }
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    input("erPrePop_id_number", "x".repeat(85));
+    check("relang long private: OK off before", $("erPrePop").open && $("erPrePopOk").disabled);
+    setLang("zh-TW");
+    await sleep(30);
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const note = $("erPrePop_id_number").parentElement.querySelector(".er-pre-len");
+    check("relang long private: OK still off after the unlock", !(erPre && erPre.waiting) && $("erPrePop").open && $("erPrePop_id_number").value.length === 85 && $("erPrePopOk").disabled && note && !note.hidden, {
+      waiting: erPre && erPre.waiting, open: $("erPrePop").open, len: $("erPrePop_id_number").value.length, okDis: $("erPrePopOk").disabled, noteHidden: note && note.hidden,
     });
   });
 
