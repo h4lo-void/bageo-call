@@ -1102,6 +1102,9 @@ pub enum ReadProblem {
     TooLong,
 }
 
+/// The offset a zone keeps at a time (seconds since 1970); None: unknown.
+pub type ZoneFn<'a> = dyn Fn(&str, i64) -> Option<chrono::FixedOffset> + Sync + 'a;
+
 /// What the check of an answer needs besides it.
 pub struct VerifyCtx<'a> {
     pub brief: &'a UniversalBrief,
@@ -1109,9 +1112,9 @@ pub struct VerifyCtx<'a> {
     /// The owner's language (BCP 47).
     pub owner_lang: &'a str,
     /// An outcome's name in the owner's language.
-    pub label: &'a dyn Fn(&str) -> String,
+    pub label: &'a (dyn Fn(&str) -> String + Sync),
     /// The offset zone `tz` keeps at a time (seconds since 1970); None: unknown.
-    pub zone: &'a dyn Fn(&str, i64) -> Option<chrono::FixedOffset>,
+    pub zone: &'a ZoneFn<'a>,
     pub event_title: &'a str,
 }
 
@@ -1334,7 +1337,7 @@ fn wrong_language(owner_lang: &str, text: &str) -> bool {
 }
 
 /// The one offset `tz` gives `naive` (None: unknown, or in a clock change).
-fn unique_offset(zone: &dyn Fn(&str, i64) -> Option<chrono::FixedOffset>, tz: &str, naive: chrono::NaiveDateTime) -> Option<chrono::FixedOffset> {
+fn unique_offset(zone: &ZoneFn<'_>, tz: &str, naive: chrono::NaiveDateTime) -> Option<chrono::FixedOffset> {
     let base = chrono::Utc.from_utc_datetime(&naive).timestamp();
     let mut found: Vec<chrono::FixedOffset> = Vec::new();
     for shift in [-26i64, -14, -2, 0, 2, 14, 26] {
@@ -1952,7 +1955,7 @@ mod tests {
         format!("<{o}>")
     }
 
-    fn ctx<'a>(brief: &'a UniversalBrief, dialogue: &'a str, lang: &'a str, zone: &'a dyn Fn(&str, i64) -> Option<chrono::FixedOffset>) -> VerifyCtx<'a> {
+    fn ctx<'a>(brief: &'a UniversalBrief, dialogue: &'a str, lang: &'a str, zone: &'a ZoneFn<'a>) -> VerifyCtx<'a> {
         VerifyCtx { brief, dialogue, owner_lang: lang, label: &label_of, zone, event_title: "Shop" }
     }
 
@@ -2053,7 +2056,7 @@ mod tests {
             json!({"outcome": "done", "summary": "已預約明天下午三點", "confirmed": {"line": 3, "quote": "예약해 드렸습니다"}, "accepted": true,
                    "event": {"line": line, "quote": quote, "start": start, "tz": tz, "title": "剪髮"}})
         };
-        let zone: &dyn Fn(&str, i64) -> Option<chrono::FixedOffset> = &seoul;
+        let zone: &ZoneFn<'_> = &seoul;
         let at = |v: Value| parse_and_verify_outcome(&v.to_string(), &ctx(&b, &call, "zh-TW", zone)).unwrap().outcome;
         let ok = at(reply("2026-12-22T15:00", "Asia/Seoul", 3, "내일 오후 3시로 예약"));
         assert_eq!(ok.outcome, "done");
