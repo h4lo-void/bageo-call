@@ -1,6 +1,9 @@
 // The errand card before dialing, driven in the real page (run_card_tests.py).
 // Each case is a reported failure replayed, with the normal path beside it.
 // Numbers, names and the id are made up.
+// Both pages run these cases (--page selects calls.html or standalone.html).
+// The phone page has no scheduled call and no computer phone list; those are not cases here.
+// A case that needs a control this page does not have is skipped with the reason.
 (async () => {
   const T = window.__T;
   const out = [];
@@ -12,8 +15,24 @@
   const check = (name, cond, detail) => {
     if (cond) { passed++; out.push("ok   " + name); } else { failed++; out.push("FAIL " + name + " :: " + JSON.stringify(detail === undefined ? null : detail)); }
   };
+  // A case this page cannot run. Printed, not failed. The phone page runs every case below:
+  // it has the same card, and these cases do not use a scheduled call or a computer phone list.
+  const skip = (name, why) => { out.push("SKIP " + name + " :: " + why); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  // A dialog's close event waits for the next frame, which comes in real time, not in the
+  // virtual time sleep() uses. Keep the page busy with messages (no timers) until it comes.
+  const nextEvent = (target, type) => new Promise((resolve) => {
+    let done = false;
+    target.addEventListener(type, () => { done = true; }, { once: true });
+    const ch = new MessageChannel();
+    let n = 0;
+    ch.port1.onmessage = () => {
+      if (done || ++n > 2000000) { ch.port1.close(); resolve(done); return; }
+      ch.port2.postMessage(0);
+    };
+    ch.port2.postMessage(0);
+  });
   const posts = () => T.calls.filter((c) => c[0] === "errands").map((c) => c[1]);
   const pres = () => T.calls.filter((c) => c[0] === "preflight").map((c) => c[1]);
   const input = (id, v) => { const el = typeof id === "string" ? $(id) : id; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
@@ -47,11 +66,17 @@
   const pickKind = async (text) => { $("erPreKind").click(); const b = kindOption(text); if (b) b.click(); await sleep(30); return !!b; };
   const popupFill = (item, v) => { input("erPrePop_" + item, v); $("erPrePopOk").click(); };
   async function reset() {
-    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    // Wait for each close event here, so none lands in the next case.
+    for (const d of document.querySelectorAll("dialog[open]")) {
+      const closed = nextEvent(d, "close");
+      d.close();
+      await closed;
+    }
     if (lang !== "en") setLang("en");
-    erPreHide(false);
-    erResetForm();
-    erFormErr("");
+    if (typeof erPreHide === "function") erPreHide(false);
+    if (typeof erResetForm === "function") erResetForm();
+    if (typeof erFormErr === "function") erFormErr("");
+    else if ($("erErr")) { $("erErr").textContent = ""; $("erErr").hidden = true; }
     T.pre = null;
     T.post = null;
     await sleep(800);
@@ -69,7 +94,8 @@
   }
 
   await sleep(300);
-  showView("errands");
+  if (typeof showView !== "function") skip("showView", "this page has no showView; cases still run against the card it does have");
+  else showView("errands");
   await sleep(100);
 
   // P0: the number changes while the create request is out; the refusal for another country comes back.
@@ -389,6 +415,246 @@
     check("kind sent: cancel picked is sent", posts()[0] && posts()[0].spec === "restaurant.cancel", posts()[0]);
   });
 
+  // Phone page only. The computer page has no SIM list and no system back, and these
+  // counters must not fail it: that page is not changed here.
+  const phone = typeof window.__onBageoNativeState === "function" && typeof window.__bageoHandleBack === "function";
+  const simCard = (id, num) => ({ sub_id: id, effective_number: num, number: num, country: "US", carrier: "Test" });
+  const setSims = (list) => { window.__onBageoNativeState({ sims: list, serial: "synth-phone" }); };
+  const NOTE = { key: "note", item: "note", type: "text", question: "Note?" };
+  const CONTACT = { key: "contact", item: "contact", type: "phone", question: "Number?" };
+
+  // P1: confirming the private popup while a language refetch is out must not lock the card.
+  await run("relang popup unlocks", async () => {
+    if (!phone) { skip("relang popup unlocks", "phone page only"); return; }
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    check("relang popup: window open", $("erPrePop").open);
+    setLang("zh-TW");
+    await sleep(30);
+    check("relang popup: refetch waiting", !!(erPre && erPre.waiting));
+    input("erPrePop_id_number", "SYNTH-ID");
+    $("erPrePopOk").click();
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const stuck = !!(erPre && erPre.waiting) || $("erPreOk").disabled || $("erPreGo").disabled || $("erPreNo").disabled || $("erPreKind").disabled || $("erPre").getAttribute("aria-busy") === "true";
+    check("relang popup: not stuck, language applied", !stuck && kindText() === "診所・預約", {
+      waiting: erPre && erPre.waiting, okDis: $("erPreOk").disabled, goDis: $("erPreGo").disabled,
+      noDis: $("erPreNo").disabled, kindDis: $("erPreKind").disabled, ariaBusy: $("erPre").getAttribute("aria-busy"), kind: kindText(),
+    });
+    hold.resolve(ok(card("clinic.book", { popup: ["id_number"] })));
+  });
+  // A generation change other than the popup must also drop that wait and unlock.
+  await run("relang bump unlocks", async () => {
+    if (!phone) { skip("relang bump unlocks", "phone page only"); return; }
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    $("erPrePopSkip").click();
+    setLang("zh-TW");
+    await sleep(30);
+    check("relang bump: waiting", !!(erPre && erPre.waiting));
+    erBump();
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const stuck = !!(erPre && erPre.waiting) || $("erPreGo").disabled || $("erPreNo").disabled || $("erPre").getAttribute("aria-busy") === "true";
+    check("relang bump: wait cleared and unlocked", !stuck, {
+      waiting: erPre && erPre.waiting, goDis: $("erPreGo").disabled, noDis: $("erPreNo").disabled, ariaBusy: $("erPre").getAttribute("aria-busy"),
+    });
+  });
+
+  // P1: a SIM that is no longer in the phone must not be sent, and the card must go.
+  await run("removed sim", async () => {
+    if (!phone) { skip("removed sim", "phone page only"); return; }
+    await reset();
+    setSims([simCard(1, "+15555550101"), simCard(2, "+15555550102")]);
+    $("erSimSel").value = "2";
+    $("erSimSel").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(800);
+    await start("000001", "Book a clinic visit", card("clinic.book", { missing: [NAME] }));
+    check("removed sim: card opened on sim 2", !!(erPre && erPre.body && erPre.body.sub_id === 2), erPre && erPre.body);
+    setSims([simCard(1, "+15555550101")]);
+    check("removed sim: value cleared, field hidden, card gone", $("erSimSel").value === "" && $("erSimField").hidden && !erPre && $("erPre").hidden, {
+      val: $("erSimSel").value, hidden: $("erSimField").hidden, pre: !!erPre,
+    });
+    $("erPreGo").click();
+    await sleep(40);
+    const sent = posts().filter((b) => b && b.sub_id === 2);
+    const fresh = erCallBody(false);
+    check("removed sim: sub_id 2 not sent, next body clean", sent.length === 0 && !(fresh && fresh.sub_id === 2), { sent, fresh });
+  });
+  await run("missing sim at send", async () => {
+    if (!phone) { skip("missing sim at send", "phone page only"); return; }
+    await reset();
+    setSims([simCard(1, "+15555550101"), simCard(2, "+15555550102")]);
+    $("erSimSel").value = "2";
+    $("erSimSel").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(800);
+    await start("000001", "Book a clinic visit", card("clinic.book", { missing: [NAME] }));
+    native.sims = [simCard(1, "+15555550101")];
+    $("erPreGo").click();
+    await sleep(40);
+    check("missing sim at send: not sent, card dropped", posts().every((b) => !b || b.sub_id !== 2) && !erPre, { posts: posts(), pre: !!erPre, err: $("erErr").textContent });
+  });
+  await run("swapped sim drops card", async () => {
+    if (!phone) { skip("swapped sim drops card", "phone page only"); return; }
+    await reset();
+    setSims([simCard(1, "+15555550101"), simCard(2, "+15555550102")]);
+    $("erSimSel").value = "2";
+    $("erSimSel").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(800);
+    await start("000001", "Book a clinic visit", card("clinic.book", { missing: [NAME] }));
+    setSims([simCard(1, "+15555550101"), simCard(3, "+15555550103")]);
+    check("swapped sim: card gone now, old line not kept", !erPre && $("erPre").hidden && $("erSimSel").value !== "2", {
+      pre: !!erPre, hidden: $("erPre").hidden, val: $("erSimSel").value,
+    });
+  });
+
+  // P2: the folded "more" row needs the same arrow as every other fold.
+  await run("more options arrow", async () => {
+    if (!phone) { skip("more options arrow", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], optional: [NOTE] }));
+    const opt = $("erPreOpt");
+    const icon = opt && opt.querySelector("summary svg.ic");
+    check("more options: arrow on the summary", opt && opt.tagName === "DETAILS" && !!icon && icon.getAttribute("viewBox") === "0 0 24 24" && !!icon.querySelector("path"), {
+      tag: opt && opt.tagName, has: !!icon,
+    });
+    if (typeof erPreHide === "function") erPreHide(false);
+    const plain = $("erPreOpt");
+    check("more options: arrow not left on the plain row", plain && plain.tagName !== "DETAILS" && !plain.querySelector("svg"), { tag: plain && plain.tagName });
+  });
+  // P2: an overlong answer inside the closed fold must open it, or the field cannot be seen.
+  await run("overlong more opens", async () => {
+    if (!phone) { skip("overlong more opens", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], optional: [NOTE] }));
+    const opt = $("erPreOpt");
+    input("erPre_note", "x".repeat(85));
+    opt.open = false;
+    if (erPre) erPre.optOpen = false;
+    $("erPreOk").click();
+    await sleep(30);
+    check("overlong more: fold opened and field focused, nothing sent", opt.open === true && document.activeElement && document.activeElement.id === "erPre_note" && posts().length === 0, {
+      open: opt.open, active: document.activeElement && document.activeElement.id, posts: posts().length,
+    });
+  });
+  // P2: "use this SIM's number" counts as an edit, and a redraw keeps the too-long mark.
+  await run("sim button length", async () => {
+    if (!phone) { skip("sim button length", "phone page only"); return; }
+    await reset();
+    setSims([simCard(1, "+15555550101")]);
+    await start("000001", "Book a table", card("restaurant.book", { missing: [CONTACT] }));
+    const field = $("erPre_contact");
+    const btn = field && field.parentElement && field.parentElement.querySelector("button");
+    input(field, "x".repeat(75));
+    const genBefore = erGen;
+    btn.click();
+    const note = field.closest(".bfld").querySelector(".er-pre-len");
+    check("sim button: bumps and marks too long", erGen === genBefore + 1 && note && note.hidden === false && field.value.length > 80, {
+      genBefore, genAfter: erGen, hidden: note && note.hidden, len: field.value.length,
+    });
+  });
+  await run("redraw keeps length", async () => {
+    if (!phone) { skip("redraw keeps length", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], times: TIMES }));
+    input("erPre_name", "x".repeat(85));
+    const before = $("erPre_name").closest(".bfld").querySelector(".er-pre-len");
+    check("redraw: mark shown before", before && before.hidden === false);
+    timeButton("19:00").click();
+    await sleep(20);
+    const after = $("erPre_name").closest(".bfld").querySelector(".er-pre-len");
+    check("redraw: mark kept after a time pick", after && after.hidden === false && $("erPre_name").value.length === 85, {
+      hidden: after && after.hidden, len: $("erPre_name") && $("erPre_name").value.length,
+    });
+  });
+
+  // P3: system back closes the open kind list before leaving the errand tab.
+  await run("back closes kinds", async () => {
+    if (!phone) { skip("back closes kinds", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME] }));
+    if (typeof showView === "function") showView("errands");
+    $("erPreKind").click();
+    await sleep(20);
+    $("dlg").showModal();
+    const first = window.__bageoHandleBack();
+    check("back: dialog closes first, kinds stay", first === true && !$("dlg").open && !$("erPreKindList").hidden && view === "errands", {
+      first, dlg: $("dlg").open, kindHidden: $("erPreKindList").hidden, view,
+    });
+    const second = window.__bageoHandleBack();
+    await sleep(40);
+    check("back: kinds close next, still on errands", second === true && $("erPreKindList").hidden && view === "errands" && !$("erPre").hidden, {
+      second, kindHidden: $("erPreKindList").hidden, view, preHidden: $("erPre").hidden,
+    });
+  });
+
+  // P2: the private window's close event comes after close(). A refusal that opens the window
+  // again first must keep its value; a close by the person after that still clears it.
+  await run("fast refusal keeps private", async () => {
+    if (!phone) { skip("fast refusal keeps private", "phone page only"); return; }
+    await reset();
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    const pop = $("erPrePop");
+    const realApi = erApi;
+    erApi = async (path, opts) => {
+      T.calls.push(["errands", opts && opts.body ? JSON.parse(opts.body) : null]);
+      throw new ApiError("too long", 400, "answer_too_long", { ok: false, error: "answer_too_long", code: "answer_too_long" });
+    };
+    let closed;
+    try {
+      input("erPrePop_id_number", "SYNTH-ID-LONG");
+      $("erPrePopOk").click();
+      $("erPreGo").click();
+      closed = nextEvent(pop, "close");
+    } finally {
+      erApi = realApi;
+    }
+    const fired = await closed;
+    check("fast refusal: window open again with the value", fired && pop.open && $("erPrePop_id_number").value === "SYNTH-ID-LONG" && erPre && erPre.popupAnswers.id_number === "SYNTH-ID-LONG" && !erPre.popAsked && posts().length === 1, {
+      fired, open: pop.open, val: $("erPrePop_id_number") && $("erPrePop_id_number").value, asked: erPre && erPre.popAsked, answers: erPre && erPre.popupAnswers, posts: posts().length,
+    });
+    const back = nextEvent(pop, "close");
+    window.__bageoHandleBack();
+    const backFired = await back;
+    check("fast refusal: back after that still clears", backFired && !pop.open && erPre && erPre.popAsked && !erPre.popupAnswers.id_number && $("erPrePop_id_number").value === "", {
+      backFired, open: pop.open, asked: erPre && erPre.popAsked, answers: erPre && erPre.popupAnswers, val: $("erPrePop_id_number") && $("erPrePop_id_number").value,
+    });
+  });
+  // P3: a too-long private value keeps its OK button off when a language refetch unlocks the card.
+  await run("relang keeps long private off", async () => {
+    if (!phone) { skip("relang keeps long private off", "phone page only"); return; }
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    input("erPrePop_id_number", "x".repeat(85));
+    check("relang long private: OK off before", $("erPrePop").open && $("erPrePopOk").disabled);
+    setLang("zh-TW");
+    await sleep(30);
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const note = $("erPrePop_id_number").parentElement.querySelector(".er-pre-len");
+    check("relang long private: OK still off after the unlock", !(erPre && erPre.waiting) && $("erPrePop").open && $("erPrePop_id_number").value.length === 85 && $("erPrePopOk").disabled && note && !note.hidden, {
+      waiting: erPre && erPre.waiting, open: $("erPrePop").open, len: $("erPrePop_id_number").value.length, okDis: $("erPrePopOk").disabled, noteHidden: note && note.hidden,
+    });
+  });
+
   // The form changed after the card came up: the card goes, the next press checks again.
   await run("stale", async () => {
     await reset();
@@ -403,11 +669,16 @@
     })());
   });
 
-  await reset();
+  try { await reset(); } catch (e) { check("final reset", false, String((e && e.stack) || e)); }
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");
   const pre = document.createElement("pre");
   pre.id = "cardTestOut";
   pre.textContent = out.join("\n");
   document.body.append(pre);
-})();
+})().catch((e) => {
+  const pre = document.createElement("pre");
+  pre.id = "cardTestOut";
+  pre.textContent = "FAIL suite :: " + String((e && e.stack) || e) + "\nDONE 0 passed, 1 failed";
+  document.body.append(pre);
+});

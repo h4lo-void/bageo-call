@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Headless Chrome tests for the errand card before dialing (crates/agent/static/calls.html).
+"""Headless Chrome tests for the errand card before dialing.
+
+The same cases run on the computer page and the phone page. A case that cannot
+apply to the phone page is printed as "SKIP <case> :: <why>" and is not a failure.
 
 Run from the repository root (needs python3 and Google Chrome, nothing else):
 
     python3 tools/errand_card/run_card_tests.py
+    python3 tools/errand_card/run_card_tests.py --page crates/agent/static/standalone.html
     python3 tools/errand_card/run_card_tests.py --chrome /path/to/chrome --keep
 
 The console page is built the way the agent serves it (English and Traditional
