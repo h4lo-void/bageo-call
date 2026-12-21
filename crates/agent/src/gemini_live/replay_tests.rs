@@ -7383,3 +7383,421 @@ async fn replay_keys_a_switch_mid_call_keeps_to_one_time_limit() {
     assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
     assert!(!force);
 }
+
+// ------------------------------------------------------------ the errand's outbound audio gate
+
+/// 400 ms of the model's audio as the phone gets it (16 kHz, 16-bit, mono).
+const GATE_OPENING_BYTES: u64 = 12_800;
+/// L01's first turn (plan §9.4): 7.76 s, 248,320 bytes at the phone's rate.
+const GATE_L01_MS: u32 = 7_760;
+const GATE_L01_BYTES: u64 = 248_320;
+
+/// The gate of the replay's call (an errand call has one while it runs).
+async fn call_gate() -> errand_gate::GateHandle {
+    assert!(wait_until(|| errand_gate::handle("replay-serial").is_some()).await, "an errand call has its gate");
+    errand_gate::handle("replay-serial").expect("gate")
+}
+
+/// Plan §9.4 reproduced and closed. The 400 ms opening plays whole; then, with
+/// the call waiting for authorization, L01's 7.76 s of speech arrives before
+/// `ask_owner`, whose question has not reached the owner: the media side gets
+/// none of its 248,320 bytes, nor its words in the captions. Once the question
+/// is with the owner, only the turn that starts after that plays.
+#[tokio::test]
+async fn replay_gate_l01_speech_before_an_undelivered_ask_owner_delivers_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "gate-l01";
+    let (root, store) = reach_errand(id, false);
+    let mut asked = gate_errand_notifications(&store);
+    let (arm, armed) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.push(Step::AwaitSignal(armed));
+    s.push(Step::Send(model_audio(GATE_L01_MS)));
+    s.push(Step::Send(out_text("The limit I was given is fifty dollars, so let me ask about sixty.")));
+    s.push(Step::Send(ask_owner("ask-1", "Two boxes are USD 60 in total. Buy them?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("I'm checking with them now.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    let gate = call_gate().await;
+    errand_gate::with(&gate, |g| g.arm_auth_hold());
+    arm.send(()).unwrap();
+    // The notification goes out while ask_owner is handled: L01's audio came before it.
+    let (_, allow) = tokio::time::timeout(WAIT, asked.recv()).await.unwrap().unwrap();
+    let leaked = call.downlink.load(Ordering::Relaxed) - opening;
+    let answers_before = fake.count(0, "toolResponse");
+    let dropped = errand_gate::with(&gate, |g| g.dropped_bytes());
+    let captioned = store.live_view(id, 0).map(|v| v["lines"].to_string()).unwrap_or_default();
+    allow.send(true).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the question reached the owner");
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let total = call.downlink.load(Ordering::Relaxed);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("gate_l01", &fake, &r, force);
+    eprintln!("REPLAY gate_l01 opening={opening} leaked={leaked} dropped_model_bytes={dropped} total={total} l01_at_phone={GATE_L01_BYTES}");
+    assert_eq!(opening, GATE_OPENING_BYTES, "the 400 ms opening is not held");
+    assert_eq!(answers_before, 0, "the question had not reached the owner yet");
+    assert_eq!(leaked, 0, "none of L01's {GATE_L01_BYTES} bytes reach the media side");
+    assert!(dropped >= u64::from(GATE_L01_MS) * 48, "the whole 7.76 s was refused at the exit: {dropped}");
+    assert!(!captioned.contains("fifty dollars"), "words never said are not captioned: {captioned}");
+    assert!(played, "the turn after the question reached the owner plays");
+    assert_eq!(total - opening, GATE_OPENING_BYTES, "only that new turn plays, nothing held from before");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// The same, but the question cannot reach the owner: the toolResponse says
+/// so, and "I'm asking them" is never heard — neither the speech before the
+/// call nor the turns after it while nothing was granted.
+#[tokio::test]
+async fn replay_gate_ask_owner_that_fails_never_says_it_is_asking() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "gate-fail";
+    let (root, store) = reach_errand(id, false);
+    let mut asked = gate_errand_notifications(&store);
+    let (arm, armed) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.push(Step::AwaitSignal(armed));
+    s.push(Step::Send(model_audio(1_500)));
+    s.push(Step::Send(out_text("Let me ask them, one moment please.")));
+    s.push(Step::Send(ask_owner("ask-1", "Is USD 60 fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(1_000)));
+    s.push(Step::Send(out_text("I'm asking them now.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(model_audio(600)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    let gate = call_gate().await;
+    errand_gate::with(&gate, |g| g.arm_auth_hold());
+    arm.send(()).unwrap();
+    let (_, allow) = tokio::time::timeout(WAIT, asked.recv()).await.unwrap().unwrap();
+    allow.send(false).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the failure is answered");
+    assert!(wait_until(|| fake.sent() >= 11).await, "the turns after it were sent");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let leaked = call.downlink.load(Ordering::Relaxed) - opening;
+    let state = errand_gate::with(&gate, |g| g.state());
+    let resp = fake.of(0, "toolResponse")[0]["toolResponse"]["functionResponses"][0]["response"].clone();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("gate_fail", &fake, &r, force);
+    assert!(resp.get("sent").is_none(), "not told it was sent: {resp}");
+    assert_eq!(leaked, 0, "no \"I'm asking\" reaches the media side");
+    assert_eq!(state, errand_gate::GateState::AuthHold, "nothing was granted");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Plan §4.3: while waiting for authorization the model promises out loud and
+/// calls no tool at all. None of it goes out; after the grant, only a turn
+/// generated from then on plays.
+#[tokio::test]
+async fn replay_gate_a_promise_without_any_tool_call_delivers_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "gate-no-tool";
+    let (root, store) = saved_errand(id, false);
+    let (arm, armed) = tokio::sync::oneshot::channel();
+    let (synced_tx, synced) = tokio::sync::oneshot::channel();
+    let (grant, granted) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.push(Step::AwaitSignal(armed));
+    s.push(Step::Send(model_audio(2_000)));
+    s.push(Step::Send(out_text("Sure, we'll take both boxes at sixty dollars.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(model_audio(1_000)));
+    s.push(Step::Send(out_text("Yes, go ahead and pack them for us.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Sync(synced_tx));
+    s.push(Step::AwaitSignal(granted));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    let gate = call_gate().await;
+    errand_gate::with(&gate, |g| g.arm_auth_hold());
+    arm.send(()).unwrap();
+    tokio::time::timeout(WAIT, synced).await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let leaked = call.downlink.load(Ordering::Relaxed) - opening;
+    let captioned = store.live_view(id, 0).map(|v| v["lines"].to_string()).unwrap_or_default();
+    errand_gate::with(&gate, |g| g.release_for_new_turn());
+    grant.send(()).unwrap();
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("gate_no_tool", &fake, &r, force);
+    assert_eq!(leaked, 0, "a promise with no tool call is not delivered");
+    assert!(!captioned.contains("sixty dollars") && !captioned.contains("pack them"), "{captioned}");
+    assert!(played, "the turn after the grant plays");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// They cut in, the model's ask is dropped, and the owner gets the question
+/// late: nothing generated before that plays — not the cut turn's rest, not a
+/// turn while the question was out. The first turn after it reached the owner does.
+#[tokio::test]
+async fn replay_gate_barge_in_and_a_late_delivery_release_only_a_fresh_turn() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "gate-late";
+    let (root, store) = reach_errand(id, false);
+    let mut asked = gate_errand_notifications(&store);
+    let (arm, armed) = tokio::sync::oneshot::channel();
+    let (synced_tx, synced) = tokio::sync::oneshot::channel();
+    let (go_on, after_delivery) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.push(Step::AwaitSignal(armed));
+    s.push(Step::Send(model_audio(1_500)));
+    s.push(Step::Send(out_text("Yes, we'll take the seven o'clock")));
+    s.push(Step::Send(json!({ "serverContent": { "interrupted": true } })));
+    s.push(Step::Send(model_audio(800)));
+    s.push(Step::Send(ask_owner("ask-1", "Seven o'clock costs a USD 10 deposit. Pay it?")));
+    s.push(Step::Send(tool_cancel("ask-1")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(model_audio(600)));
+    s.push(Step::Send(out_text("Okay, the deposit is fine.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Sync(synced_tx));
+    s.push(Step::AwaitSignal(after_delivery));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    let gate = call_gate().await;
+    errand_gate::with(&gate, |g| g.arm_auth_hold());
+    arm.send(()).unwrap();
+    let (_, allow) = tokio::time::timeout(WAIT, asked.recv()).await.unwrap().unwrap();
+    tokio::time::timeout(WAIT, synced).await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let leaked_before = call.downlink.load(Ordering::Relaxed) - opening;
+    let pending = errand_gate::with(&gate, |g| g.ask_pending());
+    allow.send(true).unwrap();
+    assert!(wait_until(|| still_asking_notes(&fake, 0) == 1).await, "the late delivery is noted");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let leaked_after = call.downlink.load(Ordering::Relaxed) - opening;
+    go_on.send(()).unwrap();
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let total = call.downlink.load(Ordering::Relaxed);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("gate_late", &fake, &r, force);
+    assert_eq!(leaked_before, 0, "the cut turn and the turns while the question was out stay off");
+    assert!(pending, "the dropped ask still holds the gate until the owner has it");
+    assert_eq!(leaked_after, 0, "nothing stored is released by the late delivery");
+    assert!(played, "the fresh turn after it plays");
+    assert_eq!(total - opening, GATE_OPENING_BYTES);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Plan §10.4 P5: our goodbye has been said and the model opens another turn
+/// with the same goodbye. Not played; the call still closes as a goodbye.
+/// Several languages and scripts (Arabic right to left, Thai).
+#[tokio::test]
+async fn replay_gate_a_second_goodbye_after_ours_is_not_played() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (cc, greeting, request, answer, bye) in [
+        ("us", "Hello.", "Any tables at seven?", "Yes, we have room.", "Thank you. Goodbye!"),
+        ("jp", "はい、もしもし。", "七時に二名で予約できますか？", "空いています。", "ありがとうございました。失礼いたします。"),
+        ("es", "Hola.", "¿Hay mesa para dos a las siete?", "Sí, hay sitio.", "Muchas gracias. Adiós."),
+        ("eg", "ألو.", "في ترابيزة لاتنين الساعة سبعة؟", "أيوه، موجودة.", "شكرًا. مع السلامة."),
+        ("th", "สวัสดีครับ", "หนึ่งทุ่มมีโต๊ะสำหรับสองคนไหมครับ", "มีครับ", "ขอบคุณครับ ลาก่อนครับ"),
+        ("tw", "您好。", "請問七點還有位子嗎？", "還有兩位。", "好，謝謝，再見。"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("gate-bye", false);
+        let script = crate::errands::replay_script(&store, &crate::phone_region::routing_example(cc), "tw").await;
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()), Step::Send(in_text(greeting)),
+            Step::Send(model_audio(300)), Step::Send(out_text(request)), Step::Send(turn_complete()),
+            Step::Send(in_text(answer)), Step::Send(model_audio(300)), Step::Send(out_text(bye)),
+            Step::Send(turn_complete()),
+            // The same goodbye again, on the model's own.
+            Step::Send(model_audio(300)), Step::Send(out_text(bye)), Step::Send(turn_complete()),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, system: Some(script), ..errand_opts(&store, "gate-bye") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await, "{cc}");
+        assert!(wait_until(|| fake.sent() >= 11).await, "{cc}: the second goodbye was sent");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let heard = call.downlink.load(Ordering::Relaxed);
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let closed = call.task.is_finished();
+        tokio::time::resume();
+        let (result, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(heard, 600 * 32, "{cc}: the second goodbye adds no bytes");
+        assert!(closed && force && matches!(result, Ok(SessionEndReason::Goodbye)), "{cc}: {result:?}");
+    }
+}
+
+/// Plan §10.4 P4, §10.7 #3: a closed-hours recording that takes messages, and
+/// the errand did not ask for one. The AI's audio is 0 bytes (no message, no
+/// "ending the call as instructed"), the recording's words (the opening hours)
+/// stay in the transcript, and the call closes once it is quiet. Several
+/// languages.
+#[tokio::test]
+async fn replay_gate_voicemail_without_permission_sends_no_audio_and_keeps_the_recording() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (recording, hours, message, done) in [
+        (
+            "You've reached Luigi's. We're closed now, our hours are 11 am to 9 pm. Please leave a message after the tone.",
+            "11 am to 9 pm",
+            "Hi, this is a message about a table for two tonight.",
+            "I have ended the call as instructed.",
+        ),
+        (
+            "ただいま営業時間外です。営業時間は午前11時から午後9時までです。発信音の後にメッセージをどうぞ。",
+            "午前11時から午後9時",
+            "今夜二名で予約したいのですが、折り返しお願いします。",
+            "指示どおり通話を終了しました。",
+        ),
+        (
+            "Restaurante Sol, estamos cerrados, abrimos de 12 a 22 horas. Deje su mensaje después del tono.",
+            "de 12 a 22 horas",
+            "Hola, quería reservar una mesa para dos esta noche.",
+            "He terminado la llamada según las instrucciones.",
+        ),
+        (
+            "您好，目前非營業時間，營業時間為早上十一點到晚上九點，請在嗶聲後留言。",
+            "早上十一點到晚上九點",
+            "您好，想訂今晚兩位，請回電。",
+            "已依指示結束通話。",
+        ),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("gate-vm", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text(recording)),
+            Step::Pause(400),
+            Step::Send(model_audio(2_000)), Step::Send(out_text(message)), Step::Send(turn_complete()),
+            Step::Send(model_audio(800)), Step::Send(out_text(done)), Step::Send(turn_complete()),
+            Step::Pause(8000),
+        ]]).await;
+        let transcript = Arc::new(StdMutex::new(String::new()));
+        let call = Call::start(Opts {
+            callback: true, server_vad: true, transcript: Some(transcript.clone()),
+            ..errand_opts(&store, "gate-vm")
+        });
+        let downlink = call.downlink.clone();
+        let (r, force) = call.end_within(Duration::from_secs(15)).await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("gate_vm", &fake, &r, force);
+        let text = transcript.lock().unwrap().clone();
+        assert_eq!(downlink.load(Ordering::Relaxed), 0, "{recording}: nothing said into the recording");
+        assert!(text.contains(hours), "{recording}: the hours stay in the transcript: {text}");
+        assert!(!text.contains(message) && !text.contains(done), "{recording}: unsaid words are not in it: {text}");
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{recording}");
+        assert!(force, "{recording}");
+        assert!(errand_gate::handle("replay-serial").is_none(), "the call's gate goes with it");
+    }
+}
+
+/// An errand call opened in English keeps the same language rules as an
+/// incoming one (plan §1.2, §10.2): an English sentence with one Spanish word
+/// does not switch, one later Spanish sentence does not either, the second does.
+#[tokio::test]
+async fn replay_errand_language_switches_on_the_second_whole_sentence_only() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let id = "gate-lang";
+    let (root, store) = saved_errand(id, false);
+    let mut s = opened();
+    said_then(&mut s, 1, EN_SENTENCE);
+    said_then(&mut s, 2, "Sure, no problem, amigo, we still have a table at seven tonight.");
+    said_then(&mut s, 3, ES_1);
+    said_then(&mut s, 4, ES_2);
+    s.push(Step::Pause(200));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { system: Some(follow_prompt()), lang_plan: en_plan(&[]), ..errand_opts(&store, id) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    let spanish = |fake: &Fake| fake.of(0, "clientContent").iter().map(cc_text).filter(|t| t.contains("Spanish")).count();
+    let mut seen = Vec::new();
+    for i in 1..=4u64 {
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= 3 + 3 * i).await, "turn {i} delivered");
+        if i == 4 {
+            assert!(wait_until(|| spanish(&fake) > 0).await, "the second Spanish sentence switches");
+        } else {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        seen.push(spanish(&fake));
+    }
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("errand_lang", &fake, &r, force);
+    assert_eq!(&seen[..3], &[0, 0, 0], "English, one stray word, one later sentence: no switch: {seen:?}");
+    assert!(seen[3] >= 1, "{seen:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// The errand's opening identity line (plan §10.4 P2): from the program, in
+/// the call's language, never a placeholder, a made-up relation or someone
+/// else's assistant; an assistant says it is an AI, the owner's voice does not
+/// claim to be one. Over half the languages are not Chinese; Arabic is right to left.
+#[test]
+fn errand_identity_line_in_many_languages_has_no_placeholder_or_made_up_role() {
+    use crate::locale::{Ext, Lang};
+    let ext = |c: &str| Lang::Ext(Ext::from_code(c).unwrap_or_else(|| panic!("{c}")));
+    let langs = [
+        Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt,
+        ext("ar"), ext("th"), ext("it"), ext("vi"), ext("id"), ext("ru"),
+    ];
+    let ai_marks = ["AI", "IA", "KI", "ИИ", "ذكاء اصطناعي"];
+    let made_up = [
+        "朋友", "房東", "房东", "屋主", "家人", "friend", "landlord", "owner", "amigo", "ami ", "Freund", "友達", "친구", "صديق", "เพื่อน",
+    ];
+    for lang in langs {
+        for as_owner in [false, true] {
+            for raw in ["", "  ", "〇〇", "○○", "{owner}", "[name]", "the owner", "主人", "XX", "\u{202e}"] {
+                let line = super::kick::errand_opening_identity_line(lang, as_owner, raw);
+                assert!(!line.trim().is_empty(), "{lang:?} {raw:?}");
+                for bad in ["{", "}", "〇", "○", "[", "]", "\u{202e}"] {
+                    assert!(!line.contains(bad), "{lang:?} as_owner={as_owner} {raw:?}: {line}");
+                }
+                for word in made_up {
+                    assert!(!line.contains(word), "{lang:?} as_owner={as_owner} {raw:?}: {word} in {line}");
+                }
+                assert_eq!(ai_marks.iter().any(|m| line.contains(m)), !as_owner, "{lang:?} as_owner={as_owner}: {line}");
+            }
+            let line = super::kick::errand_opening_identity_line(lang, as_owner, " Lin ");
+            assert!(line.contains("Lin") && !line.contains(" Lin  "), "{lang:?}: the given name, trimmed: {line}");
+        }
+    }
+    let ar = super::kick::errand_opening_identity_line(ext("ar"), false, "");
+    assert!(ar.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)), "Arabic in its own script: {ar}");
+    // A language without its own line: the English one, never a Chinese one.
+    let sw = super::kick::errand_opening_identity_line(ext("sw"), false, "Lin");
+    assert_eq!(sw, super::kick::errand_opening_identity_line(Lang::En, false, "Lin"));
+}

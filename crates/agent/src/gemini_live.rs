@@ -805,6 +805,7 @@ pub fn persona_system_prompt(
 }
 
 pub(crate) mod key_ring;
+pub(crate) mod errand_gate;
 mod kick;
 mod model;
 pub(crate) mod tools;
@@ -7099,6 +7100,13 @@ pub async fn run_session(
     // when its greeting was heard. Once the message is over the line closes,
     // with no "are you still there?" to a recording.
     let mut errand_vm_at: Option<u64> = None;
+    // Voicemail or a closed-hours recording, and no message was asked for: the
+    // gate keeps the AI silent and the line closes once it is quiet.
+    let mut errand_vm_silent = false;
+    // An errand: the program's gate at the one exit of the model's audio to
+    // the other side (errand_gate). Shared by the call's serial.
+    let errand_gate: Option<errand_gate::GateHandle> = errand.as_ref().map(|_| errand_gate::attach(serial));
+    let _errand_gate_detach = errand_gate.as_ref().map(|g| errand_gate::DetachOnDrop::new(serial, g));
     // "Redial until answered": a queue's recording (hold, music, your place in
     // line): the AI stays on the line for a person (errand_menu_since times it).
     let mut errand_queue = false;
@@ -7816,6 +7824,12 @@ pub async fn run_session(
                         // Calls asked on the old socket cannot be answered on this one.
                         live_gen += 1;
                         repeat_guard.interrupted();
+                        // Nothing the old socket generated goes out on the new one.
+                        if errand_gate.as_ref().is_some_and(|g| errand_gate::with(g, |g| g.on_barge_in_or_reconnect()))
+                            && play_head.ai_audible(Duration::ZERO)
+                        {
+                            play_head.request_flush();
+                        }
                         if !tool_open.is_empty() || !tool_bg.is_empty() {
                             info!(
                                 "Gemini Live rotated with {} function call(s) open serial={serial} — their answers are dropped",
@@ -8216,7 +8230,8 @@ pub async fn run_session(
         // Output STT and the model's first (sometimes empty) audio packet
         // can both precede the first byte the paced player actually hands off.
         let opening_started = ai_turn_open || audio_chunks_out > 0 || !out_tx_window.trim().is_empty();
-        let errand_busy = errand_menu_since.is_some() || errand_asking || !tool_open.is_empty() || goodbye_pending;
+        let errand_busy =
+            errand_menu_since.is_some() || errand_asking || !tool_open.is_empty() || goodbye_pending || errand_vm_silent;
         if let Some(at) = errand_heard_at.filter(|_| !opening_started && !errand_busy) {
             if errand_pickup_kick_due(
                 last_caller_voice_at.unwrap_or(at).elapsed(),
@@ -8784,7 +8799,8 @@ pub async fn run_session(
         }
         // An errand's voicemail: the AI has left its message and the line has
         // stayed quiet since — closed, not asked whether anyone is still there.
-        if errand_vm_at.is_some_and(|at| audio_chunks_out > at)
+        // With no message to leave, nothing is said: closed once the recording is quiet.
+        if errand_vm_at.is_some_and(|at| audio_chunks_out > at || errand_vm_silent)
             && !activity_open
             && !model_generating
             && !ai_playing
@@ -8792,9 +8808,13 @@ pub async fn run_session(
             && last_caller_voice_at.map_or(true, |t| t.elapsed() >= ERRAND_VM_QUIET)
         {
             if persona {
-                closing_sm.hangup("errand_voicemail_left");
+                closing_sm.hangup(if errand_vm_silent { "errand_voicemail_silent" } else { "errand_voicemail_left" });
             }
-            info!("Errand call: the message is left on voicemail serial={serial} — hang up");
+            if errand_vm_silent {
+                info!("Errand call: voicemail, no message asked for and none left serial={serial} — hang up");
+            } else {
+                info!("Errand call: the message is left on voicemail serial={serial} — hang up");
+            }
             break SessionExit {
                 reason: SessionEndReason::Goodbye,
                 force_hangup: true,
@@ -9449,6 +9469,21 @@ pub async fn run_session(
                                             reply_clock.disarm();
                                             ask_waiting.insert(key.clone());
                                             ask_questions.insert(key.clone(), question);
+                                            // The gate: nothing more goes out until the question is
+                                            // with the owner; what is queued now (an "I'll ask" said
+                                            // before it got there) is not played (plan §4.3, P5).
+                                            if let Some(g) = &errand_gate {
+                                                errand_gate::with(g, |g| {
+                                                    g.on_ask_owner_start(&key);
+                                                    if reached {
+                                                        g.on_ask_owner_result(&key, true);
+                                                    }
+                                                });
+                                                if !reached && play_head.ai_audible(Duration::ZERO) {
+                                                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                    play_head.request_flush();
+                                                }
+                                            }
                                             if reached {
                                                 still_asking_at_eou = local_eou_sent;
                                                 ask_told = false;
@@ -9668,6 +9703,29 @@ pub async fn run_session(
                                 let intl_drop = intl_drops_model_audio(intl_gate, prompt_reply_until, ivr_since.is_some());
                                 // …and what it says before (held, maybe played later) is.
                                 let intl_hold = matches!(intl_gate, IntlGate::Waiting { .. });
+                                // An errand: the program's gate (errand_gate) decides here, before
+                                // any of it is played or written down. Our closing accepted
+                                // (goodbye armed) tells it a further turn is not played.
+                                let gate_drop = match errand_gate.as_ref() {
+                                    Some(g) if model_output => errand_gate::with(g, |g| {
+                                        if !(goodbye_pending || end_call_pending.is_some()) {
+                                            if g.closing_accepted() {
+                                                g.on_end_call_withdrawn();
+                                            }
+                                        } else if !g.closing_accepted() {
+                                            g.on_end_call_accepted(g.turn_passed_audio() && caller_turn_text.trim().is_empty());
+                                        } else if has_audio && !caller_turn_text.trim().is_empty() {
+                                            // Their words after our goodbye: the reply to them plays once.
+                                            g.on_their_words_after_closing();
+                                        }
+                                        let drop = if has_audio { !g.admit_audio(model_audio_bytes(&v)) } else { !g.allows_audio() };
+                                        if drop && has_audio {
+                                            tracing::debug!("Gemini Live errand gate serial={serial} state={:?} — model audio kept off the line", g.state());
+                                        }
+                                        drop
+                                    }),
+                                    _ => false,
+                                };
                                 // An errand call: our own words read back in a script none of
                                 // the AI's languages use are a speech-to-text slip (「七」 came
                                 // back as 「सात」), left out of the captions and the record —
@@ -9686,10 +9744,10 @@ pub async fn run_session(
                                     None
                                 };
                                 let v_clean;
-                                let v_tx = if let Some(keep) = leak_keep.as_deref().filter(|_| !(repeat_drop || intl_drop)) {
+                                let v_tx = if let Some(keep) = leak_keep.as_deref().filter(|_| !(repeat_drop || intl_drop || gate_drop)) {
                                     v_clean = with_output_transcription(&v, keep);
                                     &v_clean
-                                } else if (out_leak_turn || repeat_drop || intl_drop) && output_transcription_text(&v).is_some() {
+                                } else if (out_leak_turn || repeat_drop || intl_drop || gate_drop) && output_transcription_text(&v).is_some() {
                                     v_clean = without_output_transcription(&v);
                                     &v_clean
                                 } else if let Some((raw, fixed)) = &ai_stt_slip {
@@ -9704,7 +9762,7 @@ pub async fn run_session(
                                 };
                                 // Its audio counts while its words are written down (a muted
                                 // rest after a cut is, a dropped repeat or leak is not).
-                                if has_audio && !(out_leak_turn || repeat_drop || intl_drop) {
+                                if has_audio && !(out_leak_turn || repeat_drop || intl_drop || gate_drop) {
                                     heard_turn.model_audio(model_audio_bytes(&v));
                                 }
                                 // Words that come in just after a turn ended with no new audio
@@ -9734,7 +9792,7 @@ pub async fn run_session(
                                         && errand_vm_at.is_none()
                                         && errand_menu_chunks != AFTER_THIS_TURN
                                         && has_audio
-                                        && !(out_leak_turn || repeat_drop || intl_drop)
+                                        && !(out_leak_turn || repeat_drop || intl_drop || gate_drop)
                                     {
                                         e.checklist_menu(false);
                                     }
@@ -10167,6 +10225,14 @@ pub async fn run_session(
                                             if crate::errands::voicemail_message(&in_tx_window) {
                                                 errand_voicemail = true;
                                                 e.checklist_menu(true);
+                                                // Hung up and dialed again: nothing is said into it.
+                                                if errand_gate.as_ref().is_some_and(|g| errand_gate::with(g, |g| g.on_voicemail_detected(false))) {
+                                                    if play_head.ai_audible(Duration::ZERO) {
+                                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                        play_head.request_flush();
+                                                    }
+                                                    play_head.set_generating(false);
+                                                }
                                             } else if crate::errands::busy_message(&in_tx_window) {
                                                 errand_carrier = Some(in_tx_window.clone());
                                             }
@@ -10178,9 +10244,30 @@ pub async fn run_session(
                                             && recording_may_end
                                             && crate::errands::voicemail_message(&in_tx_window)
                                         {
-                                            errand_vm_at = Some(if ai_mid_turn { AFTER_THIS_TURN } else { audio_chunks_out });
                                             e.checklist_menu(true);
-                                            info!("Errand call: voicemail greeting serial={serial} — the line closes once the AI's message is over");
+                                            // No message unless this errand allows one (plan §10.7 #3):
+                                            // the gate keeps the AI silent from here, what is queued
+                                            // is not played, and the recording's words stay in the
+                                            // transcript for the result.
+                                            let silent = errand_gate.as_ref().is_some_and(|g| {
+                                                errand_gate::with(g, |g| {
+                                                    let allow = g.allow_voicemail();
+                                                    g.on_voicemail_detected(allow)
+                                                })
+                                            });
+                                            if silent {
+                                                errand_vm_silent = true;
+                                                errand_vm_at = Some(audio_chunks_out);
+                                                if play_head.ai_audible(Duration::ZERO) {
+                                                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                    play_head.request_flush();
+                                                }
+                                                play_head.set_generating(false);
+                                                info!("Errand call: voicemail greeting serial={serial} — no message asked for: the AI says nothing, the line closes once it is quiet");
+                                            } else {
+                                                errand_vm_at = Some(if ai_mid_turn { AFTER_THIS_TURN } else { audio_chunks_out });
+                                                info!("Errand call: voicemail greeting serial={serial} — the line closes once the AI's message is over");
+                                            }
                                         }
                                         // …while a queue's recording keeps it on the line: its
                                         // place is lost on hanging up. The call may run that long.
@@ -10525,6 +10612,12 @@ pub async fn run_session(
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
                                     repeat_guard.interrupted();
+                                    // Nothing of the cut turn is kept to go out later.
+                                    if errand_gate.as_ref().is_some_and(|g| errand_gate::with(g, |g| g.on_barge_in_or_reconnect()))
+                                        && play_head.ai_audible(Duration::ZERO)
+                                    {
+                                        play_head.request_flush();
+                                    }
                                     // The caller's next turn began over our reply: not a plain reply.
                                     reply_clock.cut_in();
                                     // A call-back reply held off the line answered something
@@ -10565,11 +10658,11 @@ pub async fn run_session(
                                     model_generating = true;
                                     ai_turn_open = true;
                                     play_head.set_generating(
-                                        !mute_model_audio && !repeat_drop && !intl_hold && !intl_drop && !cb_hold,
+                                        !mute_model_audio && !repeat_drop && !intl_hold && !intl_drop && !cb_hold && !gate_drop,
                                     );
                                 }
                                 // After a barge-in, the rest of the cut reply is not played.
-                                let n = if (mute_model_audio || repeat_drop || intl_drop) && has_audio {
+                                let n = if (mute_model_audio || repeat_drop || intl_drop || gate_drop) && has_audio {
                                     intl_gated_turn |= intl_drop;
                                     0
                                 } else if cb_hold && has_audio {
@@ -10908,6 +11001,9 @@ pub async fn run_session(
                                     turn_audio.turn_over();
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
+                                    if let Some(g) = &errand_gate {
+                                        errand_gate::with(g, |g| g.on_turn_end());
+                                    }
                                     if let Some(e) = &errand {
                                         e.turn_done();
                                     }
@@ -11481,6 +11577,10 @@ pub async fn run_session(
                     Some(ToolEvent::Done(done)) => done,
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
+                        // With the owner now: a turn that starts from here may say so.
+                        if let Some(g) = &errand_gate {
+                            errand_gate::with(g, |g| g.on_ask_owner_result(&key, true));
+                        }
                         if gen != live_gen || !ask_waiting.contains(&key) {
                             continue;
                         }
@@ -11536,6 +11636,13 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                // A question that never reached the owner is settled now (its answer
+                // tells the model what to do instead). One that did is not in the gate.
+                if done.name == crate::errands::ASK_OWNER {
+                    if let Some(g) = &errand_gate {
+                        errand_gate::with(g, |g| g.on_ask_owner_result(&done.key, false));
+                    }
+                }
                 // The same question asked again that never reached the owner: that one's answer is its too.
                 for (dup_key, dup_id) in ask_alias.remove(&done.key).unwrap_or_default() {
                     if done.gen == live_gen && tool_open.remove(&dup_key) {
