@@ -190,6 +190,140 @@ pub(super) fn choose_greets_kick(
     }
 }
 
+/// What an errand's caller is called by when it has no usable name: empty, a
+/// placeholder never filled in (「〇〇」, `{owner}`), a role word the model
+/// would read out as a name ("the owner"), or too long to be a name.
+fn errand_owner_ref(owner_ref: &str) -> Option<String> {
+    let name: String = owner_ref
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    const PLACEHOLDER_MARKS: &[char] = &['{', '}', '<', '>', '[', ']', '〇', '○', '◯', '●', '＿', '_', '…', '＊', '*', '?', '？'];
+    const ROLE_WORDS: &[&str] = &[
+        "owner", "the owner", "my owner", "user", "the user", "customer", "主人", "屋主", "用戶", "用户", "使用者", "客人", "本人",
+        "オーナー", "ご主人", "주인", "사용자", "dueño", "propriétaire", "inhaber", "dono", "xx", "xxx",
+    ];
+    let lower = name.to_lowercase();
+    if name.is_empty()
+        || name.chars().count() > 40
+        || name.chars().any(|c| PLACEHOLDER_MARKS.contains(&c))
+        || ROLE_WORDS.iter().any(|w| lower == *w)
+    {
+        return None;
+    }
+    Some(name)
+}
+
+/// The errand's opening identity line, given by the program (plan §10.4 P2,
+/// §10.5): who is calling, in the call's language `lang`. `as_owner`: the AI
+/// calls as the owner (says only the name it is given); otherwise it is an AI
+/// assistant calling for `owner_ref`. No usable name: no name at all — never a
+/// placeholder, a relative, a friend or someone else's assistant. Being asked
+/// whether it is an AI is answered by the call's prompt as before (an
+/// assistant always admits it; as the owner, `persona_stay_owner` decides).
+/// A language without its own line gets the English one.
+pub(crate) fn errand_opening_identity_line(lang: crate::locale::Lang, as_owner: bool, owner_ref: &str) -> String {
+    use crate::locale::Lang;
+    let name = errand_owner_ref(owner_ref);
+    // (assistant with a name, assistant without, as the owner with a name, as the owner without)
+    let (named, unnamed, owner_named, owner_unnamed): (&str, &str, &str, &str) = match lang {
+        Lang::ZhTw => ("您好，我是 AI 助理，替{o}打這通電話。", "您好，我是 AI 助理，代人打這通電話。", "您好，我是{o}。", "您好，打擾一下。"),
+        Lang::ZhCn => ("您好，我是 AI 助理，替{o}打这通电话。", "您好，我是 AI 助理，代人打这通电话。", "您好，我是{o}。", "您好，打扰一下。"),
+        Lang::Ja => (
+            "お忙しいところ失礼いたします。{o}の代わりにお電話しているAIアシスタントです。",
+            "お忙しいところ失礼いたします。ご依頼を受けてお電話しているAIアシスタントです。",
+            "お忙しいところ失礼いたします。{o}と申します。",
+            "お忙しいところ失礼いたします。",
+        ),
+        Lang::Ko => (
+            "안녕하세요, {o} 님을 대신해 전화드린 AI 비서입니다.",
+            "안녕하세요, 의뢰를 받아 대신 전화드린 AI 비서입니다.",
+            "안녕하세요, {o}입니다.",
+            "안녕하세요, 잠시 실례하겠습니다.",
+        ),
+        Lang::Es => (
+            "Hola, soy un asistente de IA y llamo de parte de {o}.",
+            "Hola, soy un asistente de IA y llamo en nombre de otra persona.",
+            "Hola, soy {o}.",
+            "Hola, disculpe la molestia.",
+        ),
+        Lang::Fr => (
+            "Bonjour, je suis un assistant IA et j'appelle de la part de {o}.",
+            "Bonjour, je suis un assistant IA et j'appelle pour le compte d'une autre personne.",
+            "Bonjour, ici {o}.",
+            "Bonjour, excusez-moi de vous déranger.",
+        ),
+        Lang::De => (
+            "Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag von {o} an.",
+            "Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag einer anderen Person an.",
+            "Guten Tag, hier ist {o}.",
+            "Guten Tag, entschuldigen Sie die Störung.",
+        ),
+        Lang::Pt => (
+            "Olá, sou um assistente de IA e ligo em nome de {o}.",
+            "Olá, sou um assistente de IA e ligo em nome de outra pessoa.",
+            "Olá, aqui é {o}.",
+            "Olá, desculpe incomodar.",
+        ),
+        Lang::Ext(e) => match e.code() {
+            "ar" => (
+                "مرحبًا، أنا مساعد ذكاء اصطناعي أتصل نيابةً عن {o}.",
+                "مرحبًا، أنا مساعد ذكاء اصطناعي أتصل نيابةً عن شخص آخر.",
+                "مرحبًا، معك {o}.",
+                "مرحبًا، آسف على الإزعاج.",
+            ),
+            "th" => (
+                "สวัสดี นี่คือผู้ช่วย AI ที่โทรมาแทน{o}",
+                "สวัสดี นี่คือผู้ช่วย AI ที่โทรมาแทนอีกท่านหนึ่ง",
+                "สวัสดี นี่คือ{o}",
+                "สวัสดี ขอรบกวนสักครู่",
+            ),
+            "it" => (
+                "Buongiorno, sono un assistente IA e chiamo per conto di {o}.",
+                "Buongiorno, sono un assistente IA e chiamo per conto di un'altra persona.",
+                "Buongiorno, sono {o}.",
+                "Buongiorno, mi scusi il disturbo.",
+            ),
+            "vi" => (
+                "Xin chào, tôi là trợ lý AI gọi thay mặt cho {o}.",
+                "Xin chào, tôi là trợ lý AI gọi thay mặt cho một người khác.",
+                "Xin chào, tôi là {o}.",
+                "Xin chào, xin lỗi đã làm phiền.",
+            ),
+            "id" => (
+                "Halo, saya asisten AI yang menelepon atas nama {o}.",
+                "Halo, saya asisten AI yang menelepon atas nama orang lain.",
+                "Halo, saya {o}.",
+                "Halo, maaf mengganggu.",
+            ),
+            "ru" => (
+                "Здравствуйте, это ИИ-ассистент, звоню по поручению {o}.",
+                "Здравствуйте, это ИИ-ассистент, звоню по поручению другого человека.",
+                "Здравствуйте, это {o}.",
+                "Здравствуйте, извините за беспокойство.",
+            ),
+            _ => EN_IDENTITY,
+        },
+        Lang::En => EN_IDENTITY,
+    };
+    match (as_owner, name) {
+        (false, Some(n)) => named.replace("{o}", &n),
+        (false, None) => unnamed.to_string(),
+        (true, Some(n)) => owner_named.replace("{o}", &n),
+        (true, None) => owner_unnamed.to_string(),
+    }
+}
+
+const EN_IDENTITY: (&str, &str, &str, &str) = (
+    "Hello, this is an AI assistant calling on behalf of {o}.",
+    "Hello, this is an AI assistant calling on someone's behalf.",
+    "Hello, this is {o}.",
+    "Hello, sorry to bother you.",
+);
+
 /// Sends one opening kick. Does not swallow the error: the caller decides.
 pub(super) async fn send_kick(sink: &mut super::LiveSink, text: String, deadline: tokio::time::Instant, label: &'static str) -> Result<()> {
     super::send_text_before_deadline(sink, text, deadline, label).await
