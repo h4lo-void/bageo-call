@@ -20,6 +20,9 @@ mod resolve;
 mod review;
 mod state;
 
+#[cfg(test)]
+mod gap_tests;
+
 pub use ask::{answer_void, answered, asked_terms, auto_ask, auto_note, deposit_moved, deposit_terms, mark_asked, on_ask, owner_question, unclear_response, void_response, AskCtx, AskRoute};
 pub use build::{asked, build, build_from_snapshot, card, has_reference, moves_booking, shop_stamp, spec_of, take_each_time, time_passed, OwnerFacts};
 pub use detect::{after_ai_turn, Nudge, Seen, TurnCtx};
@@ -42,3 +45,17 @@ pub use prompt::{
 #[allow(unused_imports)]
 pub use resolve::{clashes, forbidden, kind_alongside, kind_of, open_codes, KindGuess};
 pub use state::{terms_complete, Checklist};
+
+use crate::core_pack::words::errand_cues::{ACCEPT_PHRASES, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PHRASES, BLOCKED_ID_PHRASES};
+use crate::locale::Lang;
+
+/// The checklist can read a call in `lang` (plan §8.6, §14.0): `errand_cues.json`
+/// has its words for their yes (`ACCEPT_PHRASES`) and for each detail never
+/// said (`BLOCKED_*_PHRASES`). A call in any other language goes on the old
+/// path, as with the setting off, until its words are added.
+pub fn has_call_words(lang: Lang) -> bool {
+    let code = lang.code();
+    [*ACCEPT_PHRASES, *BLOCKED_CARD_PHRASES, *BLOCKED_CODE_PHRASES, *BLOCKED_ID_PHRASES]
+        .into_iter()
+        .all(|table| table.iter().any(|(c, words)| *c == code && !words.is_empty()))
+}

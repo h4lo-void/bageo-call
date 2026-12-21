@@ -130,6 +130,7 @@
     "ek_out_blocked_code": "인증 코드를 달라고 했어요. AI는 말하지 않으니 직접 처리해 주세요",
     "ek_out_time_passed": "예약하려던 시간이 이미 지났어요",
     "ek_out_no_summary": "요약 서비스가 응답하지 않았어요. 대화 기록을 확인해 주세요",
+    "ek_out_unread": "통화에서 상대방의 답을 확인하지 못했어요. 대화 기록을 확인해 주세요",
     "ek_out_your_time": " (내 시간 {})",
     "ek_out_old_event": "원래 캘린더 일정을 지워 주세요",
     "ek_alert_ai_number": "AI가 내가 주지 않은 번호를 말했어요. 확인해 주세요.",

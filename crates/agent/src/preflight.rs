@@ -3083,7 +3083,7 @@ mod tests {
         let kept = sanitize_item_answers(Some(&json!({"address": mark})));
         assert_eq!(kept.get("address").map(String::as_str), Some(mark.as_str()));
         assert!(each_time_too_long(Some(&json!({"address": "a".repeat(81)}))));
-        assert!(sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).get("address").is_none());
+        assert!(!sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).contains_key("address"));
         assert!(!each_time_too_long(Some(&json!({"party": "a".repeat(81)}))), "a normal answer is not this check");
     }
 
@@ -3097,7 +3097,7 @@ mod tests {
         let mark = "e\u{0301}".repeat(80);
         let old = sanitize_answers(Some(&json!({"address": mark})));
         assert_eq!(old.get("address").map(|s| s.chars().count()), Some(80), "the old cut counts characters, as it did");
-        assert!(sanitize_item_answers(Some(&json!({"address": long}))).get("address").is_none());
+        assert!(!sanitize_item_answers(Some(&json!({"address": long}))).contains_key("address"));
     }
 
     #[test]

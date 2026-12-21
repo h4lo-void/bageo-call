@@ -15,7 +15,8 @@
 //! - 4: every accept group confirmed (or an `or_heard` item heard), every
 //!   `heard` item heard, nothing of rule 3: done.
 //! - 5: at least one item confirmed (or one answer heard): partly done.
-//! - 6: anything else: not done.
+//! - 6: nothing of theirs read at all: the owner decides, from the
+//!   transcript; anything else: not done.
 //!
 //! A value given only for this errand shows masked ([MASK]).
 
@@ -171,8 +172,30 @@ pub fn compute(c: &Checklist, lang: Lang, w: &Where<'_>) -> Computed {
     let some_heard = c.done.heard.iter().chain(&c.done.or_heard).any(|id| matches!(state(id), Some(State::Heard | State::Confirmed)));
     if some_confirmed || some_heard {
         k.outcome = "partial";
+        return k;
+    }
+    // 6: nothing of theirs was read at all (their words were not read, or
+    // not in words the checklist knows): "not done" or "not talked about"
+    // would be a guess; the owner reads the transcript. What was to be
+    // agreed is shown as not confirmed by them.
+    if nothing_read(c) {
+        k.outcome = "need_owner";
+        k.reason = text(lang, "ek_out_unread");
+        for l in k.lines.iter_mut().filter(|l| l.status == NOT_TALKED) {
+            l.status = UNCONFIRMED.to_string();
+            if let Some(i) = c.item(&l.item).filter(|_| !COMMITS.contains(&l.item.as_str())) {
+                l.value = value_of(c, i, lang, w);
+            }
+        }
+        k.unconfirmed = k.lines.iter().filter(|l| l.status == UNCONFIRMED && !COMMITS.contains(&l.item.as_str()) && !l.value.is_empty()).map(shown).collect();
     }
     k
+}
+
+/// No item holds anything they said (heard, confirmed, turned down, their
+/// value), and nothing was refused.
+fn nothing_read(c: &Checklist) -> bool {
+    c.blocked.is_empty() && c.items.iter().all(|i| !matches!(i.state, State::Heard | State::Confirmed | State::Declined) && i.theirs.is_none() && i.quote.trim().is_empty())
 }
 
 /// Rule 2 of [compute]: their no on the request or their yes was that they

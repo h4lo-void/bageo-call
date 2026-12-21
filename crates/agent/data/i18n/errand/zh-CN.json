@@ -130,6 +130,7 @@
     "ek_out_blocked_code": "对方要验证码，AI 不会说，请你自己处理",
     "ek_out_time_passed": "要订的时间已经过了",
     "ek_out_no_summary": "摘要服务没有回应，请看逐字稿",
+    "ek_out_unread": "从通话看不出对方怎么回答，请看逐字稿确认",
     "ek_out_your_time": "（你那边是 {}）",
     "ek_out_old_event": "记得删掉原来的日历事件",
     "ek_alert_ai_number": "AI 报了一个你没给的号码，请确认。",

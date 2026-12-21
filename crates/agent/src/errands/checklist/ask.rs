@@ -24,8 +24,8 @@ use serde_json::{json, Value};
 
 use crate::core_pack::words::errand_cues::{
     ASK_PHRASES_ADDRESS, ASK_PHRASES_ALLERGY, ASK_PHRASES_BIRTH_DATE, ASK_PHRASES_EMAIL, ASK_PHRASES_INSURANCE, ASK_PHRASES_KIDS_DETAIL, ASK_PHRASES_NAME,
-    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PHRASES, BLOCKED_EXPIRY_PHRASES, BLOCKED_ID_PHRASES, CARD_CONTEXT_PHRASES,
-    GIFT_CARD_PHRASES,
+    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_CARD_PARTS, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PARTS, BLOCKED_CODE_PHRASES, BLOCKED_EXPIRY_PHRASES, BLOCKED_ID_PARTS,
+    BLOCKED_ID_PHRASES, CARD_CONTEXT_PHRASES, CARD_NAME_WORDS, GIFT_CARD_PHRASES, ID_NAME_WORDS, NUMBER_WORDS,
 };
 use crate::locale::Lang;
 
@@ -143,7 +143,7 @@ fn pick<'t>(as_owner: bool, assistant: &'t crate::prompt_book::Text, mine: &'t c
 /// is called, `their`: their last words, both for the question to the owner.
 pub fn on_ask(c: &Checklist, args: &Value, cx: &AskCtx<'_>, lang: Lang, who: &str, their: &str) -> AskRoute {
     let fill = |t: &crate::prompt_book::Text| t.fill(&[("owner", &cx.owner), ("get_back", &cx.get_back)]);
-    if let Some(answer) = never_asked(c, args, cx, &fill) {
+    if let Some(answer) = never_asked(c, args, cx, their, &fill) {
         return AskRoute::Answer(answer);
     }
     let Some(item) = item_of(c, args) else {
@@ -189,17 +189,22 @@ pub fn deposit_moved(item: &ItemState) -> bool {
 
 /// A detail never said on a call (plan §5.4 "bottom line"): a card number,
 /// a code or password, the owner's bank details, an ID number. By the item
-/// the model names (`id_number`) or, for any item outside the checklist
-/// (`other`, none), by the words of its question in any language. An ID
+/// the model names (`id_number`), by the words of its question in any
+/// language whatever item it names (it may name `phone` for "votre numéro de
+/// carte"), and, for any item outside the checklist (`other`, none), by a
+/// card number in their words (`their`). An ID
 /// number goes to [id_answer] on an errand whose spec has one (medical); on
 /// any other it is refused like a card. None: not one of these.
-fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, fill: &dyn Fn(&crate::prompt_book::Text) -> String) -> Option<Answer> {
+fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, their: &str, fill: &dyn Fn(&crate::prompt_book::Text) -> String) -> Option<Answer> {
     let named = args.get("item").and_then(Value::as_str).map(str::trim).unwrap_or("");
-    if named != ID_NUMBER && item_of(c, args).is_some() {
-        return None;
-    }
     let question = args.get("question").and_then(Value::as_str).unwrap_or("");
-    let kind = if named == ID_NUMBER { Some(BLOCKED_ID) } else { blocked_kind(question) }?;
+    let kind = if named == ID_NUMBER {
+        Some(BLOCKED_ID)
+    } else if item_of(c, args).is_some() {
+        blocked_kind(question)
+    } else {
+        blocked_kind(question).or_else(|| card_digits(&norm_text(their)).then_some(BLOCKED_CARD))
+    }?;
     if kind == BLOCKED_ID {
         if let Some(item) = c.item(ID_NUMBER) {
             return Some(id_answer(item, cx, fill));
@@ -225,15 +230,92 @@ pub fn blocked_kind(text: &str) -> Option<&'static str> {
         .into_iter()
         .find(|(_, t)| says_any(text, &every(t)))
         .map(|(code, _)| code);
-    // An expiry date is a card's only with a card named, not a gift card's
-    // or a voucher's ("When does the gift voucher expire?").
-    found.or_else(|| {
-        let mut low = norm_text(text);
-        for gift in every(*GIFT_CARD_PHRASES) {
-            low = low.replace(&norm_text(gift), " ");
-        }
-        (says_any(&low, &every(*BLOCKED_EXPIRY_PHRASES)) && says_any(&low, &every(*CARD_CONTEXT_PHRASES))).then_some(BLOCKED_CARD)
+    if found.is_some() {
+        return found;
+    }
+    // A gift card's, a voucher's or a loyalty card's details are no payment
+    // card's ("When does the gift voucher expire?", "Kundenkartennummer").
+    let mut low = norm_text(text);
+    for gift in every(*GIFT_CARD_PHRASES) {
+        low = low.replace(&norm_text(gift), " ");
+    }
+    // German writes them inside longer words ("Kreditkartennummer").
+    let part = [(BLOCKED_CARD, *BLOCKED_CARD_PARTS), (BLOCKED_CODE, *BLOCKED_CODE_PARTS), (BLOCKED_ID, *BLOCKED_ID_PARTS)]
+        .into_iter()
+        .find(|(_, t)| every(t).iter().any(|p| low.contains(&norm_text(p))))
+        .map(|(code, _)| code);
+    if part.is_some() {
+        return part;
+    }
+    // An expiry date is a card's only with a card named.
+    let expiry = says_any(&low, &every(*BLOCKED_EXPIRY_PHRASES)) && says_any(&low, &every(*CARD_CONTEXT_PHRASES));
+    if expiry || card_digits(&low) || named_near(&low, *CARD_NAME_WORDS) {
+        return Some(BLOCKED_CARD);
+    }
+    named_near(&low, *ID_NAME_WORDS).then_some(BLOCKED_ID)
+}
+
+/// Words a number word and the card or document it is of may stand apart by
+/// ("número do seu cartão", "номер вашей кредитной карты", "numéro de votre passeport").
+const NUMBER_WORDS_APART: usize = 3;
+
+/// Where one sentence ends.
+const SENTENCE_ENDS: [char; 11] = ['.', '?', '!', ';', '¿', '¡', '。', '？', '！', '؟', '।'];
+
+/// A number word and one of `names` (a card, an ID document) of one
+/// language close together in one sentence of `low` (lower case, [norm_text]).
+fn named_near(low: &str, names: &Table) -> bool {
+    low.split(SENTENCE_ENDS).any(|sentence| {
+        let words: Vec<&str> = sentence
+            .split(|c: char| c.is_whitespace() || c == '\'')
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let at = |list: &[&str]| words.iter().enumerate().filter(|(_, w)| list.iter().any(|x| norm_text(x) == **w)).map(|(i, _)| i).collect::<Vec<_>>();
+        NUMBER_WORDS.iter().any(|(code, numbers)| {
+            let Some((_, named)) = names.iter().find(|(c, _)| c == code) else { return false };
+            let named = at(&named[..]);
+            at(&numbers[..]).iter().any(|n| named.iter().any(|k| n.abs_diff(*k) <= NUMBER_WORDS_APART))
+        })
     })
+}
+
+/// The digits of a payment card in `low` ([norm_text]): one number of 13 to
+/// 19 digits, in groups apart by a space or a hyphen, with the card's check
+/// digit (Luhn). A number written after "+" is a phone number.
+fn card_digits(low: &str) -> bool {
+    let chars: Vec<char> = low.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let phone = chars[..i].iter().rev().find(|c| !c.is_whitespace()) == Some(&'+');
+        let mut digits = Vec::new();
+        let mut j = i;
+        while j < chars.len() {
+            if chars[j].is_ascii_digit() {
+                digits.push(u32::from(chars[j]) - u32::from('0'));
+                j += 1;
+            } else if matches!(chars[j], ' ' | '-') && chars.get(j + 1).is_some_and(char::is_ascii_digit) {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if !phone && (13..=19).contains(&digits.len()) && luhn(&digits) {
+            return true;
+        }
+        i = j;
+    }
+    false
+}
+
+/// The card check digit holds.
+fn luhn(digits: &[u32]) -> bool {
+    let sum: u32 = digits.iter().rev().enumerate().map(|(i, d)| if i % 2 == 1 { (d * 2) % 10 + d * 2 / 10 } else { *d }).sum();
+    sum.is_multiple_of(10)
 }
 
 /// The owner's choice on a decision that stands for this call: the answer to
@@ -403,9 +485,11 @@ fn word_in(low: &str, w: &str) -> bool {
 /// The detail of the owner's their turn asks for, which the owner did not
 /// give and the program asks them for itself (plan §5.4): one the AI may
 /// give, not given, not an ID number (never asked for), and not in `skip`
-/// (asked on this call already). None in a language with no ask phrases.
+/// (asked on this call already). None in a language with no ask phrases,
+/// and for a turn that asks for a detail never said ([blocked_kind]: "votre
+/// numéro de carte" is no phone number).
 pub fn auto_ask(c: &Checklist, their_turn: &str, lang: Lang, skip: &[String]) -> Option<String> {
-    if their_turn.trim().is_empty() {
+    if their_turn.trim().is_empty() || blocked_kind(their_turn).is_some() {
         return None;
     }
     c.items

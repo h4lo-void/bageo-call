@@ -130,6 +130,7 @@
     "ek_out_blocked_code": "Pidieron un código de verificación. La IA no lo da: encárgate tú",
     "ek_out_time_passed": "La hora que querías reservar ya pasó",
     "ek_out_no_summary": "El servicio de resumen no respondió. Revisa la transcripción",
+    "ek_out_unread": "No se pudo saber por la llamada qué respondieron. Revisa la transcripción",
     "ek_out_your_time": " (tu hora: {})",
     "ek_out_old_event": "Acuérdate de borrar el evento anterior del calendario",
     "ek_alert_ai_number": "La IA dijo un número que no diste. Revísalo.",

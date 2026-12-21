@@ -130,6 +130,7 @@
     "ek_out_blocked_code": "Sie wollten einen Bestätigungscode. Die KI nennt ihn nicht, kümmere dich bitte selbst darum",
     "ek_out_time_passed": "Die gewünschte Zeit ist schon vorbei",
     "ek_out_no_summary": "Der Dienst für die Zusammenfassung hat nicht geantwortet. Sieh im Transkript nach",
+    "ek_out_unread": "Aus dem Anruf ließ sich ihre Antwort nicht erkennen. Sieh im Transkript nach",
     "ek_out_your_time": " (deine Zeit: {})",
     "ek_out_old_event": "Denk daran, den alten Kalendereintrag zu löschen",
     "ek_alert_ai_number": "Die KI hat eine Nummer genannt, die du nicht angegeben hast. Bitte prüfen.",

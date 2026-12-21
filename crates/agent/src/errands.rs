@@ -8589,6 +8589,17 @@ fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
     }
 }
 
+/// A call to `number` on a SIM of country `sim` may go on a checklist: the
+/// language it speaks, as its script is made ([build_script]: the owner's
+/// setting for a call at home, the other country's language for a call
+/// abroad, plan §14.0), has the words the checklist reads a call by
+/// ([checklist::has_call_words]). Cantonese has none of its own. `sim`: None
+/// before a line is picked (the owner's country stands for it).
+pub(crate) fn checklist_reads_call(rt: &RuntimeSettings, number: &str, sim: Option<&str>) -> bool {
+    let (speaks, _) = script_plan(number, sim, rt.lang(), &rt.effective_country_code(), &rt.sim_languages, &rt.cantonese_choice());
+    speaks.spoken.is_none() && checklist::has_call_words(speaks.lang)
+}
+
 /// The snapshot for a new errand, or none when it stays on the old path: the
 /// hidden setting turns no spec on (then `spec` is not read at all), the kind
 /// is not read, or the task is a complaint or about an account (even with a
@@ -8604,9 +8615,12 @@ fn read_spec_field(body: &Value) -> Result<Option<String>, Refusal> {
 /// already made, and only
 /// when the owner named the spec (or follows up an errand that had one) or
 /// the kind read was sure; an unsure read goes on the old path instead.
+/// A call in a language the checklist has no words for
+/// ([checklist_reads_call] on SIM country `sim`) goes on the old path too.
 async fn checklist_for(
     env: &Env<'_>,
     number: &str,
+    sim: &str,
     task: &str,
     answers: &mut BTreeMap<String, String>,
     body: &Value,
@@ -8628,6 +8642,9 @@ async fn checklist_for(
         None => None,
     };
     if checklist::forbidden(task) {
+        return Ok(None);
+    }
+    if !checklist_reads_call(env.rt, number, Some(sim)) {
         return Ok(None);
     }
     let lang = match body_str(body, "lang").trim() {
@@ -8803,7 +8820,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
         cross: None,
     })?;
     let stamp = now_stamp();
-    let checklist = checklist_for(env, &number, &task, &mut answers, body, earlier.as_ref()).await?;
+    let checklist = checklist_for(env, &number, &pick.country, &task, &mut answers, body, earlier.as_ref()).await?;
     let mut e = Errand {
         id: new_id(),
         created_at: stamp.clone(),
@@ -9721,6 +9738,8 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         Ok(v) => v,
         Err(r) => return bad(r.code),
     };
+    // A call in a language the checklist has no words for: no card, as on the old path.
+    let forced = if minimal && !checklist_reads_call(&rt, &number, None) { PreflightForce::Old } else { forced };
     let (v, guess) = match forced {
         PreflightForce::Spec(id) => {
             let v = crate::preflight::check_keys_with(
@@ -9798,6 +9817,9 @@ mod role_tests;
 
 #[cfg(test)]
 mod outcome_tests;
+
+#[cfg(test)]
+mod call_words_tests;
 
 #[cfg(test)]
 mod tests {
@@ -14325,6 +14347,36 @@ mod tests {
         let (v, _) = ask_again(&mut answered, 3, &waiting, "七點客滿，七點半可以嗎").unwrap();
         assert_eq!(v["sent"], true);
         assert!(ask_again(&mut answered, 3, &waiting, "要付訂金三百元嗎？").is_none());
+    }
+
+    /// The checklist takes a call only in a language `errand_cues.json` has
+    /// its yes and its never-said words for: the core nine and the languages
+    /// already listed, not Turkish or Dutch, not Cantonese (no words of its
+    /// own), and by the call's language, not the owner's.
+    #[test]
+    fn checklist_reads_call_only_in_a_language_with_its_words() {
+        for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "it", "ar", "ru", "hi", "th", "vi", "id"] {
+            assert!(checklist::has_call_words(Lang::parse_any(code).unwrap()), "{code}");
+        }
+        for code in ["tr", "nl", "pl", "sv", "ms", "fa"] {
+            assert!(!checklist::has_call_words(Lang::parse_any(code).unwrap_or_else(|| panic!("{code}"))), "{code}");
+        }
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.language = "zh-TW".into();
+        rt.country_code = "886".into();
+        rt.sim_languages.clear();
+        assert!(checklist_reads_call(&rt, "0223456789", Some("tw")));
+        assert!(checklist_reads_call(&rt, "0223456789", None), "no line picked yet: the owner's country");
+        assert!(checklist_reads_call(&rt, "+20223456789", Some("eg")));
+        assert!(!checklist_reads_call(&rt, "+902123456789", Some("tr")));
+        assert!(!checklist_reads_call(&rt, "+902123456789", None), "a call abroad speaks their language, not the owner's");
+        let row = |speak: &str| -> std::collections::BTreeMap<String, crate::settings_store::SimLang> {
+            [("hk".to_string(), crate::settings_store::SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk", "speak": speak})))].into_iter().collect()
+        };
+        rt.sim_languages = row("yue");
+        assert!(!checklist_reads_call(&rt, "+85221234560", Some("hk")), "Cantonese");
+        rt.sim_languages = row("");
+        assert!(checklist_reads_call(&rt, "+85221234560", Some("hk")), "the same SIM in plain Chinese");
     }
 
     /// The owner chose Cantonese (the SIM's region "Hong Kong / Macau

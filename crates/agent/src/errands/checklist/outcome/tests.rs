@@ -155,8 +155,8 @@ fn checklist_outcome_conditions_and_open_ends_wait_on_the_owner() {
 }
 
 /// Rule 5: one value confirmed and another only heard is partly done; rule 6:
-/// values only heard, or nothing talked about, is not done, the heard ones
-/// as not confirmed by them.
+/// values only heard is not done, the heard ones as not confirmed by them;
+/// nothing of theirs read at all is the owner's to check in the transcript.
 #[test]
 fn checklist_outcome_partly_done_or_only_heard() {
     let mut c = book();
@@ -178,20 +178,21 @@ fn checklist_outcome_partly_done_or_only_heard() {
     assert_eq!(status(&k, "time"), Some(UNCONFIRMED));
 
     let k = run(&book());
-    assert_eq!(k.outcome, "not_done");
-    assert_eq!((status(&k, "time"), status(&k, "party")), (Some(NOT_TALKED), Some(NOT_TALKED)));
-    assert!(k.reason.is_none());
+    assert_eq!(k.outcome, "need_owner");
+    assert_eq!((status(&k, "time"), status(&k, "party")), (Some(UNCONFIRMED), Some(UNCONFIRMED)));
+    assert_eq!(k.reason, Some(word("ek_out_unread")));
+    assert!(k.unconfirmed.iter().any(|u| u.contains(&word("ek_item_party")) && u.contains('2')), "{k:?}");
 }
 
 /// An ask is done when every question asked was answered, partly done with
-/// one answer of two, not done with none; an answer slot with no question
-/// does not count.
+/// one answer of two, the owner's to check with none read; an answer slot
+/// with no question does not count.
 #[test]
 fn checklist_outcome_an_ask_is_done_by_its_answers() {
     let mut c = Checklist::from_spec(&spec(SpecId { place: "restaurant", action: "ask" }).expect("restaurant.ask"));
     c.item_mut("answer_1").unwrap().owner = Some(val("有沒有停車位", json!("有沒有停車位")));
     c.item_mut("answer_2").unwrap().owner = Some(val("幾點關門", json!("幾點關門")));
-    assert_eq!(run(&c).outcome, "not_done");
+    assert_eq!(run(&c).outcome, "need_owner");
     let a = c.item_mut("answer_1").unwrap();
     a.go(State::Heard);
     a.hear(val("有，地下室", Value::Null), "有，地下室", 2);

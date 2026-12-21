@@ -139,9 +139,7 @@ pub fn spec(id: SpecId) -> Option<Resolved> {
         return None;
     };
     // No kind file: that place is not shipped yet. Not a broken spec.
-    let Some(kind) = tables.kinds.get(id.place) else {
-        return None;
-    };
+    let kind = tables.kinds.get(id.place)?;
     let Some(kind_action) = kind.get("actions").and_then(|a| a.get(id.action)) else {
         warn_once(&code);
         return None;

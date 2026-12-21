@@ -253,10 +253,12 @@ async fn checklist_review_timeout_or_junk_keeps_the_checklists_result() {
         let (r, _, _, _) = ended(booking(true), Some(replies)).await;
         assert_eq!(r.outcome, "done", "{reply}: {r:?}");
     }
-    // Nor does a yes raise a result the checklist read lower.
+    // Nor does a yes raise a result the checklist read lower (nothing of
+    // theirs read on the call: the owner checks the transcript).
     let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (r, todo, bodies, _) = ended(booking(false), Some(replies)).await;
-    assert_eq!(r.outcome, "not_done", "{r:?}");
+    assert_eq!(r.outcome, "need_owner", "{r:?}");
+    assert_eq!(r.summary, ek("ek_out_unread"), "{r:?}");
     assert!(!bodies.iter().any(|b| b.contains(REVIEW_MARK)), "no second look at what is not done");
     assert!(!r.summary.contains("已訂好") && r.details.is_empty(), "the model's surer words are not kept: {r:?}");
     assert!(todo.is_some_and(|t| t != locale::notify_words().s_nothing), "something to do");
@@ -285,8 +287,10 @@ async fn checklist_outcome_without_the_summary_service_still_reads_the_checklist
     assert!(r.details.contains(&ek("ek_out_no_summary")), "{r:?}");
     assert!(r.details.contains(&ek("ek_rv_unreviewed")), "no second look either: {r:?}");
     assert!(todo.is_some());
+    // Nothing of theirs read on the call (F7): the owner checks the transcript, never "not done".
     let (r, _, _, _) = ended(booking(false), None).await;
-    assert_eq!(r.outcome, "not_done", "{r:?}");
+    assert_eq!(r.outcome, "need_owner", "{r:?}");
+    assert_eq!(r.summary, ek("ek_out_unread"), "{r:?}");
     assert!(r.details.contains(&ek("ek_out_no_summary")), "{r:?}");
 }
 

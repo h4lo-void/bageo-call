@@ -1385,6 +1385,10 @@ impl Controller {
         if crate::errands::checklist::open_codes(&rt.errand_checklist).is_empty() {
             return None;
         }
+        // A call in a language the checklist has no words for goes the old way.
+        if !errands::checklist_reads_call(rt, number, None) {
+            return None;
+        }
         let lang = locale::notify_lang();
         let key = rt.gemini_keys().into_iter().next().unwrap_or_default();
         let guess = crate::errands::checklist::kind_alongside(
