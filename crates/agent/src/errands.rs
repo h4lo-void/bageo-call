@@ -292,12 +292,6 @@ pub const ASK_WAIT: Duration = Duration::from_secs(40);
 /// Give notification channels three seconds to accept the question before the
 /// AI falls back to arranging a callback. Audio and hangup handling keep running.
 const ASK_NOTIFY_WAIT: Duration = Duration::from_secs(3);
-/// How long the translation of a question to the owner may take; later (or
-/// none), the owner reads it as the AI wrote it.
-const TRANSLATE_WAIT: Duration = Duration::from_secs(10);
-/// Unlike a question translated in the background, a typed reply holds
-/// the line. Live can take the original words if translation is slow.
-const REPLY_TRANSLATE_WAIT: Duration = Duration::from_secs(2);
 /// Most questions the AI asks the owner on one errand call; more: `unavailable`.
 pub const ASKS_PER_CALL_MAX: u32 = 5;
 /// Waiting for a phone longer than this: failed (`phone_busy`).
@@ -421,6 +415,11 @@ pub struct Errand {
     pub contact_id: String,
     /// The owner's own words: what to get done on the call.
     pub task: String,
+    /// `task` as a model may read it, masked at the checklist's first seal
+    /// ([Errand::seal_if_over]): a follow-up's script quotes this. Empty
+    /// before, and for one sealed by an earlier build.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_task: String,
     /// `assistant` (the owner's assistant calls) or `owner` (as the owner).
     pub identity: String,
     /// The phone that dials it.
@@ -504,6 +503,13 @@ pub struct Errand {
     pub dialed_at: Vec<String>,
 }
 
+/// The errands read over already ([checklist::Checklist::mark_sealed_before]).
+fn mark_sealed_before(list: &mut [Errand]) {
+    for c in list.iter_mut().filter(|e| e.is_final()).filter_map(|e| e.checklist.as_mut()) {
+        c.mark_sealed_before();
+    }
+}
+
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(stamp.trim()).ok().map(|t| t.with_timezone(&chrono::Utc))
 }
@@ -522,20 +528,30 @@ impl Errand {
     /// this try's and earlier ones, nor the owner's phone number in them
     /// ([checklist::Checklist::redact_for_model]; the checklist keeps the
     /// number itself: it is the owner's own, kept like their settings, for
-    /// a follow-up). One under way keeps it.
-    fn seal_if_over(&mut self) {
-        if self.is_final() {
-            if let Some(c) = self.checklist.as_mut() {
-                for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
-                    for_result_text(r, |s| {
-                        if !s.is_empty() {
-                            *s = c.redact_for_model(s);
-                        }
-                    });
-                }
-                c.seal();
-            }
+    /// a follow-up). One under way keeps it. The checklist as it was, at its
+    /// first seal when it had a value no model reads: its call's end still
+    /// masks its words with it ([ErrandStore::hold_mask]), even once the
+    /// errand is deleted.
+    fn seal_if_over(&mut self) -> Option<checklist::Checklist> {
+        if !self.is_final() {
+            return None;
         }
+        let c = self.checklist.as_mut()?;
+        // Its first seal: any value its call may still say is masked at the call's end.
+        let first = c.sealed.is_none();
+        let before = (first && c.holds_model_values()).then(|| c.clone());
+        if first {
+            self.model_task = c.redact_for_model(&self.task);
+        }
+        for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
+            for_result_text(r, |s| {
+                if !s.is_empty() {
+                    *s = c.redact_for_model(s);
+                }
+            });
+        }
+        c.seal();
+        before
     }
 
     /// The time a scheduled errand dials at.
@@ -2481,11 +2497,28 @@ pub struct ErrandStore {
     /// Where the AI's questions to the owner also go ([ErrandStore::set_question_hook]).
     question_hook: Mutex<Option<QuestionHook>>,
     question_notifier: Mutex<Option<QuestionNotifier>>,
-    /// Translates the AI's questions for the owner ([ErrandStore::set_translator]).
-    translator: Mutex<Option<Translator>>,
     /// Wakes the timer of scheduled errands and next tries ([ErrandStore::next_due]).
     wake: tokio::sync::Notify,
+    /// Checklists as they were before a seal cleared their values, kept in
+    /// memory only until their call's end has masked its words
+    /// ([ErrandStore::hold_mask]). Taken after the list lock, never before it.
+    held: Mutex<Vec<HeldMask>>,
 }
+
+/// An errand's checklist from before its seal ([ErrandStore::hold_mask]).
+struct HeldMask {
+    errand: String,
+    /// The call records of its tries.
+    records: Vec<String>,
+    checklist: checklist::Checklist,
+    at: std::time::Instant,
+}
+
+/// The most checklists held for a call's end at once: the oldest goes first.
+const HELD_MAX: usize = 32;
+
+/// How long one is held: a call's end is worked out within minutes.
+const HELD_FOR: Duration = Duration::from_secs(30 * 60);
 
 impl ErrandStore {
     /// The errands in `path`. One that was still under way when the agent
@@ -2495,6 +2528,7 @@ impl ErrandStore {
     pub fn open(path: PathBuf, sims: Arc<SimBook>) -> Arc<Self> {
         let (file, writable) = read_json::<ErrandFile>(&path, "errands");
         let mut list = file.unwrap_or_default().errands;
+        mark_sealed_before(&mut list);
         let w = words(locale::notify_lang());
         let mut stopped = 0;
         let mut resumed = 0;
@@ -2520,7 +2554,9 @@ impl ErrandStore {
             stopped += 1;
         }
         // Over now, or saved over by an earlier build: no document number stays.
-        list.iter_mut().for_each(Errand::seal_if_over);
+        for e in list.iter_mut() {
+            e.seal_if_over();
+        }
         if resumed > 0 {
             info!("redialing errands when the agent stopped: {resumed}, they go on");
         }
@@ -2533,8 +2569,8 @@ impl ErrandStore {
             sims,
             question_hook: Mutex::new(None),
             question_notifier: Mutex::new(None),
-            translator: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
+            held: Mutex::new(Vec::new()),
         });
         if stopped + resumed > 0 && store.writable {
             if stopped > 0 {
@@ -2568,6 +2604,7 @@ impl ErrandStore {
     pub fn reload(&self) -> usize {
         let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
         let mut list = file.unwrap_or_default().errands;
+        mark_sealed_before(&mut list);
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
         let restored = plan_w.restored.as_ref();
@@ -2585,7 +2622,9 @@ impl ErrandStore {
             let outcome = if status == CANCELLED { "not_done" } else { "failed" };
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
-        list.iter_mut().for_each(Errand::seal_if_over);
+        for e in list.iter_mut() {
+            e.seal_if_over();
+        }
         let n = list.len();
         if self.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
@@ -2616,145 +2655,6 @@ impl ErrandStore {
 
     fn question_notifier(&self) -> Option<QuestionNotifier> {
         self.question_notifier.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// What translates the AI's questions into the language the owner reads:
-    /// the summary's service. Set once at start-up; without one the owner
-    /// reads them as the AI wrote them.
-    pub fn set_translator(&self, t: Translator) {
-        *self.translator.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
-    }
-
-    fn translator(&self) -> Option<Translator> {
-        self.translator.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// The owner's typed words in the language of the call (`call`: the script
-    /// language). Already in that language, or no translation within
-    /// [`REPLY_TRANSLATE_WAIT`]: the words as typed. A picked choice does not come
-    /// here — that path keeps the choice the AI wrote. A translation that
-    /// differs, when the original has a number, a proper noun or an address,
-    /// keeps the original beside it so a company name, floor or street is not
-    /// left only as the machine rendered it.
-    fn to_call_language(&self, text: &str, call: Lang) -> String {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || already_in_call_language(trimmed, call) {
-            return text.to_string();
-        }
-        let Some(translate) = self.translator() else {
-            return text.to_string();
-        };
-        let spoken = wait_translation(translate, vec![trimmed.to_string()], call).unwrap_or_else(|| text.to_string());
-        with_source_reference(&spoken, trimmed)
-    }
-
-    /// The translation of question `qid` of errand `id` came (`found`: one
-    /// entry per text asked, the question first, then its choices; `None`
-    /// keeps that one as written): the owner reads it from now on — on the
-    /// web console, in the errand's record and, while it still waits for
-    /// them (`left` of its time), once more in the chats. The words as the
-    /// AI wrote them are kept beside it, at the same length as asked (`max`).
-    #[allow(clippy::too_many_arguments)]
-    fn translated(self: &Arc<Self>, id: &str, qid: &str, who: &str, asked: &[String], found: &[Option<String>], left: Duration, max: usize) -> bool {
-        let Some(text) = found.first().cloned().flatten().map(|t| one_line(&t, max)).filter(|t| !t.is_empty()) else {
-            return false;
-        };
-        let original = asked.first().cloned().unwrap_or_default();
-        let original_options: Vec<String> = asked.iter().skip(1).cloned().collect();
-        let options: Vec<String> = original_options
-            .iter()
-            .enumerate()
-            .map(|(k, o)| {
-                found
-                    .get(k + 1)
-                    .cloned()
-                    .flatten()
-                    .map(|t| choice_text(&t))
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| o.clone())
-            })
-            .collect();
-        let (waiting, update_chats) = {
-            let mut all = self.live();
-            match all.get_mut(id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
-                Some(p) => {
-                    p.text = text.clone();
-                    p.options = options.clone();
-                    p.original = original.clone();
-                    (true, p.update_chats)
-                }
-                None => (false, false),
-            }
-        };
-        self.update(id, |e| {
-            if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
-                q.text = text.clone();
-                q.options = options.clone();
-                q.original = original.clone();
-                q.original_options = original_options.clone();
-            }
-        });
-        self.persist_later();
-        let resent = update_chats
-            && !left.is_zero()
-            && self.question_hook().is_some_and(|h| {
-                h(&OwnerQuestion {
-                    errand_id: id.to_string(),
-                    question_id: qid.to_string(),
-                    who: who.to_string(),
-                    text,
-                    options,
-                    original,
-                    untranslated: false,
-                    wait: left,
-                })
-            });
-        info!(errand = id, question = qid, waiting, resent, "errand question translated for the owner");
-        true
-    }
-
-    /// Question `qid` stayed as the AI asked it: the translation failed, timed
-    /// out, or there was no service. The pending card and the record say so,
-    /// and the chats hear it once more — unless they were already told (no
-    /// service is known before the first push).
-    fn left_untranslated(self: &Arc<Self>, id: &str, qid: &str, who: &str, question: &str, options: &[String], left: Duration) {
-        let tell = {
-            let mut all = self.live();
-            match all.get_mut(id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
-                Some(p) => {
-                    let fresh = !p.untranslated;
-                    p.untranslated = true;
-                    p.update_chats && fresh && p.answer.is_some()
-                }
-                None => false,
-            }
-        };
-        let mut changed = false;
-        self.update(id, |e| {
-            if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
-                if !q.untranslated {
-                    q.untranslated = true;
-                    changed = true;
-                }
-            }
-        });
-        if changed {
-            self.persist_later();
-        }
-        if tell && !left.is_zero() {
-            if let Some(h) = self.question_hook() {
-                h(&OwnerQuestion {
-                    errand_id: id.to_string(),
-                    question_id: qid.to_string(),
-                    who: who.to_string(),
-                    text: question.to_string(),
-                    options: options.to_vec(),
-                    original: String::new(),
-                    untranslated: true,
-                    wait: left,
-                });
-            }
-        }
     }
 
     pub fn get(&self, id: &str) -> Option<Errand> {
@@ -2908,7 +2808,7 @@ impl ErrandStore {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id)?;
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -2918,9 +2818,47 @@ impl ErrandStore {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id && !e.is_final())?;
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
+    }
+
+    /// [Errand::seal_if_over], the checklist as it was held for its call's end.
+    fn seal(&self, e: &mut Errand) {
+        if let Some(before) = e.seal_if_over() {
+            self.hold_mask(e, before);
+        }
+    }
+
+    /// Keeps `before`, errand `e`'s checklist from before its seal, in memory
+    /// only: a cancel, a failure or a delete can come before its call's end,
+    /// and what that end sends a model is still masked with the values it
+    /// cleared (plan §14.0). Released at the call's end ([release_mask]);
+    /// one never released goes after [HELD_FOR] or when [HELD_MAX] are held.
+    /// One that never had a call (cancelled or failed before its session
+    /// took its script) has no call's end to wait for: nothing is held.
+    fn hold_mask(&self, e: &Errand, before: checklist::Checklist) {
+        let records: Vec<String> = std::iter::once(e.record_id.clone()).chain(e.history.iter().map(|a| a.record_id.clone())).filter(|r| !r.is_empty()).collect();
+        if records.is_empty() {
+            return;
+        }
+        let mut held = self.held.lock().unwrap_or_else(|x| x.into_inner());
+        held.retain(|h| h.errand != e.id && h.at.elapsed() < HELD_FOR);
+        if held.len() >= HELD_MAX {
+            held.remove(0);
+        }
+        held.push(HeldMask { errand: e.id.clone(), records, checklist: before, at: std::time::Instant::now() });
+    }
+
+    /// The checklist held for errand `id`'s call's end, else for the errand
+    /// whose try was call record `record_id` ([Self::hold_mask]).
+    fn held_mask(&self, id: Option<&str>, record_id: &str) -> Option<checklist::Checklist> {
+        let mut held = self.held.lock().unwrap_or_else(|x| x.into_inner());
+        held.retain(|h| h.at.elapsed() < HELD_FOR);
+        held.iter()
+            .rev()
+            .find(|h| id.is_some_and(|id| h.errand == id) || (!record_id.is_empty() && h.records.iter().any(|r| r == record_id)))
+            .map(|h| h.checklist.clone())
     }
 
     /// [`Self::update`] only when `when` holds for the errand as it is (checked
@@ -2932,14 +2870,26 @@ impl ErrandStore {
             return None;
         }
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
     }
 
+    /// Mark `id` finished, which clears a checklist's private values (tests).
+    #[cfg(test)]
+    pub(crate) fn testing_finish(&self, id: &str) {
+        self.update(id, |e| e.status = DONE.to_string());
+    }
+
+    /// Drop `id` (tests: the record was cleared or pushed out).
+    #[cfg(test)]
+    pub(crate) fn testing_remove(&self, id: &str) {
+        self.remove(id);
+    }
+
     /// Add an errand as it is, no checks (tests set up their errands so).
     #[cfg(test)]
-    fn insert(&self, e: Errand) {
+    pub(crate) fn insert(&self, e: Errand) {
         let mut list = self.guard();
         list.push(e);
         self.trim(&mut list);
@@ -3200,13 +3150,6 @@ pub type QuestionHook = Arc<dyn Fn(&OwnerQuestion) -> bool + Send + Sync>;
 /// Reports the first successful send while the other channels can finish.
 pub type QuestionNotification = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 pub type QuestionNotifier = Arc<dyn Fn(OwnerQuestion, oneshot::Sender<()>) -> QuestionNotification + Send + Sync>;
-
-/// Translates texts into a language: one entry per text (`None`: left as it
-/// is), or None when nothing came back ([ErrandStore::set_translator]).
-pub type Translator = Arc<dyn Fn(Vec<String>, Lang) -> Translation + Send + Sync>;
-
-/// What a [Translator] gives back.
-pub type Translation = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<Option<String>>>> + Send>>;
 
 /// What an errand's Live session reports to, and takes from, the errand.
 pub struct CallHooks {
@@ -3574,6 +3517,15 @@ impl CallHooks {
         self.checklist_read_if_free("their turn", checklist::on_their_turn);
         let c = self.store.get(&self.errand_id)?.checklist.filter(|c| c.attempt == attempt)?;
         checklist::status_note(&c)
+    }
+
+    /// `text` (the call so far, an instruction of the owner's) as a fresh
+    /// session of this call reads it again after the connection switched:
+    /// without the owner's private values, which are said once (plan §14.0);
+    /// asked again, the AI gets one from the checklist. None when they are
+    /// not known any more: nothing of it goes.
+    pub fn for_history(&self, text: &str) -> Option<String> {
+        for_models(&self.store, Some(&self.errand_id), "", false, text)
     }
 
     /// The owner as this call's notes name them, and what the AI says when
@@ -4064,17 +4016,17 @@ impl CallHooks {
             })
             .unwrap_or_default();
         // The AI asks in the language of the call (a question in the owner's
-        // language came out aloud on the call): it goes out as asked at once,
-        // and its translation for the owner follows ([`ErrandStore::translated`]).
+        // language came out aloud on the call): it goes out as asked. An
+        // errand sends nothing to a translation service (plan §14.0, scope cut
+        // 2): a question with words not in the owner's language is marked
+        // untranslated; a checklist question is the owner's language around
+        // their words (`quote`, plan §5.4), and its fixed fields and choices.
         let owner_lang = locale::notify_lang();
-        // A checklist question is the owner's language around their words
-        // (`quote`): their words alone decide (plan §5.4).
         let quote = args.get("quote").and_then(Value::as_str).filter(|q| !q.trim().is_empty());
-        // Payment terms: any term not in the owner's language is translated, a short one at the end too (#380 review).
+        // Payment terms: any term not in the owner's language counts, a short one at the end too (#380 review).
         let foreign_term = |q: &str| terms.is_some() && q.split(TERM_ENDS).any(|part| crate::summary::needs_translation(part, owner_lang) || foreign_script(part, owner_lang));
         let translate = crate::summary::needs_translation(&question, owner_lang) || quote.is_some_and(|q| crate::summary::needs_translation(q, owner_lang) || foreign_term(q));
-        // Known before the question goes out: no service means the owner reads it as asked.
-        let no_translator = translate && self.store.translator().is_none();
+        let no_translator = translate;
         let (question, options) = if translate {
             (question, options)
         } else {
@@ -4084,6 +4036,9 @@ impl CallHooks {
         let asked_at = now_stamp();
         // Read before the live lock: elsewhere the list lock is taken before it.
         let who = self.store.get(&self.errand_id).map(|e| e.who().to_string()).unwrap_or_default();
+        // What the chats and notifications carry: without the private values (plan §14.0).
+        let chat_text = for_chat(&self.store, &self.errand_id, &question);
+        let chat_options: Vec<String> = options.iter().map(|o| for_chat(&self.store, &self.errand_id, o)).collect();
         let hook = self.store.question_hook();
         let (owner_question, rx, notification, polled) = {
             let mut all = self.store.live();
@@ -4104,8 +4059,8 @@ impl CallHooks {
                 errand_id: self.errand_id.clone(),
                 question_id: qid.clone(),
                 who: who.clone(),
-                text: question.clone(),
-                options: options.clone(),
+                text: chat_text,
+                options: chat_options,
                 original: String::new(),
                 untranslated: no_translator,
                 wait,
@@ -4171,9 +4126,6 @@ impl CallHooks {
             })
         });
         self.store.persist_later();
-        if translate {
-            self.translate_later(&qid, &who, &question, &options, owner_lang, wait, max);
-        }
         let delivery = notification.map(|(notify, cancelled)| {
             let (sent, delivery) = oneshot::channel();
             crate::call_snap::spawn_in_scope(async move {
@@ -4210,42 +4162,6 @@ impl CallHooks {
             });
         }
         Ok(AskTicket { qid, question, rx, wait, delivery, notified })
-    }
-
-    /// The question `qid` (with its choices) translated into `owner` on a task
-    /// of its own: the call never waits for it. None within [`TRANSLATE_WAIT`],
-    /// the translation fails, or no service: the owner reads it as asked, and
-    /// the pending card and the chats are marked untranslated.
-    /// `max`: the question's length as asked; its translation keeps as much
-    /// (payment terms are not cut, [`TERMS_QUESTION_MAX_CHARS`]).
-    #[allow(clippy::too_many_arguments)]
-    fn translate_later(&self, qid: &str, who: &str, question: &str, options: &[String], owner: Lang, wait: Duration, max: usize) {
-        let Some(translate) = self.store.translator() else {
-            info!(errand = self.errand_id.as_str(), question = qid, "errand question left as asked: no translation service");
-            self.store.left_untranslated(&self.errand_id, qid, who, question, options, wait);
-            return;
-        };
-        let store = self.store.clone();
-        let (id, qid, who) = (self.errand_id.clone(), qid.to_string(), who.to_string());
-        let asked: Vec<String> = std::iter::once(question.to_string()).chain(options.iter().cloned()).collect();
-        let started = Instant::now();
-        crate::call_snap::spawn_in_scope(async move {
-            match tokio::time::timeout(TRANSLATE_WAIT, translate(asked.clone(), owner)).await {
-                Ok(Some(found)) => {
-                    if !store.translated(&id, &qid, &who, &asked, &found, wait.saturating_sub(started.elapsed()), max) {
-                        info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: no translation of it came back");
-                    }
-                }
-                Ok(None) => {
-                    info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation failed");
-                    store.left_untranslated(&id, &qid, &who, &asked[0], &asked[1..], wait.saturating_sub(started.elapsed()));
-                }
-                Err(_) => {
-                    info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation took too long");
-                    store.left_untranslated(&id, &qid, &who, &asked[0], &asked[1..], wait.saturating_sub(started.elapsed()));
-                }
-            }
-        });
     }
 
     #[cfg(test)]
@@ -4341,15 +4257,11 @@ impl CallHooks {
             info!(errand = self.errand_id.as_str(), question = qid.as_str(), "errand question: the answer holds for no payment terms ({void:?})");
             return checklist::void_response(void, &owner, self.as_owner());
         }
-        // A choice the owner picked from the translated ones reaches the AI
-        // as it wrote it. Their own words are translated into the call's
-        // language first. The record above keeps what they typed.
-        let answer = answer.map(|a| {
-            match saved.as_ref().and_then(|e| e.questions.iter().rfind(|q| q.id == qid)).and_then(|q| choice_as_asked(q, &a)) {
-                Some(as_asked) => as_asked,
-                None => self.store.to_call_language(&a, self.script_lang()),
-            }
-        });
+        // A choice the owner picked from translated ones (a record from before
+        // errands stopped translating) reaches the AI as it wrote it. Their
+        // own words go as typed: Live speaks the call's language, and an
+        // errand sends nothing to a translation service (plan §14.0).
+        let answer = answer.map(|a| saved.as_ref().and_then(|e| e.questions.iter().rfind(|q| q.id == qid)).and_then(|q| choice_as_asked(q, &a)).unwrap_or(a));
         // Named in the answer: the model once picked the first of its own
         // choices right after hearing the owner could not answer.
         let asked = question.replace(['«', '»'], "\"");
@@ -4621,70 +4533,6 @@ fn is_digit_char(c: char) -> bool {
     c.is_ascii_digit() || (c.is_numeric() && !c.is_alphabetic())
 }
 
-/// A number, a proper noun or an address: the original has to travel with a
-/// different translation, or a company name, floor or street can be rewritten.
-fn source_worth_keeping(text: &str) -> bool {
-    text.chars().any(is_digit_char) || has_source_mark(text) || has_latin_proper(text)
-}
-
-fn has_source_mark(text: &str) -> bool {
-    let low = text.to_lowercase();
-    SOURCE_MARKS.iter().any(|m| low.contains(&m.to_lowercase()))
-}
-
-/// A capitalized Latin word that is not merely the first word of the line
-/// ("Acme", not "Hello"). Short all-caps words ("OK", "AM") are not names.
-fn has_latin_proper(text: &str) -> bool {
-    let mut word = String::new();
-    let mut first_word = true;
-    let mut saw = false;
-    let mut flush = |word: &str, first_word: bool| {
-        if word.chars().count() < 2 {
-            return;
-        }
-        let upper = word.chars().filter(|c| c.is_ascii_uppercase()).count();
-        let all_upper = word.chars().all(|c| c.is_ascii_uppercase());
-        let initial = word.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-        if upper > 0 && !(first_word && upper == 1 && initial) && !(all_upper && word.len() <= 3) {
-            saw = true;
-        }
-    };
-    for c in text.chars() {
-        if c.is_ascii_alphabetic() {
-            word.push(c);
-        } else {
-            if !word.is_empty() {
-                flush(&word, first_word);
-                word.clear();
-                first_word = false;
-            } else if !c.is_whitespace() {
-                first_word = false;
-            }
-        }
-    }
-    if !word.is_empty() {
-        flush(&word, first_word);
-    }
-    saw
-}
-
-/// `translated (original)` when they differ and the original is worth keeping.
-/// Fits in [`SAY_MAX_CHARS`]: the translation is what gets shortened.
-fn with_source_reference(translated: &str, original: &str) -> String {
-    let translated = translated.trim();
-    let original = original.trim();
-    if translated.is_empty() || translated == original || !source_worth_keeping(original) {
-        return translated.to_string();
-    }
-    let suffix = format!(" ({original})");
-    let room = SAY_MAX_CHARS.saturating_sub(suffix.chars().count());
-    if room == 0 {
-        return original.chars().take(SAY_MAX_CHARS).collect();
-    }
-    let head: String = translated.chars().take(room).collect();
-    format!("{head}{suffix}")
-}
-
 /// Keep a trailing ` (original)` inside `max` characters. Anything else is
 /// left for the caller to clip.
 fn keep_source_within(text: &str, max: usize) -> String {
@@ -4706,31 +4554,6 @@ fn keep_source_within(text: &str, max: usize) -> String {
     }
     let head: String = text[..open].chars().take(room).collect();
     format!("{head}{suffix}")
-}
-
-/// `text` is already in `call`, so it is not sent to the translator. Short
-/// lines are left as they are, the same way a question already in the owner's
-/// language is. [`crate::summary::needs_translation`] knows Chinese, Japanese,
-/// Korean and the Latin languages it has word lists for. A line in the call's
-/// own other script (Arabic, Cyrillic, Thai, Hebrew, Greek, …) is left too,
-/// unless its letters say it is a different language of that script.
-fn already_in_call_language(text: &str, call: Lang) -> bool {
-    if !crate::summary::needs_translation(text, call) {
-        return true;
-    }
-    let script = call_script(call);
-    if matches!(script, Writing::Latin | Writing::Han | Writing::Japanese | Writing::Hangul) {
-        return false;
-    }
-    if !mostly_script(text, script) {
-        return false;
-    }
-    if let Lang::Ext(e) = call {
-        if crate::urgency::other_told_apart(text, e).is_some() {
-            return false;
-        }
-    }
-    true
 }
 
 fn call_script(call: Lang) -> Writing {
@@ -4772,21 +4595,6 @@ fn in_script(c: char, script: Writing) -> bool {
     }
 }
 
-/// Most of `text` is written in `script` (five letters or more, and more than
-/// any other letters). Digits, punctuation and emoji are not letters.
-fn mostly_script(text: &str, script: Writing) -> bool {
-    let mut own = 0usize;
-    let mut other = 0usize;
-    for c in text.chars() {
-        if in_script(c, script) {
-            own += 1;
-        } else if c.is_alphabetic() {
-            other += 1;
-        }
-    }
-    own >= 5 && own > other
-}
-
 /// Where payment terms are cut into terms, each looked at on its own for a
 /// translation ([`foreign_script`]).
 const TERM_ENDS: &[char] = &['，', '。', ',', '.', ';', '；', '!', '！', '?', '？', '、', '\n'];
@@ -4821,49 +4629,6 @@ fn foreign_script(text: &str, owner: Lang) -> bool {
         }
     }
     false
-}
-
-/// What the translator gives back for `asked` into `call`, or None when it
-/// fails, returns nothing, or takes longer than [`REPLY_TRANSLATE_WAIT`]. The reply
-/// itself is not logged.
-///
-/// Waiting blocks the caller for up to that limit. That is safe only on a
-/// multi-thread runtime: `block_in_place` panics on a current-thread one, and
-/// blocking its single worker would also stop the timer, so the wait could
-/// never finish. The call server is multi-thread. Anywhere else the words go
-/// out as typed, the same as a failed translation.
-fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Option<String> {
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
-        return None;
-    };
-    if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
-        info!(lang = call.code(), "errand typed reply left as typed: this runtime cannot wait for a translation");
-        return None;
-    }
-    let fut = async move {
-        match tokio::time::timeout(REPLY_TRANSLATE_WAIT, translate(asked, call)).await {
-            Ok(Some(found)) => {
-                let raw = found.into_iter().next().flatten().unwrap_or_default();
-                let line = one_line(&raw, usize::MAX);
-                if line.is_empty() {
-                    info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
-                    None
-                } else {
-                    Some(line)
-                }
-            }
-            Ok(None) => {
-                info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
-                None
-            }
-            Err(_) => {
-                info!(lang = call.code(), "errand typed reply left as typed: the translation took too long");
-                None
-            }
-        }
-    };
-    tokio::task::block_in_place(|| handle.block_on(fut))
 }
 
 /// The first answer to an `ask_owner` call whose question has reached the
@@ -5256,8 +5021,8 @@ pub fn wrap_up_client_content() -> String {
 }
 
 /// What the owner typed on the web console during the call. A trailing
-/// ` (original)` from [`with_source_reference`] is kept even when the line is
-/// cut to [`SAY_MAX_CHARS`]: the machine translation is what gets shortened.
+/// ` (original)` (a reply from before errands stopped translating) is kept
+/// even when the line is cut to [`SAY_MAX_CHARS`].
 pub fn owner_says_client_content(text: &str, lang: Lang) -> String {
     let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let text = one_line(&keep_source_within(text, SAY_MAX_CHARS), SAY_MAX_CHARS).replace(['«', '»'], "\"");
@@ -5871,7 +5636,7 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         crate::contacts::by_id(&e.contact_id).map(|c| c.note).unwrap_or_default()
     };
     let earlier = match env.store.get(&e.follow_up_of) {
-        Some(prev) if !e.follow_up_of.is_empty() => Some(earlier_of(env.calls, &prev).await),
+        Some(prev) if !e.follow_up_of.is_empty() => Some(earlier_of(env.store, env.calls, &prev).await),
         _ => None,
     };
     let answers: Vec<(String, String)> = e.answers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -6127,16 +5892,23 @@ fn local_ways(e: &Errand, home: &str) -> (String, Vec<&'static str>) {
     (crate::place_habits::call_block_for(&region, &kind, e.identity == "owner"), crate::place_habits::asked_codes(&region, &kind))
 }
 
-async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
+/// What a follow-up's script says of the errand it follows, as a model may
+/// read it ([for_models], [dialogue_for_models]): its task as masked at its
+/// seal, its result as masked then; for one sealed by an earlier build, each
+/// part masked now, and none whose values are gone.
+async fn earlier_of(store: &ErrandStore, calls: &CallStore, prev: &Errand) -> Earlier {
     let r = prev.result.clone().unwrap_or_default();
-    let dialogue = if prev.record_id.is_empty() {
-        String::new()
-    } else {
-        calls.load_notes(&prev.record_id).await.map(|n| n.dialogue).unwrap_or_default()
-    };
+    let notes = if prev.record_id.is_empty() { None } else { calls.load_notes(&prev.record_id).await };
+    let dialogue = notes.and_then(|n| dialogue_for_models(store, &prev.record_id, true, &n)).unwrap_or_default();
     let lines: Vec<&str> = dialogue.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(FOLLOW_UP_LINES)..].join("\n");
-    Earlier { task: prev.task.clone(), summary: r.summary, details: r.details, options: r.options, dialogue: tail }
+    // Sealed by this build: its result was masked with its values then.
+    let sealed_here = !prev.model_task.is_empty();
+    let model = |s: &str| for_models(store, Some(&prev.id), &prev.record_id, true, s);
+    let result = |s: &str| model(s).or_else(|| sealed_here.then(|| s.to_string())).unwrap_or_default();
+    let task = if sealed_here { prev.model_task.clone() } else { model(&prev.task).unwrap_or_default() };
+    let options = r.options.iter().map(|o| result(o)).filter(|o| !o.is_empty()).collect();
+    Earlier { task, summary: result(&r.summary), details: result(&r.details), options, dialogue: tail }
 }
 
 // ---------------------------------------------------------------- the time of the call
@@ -7850,21 +7622,109 @@ fn todo_or_result(lang: Lang, outcome: &str, todo: Option<String>) -> String {
     })
 }
 
+/// What masks the words a model reads of an errand's call ([mask_of]).
+enum Mask {
+    /// No errand here has that call: not one, or one gone with nothing held.
+    NotFound,
+    /// An errand without a checklist: no values of its own to hide.
+    Plain,
+    By(Box<checklist::Checklist>),
+    /// Over, its seal cleared a value, none held: what it hid is not known
+    /// any more. One whose seal cleared nothing still masks with its own.
+    Lost,
+}
+
+/// The checklist that masks errand `id`'s call (else the call record
+/// `record_id` of a try): the errand's own while it is under way; once it
+/// is over, the one held from before its seal ([ErrandStore::hold_mask]).
+fn mask_of(store: &ErrandStore, id: Option<&str>, record_id: &str) -> Mask {
+    let record_id = record_id.trim();
+    let errand = id.and_then(|id| store.get(id)).or_else(|| {
+        (!record_id.is_empty()).then(|| store.all().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
+    });
+    match errand {
+        Some(e) if !e.is_final() => e.checklist.map_or(Mask::Plain, |c| Mask::By(Box::new(c))),
+        found => match (store.held_mask(id, record_id), found) {
+            (Some(c), _) => Mask::By(Box::new(c)),
+            (None, None) => Mask::NotFound,
+            (None, Some(e)) => match e.checklist {
+                None => Mask::Plain,
+                // Its seal cleared a value; not known (never sealed here): when it could have.
+                Some(c) if c.sealed.unwrap_or_else(|| c.items.iter().any(|i| c.private_item(&i.id))) => Mask::Lost,
+                Some(c) => Mask::By(Box::new(c)),
+            },
+        },
+    }
+}
+
 /// The words of errand `id`'s call (else of the errand whose try is call
 /// record `record_id`) as any model may read them: on a checklist, without
 /// the owner's address, birth date, document number, phone number or a
 /// value given only for this errand ([checklist::Checklist::redact_for_model]).
-/// The call's summary, a summary written again later and a calendar
-/// suggestion all read this text. Unchanged without a checklist.
-pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> String {
-    let record_id = record_id.trim();
-    let errand = id.and_then(|id| store.get(id)).or_else(|| {
-        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
-    });
-    match errand.and_then(|e| e.checklist) {
-        Some(c) => c.redact_for_model(text),
-        None => text.to_string(),
+/// The call's summary, a summary written again later, a calendar suggestion,
+/// the chats' questions and a switched connection's history all read this
+/// text. Unchanged without a
+/// checklist, and for a call that is no errand here unless `errand_record`
+/// (the record says it was one). None when the values to hide are no
+/// longer known (plan §14.0: nothing is sent then).
+pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, errand_record: bool, text: &str) -> Option<String> {
+    match mask_of(store, id, record_id) {
+        Mask::By(c) => Some(c.redact_for_model(text)),
+        Mask::Plain => Some(text.to_string()),
+        Mask::NotFound if !errand_record => Some(text.to_string()),
+        Mask::NotFound | Mask::Lost => None,
     }
+}
+
+/// Call record `record_id` was an errand's call: the record says so
+/// (`errand_record`), or an errand here, or one held for its end, has it.
+/// Nothing of such a call goes to a translation service (plan §14.0).
+pub fn errand_call(store: &ErrandStore, record_id: &str, errand_record: bool) -> bool {
+    errand_record || !matches!(mask_of(store, None, record_id), Mask::NotFound)
+}
+
+/// `dialogue` as [for_models] reads it, or empty when that is the same text
+/// (or nothing may be read).
+pub fn model_dialogue(store: &ErrandStore, id: Option<&str>, record_id: &str, dialogue: &str) -> String {
+    for_models(store, id, record_id, true, dialogue).filter(|m| m != dialogue).unwrap_or_default()
+}
+
+/// A call record's dialogue as a model outside may read it (a chat or MCP
+/// lookup, a follow-up's script): the masked copy saved when
+/// the call ended ([crate::calls::CallNotes::model_dialogue]); without one,
+/// masked now when the errand's values are still known ([for_models]).
+/// None: an errand's call whose values are not known any more.
+pub fn dialogue_for_models(store: &ErrandStore, record_id: &str, errand_record: bool, notes: &crate::calls::CallNotes) -> Option<String> {
+    if !notes.model_dialogue.is_empty() {
+        return Some(notes.model_dialogue.clone());
+    }
+    if notes.model_checked {
+        return Some(notes.dialogue.clone());
+    }
+    for_models(store, None, record_id, errand_record, &notes.dialogue)
+}
+
+/// `text` of errand `id`'s question as a chat or a notification outside may
+/// carry it ([for_models]): the owner's record keeps it as asked.
+fn for_chat(store: &ErrandStore, id: &str, text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    // An errand not found has no values of its own here; one over with its
+    // values gone sends a mask.
+    for_models(store, Some(id), "", false, text).unwrap_or_else(|| checklist::MASK.to_string())
+}
+
+/// Choice `i` of question `qid` of errand `id` as the owner's record keeps it:
+/// a chat's button answers by its place, its label may be masked ([for_chat]).
+pub fn question_option(store: &ErrandStore, id: &str, qid: &str, i: usize) -> Option<String> {
+    store.get(id)?.questions.iter().rfind(|q| q.id == qid)?.options.get(i).cloned()
+}
+
+/// The call of errand `id` has ended and its words are masked: the
+/// checklist held for that is let go ([ErrandStore::hold_mask]).
+pub fn release_mask(store: &ErrandStore, id: &str) {
+    store.held.lock().unwrap_or_else(|x| x.into_inner()).retain(|h| h.errand != id);
 }
 
 /// Where errand `id`'s result stands on its checklist: item codes and
@@ -9052,10 +8912,7 @@ pub fn open_question_id(store: &ErrandStore, id: &str) -> Option<String> {
 /// `POST …/{id}/say`: the owner's words to the AI on the call. With a
 /// `question_id`, the answer to that waiting question. Without one, an
 /// instruction, even while a question card is open — the card stays open.
-/// A typed instruction is translated into the call's language before it is
-/// sent; the line they see stays as they typed it. A question that opens
-/// while that translation runs does not drop the instruction and does not
-/// close the card, as long as this call is still the same line. Err:
+/// Either goes to the AI as typed (Live speaks the call's language). Err:
 /// `not_on_call`, `empty_text`, `text_too_long`, `question_closed` (that
 /// question was answered, timed out or is not the one waiting).
 pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>) -> Result<(), &'static str> {
@@ -9081,15 +8938,11 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
         l.line("owner", &text);
         return Ok(());
     }
-    // No question id: an instruction, whether or not a card is open. Bind it
-    // to this call before releasing the lock to translate.
+    // No question id: an instruction, whether or not a card is open. It goes
+    // as typed: Live speaks the call's language, and an errand sends nothing
+    // to a translation service (plan §14.0).
     let line = l.say.clone().ok_or("not_on_call")?;
-    let call = l.script_lang.unwrap_or_else(locale::current);
-    drop(all);
-    let spoken = store.to_call_language(&text, call);
-    let mut all = store.live();
-    let l = all.get_mut(id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|s| s.same_channel(&line))).ok_or("not_on_call")?;
-    line.send(spoken).map_err(|_| "not_on_call")?;
+    line.send(text.clone()).map_err(|_| "not_on_call")?;
     l.line("owner", &text);
     drop(all);
     // The list lock is taken before the live lock elsewhere.
@@ -11053,73 +10906,6 @@ mod tests {
         assert!(matches!(h.checklist_ask(&json!({"question": "可以帶蛋糕嗎？", "item": "other"})), Some(checklist::AskRoute::Legacy)));
     }
 
-    /// plan §5.4: a checklist question is the owner's language around their
-    /// words: their words alone decide the translation (#380 review).
-    #[tokio::test]
-    async fn checklist_ask_hooks_their_words_decide_the_translation() {
-        let owner = locale::notify_lang();
-        let zh = owner.code().starts_with("zh");
-        let (foreign, own) = if zh {
-            ("Deposit is $50, non-refundable within 24 hours", "訂金500元，明天中午以前匯款，當天取消不退")
-        } else {
-            ("訂金500元，明天中午以前匯款，當天取消不退", "A deposit of 50 dollars by noon tomorrow, non-refundable")
-        };
-        for (said, wanted) in [(foreign, 1), (own, 0)] {
-            let rig = Rig::new();
-            let asked = Arc::new(Mutex::new(Vec::new()));
-            rig.store.set_translator(fake_translator(Vec::new(), Duration::ZERO, asked.clone()));
-            rig.store.set_question_hook(Arc::new(|_| true));
-            let h = checklist_call(&rig, "e-ck-tr", checklist_book("2026-12-15T09:00:00+08:00"));
-            checklist_say(&h, true, said);
-            let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "deposit?", "item": "deposit"})) else { panic!("to the owner") };
-            h.ask_send(&args, ASK_WAIT).unwrap();
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert_eq!(asked.lock().unwrap().len(), wanted, "{said}: {args}");
-        }
-    }
-
-    /// #380 review P1: payment terms are translated when any one term is not
-    /// in the owner's language, a short one at their end too; the translation
-    /// keeps the terms whole, at the card's length as asked (not cut at 200).
-    #[tokio::test]
-    async fn checklist_ask_hooks_each_term_decides_the_translation_and_none_is_cut() {
-        let owner = locale::notify_lang();
-        let zh = owner.code().starts_with("zh");
-        let (mixed, own) = if zh {
-            ("訂金500元，明天中午以前匯款，當天取消不退，non-refundable", "訂金500元，明天中午以前匯款，當天取消不退")
-        } else {
-            ("A deposit of 50 dollars by noon tomorrow, 取消不退", "A deposit of 50 dollars by noon tomorrow, non-refundable")
-        };
-        for (said, wanted) in [(mixed, 1), (own, 0)] {
-            let rig = Rig::new();
-            let asked = Arc::new(Mutex::new(Vec::new()));
-            rig.store.set_translator(fake_translator(Vec::new(), Duration::ZERO, asked.clone()));
-            rig.store.set_question_hook(Arc::new(|_| true));
-            let h = checklist_call(&rig, "e-ck-tr2", checklist_book("2026-12-15T09:00:00+08:00"));
-            checklist_say(&h, true, said);
-            let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "deposit?", "item": "deposit"})) else { panic!("to the owner: {said}") };
-            h.ask_send(&args, ASK_WAIT).unwrap();
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert_eq!(asked.lock().unwrap().len(), wanted, "{said}: {args}");
-        }
-        // A translation as long as the card: its terms at the end stay.
-        let rig = Rig::new();
-        rig.store.set_translator(Arc::new(|texts: Vec<String>, _owner: Lang| -> Translation {
-            let out: Vec<Option<String>> = texts.iter().enumerate().map(|(i, _)| (i == 0).then(|| format!("{} REFUND-TERMS-END", "x".repeat(260)))).collect();
-            Box::pin(async move { Some(out) })
-        }));
-        rig.store.set_question_hook(Arc::new(|_| true));
-        let h = checklist_call(&rig, "e-ck-tr3", checklist_book("2026-12-15T09:00:00+08:00"));
-        checklist_say(&h, true, mixed);
-        let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "deposit?", "item": "deposit"})) else { panic!("to the owner") };
-        h.ask_send(&args, ASK_WAIT).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let q = rig.store.get("e-ck-tr3").unwrap().questions[0].clone();
-        eprintln!("CHECKLIST_TRANSLATED chars={} original_chars={}", q.text.chars().count(), q.original.chars().count());
-        assert!(q.text.ends_with("REFUND-TERMS-END") && q.text.chars().count() > QUESTION_MAX_CHARS, "{}", q.text);
-        assert!(!q.original.is_empty());
-    }
-
     /// #380 review P0: the owner answers a deposit question while their
     /// newer words (another amount) are on the line and not read yet: they
     /// are read first, and the answer holds for nothing; the model hears the
@@ -12439,7 +12225,6 @@ mod tests {
         assert!(old.ask_send(&json!({"question": "Still there?"}), wait).is_err());
         assert_eq!(say(&rig.store, id, "Yes", Some(&prior)), Err("question_closed"));
         let _ = old.ask_wait(first).await;
-        rig.store.translated(id, &prior, "", &["Window seat?".into()], &[Some("靠窗嗎？".into())], wait, QUESTION_MAX_CHARS);
         let question = &rig.store.live_view(id, 0).unwrap()["question"];
         assert_eq!(question["text"], "Deposit required?");
         let qid = question["id"].as_str().unwrap();
@@ -15670,286 +15455,6 @@ mod tests {
         assert_eq!(result.options, ["داخل", "خارج"]);
     }
 
-    /// A question asked in the language of the call (Japanese; Korean for an
-    /// owner who reads Japanese), with its choices, and what the translator
-    /// gives back for it in the owner's language.
-    fn call_language_question(owner: Lang) -> (&'static str, [&'static str; 2], &'static str, [&'static str; 2]) {
-        if owner == Lang::Ja {
-            ("7시는 만석이고 7시 반이나 룸(최소 금액 있음)은 가능하대요. 어느 쪽으로 할까요?", ["7시 반", "룸"], "7時は満席で、7時半か個室（最低料金あり）なら大丈夫だそうです。どちらにしますか？", ["7時半", "個室"])
-        } else {
-            ("7時は満席で、7時半か個室（最低料金あり）なら大丈夫だそうです。どちらにしますか？", ["7時半", "個室"], "7 點客滿，7 點半或包廂（有低消）可以，要哪個？", ["7 點半", "包廂"])
-        }
-    }
-
-    /// What a fake translator was asked: the texts, and into which language.
-    type TranslatorLog = Arc<Mutex<Vec<(Vec<String>, Lang)>>>;
-
-    /// A translator that gives back `table`'s entry for each text (None for any
-    /// other), after `delay`, and counts its requests and the language asked.
-    fn fake_translator(table: Vec<(&'static str, &'static str)>, delay: Duration, asked: TranslatorLog) -> Translator {
-        Arc::new(move |texts: Vec<String>, owner: Lang| -> Translation {
-            asked.lock().unwrap().push((texts.clone(), owner));
-            let out: Vec<Option<String>> = texts.iter().map(|t| table.iter().find(|(from, _)| from == t).map(|(_, to)| to.to_string())).collect();
-            Box::pin(async move {
-                tokio::time::sleep(delay).await;
-                Some(out)
-            })
-        })
-    }
-
-    /// The question goes out as the AI asked it (in the language of the call)
-    /// and the AI may say it is asking at once; its translation follows: the
-    /// console, the chats (once more, the words as asked under it) and the
-    /// record show the owner's language, the words as asked kept beside it. A
-    /// translated choice the owner picks reaches the AI as it wrote it, while
-    /// the record and the result read the owner's version.
-    #[tokio::test]
-    async fn a_question_asked_in_the_call_language_reaches_the_owner_translated() {
-        let rig = Rig::new();
-        let hooks = rig.on_call("e-tr-1");
-        let owner = locale::notify_lang();
-        let (q, opts, tq, topts) = call_language_question(owner);
-        assert!(crate::summary::needs_translation(q, owner), "{owner:?}");
-        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = pushed.clone();
-        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
-            log.lock().unwrap().push(q.clone());
-            true
-        }));
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let table = vec![(q, tq), (opts[0], topts[0]), (opts[1], topts[1])];
-        rig.store.set_translator(fake_translator(table, Duration::from_millis(50), asked.clone()));
-
-        let t = hooks.ask_send(&json!({"question": q, "options": opts}), Duration::from_secs(5)).unwrap();
-        assert!(t.reached_owner(), "sent at once: the AI may say it is asking");
-        {
-            let first = pushed.lock().unwrap()[0].clone();
-            assert_eq!((first.text.as_str(), first.options.clone(), first.original.as_str()), (q, vec![opts[0].to_string(), opts[1].to_string()], ""));
-        }
-        let mut v = Value::Null;
-        for _ in 0..200 {
-            v = rig.store.live_view("e-tr-1", 0).unwrap()["question"].clone();
-            if v["text"] == tq {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert_eq!((v["text"].as_str(), v["options"].clone(), v["original"].as_str()), (Some(tq), json!(topts), Some(q)), "{v}");
-        assert_eq!(asked.lock().unwrap().clone(), vec![(vec![q.to_string(), opts[0].to_string(), opts[1].to_string()], owner)]);
-        {
-            let pushes = pushed.lock().unwrap().clone();
-            assert_eq!(pushes.len(), 2, "{pushes:?}");
-            assert_eq!((pushes[1].text.as_str(), pushes[1].original.as_str(), pushes[1].question_id.as_str()), (tq, q, pushes[0].question_id.as_str()));
-            assert_eq!(pushes[1].options, topts.map(String::from).to_vec());
-            assert!(pushes[1].wait > Duration::ZERO && pushes[1].wait <= Duration::from_secs(5), "{:?}", pushes[1].wait);
-        }
-        let saved = rig.store.get("e-tr-1").unwrap().questions[0].clone();
-        assert_eq!((saved.text.as_str(), saved.original.as_str()), (tq, q));
-        assert_eq!((saved.options.clone(), saved.original_options.clone()), (topts.map(String::from).to_vec(), opts.map(String::from).to_vec()));
-
-        let h = hooks.clone();
-        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        assert_eq!(say(&rig.store, "e-tr-1", topts[1], Some("q1")), Ok(()));
-        let r = waiting.await.unwrap();
-        assert_eq!((r["answer"].as_str(), r["owner_available"].as_bool()), (Some(opts[1]), Some(true)), "{r}");
-        let e = rig.store.get("e-tr-1").unwrap();
-        assert_eq!((e.questions[0].answer.as_deref(), e.questions[0].answered_by.as_deref()), (Some(topts[1]), Some("owner")));
-        let input = result_input(&e, "", "tw");
-        assert!(input.contains(&format!("- {tq} -> {}", topts[1])), "{input}");
-        assert!(serde_json::to_value(&e).unwrap()["questions"][0]["original"] == q);
-    }
-
-    /// Two questions of one errand with the same id (an earlier try's and this
-    /// one's): a translation goes to the newest, never to the older one.
-    #[tokio::test]
-    async fn a_translation_goes_to_the_newest_question_of_its_id() {
-        let rig = Rig::new();
-        let older = Question { id: "q1".into(), text: "前の質問".into(), answered_by: Some("owner".into()), ..Default::default() };
-        let newer = Question { id: "q1".into(), text: "7時半でよろしいですか？".into(), ..Default::default() };
-        rig.store.insert(Errand { id: "e-tr-twice".into(), number: "0223456799".into(), task: "訂位".into(), questions: vec![older.clone(), newer], ..Default::default() });
-        let asked = vec!["7時半でよろしいですか？".to_string()];
-        assert!(rig.store.translated("e-tr-twice", "q1", "", &asked, &[Some("7 點半可以嗎？".into())], Duration::ZERO, QUESTION_MAX_CHARS));
-        let qs = rig.store.get("e-tr-twice").unwrap().questions;
-        assert_eq!(qs[0], older);
-        assert_eq!((qs[1].text.as_str(), qs[1].original.as_str()), ("7 點半可以嗎？", "7時半でよろしいですか？"));
-    }
-
-    /// The call never waits for the translation, and without one the owner
-    /// reads the question as asked: the translation fails, takes long (the
-    /// owner answered first: only the record changes, nothing is sent again),
-    /// or the question is already in the owner's language (no request at all).
-    #[tokio::test]
-    async fn a_question_stays_as_asked_without_its_translation_and_the_call_never_waits() {
-        let owner = locale::notify_lang();
-        let (q, opts, tq, topts) = call_language_question(owner);
-        let rig = Rig::new();
-        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = pushed.clone();
-        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
-            log.lock().unwrap().push(q.clone());
-            true
-        }));
-
-        // Nothing comes back.
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        rig.store.set_translator(fake_translator(Vec::new(), Duration::ZERO, asked.clone()));
-        let hooks = rig.on_call("e-tr-none");
-        hooks.ask_send(&json!({"question": q, "options": opts}), Duration::from_secs(5)).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(asked.lock().unwrap().len(), 1);
-        let v = rig.store.live_view("e-tr-none", 0).unwrap()["question"].clone();
-        assert_eq!((v["text"].as_str(), v["original"].as_str()), (Some(q), Some("")), "{v}");
-        let saved = rig.store.get("e-tr-none").unwrap().questions[0].clone();
-        assert_eq!((saved.text.as_str(), saved.original.as_str(), saved.original_options.len()), (q, "", 0));
-        assert_eq!(pushed.lock().unwrap().len(), 1);
-
-        // It takes long: the question is sent at once all the same; the owner
-        // answers before it comes, so it only goes into the record.
-        pushed.lock().unwrap().clear();
-        let table = vec![(q, tq), (opts[0], topts[0]), (opts[1], topts[1])];
-        rig.store.set_translator(fake_translator(table, Duration::from_millis(400), asked.clone()));
-        let hooks = rig.on_call("e-tr-slow");
-        let started = std::time::Instant::now();
-        let t = hooks.ask_send(&json!({"question": q, "options": opts}), Duration::from_secs(5)).unwrap();
-        assert!(t.reached_owner() && started.elapsed() < Duration::from_millis(200), "{:?}", started.elapsed());
-        let h = hooks.clone();
-        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        assert_eq!(say(&rig.store, "e-tr-slow", opts[0], Some("q1")), Ok(()));
-        assert_eq!(waiting.await.unwrap()["answer"], opts[0]);
-        for _ in 0..200 {
-            if rig.store.get("e-tr-slow").unwrap().questions[0].text == tq {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let saved = rig.store.get("e-tr-slow").unwrap().questions[0].clone();
-        assert_eq!((saved.text.as_str(), saved.original.as_str(), saved.answer.as_deref()), (tq, q, Some(opts[0])));
-        assert_eq!(pushed.lock().unwrap().len(), 1, "answered: nothing sent again");
-
-        // Already in the owner's language: no request.
-        let before = asked.lock().unwrap().len();
-        let hooks = rig.on_call("e-tr-same");
-        // The translation the translator gave above is in the owner's language.
-        assert!(!crate::summary::needs_translation(tq, owner), "{owner:?}");
-        hooks.ask_send(&json!({"question": tq}), Duration::from_secs(5)).unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(asked.lock().unwrap().len(), before);
-        let saved = rig.store.get("e-tr-same").unwrap().questions[0].clone();
-        assert_eq!((saved.text.as_str(), saved.original.as_str()), (tq, ""));
-    }
-
-    /// The owner is reading what was said on the call, and is told so, when the
-    /// translation fails, times out, or there is no translation service. The
-    /// words are kept whole: Japanese, Arabic (right to left), Cyrillic, Hangul,
-    /// Latin, Thai (no spaces), and an emoji.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn untranslated_question_is_marked() {
-        let owner = locale::notify_lang();
-        let samples = [
-            ("ja", "個室は追加料金がかかりますが、よろしいですか？"),
-            ("ar", "هل تريدون غرفة خاصة؟ هناك رسوم إضافية على ذلك."),
-            ("ru", "Отдельная комната стоит дополнительно, вас это устроит?"),
-            ("ko", "개인실은 추가 요금이 있는데, 괜찮으시겠어요?"),
-            ("es", "La sala privada tiene un cargo extra, ¿le parece bien?"),
-            ("th", "ห้องส่วนตัวมีค่าใช้จ่ายเพิ่มเติม ต้องการห้องนี้ไหมครับ"),
-            ("emoji", "個室は追加料金がかかりますが、よろしいですか？🙂"),
-        ];
-        let samples: Vec<_> = samples.into_iter().filter(|(_, q)| crate::summary::needs_translation(q, owner)).collect();
-        assert!(samples.len() >= 5, "{owner:?} left {:?}", samples.iter().map(|(n, _)| *n).collect::<Vec<_>>());
-
-        let failing: Translator = Arc::new(|_: Vec<String>, _: Lang| -> Translation { Box::pin(async { None }) });
-        let rig = Rig::new();
-        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = pushed.clone();
-        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
-            log.lock().unwrap().push(q.clone());
-            true
-        }));
-        rig.store.set_translator(failing);
-        for (name, q) in &samples {
-            pushed.lock().unwrap().clear();
-            let id = format!("e-raw-fail-{name}");
-            let hooks = rig.on_call(&id);
-            hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
-            let mut marked = false;
-            for _ in 0..200 {
-                let v = rig.store.live_view(&id, 0).unwrap()["question"].clone();
-                // The marked question is pushed right after it is saved: wait for both.
-                if v["untranslated"] == true && pushed.lock().unwrap().iter().any(|p| p.untranslated) {
-                    assert_eq!(v["text"].as_str(), Some(*q), "{name}");
-                    assert_eq!(v["original"].as_str(), Some(""), "{name}");
-                    marked = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert!(marked, "{name}: not marked after a failed translation");
-            let saved = rig.store.get(&id).unwrap().questions[0].clone();
-            assert!(saved.untranslated && saved.text == *q && saved.original.is_empty(), "{name}: {saved:?}");
-            let pushes = pushed.lock().unwrap().clone();
-            assert!(!pushes.is_empty() && !pushes[0].untranslated, "{name}: the first push is before the failure: {pushes:?}");
-            assert!(pushes.iter().any(|p| p.untranslated && p.text == *q && p.original.is_empty()), "{name}: {pushes:?}");
-        }
-
-        // Timeout: longer than TRANSLATE_WAIT. The words stay as asked.
-        let slow: Translator = Arc::new(|_: Vec<String>, _: Lang| -> Translation {
-            Box::pin(async {
-                tokio::time::sleep(TRANSLATE_WAIT + Duration::from_secs(30)).await;
-                Some(vec![Some("WRONG".into())])
-            })
-        });
-        rig.store.set_translator(slow);
-        pushed.lock().unwrap().clear();
-        let q = samples[0].1;
-        let hooks = rig.on_call("e-raw-slow");
-        let started = std::time::Instant::now();
-        hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
-        let mut marked = false;
-        for _ in 0..400 {
-            if rig.store.live_view("e-raw-slow", 0).unwrap()["question"]["untranslated"] == true {
-                marked = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(marked, "a timed-out translation was not marked");
-        let took = started.elapsed();
-        assert!(took >= TRANSLATE_WAIT && took < TRANSLATE_WAIT + Duration::from_secs(15), "{took:?}");
-        assert_eq!(rig.store.live_view("e-raw-slow", 0).unwrap()["question"]["text"].as_str(), Some(q));
-        assert!(pushed.lock().unwrap().iter().any(|p| p.untranslated && p.text == q));
-
-        // No translation service: known before the first push, so that push already carries the mark.
-        let rig = Rig::new();
-        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = pushed.clone();
-        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
-            log.lock().unwrap().push(q.clone());
-            true
-        }));
-        for (name, q) in samples.iter().take(2) {
-            pushed.lock().unwrap().clear();
-            let id = format!("e-raw-none-{name}");
-            let hooks = rig.on_call(&id);
-            hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            let v = rig.store.live_view(&id, 0).unwrap()["question"].clone();
-            assert_eq!((v["untranslated"].as_bool(), v["text"].as_str()), (Some(true), Some(*q)), "{name}: {v}");
-            let pushes = pushed.lock().unwrap().clone();
-            assert_eq!(pushes.len(), 1, "{name}: a second push would repeat the mark: {pushes:?}");
-            assert!(pushes[0].untranslated && pushes[0].text == *q, "{name}");
-            assert!(rig.store.get(&id).unwrap().questions[0].untranslated, "{name}");
-        }
-
-        // Already in the owner's language: not a failure, not marked.
-        let (_, _, tq, _) = call_language_question(owner);
-        assert!(!crate::summary::needs_translation(tq, owner), "{owner:?}");
-        let hooks = rig.on_call("e-raw-same");
-        hooks.ask_send(&json!({"question": tq}), Duration::from_secs(5)).unwrap();
-        let v = rig.store.live_view("e-raw-same", 0).unwrap()["question"].clone();
-        assert_ne!(v["untranslated"], true);
-        assert!(!rig.store.get("e-raw-same").unwrap().questions[0].untranslated);
-    }
-
     /// An errand already on a call whose script is `lang`.
     fn call_in(rig: &Rig, id: &str, lang: Lang) -> Arc<CallHooks> {
         rig.store.live().entry(id.to_string()).or_default().script_lang = Some(lang);
@@ -15958,114 +15463,352 @@ mod tests {
         hooks
     }
 
-    /// A typed reply is said in the call's language. A line already in that
-    /// language is not sent to the translator. The record keeps what the owner
-    /// typed. Covers the scripts the call may be in: Chinese, Japanese, Korean,
-    /// Latin, Arabic and Hebrew (right to left), Cyrillic, Greek, Devanagari,
-    /// Thai, and a few more that share none of those.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn typed_reply_goes_in_call_language() {
-        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).expect(code));
-        let zh: &'static str = "七點半可以，不用包廂";
-        let en: &'static str = "7:30 is fine, no private room";
-        let cases: Vec<(&str, Lang, &'static str)> = vec![
-            ("ja", Lang::Ja, "7時半で大丈夫です、個室は不要です"),
-            ("ko", Lang::Ko, "일곱 시 반은 괜찮고 개인실은 필요 없습니다"),
-            ("en", Lang::En, "7:30 is fine, no private room needed"),
-            ("es", Lang::Es, "A las siete y media está bien, sin sala privada"),
-            ("de", Lang::De, "Halb acht geht, kein Separee"),
-            ("ar", ext("ar"), "السابعة والنصف مناسبة، ولا حاجة لغرفة خاصة"),
-            ("ru", ext("ru"), "В половине восьмого можно, отдельная комната не нужна"),
-            ("th", ext("th"), "หนึ่งทุ่มครึ่งได้ค่ะ ไม่ต้องมีห้องส่วนตัว"),
-            ("he", ext("he"), "שבע וחצי מתאים, אין צורך בחדר פרטי"),
-            ("el", ext("el"), "Στις εφτάμισι είναι μια χαρά, δεν χρειάζεται ιδιωτικό δωμάτιο"),
-            ("hi", ext("hi"), "साढ़े सात बजे ठीक है, निजी कमरे की जरूरत नहीं"),
-            ("ka", ext("ka"), "შვიდი და ნახევარი გამოდგება, კერძო ოთახი არ არის საჭირო"),
-        ];
-        let rig = Rig::new();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-
-        for (name, lang, translated) in &cases {
-            rig.store.set_translator(fake_translator(vec![(zh, *translated)], Duration::from_millis(20), asked.clone()));
-            let id = format!("e-typed-{name}");
-            let hooks = call_in(&rig, &id, *lang);
-            rig.store.live_view(&id, 0).unwrap();
-            let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
-            assert!(!t.reached_owner(), "{name}: not before the page's poll");
-            assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], "q1", "{name}");
-            let h = hooks.clone();
-            let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-            let before = asked.lock().unwrap().len();
-            assert_eq!(say(&rig.store, &id, zh, Some("q1")), Ok(()));
-            let r = waiting.await.unwrap();
-            assert_eq!(r["answer"].as_str(), Some(*translated), "{name}: {r}");
-            assert_eq!(r["owner_available"].as_bool(), Some(true), "{name}");
-            let saved = rig.store.get(&id).unwrap().questions[0].clone();
-            assert_eq!(saved.answer.as_deref(), Some(zh), "{name}: the record keeps the owner's words");
-            let log = asked.lock().unwrap().clone();
-            assert!(log[before..].iter().any(|(texts, to)| texts == &vec![zh.to_string()] && *to == *lang), "{name}: {log:?}");
+    /// A clinic checklist with made-up private values (the #390 third review).
+    fn clinic_secrets() -> checklist::Checklist {
+        let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = checklist::Checklist::from_spec(&spec);
+        for (id, text) in [("id_number", "TEST-QX-719"), ("birth_date", "1987-03-04"), ("phone", "0900-123-987")] {
+            c.item_mut(id).unwrap().set_owner(checklist::Val { text: text.into(), norm: json!(text) }, "answers");
         }
+        c
+    }
 
-        // English into Japanese, and an emoji that must survive the trip.
-        rig.store.set_translator(fake_translator(
-            vec![(en, "7時半で大丈夫です、個室は不要です"), ("七點半可以，不用包廂👍", "7時半で大丈夫です👍"), (zh, "7時半で大丈夫です、個室は不要です")],
-            Duration::from_millis(20),
-            asked.clone(),
-        ));
-        let hooks = call_in(&rig, "e-typed-from-en", Lang::Ja);
-        rig.store.live_view("e-typed-from-en", 0).unwrap();
-        let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
-        assert!(!t.reached_owner());
-        rig.store.live_view("e-typed-from-en", 0).unwrap();
+    /// #390 third review P1-2: the AI's question goes to the chats and to the
+    /// notifications without the document number, birth date or phone, in its
+    /// text, its words as asked and its choices. The owner's record keeps them.
+    /// On 3a7b202b the chat gets the number and the choice the phone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr3_p1_2_a_question_to_the_chats_and_notifications_hides_private_values() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = pushed.clone();
+        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
+            log.lock().unwrap().push(q.clone());
+            true
+        }));
+        let question = "番号は TEST-QX-719、誕生日は 1987年3月4日でよろしいですか？";
+        let choices = ["はい", "電話 0900-123-987 にかけ直す"];
+
+        let hooks = call_in(&rig, "e-chat-mask", Lang::Ja);
+        rig.store.update("e-chat-mask", |e| e.checklist = Some(clinic_secrets()));
+        hooks.ask_send(&json!({"question": question, "options": choices, "item": "other"}), Duration::from_secs(20)).unwrap();
+
+        // No chat takes it: the owner's notifications do.
+        let noticed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = noticed.clone();
+        rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| false));
+        rig.store.set_question_notifier(Arc::new(move |q: OwnerQuestion, sent: oneshot::Sender<()>| -> QuestionNotification {
+            log.lock().unwrap().push(q);
+            let _ = sent.send(());
+            Box::pin(async {})
+        }));
+        let hooks = call_in(&rig, "e-notice-mask", Lang::Ja);
+        rig.store.update("e-notice-mask", |e| e.checklist = Some(clinic_secrets()));
+        hooks.ask_send(&json!({"question": question, "options": choices, "item": "other"}), Duration::from_secs(20)).unwrap();
+        for _ in 0..100 {
+            if !noticed.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let record = rig.store.get("e-chat-mask").unwrap().questions;
+        locale::set_active(saved);
+
+        let outside: Vec<OwnerQuestion> = pushed.lock().unwrap().iter().chain(noticed.lock().unwrap().iter()).cloned().collect();
+        eprintln!("PRIVTR3 P1-2 outside={:?}", outside.iter().map(|q| (q.text.clone(), q.original.clone(), q.options.clone())).collect::<Vec<_>>());
+        assert!(!pushed.lock().unwrap().is_empty(), "the chat got it");
+        assert!(!noticed.lock().unwrap().is_empty(), "the notification went out");
+        for q in &outside {
+            for text in std::iter::once(&q.text).chain(std::iter::once(&q.original)).chain(q.options.iter()) {
+                for secret in ["TEST-QX-719", "1987年3月4日", "0900-123-987"] {
+                    assert!(!text.contains(secret), "{secret} left for the outside: {text}");
+                }
+            }
+        }
+        let kept = &record[0];
+        assert!(kept.original.contains("TEST-QX-719") || kept.text.contains("TEST-QX-719"), "the owner's record keeps it: {kept:?}");
+    }
+
+    /// Scope cut 2 (plan §14.0, 2026-12-21): an errand call sends nothing to
+    /// a translation service. A question in the call's language reaches the
+    /// owner as the AI asked it, marked untranslated, with no translation
+    /// following; what the owner types, an instruction or an answer, reaches
+    /// the AI as typed. (The store has no translator to call any more; the
+    /// summary service's stand-in in the calls tests sees no request.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr3_scope_an_errand_call_sends_nothing_to_translate() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = pushed.clone();
+        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
+            log.lock().unwrap().push(q.clone());
+            true
+        }));
+        let hooks = call_in(&rig, "e-no-tr", Lang::Ja);
+        rig.store.update("e-no-tr", |e| e.checklist = Some(clinic_secrets()));
+        let mut says = hooks.take_says().unwrap();
+        let typed = "請告訴對方預約電話是0900-123-987，改到八點";
+        assert_eq!(say(&rig.store, "e-no-tr", typed, None), Ok(()));
+        let instruction = says.try_recv().unwrap_or_default();
+        let t = hooks.ask_send(&json!({"question": "個室は追加料金がかかりますが、よろしいですか？", "options": ["はい", "いいえ"]}), Duration::from_secs(5)).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
         let h = hooks.clone();
         let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        assert_eq!(say(&rig.store, "e-typed-from-en", en, Some("q1")), Ok(()));
-        // The original has a clock time, so the translation keeps it beside the Japanese.
-        assert_eq!(waiting.await.unwrap()["answer"].as_str(), Some("7時半で大丈夫です、個室は不要です (7:30 is fine, no private room)"));
+        let answer_typed = "可以，但請用我的電話0900-123-987聯絡";
+        assert_eq!(say(&rig.store, "e-no-tr", answer_typed, Some("q1")), Ok(()));
+        let answer = waiting.await.unwrap();
+        let record = rig.store.get("e-no-tr").unwrap().questions;
+        locale::set_active(saved);
+        let pushes = pushed.lock().unwrap().clone();
+        eprintln!("PRIVTR3 scope instruction={instruction:?} answer={} pushes={}", answer["answer"], pushes.len());
+        assert_eq!(instruction, typed, "the instruction goes to Live as typed");
+        assert_eq!(answer["answer"].as_str(), Some(answer_typed), "the answer goes to Live as typed");
+        assert_eq!(pushes.len(), 1, "no translation follows the question: {pushes:?}");
+        assert!(pushes[0].untranslated && pushes[0].original.is_empty() && pushes[0].text.contains("個室"), "{:?}", pushes[0]);
+        assert!(record[0].untranslated && record[0].original.is_empty(), "{:?}", record[0]);
+    }
 
-        // No question open: the typed sentence is translated, then sent. The
-        // line the owner sees stays as they typed it.
-        let hooks = call_in(&rig, "e-typed-say", Lang::Ja);
-        let mut says = hooks.take_says().unwrap();
-        assert_eq!(say(&rig.store, "e-typed-say", zh, None), Ok(()));
-        assert_eq!(says.try_recv().unwrap(), "7時半で大丈夫です、個室は不要です");
-        assert_eq!(say(&rig.store, "e-typed-say", "七點半可以，不用包廂👍", None), Ok(()));
-        assert_eq!(says.try_recv().unwrap(), "7時半で大丈夫です👍");
-        let lines = rig.store.live_view("e-typed-say", 0).unwrap()["lines"].clone();
-        let owner_lines: Vec<&str> = lines.as_array().unwrap().iter().filter(|l| l["who"] == "owner").map(|l| l["text"].as_str().unwrap()).collect();
-        assert_eq!(owner_lines, vec![zh, "七點半可以，不用包廂👍"]);
-
-        // Already in the call's language: not sent. Same script, including
-        // right to left and scripts written without spaces.
-        let same = [
-            (Lang::Ja, "7時半で大丈夫です、個室は不要です"),
-            (ext("ar"), "الساعة السابعة والنصف مناسبة، والغرفة الخاصة غير ضرورية"),
-            (ext("ru"), "В половине восьмого можно, отдельная комната не нужна"),
-            (ext("th"), "หนึ่งทุ่มครึ่งได้ค่ะ ไม่ต้องมีห้องส่วนตัว"),
-            (ext("he"), "שבע וחצי מתאים, אין צורך בחדר פרטי"),
-            (ext("el"), "Στις εφτάμισι είναι μια χαρά, δεν χρειάζεται ιδιωτικό δωμάτιο"),
-            (ext("hi"), "साढ़े सात बजे ठीक है, निजी कमरे की जरूरत नहीं"),
-            (ext("ka"), "შვიდი და ნახევარი გამოდგება, კერძო ოთახი არ არის საჭირო"),
-            (ext("hy"), "Յոթն անց կեսը լավ է, առանձին սենյակ պետք չէ"),
-            (ext("my"), "ခုနစ်နာရီခွဲရင်ရပါတယ်၊ သီးသန့်ခန်းမလိုပါ"),
-            (ext("lo"), "ເຈັດໂມງເຄິ່ງໄດ້, ບໍ່ຕ້ອງການຫ້ອງສ່ວນຕົວ"),
-            (ext("am"), "ሰባት ተኩል ይሆናል፣ የግል ክፍል አያስፈልግም"),
-        ];
-        for (lang, line) in same {
-            rig.store.live().get_mut("e-typed-say").unwrap().script_lang = Some(lang);
-            let before = asked.lock().unwrap().len();
-            assert_eq!(say(&rig.store, "e-typed-say", line, None), Ok(()), "{lang:?}");
-            assert_eq!(says.try_recv().unwrap(), line, "{lang:?}");
-            assert_eq!(asked.lock().unwrap().len(), before, "{lang:?} was sent to the translator");
+    /// #390 third review P1-3: a follow-up's script quotes the earlier call
+    /// masked (its copy saved at the call's end), and an older record with no
+    /// copy and its values gone is not quoted. On 3a7b202b both scripts carry
+    /// the document number.
+    #[tokio::test]
+    async fn privtr3_p1_3_a_follow_up_script_does_not_quote_the_earlier_calls_private_values() {
+        let mut rig = Rig::new();
+        // Recording on: the earlier call has a record of its own.
+        rig.calls = CallStore::new(rig.root.join("calls-rec"), true, false);
+        let dialogue = "對方：番号は TEST-QX-719、お電話 0900-123-987 ですね。\n接聽：はい、予約は金曜で。";
+        let mut scripts = Vec::new();
+        for (prev, saved_copy) in [("e-prev-copy", true), ("e-prev-old", false)] {
+            let mut call = rig.calls.start("pixel-test", "0223456789", 16000, "active").await.unwrap();
+            call.push_event(ERRAND_EVENT);
+            call.write_uplink(&vec![42u8; 3200]);
+            let call = rig.calls.finalize(call, "ended").await;
+            let mut checklist = clinic_secrets();
+            if !saved_copy {
+                // Sealed by an earlier build, which kept no copy.
+                checklist.seal();
+            }
+            rig.store.insert(Errand {
+                id: prev.into(),
+                record_id: call.id.clone(),
+                number: "0223456789".into(),
+                task: "診所預約".into(),
+                status: if saved_copy { ON_CALL.into() } else { DONE.into() },
+                attempts: 1,
+                checklist: Some(checklist),
+                result: Some(Outcome { outcome: "done".into(), summary: "預約好了".into(), ..Default::default() }),
+                ..Default::default()
+            });
+            let model_dialogue = if saved_copy {
+                rig.store.testing_finish(prev);
+                model_dialogue(&rig.store, Some(prev), &call.id, dialogue)
+            } else {
+                String::new()
+            };
+            rig.calls.save_notes(&call.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), model_dialogue, ..Default::default() }).await.unwrap();
+            let next = Errand {
+                id: format!("{prev}-next"),
+                number: "0223456789".into(),
+                task: "再問一次預約".into(),
+                identity: "assistant".into(),
+                follow_up_of: prev.into(),
+                ..Default::default()
+            };
+            rig.store.insert(next.clone());
+            scripts.push(build_script(&rig.env(vec![]), &next, "tw").await);
         }
+        let _ = std::fs::remove_dir_all(&rig.root);
+        eprintln!("PRIVTR3 P1-3 follow-up quotes: copy={} old={}", scripts[0].contains("予約は金曜"), scripts[1].contains("予約は金曜"));
+        for script in &scripts {
+            for secret in ["TEST-QX-719", "0900-123-987"] {
+                assert!(!script.contains(secret), "{secret} in a follow-up's script");
+            }
+        }
+        assert!(scripts[0].contains("予約は金曜"), "the masked earlier call is still quoted");
+    }
 
-        // The translator was asked and gave nothing back: the words as typed.
-        let before = asked.lock().unwrap().len();
-        rig.store.live().get_mut("e-typed-say").unwrap().script_lang = Some(Lang::Ja);
-        let missed = "改到八點以後再打來，不用包廂";
-        assert_eq!(say(&rig.store, "e-typed-say", missed, None), Ok(()));
-        assert_eq!(says.try_recv().unwrap(), missed);
-        assert!(asked.lock().unwrap().len() > before, "a failed translation was still asked for");
+    /// #390 fourth review P1-1: a follow-up's script quotes the earlier
+    /// errand's task and result without its document number, birth date or
+    /// phone: one over in this build (its call's end done), and one sealed by
+    /// an earlier build that kept its task and result as written. On
+    /// 685a2e2e both scripts carry the task's values, the older one its
+    /// result's too.
+    #[tokio::test]
+    async fn privtr4_p1_1_a_follow_up_script_does_not_quote_the_earlier_task_private_values() {
+        let rig = Rig::new();
+        let secrets = ["SYNTH-ID-77Z", "1989-11-23", "0988-777-666"];
+        let mut scripts = Vec::new();
+        for (prev, older) in [("e-p11-done", false), ("e-p11-old", true)] {
+            let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+            let mut c = checklist::Checklist::from_spec(&spec);
+            for (id, text) in [("id_number", "SYNTH-ID-77Z"), ("birth_date", "1989-11-23"), ("phone", "0988-777-666")] {
+                c.item_mut(id).unwrap().set_owner(checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+            }
+            if older {
+                c.seal();
+            }
+            rig.store.insert(Errand {
+                id: prev.into(),
+                record_id: format!("rec-{prev}"),
+                number: "0223456789".into(),
+                task: "幫我約週五看診，證件號 SYNTH-ID-77Z，生日 1989-11-23，電話 0988-777-666".into(),
+                status: if older { DONE.into() } else { ON_CALL.into() },
+                attempts: 1,
+                checklist: Some(c),
+                result: Some(Outcome {
+                    outcome: "done".into(),
+                    summary: "已用 SYNTH-ID-77Z 約好週五".into(),
+                    details: "對方確認生日 1989-11-23、電話 0988-777-666".into(),
+                    options: vec!["週五 0988-777-666 回電".into(), "週六上午".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            if !older {
+                rig.store.testing_finish(prev);
+                // Its call's summary is written: nothing is held for it any more.
+                release_mask(&rig.store, prev);
+            }
+            let next = Errand {
+                id: format!("{prev}-next"),
+                number: "0223456789".into(),
+                task: "再問一次預約".into(),
+                identity: "assistant".into(),
+                follow_up_of: prev.into(),
+                ..Default::default()
+            };
+            rig.store.insert(next.clone());
+            scripts.push(build_script(&rig.env(vec![]), &next, "tw").await);
+        }
+        let leaked: Vec<String> = scripts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| secrets.iter().filter(|x| s.contains(**x)).map(move |x| format!("{i}:{x}")))
+            .collect();
+        eprintln!("PRIVTR4 P1-1 leaked={leaked:?} task_kept={}", scripts[0].contains("幫我約週五看診"));
+        assert!(leaked.is_empty(), "leaked={leaked:?}");
+        assert!(scripts[0].contains("幫我約週五看診") && scripts[0].contains("週六上午"), "the masked task and result are still quoted");
+    }
+
+    /// #390 fourth review P2-1: clinic.book with only the owner's phone
+    /// given, cancelled before its call's end: its seal clears nothing, so
+    /// its call's words are still masked with the phone, before and after
+    /// the call's end lets go of what was held. On 685a2e2e nothing is held
+    /// and the words are lost (None).
+    #[tokio::test]
+    async fn privtr4_p2_1_a_phone_only_errand_over_still_masks_its_call() {
+        let rig = Rig::new();
+        let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = checklist::Checklist::from_spec(&spec);
+        c.item_mut("phone").unwrap().set_owner(checklist::Val { text: "0988-777-666".into(), norm: json!("0988-777-666") }, "answers");
+        rig.store.insert(Errand {
+            id: "e-p21".into(),
+            record_id: "rec-p21".into(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(c),
+            ..Default::default()
+        });
+        rig.store.update("e-p21", |e| e.status = CANCELLED.into());
+        let text = "對方：電話是0988-777-666對嗎？\n對方：好的，週五見。";
+        let held = rig.store.held.lock().unwrap().iter().filter(|h| h.errand == "e-p21").count();
+        let at_end = for_models(&rig.store, Some("e-p21"), "rec-p21", true, text);
+        release_mask(&rig.store, "e-p21");
+        let later = for_models(&rig.store, None, "rec-p21", true, text);
+        eprintln!("PRIVTR4 P2-1 held_count={held} at_end={at_end:?} later={later:?}");
+        for masked in [&at_end, &later] {
+            let m = masked.as_deref().unwrap_or_default();
+            assert!(!m.is_empty() && !m.contains("777-666") && m.contains("週五見"), "{masked:?}");
+        }
+    }
+
+    /// #390 fourth review P3-2: an errand cancelled or failed before any
+    /// call was placed (no call record) holds nothing for a call's end; one
+    /// with a call does. Its words are still not read unmasked. On 685a2e2e
+    /// the first two are held for 30 minutes.
+    #[tokio::test]
+    async fn privtr4_p3_2_an_errand_over_before_its_call_holds_nothing() {
+        let rig = Rig::new();
+        for (id, record, status) in [("e-p32-cancel", "", CANCELLED), ("e-p32-fail", "", FAILED), ("e-p32-call", "rec-p32", CANCELLED)] {
+            rig.store.insert(Errand {
+                id: id.into(),
+                record_id: record.into(),
+                number: "0223456789".into(),
+                task: "診所預約".into(),
+                status: DIALING.into(),
+                attempts: 1,
+                checklist: Some(clinic_secrets()),
+                ..Default::default()
+            });
+            rig.store.update(id, |e| e.status = status.into());
+        }
+        let held: Vec<String> = rig.store.held.lock().unwrap().iter().filter(|h| h.errand.starts_with("e-p32")).map(|h| h.errand.clone()).collect();
+        let read = for_models(&rig.store, Some("e-p32-cancel"), "", true, "番号は TEST-QX-719");
+        eprintln!("PRIVTR4 P3-2 held={held:?} read={read:?}");
+        assert_eq!(held, ["e-p32-call"]);
+        assert!(read.as_deref().is_none_or(|r| !r.contains("TEST-QX-719")), "{read:?}");
+    }
+
+    /// #390 fourth review P3-1: with no translation service, a question the
+    /// AI asks in another script (Arabic, Cyrillic, Hangul, Latin, Thai, an
+    /// emoji) reaches the owner whole and marked untranslated; one in the
+    /// owner's language is not marked. Payment terms with one term not in
+    /// the owner's language are marked (`foreign_term`), all in it are not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr4_p3_1_a_question_not_in_the_owners_language_is_marked() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let samples = [
+            ("ar", "هل تريدون غرفة خاصة؟ هناك رسوم إضافية على ذلك."),
+            ("ru", "Отдельная комната стоит дополнительно, вас это устроит?"),
+            ("ko", "개인실은 추가 요금이 있는데, 괜찮으시겠어요?"),
+            ("es", "La sala privada tiene un cargo extra, ¿le parece bien?"),
+            ("th", "ห้องส่วนตัวมีค่าใช้จ่ายเพิ่มเติม ต้องการห้องนี้ไหมครับ"),
+            ("emoji", "個室は追加料金がかかりますが、よろしいですか？🙂"),
+            ("same", "包廂要另外加價，這樣可以嗎？"),
+        ];
+        let rig = Rig::new();
+        rig.store.set_question_hook(Arc::new(|_| true));
+        let mut wrong = Vec::new();
+        for (name, q) in samples {
+            let id = format!("e-p31-{name}");
+            let hooks = rig.on_call(&id);
+            hooks.ask_send(&json!({"question": q}), Duration::from_secs(5)).unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let saved_q = rig.store.get(&id).unwrap().questions[0].clone();
+            let marked = name != "same";
+            if saved_q.untranslated != marked || saved_q.text != q || !saved_q.original.is_empty() {
+                wrong.push(format!("{name}: {saved_q:?}"));
+            }
+        }
+        let (mixed, own) = ("訂金500元，明天中午以前匯款，當天取消不退，non-refundable", "訂金500元，明天中午以前匯款，當天取消不退");
+        for (id, said, marked) in [("e-p31-terms-mixed", mixed, true), ("e-p31-terms-own", own, false)] {
+            let h = checklist_call(&rig, id, checklist_book("2026-12-15T09:00:00+08:00"));
+            checklist_say(&h, true, said);
+            let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("to the owner: {said}") };
+            h.ask_send(&args, Duration::from_secs(5)).unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let q = rig.store.get(id).unwrap().questions[0].clone();
+            if q.untranslated != marked {
+                wrong.push(format!("{id}: {q:?}"));
+            }
+        }
+        locale::set_active(saved);
+        eprintln!("PRIVTR4 P3-1 wrong={wrong:?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.
@@ -16096,50 +15839,6 @@ mod tests {
         assert!(clean_text("می\u{200c}گیرم").contains('\u{200c}'));
         assert!(clean_text("👨\u{200d}👩").contains('\u{200d}'));
         assert!(one_line("a\u{200e}b\u{200f}c", 20).contains('\u{200e}') && one_line("a\u{200e}b\u{200f}c", 20).contains('\u{200f}'));
-    }
-
-    /// A translation that rewrites a name, floor or number keeps the original
-    /// beside it, in each of the call languages this gap covers. A line with
-    /// none of those is sent as translated.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn translation_keeps_names_numbers_and_addresses() {
-        // The call language is not the language of the typed line, so it is translated.
-        let cases = [
-            ("zh", Lang::En, "改寄到星辰科技 12F", "Ship to Xingchen, 12th floor"),
-            ("en", Lang::Ja, "Acme Corp, floor 12", "アクメ、12階"),
-            ("ja", Lang::En, "星辰科技の12階へ", "Xingchen, floor 12"),
-            ("es", Lang::Ja, "Acme Corp, piso 12", "Acme, floor 12"),
-            ("ar", Lang::En, "إلى شركة النجم في الطابق 12", "Star Co, floor 12"),
-            ("he", Lang::En, "אל חברה כוכב בקומה 12", "Star Co, floor 12"),
-            ("fa", Lang::En, "به شرکت ستاره\u{200c}ی در طبقه 12", "Star Co, floor 12"),
-            ("hi", Lang::En, "कंपनी को 12 मंजिल पर भेजो", "Send to company floor 12"),
-        ];
-        let rig = Rig::new();
-        for (name, lang, original, translated) in cases {
-            let asked = Arc::new(Mutex::new(Vec::new()));
-            rig.store.set_translator(fake_translator(vec![(original, translated)], Duration::from_millis(20), asked.clone()));
-            let id = format!("e-src-{name}");
-            let hooks = call_in(&rig, &id, lang);
-            let mut says = hooks.take_says().unwrap();
-            assert_eq!(say(&rig.store, &id, original, None), Ok(()), "{name}");
-            let spoken = says.try_recv().unwrap();
-            assert!(spoken.starts_with(translated), "{name}: {spoken}");
-            assert!(spoken.contains(original), "{name}: original missing: {spoken}");
-            assert!(spoken.contains('\u{200c}') || !original.contains('\u{200c}'), "{name}");
-            let note = owner_says_client_content(&spoken, lang);
-            assert!(note.contains(original), "{name}: {note}");
-            let input = result_input(&rig.store.get(&id).unwrap(), "", "tw");
-            assert!(input.contains(original), "{name}: {input}");
-            assert!(input.contains("owner's own words to the AI") && input.contains("not anything the other side said"), "{name}");
-        }
-        // No number, name or address: the translation alone.
-        let plain = "請再問時間";
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        rig.store.set_translator(fake_translator(vec![(plain, "ask the time again")], Duration::from_millis(10), asked));
-        let hooks = call_in(&rig, "e-src-plain", Lang::Ja);
-        let mut says = hooks.take_says().unwrap();
-        assert_eq!(say(&rig.store, "e-src-plain", plain, None), Ok(()));
-        assert_eq!(says.try_recv().unwrap(), "ask the time again");
     }
 
     /// Owner mid-call instructions are labeled as the owner's, and a detail
@@ -16258,101 +15957,12 @@ mod tests {
         );
     }
 
-    /// The translation takes longer than [`REPLY_TRANSLATE_WAIT`], or fails: the
-    /// words go out as typed. The wait is the helper's, on both paths.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn typed_reply_falls_back_on_timeout() {
-        let zh = "七點半可以，不用包廂";
-        let ar = "السابعة والنصف مناسبة، ولا حاجة لغرفة خاصة";
-        let rig = Rig::new();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        rig.store.set_translator(fake_translator(
-            vec![(zh, "WRONG"), (ar, "WRONG")],
-            TRANSLATE_WAIT + Duration::from_secs(30),
-            asked.clone(),
-        ));
-
-        let hooks = call_in(&rig, "e-slow", Lang::Ja);
-        rig.store.live_view("e-slow", 0).unwrap();
-        let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
-        let h = hooks.clone();
-        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        let started = std::time::Instant::now();
-        assert_eq!(say(&rig.store, "e-slow", zh, Some("q1")), Ok(()));
-        let r = waiting.await.unwrap();
-        assert!(started.elapsed() < REPLY_TRANSLATE_WAIT + Duration::from_secs(3), "{:?}", started.elapsed());
-        assert_eq!(r["answer"].as_str(), Some(zh), "{r}");
-        assert_eq!(rig.store.get("e-slow").unwrap().questions[0].answer.as_deref(), Some(zh));
-        assert!(asked.lock().unwrap().iter().any(|(texts, lang)| texts == &vec![zh.to_string()] && *lang == Lang::Ja));
-
-        // Right to left, and the path with no question open.
-        let hooks = call_in(&rig, "e-slow-say", Lang::Ja);
-        let mut says = hooks.take_says().unwrap();
-        let started = std::time::Instant::now();
-        assert_eq!(say(&rig.store, "e-slow-say", ar, None), Ok(()));
-        assert!(started.elapsed() < REPLY_TRANSLATE_WAIT + Duration::from_secs(3), "{:?}", started.elapsed());
-        assert_eq!(says.try_recv().unwrap(), ar);
-        let owner = rig.store.live_view("e-slow-say", 0).unwrap()["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|l| l["who"] == "owner")
-            .unwrap()
-            .clone();
-        assert_eq!(owner["text"].as_str(), Some(ar));
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn errand_translation_cannot_answer_a_later_question_or_reach_a_redial() {
-        for redial in [false, true] {
-            let rig = Rig::new();
-            let id = "delayed-message";
-            let hooks = call_in(&rig, id, Lang::Ja);
-            rig.store.live_view(id, 0).unwrap();
-            let release = Arc::new(tokio::sync::Notify::new());
-            let gate = release.clone();
-            let (started, mut ready) = mpsc::unbounded_channel();
-            rig.store.set_translator(Arc::new(move |_, _| {
-                let wait = gate.clone();
-                let _ = started.send(());
-                Box::pin(async move {
-                    wait.notified().await;
-                    Some(vec![Some("もう一度聞いてください".into())])
-                })
-            }));
-            let store = rig.store.clone();
-            let reply = tokio::spawn(async move { say(&store, id, "請再問清楚時間和日期", None) });
-            tokio::time::timeout(Duration::from_secs(3), ready.recv()).await.unwrap().unwrap();
-            if redial {
-                rig.store.end_live(id);
-                let next = rig.store.attach_call(id, "");
-                let mut says = next.take_says().unwrap();
-                release.notify_one();
-                assert_eq!(reply.await.unwrap(), Err("not_on_call"));
-                assert!(says.try_recv().is_err());
-            } else {
-                let mut says = hooks.take_says().unwrap();
-                let t = hooks.ask_send(&json!({"question": "需要包廂嗎？"}), Duration::from_secs(5)).unwrap();
-                release.notify_one();
-                // A question that opens while the instruction is translated does
-                // not eat it and does not close the card.
-                assert_eq!(reply.await.unwrap(), Ok(()));
-                assert!(hooks.question_open());
-                assert_eq!(says.try_recv().unwrap(), "もう一度聞いてください");
-                assert!(rig.store.get(id).unwrap().questions[0].answer.is_none());
-                assert_eq!(say(&rig.store, id, "いいえ", Some("q1")), Ok(()));
-                assert_eq!(hooks.ask_wait(t).await["answer"], "いいえ");
-            }
-        }
-    }
-
     /// A picked choice still reaches the AI as it wrote it, in any script, and
     /// is not sent to the translator. The record keeps the choice the owner saw.
     #[tokio::test]
     async fn option_reply_unchanged() {
         let picks = [("包廂", "個室"), ("לא", "いいえ"), ("หนึ่งทุ่มครึ่ง", "7時半"), ("لا، شكراً", "結構です")];
         let rig = Rig::new();
-        let asked = Arc::new(Mutex::new(Vec::new()));
         for (i, (seen, as_asked)) in picks.iter().enumerate() {
             let id = format!("e-opt-{i}");
             let hooks = call_in(&rig, &id, Lang::Ja);
@@ -16367,47 +15977,13 @@ mod tests {
                 q.options = vec![(*seen).to_string()];
                 q.original_options = vec![(*as_asked).to_string()];
             });
-            rig.store.set_translator(fake_translator(vec![(*seen, "WRONG")], Duration::ZERO, asked.clone()));
             let h = hooks.clone();
             let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-            let before = asked.lock().unwrap().len();
             assert_eq!(say(&rig.store, &id, seen, Some("q1")), Ok(()), "{seen}");
             let r = waiting.await.unwrap();
             assert_eq!(r["answer"].as_str(), Some(*as_asked), "{seen}: {r}");
             assert_eq!(rig.store.get(&id).unwrap().questions[0].answer.as_deref(), Some(*seen), "{seen}");
-            assert_eq!(asked.lock().unwrap().len(), before, "{seen} was sent to the translator");
         }
-    }
-
-    /// A current-thread runtime cannot wait for a translation (`block_in_place`
-    /// panics there, and blocking its one worker would stall the timer). The
-    /// words go out as typed, on both paths, and nothing panics. The default
-    /// `#[tokio::test]` is that runtime.
-    #[tokio::test]
-    async fn typed_reply_on_a_current_thread_runtime_is_left_as_typed() {
-        let zh = "七點半可以，不用包廂";
-        let rig = Rig::new();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        rig.store.set_translator(fake_translator(vec![(zh, "WRONG")], Duration::from_secs(30), asked.clone()));
-
-        let hooks = call_in(&rig, "e-ct-say", Lang::Ja);
-        let mut says = hooks.take_says().unwrap();
-        assert_eq!(say(&rig.store, "e-ct-say", zh, None), Ok(()));
-        assert_eq!(says.try_recv().unwrap(), zh);
-        assert!(asked.lock().unwrap().is_empty(), "a current-thread runtime must not start the wait");
-
-        let hooks = call_in(&rig, "e-ct-ask", Lang::Ja);
-        rig.store.live_view("e-ct-ask", 0).unwrap();
-        let t = hooks.ask_send(&json!({"question": "要包廂還是大廳？"}), Duration::from_secs(5)).unwrap();
-        assert!(!t.reached_owner());
-        rig.store.live_view("e-ct-ask", 0).unwrap();
-        let h = hooks.clone();
-        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        assert_eq!(say(&rig.store, "e-ct-ask", zh, Some("q1")), Ok(()));
-        let r = waiting.await.unwrap();
-        assert_eq!(r["answer"].as_str(), Some(zh), "{r}");
-        assert_eq!(rig.store.get("e-ct-ask").unwrap().questions[0].answer.as_deref(), Some(zh));
-        assert!(asked.lock().unwrap().is_empty(), "ask_wait must not start the wait either");
     }
 
     /// Asking the owner takes no branch by Live model: `ask_owner` is declared

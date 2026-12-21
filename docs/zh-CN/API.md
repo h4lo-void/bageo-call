@@ -87,16 +87,17 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/list` | 通话清单。可筛 `status`、`serial`、`caller`、`q`、`has_voicemail`、`has_transcript`，分页用 `limit`、`offset`。不带 `limit` 就是整份。回 `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`。 |
 | GET | `/calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`。 |
 | GET | `/calls/api/live` | `{ok, count, calls, contacts_by_number, control_idle_clients, control_idle_serials, normal_mode_serials}`。`contacts_by_number` 是来电者为联系人时的名字。 |
-| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。没有这笔回 `not_found`。 |
+| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。`notes` 是通话原文，给模型用的遮罩版不回传。没有这笔回 `not_found`。 |
 | DELETE | `/calls/api/call/{id}` | 删除已结束的一笔。还在进行回 409 `call_in_progress`。回 `{ok, id, tasks_deleted}`。 |
 | POST | `/calls/api/calls/clear` | 清空已结束的记录。回 `{ok, deleted, tasks_deleted}`。 |
 | GET | `/calls/api/export.csv` | 导出 CSV。查询参数同 `list`。 |
 | GET | `/calls/api/call/{id}/event.ics` | 这一笔的日历文件。没有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再带 `typology`。错的回 `invalid_verdict` 或 `invalid_typology`。 |
 | POST | `/calls/api/call/{id}/label-dismiss` | 关掉这一通的短标签。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。较轻的关掉就保持关掉；后来判成诈骗再出现一次。现在没有标签回 `not_live`。 |
-| GET、POST | `/calls/api/call/{id}/translate` | 读或产生逐字稿翻译。 |
+| GET | `/calls/api/call/{id}/translate` | 读还没翻的逐字稿行。不送模型。 |
+| POST | `/calls/api/call/{id}/translate` | 产生逐字稿翻译。空 body 或 `{}` 由摘要服务翻；代打的通话一律不送，回 409 `errand_no_service`（请在手机上翻，或看原文）。`{"lines":[{"i","text"}]}` 存手机自己翻好的，代打也可以，不经过模型。没有要翻的回 `source: "none"`；摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/call/{id}/live` | 这一笔的即时内容。 |
-| POST | `/calls/api/call/{id}/live/translate` | 即时翻译。 |
+| POST | `/calls/api/call/{id}/live/translate` | 由摘要服务即时翻译。Body `{"lines":[{"i","text"}]}`。代打的通话不送，回 409 `errand_no_service`：手机自己翻，不能翻就显示原文。摘要服务失败回 503 `translate_unavailable`。 |
 | GET | `/calls/api/audio/{id}` | 整通录音。新的是 FLAC，旧的是 WAV。没有回 404 `no_audio`。 |
 | GET | `/calls/api/audio/{id}/listen` | 听的那一轨（AI 说话时对方音量会压低）。 |
 | GET | `/calls/api/audio/{id}/tts` | 只有 AI 的声音。 |
@@ -254,7 +255,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | POST | `/calls/api/errands/{id}/schedule` | 改拨出时间。Body `{scheduled_at}`，可另带 `serial`、`sub_id` 换手机与 SIM、`abroad_ok`。不是排定时间的代打回 `not_scheduled`。 |
 | POST | `/calls/api/errands/{id}/retry` | 再打一次。 |
 | GET | `/calls/api/errands/{id}/live` | 通话中的即时内容。`?after=` 带上次拿到的最后一句的序号，只回之后的。回 `{status, lines, question, watching}`。 |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成这通电话的语言，再由 AI 用自己的话转述。翻不出来就照你打的。 |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。照你打的原文交给 AI，由 AI 用这通电话的语言、自己的话转述。不送翻译服务。 |
 
 `call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`（走清单的代打要订的时间在拨号时已经过了：没拨，结果是“要你决定”；没标上午下午的时间要两个都过了才算；用对方所在时区的时间判断，时区不明时用该号码国家最西边的时区）。
 

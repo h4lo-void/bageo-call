@@ -87,16 +87,17 @@ A new password needs at least 8 characters, or the response is 400 `password_too
 | GET | `/calls/api/list` | The call list. Filters: `status`, `serial`, `caller`, `q`, `has_voicemail`, `has_transcript`. Pages with `limit` and `offset`. No `limit` means the whole list. Returns `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`. |
 | GET | `/calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`. |
 | GET | `/calls/api/live` | `{ok, count, calls, contacts_by_number, control_idle_clients, control_idle_serials, normal_mode_serials}`. `contacts_by_number` is the name when the caller is a contact. |
-| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`. Missing records return `not_found`. |
+| GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`. `notes` holds the call as said; the masked copy kept for models is not returned. Missing records return `not_found`. |
 | DELETE | `/calls/api/call/{id}` | Deletes one finished record. A call still in progress returns 409 `call_in_progress`. Returns `{ok, id, tasks_deleted}`. |
 | POST | `/calls/api/calls/clear` | Clears finished records. Returns `{ok, deleted, tasks_deleted}`. |
 | GET | `/calls/api/export.csv` | Exports CSV. The query is the same as `list`. |
 | GET | `/calls/api/call/{id}/event.ics` | The calendar file for this record. No event returns 404 `no_calendar`. |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`. You can also send `typology`. A bad value returns `invalid_verdict` or `invalid_typology`. |
 | POST | `/calls/api/call/{id}/label-dismiss` | Close this call's short scam / sales label. Body `{"tag":"scam"\|"sales"\|"stall_list"}`. A softer label stays closed; scam shows once more. No label now returns `not_live`. |
-| GET, POST | `/calls/api/call/{id}/translate` | Reads or creates a transcript translation. |
+| GET | `/calls/api/call/{id}/translate` | Reads the lines still to translate. It does not send anything to a model. |
+| POST | `/calls/api/call/{id}/translate` | Creates a transcript translation. An empty body or `{}` asks the summary service; an errand's call is never sent there and returns 409 `errand_no_service` (translate it on the phone, or read it as said). `{"lines":[{"i","text"}]}` keeps translations the phone made itself, an errand's too; they are not sent to a model. Nothing left to translate returns `source: "none"`; a failed service returns 503 `translate_unavailable`. |
 | GET | `/calls/api/call/{id}/live` | Live content for this record. |
-| POST | `/calls/api/call/{id}/live/translate` | Live translation. |
+| POST | `/calls/api/call/{id}/live/translate` | Live translation by the summary service. Body `{"lines":[{"i","text"}]}`. An errand's call is not sent and returns 409 `errand_no_service`: the phone translates its lines itself or shows them as said. A failed service returns 503 `translate_unavailable`. |
 | GET | `/calls/api/audio/{id}` | The whole recording. New ones are FLAC; older ones are WAV. Missing audio returns 404 `no_audio`. |
 | GET | `/calls/api/audio/{id}/listen` | The track you listen to (the other person's volume is lowered while the AI is speaking). |
 | GET | `/calls/api/audio/{id}/tts` | Only the AI's voice. |
@@ -254,7 +255,7 @@ Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line
 | POST | `/calls/api/errands/{id}/schedule` | Changes the time to dial. Body `{scheduled_at}`. You can also send `serial` and `sub_id` to change the phone and SIM, and `abroad_ok`. An errand that is not scheduled returns `not_scheduled`. |
 | POST | `/calls/api/errands/{id}/retry` | Calls again. |
 | GET | `/calls/api/errands/{id}/live` | Live content during the call. `?after=` is the sequence number of the last line you already have; only later lines come back. Returns `{status, lines, question, watching}`. |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. It is translated into this call's language first. The AI then says it in its own words. If that fails, it goes out as typed. |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. It goes to the AI as typed, and the AI says it in the call's language in its own words. Nothing is sent to a translation service. |
 
 Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`, `time_passed` (an errand on a checklist whose booked time was already over when it was to dial: not dialed, and the result is "needs your decision"; a time with no morning or evening counts only once both readings are over; the time is read on the clock of the place's zone, and when that zone is not known, on the westernmost clock of the number's country).
 

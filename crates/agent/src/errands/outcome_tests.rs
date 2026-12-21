@@ -608,9 +608,9 @@ async fn checklist_outcome_rv2_summary_and_calendar_read_no_private_value() {
     }
     let input = crate::summary::build_errand_summary_input(60_000, SECOND_DIALOGUE, "", "電話 ＋886 900 123 987");
     let input = crate::summary::add_owner_notes_with_delivery(&input, &[("生日是 1987年3月4日", true)]);
-    let text = for_models(&rig.store, Some("ck-src"), "rec-src", &input);
-    assert_eq!(for_models(&rig.store, None, "rec-src", &input), text, "found by the call record too");
-    assert_eq!(for_models(&rig.store, Some("plain"), "rec-plain", &input), input, "the control: no checklist, the call as said");
+    let text = for_models(&rig.store, Some("ck-src"), "rec-src", true, &input).unwrap();
+    assert_eq!(for_models(&rig.store, None, "rec-src", true, &input), Some(text.clone()), "found by the call record too");
+    assert_eq!(for_models(&rig.store, Some("plain"), "rec-plain", true, &input), Some(input.clone()), "the control: no checklist, the call as said");
     let summary = crate::summary::summarize_full(&rig.http, &rig.eff, "", &text, false, true).await;
     assert!(summary.answered, "{summary:?}");
     let _ = crate::calendar::suggest(&rig.http, &rig.eff, &text).await;

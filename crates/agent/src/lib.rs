@@ -1747,16 +1747,6 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             Box::pin(async move { notify::notify_errand_question(&http, &eff, &question, sent).await })
         }));
     }
-    // The AI asks them in the language of the call; the summary's service
-    // translates them for the owner (the settings as they are at the time).
-    {
-        let (http, settings_store, base) = (http.clone(), settings_store.clone(), calls_state.settings.clone());
-        let translate: errands::Translator = Arc::new(move |texts: Vec<String>, owner: locale::Lang| -> errands::Translation {
-            let (http, eff) = (http.clone(), settings_store.snapshot().effective(&base));
-            Box::pin(async move { summary::translate_texts(&http, &eff, &texts, owner).await })
-        });
-        errand_store.set_translator(translate);
-    }
     // Telegram: every bot that serves a chat is long-polled
     // (control::telegram). The to-do card buttons of the environment's bot
     // come here and are handled as before. No spam-blocklist dependency.
@@ -6616,6 +6606,8 @@ async fn record_whitelist_direct_transfer(
         let notes = calls::CallNotes {
             summary,
             dialogue: String::new(),
+            model_dialogue: String::new(),
+            model_checked: false,
             dialogue_translations: Vec::new(),
             dialogue_unheard: Vec::new(),
             dialogue_starts_ms: Vec::new(),
@@ -6705,6 +6697,8 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
     let notes = calls::CallNotes {
         summary,
         dialogue: String::new(),
+        model_dialogue: String::new(),
+        model_checked: false,
         dialogue_translations: Vec::new(),
         dialogue_unheard: Vec::new(),
         dialogue_starts_ms: Vec::new(),
@@ -9566,7 +9560,11 @@ fn ai_talk_tg_summary_now(
             // written again later and a calendar suggestion. An errand's
             // checklist keeps the owner's private values out of it (plan §14.0).
             if errand_call {
-                errands::for_models(&errand_store, callback_task.as_deref(), &call_id, &input)
+                // Its values no longer known (gone before this end): nothing of it goes out.
+                errands::for_models(&errand_store, callback_task.as_deref(), &call_id, true, &input).unwrap_or_else(|| {
+                    info!("errand call serial={serial} call_id={call_id}: its private values are gone, the summary reads no words");
+                    String::new()
+                })
             } else {
                 input
             }
@@ -9726,10 +9724,19 @@ fn ai_talk_tg_summary_now(
         };
 
         // The web console keeps the details; the notification stays short.
+        // Speaker labels in the owner's language ("Caller: …"). The masked copy
+        // is taken now, before the errand clears its private values (plan §14.0).
+        let dialogue = gemini_live::localize_dialogue(&live_full, locale::notify_lang());
+        let (model_dialogue, model_checked) = match errand_call.then(|| errands::for_models(&errand_store, callback_task.as_deref(), &call_id, true, &dialogue)) {
+            Some(Some(masked)) if masked == dialogue => (String::new(), true),
+            Some(Some(masked)) => (masked, true),
+            _ => (String::new(), false),
+        };
         let notes = calls::CallNotes {
             summary: body.clone(),
-            // Speaker labels in the owner's language ("Caller: …").
-            dialogue: gemini_live::localize_dialogue(&live_full, locale::notify_lang()),
+            dialogue,
+            model_dialogue,
+            model_checked,
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
             dialogue_unheard: unheard,
@@ -9895,6 +9902,8 @@ fn ai_talk_tg_summary_now(
                         warn!("errand call summary: to-do line not saved id={call_id}: {e:#}");
                     }
                 }
+                // Its words are masked and kept: the values held for that go.
+                errands::release_mask(&errand_store, task_id);
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }

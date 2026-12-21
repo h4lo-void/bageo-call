@@ -405,6 +405,13 @@ fn missed(c: &CallRecord) -> bool {
     !in_progress(c) && !c.events.iter().any(|e| e == "active")
 }
 
+/// What a chat or MCP lookup may send ([crate::errands::dialogue_for_models]):
+/// an errand's masked words, none when its values can no longer be masked.
+/// A call that is not an errand is unchanged.
+fn transcript_for_outside(errands: &crate::errands::ErrandStore, rec: &CallRecord, notes: &crate::calls::CallNotes) -> String {
+    crate::errands::dialogue_for_models(errands, &rec.id, crate::errands::is_errand_record(&rec.events), notes).unwrap_or_default()
+}
+
 fn scam(c: &CallRecord) -> bool {
     c.status == "blocked_spam" || c.events.iter().any(|e| e == "persona_stall_spam" || e == "blocked_spam")
 }
@@ -1183,7 +1190,8 @@ impl Controller {
             let (errand, qid) = (parts.next()?, parts.next()?);
             let i: usize = parts.next()?.parse().ok()?;
             let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid);
-            let o = match open.as_ref().and_then(|q| q.options.get(i).cloned()) {
+            // By its place: the label the chat got may have a private value masked.
+            let o = match open.as_ref().and_then(|q| errands::question_option(&self.state.errands, &q.errand, &q.id, i).or_else(|| q.options.get(i).cloned())) {
                 Some(text) => self.answer_with(chat, open, &text),
                 None => Outcome::Closed,
             };
@@ -1691,7 +1699,7 @@ impl Controller {
             .filter(|s| !s.is_empty())
             .or_else(|| rec.summary.clone())
             .unwrap_or_default();
-        let transcript = notes.as_ref().map(|n| clip(n.dialogue.trim(), TRANSCRIPT_MAX_CHARS)).unwrap_or_default();
+        let transcript = notes.as_ref().map(|n| clip(transcript_for_outside(&self.state.errands, &rec, n).trim(), TRANSCRIPT_MAX_CHARS)).unwrap_or_default();
         let link = crate::notify::call_detail_url(&rt.effective(&self.state.settings), &id);
         let line = self.call_line(&rec);
         Outcome::Call {
