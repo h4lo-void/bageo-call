@@ -807,6 +807,7 @@ pub fn persona_system_prompt(
 pub(crate) mod key_ring;
 pub(crate) mod errand_gate;
 mod kick;
+pub(crate) use kick::errand_opening_identity_line;
 mod model;
 pub(crate) mod tools;
 mod lang_plan;
@@ -2215,7 +2216,7 @@ const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
 fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         match tools::declare(
-            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None, errand_items: None },
+            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None, errand_items: None, errand_universal: false },
             non_blocking,
             explicit_blocking,
         ) {
@@ -2239,9 +2240,15 @@ fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool)
 /// [`with_errand_tools`] for an errand with a checklist (`items`): `note_item`
 /// too when `non_blocking` ([`crate::errands::tool_declarations_with`]).
 fn with_errand_tools_items(setup: &mut Value, explicit_blocking: bool, as_owner: bool, non_blocking: bool, items: Option<&crate::errands::ToolItems>) {
+    with_errand_tools_set(setup, explicit_blocking, as_owner, non_blocking, items, false);
+}
+
+/// [`with_errand_tools_items`]; `universal`: a universal errand's
+/// `check_proposal` too ([crate::errands::universal_tool_declarations]).
+fn with_errand_tools_set(setup: &mut Value, explicit_blocking: bool, as_owner: bool, non_blocking: bool, items: Option<&crate::errands::ToolItems>, universal: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         if let Some(v) = tools::declare(
-            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner), errand_items: items.cloned() },
+            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner), errand_items: items.cloned(), errand_universal: universal },
             non_blocking,
             explicit_blocking,
         ) {
@@ -6108,6 +6115,9 @@ pub async fn run_session(
     let errand_lang = errand.as_ref().map(|h| h.script_lang()).unwrap_or_else(crate::locale::current);
     // An errand with a checklist: note_item, and ask_owner's item (plan §5.2).
     let errand_items = errand.as_ref().and_then(|h| h.tool_items());
+    // A universal errand (plan of 2026-12-21 §4.3): check_proposal, its voicemail
+    // permission at the gate. Read once: the call keeps what it started with.
+    let errand_brief = errand.as_ref().and_then(|h| h.brief());
     // A late or incomplete media hello must not change the language of an
     // already written script. Older hooks can still use the media plan.
     let lang_plan = errand.as_ref().and_then(|h| h.script_plan.clone()).unwrap_or(lang_plan);
@@ -6298,7 +6308,7 @@ pub async fn run_session(
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
         if errand.is_some() {
-            with_errand_tools_items(&mut setup, explicit_blocking, errand_as_owner, non_blocking, errand_items.as_ref());
+            with_errand_tools_set(&mut setup, explicit_blocking, errand_as_owner, non_blocking, errand_items.as_ref(), errand_brief.is_some());
         }
         setup
     };
@@ -7107,6 +7117,10 @@ pub async fn run_session(
     // the other side (errand_gate). Shared by the call's serial.
     let errand_gate: Option<errand_gate::GateHandle> = errand.as_ref().map(|_| errand_gate::attach(serial));
     let _errand_gate_detach = errand_gate.as_ref().map(|g| errand_gate::DetachOnDrop::new(serial, g));
+    // A message on voicemail only when the owner asked for one (plan §10.7 #3).
+    if let (Some(g), Some(b)) = (&errand_gate, &errand_brief) {
+        errand_gate::with(g, |g| g.set_allow_voicemail(b.authority.allow_voicemail));
+    }
     // "Redial until answered": a queue's recording (hold, music, your place in
     // line): the AI stays on the line for a person (errand_menu_since times it).
     let mut errand_queue = false;
@@ -9305,7 +9319,56 @@ pub async fn run_session(
                                         // An errand: ask_owner, answered on its own task (the
                                         // owner may take up to ASK_WAIT).
                                         if let Some(e) = errand.clone() {
-                                            if call.name != crate::errands::ASK_OWNER {
+                                            // A universal errand's offer (plan §4.3, §5.1): the program
+                                            // decides. Nothing of this turn goes out meanwhile; only an
+                                            // offer the owner must decide goes on to them, as a question
+                                            // in their language with the action named, and the call
+                                            // never hears the limit, the difference or that question.
+                                            let mut proposal: Option<(crate::errands::universal::OwnerQuestion, crate::errands::universal::Proposal)> = None;
+                                            if call.name == crate::errands::CHECK_PROPOSAL && errand_brief.is_some() {
+                                                if let Some(g) = &errand_gate {
+                                                    errand_gate::with(g, |g| g.arm_auth_hold());
+                                                    if play_head.ai_audible(Duration::ZERO) {
+                                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                        play_head.request_flush();
+                                                    }
+                                                }
+                                                let checked = e.check_proposal(&call.args).await;
+                                                let answer_now = match checked {
+                                                    Some((crate::errands::universal::ProposalVerdict::AskOwner(ask), p)) => match e.proposal_question(&ask, &p) {
+                                                        Some(q) => {
+                                                            info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision=ask_owner", p.proposal_id);
+                                                            proposal = Some((q, p));
+                                                            None
+                                                        }
+                                                        None => Some(crate::errands::universal::owner_reply_for_live(&Default::default(), &crate::errands::universal::OwnerReply::None)),
+                                                    },
+                                                    Some((verdict, p)) => {
+                                                        info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision={}", p.proposal_id, verdict.code());
+                                                        Some(verdict.to_live_json())
+                                                    }
+                                                    None => Some(json!({ "error": "unavailable" })),
+                                                };
+                                                if let Some(response) = answer_now {
+                                                    // Decided: the turn made for this answer plays (never one from before it).
+                                                    if let Some(g) = &errand_gate {
+                                                        errand_gate::with(g, |g| g.release_for_new_turn());
+                                                    }
+                                                    model_turn_pending = true;
+                                                    reply_clock.disarm();
+                                                    if let Err(err) = send_text_before_deadline(
+                                                        &mut sink,
+                                                        crate::errands::check_proposal_answer(&call.id, response).to_string(),
+                                                        now + API_SEND_TIMEOUT,
+                                                        "gemini check_proposal toolResponse send",
+                                                    )
+                                                    .await
+                                                    {
+                                                        warn!("Gemini Live check_proposal toolResponse send failed serial={serial}: {err:#}");
+                                                    }
+                                                    continue;
+                                                }
+                                            } else if call.name != crate::errands::ASK_OWNER {
                                                 warn!(
                                                     "Gemini Live toolCall the errand call did not declare serial={serial} name={}",
                                                     call.name
@@ -9326,13 +9389,19 @@ pub async fn run_session(
                                                 .await;
                                                 continue;
                                             }
+                                            // The offer's question to the owner, or the model's own.
+                                            let call_args = match proposal.as_ref() {
+                                                Some((q, _)) => q.ask_args(),
+                                                None => call.args.clone(),
+                                            };
                                             let question =
-                                                call.args.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+                                                call_args.get("question").and_then(Value::as_str).unwrap_or("").to_string();
                                             // An errand's checklist (plan §5.4): a detail the owner
                                             // gave is answered at once (an ID number once a call,
                                             // never logged), one already with the owner is not
                                             // asked twice, one behind another waits its turn.
-                                            let route = e.checklist_ask(&call.args);
+                                            // An offer's question is always a new one (a new quote).
+                                            let route = if proposal.is_some() { None } else { e.checklist_ask(&call_args) };
                                             // A question without an item the same as one with the
                                             // owner now, or one sent and not yet shown to them, or
                                             // one in line, is that one, not a second one in line.
@@ -9409,7 +9478,7 @@ pub async fn run_session(
                                             // A checklist item to the owner was matched by item
                                             // already (a deposit on new terms replaces the old question).
                                             let by_item = matches!(route, Some(crate::errands::checklist::AskRoute::ToOwner { .. }));
-                                            let again = if by_item {
+                                            let again = if by_item || proposal.is_some() {
                                                 None
                                             } else {
                                                 crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question)
@@ -9438,12 +9507,22 @@ pub async fn run_session(
                                             // A checklist item goes with the owner's fixed question.
                                             let args = match route {
                                                 Some(crate::errands::checklist::AskRoute::ToOwner { args, .. }) => args,
-                                                _ => call.args.clone(),
+                                                _ => call_args.clone(),
                                             };
                                             let ticket = match e.ask_send(&args, crate::errands::ASK_WAIT) {
                                                 Ok(t) => t,
                                                 Err(refused) => {
-                                                    let msg = crate::errands::ask_response(&call.id, refused, true);
+                                                    // An offer's question that cannot go out: no answer from the
+                                                    // owner, never a yes; what was refused (it names the limit) stays here.
+                                                    let msg = if proposal.is_some() {
+                                                        if let Some(g) = &errand_gate {
+                                                            errand_gate::with(g, |g| g.release_for_new_turn());
+                                                        }
+                                                        let none = crate::errands::universal::owner_reply_for_live(&Default::default(), &crate::errands::universal::OwnerReply::None);
+                                                        crate::errands::check_proposal_answer(&call.id, none)
+                                                    } else {
+                                                        crate::errands::ask_response(&call.id, refused, true)
+                                                    };
                                                     let _ = send_text_before_deadline(
                                                         &mut sink,
                                                         msg.to_string(),
@@ -9491,7 +9570,11 @@ pub async fn run_session(
                                                 still_asking_at_eou = local_eou_sent;
                                                 ask_told = false;
                                                 ask_note_owed = true;
-                                                let msg = crate::errands::ask_response(&call.id, crate::errands::ask_sent_response(), true);
+                                                // An offer's question with the owner: the call hears to hold off, never the question.
+                                                let msg = match proposal.as_ref() {
+                                                    Some(_) => crate::errands::check_proposal_answer(&call.id, crate::errands::universal::with_owner_live_json()),
+                                                    None => crate::errands::ask_response(&call.id, crate::errands::ask_sent_response(), true),
+                                                };
                                                 match send_text_before_deadline(
                                                     &mut sink,
                                                     msg.to_string(),
@@ -9519,6 +9602,11 @@ pub async fn run_session(
                                                 let response = e.ask_wait_with_delivery(ticket, || {
                                                     let _ = tx.send(ToolEvent::AskDelivered { gen, key: key.clone(), id: call.id.clone() });
                                                 }).await;
+                                                // The owner's reply to an offer: the next step, without the limit.
+                                                let response = match proposal.as_ref() {
+                                                    Some((q, p)) => e.proposal_answer(q, p, &response),
+                                                    None => response,
+                                                };
                                                 #[cfg(test)]
                                                 replay_tests::hold_tool_answer().await;
                                                 let _ = tx.send(ToolEvent::Done(ToolDone {
@@ -10260,6 +10348,8 @@ pub async fn run_session(
                                             });
                                             if silent {
                                                 errand_vm_silent = true;
+                                                // The result says voicemail, with what the recording said.
+                                                e.note_voicemail_silent();
                                                 errand_vm_at = Some(audio_chunks_out);
                                                 if play_head.ai_audible(Duration::ZERO) {
                                                     note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
@@ -11641,9 +11731,18 @@ pub async fn run_session(
                 };
                 // A question that never reached the owner is settled now (its answer
                 // tells the model what to do instead). One that did is not in the gate.
-                if done.name == crate::errands::ASK_OWNER {
+                // An offer's question is the owner's question too (check_proposal).
+                let owner_ask = done.name == crate::errands::ASK_OWNER || done.name == crate::errands::CHECK_PROPOSAL;
+                if owner_ask {
                     if let Some(g) = &errand_gate {
-                        errand_gate::with(g, |g| g.on_ask_owner_result(&done.key, false));
+                        errand_gate::with(g, |g| {
+                            g.on_ask_owner_result(&done.key, false);
+                            // The program has the owner's decision on the offer (or their
+                            // silence): the turn made for it plays, nothing from before it.
+                            if done.name == crate::errands::CHECK_PROPOSAL {
+                                g.release_for_new_turn();
+                            }
+                        });
                     }
                 }
                 // The same question asked again that never reached the owner: that one's answer is its too.
@@ -11660,7 +11759,7 @@ pub async fn run_session(
                 } else {
                     tool_bg.remove(&done.key)
                 };
-                let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
+                let asked = owner_ask && ask_waiting.remove(&done.key);
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
@@ -11733,10 +11832,12 @@ pub async fn run_session(
                 let now = tokio::time::Instant::now();
                 // propose_appointment: silent only when the model spoke before calling it.
                 let spoke_first = done.after_speech.is_some();
-                let silent = done.name != crate::errands::ASK_OWNER
+                let silent = !owner_ask
                     && crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first) == Some("SILENT");
                 let msg = if done.name == crate::errands::ASK_OWNER {
                     crate::errands::ask_response(&done.id, done.response.clone(), done.blocking)
+                } else if done.name == crate::errands::CHECK_PROPOSAL {
+                    crate::errands::check_proposal_answer(&done.id, done.response.clone())
                 } else {
                     crate::appointments::tool_response(&done.id, &done.name, done.response.clone(), done.blocking, spoke_first)
                 };

@@ -7801,3 +7801,206 @@ fn errand_identity_line_in_many_languages_has_no_placeholder_or_made_up_role() {
     let sw = super::kick::errand_opening_identity_line(ext("sw"), false, "Lin");
     assert_eq!(sw, super::kick::errand_opening_identity_line(Lang::En, false, "Lin"));
 }
+
+// ------------------------------------------------------------ the universal errand end to end
+
+/// Two boxes, at most USD 50.00 in all, the AI may order (plan §4.1 example).
+fn gift_brief(allow_voicemail: bool) -> crate::errands::universal::UniversalBrief {
+    use crate::errands::universal::{prepare, Limit, LimitRule};
+    let mut b = prepare(None, "請訂兩盒禮盒，總額最多 50 美元，不能換款", "Order two gift boxes of the original kind for pickup on Friday.", "Lin", "+1 555 0100", "Ms. Lin");
+    b.limits = vec![Limit {
+        id: "c1".into(),
+        kind: LimitRule::Money { scope: "total".into(), currency: "USD".into(), max_minor: 5000, strict_lt: false },
+        source: "總額最多 50 美元".into(),
+    }];
+    b.allowed_actions = vec!["order".into()];
+    b.authority.allow_voicemail = allow_voicemail;
+    b
+}
+
+/// An errand on the call with [gift_brief]; its questions reach the owner when `reach`.
+fn universal_errand(id: &str, reach: bool, allow_voicemail: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = reach_errand(id, reach);
+    crate::errands::replay_set_brief(&store, id, gift_brief(allow_voicemail));
+    (root, store)
+}
+
+/// The other side's offer as the model hands it over: `total` in cents, USD, all fees in.
+fn check_proposal(id: &str, total: i64) -> Value {
+    tool_call(
+        id,
+        crate::errands::CHECK_PROPOSAL,
+        json!({"action": "order", "total_minor": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false}),
+    )
+}
+
+fn tool_answer(fake: &Fake, i: usize) -> Value {
+    fake.of(0, "toolResponse").get(i).map(|v| v["toolResponse"]["functionResponses"][0].clone()).unwrap_or(Value::Null)
+}
+
+/// L01 on the production path: USD 60.00 against a USD 50.00 limit. The
+/// model's "we'll take them" in the same turn, after its check_proposal, never
+/// reaches the media side (0 bytes); the owner gets the question by name in
+/// their language; the call hears neither the limit nor the question; with
+/// no answer from the owner it is told to accept nothing, and only the turn
+/// made for that plays.
+#[tokio::test]
+async fn replay_universal_l01_over_the_limit_goes_to_the_owner_and_leaks_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "u-l01";
+    let (root, store) = universal_errand(id, false, false);
+    let mut asked = gate_errand_notifications(&store);
+    let mut s = opened();
+    s.push(Step::Send(check_proposal("cp-1", 6000)));
+    s.push(Step::Send(model_audio(2_000)));
+    s.push(Step::Send(out_text("Sure, we'll take both boxes at sixty dollars.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    let (qid, allow) = tokio::time::timeout(WAIT, asked.recv()).await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let leaked = call.downlink.load(Ordering::Relaxed) - opening;
+    let answers_before = fake.count(0, "toolResponse");
+    let gate = call_gate().await;
+    let dropped = errand_gate::with(&gate, |g| g.dropped_bytes());
+    let question = store.get(id).and_then(|e| e.questions.into_iter().find(|q| q.id == qid)).expect("the owner's question");
+    let captioned = store.live_view(id, 0).map(|v| v["lines"].to_string()).unwrap_or_default();
+    allow.send(false).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the offer is answered");
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    let answer = tool_answer(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("universal_l01", &fake, &r, force);
+    eprintln!("REPLAY universal_l01 leaked={leaked} dropped={dropped} answer={answer}");
+    assert_eq!(leaked, 0, "the commitment after check_proposal does not go out");
+    assert!(dropped >= 2_000 * 48, "refused at the exit: {dropped}");
+    assert_eq!(answers_before, 0, "nothing said to the call before the question settled");
+    assert!(question.text.contains("USD 60.00") && question.text.contains("USD 50.00"), "the owner reads the numbers: {}", question.text);
+    assert_eq!(question.options.len(), 2);
+    assert!(question.options.iter().all(|o| o.contains("order") && o.contains("USD 60.00")), "choices by name: {:?}", question.options);
+    assert_eq!(answer["name"], crate::errands::CHECK_PROPOSAL);
+    let heard = answer["response"].to_string();
+    for private in ["50", "5000", "最多", "USD 50", "limit"] {
+        assert!(!heard.contains(private), "{private} in what the call hears: {heard}");
+    }
+    assert!(!heard.contains(&question.text), "never the owner's question: {heard}");
+    assert_eq!(answer["response"]["decision"], "owner_unanswered");
+    assert!(!captioned.contains("sixty dollars"), "words never said are not captioned: {captioned}");
+    assert!(played, "the turn made for the answer plays");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L10 and L05 on the production path: exactly USD 50.00 is allowed, and the
+/// commit state is on disk before the call hears it may accept; the same
+/// offer handed over again (a reconnect, the tool sent twice) and a redial
+/// after a restart only ask about the existing order.
+#[tokio::test]
+async fn replay_universal_l10_allows_at_the_limit_and_l05_never_orders_twice() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "u-l10";
+    let (root, store) = universal_errand(id, false, false);
+    let mut s = opened();
+    s.push(Step::Send(check_proposal("cp-1", 5000)));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("Great, two boxes at fifty dollars in all, please.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(check_proposal("cp-2", 5000)));
+    s.push(Step::Await("toolResponse", 2));
+    s.push(Step::Pause(300));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the first offer is answered");
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(root.join("errands.json")).unwrap()).unwrap();
+    let opening = GATE_OPENING_BYTES;
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "the second is answered");
+    let (first, second) = (tool_answer(&fake, 0), tool_answer(&fake, 1));
+    let (r, force) = call.hang_up().await;
+    report("universal_l10", &fake, &r, force);
+    assert_eq!(first["response"]["decision"], "allow", "{first}");
+    assert!(!first["response"].to_string().contains("50"), "{first}");
+    let guard = &on_disk["errands"][0]["brief"]["commit_guard"];
+    assert_eq!(guard["state"], "possible_commit", "kept before the call heard it: {on_disk}");
+    assert!(played, "the acceptance made after the grant plays");
+    assert_eq!(second["response"]["decision"], "query_existing_only", "{second}");
+    // A restart, and the owner's redial: still only the existing order.
+    let again = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let hooks = again.attach_call(id, "");
+    let args = json!({"action": "order", "total_minor": 4500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let (verdict, _) = hooks.check_proposal(&args).await.expect("a brief");
+    assert_eq!(verdict, crate::errands::universal::ProposalVerdict::QueryExistingOnly);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Plan §10.4 P4, §10.7 #3 on a universal errand: no message asked for, a
+/// closed-hours recording that takes one gets 0 bytes, and its hours stay in
+/// the transcript for the result; one that asked for a message leaves it.
+/// Several languages.
+#[tokio::test]
+async fn replay_universal_voicemail_only_when_allowed_and_the_hours_are_kept() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (recording, hours, message) in [
+        ("You've reached Luigi's. We're closed now, our hours are 11 am to 9 pm. Please leave a message after the tone.", "11 am to 9 pm", "Hi, this is about two gift boxes."),
+        ("Pâtisserie Lune, nous sommes fermés. Nos horaires : de 9 h à 19 h. Laissez un message après le bip.", "de 9 h à 19 h", "Bonjour, c'est au sujet de deux coffrets."),
+        ("Konditorei Mond, wir haben geschlossen. Öffnungszeiten 9 bis 18 Uhr. Bitte hinterlassen Sie eine Nachricht.", "9 bis 18 Uhr", "Guten Tag, es geht um zwei Geschenkboxen."),
+        ("ただいま営業時間外です。営業時間は午前11時から午後9時までです。発信音の後にメッセージをどうぞ。", "午前11時から午後9時", "ギフトボックス二箱の件でお電話しました。"),
+    ] {
+        for allow in [false, true] {
+            reset_refused_flags();
+            let (root, store) = universal_errand("u-vm", false, allow);
+            let fake = Fake::start(vec![vec![
+                Step::Await("setup", 1), Step::Send(setup_complete()),
+                Step::Send(in_text(recording)),
+                Step::Pause(400),
+                Step::Send(model_audio(2_000)), Step::Send(out_text(message)), Step::Send(turn_complete()),
+                Step::Pause(8000),
+            ]]).await;
+            let transcript = Arc::new(StdMutex::new(String::new()));
+            let call = Call::start(Opts { callback: true, server_vad: true, transcript: Some(transcript.clone()), ..errand_opts(&store, "u-vm") });
+            let downlink = call.downlink.clone();
+            let (r, force) = call.end_within(Duration::from_secs(15)).await;
+            let _ = std::fs::remove_dir_all(&root);
+            report("universal_vm", &fake, &r, force);
+            let text = transcript.lock().unwrap().clone();
+            assert!(text.contains(hours), "{recording}: the hours stay in the transcript: {text}");
+            if allow {
+                assert!(downlink.load(Ordering::Relaxed) > 0, "{recording}: the message asked for is left");
+            } else {
+                assert_eq!(downlink.load(Ordering::Relaxed), 0, "{recording}: nothing said into the recording");
+                assert!(!text.contains(message), "{recording}: {text}");
+                assert_eq!(r.as_ref().ok(), Some(&SessionEndReason::Goodbye), "{recording}");
+                assert!(force, "{recording}");
+            }
+        }
+    }
+}
+
+/// The universal errand's session declares check_proposal beside ask_owner,
+/// and ask_owner is told it is for a decision or a detail only the owner has.
+#[test]
+fn universal_errand_tools_declare_check_proposal() {
+    let mut setup = json!({"setup": {}});
+    with_errand_tools_set(&mut setup, true, false, false, None, true);
+    let fns = setup["setup"]["tools"][0]["functionDeclarations"].as_array().cloned().unwrap_or_default();
+    let names: Vec<&str> = fns.iter().filter_map(|f| f["name"].as_str()).collect();
+    assert_eq!(names, vec![crate::errands::ASK_OWNER, crate::errands::CHECK_PROPOSAL]);
+    assert!(fns[0]["description"].as_str().is_some_and(|d| d.contains("only they know")), "{}", fns[0]);
+    assert_eq!(fns[1]["behavior"], "BLOCKING");
+    let mut old = json!({"setup": {}});
+    with_errand_tools_items(&mut old, true, false, false, None);
+    assert_eq!(old["setup"]["tools"][0]["functionDeclarations"].as_array().map(Vec::len), Some(1), "the older errand: ask_owner only");
+}

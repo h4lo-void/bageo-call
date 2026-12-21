@@ -2528,6 +2528,91 @@ pub fn chat_gaps(task: &str, known: &Known) -> Vec<&'static str> {
     }
 }
 
+// ---------------------------------------------------------------- the universal errand
+
+/// The universal look before a dial (plan of 2026-12-21 §1, §4.2, §10.5):
+/// no kind of call, no checklist spec and no region data needed, so an
+/// unknown trade and a place with no data go ahead the same way. The
+/// owner's words masked (no birthday, address, id or phone), what the call
+/// may say of them, the contact the owner set for the SIM (`contact`) where
+/// neither the brief nor the answers give one, and how to call the owner.
+/// `base`: the brief the owner saw (and may have changed); its public words
+/// are masked again. `answers`: `name` and `phone` the owner gave before the dial.
+pub fn universal_brief(
+    task: &str,
+    base: Option<crate::errands::universal::UniversalBrief>,
+    contact: &crate::settings_store::SimErrandContact,
+    owner_ref: &str,
+    answers: &BTreeMap<String, String>,
+) -> crate::errands::universal::UniversalBrief {
+    let masked = redact_for_model(task.trim());
+    let base = base.map(|mut b| {
+        b.public_task = redact_for_model(&b.public_task);
+        b.public_task_call_lang = redact_for_model(&b.public_task_call_lang);
+        b
+    });
+    let given = |k: &str| answers.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+    let name = given("name").unwrap_or(contact.booking_name.as_str());
+    let number = given("phone").unwrap_or(contact.callback_number.as_str());
+    let mut b = crate::errands::universal::prepare(base, &masked, &masked, name, number, owner_ref);
+    // The other details the owner gave before the dial (a time, how many, what
+    // exactly): the call may say them, masked like the words.
+    for (key, label) in detail_labels() {
+        if matches!(key, "name" | "phone") {
+            continue;
+        }
+        if let Some(v) = given(key) {
+            let v = redact_for_model(v);
+            if !b.public_facts.extra.iter().any(|(k, _)| k == label) {
+                b.public_facts.extra.push((label.to_string(), v));
+            }
+        }
+    }
+    b
+}
+
+/// What a universal errand still needs from the owner before the dial, at
+/// most once (plan §10.4 P3, P4, P8; §10.7 #2): a booking, an order, an
+/// appointment or a change needs a number to call back and a name, unless
+/// the brief (the settings, the owner's answers) or the words give them; a
+/// message on voicemail needs a number to call back. A call that only asks
+/// something needs neither.
+pub fn universal_gaps(task: &str, b: &crate::errands::universal::UniversalBrief) -> Vec<&'static str> {
+    let low = fold(task);
+    let c: Vec<char> = low.chars().collect();
+    let books = !matches!(classify_words(&low, &c), Kind::Contact);
+    let phone = !b.public_facts.callback_number.trim().is_empty() || phone_in(&c, false);
+    let name = !b.public_facts.booking_name.trim().is_empty() || !b.public_facts.owner_ref.trim().is_empty() || name_in(task, &low);
+    let mut miss = Vec::new();
+    if (books || b.authority.allow_voicemail) && !phone {
+        miss.push("phone");
+    }
+    if books && !name {
+        miss.push("name");
+    }
+    miss
+}
+
+/// The questions of the older look, less what the brief already gives (the
+/// contact set for the SIM is never asked again, §10.7 #2), with the
+/// universal look's own ([universal_gaps]) and at most [MISSING_MAX].
+pub fn with_universal_gaps(missing: &[&'static str], task: &str, b: &crate::errands::universal::UniversalBrief) -> Vec<&'static str> {
+    let has_name = !b.public_facts.booking_name.trim().is_empty();
+    let has_phone = !b.public_facts.callback_number.trim().is_empty();
+    let mut out: Vec<&'static str> = missing
+        .iter()
+        .copied()
+        .filter(|k| !(*k == "name" && has_name) && !(*k == "phone" && has_phone) && !(*k == "contact" && (has_name || has_phone)))
+        .collect();
+    for k in universal_gaps(task, b) {
+        if !out.contains(&k) && !(k == "phone" && out.contains(&"contact")) {
+            out.push(k);
+        }
+    }
+    out.truncate(MISSING_MAX);
+    out
+}
+
 /// The verdict on what was found: with questions, or with nothing missing at
 /// a kind of place worth a reminder, the local note and the details the owner
 /// may also add.
@@ -4478,4 +4563,87 @@ mod moved_words {
         };
     }
     same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, TABLE_IF_TIMED, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
+}
+
+#[cfg(test)]
+mod universal_tests {
+    //! The universal look before a dial (plan of 2026-12-21 §4.2, §10.4 P3/P4/P8,
+    //! §10.7 #2): no kind, no spec and no region data needed; the SIM's contact
+    //! filled in and never asked again. Made-up values; most tasks not Chinese.
+
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::settings_store::SimErrandContact;
+
+    fn contact(name: &str, number: &str) -> SimErrandContact {
+        SimErrandContact { booking_name: name.into(), callback_number: number.into() }
+    }
+
+    #[test]
+    fn unknown_trades_and_places_with_no_data_get_a_brief_without_a_kind() {
+        for task in [
+            "Ask the falconry club whether a beginner may join on Saturday",
+            "鷹匠の会に、土曜日に初心者が参加できるか聞いてください",
+            "Pregunta al taller de vitrales si reparan una lámpara antigua",
+            "Demande à l'apiculteur s'il vend du miel le dimanche",
+            "Frag den Uhrmacher, ob er eine Taschenuhr von 1920 repariert",
+            "اسأل ورشة الخط العربي إن كانت تقبل طلابًا جددًا",
+            "ถามร้านซ่อมกลองว่ารับซ่อมกลองยาวไหม",
+            "問問鷹匠協會週六初學者能不能參加",
+        ] {
+            let b = universal_brief(task, None, &contact("", ""), "", &BTreeMap::new());
+            assert_eq!(b.public_task, redact_for_model(task.trim()), "{task}");
+            assert!(!b.public_task.is_empty() && b.revision == 1 && !b.authority.allow_voicemail, "{task}");
+            assert!(universal_gaps(task, &b).is_empty(), "{task}: only asking needs no contact");
+        }
+    }
+
+    #[test]
+    fn the_sims_contact_is_filled_in_and_a_booking_asks_once_only_without_it() {
+        let booking = "Book a table for 2 at 19:00 tomorrow";
+        let none = universal_brief(booking, None, &contact("", ""), "", &BTreeMap::new());
+        assert_eq!(universal_gaps(booking, &none), vec!["phone", "name"], "nothing set: asked once before the dial");
+        let set = universal_brief(booking, None, &contact("Lee", "+1 555 0100"), "", &BTreeMap::new());
+        assert_eq!((set.public_facts.booking_name.as_str(), set.public_facts.callback_number.as_str()), ("Lee", "+1 555 0100"));
+        assert!(universal_gaps(booking, &set).is_empty(), "set for the SIM: never asked");
+        assert!(with_universal_gaps(&["time", "phone", "name"], booking, &set) == vec!["time"], "the older look's contact questions go too");
+        // The owner's answers before the dial win over the settings, and the other details go with the brief.
+        let mut answers = BTreeMap::new();
+        answers.insert("phone".to_string(), "+1 555 0199".to_string());
+        answers.insert("party".to_string(), "2".to_string());
+        let b = universal_brief(booking, None, &contact("Lee", "+1 555 0100"), "Ms. Lee", &answers);
+        assert_eq!(b.public_facts.callback_number, "+1 555 0199");
+        assert_eq!(b.public_facts.owner_ref, "Ms. Lee");
+        assert!(b.public_facts.extra.iter().any(|(_, v)| v == "2"), "{:?}", b.public_facts.extra);
+        // The words themselves give a number: not asked.
+        let with_number = "Book a table for 2 at 19:00 tomorrow under Alex, call back 0912 345 678";
+        let b = universal_brief(with_number, None, &contact("", ""), "", &BTreeMap::new());
+        assert!(!universal_gaps(with_number, &b).contains(&"phone"), "{:?}", universal_gaps(with_number, &b));
+        assert!(!b.public_task.contains("0912 345 678"), "masked: {}", b.public_task);
+    }
+
+    #[test]
+    fn a_message_on_voicemail_needs_a_number_to_call_back() {
+        for task in [
+            "Call the plumber and leave a message on voicemail about the leak",
+            "Llama al fontanero y deja un mensaje en el buzón de voz",
+            "Ruf den Klempner an und hinterlasse eine Nachricht auf der Mailbox",
+            "配管工に電話して、留守電にメッセージを残して",
+        ] {
+            let b = universal_brief(task, None, &contact("", ""), "", &BTreeMap::new());
+            assert!(b.authority.allow_voicemail, "{task}");
+            assert!(universal_gaps(task, &b).contains(&"phone"), "{task}");
+            let b = universal_brief(task, None, &contact("", "+1 555 0100"), "", &BTreeMap::new());
+            assert!(!universal_gaps(task, &b).contains(&"phone"), "{task}");
+        }
+    }
+
+    #[test]
+    fn a_brief_sent_back_is_masked_again() {
+        let mut seen = crate::errands::universal::UniversalBrief::default();
+        seen.public_task = "Book for me, my birthday is 1990-01-02, call 0912 345 678".into();
+        let b = universal_brief("Book for me", Some(seen), &contact("", ""), "", &BTreeMap::new());
+        assert!(!b.public_task.contains("1990-01-02") && !b.public_task.contains("0912 345 678"), "{}", b.public_task);
+    }
 }
