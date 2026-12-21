@@ -964,6 +964,9 @@ fn date_forms(s: &str) -> Vec<(String, bool)> {
     }
     if let Some((from, e)) = [(2019, "令和"), (1989, "平成"), (1926, "昭和")].into_iter().find(|(from, _)| y >= *from) {
         v.push(format!("{e}{}年{m}月{d}日", y - from + 1));
+        if y == from {
+            v.push(format!("{e}元年{m}月{d}日"));
+        }
     }
     // A two-digit year ("87年3月4日"), and the month and day alone ("3月4日"):
     // this birthday's, not after another year.
@@ -1172,23 +1175,140 @@ fn body_start(chars: &[char], start: usize, end: usize) -> usize {
 /// The owner's answer to a question on `item` as kept: their words, and in
 /// `norm` the value in them that it is found by again ([Matchers]): a date
 /// as `YYYY-MM-DD`, a phone number's digits, a document number; not the
-/// whole sentence ("我的出生日期是1991年6月12日" is `1991-06-12`, plan §14.0).
+/// whole sentence ("我的出生日期是1991年6月12日" is `1991-06-12`, "我的地址是
+/// 台北市…" is the address after its lead-in, plan §14.0).
 pub(super) fn owner_answer(item: &ItemState, text: &str) -> Val {
     let value = match item.ty {
         ValueType::Date => date_in(text),
         ValueType::Phone => phone_in(text),
         ValueType::Ref => code_in(text),
+        ValueType::Address => address_in(text),
+        _ if item.id == "address" => address_in(text),
         _ => None,
     };
     Val { text: text.to_string(), norm: Value::String(value.unwrap_or_else(|| text.to_string())) }
 }
 
+/// The address in an answer said as a sentence: what follows the words
+/// that lead it in, in the core nine languages ("我的地址是", "請送到",
+/// "住所は", "제 주소는", "my address is", "mi dirección es", "mon adresse
+/// est", "meine Adresse ist", "meu endereço é"), without the polite end
+/// ("です", "입니다") or the last stop. None when nothing leads it in, or
+/// when less than four letters and digits are left.
+fn address_in(text: &str) -> Option<String> {
+    const LEADS: &[&str] = &[
+        "我的地址是", "我的住址是", "我家地址是", "我家住址是", "地址是", "住址是", "地址在", "地址：", "地址:", "住址：", "住址:",
+        "請送到", "请送到", "送到", "請寄到", "请寄到", "寄到", "我住在", "住在",
+        "私の住所は", "住所は", "住所：", "住所:", "お届け先は", "届け先は",
+        "제 주소는", "주소는", "주소:", "주소：",
+        "my address is", "the address is", "address is", "address:", "i live at", "please deliver to", "deliver to", "send it to",
+        "mi dirección es", "la dirección es", "dirección:", "vivo en",
+        "mon adresse est", "l'adresse est", "adresse :", "adresse:", "j'habite au", "j'habite à",
+        "meine adresse ist", "die adresse ist", "ich wohne in",
+        "meu endereço é", "o endereço é", "endereço:", "moro na", "moro no", "moro em",
+    ];
+    const ENDS: &[&str] = &[
+        "でございます", "です", "お願いします", "ありがとうございます", "입니다", "이에요", "예요", "감사합니다",
+        "喔", "哦", "唷", "啦", "謝謝", "谢谢", "please", "thanks", "thank you", "gracias", "merci", "danke", "obrigado", "obrigada",
+    ];
+    let t = text.trim();
+    // ASCII case only: the byte places stay those of `t`.
+    let low = t.to_ascii_lowercase();
+    let (at, lead) = LEADS.iter().filter_map(|l| low.find(l).map(|at| (at, l.len()))).min_by_key(|(at, len)| (*at, std::cmp::Reverse(*len)))?;
+    let edge = |c: char| c.is_whitespace() || ":：,，、。.!！?？;；".contains(c);
+    let mut body = t[at + lead..].trim_matches(edge);
+    while let Some(rest) = ENDS.iter().find_map(|e| body.len().checked_sub(e.len()).filter(|n| body.is_char_boundary(*n) && body[*n..].eq_ignore_ascii_case(e)).map(|n| &body[..n])) {
+        body = rest.trim_matches(edge);
+    }
+    (super::evidence::fold(body).chars().count() >= 4).then(|| body.to_string())
+}
+
+/// `text` with a year of an era written as the Gregorian year: of the
+/// Republic of China ("民國78年" is "1989年") or of Japan ("平成元年" is
+/// "1989年", 昭和, 令和), the CJK numerals before 年, 月, 日 or 號 as digits
+/// ("一九八九年十一月二十三日" is "1989年11月23日").
+fn gregorian_years(text: &str) -> String {
+    const NUMERALS: &str = "〇零一二三四五六七八九十百";
+    const MARKS: &str = "年月日號号";
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        while i < chars.len() && NUMERALS.contains(chars[i]) {
+            i += 1;
+        }
+        if i > start {
+            let run: String = chars[start..i].iter().collect();
+            match cjk_value(&run).filter(|_| chars.get(i).is_some_and(|c| MARKS.contains(*c))) {
+                Some(n) => out.push_str(&n.to_string()),
+                None => out.push_str(&run),
+            }
+            continue;
+        }
+        if chars[i] == '元' && chars.get(i + 1) == Some(&'年') {
+            out.push('1');
+        } else {
+            out.push(chars[i]);
+        }
+        i += 1;
+    }
+    const ERAS: [(&str, u32, u32); 5] = [("民國", 1911, 150), ("民国", 1911, 150), ("令和", 2018, 99), ("平成", 1988, 31), ("昭和", 1925, 64)];
+    let chars: Vec<char> = out.chars().collect();
+    let mut done = String::new();
+    let mut i = 0;
+    'scan: while i < chars.len() {
+        for (era, base, last) in ERAS {
+            let name: Vec<char> = era.chars().collect();
+            if !chars[i..].starts_with(&name) {
+                continue;
+            }
+            let mut j = i + name.len();
+            while chars.get(j).is_some_and(|c| c.is_whitespace()) {
+                j += 1;
+            }
+            let from = j;
+            while chars.get(j).is_some_and(char::is_ascii_digit) && j - from < 3 {
+                j += 1;
+            }
+            let n: Option<u32> = chars[from..j].iter().collect::<String>().parse().ok();
+            if let Some(n) = n.filter(|n| (1..=last).contains(n)).filter(|_| chars.get(j) == Some(&'年')) {
+                done.push_str(&(base + n).to_string());
+                i = j;
+                continue 'scan;
+            }
+        }
+        done.push(chars[i]);
+        i += 1;
+    }
+    done
+}
+
+/// A number in CJK numerals: digit by digit ("一九八九" is 1989), or with
+/// tens and hundreds ("七十八" is 78, "十一" is 11). None for none.
+fn cjk_value(run: &str) -> Option<u32> {
+    let digit = |c: char| "〇一二三四五六七八九".chars().position(|d| d == c).map(|n| n as u32).or((c == '零').then_some(0));
+    if !run.contains(['十', '百']) {
+        return run.chars().try_fold(0u32, |v, c| Some(v.checked_mul(10)? + digit(c)?));
+    }
+    let (mut total, mut cur) = (0u32, None::<u32>);
+    for c in run.chars() {
+        match c {
+            '十' => total += cur.take().unwrap_or(1) * 10,
+            '百' => total += cur.take().unwrap_or(1) * 100,
+            other => cur = Some(digit(other)?),
+        }
+    }
+    Some(total + cur.unwrap_or(0))
+}
+
 /// A whole date in `text` (with its year, 1900 to 2100) as `YYYY-MM-DD`:
 /// year, month, day in digits ("1991年6月12日", "1991/06/12"), or a month
-/// named with the day beside the year ("June 12, 1991", "12 juin 1991").
+/// named with the day beside the year ("June 12, 1991", "12 juin 1991"); a
+/// year of an era or in CJK numerals as the Gregorian year ([gregorian_years]).
 fn date_in(text: &str) -> Option<String> {
     const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-    let low = super::evidence::norm_text(text);
+    let low = super::evidence::norm_text(&gregorian_years(text));
     let chars: Vec<char> = low.chars().collect();
     // Each number in order, with how many digits it has.
     let mut nums: Vec<(u32, usize)> = Vec::new();
@@ -1949,6 +2069,54 @@ mod tests {
             assert!(!first.contains(&given[..4]) && first.contains(super::super::outcome::MASK), "{given} / {said}: {out}");
             assert!(out.ends_with("5 mars 1987 est complet, OK pour 19h."), "the control: another date stays: {out}");
         }
+    }
+
+    /// #390 fourth review P1-2: the owner answers on the call in a sentence:
+    /// an address after the words that lead it in, a birth date with the
+    /// year of the Republic of China, of a Japanese era or in CJK numerals.
+    /// The other side saying back only the address, or the date another way,
+    /// is masked; another address and another date stay. On 685a2e2e the
+    /// answer is kept as the whole sentence and every one is left as said.
+    #[test]
+    fn privtr4_p1_2_an_answer_said_as_a_sentence_is_masked_when_said_back() {
+        let cases = [
+            ("address", "我的地址是台北市測試區範例路99號", "對方：確認地址是台北市測試區範例路99號對嗎？", "範例路99號"),
+            ("address", "請送到台中市範例區合成路7號3樓，謝謝", "對方：台中市範例區合成路7號3樓對嗎", "合成路7號"),
+            ("address", "地址：新北市板橋區測試街5號喔", "對方：新北市板橋區測試街5號", "測試街5號"),
+            ("address", "住所は東京都港区架空町1-2-3です", "相手：東京都港区架空町1-2-3でよろしいですか", "架空町1-2-3"),
+            ("address", "제 주소는 서울시 가상구 테스트로 12입니다", "상대: 서울시 가상구 테스트로 12 맞으시죠?", "테스트로 12"),
+            ("address", "My address is 99 Synth Road, Springfield.", "Other side: So 99 Synth Road, Springfield?", "Synth Road"),
+            ("address", "Mi dirección es Calle Ficticia 12, Madrid", "Otro: ¿Calle Ficticia 12, Madrid?", "Ficticia 12"),
+            ("address", "Mon adresse est 3 rue Imaginaire, Lyon", "Autre: 3 rue Imaginaire, Lyon ?", "rue Imaginaire"),
+            ("address", "Meine Adresse ist Testweg 4, Berlin", "Andere: Testweg 4, Berlin?", "Testweg 4"),
+            ("address", "Meu endereço é Rua Fictícia 8, Lisboa", "Outro: Rua Fictícia 8, Lisboa?", "Fictícia 8"),
+            ("birth_date", "我是民國78年11月23日生的", "對方：確認生日是1989年11月23日對嗎？", "1989年11月23日"),
+            ("birth_date", "我是民國78年11月23日生的", "對方：確認民國78年11月23日對嗎？", "78年11月23日"),
+            ("birth_date", "民國七十八年十一月二十三日", "對方：民國78年11月23日對嗎", "78年11月23日"),
+            ("birth_date", "一九八九年十一月二十三日", "對方：1989年11月23日對嗎", "1989年11月23日"),
+            ("birth_date", "平成元年11月23日です", "相手：1989年11月23日ですね", "1989年11月23日"),
+            ("birth_date", "平成元年11月23日です", "相手：平成元年11月23日ですね", "元年11月23日"),
+            ("birth_date", "昭和62年3月4日生まれです", "相手：1987年3月4日でお間違いないですか", "1987年3月4日"),
+            ("birth_date", "令和2年5月6日", "相手：2020年5月6日ですね", "2020年5月6日"),
+        ];
+        let mut leaked = Vec::new();
+        for (id, answer, said, secret) in cases {
+            let mut c = clinic();
+            if c.item(id).is_none() {
+                c.items.push(ItemState { id: id.into(), role: Role::Give, share: Share::EachTime, ty: ValueType::Address, ..ItemState::default() });
+            }
+            let item = c.item(id).unwrap().clone();
+            let v = owner_answer(&item, answer);
+            c.item_mut(id).unwrap().set_owner(v, "ask_owner");
+            let text = format!("{said}\nOther side: 另一個地址 高雄市測試區範例路1號、2001年2月3日 OK");
+            let out = c.redact_for_model(&text);
+            if out.contains(secret) || out.lines().next() == Some(said) {
+                leaked.push(format!("{answer} => {}", out.lines().next().unwrap_or_default()));
+            }
+            assert!(out.ends_with("另一個地址 高雄市測試區範例路1號、2001年2月3日 OK"), "the control: {out}");
+        }
+        eprintln!("PRIVTR4 P1-2 leaked={leaked:?}");
+        assert!(leaked.is_empty(), "{leaked:#?}");
     }
 
     #[test]
