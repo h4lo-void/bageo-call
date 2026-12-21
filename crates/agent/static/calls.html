@@ -653,6 +653,19 @@ details.er-pre-opt:not(.fold)>summary::marker{content:none}
   .er-ck tr{padding-block:8px;border-block-end:1px solid var(--line)}
   .er-ck th,.er-ck td{padding-inline:0;padding-block:2px}
 }
+.er-brief{display:flex;flex-direction:column;gap:10px;margin-block-start:8px}
+.er-brief textarea{min-block-size:4.5rem}
+.er-brief-ask{margin:0;font-weight:600}
+.er-over{margin-block-start:8px;color:var(--warn);font-weight:700;overflow-wrap:anywhere}
+.er-ue{margin-block-start:12px}
+.er-ue h4{margin:0 0 6px;font-size:.92rem}
+.er-ue ul{margin:0;padding-inline-start:1.2rem}
+.er-ue li{overflow-wrap:anywhere}
+.er-over-item{font-weight:700;color:var(--warn);margin-inline-start:.4rem}
+.er-orig{margin-block-start:8px;padding-block:8px;padding-inline:10px;border-inline-start:3px solid var(--line);overflow-wrap:anywhere}
+.scrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block-start:8px}
+.scrow .sc-cc{inline-size:4.5rem}
+.scrow .sc-name,.scrow .sc-num{flex:1 1 8rem;min-inline-size:0}
 @media (max-width:720px){
   .er-head{grid-template-columns:minmax(0,1fr);gap:6px}
   .er-side{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
@@ -1281,6 +1294,15 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <button type="button" class="btn sm" id="erPreKind" aria-haspopup="listbox" aria-expanded="false" aria-controls="erPreKindList"></button>
           <div class="er-pre-kind-list" id="erPreKindList" role="listbox" aria-labelledby="erPreKind" hidden></div>
         </div>
+        <div class="er-brief" id="erBrief" hidden>
+          <div class="bfld"><label for="erBriefTask" data-i18n="er_brief_task"></label>
+            <textarea id="erBriefTask" rows="3" maxlength="1000" dir="auto"></textarea></div>
+          <div class="bfld"><label for="erBriefMay" data-i18n="er_brief_may"></label>
+            <textarea id="erBriefMay" rows="3" maxlength="2000" dir="auto"></textarea></div>
+          <p class="er-brief-ask" id="erBriefOnly" hidden></p>
+          <div class="bfld"><label for="erBriefAsk" data-i18n="er_brief_ask"></label>
+            <textarea id="erBriefAsk" rows="2" maxlength="2000" dir="auto"></textarea></div>
+        </div>
         <p class="er-pre-note" id="erPreNote" hidden><b data-i18n="er_pre_note"></b> <span id="erPreNoteT"></span></p>
         <div id="erPreWarn" hidden></div>
         <div id="erPreTime" hidden></div>
@@ -1864,6 +1886,12 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 </select>
                 <div class="help" data-i18n="f_er_identity_h"></div></div>
             </div>
+            <div class="two">
+              <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
+                <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
+              <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
+                <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
+            </div>
             <label class="bsw" id="stayOwnerField"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><span class="switch icon"><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" id="simLangField"><div class="lbl" id="lbl-simlang" data-i18n="f_simlang"></div>
               <div class="rows" id="simLangRows" data-k="sim_languages" data-t="simlangs" role="group" aria-labelledby="lbl-simlang"></div>
@@ -1871,6 +1899,11 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
               </div>
               <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_simlang_h"></div></details></div>
+            <div class="bfld" id="simContactField"><div class="lbl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></div>
+              <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
+              <div class="pv" style="margin-top:0">
+                <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
+              </div></div>
           </div>
 
           <div class="subbox" style="padding-top:14px">
@@ -5975,6 +6008,75 @@ $("simLangRows").addEventListener("click", (e) => {
   buildVoiceMenus();
   updateDirty();
 });
+const SIM_CONTACT_MAX = 50;
+function simContactPack(name, num) {
+  const o = {};
+  if (name) o.booking_name = name;
+  if (num) o.callback_number = num;
+  return o;
+}
+function simContactNorm(raw) {
+  const rows = [];
+  if (raw && typeof raw === "object") {
+    for (const [cc, row] of Object.entries(raw)) {
+      const country = String(cc || "").trim().toLowerCase();
+      if (!/^[a-z]{2}$/.test(country)) continue;
+      const name = String((row && row.booking_name) || "").trim();
+      const num = String((row && row.callback_number) || "").trim();
+      if (!name && !num) continue;
+      rows.push([country, simContactPack(name, num)]);
+    }
+  }
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [country, packed] of rows.slice(0, SIM_CONTACT_MAX)) out[country] = packed;
+  return out;
+}
+function simContactRow(cc, row) {
+  return h("div", { class: "scrow" },
+    h("input", { type: "text", class: "sc-cc", maxLength: 2, autocapitalize: "off", spellcheck: "false", dir: "ltr", "aria-label": t("f_er_sim_cc"), value: cc || "" }),
+    h("input", { type: "text", class: "sc-name", maxLength: 80, dir: "auto", "aria-label": t("f_er_book_name"), value: (row && row.booking_name) || "" }),
+    h("input", { type: "tel", class: "sc-num", maxLength: 40, dir: "ltr", "aria-label": t("f_er_callback"), value: (row && row.callback_number) || "" }),
+    h("button", { type: "button", class: "btn sm ghost sc-del", title: t("f_er_sim_remove"), "aria-label": t("f_er_sim_remove"), text: t("f_er_sim_remove") }));
+}
+function renderSimContacts(list) {
+  const box = clear($("simContactRows"));
+  const src = list || simContactNorm(S && S.sim_errand_contacts);
+  const keys = Object.keys(src);
+  if (!keys.length) box.append(h("p", { class: "muted sc-empty", text: t("sl_empty") }));
+  for (const cc of keys) box.append(simContactRow(cc, src[cc]));
+}
+function simContactValue() {
+  const rows = [];
+  for (const row of document.querySelectorAll("#simContactRows .scrow")) {
+    const cc = row.querySelector(".sc-cc").value.trim().toLowerCase();
+    const name = row.querySelector(".sc-name").value.trim();
+    const num = row.querySelector(".sc-num").value.trim();
+    if (!/^[a-z]{2}$/.test(cc) || (!name && !num) || rows.some((r) => r[0] === cc)) continue;
+    rows.push([cc, simContactPack(name, num)]);
+  }
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [cc, packed] of rows.slice(0, SIM_CONTACT_MAX)) out[cc] = packed;
+  return out;
+}
+$("btnSimContactAdd").addEventListener("click", () => {
+  const box = $("simContactRows");
+  const empty = box.querySelector(".sc-empty");
+  if (empty) empty.remove();
+  const row = simContactRow("", {});
+  box.append(row);
+  const inp = row.querySelector(".sc-cc");
+  if (inp) inp.focus();
+  updateDirty();
+});
+$("simContactRows").addEventListener("click", (e) => {
+  const del = e.target.closest(".sc-del");
+  if (!del) return;
+  del.closest(".scrow").remove();
+  if (!$("simContactRows").querySelector(".scrow")) renderSimContacts({});
+  updateDirty();
+});
 
 // ----- notification channels
 let chans = [];
@@ -6194,6 +6296,7 @@ function curValue(el) {
     case "sec2ms": { const v = parseFloat(el.value); return Number.isFinite(v) ? Math.round(v * 1000) : null; }
     case "radio": { const r = el.querySelector("input:checked"); return r ? r.value : ""; }
     case "simlangs": return simLangValue();
+    case "simcontacts": return simContactValue();
     case "channels": return chanValue();
     case "lines": return el.value.split("\n").map((s) => s.trim()).filter(Boolean);
     case "chips": return abCurValue(el);
@@ -6211,6 +6314,7 @@ function origValue(el) {
     case "bool": return !!v;
     case "int": case "sec2ms": return v == null ? null : Number(v);
     case "simlangs": return simLangObj(simLangNorm(v));
+    case "simcontacts": return simContactNorm(v);
     case "channels": return chanOrig(v);
     case "lines": return Array.isArray(v) ? v.map((s) => String(s).trim()).filter(Boolean) : [];
     case "chips": return Array.isArray(v) ? abCleanList(v) : [];
@@ -6293,6 +6397,7 @@ function populate() {
       case "sec2ms": el.value = v == null ? "" : String(Number(v) / 1000); break;
       case "radio": el.querySelectorAll("input").forEach((r) => { r.checked = r.value === String(v); }); break;
       case "simlangs": renderSimLangRows(); break;
+      case "simcontacts": renderSimContacts(); break;
       case "channels": chansFromSettings(); renderChannels(); break;
       case "lines": el.value = Array.isArray(v) ? v.join("\n") : ""; break;
       case "chips": { const inp = el.querySelector("input.ab-in"); if (inp) inp.value = ""; abSetChips(el, origValue(el)); break; }
@@ -10023,7 +10128,7 @@ const ER_ACTIVE = ["dialing", "on_call"];
 const ER_OPEN = ["scheduled", "queued", "dialing", "on_call"];
 const ER_RETRY = ["no_answer", "failed", "cancelled"];
 const ER_ST_TAG = { scheduled: "info", dialing: "info", on_call: "accent", done: "ok", no_answer: "warn", failed: "bad" };
-const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "warn", no_answer: "warn", voicemail: "warn", failed: "bad" };
+const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "warn", no_answer: "warn", voicemail: "warn", failed: "bad", fallback: "warn" };
 const er = { list: [], state: "idle", error: "", seq: 0, busy: new Set(), sending: false };
 const erCards = new Map();  // errand id → { sig, el }: a card is rebuilt only when it changed
 const erLive = new Map();   // errand id → its captions while the call is on
@@ -10731,12 +10836,62 @@ async function erPreAuto() {
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
   if (pre && $("erErr").dataset.code === "model_unreachable") erFormErr("");
+  if (pre && erHasBrief(pre)) { erApplyPre(body, pre, op, false); return; }
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
 }
 // body: the form as it was when the check started (kept as it is from here on).
+function erHasBrief(pre) {
+  return !!(pre && pre.brief && typeof pre.brief === "object" && !Array.isArray(pre.brief) && !(pre.checklist && typeof pre.checklist === "object"));
+}
+function erNewKey() {
+  if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return "k-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+function erStamp(body) {
+  if (body.idempotency_key) return body;
+  const sig = typeof erPreSnap === "function" ? erPreSnap() : "";
+  if (!er.idem || er.idemSig !== sig) { er.idem = erNewKey(); er.idemSig = sig; }
+  body.idempotency_key = er.idem;
+  return body;
+}
+function erBriefLines(id) {
+  const el = $(id);
+  return el ? el.value.split(/\n/).map((s) => s.trim()).filter(Boolean) : [];
+}
+function erBriefPayload() {
+  const src = erPre && erPre.brief ? JSON.parse(JSON.stringify(erPre.brief)) : {};
+  if ($("erBriefTask")) src.public_task = $("erBriefTask").value.trim();
+  if ($("erBriefMay")) src.allowed_actions = erBriefLines("erBriefMay");
+  if ($("erBriefAsk")) src.unresolved = erBriefLines("erBriefAsk");
+  return src;
+}
+function erBriefShow(fill) {
+  const box = $("erBrief");
+  if (!box) return;
+  const on = !!(erPre && erPre.brief && !erPre.checklist);
+  box.hidden = !on;
+  if (!on) return;
+  if (fill) {
+    $("erBriefTask").value = String(erPre.brief.public_task || "");
+    $("erBriefMay").value = (Array.isArray(erPre.brief.allowed_actions) ? erPre.brief.allowed_actions : []).join("\n");
+    $("erBriefAsk").value = (Array.isArray(erPre.brief.unresolved) ? erPre.brief.unresolved : []).join("\n");
+  }
+  const only = !$("erBriefMay").value.trim();
+  $("erBriefOnly").hidden = !only;
+  $("erBriefOnly").textContent = t("er_brief_ask_only");
+}
 function erApplyPre(body, pre, op, fromStart) {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
+  if (erHasBrief(pre)) {
+    erSending(false);
+    erPre = {
+      body, brief: pre.brief, checklist: false, sig: op.sig, trigger: $("erGo"),
+      missing: [], optional: [], remind: false, note: "", briefShown: false,
+    };
+    erPreRender({ fillBrief: true });
+    return;
+  }
   const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
   const card = pre && pre.checklist && typeof pre.checklist === "object" ? pre.checklist : null;
   if (!card) {
@@ -10779,6 +10934,7 @@ function erPreBody(answers) {
   delete body.abroad_ok;
   if (erPreSendLegacy()) body.legacy = true;
   else if (erPreSendSpec()) body.spec = erPre.spec;
+  if (erPre && erPre.brief && !erPre.checklist) body.brief = erBriefPayload();
   const kept = erPreAllowed(answers);
   if (Object.keys(kept).length) body.answers = kept;
   return body;
@@ -10797,6 +10953,7 @@ function erPreAllowed(answers) {
 // body: what was frozen when the owner pressed the button. op: the step it belongs to.
 // A confirmation sends the same body again, and only while nothing has changed since.
 async function erCreate(body, op) {
+  if (body.brief) erStamp(body);
   erSending(true);
   let d = null, e = null;
   try { d = await erApi("", jsonBody("POST", body)); } catch (err) { e = err; }
@@ -10872,6 +11029,7 @@ function erPreHide(focusBack) {
   if (opt) opt.hidden = true;
   $("erPreKindBox").hidden = true;
   $("erPreKindList").hidden = true;
+  if ($("erBrief")) $("erBrief").hidden = true;
   $("erPreWarn").hidden = true;
   $("erPreTime").hidden = true;
   $("erGo").parentElement.hidden = false;
@@ -11156,8 +11314,14 @@ function erPreRender(opt) {
   $("erGo").parentElement.hidden = true;
   $("erPreNoteT").textContent = erPre.note || "";
   $("erPreNote").hidden = !erPre.note;
-  const kindOn = !!(erPre.checklist);
+  const kindOn = !!(erPre.checklist) && !(erPre.brief);
   $("erPreKindBox").hidden = !kindOn;
+  if (erPre.brief && !erPre.checklist) {
+    $("erPreT").dataset.i18n = "er_brief_title";
+    $("erPreT").textContent = t("er_brief_title");
+  }
+  erBriefShow(!!(opt && opt.fillBrief) || !erPre.briefShown);
+  if (erPre.brief) erPre.briefShown = true;
   if (kindOn) {
     const label = erPre.legacy ? t("er_pre_other") : (erPre.label || t("er_pre_other"));
     clear($("erPreKind")).append(h("bdi", { text: label }));
@@ -11513,6 +11677,7 @@ $("erPreNo").addEventListener("click", () => {
   if (er.sending || (erPre && erPre.waiting)) return;
   erPreHide(true);
 });
+if ($("erBriefMay")) $("erBriefMay").addEventListener("input", () => { if (erPre && erPre.brief) erBriefShow(false); });
 $("erPreKind").addEventListener("click", () => {
   if (!erPre || er.sending || erPre.waiting || !erPre.checklist) return;
   erPreKindOpen(!erPre.kindOpen);
@@ -12030,6 +12195,62 @@ function erCkTable(r, e) {
     body);
 }
 
+function erKnownText(key) {
+  const hit = (I18N[lang] && I18N[lang][key]) || (I18N.en && I18N.en[key]);
+  return hit || "";
+}
+function erReasonText(code) {
+  const raw = String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  return raw ? erKnownText("er_reason_" + raw) : "";
+}
+function erOcTag(oc, r) {
+  if (r && r.over_limit_accepted) return "warn";
+  if (oc === "fallback") return "warn";
+  return ER_OC_TAG[oc] || "";
+}
+function erNoRedial(e) {
+  const r = (e && e.result) || {};
+  if (r.over_limit_accepted || String(r.outcome || "") === "fallback") return true;
+  const hint = r.next_call_hint;
+  return !!(hint && (hint.do_not_call === true || hint.can_redial === false));
+}
+function erBdiText(text) {
+  return h("bdi", { text: String(text || ""), dir: "auto" });
+}
+function erAppendUniversal(sec, r) {
+  if (String(r.original_text || "").trim()) {
+    sec.append(h("div", { class: "er-orig" },
+      h("b", { text: t("er_orig_title") }),
+      h("div", { dir: "auto" }, erBdiText(r.original_text))));
+  }
+  const said = (Array.isArray(r.said_commitments) ? r.said_commitments : []).filter((c) => c && String(c.text || "").trim());
+  if (said.length) {
+    const ul = h("ul");
+    for (const c of said) {
+      const li = h("li", {}, erBdiText(c.text));
+      if (c.exceeded_authority) li.append(h("span", { class: "er-over-item", text: t("er_said_over") }));
+      if (String(c.quote || "").trim()) li.append(h("div", { class: "small muted" }, erBdiText(c.quote)));
+      ul.append(li);
+    }
+    sec.append(h("div", { class: "er-ue" }, h("h4", { text: t("er_said_title") }), ul));
+  }
+  const unanswered = (Array.isArray(r.unanswered_by_owner) ? r.unanswered_by_owner : []).map((s) => String(s || "").trim()).filter(Boolean);
+  const hint = r.next_call_hint && typeof r.next_call_hint === "object" ? r.next_call_hint : null;
+  const bits = [];
+  if (unanswered.length) {
+    const ul = h("ul");
+    for (const q of unanswered) ul.append(h("li", {}, erBdiText(q)));
+    bits.push(h("div", {}, h("b", { text: t("er_unanswered") }), ul));
+  }
+  if (hint) {
+    if (String(hint.hold_until || "").trim()) bits.push(h("p", {}, erBdiFill("er_next_hold", { time: String(hint.hold_until) })));
+    if (String(hint.retry_after || "").trim()) bits.push(h("p", {}, erBdiFill("er_next_retry", { time: String(hint.retry_after) })));
+    if (String(hint.hours_note || "").trim()) bits.push(h("p", {}, h("b", { text: t("er_next_hours") + " " }), erBdiText(hint.hours_note)));
+    if (hint.do_not_call) bits.push(h("p", { class: "er-over", text: t("er_next_dnc") }));
+    if (hint.do_not_call || hint.can_redial === false) bits.push(h("p", { text: t("er_next_noredial") }));
+  }
+  if (bits.length) sec.append(h("div", { class: "er-ue" }, h("h4", { text: t("er_next_title") }), ...bits));
+}
 // ---- once it ended: what came of it
 function erResult(e) {
   const r = e.result;
@@ -12040,7 +12261,10 @@ function erResult(e) {
   const sec = h("div", { class: "er-sec er-res" }, h("h3", { text: t("er_result") }));
   for (const w of erCkWarns(r, e)) sec.append(h("p", { class: "er-ck-warn" }, erBdiFill(w.key, { item: w.item })));
   const oc = String(r.outcome || "");
-  if (oc) sec.append(h("span", { class: "tag " + (ER_OC_TAG[oc] || ""), text: tCode("er_oc_", oc) }));
+  if (oc) sec.append(h("span", { class: "tag " + erOcTag(oc, r), text: tCode("er_oc_", oc) }));
+  const reason = erReasonText(r.reason_code);
+  if (reason) sec.append(h("p", { class: "small", text: reason }));
+  if (r.over_limit_accepted) sec.append(h("p", { class: "er-over", text: t("er_over_limit") }));
   if (r.summary) sec.append(h("p", { class: "er-sum", text: String(r.summary) }));
   const kv = h("dl", { class: "kv" });
   if (r.details) kv.append(h("dt", { text: t("er_details") }), h("dd", { text: String(r.details) }));
@@ -12050,6 +12274,7 @@ function erResult(e) {
   const unconf = (Array.isArray(r.unconfirmed) ? r.unconfirmed : []).map((x) => String(x || "").trim()).filter(Boolean);
   if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf", text: unconf.join(" / ") }));
   if (kv.childElementCount) sec.append(kv);
+  erAppendUniversal(sec, r);
   const table = erCkTable(r, e);
   if (table) sec.append(table);
   const ev = r.event;
@@ -12146,7 +12371,7 @@ function erActions(e, busy) {
     row.append(h("button", { type: "button", class: "btn sm", disabled: busy, onclick: () => { erMove.set(e.id, ""); renderErrands(); }, text: t("er_move") }));
   }
   if (st === "queued" || st === "scheduled") row.append(h("button", { type: "button", class: "btn sm", disabled: busy, onclick: () => erAct(e, "/cancel", "er_cancelled"), text: t("er_cancel_q") }));
-  if (ER_RETRY.includes(st) || (st === "done" && ["no_answer", "voicemail", "failed"].includes(oc))) {
+  if (!erNoRedial(e) && (ER_RETRY.includes(st) || (st === "done" && ["no_answer", "voicemail", "failed"].includes(oc)))) {
     row.append(h("button", { type: "button", class: "btn sm primary", disabled: busy, onclick: () => erAct(e, "/retry", "er_retried"), text: t("er_retry") }));
   }
   if (e.record_id) row.append(h("a", { class: "btn sm", href: "#call=" + encodeURIComponent(e.record_id), text: t("er_open_call") }));
