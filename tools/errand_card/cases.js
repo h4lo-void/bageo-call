@@ -384,6 +384,209 @@
     check("long answer: not sent", posts().length === 0 && $("erErr").textContent === t("er_err_answer_too_long"));
   });
 
+  // Computer page. The same holes the phone page found, on this page's line list and card.
+  // A page without that line list skips these; it is not a failure.
+  const NOTE = { key: "note", item: "note", type: "text", question: "Note?" };
+  const CONTACT = { key: "contact", item: "contact", type: "phone", question: "Number?" };
+  const callsLine = () => !!$("erPhone") && typeof erRenderPhones === "function";
+  const setConsoleLines = (list) => {
+    const phones = [];
+    const connected = [];
+    const sims = {};
+    for (const p of list) {
+      if (!phones.some((x) => x.serial === p.serial)) {
+        phones.push({ serial: p.serial, mode: p.mode || "ai", connected: true, model: "Synth" });
+        connected.push(p.serial);
+      }
+      (sims[p.serial] = sims[p.serial] || []).push({
+        sub_id: p.sub, effective_number: p.num, number: p.num, country: "US", carrier: "Test",
+      });
+    }
+    devices = { phones, connected, sims, labels: {} };
+    erPhonesSig = "";
+    erRenderPhones();
+  };
+
+  // Confirming the private window while a language refetch is out must not lock the card.
+  await run("relang popup unlocks", async () => {
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    check("relang popup: window open", $("erPrePop").open);
+    setLang("zh-TW");
+    await sleep(30);
+    check("relang popup: refetch waiting, popup buttons held", !!(erPre && erPre.waiting) && $("erPrePopOk").disabled && $("erPrePopSkip").disabled, {
+      waiting: erPre && erPre.waiting, okDis: $("erPrePopOk").disabled, skipDis: $("erPrePopSkip").disabled,
+    });
+    input("erPrePop_id_number", "SYNTH-ID");
+    check("relang popup: a short value does not unlock confirm while waiting", $("erPrePopOk").disabled);
+    const gen = erGen;
+    erPrePopClose(true, false);
+    check("relang popup: confirm during wait does not move the card", erGen === gen && $("erPrePop").open, { gen, after: erGen, open: $("erPrePop").open });
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const stuck = !!(erPre && erPre.waiting) || $("erPreOk").disabled || $("erPreGo").disabled || $("erPreNo").disabled || $("erPreKind").disabled || $("erPre").getAttribute("aria-busy") === "true";
+    check("relang popup: not stuck, language applied", !stuck && kindText() === "診所・預約", {
+      waiting: erPre && erPre.waiting, okDis: $("erPreOk").disabled, goDis: $("erPreGo").disabled,
+      noDis: $("erPreNo").disabled, kindDis: $("erPreKind").disabled, ariaBusy: $("erPre").getAttribute("aria-busy"), kind: kindText(),
+    });
+  });
+  // A generation change other than the popup must also drop that wait and unlock.
+  await run("relang bump unlocks", async () => {
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    $("erPrePopSkip").click();
+    setLang("zh-TW");
+    await sleep(30);
+    check("relang bump: waiting", !!(erPre && erPre.waiting));
+    erBump();
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const stuck = !!(erPre && erPre.waiting) || $("erPreGo").disabled || $("erPreNo").disabled || $("erPre").getAttribute("aria-busy") === "true";
+    check("relang bump: wait cleared and unlocked", !stuck, {
+      waiting: erPre && erPre.waiting, goDis: $("erPreGo").disabled, noDis: $("erPreNo").disabled, ariaBusy: $("erPre").getAttribute("aria-busy"),
+    });
+  });
+  // Unlocking must not make an overlong private value confirmable.
+  await run("relang overlong stays blocked", async () => {
+    await reset();
+    const hold = defer();
+    let n = 0;
+    await start("000001", "Book a clinic visit", () => {
+      n++;
+      if (n === 1) return ok(card("clinic.book", { popup: ["id_number"] }));
+      return hold.promise;
+    });
+    input("erPrePop_id_number", "x".repeat(85));
+    const before = $("erPrePop_id_number").closest(".bfld").querySelector(".er-pre-len");
+    check("relang overlong: blocked before", $("erPrePopOk").disabled && before && before.hidden === false);
+    setLang("zh-TW");
+    await sleep(30);
+    hold.resolve(ok(card("clinic.book", { sure: true, popup: ["id_number"] })));
+    await sleep(80);
+    const note = $("erPrePop_id_number") && $("erPrePop_id_number").closest(".bfld") && $("erPrePop_id_number").closest(".bfld").querySelector(".er-pre-len");
+    check("relang overlong: still blocked after unlock", $("erPrePop").open && $("erPrePop_id_number").value.length === 85 && $("erPrePopOk").disabled && note && note.hidden === false, {
+      open: $("erPrePop").open, len: $("erPrePop_id_number") && $("erPrePop_id_number").value.length, dis: $("erPrePopOk") && $("erPrePopOk").disabled, note: note && note.hidden,
+    });
+  });
+
+  // The picked line disappearing, or no longer being a line, drops the card and the private value now.
+  await run("gone line drops card", async () => {
+    if (!callsLine()) {
+      if (typeof skip === "function") skip("gone line drops card", "computer line list only");
+      return;
+    }
+    await reset();
+    setConsoleLines([{ serial: "synth-line", sub: 1, num: "+15555550101" }]);
+    $("erPhone").value = "synth-line:1";
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    input("erPrePop_id_number", "SYNTH-ID");
+    check("gone line: card and private open", !!erPre && $("erPrePop").open && $("erPrePop_id_number").value === "SYNTH-ID" && $("erPhone").value === "synth-line:1");
+    setConsoleLines([]);
+    check("gone line: card gone and private cleared now", !erPre && $("erPre").hidden && !$("erPrePop").open && !($("erPrePop_id_number") && $("erPrePop_id_number").value), {
+      pre: !!erPre, hidden: $("erPre").hidden, pop: $("erPrePop").open, val: $("erPrePop_id_number") && $("erPrePop_id_number").value, phone: $("erPhone").value,
+    });
+  });
+  await run("changed line drops card", async () => {
+    if (!callsLine()) {
+      if (typeof skip === "function") skip("changed line drops card", "computer line list only");
+      return;
+    }
+    await reset();
+    setConsoleLines([{ serial: "synth-line", sub: 1, num: "+15555550101" }]);
+    $("erPhone").value = "synth-line:1";
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    input("erPrePop_id_number", "SYNTH-ID");
+    setConsoleLines([{ serial: "synth-line", sub: 3, num: "+15555550103" }]);
+    check("changed line: another line is not the one that was checked", !erPre && $("erPre").hidden && !$("erPrePop").open && $("erPhone").value !== "synth-line:1", {
+      pre: !!erPre, hidden: $("erPre").hidden, pop: $("erPrePop").open, phone: $("erPhone").value,
+    });
+    setConsoleLines([{ serial: "synth-line", sub: 1, num: "+15555550101" }]);
+    $("erPhone").value = "synth-line:1";
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    input("erPrePop_id_number", "SYNTH-ID");
+    setConsoleLines([{ serial: "synth-line", sub: 1, num: "+15555550101", mode: "normal" }]);
+    check("changed line: a normal line drops the card now", !erPre && $("erPre").hidden && !$("erPrePop").open && $("erPhone").value === "", {
+      pre: !!erPre, hidden: $("erPre").hidden, pop: $("erPrePop").open, phone: $("erPhone").value,
+    });
+  });
+
+  // An overlong answer inside the closed fold must open it, or the field cannot be seen.
+  await run("overlong more opens", async () => {
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], optional: [NOTE] }));
+    const opt = $("erPreOpt");
+    input("erPre_note", "x".repeat(85));
+    opt.open = false;
+    if (erPre) erPre.optOpen = false;
+    $("erPreOk").click();
+    await sleep(30);
+    check("overlong more: fold opened and field focused, nothing sent", opt.open === true && document.activeElement && document.activeElement.id === "erPre_note" && posts().length === 0, {
+      open: opt.open, active: document.activeElement && document.activeElement.id, posts: posts().length,
+    });
+  });
+  // "Use this line's number" counts as an edit, and a redraw keeps the too-long mark.
+  await run("line button length", async () => {
+    if (!callsLine()) {
+      if (typeof skip === "function") skip("line button length", "computer line list only");
+      return;
+    }
+    await reset();
+    setConsoleLines([{ serial: "synth-line", sub: 1, num: "+15555550101" }]);
+    $("erPhone").value = "synth-line:1";
+    await start("000001", "Book a table", card("restaurant.book", { missing: [CONTACT] }));
+    const field = $("erPre_contact");
+    const btn = field && field.parentElement && field.parentElement.querySelector("button");
+    check("line button: present", !!btn && !!field);
+    if (!btn) return;
+    input(field, "x".repeat(75));
+    const genBefore = erGen;
+    btn.click();
+    const note = field.closest(".bfld").querySelector(".er-pre-len");
+    check("line button: bumps and marks too long", erGen === genBefore + 1 && note && note.hidden === false && field.value.length > 80, {
+      genBefore, genAfter: erGen, hidden: note && note.hidden, len: field.value.length,
+    });
+  });
+  await run("redraw keeps length", async () => {
+    await reset();
+    await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], times: TIMES }));
+    input("erPre_name", "x".repeat(85));
+    const before = $("erPre_name").closest(".bfld").querySelector(".er-pre-len");
+    check("redraw: mark shown before", before && before.hidden === false);
+    timeButton("19:00").click();
+    await sleep(20);
+    const after = $("erPre_name").closest(".bfld").querySelector(".er-pre-len");
+    check("redraw: mark kept after a time pick", after && after.hidden === false && $("erPre_name").value.length === 85, {
+      hidden: after && after.hidden, len: $("erPre_name") && $("erPre_name").value.length,
+    });
+  });
+
+  // close() may deliver its event after the window has been opened again (a fast
+  // "too long" refusal does that). That late event must not wipe the new value.
+  await run("pop close race", async () => {
+    await reset();
+    await start("000001", "Book a clinic visit", card("clinic.book", { popup: ["id_number"] }));
+    input("erPrePop_id_number", "SYNTH-ID-LONG");
+    $("erPrePopOk").click();
+    erPrePopOpen(true);
+    $("erPrePop").dispatchEvent(new Event("close"));
+    await sleep(50);
+    check("pop close race: reopened value kept", $("erPrePop").open && $("erPrePop_id_number") && $("erPrePop_id_number").value === "SYNTH-ID-LONG" && erPre && erPre.popupAnswers && erPre.popupAnswers.id_number === "SYNTH-ID-LONG", {
+      open: $("erPrePop").open, val: $("erPrePop_id_number") && $("erPrePop_id_number").value, asked: erPre && erPre.popAsked, answers: erPre && erPre.popupAnswers,
+    });
+  });
+
   // The check while typing never places the call; pressing the button does.
   await run("typing never dials", async () => {
     await reset();
@@ -420,12 +623,10 @@
   const phone = typeof window.__onBageoNativeState === "function" && typeof window.__bageoHandleBack === "function";
   const simCard = (id, num) => ({ sub_id: id, effective_number: num, number: num, country: "US", carrier: "Test" });
   const setSims = (list) => { window.__onBageoNativeState({ sims: list, serial: "synth-phone" }); };
-  const NOTE = { key: "note", item: "note", type: "text", question: "Note?" };
-  const CONTACT = { key: "contact", item: "contact", type: "phone", question: "Number?" };
 
   // P1: confirming the private popup while a language refetch is out must not lock the card.
-  await run("relang popup unlocks", async () => {
-    if (!phone) { skip("relang popup unlocks", "phone page only"); return; }
+  await run("phone: relang popup unlocks", async () => {
+    if (!phone) { skip("phone: relang popup unlocks", "phone page only"); return; }
     await reset();
     const hold = defer();
     let n = 0;
@@ -450,8 +651,8 @@
     hold.resolve(ok(card("clinic.book", { popup: ["id_number"] })));
   });
   // A generation change other than the popup must also drop that wait and unlock.
-  await run("relang bump unlocks", async () => {
-    if (!phone) { skip("relang bump unlocks", "phone page only"); return; }
+  await run("phone: relang bump unlocks", async () => {
+    if (!phone) { skip("phone: relang bump unlocks", "phone page only"); return; }
     await reset();
     const hold = defer();
     let n = 0;
@@ -535,8 +736,8 @@
     check("more options: arrow not left on the plain row", plain && plain.tagName !== "DETAILS" && !plain.querySelector("svg"), { tag: plain && plain.tagName });
   });
   // P2: an overlong answer inside the closed fold must open it, or the field cannot be seen.
-  await run("overlong more opens", async () => {
-    if (!phone) { skip("overlong more opens", "phone page only"); return; }
+  await run("phone: overlong more opens", async () => {
+    if (!phone) { skip("phone: overlong more opens", "phone page only"); return; }
     await reset();
     await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], optional: [NOTE] }));
     const opt = $("erPreOpt");
@@ -565,8 +766,8 @@
       genBefore, genAfter: erGen, hidden: note && note.hidden, len: field.value.length,
     });
   });
-  await run("redraw keeps length", async () => {
-    if (!phone) { skip("redraw keeps length", "phone page only"); return; }
+  await run("phone: redraw keeps length", async () => {
+    if (!phone) { skip("phone: redraw keeps length", "phone page only"); return; }
     await reset();
     await start("000001", "Book a table", card("restaurant.book", { missing: [NAME], times: TIMES }));
     input("erPre_name", "x".repeat(85));
