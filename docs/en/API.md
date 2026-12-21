@@ -94,9 +94,9 @@ A new password needs at least 8 characters, or the response is 400 `password_too
 | GET | `/calls/api/call/{id}/event.ics` | The calendar file for this record. No event returns 404 `no_calendar`. |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`. You can also send `typology`. A bad value returns `invalid_verdict` or `invalid_typology`. |
 | POST | `/calls/api/call/{id}/label-dismiss` | Close this call's short scam / sales label. Body `{"tag":"scam"\|"sales"\|"stall_list"}`. A softer label stays closed; scam shows once more. No label now returns `not_live`. |
-| GET, POST | `/calls/api/call/{id}/translate` | Reads or creates a transcript translation. |
+| GET, POST | `/calls/api/call/{id}/translate` | Reads or creates a transcript translation. On an errand, private values still held for that call are masked before the text goes to the summary service. |
 | GET | `/calls/api/call/{id}/live` | Live content for this record. |
-| POST | `/calls/api/call/{id}/live/translate` | Live translation. |
+| POST | `/calls/api/call/{id}/live/translate` | Live translation, with the same mask. |
 | GET | `/calls/api/audio/{id}` | The whole recording. New ones are FLAC; older ones are WAV. Missing audio returns 404 `no_audio`. |
 | GET | `/calls/api/audio/{id}/listen` | The track you listen to (the other person's volume is lowered while the AI is speaking). |
 | GET | `/calls/api/audio/{id}/tts` | Only the AI's voice. |

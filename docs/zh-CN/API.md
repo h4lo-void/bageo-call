@@ -94,9 +94,9 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/call/{id}/event.ics` | 这一笔的日历文件。没有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再带 `typology`。错的回 `invalid_verdict` 或 `invalid_typology`。 |
 | POST | `/calls/api/call/{id}/label-dismiss` | 关掉这一通的短标签。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。较轻的关掉就保持关掉；后来判成诈骗再出现一次。现在没有标签回 `not_live`。 |
-| GET、POST | `/calls/api/call/{id}/translate` | 读或产生逐字稿翻译。 |
+| GET、POST | `/calls/api/call/{id}/translate` | 读或产生逐字稿翻译。代打若还留着这通的私密值，送去摘要服务前会先遮掉。 |
 | GET | `/calls/api/call/{id}/live` | 这一笔的即时内容。 |
-| POST | `/calls/api/call/{id}/live/translate` | 即时翻译。 |
+| POST | `/calls/api/call/{id}/live/translate` | 即时翻译，同样先遮掉。 |
 | GET | `/calls/api/audio/{id}` | 整通录音。新的是 FLAC，旧的是 WAV。没有回 404 `no_audio`。 |
 | GET | `/calls/api/audio/{id}/listen` | 听的那一轨（AI 说话时对方音量会压低）。 |
 | GET | `/calls/api/audio/{id}/tts` | 只有 AI 的声音。 |

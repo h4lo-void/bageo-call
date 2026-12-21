@@ -2939,7 +2939,7 @@ impl ErrandStore {
 
     /// Add an errand as it is, no checks (tests set up their errands so).
     #[cfg(test)]
-    fn insert(&self, e: Errand) {
+    pub(crate) fn insert(&self, e: Errand) {
         let mut list = self.guard();
         list.push(e);
         self.trim(&mut list);
@@ -7854,8 +7854,10 @@ fn todo_or_result(lang: Lang, outcome: &str, todo: Option<String>) -> String {
 /// record `record_id`) as any model may read them: on a checklist, without
 /// the owner's address, birth date, document number, phone number or a
 /// value given only for this errand ([checklist::Checklist::redact_for_model]).
-/// The call's summary, a summary written again later and a calendar
-/// suggestion all read this text. Unchanged without a checklist.
+/// The call's summary, a summary written again later, a calendar suggestion
+/// and a transcript translation all read this text. Unchanged without a
+/// checklist, and unchanged once a finished errand has cleared the values
+/// there is nothing left to match.
 pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> String {
     let record_id = record_id.trim();
     let errand = id.and_then(|id| store.get(id)).or_else(|| {

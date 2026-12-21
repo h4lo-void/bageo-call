@@ -931,7 +931,10 @@ async fn call_label_dismiss(
 /// `POST /api/call/{id}/live/translate` `{"lines":[{"i","text"}]}`: lines of a call
 /// going on now that the phone could not translate, translated by the summary's
 /// service into the owner's language (one request; lines already in it are left
-/// out). Answers `{"lines":[{"i","text"}]}`; 503 `translate_unavailable`.
+/// out). An errand's private values still held for this call are masked first
+/// ([crate::errands::for_models]); a call that is not an errand, or one with
+/// nothing left to match, is sent as said. Answers `{"lines":[{"i","text"}]}`;
+/// 503 `translate_unavailable`.
 async fn call_live_translate(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -966,6 +969,10 @@ async fn call_live_translate(
         return Json(json!({ "lines": [] })).into_response();
     }
     let dialogue = asked.iter().map(|(_, t)| format!("對方：{t}")).collect::<Vec<_>>().join("\n");
+    // Same mask as the summary and a calendar suggestion: the summary service
+    // never reads an address, birth date, document number, phone number or a
+    // value given only for this errand.
+    let dialogue = crate::errands::for_models(&state.errands, None, &id, &dialogue);
     let eff = state.settings_store.snapshot().effective(&state.settings);
     let owner = crate::locale::notify_lang();
     let got = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
@@ -1049,7 +1056,9 @@ async fn call_translate_get(
 /// language and keep them in the record. `{"lines":[{"i","text"}]}`: the phone
 /// translated them on the device (only lines still to translate are taken, put in
 /// the owner's script and names); `{}`: the summary's service translates them, as
-/// after a call. Answers the record's translations, or 503 `translate_unavailable`.
+/// after a call, after the same mask as a live translation
+/// ([crate::errands::for_models]). Answers the record's translations, or 503
+/// `translate_unavailable`.
 async fn call_translate(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -1084,7 +1093,8 @@ async fn call_translate(
     }
     let (found, source): (Vec<(usize, String)>, &str) = if parsed.lines.is_empty() {
         let eff = state.settings_store.snapshot().effective(&state.settings);
-        let all = crate::summary::translate_dialogue(&state.http, &eff, &notes.dialogue, owner).await;
+        let dialogue = crate::errands::for_models(&state.errands, None, &id, &notes.dialogue);
+        let all = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
         let want: std::collections::HashSet<usize> = wanted.iter().map(|(i, _)| *i).collect();
         let found = all.into_iter().enumerate().filter_map(|(i, t)| t.filter(|_| want.contains(&i)).map(|t| (i, t))).collect();
         (found, "service")
@@ -7735,6 +7745,209 @@ pub(crate) mod tests {
         // A translated line is not offered again.
         let again: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
         assert!(!again["lines"].as_array().unwrap().iter().any(|l| l["i"] == 1), "{again}");
+    }
+
+    /// A stand-in summary service. Every request body is kept. Values in the
+    /// translation tests are made up.
+    async fn translation_stand_in() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let seen = kept.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    let body_at = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            let want = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if buf.len() >= p + 4 + want {
+                                break p + 4;
+                            }
+                        }
+                    };
+                    seen.lock().unwrap().push(String::from_utf8_lossy(&buf[body_at..]).into_owned());
+                    let content = r#"[{"i":0,"t":"已翻譯一"},{"i":1,"t":"已翻譯二"},{"i":2,"t":"已翻譯三"}]"#;
+                    let out = json!({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                        out.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), seen)
+    }
+
+    fn val_text(text: &str) -> crate::errands::checklist::Val {
+        crate::errands::checklist::Val { text: text.into(), norm: json!(text) }
+    }
+
+    /// clinic.book with the owner's private values, including a popup answer
+    /// kept only for this errand (address, card, code). Made-up values.
+    fn clinic_with_secrets() -> crate::errands::checklist::Checklist {
+        let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let c = crate::errands::checklist::Checklist::from_spec(&spec);
+        let mut v = serde_json::to_value(&c).unwrap();
+        let items = v["items"].as_array_mut().unwrap();
+        for (id, ty) in [("address", "address"), ("card", "text"), ("code", "text")] {
+            items.push(json!({"id": id, "role": "give", "need": "if_asked", "share": "each_time", "ty": ty, "state": "open"}));
+        }
+        let mut c: crate::errands::checklist::Checklist = serde_json::from_value(v).unwrap();
+        c.item_mut("phone").unwrap().set_owner(val_text("0900-123-987"), "answers");
+        c.item_mut("birth_date").unwrap().set_owner(val_text("1987-03-04"), "answers");
+        c.item_mut("id_number").unwrap().set_owner(val_text("SYNTH-ID-9K2"), "answers");
+        c.item_mut("address").unwrap().set_owner(val_text("SYNTH-ADDR-7Q4 Lane 9"), "answers");
+        c.item_mut("card").unwrap().set_owner(val_text("4242-4242-4242-4242"), "answers");
+        c.item_mut("code").unwrap().set_owner(val_text("839261"), "answers");
+        c
+    }
+
+    /// The translate button (finished record and live) must not send an errand's
+    /// private values to the summary service. A call that is not an errand is
+    /// sent as said. Forms: spaces, hyphens, full-width digits, another case,
+    /// a date said with its month name.
+    #[tokio::test]
+    async fn translating_an_errand_call_does_not_send_private_values() {
+        let saved_lang = crate::locale::active();
+        let saved_provider = crate::summary::provider();
+        let root = std::env::temp_dir().join(format!("bageo-tr-redact-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let (base_url, seen) = translation_stand_in().await;
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "summary_api_base": base_url,
+                "summary_model": "stand-in-model",
+                "summary_provider": "custom",
+            }))
+            .unwrap();
+        let mut active = crate::locale::active();
+        active.notify_lang = crate::locale::Lang::ZhTw;
+        crate::locale::set_active(active);
+
+        let secret = "お届け先は SYNTH-ADDR-7Q4 Lane 9、電話は 0900 123 987、0900-123-987、＋886 900 123 987、０９００ １２３ ９８７、番号 synth-id-9k2、カード 4242-4242-4242-4242 と 4242 4242 4242 4242、確認コード 839261 と 839-261、誕生日は 4 mars 1987。";
+        let clean = "七時に予約済みです、ありがとうございます。";
+        let plain = "今夜七時に四人の席を予約してください。";
+        let live_line = "お届けの確認です。住所 SYNTH-ADDR-7Q4 Lane 9、電話 0900-123-987、番号 SYNTH-ID-9K2、コード 839-261。";
+
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let mut finished = state.store.start("pixel-test-tr", "0900000222", 16000, "active").await.unwrap();
+        finished.write_uplink(&vec![42u8; 3200]);
+        let finished = state.store.finalize(finished, "ended").await;
+        state
+            .store
+            .save_notes(
+                &finished.id,
+                &crate::calls::CallNotes {
+                    summary: "s".into(),
+                    dialogue: format!("對方：{secret}\n對方：{clean}"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        state.errands.insert(crate::errands::Errand {
+            id: "ck-tr".into(),
+            record_id: finished.id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: crate::errands::ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(clinic_with_secrets()),
+            ..Default::default()
+        });
+
+        let mut other = state.store.start("pixel-test-tr", "0900000333", 16000, "active").await.unwrap();
+        other.write_uplink(&vec![42u8; 3200]);
+        let other = state.store.finalize(other, "ended").await;
+        state
+            .store
+            .save_notes(
+                &other.id,
+                &crate::calls::CallNotes { summary: "s".into(), dialogue: format!("對方：{plain}"), ..Default::default() },
+            )
+            .await
+            .unwrap();
+
+        let live = state.store.start("pixel-test-tr", "0900000444", 16000, "active").await.unwrap();
+        let live_id = live.id.clone();
+        state.errands.insert(crate::errands::Errand {
+            id: "ck-live".into(),
+            record_id: live_id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: crate::errands::ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(clinic_with_secrets()),
+            ..Default::default()
+        });
+
+        let post = |url: String, body: String| {
+            client.post(url).header("content-type", "application/json").body(body).send()
+        };
+        let done = post(format!("{base}/api/call/{}/translate", finished.id), "{}".into()).await.unwrap();
+        assert_eq!(done.status(), StatusCode::OK, "{}", done.text().await.unwrap_or_default());
+        let untouched = post(format!("{base}/api/call/{}/translate", other.id), "{}".into()).await.unwrap();
+        assert_eq!(untouched.status(), StatusCode::OK, "{}", untouched.text().await.unwrap_or_default());
+        let _ = post(
+            format!("{base}/api/call/{live_id}/live/translate"),
+            json!({"lines": [{"i": 0, "text": live_line}]}).to_string(),
+        )
+        .await
+        .unwrap();
+
+        let bodies = seen.lock().unwrap().clone();
+        let plain_req = bodies.iter().find(|b| b.contains("四人の席")).expect("a call that is not an errand is still translated");
+        assert!(plain_req.contains(plain), "non-errand translation is unchanged: {plain_req}");
+        let errand_reqs: Vec<_> = bodies.iter().filter(|b| !b.contains("四人の席")).cloned().collect();
+        assert!(errand_reqs.iter().any(|b| b.contains("予約済み")), "a line with nothing private is still sent: {errand_reqs:?}");
+        let secrets = [
+            "SYNTH-ADDR-7Q4",
+            "SYNTH-ID-9K2",
+            "synth-id-9k2",
+            "0900 123",
+            "0900-123-987",
+            "900 123 987",
+            "０９００",
+            "１２３",
+            "９８７",
+            "4 mars",
+            "mars 1987",
+            "4242-4242-4242-4242",
+            "4242 4242 4242 4242",
+            "839261",
+            "839-261",
+            "SYNTH-CARD",
+        ];
+        for b in &errand_reqs {
+            for secret in secrets {
+                assert!(!b.contains(secret), "{secret} reached the model: {b}");
+            }
+        }
+        crate::locale::set_active(saved_lang);
+        crate::summary::set_provider(saved_provider);
+        let _ = std::fs::remove_dir_all(&root);
+        let _keep = live;
     }
 
     /// The call's page gets where each line starts in the recording (a line
