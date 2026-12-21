@@ -1190,7 +1190,8 @@ impl Controller {
             let (errand, qid) = (parts.next()?, parts.next()?);
             let i: usize = parts.next()?.parse().ok()?;
             let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid);
-            let o = match open.as_ref().and_then(|q| q.options.get(i).cloned()) {
+            // By its place: the label the chat got may have a private value masked.
+            let o = match open.as_ref().and_then(|q| errands::question_option(&self.state.errands, &q.errand, &q.id, i).or_else(|| q.options.get(i).cloned())) {
                 Some(text) => self.answer_with(chat, open, &text),
                 None => Outcome::Closed,
             };

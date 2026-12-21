@@ -1985,3 +1985,47 @@ async fn privtr3_p1_1_a_cancelled_or_old_errand_call_sent_to_chat_hides_private_
     }
     assert!(seen[0].1.contains("番号は"), "the cancelled errand's masked words still go: {}", seen[0].1);
 }
+
+/// #390 third review P1-2: the AI's question reaches the command chat without
+/// the document number in its text or the address on its buttons, and a
+/// press still answers with the choice by its place, value and all. On
+/// 3a7b202b the chat gets both values.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn privtr3_p1_2_a_chat_question_hides_private_values_and_its_button_answers_by_place() {
+    let rig = Rig::with_env_bot();
+    let c = rig.controller();
+    rig.state.errands.set_question_hook(c.question_hook());
+    let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+    let mut v = serde_json::to_value(crate::errands::checklist::Checklist::from_spec(&spec)).unwrap();
+    v["items"].as_array_mut().unwrap().push(json!({"id": "address", "role": "give", "need": "if_asked", "share": "each_time", "ty": "address", "state": "open"}));
+    let mut checklist: crate::errands::checklist::Checklist = serde_json::from_value(v).unwrap();
+    for (id, text) in [("id_number", "TEST-QX-719"), ("address", "SYNTH-ADDR-7Q4 Lane 9")] {
+        checklist.item_mut(id).unwrap().set_owner(crate::errands::checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+    }
+    let id = "e0123456789abcd3";
+    rig.state.errands.insert(crate::errands::Errand {
+        id: id.into(),
+        number: "0223456789".into(),
+        task: "診所預約".into(),
+        status: crate::errands::ON_CALL.into(),
+        attempts: 1,
+        checklist: Some(checklist),
+        ..Default::default()
+    });
+    let hooks = rig.state.errands.attach_call(id, "");
+    let mut rx = c.subscribe();
+    let ticket = hooks
+        .ask_send(&json!({"question": "對方問證件號 TEST-QX-719 對嗎？送到哪裡？", "options": ["送到 SYNTH-ADDR-7Q4 Lane 9", "先不要"], "item": "other"}), Duration::from_secs(40))
+        .unwrap();
+    let push = rx.try_recv().unwrap();
+    let labels: Vec<String> = push.out.buttons.iter().map(|b| b.label.clone()).collect();
+    eprintln!("PRIVTR3 P1-2 chat text={:?} buttons={labels:?}", push.out.text);
+    let pressed = c.handle(&press(&push.out.buttons[0].data)).await.unwrap();
+    let answer = hooks.ask_wait(ticket).await;
+    eprintln!("PRIVTR3 P1-2 pressed={:?} answer={answer}", pressed.text);
+    for secret in ["TEST-QX-719", "SYNTH-ADDR-7Q4"] {
+        assert!(!push.out.text.contains(secret), "{secret} in the chat: {}", push.out.text);
+        assert!(!labels.iter().any(|l| l.contains(secret)), "{secret} on a button: {labels:?}");
+    }
+    assert!(answer["answer"].as_str().is_some_and(|a| a.contains("SYNTH-ADDR-7Q4 Lane 9")), "the press answers the choice as asked: {answer}");
+}

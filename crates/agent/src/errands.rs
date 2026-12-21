@@ -2733,9 +2733,9 @@ impl ErrandStore {
                     errand_id: id.to_string(),
                     question_id: qid.to_string(),
                     who: who.to_string(),
-                    text,
-                    options,
-                    original,
+                    text: for_chat(self, id, &text),
+                    options: options.iter().map(|o| for_chat(self, id, o)).collect(),
+                    original: for_chat(self, id, &original),
                     untranslated: false,
                     wait: left,
                 })
@@ -2778,8 +2778,8 @@ impl ErrandStore {
                     errand_id: id.to_string(),
                     question_id: qid.to_string(),
                     who: who.to_string(),
-                    text: question.to_string(),
-                    options: options.to_vec(),
+                    text: for_chat(self, id, question),
+                    options: options.iter().map(|o| for_chat(self, id, o)).collect(),
                     original: String::new(),
                     untranslated: true,
                     wait: left,
@@ -4160,6 +4160,9 @@ impl CallHooks {
         let asked_at = now_stamp();
         // Read before the live lock: elsewhere the list lock is taken before it.
         let who = self.store.get(&self.errand_id).map(|e| e.who().to_string()).unwrap_or_default();
+        // What the chats and notifications carry: without the private values (plan §14.0).
+        let chat_text = for_chat(&self.store, &self.errand_id, &question);
+        let chat_options: Vec<String> = options.iter().map(|o| for_chat(&self.store, &self.errand_id, o)).collect();
         let hook = self.store.question_hook();
         let (owner_question, rx, notification, polled) = {
             let mut all = self.store.live();
@@ -4180,8 +4183,8 @@ impl CallHooks {
                 errand_id: self.errand_id.clone(),
                 question_id: qid.clone(),
                 who: who.clone(),
-                text: question.clone(),
-                options: options.clone(),
+                text: chat_text,
+                options: chat_options,
                 original: String::new(),
                 untranslated: no_translator,
                 wait,
@@ -8002,6 +8005,21 @@ pub fn dialogue_for_models(store: &ErrandStore, record_id: &str, errand_record: 
         return Some(notes.dialogue.clone());
     }
     for_models(store, None, record_id, errand_record, &notes.dialogue)
+}
+
+/// `text` of errand `id`'s question as a chat or a notification outside may
+/// carry it ([for_models]): the owner's record keeps it as asked.
+fn for_chat(store: &ErrandStore, id: &str, text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    for_models(store, Some(id), "", true, text).unwrap_or_else(|| checklist::MASK.to_string())
+}
+
+/// Choice `i` of question `qid` of errand `id` as the owner's record keeps it:
+/// a chat's button answers by its place, its label may be masked ([for_chat]).
+pub fn question_option(store: &ErrandStore, id: &str, qid: &str, i: usize) -> Option<String> {
+    store.get(id)?.questions.iter().rfind(|q| q.id == qid)?.options.get(i).cloned()
 }
 
 /// The call of errand `id` has ended and its words are masked: the
@@ -16281,6 +16299,94 @@ mod tests {
         }
         assert!(spoken.contains("1987") || spoken.contains("3月4日") || spoken.contains("03-04"), "the AI still has the value to say: {spoken}");
         locale::set_active(saved);
+    }
+
+    /// A clinic checklist with made-up private values (the #390 third review).
+    fn clinic_secrets() -> checklist::Checklist {
+        let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = checklist::Checklist::from_spec(&spec);
+        for (id, text) in [("id_number", "TEST-QX-719"), ("birth_date", "1987-03-04"), ("phone", "0900-123-987")] {
+            c.item_mut(id).unwrap().set_owner(checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+        }
+        c
+    }
+
+    /// A translator that gives back each text with a mark in front.
+    fn echo_translator(asked: TranslatorLog) -> Translator {
+        Arc::new(move |texts: Vec<String>, owner: Lang| -> Translation {
+            asked.lock().unwrap().push((texts.clone(), owner));
+            let out: Vec<Option<String>> = texts.iter().map(|t| Some(format!("譯：{t}"))).collect();
+            Box::pin(async move { Some(out) })
+        })
+    }
+
+    /// #390 third review P1-2: the AI's question goes to the chats (first as
+    /// asked, then translated with the words as asked under it) and to the
+    /// notifications without the document number, birth date or phone, in its
+    /// text, its words as asked and its choices. The owner's record keeps them.
+    /// On 3a7b202b the chat gets the number and the choice the phone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr3_p1_2_a_question_to_the_chats_and_notifications_hides_private_values() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = pushed.clone();
+        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
+            log.lock().unwrap().push(q.clone());
+            true
+        }));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        rig.store.set_translator(echo_translator(asked));
+        let question = "番号は TEST-QX-719、誕生日は 1987年3月4日でよろしいですか？";
+        let choices = ["はい", "電話 0900-123-987 にかけ直す"];
+
+        let hooks = call_in(&rig, "e-chat-mask", Lang::Ja);
+        rig.store.update("e-chat-mask", |e| e.checklist = Some(clinic_secrets()));
+        hooks.ask_send(&json!({"question": question, "options": choices, "item": "other"}), Duration::from_secs(20)).unwrap();
+        for _ in 0..100 {
+            if pushed.lock().unwrap().len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // No chat takes it: the owner's notifications do.
+        let noticed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = noticed.clone();
+        rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| false));
+        rig.store.set_question_notifier(Arc::new(move |q: OwnerQuestion, sent: oneshot::Sender<()>| -> QuestionNotification {
+            log.lock().unwrap().push(q);
+            let _ = sent.send(());
+            Box::pin(async {})
+        }));
+        let hooks = call_in(&rig, "e-notice-mask", Lang::Ja);
+        rig.store.update("e-notice-mask", |e| e.checklist = Some(clinic_secrets()));
+        hooks.ask_send(&json!({"question": question, "options": choices, "item": "other"}), Duration::from_secs(20)).unwrap();
+        for _ in 0..100 {
+            if !noticed.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let record = rig.store.get("e-chat-mask").unwrap().questions;
+        locale::set_active(saved);
+
+        let outside: Vec<OwnerQuestion> = pushed.lock().unwrap().iter().chain(noticed.lock().unwrap().iter()).cloned().collect();
+        eprintln!("PRIVTR3 P1-2 outside={:?}", outside.iter().map(|q| (q.text.clone(), q.original.clone(), q.options.clone())).collect::<Vec<_>>());
+        assert!(pushed.lock().unwrap().len() >= 2, "asked, then translated: {}", pushed.lock().unwrap().len());
+        assert!(!noticed.lock().unwrap().is_empty(), "the notification went out");
+        for q in &outside {
+            for text in std::iter::once(&q.text).chain(std::iter::once(&q.original)).chain(q.options.iter()) {
+                for secret in ["TEST-QX-719", "1987年3月4日", "0900-123-987"] {
+                    assert!(!text.contains(secret), "{secret} left for the outside: {text}");
+                }
+            }
+        }
+        let kept = &record[0];
+        assert!(kept.original.contains("TEST-QX-719") || kept.text.contains("TEST-QX-719"), "the owner's record keeps it: {kept:?}");
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.
