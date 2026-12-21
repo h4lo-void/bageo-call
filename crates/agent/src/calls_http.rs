@@ -698,7 +698,12 @@ async fn call_get(
         }
     }
     // Post-call summary + full dialogue (null until the summary task wrote it).
-    let notes = state.store.load_notes(&id).await;
+    // The copy masked for models stays on disk: the page shows the call as said.
+    let notes = state.store.load_notes(&id).await.map(|mut n| {
+        n.model_dialogue.clear();
+        n.model_checked = false;
+        n
+    });
     // The filled-in Google Calendar form for the call's calendar suggestion
     // (kept for older pages), and every web calendar's form ("Add to calendar").
     let calendar_link = notes
@@ -8200,6 +8205,33 @@ pub(crate) mod tests {
         assert!(leaked.is_empty(), "leaked={leaked:?} answers={answers:?}");
         assert!(bodies.iter().any(|b| b.contains("予約済み")), "a cancelled errand's masked words are still translated: {answers:?}");
         assert!(answers.contains(&"ck-legacy=409".to_string()), "an old record with nothing to mask by is refused: {answers:?}");
+    }
+
+    /// #390 third review P2-4: the call's page gets the owner's dialogue, not
+    /// the masked copy kept for models. On 3a7b202b `model_dialogue` is in it.
+    #[tokio::test]
+    async fn privtr3_p2_4_the_call_page_does_not_get_the_masked_copy() {
+        let root = std::env::temp_dir().join(format!("bageo-tr-page-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let mut call = state.store.start("pixel-test-tr", "0900000888", 16000, "active").await.unwrap();
+        call.write_uplink(&vec![42u8; 3200]);
+        let call = state.store.finalize(call, "ended").await;
+        let notes = crate::calls::CallNotes {
+            summary: "s".into(),
+            dialogue: "對方：電話は 0900-123-987 です".into(),
+            model_dialogue: "對方：電話は ••• です".into(),
+            ..Default::default()
+        };
+        state.store.save_notes(&call.id, &notes).await.unwrap();
+        let page: Value = reqwest::get(format!("{base}/api/call/{}", call.id)).await.unwrap().json().await.unwrap();
+        let on_disk = state.store.load_notes(&call.id).await.unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        eprintln!("PRIVTR3 P2-4 notes keys={:?}", page["notes"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
+        assert_eq!(page["notes"]["dialogue"], "對方：電話は 0900-123-987 です", "the owner reads the call as said");
+        assert!(page["notes"].get("model_dialogue").is_none(), "{}", page["notes"]);
+        assert_eq!(on_disk.model_dialogue, "對方：電話は ••• です", "the record on disk keeps it");
     }
 
     /// #390 third review P1-5: the phone sends a call's lines to translate a
