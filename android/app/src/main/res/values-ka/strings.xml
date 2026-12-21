@@ -92,7 +92,6 @@
     <string name="route_custom">დაკავშირებულია თქვენ მიერ შეყვანილ მისამართთან.</string>
     <string name="route_usb">დაკავშირებულია USB კაბელით.</string>
     <string name="route_wifi">დაკავშირებულია Wi-Fi-ით.</string>
-    <string name="sa_update_channel">განახლებები</string>
     <string name="section_connection">კავშირი</string>
     <string name="section_details">დეტალური შემოწმება</string>
     <string name="section_runtime_perms">აპის ნებართვები</string>

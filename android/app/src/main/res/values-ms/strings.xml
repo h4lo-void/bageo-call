@@ -92,7 +92,6 @@
     <string name="route_custom">Bersambung ke alamat yang anda masukkan.</string>
     <string name="route_usb">Bersambung melalui kabel USB.</string>
     <string name="route_wifi">Bersambung melalui Wi-Fi.</string>
-    <string name="sa_update_channel">Kemas kini</string>
     <string name="section_connection">Sambungan</string>
     <string name="section_details">Semakan terperinci</string>
     <string name="section_runtime_perms">Kebenaran aplikasi</string>

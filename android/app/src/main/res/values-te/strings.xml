@@ -92,7 +92,6 @@
     <string name="route_custom">మీరు వేసిన చిరునామాకు కనెక్ట్ అయింది.</string>
     <string name="route_usb">USB కేబుల్ ద్వారా కనెక్ట్ అయింది.</string>
     <string name="route_wifi">Wi-Fi ద్వారా కనెక్ట్ అయింది.</string>
-    <string name="sa_update_channel">అప్‌డేట్‌లు</string>
     <string name="section_connection">కనెక్షన్</string>
     <string name="section_details">వివరాల తనిఖీ</string>
     <string name="section_runtime_perms">యాప్ అనుమతులు</string>

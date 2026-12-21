@@ -92,7 +92,6 @@
     <string name="route_custom">Tengt við slóðina sem þú slóst inn.</string>
     <string name="route_usb">Tengt með USB-snúru.</string>
     <string name="route_wifi">Tengt um Wi-Fi.</string>
-    <string name="sa_update_channel">Uppfærslur</string>
     <string name="section_connection">Tenging</string>
     <string name="section_details">Ítarlegar athuganir</string>
     <string name="section_runtime_perms">Heimildir forrits</string>

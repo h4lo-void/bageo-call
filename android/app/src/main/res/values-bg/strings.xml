@@ -92,7 +92,6 @@
     <string name="route_custom">Свързано с въведения от вас адрес.</string>
     <string name="route_usb">Свързано чрез USB кабел.</string>
     <string name="route_wifi">Свързано чрез Wi-Fi.</string>
-    <string name="sa_update_channel">Актуализации</string>
     <string name="section_connection">Връзка</string>
     <string name="section_details">Подробни проверки</string>
     <string name="section_runtime_perms">Разрешения на приложението</string>

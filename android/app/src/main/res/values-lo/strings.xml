@@ -92,7 +92,6 @@
     <string name="route_custom">ເຊື່ອມຕໍ່ກັບທີ່ຢູ່ທີ່ທ່ານປ້ອນແລ້ວ.</string>
     <string name="route_usb">ເຊື່ອມຕໍ່ຜ່ານສາຍ USB ແລ້ວ.</string>
     <string name="route_wifi">ເຊື່ອມຕໍ່ຜ່ານ Wi-Fi ແລ້ວ.</string>
-    <string name="sa_update_channel">ການອັບເດດ</string>
     <string name="section_connection">ການເຊື່ອມຕໍ່</string>
     <string name="section_details">ການກວດສອບລະອຽດ</string>
     <string name="section_runtime_perms">ສິດອະນຸຍາດແອັບ</string>

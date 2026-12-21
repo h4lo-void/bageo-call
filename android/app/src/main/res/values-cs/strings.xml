@@ -92,7 +92,6 @@
     <string name="route_custom">Připojeno na zadanou adresu.</string>
     <string name="route_usb">Připojeno kabelem USB.</string>
     <string name="route_wifi">Připojeno přes Wi-Fi.</string>
-    <string name="sa_update_channel">Aktualizace</string>
     <string name="section_connection">Připojení</string>
     <string name="section_details">Podrobné kontroly</string>
     <string name="section_runtime_perms">Oprávnění aplikace</string>

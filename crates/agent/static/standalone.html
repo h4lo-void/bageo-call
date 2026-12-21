@@ -9266,7 +9266,7 @@ $("btnBgCheck").addEventListener("click", async () => {
     }
     const items = Array.isArray(d.items) ? d.items : [];
     const off = !!(S && S.update_check === false);
-    upApplyState(off && !items.some((x) => x.action === "update") ? { ...d, items: [] } : d, off);
+    upApplyState(off && !items.some((x) => x.action === "update") ? { ...d, items: [] } : d);
     const target = items.find((x) => x.kind === "phone") || items.find((x) => x.kind === "bageo");
     const safeUrl = target && upSafeUrl(target.url);
     if (safeUrl) {
@@ -9326,27 +9326,6 @@ const upPhoneHowIds = new Set();
 function upLangName(code) {
   const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
   return lpName({ lang: code, native: row && row.native, en: row && row.en }, lang);
-}
-function upItemPlain(it) {
-  if (it.kind === "bageo") return t("up_i_bageo", { ver: String(it.version || "") });
-  if (it.kind === "data") return t("up_i_data");
-  if (it.kind === "lang") return t("up_i_lang", { name: upLangName(it.code) });
-  if (it.kind === "phone") return t("up_i_phone", { ver: String(it.version || "") });
-  return String(it.id || "");
-}
-function upLinePlainText(items) {
-  return t("up_line", { list: items.map(upItemPlain).join(t("up_i_sep")) });
-}
-function upSyncAndroidNotice(items) {
-  try {
-    if (!window.BageoAndroid || typeof window.BageoAndroid.setUpdateNotice !== "function") return;
-    if (!Array.isArray(items) || !items.length) {
-      window.BageoAndroid.setUpdateNotice("", "");
-      return;
-    }
-    const batchId = items.map((it) => String(it.id || "")).filter(Boolean).sort().join(",");
-    window.BageoAndroid.setUpdateNotice(upLinePlainText(items), batchId);
-  } catch (_) {}
 }
 function upItemNode(it) {
   const span = document.createElement("span");
@@ -9464,11 +9443,10 @@ function upRenderPanel() {
   }
   foot.append(h("button", { type: "button", class: "up-skip-btn", disabled: upBusy || !!upRestartId, text: t("up_skip"), onclick: upDismiss }));
 }
-function upRender(skipNotice) {
+function upRender() {
   const pill = $("upPill");
   if (!pill) return;
   const items = Array.isArray(upState.items) ? upState.items : [];
-  if (!skipNotice) upSyncAndroidNotice(items);
   if (!items.length) {
     clearTimeout(upDoneTimer);
     upDoneTimer = 0;
@@ -9490,7 +9468,7 @@ function upRender(skipNotice) {
   fitBarTitle();
   if ($("upDlg") && $("upDlg").open) upRenderPanel();
 }
-function upApplyState(d, skipNotice) {
+function upApplyState(d) {
   if (!d || d.ok === false) return;
   const next = Array.isArray(d.items) ? d.items : [];
   const keep = new Set(next.map((it) => String(it.id || "")));
@@ -9498,7 +9476,7 @@ function upApplyState(d, skipNotice) {
   for (const k of [...upPhoneHowIds]) if (!keep.has(k)) upPhoneHowIds.delete(k);
   for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
   upState = { kind: String(d.kind || ""), items: next };
-  upRender(skipNotice);
+  upRender();
 }
 async function upRefresh() {
   try {
@@ -9511,8 +9489,7 @@ async function upLoad() {
   try {
     const d = await api("/updates" + upAppQuery());
     if (d && d.ok) {
-      const waitCheck = !!(d.due && (!Array.isArray(d.items) || !d.items.length));
-      upApplyState(d, waitCheck);
+      upApplyState(d);
       if (d.due) {
         let c = await api("/updates/check" + upAppQuery(), jsonBody("POST", {}));
         if (c && c.ok) {
@@ -9521,8 +9498,6 @@ async function upLoad() {
             if (d2 && d2.ok) c = d2;
           }
           upApplyState(c);
-        } else if (waitCheck) {
-          upSyncAndroidNotice(upState.items);
         }
       }
     }
@@ -9625,7 +9600,7 @@ async function upEndedNote(target) {
 async function upWaitRestart(id, target) {
   upRestartId = id;
   upRowErr.delete(id);
-  upRender(true);
+  upRender();
   const end = Date.now() + UP_RESTART_MAX_MS;
   let from = "";
   let gone = false;
@@ -9646,7 +9621,7 @@ async function upWaitRestart(id, target) {
   }
   upRestartId = "";
   upRowErr.set(id, note);
-  upRender(true);
+  upRender();
 }
 // Once after the reload that follows a Bageo update.
 function upSayDoneAfterRestart() {
@@ -9675,7 +9650,7 @@ async function upApply(applyItems) {
   }
   upBusy = true;
   for (const id of ids) { upUpdatingIds.add(id); upRowErr.delete(id); }
-  upRender(true);
+  upRender();
   let updatedIds = new Set();
   try {
     const send = (ack) => api("/updates/apply", jsonBody("POST", ack ? { items: ids, backup_ack: true } : { items: ids }));
@@ -9687,12 +9662,12 @@ async function upApply(applyItems) {
       if (e && e.status === 400 && errCode === "backup_ack_required" && !backupAck) {
         upBusy = false;
         for (const id of ids) upUpdatingIds.delete(id);
-        upRender(true);
+        upRender();
         const go = await upBkAsk();
         if (!go) return;
         upBusy = true;
         for (const id of ids) upUpdatingIds.add(id);
-        upRender(true);
+        upRender();
         res = await send(true);
       } else {
         throw e;
@@ -9744,7 +9719,7 @@ async function upApply(applyItems) {
     }
   } finally {
     upBusy = false;
-    upRender(updatedIds.size > 0);
+    upRender();
   }
 }
 async function upDismiss() {
@@ -9756,19 +9731,19 @@ async function upDismiss() {
   const ids = items.map((it) => it.id).filter(Boolean);
   if (ids.length) {
     upBusy = true;
-    upRender(true);
+    upRender();
     let ok = false;
     try {
       const d = await api("/updates/dismiss", jsonBody("POST", { ids }));
       ok = !(d && d.ok === false);
     } catch (e) {
-      if (e && e.status === 401) { upBusy = false; upRender(true); return; }
+      if (e && e.status === 401) { upBusy = false; upRender(); return; }
     }
     upBusy = false;
     if (!ok) {
       for (const id of ids) upRowErr.set(id, t("up_failed"));
       skipErrToast = toast(t("up_failed"), true);
-      upRender(true);
+      upRender();
       return;
     }
   }
@@ -9834,7 +9809,7 @@ function lpRender() {
   const notifyOffer = lpShouldOffer($("f-notify_language") ? $("f-notify_language").value : "");
   lpFillPackBox($("notifyLangPackSlot"), notifyOffer ? [notifyOffer] : []);
   simSyncAllRows();
-  upRender(true);
+  upRender();
 }
 async function lpDownload(offer, btn) {
   if (!offer || lpBusy || exBusy) return;
@@ -9887,7 +9862,6 @@ async function lpDismiss(offer) {
     upState.items = upState.items.filter((it) => it.id !== offer.id);
   }
   lpRender();
-  upSyncAndroidNotice(upState.items);
 }
 
 // Extra Languages Modal

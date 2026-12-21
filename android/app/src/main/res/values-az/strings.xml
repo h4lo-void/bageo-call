@@ -92,7 +92,6 @@
     <string name="route_custom">Daxil etdiyiniz ünvana qoşuldu.</string>
     <string name="route_usb">USB kabel ilə qoşuldu.</string>
     <string name="route_wifi">Wi-Fi ilə qoşuldu.</string>
-    <string name="sa_update_channel">Yeniləmələr</string>
     <string name="section_connection">Bağlantı</string>
     <string name="section_details">Ətraflı yoxlamalar</string>
     <string name="section_runtime_perms">Tətbiq icazələri</string>

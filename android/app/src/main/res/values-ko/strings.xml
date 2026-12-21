@@ -11,7 +11,6 @@
     <string name="notification_text_normal">일반 휴대전화 모드</string>
     <string name="channel_service">Bageo 서비스</string>
     <string name="channel_info">Bageo 알림</string>
-    <string name="sa_update_channel">업데이트</string>
     <string name="uplink_missing_title">상대방이 AI 음성을 들을 수 없습니다</string>
     <string name="uplink_missing_text">Bageo 모듈을 설치하고 켠 다음 다시 시작하세요.</string>
 

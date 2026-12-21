@@ -92,7 +92,6 @@
     <string name="route_custom">ನೀವು ಹಾಕಿದ ವಿಳಾಸಕ್ಕೆ ಸಂಪರ್ಕಗೊಂಡಿದೆ.</string>
     <string name="route_usb">USB ಕೇಬಲ್ ಮೂಲಕ ಸಂಪರ್ಕಗೊಂಡಿದೆ.</string>
     <string name="route_wifi">Wi-Fi ಮೂಲಕ ಸಂಪರ್ಕಗೊಂಡಿದೆ.</string>
-    <string name="sa_update_channel">ಅಪ್‌ಡೇಟ್‌ಗಳು</string>
     <string name="section_connection">ಸಂಪರ್ಕ</string>
     <string name="section_details">ವಿವರವಾದ ಪರಿಶೀಲನೆ</string>
     <string name="section_runtime_perms">ಆಪ್ ಅನುಮತಿಗಳು</string>

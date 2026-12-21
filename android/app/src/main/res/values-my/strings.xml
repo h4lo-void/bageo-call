@@ -92,7 +92,6 @@
     <string name="route_custom">သင်ထည့်သွင်းထားသော လိပ်စာသို့ ချိတ်ဆက်ထားသည်။</string>
     <string name="route_usb">USB ကြိုးဖြင့် ချိတ်ဆက်ထားသည်။</string>
     <string name="route_wifi">Wi-Fi ဖြင့် ချိတ်ဆက်ထားသည်။</string>
-    <string name="sa_update_channel">အပ်ဒိတ်များ</string>
     <string name="section_connection">ချိတ်ဆက်မှု</string>
     <string name="section_details">အသေးစိတ် စစ်ဆေးချက်များ</string>
     <string name="section_runtime_perms">အက်ပ် ခွင့်ပြုချက်များ</string>

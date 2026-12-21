@@ -92,7 +92,6 @@
     <string name="route_custom">आपके डाले गए पते से जुड़ा है।</string>
     <string name="route_usb">USB केबल से जुड़ा है।</string>
     <string name="route_wifi">Wi-Fi से जुड़ा है।</string>
-    <string name="sa_update_channel">अपडेट</string>
     <string name="section_connection">कनेक्शन</string>
     <string name="section_details">विस्तृत जाँच</string>
     <string name="section_runtime_perms">ऐप की अनुमतियाँ</string>

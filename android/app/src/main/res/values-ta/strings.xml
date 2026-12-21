@@ -92,7 +92,6 @@
     <string name="route_custom">நீங்கள் உள்ளிட்ட முகவரியுடன் இணைக்கப்பட்டது.</string>
     <string name="route_usb">USB கேபிள் மூலம் இணைக்கப்பட்டது.</string>
     <string name="route_wifi">Wi-Fi மூலம் இணைக்கப்பட்டது.</string>
-    <string name="sa_update_channel">புதுப்பிப்புகள்</string>
     <string name="section_connection">இணைப்பு</string>
     <string name="section_details">விரிவான சோதனைகள்</string>
     <string name="section_runtime_perms">ஆப் அனுமதிகள்</string>

@@ -138,12 +138,6 @@
             android:exported="false"
             android:directBootAware="true" />
 
-        <!-- Remembers when the user swipes away the update notice so the same batch does not re-notify. -->
-        <receiver
-            android:name=".UpdateNoticeDismissReceiver"
-            android:exported="false"
-            android:directBootAware="true" />
-
         <receiver
             android:name=".BootReceiver"
             android:exported="true"

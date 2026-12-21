@@ -92,7 +92,6 @@
     <string name="route_custom">Nakonektar sa adres nga imong gisulod.</string>
     <string name="route_usb">Nakonektar pinaagi sa USB cable.</string>
     <string name="route_wifi">Nakonektar pinaagi sa Wi-Fi.</string>
-    <string name="sa_update_channel">Mga update</string>
     <string name="section_connection">Koneksyon</string>
     <string name="section_details">Detalyadong pagsusi</string>
     <string name="section_runtime_perms">Mga permiso sa app</string>

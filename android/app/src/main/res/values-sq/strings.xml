@@ -92,7 +92,6 @@
     <string name="route_custom">Lidhur me adresën që vendosët.</string>
     <string name="route_usb">Lidhur me kabllo USB.</string>
     <string name="route_wifi">Lidhur me Wi-Fi.</string>
-    <string name="sa_update_channel">Përditësime</string>
     <string name="section_connection">Lidhja</string>
     <string name="section_details">Kontrolle të detajuara</string>
     <string name="section_runtime_perms">Lejet e aplikacionit</string>
