@@ -1250,11 +1250,16 @@ pub struct SimErrandContact {
 }
 
 /// A booking name as stored: control characters and line breaks become spaces,
+/// direction and invisible format marks go (the joiners of an emoji stay),
 /// runs of spaces become one, at most [`ERRAND_BOOKING_NAME_MAX`] grapheme
 /// clusters (a combining mark, an Arabic or Thai cluster, CJK, Latin with
 /// accents, or an emoji family is never cut in half).
 fn sanitize_errand_booking_name(s: &str) -> String {
-    let flat: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat: String = s
+        .chars()
+        .filter(|c| !crate::errands::universal::is_bidi_format(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let joined = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     crate::errands::take_graphemes(&joined, ERRAND_BOOKING_NAME_MAX)
 }
@@ -6070,6 +6075,9 @@ mod tests {
 
         assert_eq!(sanitize_errand_booking_name("  Wang\nLee\t"), "Wang Lee");
         assert_eq!(sanitize_errand_booking_name("Wang\u{0007}Lee"), "Wang Lee");
+        // Direction marks that would reorder the name on a page or a call go.
+        assert_eq!(sanitize_errand_booking_name("\u{202e}gnaW\u{202c} \u{2066}Lee\u{2069}\u{200b}\u{feff}\u{200f}"), "gnaW Lee");
+        assert_eq!(sanitize_errand_booking_name("وانغ\u{200f} Lee"), "وانغ Lee");
         assert_eq!(sanitize_errand_callback_number("  +1  555-0100\n"), "+1 555-0100");
         assert_eq!(sanitize_errand_callback_number("0912abc345678"), "0912345678");
         assert_eq!(sanitize_errand_callback_number("(415) 555-0199*12#"), "(415) 555-0199*12#");

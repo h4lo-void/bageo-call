@@ -163,6 +163,19 @@
       said_commitments: [{ text: "سأحضر في 18:00", exceeded_authority: false }],
     },
   }));
+  // Direction marks from a call or a model: dropped, each value isolated, the number left to right.
+  const BIDI = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+  list.push(base("bidi", "Bidi Cafe", "done", {
+    number: "+1 555\u202e 0100",
+    result: {
+      outcome: "need_owner",
+      summary: "Total \u202eUSD 60.00\u202c for two",
+      details: "\u2067مرحبا\u2069 at 18:00\u200f",
+      unconfirmed: ["\u202d18:30\u202c", "\u2066Table 4\u2069"],
+      said_commitments: [{ text: "Pick up \u202e18:00", exceeded_authority: true }],
+      next_call_hint: { can_redial: true, hours_note: "9\u200b to 5" },
+    },
+  }));
   list.push(base("leak", "Leak Cafe", "done", {
     checklist: { items: [item("nickname", "give", "if_asked", "heard", { share: "each_time" })] },
     result: {
@@ -411,6 +424,18 @@
   check("rtl amount stays in the result", arAmt && arAmt.textContent.indexOf("USD 60.00") >= 0 && arAmt.querySelector("bdi"));
   document.documentElement.dir = "ltr";
   document.documentElement.style.fontSize = "";
+
+  const bidi = cardOf("Bidi Cafe");
+  const bidiRes = bidi && bidi.querySelector(".er-res");
+  const sumBdi = bidiRes && bidiRes.querySelector(".er-sum > bdi");
+  const unconfBdi = bidiRes ? Array.from(bidiRes.querySelectorAll(".er-unconf > bdi")).map((el) => el.textContent) : [];
+  const num = bidi && bidi.querySelector(".er-head .mono");
+  check("bidi: no direction mark reaches the card", bidi && !BIDI.test(bidi.textContent), bidi && JSON.stringify(bidi.textContent));
+  check("bidi: summary and details isolated", sumBdi && sumBdi.dir === "auto" && sumBdi.textContent === "Total USD 60.00 for two"
+    && !!bidiRes.querySelector("dd > bdi[dir='auto']") && bidiRes.textContent.indexOf("مرحبا at 18:00") >= 0, sumBdi && sumBdi.textContent);
+  check("bidi: each unconfirmed detail isolated", unconfBdi.join("|") === "18:30|Table 4", unconfBdi);
+  check("bidi: the number reads left to right", num && num.dir === "ltr" && num.textContent === "+1 555 0100", num && num.textContent);
+  check("bidi: commitments and hours too", bidiRes && bidiRes.textContent.indexOf("Pick up 18:00") >= 0 && bidiRes.textContent.indexOf("9 to 5") >= 0, bidiRes && bidiRes.textContent);
 
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");

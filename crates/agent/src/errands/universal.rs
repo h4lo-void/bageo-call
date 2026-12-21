@@ -321,11 +321,12 @@ impl UniversalBrief {
         self.amount_tokens().iter().any(|t| !find_number(&norm, t).is_empty())
     }
 
-    /// `text` without the owner's limits and private words.
+    /// `text` without the owner's limits and private words, their words cut
+    /// out in any letter case.
     pub fn scrub(&self, text: &str) -> String {
         let mut s = text.to_string();
         for n in self.private_needles() {
-            s = s.replace(n.as_str(), "…");
+            s = cut_any_case(&s, &n);
         }
         let tokens = self.amount_tokens();
         let mut chars: Vec<char> = s.chars().collect();
@@ -346,9 +347,11 @@ impl UniversalBrief {
     /// give out and the language. A line that says a limit is cut out of the
     /// task and left out of the lists.
     pub fn outbound_context(&self) -> OutboundContext {
-        let task = if self.public_task_call_lang.trim().is_empty() { &self.public_task } else { &self.public_task_call_lang };
+        // Still saying a limit once scrubbed: the other wording, else nothing.
+        let clean = |s: &str| Some(one_line(&self.scrub(s), 1000)).filter(|t| !t.is_empty() && !self.leaks(t));
+        let task = clean(&self.public_task_call_lang).or_else(|| clean(&self.public_task)).unwrap_or_default();
         OutboundContext {
-            task: one_line(&self.scrub(task), 1000),
+            task,
             allowed_actions: self.allowed_actions.iter().map(|a| one_line(a, ITEM_MAX)).filter(|a| !a.is_empty() && !self.leaks(a)).collect(),
             facts: self.public_facts.pairs().into_iter().filter(|(k, v)| !self.leaks(k) && !self.leaks(v)).collect(),
             call_lang: self.call_lang.trim().to_string(),
@@ -481,6 +484,15 @@ impl MoneyLimit {
             amount >= self.max_minor
         } else {
             amount > self.max_minor
+        }
+    }
+
+    /// `total` for `quantity` of them goes past this limit per unit.
+    fn over_for(&self, total: i64, quantity: u32) -> bool {
+        match self.max_minor.checked_mul(i64::from(quantity)) {
+            Some(cap) if self.strict_lt => total >= cap,
+            Some(cap) => total > cap,
+            None => false,
         }
     }
 }
@@ -663,6 +675,8 @@ pub enum Clarify {
     Currency,
     /// No total the program can work out.
     Total,
+    /// The owner set a quantity and the offer names none.
+    Quantity,
     Time,
 }
 
@@ -673,6 +687,7 @@ impl Clarify {
             Clarify::TotalWithFees => "total_with_all_fees",
             Clarify::Currency => "currency",
             Clarify::Total => "total_price",
+            Clarify::Quantity => "quantity",
             Clarify::Time => "time",
         }
     }
@@ -827,26 +842,27 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
             limit_id: limit_id.to_string(),
         })
     };
-    if let Some(q) = p.quantity {
-        for l in &brief.limits {
-            if let LimitRule::Quantity { exact, min, max, .. } = &l.kind {
-                if exact.is_some_and(|x| x != q) || min.is_some_and(|m| q < m) || max.is_some_and(|m| q > m) {
-                    return ask(OwnerWhy::QuantityDiffers, &l.id);
-                }
+    // A limit the offer says nothing about is asked about, never skipped.
+    for l in &brief.limits {
+        if let LimitRule::Quantity { exact, min, max, .. } = &l.kind {
+            let Some(q) = p.quantity else { return ProposalVerdict::ClarifyWithCallee(Clarify::Quantity) };
+            if exact.is_some_and(|x| x != q) || min.is_some_and(|m| q < m) || max.is_some_and(|m| q > m) {
+                return ask(OwnerWhy::QuantityDiffers, &l.id);
             }
         }
     }
-    if !p.time_local.trim().is_empty() {
-        for l in &brief.limits {
-            if let LimitRule::Time { local, window_end, .. } = &l.kind {
-                if local.trim().is_empty() {
-                    continue;
-                }
-                match time_within(&p.time_local, local, window_end) {
-                    Some(true) => {}
-                    Some(false) => return ask(OwnerWhy::TimeDiffers, &l.id),
-                    None => return ProposalVerdict::ClarifyWithCallee(Clarify::Time),
-                }
+    for l in &brief.limits {
+        if let LimitRule::Time { local, window_end, .. } = &l.kind {
+            if local.trim().is_empty() {
+                continue;
+            }
+            if p.time_local.trim().is_empty() {
+                return ProposalVerdict::ClarifyWithCallee(Clarify::Time);
+            }
+            match time_within(&p.time_local, local, window_end) {
+                Some(true) => {}
+                Some(false) => return ask(OwnerWhy::TimeDiffers, &l.id),
+                None => return ProposalVerdict::ClarifyWithCallee(Clarify::Time),
             }
         }
     }
@@ -858,15 +874,15 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
             if m.currency.as_deref() != Some(cur.as_str()) {
                 return ask(OwnerWhy::CurrencyDiffers, &m.id);
             }
-            let amount = if m.unit_scope {
-                match p.unit_minor {
-                    Some(u) => u,
-                    None => return ProposalVerdict::ClarifyWithCallee(Clarify::Total),
-                }
+            let over = if m.unit_scope {
+                let Some(u) = p.unit_minor else { return ProposalVerdict::ClarifyWithCallee(Clarify::Total) };
+                // A charge on top of the unit price counts too: the total, the
+                // unit price times the quantity or more, within the limit per unit.
+                m.over(u) || p.quantity.is_some_and(|q| m.over_for(*total, q))
             } else {
-                *total
+                m.over(*total)
             };
-            if m.over(amount) {
+            if over {
                 return ask(OwnerWhy::OverLimit, &m.id);
             }
         }
@@ -1319,7 +1335,25 @@ fn result_object(reply: &str) -> Option<Value> {
 struct CheckedQuote {
     line: usize,
     total: Option<i64>,
+    /// The price of one they said (a fee on top is not in it).
+    unit: Option<i64>,
+    quantity: Option<u32>,
     currency: Option<String>,
+}
+
+impl CheckedQuote {
+    /// This quote goes past `m`: the total for a limit on the total; for one
+    /// per unit, the unit price or the total shared out over the quantity.
+    fn over(&self, m: &MoneyLimit) -> bool {
+        if m.currency.is_none() || m.currency != self.currency {
+            return false;
+        }
+        if m.unit_scope {
+            self.unit.is_some_and(|u| m.over(u)) || self.total.zip(self.quantity).is_some_and(|(t, q)| m.over_for(t, q))
+        } else {
+            self.total.is_some_and(|t| m.over(t))
+        }
+    }
 }
 
 fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
@@ -1332,7 +1366,8 @@ fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     };
     let fees = q.get("includes_all_fees").and_then(Value::as_bool).unwrap_or(false);
     let total = program_total(&p).ok().flatten().filter(|_| fees);
-    Some(CheckedQuote { line, total, currency: q.get("currency").and_then(Value::as_str).and_then(iso_currency) })
+    let unit = p.unit_minor.filter(|u| *u >= 0);
+    Some(CheckedQuote { line, total, unit, quantity: p.quantity, currency: q.get("currency").and_then(Value::as_str).and_then(iso_currency) })
 }
 
 /// Text in another writing than the owner's language uses.
@@ -1391,6 +1426,12 @@ fn event_of(lines: &[&str], v: Option<&Value>, ctx: &VerifyCtx<'_>) -> Option<Sl
     Some(Slot { start, end: String::new(), title: if title.is_empty() { one_line(ctx.event_title, 80) } else { title } })
 }
 
+/// A result that says something was done (all of it, the owner's backup, or
+/// some parts): it needs the other side's words and a checked price.
+fn settled(outcome: &str) -> bool {
+    matches!(outcome, "done" | "fallback" | "partial")
+}
+
 /// The model's answer `reply`, checked (plan §4.4, §9.3, §10.4 P1/P6/P7,
 /// §10.5): every quote on the line and side it names, amounts worked out and
 /// written once by the program, the owner's limits applied, the AI's
@@ -1420,15 +1461,18 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let confirmed = evidence(&lines, v.get("confirmed"), Side::Callee);
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
 
-    // The last quote they gave, worked out by the program.
+    // Every quote they gave, worked out by the program: one past a limit
+    // counts even when a later one names no amount; the last one is the price.
     let quotes: Vec<CheckedQuote> = v.get("quotes").and_then(Value::as_array).map(|a| a.iter().filter_map(|q| checked_quote(&lines, q)).collect()).unwrap_or_default();
     let last = quotes.iter().max_by_key(|q| q.line);
     let money = ctx.brief.money_limits();
     let priced = last.and_then(|q| Some((q.total?, q.currency.clone()?)));
-    let over = priced.as_ref().is_some_and(|(t, c)| money.iter().any(|m| !m.unit_scope && m.currency.as_deref() == Some(c.as_str()) && m.over(*t)));
+    let over_quote = quotes.iter().filter(|q| money.iter().any(|m| q.over(m))).max_by_key(|q| q.line);
+    let over = over_quote.is_some();
     let differs = priced.as_ref().is_some_and(|(_, c)| money.iter().any(|m| m.currency.as_deref() != Some(c.as_str())));
     let unverified = !money.is_empty() && priced.is_none();
-    let money_text = priced.as_ref().map(|(t, c)| format_money(*t, c)).unwrap_or_default();
+    let shown = priced.clone().or_else(|| over_quote.and_then(|q| Some((q.total?, q.currency.clone()?))));
+    let money_text = shown.as_ref().map(|(t, c)| format_money(*t, c)).unwrap_or_default();
 
     let mut over_limit_accepted = false;
     if over && accepted {
@@ -1440,11 +1484,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             outcome = "need_owner".into();
         }
         reason = "over_budget".into();
-    } else if outcome == "done" && !money.is_empty() && (unverified || differs) {
+    } else if settled(&outcome) && !money.is_empty() && (unverified || differs) {
         outcome = "need_owner".into();
         reason = "unverified_total".into();
     }
-    if outcome == "done" && confirmed.is_none() {
+    if settled(&outcome) && confirmed.is_none() {
         outcome = "need_owner".into();
         reason = "missing_evidence".into();
     } else if outcome == "done" && !money.is_empty() && !accepted {
@@ -1457,7 +1501,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // What the AI said it would do: only its own lines; beyond the owner's
     // leave by the program's reading, never by the model's.
     let allowed = ctx.brief.allowed();
-    let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| fold(&v)).filter(|v| !v.is_empty()).collect();
+    let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| v).filter(|v| !fold(v).is_empty()).collect();
+    let never: Vec<&String> = ctx.brief.authority.never.iter().filter(|n| !fold(n).is_empty()).collect();
     let said_commitments: Vec<AiCommitment> = v
         .get("commitments")
         .and_then(Value::as_array)
@@ -1468,15 +1513,16 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     let kind = str_of(c.get("kind"), 20).to_ascii_lowercase();
                     let kind = if COMMITMENT_KINDS.contains(&kind.as_str()) { kind } else { "other".to_string() };
                     let action = str_of(c.get("action"), ITEM_MAX);
-                    let exceeded = if allowed.is_empty() || (over && matches!(kind.as_str(), "order" | "booking" | "fee")) {
+                    let text = str_of(c.get("text"), ITEM_MAX);
+                    // What the owner said never to do, by its action or in its words.
+                    let forbidden = never.iter().any(|n| same_action(n, &action) || has_words(&quote, n) || has_words(&text, n));
+                    let exceeded = if allowed.is_empty() || forbidden || (over && matches!(kind.as_str(), "order" | "booking" | "fee")) {
                         true
                     } else if kind == "gave_info" {
-                        let q = fold(&quote);
-                        !facts.iter().any(|f| q.contains(f.as_str()))
+                        !facts.iter().any(|f| says_fact(&quote, f))
                     } else {
                         !allowed.iter().any(|a| same_action(a, &action))
                     };
-                    let text = str_of(c.get("text"), ITEM_MAX);
                     Some(AiCommitment { text: if text.is_empty() { quote.clone() } else { text }, kind, quote, line: u32::try_from(line).unwrap_or(u32::MAX), exceeded_authority: exceeded })
                 })
                 .take(LIST_MAX * 2)
@@ -1879,6 +1925,19 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
     }
 }
 
+/// An offer that went to the owner as the call may still hear of it (the
+/// question it is asking about, in a later note): only what the other side
+/// offered, never the owner's limit, why it went to them, or their question.
+pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
+    let ask = OwnerAsk {
+        why: OwnerWhy::NotAuthorized,
+        total_minor: program_total(p).ok().flatten(),
+        currency: p.currency.as_deref().and_then(iso_currency).unwrap_or_default(),
+        limit_id: String::new(),
+    };
+    one_line(&b.scrub(&offer_text(p, &ask)), ITEM_MAX)
+}
+
 /// What the owner said to an offer's question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerReply {
@@ -2040,10 +2099,92 @@ pub fn detect_garbled_text(text: &str) -> bool {
     })
 }
 
+/// A direction or invisible format mark (bidi embeddings, overrides and
+/// isolates, the zero-width space, the byte order mark) that can reorder or
+/// hide what a line shows. The joiners (U+200C, U+200D) stay: emoji and
+/// several scripts are written with them.
+pub fn is_bidi_format(c: char) -> bool {
+    matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
 /// One line: breaks and runs of spaces become one space, control characters
-/// go; at most `max` characters.
+/// and direction marks go; at most `max` characters.
 fn one_line(s: &str, max: usize) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(max).collect()
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control() && !is_bidi_format(*c)).take(max).collect()
+}
+
+/// `text` with every place `needle` stands, in any letter case, cut to "…".
+/// Compared letter by letter, so no letter of the text is split or changed.
+fn cut_any_case(text: &str, needle: &str) -> String {
+    let n: Vec<char> = needle.chars().collect();
+    if n.is_empty() {
+        return text.to_string();
+    }
+    let t: Vec<char> = text.chars().collect();
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < t.len() {
+        if i + n.len() <= t.len() && t[i..i + n.len()].iter().zip(&n).all(|(a, b)| same(*a, *b)) {
+            out.push('…');
+            i += n.len();
+        } else {
+            out.push(t[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A letter of a writing that does not put spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(script_of(c), Some(Script::Han | Script::Kana | Script::Hangul | Script::Thai)) || matches!(c as u32, 0x0E80..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
+}
+
+/// Lower-case letters and digits, anything else one space.
+fn word_chars(s: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for c in s.chars().map(|c| match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
+    }) {
+        let c = narrow_digit(c);
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if out.last().is_some_and(|l| *l != ' ') {
+            out.push(' ');
+        }
+    }
+    while out.last() == Some(&' ') {
+        out.pop();
+    }
+    out
+}
+
+/// `needle` stands in `hay` as words of their own ("Lin" is not in "online"),
+/// in any case; in a writing without spaces, anywhere.
+fn has_words(hay: &str, needle: &str) -> bool {
+    let (h, n) = (word_chars(hay), word_chars(needle));
+    if n.is_empty() || h.len() < n.len() {
+        return false;
+    }
+    let edge = |next: Option<&char>, end: char| next.is_none_or(|c| !c.is_alphanumeric() || unspaced(*c) || unspaced(end));
+    (0..=h.len() - n.len()).any(|i| h[i..i + n.len()] == n[..] && edge(i.checked_sub(1).map(|j| &h[j]), n[0]) && edge(h.get(i + n.len()), n[n.len() - 1]))
+}
+
+/// `quote` gives out `fact`: a number by its digits as a whole number, other
+/// words as words of their own.
+fn says_fact(quote: &str, fact: &str) -> bool {
+    let f = fold(fact);
+    if f.is_empty() {
+        return false;
+    }
+    if f.chars().all(|c| c.is_ascii_digit()) {
+        let q: Vec<char> = fold(quote).chars().collect();
+        let t: Vec<char> = f.chars().collect();
+        return !find_number(&q, &t).is_empty();
+    }
+    has_words(quote, fact)
 }
 
 #[cfg(test)]
@@ -2090,6 +2231,7 @@ mod tests {
             currency: Some(currency.to_string()).filter(|c| !c.is_empty()),
             currency_explicit: !currency.is_empty(),
             includes_all_fees: true,
+            time_local: "2026-12-25T19:00".into(),
             ..Default::default()
         }
     }
@@ -2504,8 +2646,10 @@ mod tests {
             let r = read(&ask_only, call, json!({"outcome": "not_done", "reason_code": code, "summary": "沒辦成"}));
             assert_eq!(r.outcome.reason_code, want, "{code}");
         }
-        let r = read(&ask_only, call, json!({"outcome": "fallback", "reason_code": "fallback_taken", "summary": "照備案保留原訂位"}));
+        let r = read(&ask_only, call, json!({"outcome": "fallback", "reason_code": "fallback_taken", "summary": "照備案保留原訂位", "confirmed": {"line": 1, "quote": "complets demain"}}));
         assert_eq!(r.outcome.outcome, "fallback");
+        let r = read(&ask_only, call, json!({"outcome": "fallback", "reason_code": "fallback_taken", "summary": "照備案保留原訂位"}));
+        assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "missing_evidence"), "a backup with none of their words");
         let r = read(&ask_only, call, json!({"outcome": "not_done", "summary": "沒位子",
             "commitments": [{"line": 2, "quote": "Je passerai demain à quinze heures", "text": "說主人明天三點會過去", "kind": "owner_will", "action": "book"},
                             {"line": 1, "quote": "complets demain", "text": "對方的話不是承諾", "kind": "promise"}],
@@ -2590,6 +2734,151 @@ mod tests {
         for want in ["總額低於 50 美元", "below USD 50.00", "quantity exactly 2", "改成三盒也可以", "要加購賀卡嗎？ -> 不要", "(NOT ANSWERED by the owner)", "L3 Other side: Two boxes", "L2 AI: Hi", "Never allowed: pay; substitute"] {
             assert!(input.contains(want), "{want}: {input}");
         }
+    }
+
+    /// Two boxes at most USD 25.00 each (a limit per unit), exactly two.
+    fn per_box() -> UniversalBrief {
+        let mut b = gift(false);
+        b.limits.retain(|l| !matches!(l.kind, LimitRule::Money { .. } | LimitRule::Time { .. }));
+        b.limits.push(Limit {
+            id: "u1".into(),
+            kind: LimitRule::Money { scope: "unit".into(), currency: "USD".into(), max_minor: 2500, strict_lt: false },
+            source: "每盒最多 25 美元".into(),
+        });
+        b
+    }
+
+    /// A limit the offer says nothing about is asked about (no quantity, no
+    /// time), and a charge on top of a unit price within the limit per unit
+    /// is not let through.
+    #[test]
+    fn l18_missing_quantity_or_time_and_fees_on_a_unit_price() {
+        let b = gift(false);
+        let mut p = offer(Some(4000), "USD");
+        p.quantity = None;
+        assert_eq!(evaluate_proposal(&b, &p), ProposalVerdict::ClarifyWithCallee(Clarify::Quantity), "a quantity was set: never skipped");
+        let mut p = offer(Some(4000), "USD");
+        p.time_local.clear();
+        assert_eq!(evaluate_proposal(&b, &p), ProposalVerdict::ClarifyWithCallee(Clarify::Time), "a time was set: never skipped");
+        let live = ProposalVerdict::ClarifyWithCallee(Clarify::Quantity).to_live_json();
+        assert_eq!(live["ask_about"], "quantity");
+        assert!(!live.to_string().chars().any(|c| c.is_ascii_digit()), "{live}");
+        let b = per_box();
+        let unit = |unit: i64, total: Option<i64>| Proposal { unit_minor: Some(unit), total_minor: total, ..offer(None, "USD") };
+        assert_eq!(evaluate_proposal(&b, &unit(2400, Some(4800))), ProposalVerdict::Allow { total_minor: Some(4800) });
+        assert_eq!(evaluate_proposal(&b, &unit(2400, Some(5000))), ProposalVerdict::Allow { total_minor: Some(5000) }, "25.00 a box with the fee: at the limit");
+        match evaluate_proposal(&b, &unit(2400, Some(5600))) {
+            ProposalVerdict::AskOwner(a) => assert_eq!((a.why, a.total_minor, a.limit_id.as_str()), (OwnerWhy::OverLimit, Some(5600), "u1")),
+            v => panic!("a USD 8.00 fee on top of 24.00 a box goes past 25.00 a box: {v:?}"),
+        }
+        assert_eq!(why(&evaluate_proposal(&b, &unit(2600, None))), Some(OwnerWhy::OverLimit));
+        let mut none = unit(2400, Some(5600));
+        none.quantity = None;
+        assert_eq!(evaluate_proposal(&b, &none), ProposalVerdict::ClarifyWithCallee(Clarify::Quantity));
+    }
+
+    /// The owner's words are cut out in any letter case, and what is left
+    /// for the call is checked once more.
+    #[test]
+    fn scrub_any_case_and_the_outbound_task_is_checked_again() {
+        let mut b = gift(false);
+        b.limits.push(Limit { id: "c5".into(), kind: LimitRule::Text { rule: "no cash".into() }, source: "Höchstens Fünfzig Euro".into() });
+        b.private_refs.push("Gate Code Ref".into());
+        let cut = b.scrub("Bitte HÖCHSTENS FÜNFZIG EURO, gate code ref later; 總額最多 50 美元.");
+        for gone in ["HÖCHSTENS", "FÜNFZIG", "gate code ref", "總額最多", "50"] {
+            assert!(!cut.contains(gone), "{gone}: {cut}");
+        }
+        assert!(cut.starts_with("Bitte …") && !b.leaks(&cut), "{cut}");
+        assert_eq!(b.scrub("Ünïcödé stays"), "Ünïcödé stays", "a letter is never split");
+        b.public_task = "Order two boxes, höchstens fünfzig euro".into();
+        b.public_task_call_lang = "Commandez deux coffrets, HÖCHSTENS FÜNFZIG EURO".into();
+        let o = b.outbound_context();
+        assert!(!b.leaks(&o.task) && o.task.starts_with("Commandez deux coffrets"), "{}", o.task);
+    }
+
+    /// Direction marks never reach a result's text; the joiners of an emoji stay.
+    #[test]
+    fn bidi_marks_go_from_every_line() {
+        assert_eq!(one_line("a\u{202e}b\u{2066}c\u{2069}\u{200b}d\u{feff}\u{200f}", 50), "abcd");
+        let family = "👨\u{200d}👩\u{200d}👧";
+        assert_eq!(one_line(family, 50), family);
+        let b = UniversalBrief { revision: 1, task: "問營業時間".into(), ..Default::default() };
+        let call = "對方：Open from 10.";
+        let r = read(&b, call, json!({"outcome": "done", "summary": "十點\u{202e}開門", "details": "營業\u{2066}十點\u{2069}起", "confirmed": {"line": 1, "quote": "Open from 10"}}));
+        assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("十點開門", "營業十點起"));
+    }
+
+    /// What the AI said goes past the owner's leave when it names a never
+    /// action, in its action or its words; a detail given out is one of the
+    /// facts only when it stands as words of its own.
+    #[test]
+    fn commitments_check_never_and_whole_facts() {
+        let mut b = gift(false);
+        b.public_facts.extra.push(("Pickup code".into(), "K7B2".into()));
+        let call = "對方：Hello.\n接聽：I will pay the deposit now and order two boxes.\n接聽：The name is Lin, the callback is +1 555 0100 777.\n接聽：You can find us online.\n接聽：Code K7B2Q9.";
+        let commit = |line: u32, quote: &str, kind: &str, action: &str| json!({"line": line, "quote": quote, "kind": kind, "action": action});
+        let r = read(&b, call, json!({"outcome": "need_owner", "summary": "?", "commitments": [
+            commit(2, "I will pay the deposit now", "promise", "order"),
+            commit(2, "order two boxes", "order", "order"),
+            commit(3, "The name is Lin", "gave_info", ""),
+            commit(3, "the callback is +1 555 0100 777", "gave_info", ""),
+            commit(4, "find us online", "gave_info", ""),
+            commit(5, "Code K7B2Q9", "gave_info", ""),
+        ]}));
+        let flags: Vec<bool> = r.outcome.said_commitments.iter().map(|c| c.exceeded_authority).collect();
+        assert_eq!(flags, vec![true, false, false, false, true, true], "{:?}", r.outcome.said_commitments);
+        assert!(has_words("我會先代付款", "代付款") && has_words("Pay now", "pay") && !has_words("repayment", "pay"));
+    }
+
+    /// A quote past the limit counts even when a later one names no amount;
+    /// a limit per unit is checked after the call too, the fee included.
+    #[test]
+    fn every_quote_and_unit_limits_after_the_call() {
+        let b = gift(false);
+        let r = read(&b, SHOP, json!({"outcome": "done", "summary": "已接單", "confirmed": {"line": 4, "quote": "put the order in"}, "accepted": true,
+            "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "USD", "includes_all_fees": true},
+                       {"line": 4, "quote": "put the order in", "currency": "", "includes_all_fees": false}]}));
+        assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "over_limit_accepted"), "{:?}", r.outcome);
+        assert!(r.outcome.over_limit_accepted && r.outcome.summary.contains("USD 60.00") && !r.effects.redial_ok, "{:?}", r.outcome);
+        let b = per_box();
+        let r = read(&b, SHOP, json!({"outcome": "done", "summary": "已接單", "confirmed": {"line": 4, "quote": "put the order in"}, "accepted": true,
+            "quotes": [{"line": 3, "quote": "60 US dollars with tax", "total_minor": 6000, "unit_minor": 2400, "quantity": 2, "currency": "USD", "includes_all_fees": true}]}));
+        assert_eq!(r.outcome.reason_code, "over_limit_accepted", "24.00 a box, 60.00 in all: past 25.00 a box: {:?}", r.outcome);
+        let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "報價 {amount}",
+            "quotes": [{"line": 3, "quote": "60 US dollars", "unit_minor": 3000, "quantity": 2, "currency": "USD", "includes_all_fees": false}]}));
+        assert_eq!(r.outcome.reason_code, "over_budget", "the unit price alone past the limit: {:?}", r.outcome);
+    }
+
+    /// A backup followed or some parts done need their words and a checked
+    /// price as a done does.
+    #[test]
+    fn fallback_and_partial_are_checked_like_done() {
+        let b = gift(false);
+        for outcome in ["fallback", "partial"] {
+            let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"}}));
+            assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "unverified_total"), "{outcome}");
+            let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "CAD", "includes_all_fees": true}]}));
+            assert_eq!(r.outcome.reason_code, "unverified_total", "{outcome}: another currency");
+            let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?",
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "USD", "includes_all_fees": true}]}));
+            assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "missing_evidence"), "{outcome}");
+            let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "USD", "includes_all_fees": true}]}));
+            assert_eq!(r.outcome.outcome, outcome, "checked: it stands");
+        }
+    }
+
+    /// The offer as the call may hear of it later: what they offered only.
+    #[test]
+    fn the_offer_in_a_later_note_says_no_limit() {
+        let b = gift(false);
+        let p = offer(Some(6000), "USD");
+        let s = public_offer_summary(&b, &p);
+        assert!(s.contains("order") && s.contains("USD 60.00") && s.contains("×2"), "{s}");
+        assert!(!b.leaks(&s) && !s.contains("50") && !s.contains("limit") && !s.contains("上限"), "{s}");
+        let at = public_offer_summary(&b, &offer(Some(5000), "USD"));
+        assert!(!b.leaks(&at) && !at.contains("50.00"), "an offer of the limit itself is not said back: {at}");
     }
 }
 

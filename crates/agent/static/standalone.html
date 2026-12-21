@@ -5931,6 +5931,8 @@ async function erApi(path, opts) {
 // An errand error in words: its own text, else the general one for the code, else "try again".
 function erErrText(e) {
   const code = String((e && e.data && (e.data.error || e.data.code)) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  // They asked not to be called again: the result's own words for it.
+  if (code === "do_not_call" && hasText("er_next_dnc")) return t("er_next_dnc");
   if (code && hasText("er_err_" + code)) return t("er_err_" + code);
   if (code && hasText("err_" + code)) return t(phoneKey("err_" + code));
   if (e && (e.status === 0 || e.status === 401) && e.message) return e.message;
@@ -6301,16 +6303,18 @@ function erBriefShow(fill) {
 }
 function erApplyPre(body, pre, op, fromStart) {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
+  const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
   if (erHasBrief(pre)) {
+    // The brief and what is still missing for it (a callback number), asked once on the same card.
     erSending(false);
     erPre = {
       body, brief: pre.brief, checklist: false, sig: op.sig, trigger: $("erGo"),
-      missing: [], optional: [], remind: false, note: "", briefShown: false,
+      missing, optional: Array.isArray(pre.optional) ? pre.optional : [], remind: false,
+      note: typeof pre.note === "string" ? pre.note : "", briefShown: false,
     };
     erPreRender({ fillBrief: true });
     return;
   }
-  const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
   const card = pre && pre.checklist && typeof pre.checklist === "object" ? pre.checklist : null;
   if (!card) {
     if (!fromStart) return;
@@ -7139,7 +7143,7 @@ function errandCard(e) {
       active ? erCkProgress(e) : null,
       h("span", { class: "tag " + (ER_ST_TAG[st] || "") }, active ? h("span", { class: "pulse" }) : null, h("span", { text: tCode("er_st_", st || "queued") }))),
     h("div", { class: "sub" },
-      String(e.name || "").trim() && e.number ? h("span", { class: "mono", text: e.number }) : null,
+      String(e.name || "").trim() && e.number ? h("span", { class: "mono", dir: "ltr", text: erPlainText(e.number) }) : null,
       h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
       e.redial ? h("span", { class: "tag", text: t("er_redial_min", { min: Number(e.grab_min) || (er.grab && Number(er.grab.window_min)) || 30 }) }) : null,
       simBadge ? h("span", { class: "tag", text: simBadge }) : null,
@@ -7385,7 +7389,7 @@ function erBdiFill(key, vars) {
   let last = 0, m;
   while ((m = re.exec(raw))) {
     if (m.index > last) frag.append(raw.slice(last, m.index));
-    frag.append(h("bdi", { text: vars && m[1] in vars ? String(vars[m[1]]) : m[0] }));
+    frag.append(h("bdi", { text: vars && m[1] in vars ? erPlainText(vars[m[1]]) : m[0] }));
     last = m.index + m[0].length;
   }
   if (last < raw.length) frag.append(raw.slice(last));
@@ -7477,8 +7481,13 @@ function erNoRedial(e) {
   const hint = r.next_call_hint;
   return !!(hint && (hint.do_not_call === true || hint.can_redial === false));
 }
+// Text from a call or a model without the marks that would reorder or hide
+// what it shows (the joiners of an emoji stay); its direction comes from <bdi>.
+function erPlainText(text) {
+  return String(text == null ? "" : text).replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+}
 function erBdiText(text) {
-  return h("bdi", { text: String(text || ""), dir: "auto" });
+  return h("bdi", { text: erPlainText(text || ""), dir: "auto" });
 }
 function erAppendUniversal(sec, r) {
   if (String(r.original_text || "").trim()) {
@@ -7524,12 +7533,12 @@ function erResult(e) {
   const reason = erReasonText(r.reason_code);
   if (reason) sec.append(h("p", { class: "small", text: reason }));
   if (r.over_limit_accepted) sec.append(h("p", { class: "er-over", text: t("er_over_limit") }));
-  if (r.summary) sec.append(h("p", { class: "er-sum", text: String(r.summary) }));
+  if (r.summary) sec.append(h("p", { class: "er-sum" }, erBdiText(r.summary)));
   const kv = h("dl", { class: "kv" });
-  if (r.details) kv.append(h("dt", { text: t("er_details") }), h("dd", { text: String(r.details) }));
+  if (r.details) kv.append(h("dt", { text: t("er_details") }), h("dd", {}, erBdiText(r.details)));
   if (r.follow_up) kv.append(h("dt", { text: t("er_follow_up") }), h("dd", { text: String(r.follow_up) }));
   const unconf = (Array.isArray(r.unconfirmed) ? r.unconfirmed : []).map((x) => String(x || "").trim()).filter(Boolean);
-  if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf" }, unconf.map((x) => erBdiText(x))));
+  if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf" }, ...unconf.flatMap((x, i) => (i ? [" / ", erBdiText(x)] : [erBdiText(x)]))));
   if (kv.childElementCount) sec.append(kv);
   erAppendUniversal(sec, r);
   const table = erCkTable(r, e);
