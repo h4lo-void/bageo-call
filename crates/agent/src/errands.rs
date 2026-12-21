@@ -15728,6 +15728,57 @@ mod tests {
         }
     }
 
+    /// #390 fourth review P3-1: with no translation service, a question the
+    /// AI asks in another script (Arabic, Cyrillic, Hangul, Latin, Thai, an
+    /// emoji) reaches the owner whole and marked untranslated; one in the
+    /// owner's language is not marked. Payment terms with one term not in
+    /// the owner's language are marked (`foreign_term`), all in it are not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr4_p3_1_a_question_not_in_the_owners_language_is_marked() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let samples = [
+            ("ar", "هل تريدون غرفة خاصة؟ هناك رسوم إضافية على ذلك."),
+            ("ru", "Отдельная комната стоит дополнительно, вас это устроит?"),
+            ("ko", "개인실은 추가 요금이 있는데, 괜찮으시겠어요?"),
+            ("es", "La sala privada tiene un cargo extra, ¿le parece bien?"),
+            ("th", "ห้องส่วนตัวมีค่าใช้จ่ายเพิ่มเติม ต้องการห้องนี้ไหมครับ"),
+            ("emoji", "個室は追加料金がかかりますが、よろしいですか？🙂"),
+            ("same", "包廂要另外加價，這樣可以嗎？"),
+        ];
+        let rig = Rig::new();
+        rig.store.set_question_hook(Arc::new(|_| true));
+        let mut wrong = Vec::new();
+        for (name, q) in samples {
+            let id = format!("e-p31-{name}");
+            let hooks = rig.on_call(&id);
+            hooks.ask_send(&json!({"question": q}), Duration::from_secs(5)).unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let saved_q = rig.store.get(&id).unwrap().questions[0].clone();
+            let marked = name != "same";
+            if saved_q.untranslated != marked || saved_q.text != q || !saved_q.original.is_empty() {
+                wrong.push(format!("{name}: {saved_q:?}"));
+            }
+        }
+        let (mixed, own) = ("訂金500元，明天中午以前匯款，當天取消不退，non-refundable", "訂金500元，明天中午以前匯款，當天取消不退");
+        for (id, said, marked) in [("e-p31-terms-mixed", mixed, true), ("e-p31-terms-own", own, false)] {
+            let h = checklist_call(&rig, id, checklist_book("2026-12-15T09:00:00+08:00"));
+            checklist_say(&h, true, said);
+            let Some(checklist::AskRoute::ToOwner { args, .. }) = h.checklist_ask(&json!({"question": "訂金？", "item": "deposit"})) else { panic!("to the owner: {said}") };
+            h.ask_send(&args, Duration::from_secs(5)).unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let q = rig.store.get(id).unwrap().questions[0].clone();
+            if q.untranslated != marked {
+                wrong.push(format!("{id}: {q:?}"));
+            }
+        }
+        locale::set_active(saved);
+        eprintln!("PRIVTR4 P3-1 wrong={wrong:?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.
     /// Covers Traditional Chinese, English, Japanese, Spanish, Arabic, Hebrew,
     /// Persian and Hindi, plus the joiners Malayalam and Sinhala need.
