@@ -8,12 +8,13 @@ name: Release
 #   bageo-call-<version>-windows-x64-setup.exe  (installer)
 #   bageo-call-<version>-macos-arm64.dmg / -macos-x64.dmg
 #   bageo-call-<version>-linux-x64.tar.gz
+#   bageo-call-<version>-linux-arm64.tar.gz
 #   bageo-phone-module-<version>.zip          (phone module, flash in Magisk / KernelSU)
 #
 # Each desktop download is the whole of Bageo. Windows: run the installer, then
 # click "Bageo" on the desktop. macOS: drag Bageo to Applications and open it.
 # Both start Bageo in the background with its status icon. Linux: unpack and
-# run start.sh.
+# run start.sh, or ./start.sh --install-service to run in the background.
 
 on:
   push:
@@ -53,6 +54,7 @@ jobs:
           - { os: macos-15-intel, name: macos-arm64, exe: agent, target: aarch64-apple-darwin, target_flag: '--target aarch64-apple-darwin', bin_dir: target/aarch64-apple-darwin/release, status_dir: desktop/target/aarch64-apple-darwin/release, skip_test: true }
           - { os: macos-15-intel, name: macos-x64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
           - { os: ubuntu-22.04, name: linux-x64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
+          - { os: ubuntu-22.04-arm, name: linux-arm64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # A fixed Rust version, so a release build does not depend on what "stable" is that day.
@@ -117,8 +119,10 @@ jobs:
             cp start.ps1 start.cmd "dist/$dir/"
             cp ${{ matrix.status_dir }}/bageo-status.exe "dist/$dir/"
           else
-            cp start.sh start.command "dist/$dir/"
-            chmod +x "dist/$dir/agent" "dist/$dir/start.sh" "dist/$dir/start.command"
+            # Linux only (macOS already exited above). start.command is macOS-only.
+            cp start.sh "dist/$dir/"
+            cp desktop/icons/icon.png "dist/$dir/bageo.png"
+            chmod +x "dist/$dir/agent" "dist/$dir/start.sh"
             tar -C dist -czf "dist/$dir.tar.gz" "$dir"
           fi
       # The installer: one setup.exe that puts Bageo in the user's programs
@@ -210,6 +214,12 @@ jobs:
         run: |
           rustup toolchain install "$BAGEO_RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android --target armv7-linux-androideabi
           bash android/scripts/build-roothelper.sh
+      - name: Test phone module scripts
+        run: |
+          sh android/magisk/tests/test_mode_scripts.sh
+          sh android/magisk/tests/test_sms_queue.sh
+          sh android/magisk/tests/test_install_checks.sh
+          sh android/magisk/tests/test_module_update_json.sh
       - name: Build and package bridge and standalone modules
         working-directory: android
         env:
@@ -223,6 +233,15 @@ jobs:
             bash scripts/package-uplink-module.sh
             bash scripts/package-uplink-module.sh --standalone --skip-rust-build
           fi
+      - name: Write phone module update JSON
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [[ "${GITHUB_REF_NAME:-}" == *-beta* ]]; then
+            only=standalone
+          else
+            only=both
+          fi
+          bash android/scripts/write-module-update-json.sh --dist android/magisk/dist --tag "${GITHUB_REF_NAME}" --only "$only"
       - name: Check the audio helper is in the phone modules
         run: bash android/scripts/check-roothelper-in-module.sh android/magisk/dist/bageo-phone-*.zip
       - name: Check the app in each module is not debuggable
@@ -268,6 +287,13 @@ jobs:
         with:
           name: phone-module
           path: android/magisk/dist/*.zip
+      - name: Upload phone module update JSON
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-module-update-json
+          path: android/magisk/dist/*-update.json
+          if-no-files-found: error
 
   # A run by hand publishes nothing: it makes the SHA256SUMS.txt a release
   # would have, signs it like a release, and keeps both as the "checksums"

@@ -47,7 +47,7 @@ Google sets the free limit and may change it. On the free tier Google may use wh
 
 If the Bageo app is already installed as a normal app, uninstall it before step 1. If the computer-linked phone module (`pixelcallai_uplink`) is installed, this module replaces it automatically. Do not install both.
 
-Download **bageo-phone-standalone**, not bageo-phone-module (that one is for Bageo on a computer).
+Download **bageo-phone-standalone**, not bageo-phone-module (that one is for Bageo on a computer). If install stops, the message says why: the phone is older than Android 10, or it is not a 64-bit phone.
 
 ## Turn it off
 
@@ -79,7 +79,7 @@ The call list, a scam call that was stalled, and a call the AI made for you.
 
 ## Source and license
 
-Download the module from [Releases](https://github.com/h4lo-void/bageo-call/releases/latest): the file is `bageo-phone-standalone-<version>.zip`. Source code, full documentation and problem reports are all in [h4lo-void/bageo-call](https://github.com/h4lo-void/bageo-call).
+Download the module from [Releases](https://github.com/h4lo-void/bageo-call/releases/latest): the file is `bageo-phone-standalone-<version>.zip`. After it is installed, KernelSU Manager shows a new version when one is published. Install that, then reboot. Source code, full documentation and problem reports are all in [h4lo-void/bageo-call](https://github.com/h4lo-void/bageo-call).
 
 License: AGPL-3.0-only. A commercial license is available.
 
@@ -132,7 +132,7 @@ Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 roo
 
 如果手机上装过一般版的 Bageo App，请在第 1 步之前先卸载。如果已经装了电脑连动版的手机模块（`pixelcallai_uplink`），本模块会自动替换它，两个不要同时装。
 
-要下载的是 **bageo-phone-standalone**，不是 bageo-phone-module（那个要配合电脑用）。
+要下载的是 **bageo-phone-standalone**，不是 bageo-phone-module（那个要配合电脑用）。装不上时，画面会说明原因：手机比 Android 10 旧，或不是 64 位手机。
 
 ## 关闭与卸载
 
@@ -164,6 +164,6 @@ touch /data/adb/modules/bageo_ai_call_agent/disable
 
 ## 源代码与许可
 
-模块在 [Releases](https://github.com/h4lo-void/bageo-call/releases/latest) 下载，文件名是 `bageo-phone-standalone-<版本>.zip`。源代码、完整文档和问题反馈都在 [h4lo-void/bageo-call](https://github.com/h4lo-void/bageo-call)。
+模块在 [Releases](https://github.com/h4lo-void/bageo-call/releases/latest) 下载，文件名是 `bageo-phone-standalone-<版本>.zip`。装好之后，KernelSU 管理器会显示新版本。在那里安装，然后重启。源代码、完整文档和问题反馈都在 [h4lo-void/bageo-call](https://github.com/h4lo-void/bageo-call)。
 
 许可：AGPL-3.0-only，另提供商业授权。
