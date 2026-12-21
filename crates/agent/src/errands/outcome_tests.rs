@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! The end of an errand call on a checklist (plan §6, §14.0): the checklist
-//! decides the result, the summary model's second look can only lower a
-//! done, and the model never reads the owner's private values. A stand-in
-//! summary service answers; every value here is made up.
+//! The end of an errand call on a checklist (plan §6, §14.0, 2026-12-21): the
+//! summary model sets the result for every checklist call, a missing or
+//! unreadable answer is the owner's and never a done, and the model never
+//! reads the owner's private values. A stand-in summary service answers;
+//! every value here is made up.
 
 use std::sync::Mutex as StdMutex;
 
@@ -244,22 +245,48 @@ async fn checklist_review_not_agreed_is_the_owners_to_confirm() {
     }
 }
 
-/// No answer in time, or one that does not read: the checklist's done stands
-/// (never raised, only kept).
+/// No answer in time, or one that does not read: the owner's to confirm, with
+/// the line that says it was not checked. Never a done, even when the
+/// checklist had read one.
 #[tokio::test]
-async fn checklist_review_timeout_or_junk_keeps_the_checklists_result() {
-    for (reply, after) in [(r#"{"agreed": "yes"}"#, Duration::from_secs(8)), ("I think they agreed", Duration::ZERO), (r#"{"agreed": 1}"#, Duration::ZERO)] {
+async fn checklist_review_timeout_or_junk_is_the_owners_never_done() {
+    let line = ek("ek_rv_unreviewed");
+    for (reply, after) in [(r#"{"result": "done"}"#, Duration::from_secs(8)), ("I think they agreed", Duration::ZERO), (r#"{"result": 1}"#, Duration::ZERO)] {
         let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after, review_finish: "stop" };
         let (r, _, _, _) = ended(booking(true), Some(replies)).await;
-        assert_eq!(r.outcome, "done", "{reply}: {r:?}");
+        assert_eq!(r.outcome, "need_owner", "{reply}: {r:?}");
+        assert!(r.event.is_none(), "{reply}");
+        assert!(r.details.contains(&line), "{reply}: {r:?}");
+        assert!(!r.summary.contains("已訂好"), "{reply}: {r:?}");
     }
-    // Nor does a yes raise a result the checklist read lower.
-    let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
-    let (r, todo, bodies, _) = ended(booking(false), Some(replies)).await;
+}
+
+/// A yes raises a result the checklist had not read as done. The look runs
+/// for every checklist call, not only a done. A Thai transcript is judged
+/// the same way.
+#[tokio::test]
+async fn checklist_review_a_yes_sets_done_in_any_language() {
+    let replies = Replies { summary: done_reply(), review: r#"{"result": "done"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    let thai = "對方：สวัสดีค่ะ\n接聽：จองโต๊ะสองที่พรุ่งนี้หนึ่งทุ่ม\n對方：ได้ค่ะ จองให้เรียบร้อยแล้ว";
+    let (r, todo, bodies, _, _) = ended_with(booking(false), Some(replies), thai).await;
+    assert_eq!(r.outcome, "done", "{r:?}");
+    assert_eq!(bodies.iter().filter(|b| b.contains(REVIEW_MARK)).count(), 1, "one look, even though the checklist had not read done");
+    assert!(bodies.iter().any(|b| b.contains("ได้ค่ะ")), "the Thai transcript is sent");
+    assert_eq!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()));
+}
+
+/// Full and refused are the model's, not a word list's. Full only on a booking.
+#[tokio::test]
+async fn checklist_review_full_and_refused_come_from_the_model() {
+    let full = Replies { summary: done_reply(), review: r#"{"result": "full"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    let (r, _, _, _) = ended(booking(true), Some(full)).await;
     assert_eq!(r.outcome, "not_done", "{r:?}");
-    assert!(!bodies.iter().any(|b| b.contains(REVIEW_MARK)), "no second look at what is not done");
-    assert!(!r.summary.contains("已訂好") && r.details.is_empty(), "the model's surer words are not kept: {r:?}");
-    assert!(todo.is_some_and(|t| t != locale::notify_words().s_nothing), "something to do");
+    assert_eq!(r.summary, ek("ek_out_full"));
+    assert!(r.event.is_none());
+    let refused = Replies { summary: done_reply(), review: r#"{"result": "refused"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    let (r, _, _, _) = ended(booking(false), Some(refused)).await;
+    assert_eq!(r.outcome, "not_done", "{r:?}");
+    assert_eq!(r.summary, ek("ek_out_refused"));
 }
 
 /// The second look never carries the owner's address or phone number, in
@@ -276,18 +303,20 @@ async fn checklist_review_request_carries_no_private_value() {
     assert!(review[0].contains("幫您訂好了"), "the call is there: {}", review[0]);
 }
 
-/// No summary service at all (or one down): the checklist still decides,
-/// the details say to read the transcript.
+/// No summary service at all (or one down): the owner's to confirm, with the
+/// line that says it was not checked. Never a done. The details still say to
+/// read the transcript.
 #[tokio::test]
-async fn checklist_outcome_without_the_summary_service_still_reads_the_checklist() {
-    let (r, todo, _, _) = ended(booking(true), None).await;
-    assert_eq!(r.outcome, "done", "{r:?}");
-    assert!(r.details.contains(&ek("ek_out_no_summary")), "{r:?}");
-    assert!(r.details.contains(&ek("ek_rv_unreviewed")), "no second look either: {r:?}");
-    assert!(todo.is_some());
-    let (r, _, _, _) = ended(booking(false), None).await;
-    assert_eq!(r.outcome, "not_done", "{r:?}");
-    assert!(r.details.contains(&ek("ek_out_no_summary")), "{r:?}");
+async fn checklist_outcome_without_the_summary_service_is_the_owners() {
+    let line = ek("ek_rv_unreviewed");
+    for confirmed in [true, false] {
+        let (r, todo, _, _) = ended(booking(confirmed), None).await;
+        assert_eq!(r.outcome, "need_owner", "{confirmed}: {r:?}");
+        assert!(r.event.is_none(), "{confirmed}");
+        assert!(r.details.contains(&ek("ek_out_no_summary")), "{r:?}");
+        assert!(r.details.contains(&line), "{r:?}");
+        assert!(todo.is_some());
+    }
 }
 
 /// What the baseline (ab6f0c9f, before results came from the checklist)
@@ -351,20 +380,21 @@ async fn checklist_legacy_after_call_matches_the_baseline_fixture() {
     }
 }
 
-/// #379 review P0-1 (plan §14.0, 2026-12-21): a done the second look could not
-/// check (no answer in time, an answer that does not read) stays done, and
-/// the result and the notice say it was not checked; one it agreed with
-/// says nothing of the kind.
+/// #379 review P0-1, as the owner decided on 2026-12-21: a result the model
+/// could not check (no answer in time, an answer that does not read) is the
+/// owner's, and the result and the notice say it was not checked. Never a
+/// done. One it agreed with says nothing of the kind.
 #[tokio::test]
 async fn checklist_review_unreviewed_done_says_so_in_the_result_and_notice() {
     let line = ek("ek_rv_unreviewed");
-    for (reply, after) in [(r#"{"agreed": "yes"}"#, Duration::from_secs(6)), ("I think they agreed", Duration::ZERO)] {
+    for (reply, after) in [(r#"{"result": "done"}"#, Duration::from_secs(6)), ("I think they agreed", Duration::ZERO)] {
         let replies = Replies { summary: done_reply(), review: reply.into(), review_after: after, review_finish: "stop" };
         let (r, todo, _, e) = ended(booking(true), Some(replies)).await;
-        assert_eq!(r.outcome, "done", "{reply}: {r:?}");
+        assert_eq!(r.outcome, "need_owner", "{reply}: {r:?}");
+        assert!(r.event.is_none(), "{reply}");
         assert!(r.details.contains(&line), "{reply}: {r:?}");
         assert!(local_notice_body(locale::notify_lang(), &e).contains(&line), "{reply}");
-        assert_eq!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()), "still done: {reply}");
+        assert_ne!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()), "not done: {reply}");
     }
     let replies = Replies { summary: done_reply(), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
     let (r, _, bodies, e) = ended(booking(true), Some(replies)).await;
@@ -405,11 +435,11 @@ async fn checklist_outcome_rv_no_private_value_to_a_model_or_on_disk() {
         json!({"outcome": outcome, "summary": "已訂好，地址 SYNTH-ADDR-7Q4 Lane 9", "details": "店家說訂好了\n電話 0900-123-987，生日 1987-03-04",
                "follow_up": "", "options": ["送到 SYNTH-ADDR-7Q4 Lane 9", "接受訂金"], "event": null, "unconfirmed": [], "pending": [], "confirmed": "好，沒問題，幫您訂好了。"})
     };
-    for (c, outcome, reviewed) in [(private_booking(true, false), "done", true), (private_booking(false, true), "need_owner", false)] {
+    for (c, outcome) in [(private_booking(true, false), "done"), (private_booking(false, true), "need_owner")] {
         let replies = Replies { summary: leaky(outcome), review: r#"{"agreed": "yes"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
         let (r, _, bodies, e, saved) = ended_with(c, Some(replies), PRIVATE_DIALOGUE).await;
         assert_eq!(r.outcome, outcome, "{r:?}");
-        assert_eq!(bodies.len(), if reviewed { 2 } else { 1 }, "the read and the second look");
+        assert_eq!(bodies.len(), 2, "the read and the result's look, even when it is not a done");
         assert!(bodies.iter().all(|b| b.contains("幫您訂好了")), "the call is there");
         let result = serde_json::to_string(&r).unwrap();
         let notice = local_notice_body(locale::notify_lang(), &e);
@@ -527,22 +557,24 @@ fn taipei(_: chrono::NaiveDateTime) -> chrono::FixedOffset {
     chrono::FixedOffset::east_opt(8 * 3600).unwrap()
 }
 
-/// #379 second review P0-1 (independent): a second look the service cut off
-/// at the token limit (`finish_reason` `length`, Gemini's `MAX_TOKENS`) is
-/// no verdict, a whole `agreed: yes` at its start or not: the done stands
-/// with the line that says it was not checked, in each of the nine
-/// languages. The control: the same answer ended normally.
+/// #379 second review P0-1, as the owner decided on 2026-12-21: a look the
+/// service cut off at the token limit (`finish_reason` `length`, Gemini's
+/// `MAX_TOKENS`) is no verdict, a whole `done` at its start or not. No
+/// verdict is the owner's, with the line that says it was not checked, in
+/// each of the nine languages, and is never a done. The control: the same
+/// answer ended normally.
 #[tokio::test]
 async fn checklist_review_rv2_cut_off_answer_is_no_verdict() {
     let line = ek("ek_rv_unreviewed");
-    let yes = r#"{"agreed": "yes", "differs": []}"#;
-    for (finish, review, unchecked) in [("length", yes, true), ("MAX_TOKENS", yes, true), ("length", r#"{"agreed": "yes"} 不過要先付"#, true), ("stop", yes, false)] {
+    let yes = r#"{"result": "done", "differs": []}"#;
+    for (finish, review, unchecked) in [("length", yes, true), ("MAX_TOKENS", yes, true), ("length", r#"{"result": "done"} 不過要先付"#, true), ("stop", yes, false)] {
         let replies = Replies { summary: done_reply(), review: review.into(), review_after: Duration::ZERO, review_finish: finish };
         let (r, todo, _, e) = ended(booking(true), Some(replies)).await;
-        assert_eq!(r.outcome, "done", "{finish}: {r:?}");
+        assert_eq!(r.outcome, if unchecked { "need_owner" } else { "done" }, "{finish}: {r:?}");
+        assert_eq!(r.event.is_none(), unchecked, "{finish}");
         assert_eq!(r.details.contains(&line), unchecked, "{finish}: {r:?}");
         assert_eq!(local_notice_body(locale::notify_lang(), &e).contains(&line), unchecked, "{finish}");
-        assert_eq!(todo.as_deref(), Some(locale::notify_words().s_nothing.as_str()), "{finish}");
+        assert_eq!(todo.as_deref() == Some(locale::notify_words().s_nothing.as_str()), !unchecked, "{finish}");
     }
     for (finish, unchecked) in [("length", true), ("stop", false)] {
         let mut rig = Rig::new();
@@ -557,10 +589,11 @@ async fn checklist_review_rv2_cut_off_answer_is_no_verdict() {
         for lang in locale::ALL {
             let at = checklist::Where { number: &number, home: "tw", owner: &taipei, who: "王記" };
             let mut k = checklist::compute(&c, lang, &at);
-            checklist::apply_review(&mut k, &verdict, lang);
+            checklist::apply_review(&mut k, &c, &verdict, lang, &at);
             let words = checklist::outcome_words(lang, "ek_rv_unreviewed").unwrap();
-            assert_eq!(k.outcome, "done", "{finish} {lang:?}");
+            assert_eq!(k.outcome, if unchecked { "need_owner" } else { "done" }, "{finish} {lang:?}");
             assert_eq!(k.notes.contains(&words), unchecked, "{finish} {lang:?}: {k:?}");
+            assert_eq!(k.event.is_none(), unchecked, "{finish} {lang:?}");
         }
         assert_eq!(seen.lock().unwrap().len(), 1, "one model, asked once");
     }

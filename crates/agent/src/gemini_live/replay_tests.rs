@@ -1667,17 +1667,18 @@ async fn checklist_replay_ask_deposit_terms_change_while_asked() {
     assert!(questions[1].0.starts_with("店家改了條件，前一題作廢。") && questions[1].0.contains("1000"), "{questions:?}");
 }
 
-/// plan §5.4 bottom line, through a live call: a card number, a code or an
-/// ID number asked for under `other` (or `id_number` on a spec without one)
-/// is refused at once; the owner is never asked; the refusal is kept for
-/// the result (zh-TW, en, ja, es). An ordinary question still goes to the owner.
+/// plan §5.4 bottom line, through a live call: an ID number asked for under
+/// `other` (or `id_number` on a spec without one) is refused at once; the
+/// owner is never asked; the refusal is kept for the result (ja, es). A card
+/// or a code is not judged from the question (the owner's reply is): that
+/// question goes to the owner, as an ordinary one does.
 #[tokio::test]
 async fn checklist_replay_ask_never_asked_details() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let cases = [
-        ("請問信用卡卡號？", "請問信用卡卡號是多少？", "other", Some("blocked_card")),
-        ("Can you read me the code we just texted?", "What's the verification code they texted?", "other", Some("blocked_code")),
+        ("請問信用卡卡號？", "請問信用卡卡號是多少？", "other", None),
+        ("Can you read me the code we just texted?", "What's the verification code they texted?", "other", None),
         ("マイナンバーをお願いします", "マイナンバーを教えてください", "other", Some("blocked_id")),
         ("¿Me da su DNI?", "ID?", "id_number", Some("blocked_id")),
         ("可以帶蛋糕嗎？", "可以帶蛋糕嗎？", "other", None),
