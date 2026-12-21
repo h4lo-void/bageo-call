@@ -576,9 +576,17 @@ impl Checklist {
 
     /// `text` with private values replaced by tokens the translation can keep,
     /// and the tokens to put the original spans back: the same spans
-    /// [Checklist::redact_for_model] masks.
-    pub fn shield_for_translate(&self, text: &str) -> (String, Vec<(String, String)>) {
+    /// [Checklist::redact_for_model] masks. None when `text` has a private
+    /// value and the tokens' own marks (`⟦`, `⟧`): a token could not be told
+    /// from the owner's words.
+    pub fn shield_for_translate(&self, text: &str) -> Option<(String, Vec<(String, String)>)> {
         let found = self.model_matchers().spans(text);
+        if found.is_empty() {
+            return Some((text.to_string(), Vec::new()));
+        }
+        if text.contains(['⟦', '⟧']) {
+            return None;
+        }
         let chars: Vec<char> = text.chars().collect();
         let mut slots: Vec<(String, String)> = Vec::new();
         let shielded = replace_spans(text, &found, |(start, end)| {
@@ -586,7 +594,7 @@ impl Checklist {
             slots.push((token.clone(), chars[start..end].iter().collect()));
             token
         });
-        (shielded, slots)
+        Some((shielded, slots))
     }
 
     /// `lines` of a call going on, as [Checklist::redact_for_model] reads

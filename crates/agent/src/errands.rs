@@ -2674,9 +2674,30 @@ impl ErrandStore {
         };
         // The summary service gets tokens, not the private values. The call
         // still hears those values: they are put back after the translation.
-        let (shielded, slots) = shield_for_models(self, errand_id, "", trimmed);
-        let spoken = wait_translation(translate, vec![shielded], call).unwrap_or_else(|| text.to_string());
-        with_source_reference(&restore_slots(&spoken, &slots), trimmed)
+        // Words that cannot be shielded, or a translation that does not give
+        // each token back once in its place, go to the call as typed.
+        let Some((shielded, slots)) = shield_for_models(self, errand_id, "", trimmed) else {
+            info!("errand typed reply left as typed: its private values cannot be shielded");
+            return text.to_string();
+        };
+        let parts = slot_parts(&shielded, &slots);
+        let Some(found) = wait_translation(translate, parts.iter().map(|(t, _)| t.clone()).collect(), call) else {
+            return text.to_string();
+        };
+        let mut spoken = String::new();
+        for ((_, part_slots), t) in parts.iter().zip(&found) {
+            let Some(back) = restore_slots(t, part_slots) else {
+                info!(lang = call.code(), "errand typed reply left as typed: the translation did not keep its private values in place");
+                return text.to_string();
+            };
+            let back = back.trim();
+            // Two parts of words written with spaces between them.
+            if spoken.chars().last().is_some_and(char::is_alphanumeric) && back.chars().next().is_some_and(|c| c.is_alphanumeric() && (c as u32) < 0x2E80) {
+                spoken.push(' ');
+            }
+            spoken.push_str(back);
+        }
+        with_source_reference(&spoken, trimmed)
     }
 
     /// The translation of question `qid` of errand `id` came (`found`: one
@@ -4917,16 +4938,16 @@ fn foreign_script(text: &str, owner: Lang) -> bool {
     false
 }
 
-/// What the translator gives back for `asked` into `call`, or None when it
-/// fails, returns nothing, or takes longer than [`REPLY_TRANSLATE_WAIT`]. The reply
-/// itself is not logged.
+/// What the translator gives back for each of `asked` into `call`, one line
+/// each, or None when it fails, leaves one out, or takes longer than
+/// [`REPLY_TRANSLATE_WAIT`]. The reply itself is not logged.
 ///
 /// Waiting blocks the caller for up to that limit. That is safe only on a
 /// multi-thread runtime: `block_in_place` panics on a current-thread one, and
 /// blocking its single worker would also stop the timer, so the wait could
 /// never finish. The call server is multi-thread. Anywhere else the words go
 /// out as typed, the same as a failed translation.
-fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Option<String> {
+fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Option<Vec<String>> {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
         return None;
@@ -4936,15 +4957,16 @@ fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Op
         return None;
     }
     let fut = async move {
+        let n = asked.len();
         match tokio::time::timeout(REPLY_TRANSLATE_WAIT, translate(asked, call)).await {
             Ok(Some(found)) => {
-                let raw = found.into_iter().next().flatten().unwrap_or_default();
-                let line = one_line(&raw, usize::MAX);
-                if line.is_empty() {
+                // One line for each text asked, or none of them.
+                let lines: Vec<String> = found.into_iter().take(n).map(|t| one_line(&t.unwrap_or_default(), usize::MAX)).filter(|l| !l.is_empty()).collect();
+                if lines.len() < n {
                     info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
                     None
                 } else {
-                    Some(line)
+                    Some(lines)
                 }
             }
             Ok(None) => {
@@ -8050,24 +8072,60 @@ pub fn release_mask(store: &ErrandStore, id: &str) {
 }
 
 /// Private values held aside as tokens, so a translation can be made without
-/// them and the original spans put back for the call to say.
-fn shield_for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> (String, Vec<(String, String)>) {
-    let record_id = record_id.trim();
-    let errand = id.and_then(|id| store.get(id)).or_else(|| {
-        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
-    });
-    match errand.and_then(|e| e.checklist) {
-        Some(c) => c.shield_for_translate(text),
-        None => (text.to_string(), Vec::new()),
+/// them and the original spans put back for the call to say: the spans a
+/// model's mask finds ([checklist::Checklist::shield_for_translate]). None:
+/// the text cannot be sent (it holds the tokens' own marks, or the errand's
+/// values are not known any more).
+fn shield_for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> Option<(String, Vec<(String, String)>)> {
+    match mask_of(store, id, record_id) {
+        Mask::By(c) => c.shield_for_translate(text),
+        Mask::Plain | Mask::NotFound => Some((text.to_string(), Vec::new())),
+        Mask::Lost => None,
     }
 }
 
-fn restore_slots(text: &str, slots: &[(String, String)]) -> String {
-    let mut out = text.to_string();
-    for (token, value) in slots {
-        out = out.replace(token, value);
+/// `shielded` cut after each token when it holds two private values or more,
+/// each part with its own tokens: each is translated on its own, so a
+/// translation cannot swap one value's place with another's.
+fn slot_parts(shielded: &str, slots: &[(String, String)]) -> Vec<(String, Vec<(String, String)>)> {
+    let distinct = slots.iter().map(|(_, v)| v.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+    if distinct < 2 {
+        return vec![(shielded.to_string(), slots.to_vec())];
     }
-    out
+    let mut parts = Vec::new();
+    let mut rest = shielded;
+    for slot in slots {
+        let Some(at) = rest.find(slot.0.as_str()) else { return vec![(shielded.to_string(), slots.to_vec())] };
+        let end = at + slot.0.len();
+        parts.push((rest[..end].to_string(), vec![slot.clone()]));
+        rest = &rest[end..];
+    }
+    if let Some(last) = parts.last_mut() {
+        last.0.push_str(rest);
+    }
+    parts
+}
+
+/// `text` (a translation) with each token of `slots` put back as its value:
+/// every token there once, in their order, and no other token mark. None
+/// otherwise (a token dropped, doubled, swapped, changed or made up): the
+/// translation is not used.
+fn restore_slots(text: &str, slots: &[(String, String)]) -> Option<String> {
+    if slots.is_empty() {
+        return Some(text.to_string());
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    for (token, value) in slots {
+        let at = rest.find(token.as_str())?;
+        out.push_str(&rest[..at]);
+        out.push_str(value);
+        rest = &rest[at + token.len()..];
+    }
+    out.push_str(rest);
+    // The values hold no mark ([checklist::Checklist::shield_for_translate]):
+    // one left is a token doubled, out of order or made up.
+    (!out.contains(['⟦', '⟧'])).then_some(out)
 }
 
 /// Where errand `id`'s result stands on its checklist: item codes and
@@ -16431,14 +16489,76 @@ mod tests {
             let _ = says.try_recv();
         }
         locale::set_active(saved);
+        let requests = asked.lock().unwrap().len();
         let sent: Vec<String> = asked.lock().unwrap().iter().flat_map(|(texts, _)| texts.clone()).collect();
         eprintln!("PRIVTR3 P1-4 sent to translate={sent:?}");
-        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert_eq!(requests, 3, "{sent:?}");
         for text in &sent {
             for secret in ["0900", "123987", "1987", "March 4", "4 mars"] {
                 assert!(!text.contains(secret), "{secret} went to the translation: {text}");
             }
         }
+    }
+
+    /// #390 third review P2-1: a translation that does not give each token
+    /// back once and in its place (changed, spaced, dropped, doubled, made
+    /// up), and words that hold a token's marks themselves, go to the call
+    /// as the owner typed them; two values are translated apart, so their
+    /// places cannot be swapped. On 3a7b202b the broken tokens reach the AI
+    /// and the phone's place gets the document number.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr3_p2_1_a_translation_that_breaks_the_tokens_is_not_used() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let mode: Arc<Mutex<&'static str>> = Arc::new(Mutex::new("ok"));
+        let now = mode.clone();
+        rig.store.set_translator(Arc::new(move |texts: Vec<String>, _: Lang| -> Translation {
+            let m = *now.lock().unwrap();
+            let out: Vec<Option<String>> = texts
+                .iter()
+                .map(|t| {
+                    let t = match m {
+                        "variant" => t.replace("⟦P0⟧", "【P0】"),
+                        "spaced" => t.replace("⟦P0⟧", "⟦P 0⟧"),
+                        "dropped" => t.replace("⟦P0⟧", ""),
+                        "doubled" => t.replace("⟦P0⟧", "⟦P0⟧⟦P0⟧"),
+                        "unknown" => format!("{t}⟦P5⟧"),
+                        "swapped" => t.replace("⟦P0⟧", "§").replace("⟦P1⟧", "⟦P0⟧").replace('§', "⟦P1⟧"),
+                        _ => t.clone(),
+                    };
+                    Some(format!("訳：{t}"))
+                })
+                .collect();
+            Box::pin(async move { Some(out) })
+        }));
+        let hooks = call_in(&rig, "e-slots", Lang::Ja);
+        rig.store.update("e-slots", |e| e.checklist = Some(clinic_secrets()));
+        let mut says = hooks.take_says().unwrap();
+        let one = "請告訴對方我的證件號碼是TEST-QX-719";
+        let two = "請告訴對方預約電話是0900-123-987，證件是TEST-QX-719";
+        let collide = "請告訴對方⟦P0⟧是代號，證件是TEST-QX-719";
+        let mut heard = Vec::new();
+        for (m, typed) in [("variant", one), ("spaced", one), ("dropped", one), ("doubled", one), ("unknown", one), ("swapped", two), ("ok", collide)] {
+            *mode.lock().unwrap() = m;
+            assert_eq!(say(&rig.store, "e-slots", typed, None), Ok(()));
+            heard.push((m, typed, says.try_recv().unwrap_or_default()));
+        }
+        locale::set_active(saved);
+        eprintln!("PRIVTR3 P2-1 heard={heard:?}");
+        let mut wrong = Vec::new();
+        for (m, typed, spoken) in &heard {
+            let bad = match *m {
+                "swapped" => spoken.contains("電話是TEST-QX-719") || spoken.contains("電話是TEST") || !spoken.contains("0900-123-987"),
+                _ => spoken != typed,
+            };
+            if bad || spoken.contains("【P") || spoken.contains("P 0") || spoken.contains("⟦P5") {
+                wrong.push(format!("{m}: {spoken}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// #390 third review P1-3: a follow-up's script quotes the earlier call
