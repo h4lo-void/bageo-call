@@ -594,6 +594,32 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .er-hist{padding:8px 0;border-top:.5px solid var(--line);font-size:14px}
 .er-acts{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:10px}
 .er-acts .er-del{margin-inline-start:auto}
+.er-ck-progress{margin-block-start:2px;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.er-ck-warn{margin:8px 0 0;color:var(--warn);font-weight:600;overflow-wrap:anywhere}
+.er-ck{width:100%;border-collapse:collapse;margin-block-start:10px}
+.er-ck th,.er-ck td{text-align:start;padding-block:6px;padding-inline:0 10px;vertical-align:top;overflow-wrap:anywhere;font-weight:400}
+.er-ck thead th{font-size:12px;color:var(--muted);font-weight:600}
+.er-ck tbody th{font-weight:600}
+.er-ck tr.er-ck-decide td{color:var(--warn);font-weight:600}
+@media (max-width:480px){
+  .er-ck thead{display:none}
+  .er-ck,.er-ck tbody,.er-ck tr,.er-ck th,.er-ck td{display:block;width:auto}
+  .er-ck tr{padding-block:8px;border-block-end:1px solid var(--line)}
+  .er-ck th,.er-ck td{padding-inline:0;padding-block:2px}
+}
+.er-brief{display:flex;flex-direction:column;gap:10px;margin-block-start:8px}
+.er-brief textarea{min-block-size:4.5rem}
+.er-brief-ask{margin:0;font-weight:600}
+.er-over{margin-block-start:8px;color:var(--warn);font-weight:700;overflow-wrap:anywhere}
+.er-ue{margin-block-start:12px}
+.er-ue h4{margin:0 0 6px;font-size:15px}
+.er-ue ul{margin:0;padding-inline-start:1.2rem}
+.er-ue li{overflow-wrap:anywhere}
+.er-over-item{font-weight:700;color:var(--warn);margin-inline-start:.4rem}
+.er-orig{margin-block-start:8px;padding-block:8px;padding-inline:10px;border-inline-start:3px solid var(--line);overflow-wrap:anywhere}
+.scrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block-start:8px}
+.scrow .sc-cc{inline-size:4.5rem}
+.scrow .sc-name,.scrow .sc-num{flex:1 1 8rem;min-inline-size:0}
 #erPre:not([hidden]) ~ #erGo{display:none}
 
 /* ---------- contacts ---------- */
@@ -1254,6 +1280,15 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <button type="button" class="btn sm" id="erPreKind" aria-haspopup="listbox" aria-expanded="false" aria-controls="erPreKindList"></button>
           <div class="er-pre-kind-list" id="erPreKindList" role="listbox" aria-labelledby="erPreKind" hidden></div>
         </div>
+        <div class="er-brief" id="erBrief" hidden>
+          <div class="bfld"><label for="erBriefTask" data-i18n="er_brief_task"></label>
+            <textarea id="erBriefTask" rows="3" maxlength="1000" dir="auto"></textarea></div>
+          <div class="bfld"><label for="erBriefMay" data-i18n="er_brief_may"></label>
+            <textarea id="erBriefMay" rows="3" maxlength="2000" dir="auto"></textarea></div>
+          <p class="er-brief-ask" id="erBriefOnly" hidden></p>
+          <div class="bfld"><label for="erBriefAsk" data-i18n="er_brief_ask"></label>
+            <textarea id="erBriefAsk" rows="2" maxlength="2000" dir="auto"></textarea></div>
+        </div>
         <p class="help" id="erPreNote" hidden><b data-i18n="er_pre_note"></b> <span id="erPreNoteT"></span></p>
         <div id="erPreWarn" hidden></div>
         <div id="erPreTime" hidden></div>
@@ -1881,6 +1916,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               <option value="owner" data-i18n="er_id_opt_owner"></option>
             </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
+          <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
+            <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
+          <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
+            <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
         </div>
 
         <div class="bcard">
@@ -1951,6 +1990,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="rows" id="simLangRows" data-k="sim_languages" data-t="simlangs" role="group" aria-labelledby="lbl-simlang"></div>
           <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
           <div class="help" data-i18n="f_simlang_h_phone"></div>
+          <h3 class="gl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></h3>
+          <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
+          <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
         </div>
 
         <div class="bcard" id="stayOwnerField">
@@ -3376,7 +3418,8 @@ function hasPendingChanges() {
     const val = curValue(el);
     if (val === null || ((k === "language" || k === "notify_language") && val === "__more__")) continue;
     if (k === "forward_when" && !(k in base) && val === fwdWhen()) continue;
-    if (JSON.stringify(val) !== JSON.stringify(base[k])) return true;
+    const saved = el.dataset.t === "simcontacts" ? simContactNorm(base[k]) : base[k];
+    if (JSON.stringify(val) !== JSON.stringify(saved)) return true;
   }
   for (const box of document.querySelectorAll("[data-secret]")) {
     if (box._parts && box._parts.input.value.trim()) return true;
@@ -5864,7 +5907,7 @@ const ER_ACTIVE = ["dialing", "on_call"];
 const ER_OPEN = ["scheduled", "queued", "dialing", "on_call"];
 const ER_RETRY = ["no_answer", "failed", "cancelled"];
 const ER_ST_TAG = { dialing: "info", on_call: "accent", done: "ok", no_answer: "warn", failed: "bad" };
-const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "warn", no_answer: "warn", voicemail: "warn", failed: "bad" };
+const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "warn", no_answer: "warn", voicemail: "warn", failed: "bad", fallback: "warn" };
 const er = { list: [], state: "idle", error: "", seq: 0, busy: new Set(), sending: false };
 const erCards = new Map();
 const erLive = new Map();
@@ -5888,6 +5931,8 @@ async function erApi(path, opts) {
 // An errand error in words: its own text, else the general one for the code, else "try again".
 function erErrText(e) {
   const code = String((e && e.data && (e.data.error || e.data.code)) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  // They asked not to be called again: the result's own words for it.
+  if (code === "do_not_call" && hasText("er_next_dnc")) return t("er_next_dnc");
   if (code && hasText("er_err_" + code)) return t("er_err_" + code);
   if (code && hasText("err_" + code)) return t(phoneKey("err_" + code));
   if (e && (e.status === 0 || e.status === 401) && e.message) return e.message;
@@ -6136,6 +6181,7 @@ function erPreHide(focusBack) {
   if (opt) opt.hidden = true;
   $("erPreKindBox").hidden = true;
   $("erPreKindList").hidden = true;
+  if ($("erBrief")) $("erBrief").hidden = true;
   $("erPreWarn").hidden = true;
   $("erPreTime").hidden = true;
   clear($("erPreList"));
@@ -6211,12 +6257,64 @@ async function erPreAuto() {
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
   if (pre && $("erErr").dataset.code === "model_unreachable") erFormErr("");
+  if (pre && erHasBrief(pre)) { erApplyPre(body, pre, op, false); return; }
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
+}
+function erHasBrief(pre) {
+  return !!(pre && pre.brief && typeof pre.brief === "object" && !Array.isArray(pre.brief) && !(pre.checklist && typeof pre.checklist === "object"));
+}
+function erNewKey() {
+  if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return "k-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+function erStamp(body) {
+  if (body.idempotency_key) return body;
+  const sig = typeof erPreSnap === "function" ? erPreSnap() : "";
+  if (!er.idem || er.idemSig !== sig) { er.idem = erNewKey(); er.idemSig = sig; }
+  body.idempotency_key = er.idem;
+  return body;
+}
+function erBriefLines(id) {
+  const el = $(id);
+  return el ? el.value.split(/\n/).map((s) => s.trim()).filter(Boolean) : [];
+}
+function erBriefPayload() {
+  const src = erPre && erPre.brief ? JSON.parse(JSON.stringify(erPre.brief)) : {};
+  if ($("erBriefTask")) src.public_task = $("erBriefTask").value.trim();
+  if ($("erBriefMay")) src.allowed_actions = erBriefLines("erBriefMay");
+  if ($("erBriefAsk")) src.unresolved = erBriefLines("erBriefAsk");
+  return src;
+}
+function erBriefShow(fill) {
+  const box = $("erBrief");
+  if (!box) return;
+  const on = !!(erPre && erPre.brief && !erPre.checklist);
+  box.hidden = !on;
+  if (!on) return;
+  if (fill) {
+    $("erBriefTask").value = String(erPre.brief.public_task || "");
+    $("erBriefMay").value = (Array.isArray(erPre.brief.allowed_actions) ? erPre.brief.allowed_actions : []).join("\n");
+    $("erBriefAsk").value = (Array.isArray(erPre.brief.unresolved) ? erPre.brief.unresolved : []).join("\n");
+  }
+  const only = !$("erBriefMay").value.trim();
+  $("erBriefOnly").hidden = !only;
+  $("erBriefOnly").textContent = t("er_brief_ask_only");
 }
 function erApplyPre(body, pre, op, fromStart) {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
   const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
+  if (erHasBrief(pre)) {
+    // The brief and what is still missing for it (a callback number), asked once on the same card.
+    erSending(false);
+    erPre = {
+      body, brief: pre.brief, checklist: false, sig: op.sig, trigger: $("erGo"),
+      missing, optional: Array.isArray(pre.optional) ? pre.optional : [], remind: false,
+      note: typeof pre.note === "string" ? pre.note : "", briefShown: false,
+    };
+    erPreRender({ fillBrief: true });
+    return;
+  }
   const card = pre && pre.checklist && typeof pre.checklist === "object" ? pre.checklist : null;
   if (!card) {
     if (!fromStart) return;
@@ -6257,6 +6355,7 @@ function erPreBody(answers) {
   delete body.abroad_ok;
   if (erPreSendLegacy()) body.legacy = true;
   else if (erPreSendSpec()) body.spec = erPre.spec;
+  if (erPre && erPre.brief && !erPre.checklist) body.brief = erBriefPayload();
   const kept = erPreAllowed(answers);
   if (Object.keys(kept).length) body.answers = kept;
   return body;
@@ -6530,8 +6629,14 @@ function erPreRender(opt) {
   $("erPreGo").textContent = t(goKey);
   $("erPreNoteT").textContent = erPre.note || "";
   $("erPreNote").hidden = !erPre.note;
-  const kindOn = !!(erPre.checklist);
+  const kindOn = !!(erPre.checklist) && !(erPre.brief);
   $("erPreKindBox").hidden = !kindOn;
+  if (erPre.brief && !erPre.checklist) {
+    $("erPreT").dataset.i18n = "er_brief_title";
+    $("erPreT").textContent = t("er_brief_title");
+  }
+  erBriefShow(!!(opt && opt.fillBrief) || !erPre.briefShown);
+  if (erPre.brief) erPre.briefShown = true;
   if (kindOn) {
     const label = erPre.legacy ? t("er_pre_other") : (erPre.label || t("er_pre_other"));
     clear($("erPreKind")).append(h("bdi", { text: label }));
@@ -6870,6 +6975,7 @@ function erPrePopOpen(again) {
   (first || $("erPrePopSkip")).focus();
 }
 async function erCreate(body, op) {
+  if (body.brief) erStamp(body);
   erSending(true);
   let d = null, e = null;
   try { d = await erApi("", jsonBody("POST", body)); } catch (err) { e = err; }
@@ -6992,7 +7098,7 @@ $("erPrePop").addEventListener("close", () => {
 
 // Errand cards & live captions
 function erSig(e) {
-  return JSON.stringify([lang, calApp(), e.updated_at, e.status, e.attempts, e.redial, e.redial_at, e.result, e.questions, e.history, e.record_id, e.sub_id, e.sub_id_asked, e.sim_country, e.name, e.number, e.task, e.identity, er.busy.has(e.id), erExpanded.has(e.id), erFollow.has(e.id)]);
+  return JSON.stringify([lang, calApp(), ER_ACTIVE.includes(e.status) ? "" : e.updated_at, e.status, e.attempts, e.redial, e.redial_at, e.result, e.questions, e.history, e.record_id, e.sub_id, e.sub_id_asked, e.sim_country, e.name, e.number, e.task, e.identity, er.busy.has(e.id), erExpanded.has(e.id), erFollow.has(e.id)]);
 }
 function renderErrands() {
   renderErrandForm();
@@ -7018,7 +7124,7 @@ function renderErrands() {
       if (c && c.el.parentNode) c.el.replaceWith(el);
       c = { sig, el };
       erCards.set(e.id, c);
-    }
+    } else erCkSyncProgress(c.el, e);
     const want = prev ? prev.nextSibling : box.firstChild;
     if (want !== c.el) box.insertBefore(c.el, want);
     prev = c.el;
@@ -7034,9 +7140,10 @@ function errandCard(e) {
   card.append(h("div", { class: "er-head" },
     h("div", { class: "row", style: "justify-content:space-between" },
       h("span", { class: "who", text: erTitle(e) }),
+      active ? erCkProgress(e) : null,
       h("span", { class: "tag " + (ER_ST_TAG[st] || "") }, active ? h("span", { class: "pulse" }) : null, h("span", { text: tCode("er_st_", st || "queued") }))),
     h("div", { class: "sub" },
-      String(e.name || "").trim() && e.number ? h("span", { class: "mono", text: e.number }) : null,
+      String(e.name || "").trim() && e.number ? h("span", { class: "mono", dir: "ltr", text: erPlainText(e.number) }) : null,
       h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
       e.redial ? h("span", { class: "tag", text: t("er_redial_min", { min: Number(e.grab_min) || (er.grab && Number(er.grab.window_min)) || 30 }) }) : null,
       simBadge ? h("span", { class: "tag", text: simBadge }) : null,
@@ -7105,7 +7212,7 @@ function erLiveBox(e) {
   const vchip = h("div", { class: "vchip", hidden: true, dataset: { errand: e.id }, attr: { role: "status" } },
     h("span", { class: "vchip-t" }),
     h("button", { type: "button", class: "vchip-x", attr: { "aria-label": t("close") }, text: "×" }));
-  st.box = h("div", { class: "er-sec" },
+  st.box = h("div", { class: "er-sec er-live" },
     vchip,
     h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") })),
     lines, q, h("span", { class: "er-tell-l", text: t("er_tell") }), say);
@@ -7195,17 +7302,253 @@ async function erPoll(id) {
   } catch (_) {}
   finally { st.inflight = false; }
 }
+const ER_CK_STATUS = ["confirmed", "heard", "unconfirmed", "missing", "decide", "not_talked", "declined", "refused"];
+const ER_CK_PRIVATE = { address: 1, birth_date: 1, id_number: 1, card: 1, code: 1, phone: 1 };
+const ER_CK_MASK = "•••";
+const ER_CK_WARN_NAMED = { ai_answered: 1, ai_out_of_range: 1, role_swap: 1 };
+function erCkItems(e) {
+  const c = e && e.checklist;
+  return c && Array.isArray(c.items) ? c.items : null;
+}
+function erCkById(items, id) {
+  return (items || []).find((i) => i && i.id === id) || null;
+}
+function erCkFilled(v) {
+  if (!v) return false;
+  if (typeof v === "string") return v.trim().length > 0;
+  if (String(v.text || "").trim()) return true;
+  const n = v.norm;
+  if (typeof n === "string") return n.trim().length > 0;
+  return !!(n && typeof n === "object" && Object.keys(n).length);
+}
+function erCkHolds(item) {
+  if (!item) return false;
+  if (String(item.role || "") === "request") return item.state === "confirmed";
+  if (erCkFilled(item.owner) || erCkFilled(item.theirs)) return true;
+  return (item.state === "heard" || item.state === "confirmed") && String(item.quote || "").trim().length > 0;
+}
+function erCkSaid(item) {
+  return !!item && (item.state === "heard" || item.state === "confirmed");
+}
+function erCkAsked(item) {
+  return !!item && (erCkFilled(item.owner) || String(item.state || "open") !== "open");
+}
+function erCkCounts(e) {
+  const items = erCkItems(e);
+  if (!items || !items.length) return null;
+  const done = e.checklist && e.checklist.done;
+  const accept = done && Array.isArray(done.accept) ? done.accept : [];
+  const heard = done && Array.isArray(done.heard) ? done.heard : [];
+  const orHeard = done && Array.isArray(done.or_heard) ? done.or_heard : [];
+  if (!accept.length && !heard.length && !orHeard.length) {
+    const commit = ["accepted", "cancel_ok", "held"].find((id) => erCkById(items, id));
+    const track = items.filter((i) => {
+      if (!i) return false;
+      if (String(i.role || "") === "request" && (i.need === "before_dial" || i.need === "required")) return true;
+      return !!(commit && i.id === commit);
+    });
+    if (!track.length) return null;
+    return { n: track.filter((i) => i.state === "confirmed").length, m: track.length };
+  }
+  const orDone = orHeard.some((id) => erCkSaid(erCkById(items, id)));
+  const slots = [];
+  for (const group of accept) {
+    const ids = Array.isArray(group) ? group : [group];
+    const members = ids.map((id) => erCkById(items, id)).filter(Boolean);
+    if (!members.some((i) => String(i.role || "") === "request")) continue;
+    slots.push(orDone || members.some(erCkHolds));
+  }
+  const commitId = ["accepted", "cancel_ok", "held"].find((id) => erCkById(items, id));
+  if (accept.length && commitId) slots.push(orDone || erCkById(items, commitId).state === "confirmed");
+  const present = heard.map((id) => erCkById(items, id)).filter(Boolean);
+  const asked = present.filter(erCkAsked);
+  for (const item of asked.length ? asked : present) slots.push(erCkSaid(item));
+  if (!slots.length) return null;
+  return { n: slots.filter(Boolean).length, m: slots.length };
+}
+function erCkSyncProgress(card, e) {
+  const who = card.querySelector(".er-head .who");
+  if (!who || !who.parentNode) return;
+  let cur = null;
+  for (const el of who.parentNode.children) if (el.classList && el.classList.contains("er-ck-progress")) cur = el;
+  const counts = ER_ACTIVE.includes(e.status) ? erCkCounts(e) : null;
+  if (!counts) {
+    if (cur) cur.remove();
+    return;
+  }
+  if (!cur) {
+    cur = h("div", { class: "er-ck-progress" });
+    who.insertAdjacentElement("afterend", cur);
+  }
+  cur.replaceChildren(erBdiFill("er_ck_progress", counts));
+}
+function erBdiFill(key, vars) {
+  const raw = t(key);
+  const frag = document.createDocumentFragment();
+  const re = /\{(\w+)\}/g;
+  let last = 0, m;
+  while ((m = re.exec(raw))) {
+    if (m.index > last) frag.append(raw.slice(last, m.index));
+    frag.append(h("bdi", { text: vars && m[1] in vars ? erPlainText(vars[m[1]]) : m[0] }));
+    last = m.index + m[0].length;
+  }
+  if (last < raw.length) frag.append(raw.slice(last));
+  return frag;
+}
+function erCkProgress(e) {
+  const c = erCkCounts(e);
+  if (!c) return null;
+  return h("div", { class: "er-ck-progress" }, erBdiFill("er_ck_progress", c));
+}
+function erCkShownValue(line, items) {
+  const value = String(line.value || "").trim();
+  if (!value) return "";
+  const item = String(line.item || "");
+  const status = String(line.status || "");
+  if (status === "refused" || ER_CK_PRIVATE[item]) return ER_CK_MASK;
+  const hit = erCkById(items, item);
+  if (hit && String(hit.share || "") === "each_time") return ER_CK_MASK;
+  return value;
+}
+function erCkLabel(item, lines, items) {
+  const id = String(item || "");
+  if (!id) return "";
+  const fromLine = (lines || []).find((l) => l && l.item === id && String(l.label || "").trim());
+  if (fromLine) return String(fromLine.label).trim();
+  const fromItem = erCkById(items, id);
+  return fromItem && String(fromItem.label || "").trim() ? String(fromItem.label).trim() : "";
+}
+function erCkWarns(r, e) {
+  const lines = Array.isArray(r.checklist_lines) ? r.checklist_lines : [];
+  const items = erCkItems(e);
+  const known = { ai_number: 1, ai_answered: 1, ai_out_of_range: 1, role_swap: 1 };
+  const out = [];
+  const seen = {};
+  let other = false;
+  for (const raw of (Array.isArray(r.warnings) ? r.warnings : [])) {
+    const s = String(raw || "");
+    const cut = s.indexOf(":");
+    const code = (cut < 0 ? s : s.slice(0, cut)).trim();
+    const item = cut < 0 ? "" : s.slice(cut + 1).trim();
+    if (!known[code]) { other = true; continue; }
+    const label = ER_CK_WARN_NAMED[code] ? erCkLabel(item, lines, items) : "";
+    const key = ER_CK_WARN_NAMED[code] ? (label ? "er_ck_warn_" + code : "er_ck_warn_" + code + "_plain") : "er_ck_warn_" + code;
+    const mark = key + (label ? ":" + label : "");
+    if (seen[mark]) continue;
+    seen[mark] = 1;
+    out.push({ key, item: label });
+  }
+  if (other) out.push({ key: "er_ck_warn_other", item: "" });
+  return out;
+}
+function erCkTable(r, e) {
+  const lines = (Array.isArray(r.checklist_lines) ? r.checklist_lines : []).filter((l) => l && (l.item || l.label || l.status));
+  if (!lines.length) return null;
+  const items = erCkItems(e);
+  const body = h("tbody");
+  for (const line of lines) {
+    const status = String(line.status || "");
+    const known = ER_CK_STATUS.includes(status);
+    const value = erCkShownValue(line, items);
+    body.append(h("tr", { class: status === "decide" ? "er-ck-decide" : null },
+      h("th", { scope: "row", text: String(line.label || "").trim() || erCkLabel(line.item, lines, items) || t("er_ck_item_other"), dir: "auto" }),
+      h("td", { text: known ? t("er_ck_st_" + status) : t("er_ck_st_unconfirmed") }),
+      h("td", {}, value ? h("bdi", { text: value, dir: "auto" }) : null)));
+  }
+  return h("table", { class: "er-ck" },
+    h("thead", {}, h("tr", {},
+      h("th", { scope: "col", text: t("er_ck_col_item") }),
+      h("th", { scope: "col", text: t("er_ck_col_status") }),
+      h("th", { scope: "col", text: t("er_ck_col_value") }))),
+    body);
+}
+function erKnownText(key) {
+  const hit = (I18N[lang] && I18N[lang][key]) || (I18N.en && I18N.en[key]);
+  return hit || "";
+}
+function erReasonText(code) {
+  const raw = String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  return raw ? erKnownText("er_reason_" + raw) : "";
+}
+function erOcTag(oc, r) {
+  if (r && r.over_limit_accepted) return "warn";
+  if (oc === "fallback") return "warn";
+  return ER_OC_TAG[oc] || "";
+}
+function erNoRedial(e) {
+  const r = (e && e.result) || {};
+  if (r.over_limit_accepted || String(r.outcome || "") === "fallback") return true;
+  const hint = r.next_call_hint;
+  return !!(hint && (hint.do_not_call === true || hint.can_redial === false));
+}
+// Text from a call or a model without the marks that would reorder or hide
+// what it shows (the joiners of an emoji stay); its direction comes from <bdi>.
+function erPlainText(text) {
+  return String(text == null ? "" : text).replace(/[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+}
+function erBdiText(text) {
+  return h("bdi", { text: erPlainText(text || ""), dir: "auto" });
+}
+function erAppendUniversal(sec, r) {
+  if (String(r.original_text || "").trim()) {
+    sec.append(h("div", { class: "er-orig" },
+      h("b", { text: t("er_orig_title") }),
+      h("div", { dir: "auto" }, erBdiText(r.original_text))));
+  }
+  const said = (Array.isArray(r.said_commitments) ? r.said_commitments : []).filter((c) => c && String(c.text || "").trim());
+  if (said.length) {
+    const ul = h("ul");
+    for (const c of said) {
+      const li = h("li", {}, erBdiText(c.text));
+      if (c.exceeded_authority) li.append(h("span", { class: "er-over-item", text: t("er_said_over") }));
+      if (String(c.quote || "").trim()) li.append(h("div", { class: "small muted" }, erBdiText(c.quote)));
+      ul.append(li);
+    }
+    sec.append(h("div", { class: "er-ue" }, h("h4", { text: t("er_said_title") }), ul));
+  }
+  const unanswered = (Array.isArray(r.unanswered_by_owner) ? r.unanswered_by_owner : []).map((s) => String(s || "").trim()).filter(Boolean);
+  const hint = r.next_call_hint && typeof r.next_call_hint === "object" ? r.next_call_hint : null;
+  const bits = [];
+  if (unanswered.length) {
+    const ul = h("ul");
+    for (const q of unanswered) ul.append(h("li", {}, erBdiText(q)));
+    bits.push(h("div", {}, h("b", { text: t("er_unanswered") }), ul));
+  }
+  if (hint) {
+    if (String(hint.hold_until || "").trim()) bits.push(h("p", {}, erBdiFill("er_next_hold", { time: String(hint.hold_until) })));
+    if (String(hint.retry_after || "").trim()) bits.push(h("p", {}, erBdiFill("er_next_retry", { time: String(hint.retry_after) })));
+    if (String(hint.hours_note || "").trim()) bits.push(h("p", {}, h("b", { text: t("er_next_hours") + " " }), erBdiText(hint.hours_note)));
+    if (hint.do_not_call) bits.push(h("p", { class: "er-over", text: t("er_next_dnc") }));
+    if (hint.do_not_call || hint.can_redial === false) bits.push(h("p", { text: t("er_next_noredial") }));
+  }
+  if (bits.length) sec.append(h("div", { class: "er-ue" }, h("h4", { text: t("er_next_title") }), ...bits));
+}
 function erResult(e) {
   const r = e.result;
-  if (!r) return e.status === "done" ? h("div", { class: "er-sec" }, h("p", { class: "muted row" }, h("span", { class: "spin" }), h("span", { text: t("er_writing") }))) : null;
-  const sec = h("div", { class: "er-sec" }, h("h3", { text: t("er_result") }));
+  if (!r) return e.status === "done" ? h("div", { class: "er-sec er-res" }, h("p", { class: "muted row" }, h("span", { class: "spin" }), h("span", { text: t("er_writing") }))) : null;
+  const sec = h("div", { class: "er-sec er-res" }, h("h3", { text: t("er_result") }));
+  for (const w of erCkWarns(r, e)) sec.append(h("p", { class: "er-ck-warn" }, erBdiFill(w.key, { item: w.item })));
   const oc = String(r.outcome || "");
-  if (oc) sec.append(h("span", { class: "tag " + (ER_OC_TAG[oc] || ""), text: tCode("er_oc_", oc) }));
-  if (r.summary) sec.append(h("p", { class: "er-sum", text: String(r.summary) }));
+  if (oc) sec.append(h("span", { class: "tag " + erOcTag(oc, r), text: tCode("er_oc_", oc) }));
+  const reason = erReasonText(r.reason_code);
+  if (reason) sec.append(h("p", { class: "small", text: reason }));
+  if (r.over_limit_accepted) sec.append(h("p", { class: "er-over", text: t("er_over_limit") }));
+  if (r.summary) sec.append(h("p", { class: "er-sum" }, erBdiText(r.summary)));
   const kv = h("dl", { class: "kv" });
-  if (r.details) kv.append(h("dt", { text: t("er_details") }), h("dd", { text: String(r.details) }));
+  if (r.details) kv.append(h("dt", { text: t("er_details") }), h("dd", {}, erBdiText(r.details)));
   if (r.follow_up) kv.append(h("dt", { text: t("er_follow_up") }), h("dd", { text: String(r.follow_up) }));
+  const unconf = (Array.isArray(r.unconfirmed) ? r.unconfirmed : []).map((x) => String(x || "").trim()).filter(Boolean);
+  if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf" }, ...unconf.flatMap((x, i) => (i ? [" / ", erBdiText(x)] : [erBdiText(x)]))));
   if (kv.childElementCount) sec.append(kv);
+  erAppendUniversal(sec, r);
+  const table = erCkTable(r, e);
+  if (table) sec.append(table);
+  const opts = (Array.isArray(r.options) ? r.options : []).filter((o) => String(o || "").trim());
+  if (opts.length || oc === "need_owner") {
+    sec.append(h("div", { class: "er-opts" },
+      opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o) })),
+      h("button", { type: "button", class: "btn sm ghost", text: t("er_reply_own") })));
+  }
   return sec;
 }
 function erActions(e, busy) {
@@ -7216,7 +7559,7 @@ function erActions(e, busy) {
     if (await ask({ title: t("er_hangup_t"), body: t("er_hangup_b"), ok: t("er_hangup"), danger: true })) erAct(e, "/cancel", "er_hung_up");
   }, text: t("er_hangup") }));
   if (st === "queued" || st === "scheduled") row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/cancel", "er_cancelled"), text: t("er_cancel_q") }));
-  if (ER_RETRY.includes(st) || (st === "done" && ["no_answer", "voicemail", "failed"].includes(oc))) {
+  if (!erNoRedial(e) && (ER_RETRY.includes(st) || (st === "done" && ["no_answer", "voicemail", "failed"].includes(oc)))) {
     row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/retry", "er_retried"), text: t("er_retry") }));
   }
   if (e.record_id) row.append(h("a", { class: "link", style: "text-decoration:none", href: "#call=" + encodeURIComponent(e.record_id), text: t("er_open_call") }));
@@ -7489,7 +7832,8 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     if (val === null) continue;
     // The default shown for a Bageo without forward_when is not a change.
     if (k === "forward_when" && !(k in S) && val === fwdWhen()) continue;
-    if (JSON.stringify(val) !== JSON.stringify(S[k])) patch[k] = val;
+    const saved = el.dataset.t === "simcontacts" ? simContactNorm(S[k]) : S[k];
+    if (JSON.stringify(val) !== JSON.stringify(saved)) patch[k] = val;
   }
   if (invalid.length) {
     showRangeError(invalid[0], true);
@@ -8655,6 +8999,74 @@ $("simLangRows").addEventListener("click", (e) => {
   queueFieldAutoSave($("simLangRows"), true);
 });
 $("simLangRows").addEventListener("change", () => queueFieldAutoSave($("simLangRows"), true));
+const SIM_CONTACT_MAX = 50;
+function simContactPack(name, num) {
+  const o = {};
+  if (name) o.booking_name = name;
+  if (num) o.callback_number = num;
+  return o;
+}
+function simContactNorm(raw) {
+  const rows = [];
+  if (raw && typeof raw === "object") {
+    for (const [cc, row] of Object.entries(raw)) {
+      const country = String(cc || "").trim().toLowerCase();
+      if (!/^[a-z]{2}$/.test(country)) continue;
+      const name = String((row && row.booking_name) || "").trim();
+      const num = String((row && row.callback_number) || "").trim();
+      if (!name && !num) continue;
+      rows.push([country, simContactPack(name, num)]);
+    }
+  }
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [country, packed] of rows.slice(0, SIM_CONTACT_MAX)) out[country] = packed;
+  return out;
+}
+function simContactRow(cc, row) {
+  return h("div", { class: "scrow" },
+    h("input", { type: "text", class: "sc-cc", maxLength: 2, autocapitalize: "off", spellcheck: "false", dir: "ltr", "aria-label": t("f_er_sim_cc"), value: cc || "" }),
+    h("input", { type: "text", class: "sc-name", maxLength: 80, dir: "auto", "aria-label": t("f_er_book_name"), value: (row && row.booking_name) || "" }),
+    h("input", { type: "tel", class: "sc-num", maxLength: 40, dir: "ltr", "aria-label": t("f_er_callback"), value: (row && row.callback_number) || "" }),
+    h("button", { type: "button", class: "btn sm ghost sc-del", title: t("f_er_sim_remove"), "aria-label": t("f_er_sim_remove"), text: t("f_er_sim_remove") }));
+}
+function renderSimContacts(list) {
+  const box = clear($("simContactRows"));
+  const src = list || simContactNorm(S && S.sim_errand_contacts);
+  const keys = Object.keys(src);
+  if (!keys.length) box.append(h("p", { class: "muted small sc-empty", text: t("sl_empty") }));
+  for (const cc of keys) box.append(simContactRow(cc, src[cc]));
+}
+function simContactValue() {
+  const rows = [];
+  for (const row of document.querySelectorAll("#simContactRows .scrow")) {
+    const cc = row.querySelector(".sc-cc").value.trim().toLowerCase();
+    const name = row.querySelector(".sc-name").value.trim();
+    const num = row.querySelector(".sc-num").value.trim();
+    if (!/^[a-z]{2}$/.test(cc) || (!name && !num) || rows.some((r) => r[0] === cc)) continue;
+    rows.push([cc, simContactPack(name, num)]);
+  }
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const out = {};
+  for (const [cc, packed] of rows.slice(0, SIM_CONTACT_MAX)) out[cc] = packed;
+  return out;
+}
+$("btnSimContactAdd").addEventListener("click", () => {
+  const box = $("simContactRows");
+  const empty = box.querySelector(".sc-empty");
+  if (empty) empty.remove();
+  box.append(simContactRow("", {}));
+  const inp = box.querySelector(".scrow:last-child .sc-cc");
+  if (inp) inp.focus();
+  queueFieldAutoSave($("simContactRows"), true);
+});
+$("simContactRows").addEventListener("click", (e) => {
+  const del = e.target.closest(".sc-del");
+  if (!del) return;
+  del.closest(".scrow").remove();
+  if (!$("simContactRows").querySelector(".scrow")) renderSimContacts({});
+  queueFieldAutoSave($("simContactRows"), true);
+});
 
 // Notification Channels (with explicit Save button per card)
 let chans = [], chanSeq = 0;
@@ -9045,6 +9457,7 @@ function curValue(el) {
     case "sec2ms": { const v = parseFloat(el.value); return Number.isFinite(v) ? Math.round(v * 1000) : null; }
     case "radio": { const r = el.querySelector("input:checked"); return r ? r.value : ""; }
     case "simlangs": return simLangObj(simLangRowsNow());
+    case "simcontacts": return simContactValue();
     case "lines": return el.value.split("\n").map((s) => s.trim()).filter(Boolean);
     case "chips": {
       const inp = el.querySelector("input.ab-in");
@@ -9320,6 +9733,7 @@ function populate() {
         case "sec2ms": el.value = v == null ? "" : String(Number(v) / 1000); break;
         case "radio": el.querySelectorAll("input").forEach((r) => { r.checked = r.value === String(v); }); break;
         case "simlangs": renderSimLangRows(); break;
+        case "simcontacts": renderSimContacts(); break;
         case "lines": el.value = Array.isArray(v) ? v.join("\n") : ""; break;
         case "chips": abSetChips(el, Array.isArray(v) ? v : []); break;
         case "multi": {

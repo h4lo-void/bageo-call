@@ -791,6 +791,23 @@ fn checklist_list_state(e: &Errand) -> Option<String> {
     Some(words::fmt(&template, &[&join_labels(lang, &open)]))
 }
 
+/// The lines the notification adds to an errand's result (an order past the
+/// owner's limit, what the AI said past their leave, "do not call again"),
+/// for a chat reply; empty for a result with none of them. A fallback is
+/// named by the status already.
+fn errand_result_notice(e: &Errand) -> String {
+    let Some(r) = e.result.as_ref() else { return String::new() };
+    let exceeded: Vec<String> = r
+        .said_commitments
+        .iter()
+        .filter(|c| c.exceeded_authority && !c.text.trim().is_empty())
+        .map(|c| c.text.trim().to_string())
+        .collect();
+    let do_not_call = r.next_call_hint.as_ref().is_some_and(|h| h.do_not_call);
+    let outcome = if r.outcome == "fallback" { "" } else { r.outcome.as_str() };
+    words::errand_notice(locale::notify_lang(), outcome, r.over_limit_accepted, &exceeded, do_not_call)
+}
+
 fn errand_line_listed(e: &Errand) -> ErrandLine {
     let mut line = Controller::errand_line(e);
     if let Some(extra) = checklist_list_state(e) {
@@ -1880,12 +1897,17 @@ impl Controller {
     }
 
     fn errand_line(e: &Errand) -> ErrandLine {
+        let mut state = errands::owner_status(e);
+        let notice = errand_result_notice(e);
+        if !notice.is_empty() {
+            state = format!("{state}\n{notice}");
+        }
         ErrandLine {
             id: e.id.clone(),
             who: e.name.trim().to_string(),
             number: e.number.trim().to_string(),
             status: e.status.clone(),
-            state: errands::owner_status(e),
+            state,
         }
     }
 
@@ -2103,11 +2125,14 @@ impl Controller {
                     }
                     return Ok((Job::Errand { body }, format!("{ask}{planned}{asked}")));
                 }
-                let gaps = crate::preflight::chat_gaps(&task, &known);
+                // No checklist card: the universal errand, made ready as on the console (plan §5.2).
+                let brief = errands::universal_body(&now, &number, &task, &mut body);
+                let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
                 let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
-                // What such places there are like, before the owner confirms.
+                // What such places there are like, before the owner confirms,
+                // and what the AI may do on its own (never a bare "yes").
                 let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
-                let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
+                let note = confirm::with_actions(&note, &brief);
                 if !gaps.is_empty() {
                     body["preflight_gaps"] = json!(true);
                     body[CARD_KEY] = json!([ask, format!("{planned}{note}")]);
@@ -2387,6 +2412,10 @@ impl Controller {
         };
         // A scheduled call always waits for the owner's yes on its card, `direct` or not.
         if direct && planned.is_empty() {
+            // The universal errand unless the checklist setting reads the kind first (its own path).
+            if crate::errands::checklist::open_codes(&now.rt.errand_checklist).is_empty() {
+                errands::universal_body(&now, &number, &task, &mut body);
+            }
             return match errands::create_with(&errands::env_of(&self.state, &now), &body).await {
                 Ok(e) => {
                     self.limits.note_errand(origin);
@@ -2426,10 +2455,12 @@ impl Controller {
             }
             (asked, String::new())
         } else {
-            let gaps = crate::preflight::chat_gaps(&task, &known);
+            // No checklist card: the universal errand, made ready as on the console (plan §5.2).
+            let brief = errands::universal_body(&now, &number, &task, &mut body);
+            let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
             let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
             let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
-            let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
+            let note = confirm::with_actions(&note, &brief);
             if !gaps.is_empty() {
                 body["preflight_gaps"] = json!(true);
                 body[CARD_KEY] = json!([ask, format!("{}{note}", planned_at(&planned))]);
@@ -3133,6 +3164,185 @@ mod p1_11_tests {
         assert_eq!(seen.lock().unwrap().clone(), [format!("test-nlu-only-{id}")]);
         rt.gemini_api_keys_backup.clear();
         assert!(c.understand(&rt, "what is going on").await.is_none(), "no key at all: no model");
+    }
+}
+
+#[cfg(test)]
+mod tests_universal {
+    //! The chat and MCP share the console's universal preparation (plan of
+    //! 2026-12-21 §5.2): no kind read for an unknown trade, the SIM's contact
+    //! filled in and never asked again, the card naming what the AI may do.
+    //! Made-up values; most tasks are not Chinese.
+
+    use super::*;
+    use crate::calls_http::PhoneDevices;
+    use crate::config::Settings;
+    use crate::errands::universal::UniversalBrief;
+    use crate::locale::Lang;
+    use crate::settings_store::SettingsStore;
+
+    struct Rig {
+        root: std::path::PathBuf,
+        state: CallsState,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("bageo-universal-chat-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&root).unwrap();
+            let mut base = Settings::from_env();
+            base.calls_data_dir = root.to_string_lossy().into_owned();
+            base.telegram_bot_token = "123:TESTTOKEN".into();
+            base.telegram_chat_id = "42".into();
+            base.gemini_api_key = "".into();
+            base.calls_ui_token = "console-secret-token".into();
+            let state = CallsState {
+                settings: base.clone(),
+                store: crate::calls::CallStore::new(root.join("calls"), true, false),
+                settings_store: SettingsStore::load(base),
+                task_store: crate::tasks::TaskStore::new(root.join("tasks")),
+                http: reqwest::Client::new(),
+                control: crate::callback::ControlRegistry::new(),
+                ambience: Arc::new(crate::ambience::AmbienceLibrary::load(&root, 16000)),
+                previews: Arc::new(crate::voice_preview::VoicePreviews::new(root.join("voice_preview"), root.join("voices"))),
+                phones: PhoneDevices::new(),
+                contacts: crate::contacts::ContactStore::open(root.join("contacts.json")),
+                errands: crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory()),
+                sms: crate::sms_store::SmsStore::open(root.join("sms"), crate::sms_store::now_ms(), 15),
+            };
+            state
+                .settings_store
+                .apply_patch(&json!({
+                    "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true,
+                    "call_notify": false, "country_code": "886", "errand_checklist": "",
+                    "gemini_api_key": "test-kind-key", "gemini_live_enabled": true,
+                    "errand_booking_name": "Lee Wang", "errand_callback_number": "+1 555 0100",
+                }))
+                .unwrap();
+            Rig { root, state }
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn said(body: Body) -> Inbound {
+        Inbound {
+            channel_id: ENV_TELEGRAM.into(),
+            platform: "telegram".into(),
+            chat_id: "42".into(),
+            sender_id: "42".into(),
+            body,
+            message_id: "77".into(),
+            reply_to_bot: false,
+            direct: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_and_mcp_make_the_universal_brief_and_name_what_the_ai_may_do() {
+        let rig = Rig::new();
+        let serial = "pixel-universal-chat";
+        let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+        rig.state.control.register_client(serial.into(), sink).await;
+        rig.state.errands.sims.note(serial, 1, "tw");
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        for task in [
+            "Ask the falconry club whether a beginner may join on Saturday",
+            "鷹匠の会に、土曜日に初心者が参加できるか聞いてください",
+            "Pregunta al taller de vitrales si reparan una lámpara antigua",
+            "Demande à l'apiculteur s'il vend du miel le dimanche",
+            "Frag den Imker, ob er am Samstag Honig verkauft",
+            "اسأل ورشة الخط العربي إن كانت تقبل طلابًا جددًا",
+            "ถามร้านซ่อมกลองว่ารับซ่อมกลองยาวไหม",
+            "Book a table for 2 at 19:00 tomorrow",
+        ] {
+            let card = c.handle(&said(Body::Text(format!("/errand 0223459877 {task}")))).await.unwrap_or_else(|| panic!("{task}: no card"));
+            let code = confirm_code_of(&card).unwrap_or_else(|| panic!("{task}: {}", card.text));
+            let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{task}: {}", card.text) };
+            let b: UniversalBrief = serde_json::from_value(body["brief"].clone()).unwrap_or_else(|e| panic!("{task}: {e} {body}"));
+            assert_eq!((b.public_facts.booking_name.as_str(), b.public_facts.callback_number.as_str()), ("Lee Wang", "+1 555 0100"), "{task}");
+            assert!(body.get("spec").is_none() && body.get("ck_on").is_none(), "{task}: no kind, no card: {body}");
+            assert!(body.get("preflight_gaps").is_none(), "{task}: the contact set is not asked again: {}", card.text);
+        }
+        // The owner's yes makes the universal errand.
+        let card = c.handle(&said(Body::Text("/errand 0223459877 Ask the beekeeper whether he sells honey on Sunday".into()))).await.unwrap();
+        let code = confirm_code_of(&card).expect("a card");
+        let _ = c.handle(&said(Body::Button(format!("k:{code}:y")))).await;
+        let made = rig.state.errands.list().into_iter().find(|e| e.task.contains("beekeeper")).expect("the errand");
+        assert!(made.brief.is_some() && made.checklist.is_none(), "{made:?}");
+        // MCP, straight to the call: the same preparation, no private value in the brief.
+        let rt = rig.state.settings_store.snapshot();
+        let o = c
+            .request_errand(&rt, crate::mcp::MCP_CHAT, "0223459878", "Ask the clockmaker if he repairs a pocket watch; my birthday is 1990-01-02", "", None, true, 10)
+            .await;
+        assert!(matches!(o, Outcome::ErrandStarted { .. }), "{o:?}");
+        let made = rig.state.errands.list().into_iter().find(|e| e.number.contains("0223459878")).expect("the MCP errand");
+        let b = made.brief.expect("a brief");
+        assert!(!b.task.contains("1990-01-02") && !b.public_task.contains("1990-01-02"), "{}", b.public_task);
+    }
+
+    /// A card for an errand that lets the AI act names the actions (never a
+    /// bare yes); one that only asks keeps the card as it was.
+    #[test]
+    fn the_card_names_what_the_ai_may_do() {
+        let only = UniversalBrief::default();
+        assert_eq!(confirm::with_actions("", &only), "");
+        assert_eq!(confirm::with_actions("note", &only), "\n\nnote");
+        let mut acts = UniversalBrief::default();
+        acts.allowed_actions = vec!["reschedule to 20:00".into()];
+        let line = confirm::with_actions("note", &acts);
+        assert!(line.starts_with("\n\nnote\n") && line.contains("reschedule to 20:00"), "{line}");
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::Fr, Lang::De, Lang::ZhTw] {
+            let l = crate::errands::universal::actions_line(&acts, lang);
+            assert!(l.contains("reschedule to 20:00") && l != "reschedule to 20:00", "{lang:?}: {l}");
+        }
+    }
+
+    /// The chat's errand list says what the notification and the page say of
+    /// a universal result (an order past the limit, what went past the
+    /// owner's leave, do not call again); an older result reads as it was.
+    #[tokio::test]
+    async fn the_chat_list_carries_the_over_limit_authority_and_do_not_call_lines() {
+        let rig = Rig::new();
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
+        let placed = crate::errands::Outcome {
+            outcome: "need_owner".into(),
+            summary: "They placed it".into(),
+            reason_code: "over_limit_accepted".into(),
+            over_limit_accepted: true,
+            said_commitments: vec![
+                crate::errands::universal::AiCommitment { text: "Please place the order".into(), kind: "order".into(), quote: "place it".into(), line: 2, exceeded_authority: true },
+                crate::errands::universal::AiCommitment { text: "I will pick it up".into(), kind: "owner_will".into(), quote: "pick it up".into(), line: 3, exceeded_authority: false },
+            ],
+            next_call_hint: Some(crate::errands::universal::NextCallHint { do_not_call: true, ..Default::default() }),
+            ..Default::default()
+        };
+        let old = crate::errands::Outcome { outcome: "done".into(), summary: "Open at nine".into(), ..Default::default() };
+        for (id, number, result) in [("ue-chat", "0223459901", placed), ("old-chat", "0223459902", old)] {
+            rig.state.errands.insert(crate::errands::Errand {
+                id: id.into(),
+                number: number.into(),
+                task: "Order two boxes".into(),
+                status: crate::errands::DONE.into(),
+                attempts: 1,
+                result: Some(result),
+                ..Default::default()
+            });
+        }
+        let listed = c.handle(&said(Body::Text("/errands".into()))).await.expect("a reply");
+        let want = words::errand_notice(locale::notify_lang(), "need_owner", true, &["Please place the order".to_string()], true);
+        assert_eq!(want.lines().count(), 3, "{want}");
+        for line in want.lines() {
+            assert!(listed.text.contains(line), "{line}: {}", listed.text);
+        }
+        assert!(!listed.text.contains("I will pick it up"), "only what went past the leave: {}", listed.text);
+        let older = rig.state.errands.get("old-chat").expect("the older errand");
+        assert_eq!(Controller::errand_line(&older).state, crate::errands::owner_status(&older), "an older result: as it was");
     }
 }
 

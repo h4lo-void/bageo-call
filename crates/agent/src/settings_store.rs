@@ -423,6 +423,21 @@ pub struct RuntimeSettings {
     /// `place.action` codes. Not shown on the settings page.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub errand_checklist: String,
+    /// Name the AI may give when a place asks who the booking is for. Empty =
+    /// not set; a SIM may override it ([`RuntimeSettings::errand_contact_for`]).
+    /// Not a secret: the settings page shows it, as it shows `owner_name`.
+    #[serde(default)]
+    pub errand_booking_name: String,
+    /// Number the AI may give when a place asks for a callback. Empty = not
+    /// set; a SIM may override it. Not a secret (same as `owner_name`).
+    #[serde(default)]
+    pub errand_callback_number: String,
+    /// Per-SIM booking name and callback number. Key: ISO 3166 alpha-2,
+    /// lowercase, as the phone reports the SIM country. A blank field falls
+    /// back to the global one. At most [`SIM_LANGUAGES_MAX`] countries; an
+    /// entry with both fields empty is dropped.
+    #[serde(default)]
+    pub sim_errand_contacts: std::collections::BTreeMap<String, SimErrandContact>,
     /// Chat commands from the environment's Telegram bot, in its chat
     /// (TELEGRAM_CHAT_ID; [crate::control]). Off by default.
     #[serde(default)]
@@ -1213,6 +1228,95 @@ fn sanitize_sim_languages(
         .collect()
 }
 
+/// Longest booking name kept, in grapheme clusters (what a person sees), not bytes.
+const ERRAND_BOOKING_NAME_MAX: usize = 80;
+
+/// Longest callback number kept, in characters. Every kept character is one
+/// ASCII phone character, so this is also one grapheme.
+const ERRAND_CALLBACK_NUMBER_MAX: usize = 40;
+
+/// What the AI may say when a place asks who the booking is for and what
+/// number to call back, for one SIM. A blank field is not an override: the
+/// call uses the global setting ([`RuntimeSettings::errand_contact_for`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimErrandContact {
+    /// Name given for the booking. Empty = use the global name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub booking_name: String,
+    /// Number given for a callback. Empty = use the global number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub callback_number: String,
+}
+
+/// A booking name as stored: control characters and line breaks become spaces,
+/// direction and invisible format marks go (the joiners of an emoji stay),
+/// runs of spaces become one, at most [`ERRAND_BOOKING_NAME_MAX`] grapheme
+/// clusters (a combining mark, an Arabic or Thai cluster, CJK, Latin with
+/// accents, or an emoji family is never cut in half).
+fn sanitize_errand_booking_name(s: &str) -> String {
+    let flat: String = s
+        .chars()
+        .filter(|c| !crate::errands::universal::is_bidi_format(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let joined = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::errands::take_graphemes(&joined, ERRAND_BOOKING_NAME_MAX)
+}
+
+/// A character a callback number may keep: a digit, or a mark used to group or
+/// extend a number (`+1 555-0100`, `(415) 555-0199`, `0912345678*123#`).
+fn errand_callback_char(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, '+' | '-' | ' ' | '(' | ')' | '*' | '#')
+}
+
+/// A callback number as stored: control characters and line breaks dropped,
+/// anything that is not a phone character dropped, runs of spaces become one,
+/// at most [`ERRAND_CALLBACK_NUMBER_MAX`] characters. Grouping (`+`, `-`,
+/// spaces, parentheses) is kept so the number can be read back as written.
+fn sanitize_errand_callback_number(s: &str) -> String {
+    let kept: String = s.chars().filter(|c| !c.is_control() && errand_callback_char(*c)).collect();
+    let joined = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.chars().take(ERRAND_CALLBACK_NUMBER_MAX).collect::<String>().trim().to_string()
+}
+
+/// One SIM's contact as sent or stored. A value that is not an object, or a
+/// field that is not text, is empty for that field only.
+fn sim_errand_contact_from_value(v: &Value) -> SimErrandContact {
+    let text = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match v {
+        Value::Object(o) => SimErrandContact {
+            booking_name: text(o, "booking_name"),
+            callback_number: text(o, "callback_number"),
+        },
+        _ => SimErrandContact::default(),
+    }
+}
+
+/// `sim_errand_contacts` as stored: keys two letters (lowercased), values a
+/// [`SimErrandContact`] with a name or a number left; anything else, and an
+/// entry whose two fields are both empty, is dropped. At most
+/// [`SIM_LANGUAGES_MAX`] countries, the first ones given.
+fn sanitize_sim_errand_contacts(
+    entries: impl IntoIterator<Item = (String, SimErrandContact)>,
+) -> std::collections::BTreeMap<String, SimErrandContact> {
+    entries
+        .into_iter()
+        .filter_map(|(country, contact)| {
+            let country = country.trim().to_ascii_lowercase();
+            if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_lowercase()) {
+                return None;
+            }
+            let contact = SimErrandContact {
+                booking_name: sanitize_errand_booking_name(&contact.booking_name),
+                callback_number: sanitize_errand_callback_number(&contact.callback_number),
+            };
+            (!contact.booking_name.is_empty() || !contact.callback_number.is_empty()).then_some((country, contact))
+        })
+        .take(SIM_LANGUAGES_MAX)
+        .collect()
+}
+
 /// `gemini` / `custom`, or a value from before there were only these two
 /// (resolved when the settings load): the old name of `custom`, else `auto`.
 fn sanitize_summary_provider(s: &str) -> String {
@@ -1826,6 +1930,9 @@ impl RuntimeSettings {
             appointment_reply: crate::appointments::sanitize_reply_setting(&env_or("APPOINTMENT_REPLY", "auto")),
             errand_identity: sanitize_errand_identity(&env_or("ERRAND_IDENTITY", "assistant")),
             errand_checklist: sanitize_errand_checklist(&env_or("ERRAND_CHECKLIST", "")),
+            errand_booking_name: sanitize_errand_booking_name(&env_or("ERRAND_BOOKING_NAME", "")),
+            errand_callback_number: sanitize_errand_callback_number(&env_or("ERRAND_CALLBACK_NUMBER", "")),
+            sim_errand_contacts: std::collections::BTreeMap::new(),
             telegram_control: env_bool("TELEGRAM_CONTROL", false),
             telegram_control_users: sanitize_sender_ids(&[env_or("TELEGRAM_CONTROL_USERS", "")]),
             control_errands_per_hour: env_parse("CONTROL_ERRANDS_PER_HOUR", default_control_errands_per_hour()).min(30),
@@ -1860,6 +1967,22 @@ impl RuntimeSettings {
             backup_encrypt: false,
             backup_password: String::new(),
             calls_data_dir: base.calls_data_dir.clone(),
+        }
+    }
+
+    /// Booking name and callback number the AI may give on a call taken by the
+    /// SIM of country `sim_country` (ISO 3166 alpha-2; case does not matter).
+    /// A field set for that SIM wins; a blank field, or a country with no row,
+    /// uses the global `errand_booking_name` / `errand_callback_number`.
+    pub fn errand_contact_for(&self, sim_country: &str) -> SimErrandContact {
+        let country = sim_country.trim().to_ascii_lowercase();
+        let sim = self.sim_errand_contacts.get(&country);
+        let pick = |own: Option<&str>, global: &str| {
+            own.filter(|s| !s.is_empty()).unwrap_or(global).to_string()
+        };
+        SimErrandContact {
+            booking_name: pick(sim.map(|c| c.booking_name.as_str()), &self.errand_booking_name),
+            callback_number: pick(sim.map(|c| c.callback_number.as_str()), &self.errand_callback_number),
         }
     }
 
@@ -2361,6 +2484,9 @@ impl RuntimeSettings {
             appointment_reply,
             errand_identity,
             errand_checklist,
+            errand_booking_name,
+            errand_callback_number,
+            sim_errand_contacts,
             telegram_control_users,
             mcp_token,
             mcp_calls,
@@ -2512,6 +2638,9 @@ impl RuntimeSettings {
         self.reject_text = crate::voice_preview::clean_reject_text(&self.reject_text);
         self.errand_identity = sanitize_errand_identity(&self.errand_identity);
         self.errand_checklist = sanitize_errand_checklist(&self.errand_checklist);
+        self.errand_booking_name = sanitize_errand_booking_name(&self.errand_booking_name);
+        self.errand_callback_number = sanitize_errand_callback_number(&self.errand_callback_number);
+        self.sim_errand_contacts = sanitize_sim_errand_contacts(std::mem::take(&mut self.sim_errand_contacts));
         if let Some(v) = &ov.backup_schedule {
             self.backup_schedule = v.clone();
         }
@@ -3006,6 +3135,12 @@ struct Overrides {
     errand_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     errand_checklist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    errand_booking_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    errand_callback_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sim_errand_contacts: Option<std::collections::BTreeMap<String, SimErrandContact>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     telegram_control: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4423,6 +4558,19 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_string(patch, "errand_checklist", &mut ov.errand_checklist);
     if let Some(v) = ov.errand_checklist.take() {
         ov.errand_checklist = Some(sanitize_errand_checklist(&v));
+    }
+    p_string(patch, "errand_booking_name", &mut ov.errand_booking_name);
+    if let Some(v) = ov.errand_booking_name.take() {
+        ov.errand_booking_name = Some(sanitize_errand_booking_name(&v));
+    }
+    p_string(patch, "errand_callback_number", &mut ov.errand_callback_number);
+    if let Some(v) = ov.errand_callback_number.take() {
+        ov.errand_callback_number = Some(sanitize_errand_callback_number(&v));
+    }
+    if let Some(map) = patch.get("sim_errand_contacts").and_then(|v| v.as_object()) {
+        ov.sim_errand_contacts = Some(sanitize_sim_errand_contacts(
+            map.iter().map(|(k, v)| (k.clone(), sim_errand_contact_from_value(v))),
+        ));
     }
     p_bool(patch, "telegram_control", &mut ov.telegram_control);
     p_list(patch, "telegram_control_users", &mut ov.telegram_control_users);
@@ -5915,6 +6063,188 @@ mod tests {
         assert_eq!(store.apply_patch(&json!({ "calendar_suggest": true })).unwrap().errand_identity, "owner");
         assert_eq!(store.apply_patch(&json!({ "errand_identity": "robot" })).unwrap().errand_identity, "assistant");
         assert_eq!(sanitize_errand_identity(""), "assistant");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Booking name and callback number: empty until set, an older settings
+    /// file that has neither still loads, a SIM row overrides one field and
+    /// falls back for the other, and a bad value in one field leaves the rest.
+    #[test]
+    fn errand_contact_is_empty_until_set_and_a_sim_overrides_one_field() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+
+        assert_eq!(sanitize_errand_booking_name("  Wang\nLee\t"), "Wang Lee");
+        assert_eq!(sanitize_errand_booking_name("Wang\u{0007}Lee"), "Wang Lee");
+        // Direction marks that would reorder the name on a page or a call go.
+        assert_eq!(sanitize_errand_booking_name("\u{061c}\u{202e}gnaW\u{202c} \u{2066}Lee\u{2069}\u{200b}\u{feff}\u{200f}"), "gnaW Lee");
+        assert_eq!(sanitize_errand_booking_name("وانغ\u{200f} Lee"), "وانغ Lee");
+        assert_eq!(sanitize_errand_callback_number("  +1  555-0100\n"), "+1 555-0100");
+        assert_eq!(sanitize_errand_callback_number("0912abc345678"), "0912345678");
+        assert_eq!(sanitize_errand_callback_number("(415) 555-0199*12#"), "(415) 555-0199*12#");
+        assert_eq!(sanitize_errand_callback_number(&"1".repeat(50)).chars().count(), 40);
+        assert_eq!(sanitize_errand_callback_number("letters"), "");
+
+        // One grapheme each, under the cap: kept whole, including a combining
+        // mark, Arabic, Thai, Devanagari, CJK and an emoji family.
+        let samples = [
+            "Wang",
+            "測試",
+            "テスト",
+            "테스트",
+            "اختبار",
+            "ทดสอบ",
+            "परीक्षण",
+            "Jose\u{0301}",
+            "e\u{0301}",
+            "👨‍👩‍👧‍👦",
+        ];
+        for name in samples {
+            assert_eq!(sanitize_errand_booking_name(name), name, "{name}");
+            assert!(!name.graphemes(true).any(|g| g.is_empty()), "{name}");
+        }
+        let cluster = "e\u{0301}";
+        assert_eq!(cluster.graphemes(true).count(), 1);
+        let cut = sanitize_errand_booking_name(&cluster.repeat(81));
+        assert_eq!(cut.graphemes(true).count(), 80);
+        assert!(cut.graphemes(true).all(|g| g == cluster));
+        let zh = "文".repeat(81);
+        assert_eq!(sanitize_errand_booking_name(&zh).graphemes(true).count(), 80);
+        let family = "👨‍👩‍👧‍👦";
+        assert_eq!(family.graphemes(true).count(), 1);
+        let families = sanitize_errand_booking_name(&family.repeat(81));
+        assert_eq!(families.graphemes(true).count(), 80);
+        assert!(families.graphemes(true).all(|g| g == family));
+
+        let dir = std::env::temp_dir().join(format!("bageo-call-errand-contact-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        if std::env::var("ERRAND_BOOKING_NAME").is_err() && std::env::var("ERRAND_CALLBACK_NUMBER").is_err() {
+            let fresh = RuntimeSettings::from_base(&base);
+            assert_eq!(
+                (fresh.errand_booking_name.as_str(), fresh.errand_callback_number.as_str(), fresh.sim_errand_contacts.len()),
+                ("", "", 0)
+            );
+            let store = SettingsStore::load(base.clone());
+            assert_eq!(store.snapshot().errand_booking_name, "");
+            assert_eq!(store.masked_json()["errand_booking_name"], "");
+            assert_eq!(store.masked_json()["errand_callback_number"], "");
+            assert_eq!(store.masked_json()["sim_errand_contacts"], json!({}));
+            // Saved before the fields existed: still loads, and the file is not
+            // rewritten with empty keys.
+            std::fs::write(dir.join("config").join("settings.json"), r#"{"owner_name":"Lee","language":"en"}"#).unwrap();
+            let old = SettingsStore::load(base.clone()).snapshot();
+            assert_eq!(old.owner_name, "Lee");
+            assert!(old.errand_booking_name.is_empty() && old.errand_callback_number.is_empty());
+            assert!(old.sim_errand_contacts.is_empty());
+            let saved = std::fs::read_to_string(dir.join("config").join("settings.json")).unwrap();
+            assert!(!saved.contains("errand_booking_name") && !saved.contains("errand_callback_number"));
+            assert!(!saved.contains("sim_errand_contacts"));
+        }
+
+        let store = SettingsStore::load(base.clone());
+        let rt = store
+            .apply_patch(&json!({
+                "owner_name": "Lee",
+                "errand_booking_name": "  Wang\nLee  ",
+                "errand_callback_number": "call +1 555-0100 please",
+                "sim_errand_contacts": {
+                    "JP": {"booking_name": "Lee", "callback_number": ""},
+                    "us": {"callback_number": "0912345678"},
+                    "zz": {"booking_name": " \n ", "callback_number": "abc"},
+                    "usa": {"booking_name": "Wang"},
+                    "1": {"booking_name": "Wang"},
+                }
+            }))
+            .unwrap();
+        assert_eq!(rt.owner_name, "Lee");
+        assert_eq!(rt.errand_booking_name, "Wang Lee");
+        assert_eq!(rt.errand_callback_number, "+1 555-0100");
+        assert_eq!(rt.sim_errand_contacts.len(), 2);
+        assert_eq!(rt.sim_errand_contacts["jp"].booking_name, "Lee");
+        assert!(rt.sim_errand_contacts["jp"].callback_number.is_empty());
+        assert_eq!(
+            rt.errand_contact_for("JP"),
+            SimErrandContact { booking_name: "Lee".into(), callback_number: "+1 555-0100".into() }
+        );
+        assert_eq!(
+            rt.errand_contact_for("us"),
+            SimErrandContact { booking_name: "Wang Lee".into(), callback_number: "0912345678".into() }
+        );
+        assert_eq!(
+            rt.errand_contact_for("tw"),
+            SimErrandContact { booking_name: "Wang Lee".into(), callback_number: "+1 555-0100".into() }
+        );
+        // Shown to the settings page in full, not masked like a key.
+        let shown = store.masked_json();
+        assert_eq!(shown["errand_booking_name"], "Wang Lee");
+        assert_eq!(shown["errand_callback_number"], "+1 555-0100");
+        assert_eq!(shown["sim_errand_contacts"]["jp"]["booking_name"], "Lee");
+        assert!(shown["sim_errand_contacts"]["jp"].get("callback_number").is_none());
+        assert!(!shown.to_string().contains("errand_booking_name_set"));
+
+        let again = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!(again.errand_booking_name, rt.errand_booking_name);
+        assert_eq!(again.errand_callback_number, rt.errand_callback_number);
+        assert_eq!(again.sim_errand_contacts, rt.sim_errand_contacts);
+        let round = serde_json::to_value(&again.sim_errand_contacts["jp"]).unwrap();
+        let back: SimErrandContact = serde_json::from_value(round).unwrap();
+        assert_eq!(back, again.sim_errand_contacts["jp"]);
+
+        // A value of the wrong type is ignored; the other fields stay.
+        let kept = store
+            .apply_patch(&json!({
+                "errand_booking_name": 12,
+                "errand_callback_number": ["0912345678"],
+                "sim_errand_contacts": "nope",
+                "language": "ja",
+            }))
+            .unwrap();
+        assert_eq!(kept.errand_booking_name, "Wang Lee");
+        assert_eq!(kept.errand_callback_number, "+1 555-0100");
+        assert_eq!(kept.sim_errand_contacts, rt.sim_errand_contacts);
+        assert_eq!(kept.language, "ja");
+        assert_eq!(kept.owner_name, "Lee");
+
+        // One bad field inside a row does not drop the row's other field, or a sibling row.
+        let partial = store
+            .apply_patch(&json!({
+                "sim_errand_contacts": {
+                    "tw": {"booking_name": 7, "callback_number": "0912345678"},
+                    "jp": {"booking_name": "Lee\nWang"},
+                }
+            }))
+            .unwrap();
+        assert_eq!(partial.sim_errand_contacts["tw"].callback_number, "0912345678");
+        assert!(partial.sim_errand_contacts["tw"].booking_name.is_empty());
+        assert_eq!(partial.sim_errand_contacts["jp"].booking_name, "Lee Wang");
+        assert_eq!(partial.errand_booking_name, "Wang Lee");
+
+        let mut too_many = serde_json::Map::new();
+        for i in 0..51 {
+            let key = format!("{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char);
+            too_many.insert(key, json!({"booking_name": "Lee"}));
+        }
+        let capped = store.apply_patch(&json!({ "sim_errand_contacts": too_many })).unwrap();
+        assert_eq!(capped.sim_errand_contacts.len(), SIM_LANGUAGES_MAX);
+        assert!(!capped.sim_errand_contacts.contains_key("by"));
+
+        let cleared = store
+            .apply_patch(&json!({
+                "errand_booking_name": "",
+                "errand_callback_number": "   ",
+                "sim_errand_contacts": {},
+            }))
+            .unwrap();
+        assert!(cleared.errand_booking_name.is_empty() && cleared.errand_callback_number.is_empty());
+        assert!(cleared.sim_errand_contacts.is_empty());
+        assert_eq!(
+            cleared.errand_contact_for("jp"),
+            SimErrandContact::default()
+        );
+        let reloaded = SettingsStore::load(base).snapshot();
+        assert!(reloaded.errand_booking_name.is_empty() && reloaded.sim_errand_contacts.is_empty());
+        assert_eq!(reloaded.owner_name, "Lee");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

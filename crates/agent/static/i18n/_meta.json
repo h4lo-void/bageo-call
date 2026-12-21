@@ -9451,4 +9451,190 @@
     "who": "the owner",
     "placeholders": []
   }
+,
+  "f_er_sim_cc": {
+    "where": "Label of the two-letter country field on a per-SIM contact row. English: Country",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_dnc": {
+    "where": "Line when the other side asked not to be called again. English: They said don't call again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_over_limit": {
+    "where": "Prominent warning when the place says the order is placed past the limit. Not a success. English: They took the order over your limit. Check the original order.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_er_callback": {
+    "where": "Settings label for the number the AI may leave when a place asks for a callback. English: Callback number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_callee_refused": {
+    "where": "Result reason, never the raw code. English: They declined",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_title": {
+    "where": "Heading of what happens next on a result. English: Next",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_brief_may": {
+    "where": "Label of what the AI may decide, one item per line. English: You may decide",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_retry": {
+    "where": "When to call again. {time} is the clock time. English: Call again after {time}",
+    "who": "the owner",
+    "placeholders": ["{time}"]
+  },
+  "er_reason_voicemail_only": {
+    "where": "Result reason, never the raw code. English: Voicemail only",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_missing_evidence": {
+    "where": "Result reason, never the raw code. English: Not confirmed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_owner_unanswered": {
+    "where": "Result reason, never the raw code. English: Waiting on you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_over_limit_accepted": {
+    "where": "Result reason when they accepted past the limit. English: Accepted over the limit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_oc_fallback": {
+    "where": "Result tag when the main ask could not be done and the stated backup was followed. Not a success. English: Used fallback",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_language_mismatch": {
+    "where": "Result reason, never the raw code. English: No shared language",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_callee_do_not_call": {
+    "where": "Result reason, never the raw code. English: Don't call again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_not_ordered": {
+    "where": "Result reason, never the raw code. English: Not ordered yet",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_brief_ask": {
+    "where": "Label of questions that still need the owner, one per line. English: Ask you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_fully_booked": {
+    "where": "Result reason, never the raw code. English: Fully booked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_er_sim_add": {
+    "where": "Button that adds a per-SIM contact row. English: Add",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_er_sim_remove": {
+    "where": "Button that removes a per-SIM contact row. English: Remove",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_said_over": {
+    "where": "Mark on a commitment the program judged past the owner's leave. English: Beyond what you allowed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_last_title": {
+    "where": "Heading of what the other side last said. English: What they last said",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_brief_task": {
+    "where": "Label of the editable what-to-do line on that summary. English: What to do",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_unanswered": {
+    "where": "Heading of questions the other side asked that nobody answered. English: They asked, unanswered",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_model_unreadable": {
+    "where": "Result reason, never the raw code. English: Result unclear",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_over_budget": {
+    "where": "Result reason, never the raw code. English: Over the limit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_said_title": {
+    "where": "Heading of the list of what the AI said it would do. English: What the AI said",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_brief_ask_only": {
+    "where": "Status when nothing may be decided, only asked. English: Ask only",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_brief_title": {
+    "where": "Title of the editable summary shown before a universal errand is dialed. English: Check before calling",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_unverified_total": {
+    "where": "Result reason, never the raw code. English: Total not checked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_orig_title": {
+    "where": "Heading of the original words when the summary was rewritten in the owner's language. English: Original words",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_noredial": {
+    "where": "Line when this errand will not be dialed again on its own. English: Won't call again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_hold": {
+    "where": "When the other side will hold the offer. {time} is the clock time. English: Hold until {time}",
+    "who": "the owner",
+    "placeholders": ["{time}"]
+  },
+  "f_er_book_name": {
+    "where": "Settings label for the name the AI may give when a place asks who the booking is for. English: Booking name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_next_hours": {
+    "where": "Label before the hours the recording or the other side gave. English: Hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_er_sim_contact": {
+    "where": "Settings label for per-SIM booking name and callback number. English: Per SIM",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_reason_fallback_taken": {
+    "where": "Result reason, never the raw code. English: Backup followed",
+    "who": "the owner",
+    "placeholders": []
+  }
 }

@@ -1021,6 +1021,58 @@
     })());
   });
 
+  await run("universal brief", async () => {
+    await reset();
+    const brief = {
+      public_task: "Ask if it can be fixed today",
+      allowed_actions: ["Fix it today under 2000"],
+      unresolved: ["A new price"],
+    };
+    await start("000009", "Ask the shop", { ok: true, missing: [], optional: [], brief });
+    check("brief: kind menu hidden", $("erPreKindBox").hidden && !$("erBrief").hidden && $("erBriefTask").value === brief.public_task, {
+      kind: $("erPreKindBox").hidden, brief: $("erBrief").hidden, task: $("erBriefTask").value,
+    });
+    check("brief: ask-only hidden while a decision is listed", $("erBriefOnly").hidden);
+    $("erBriefMay").value = "";
+    $("erBriefMay").dispatchEvent(new Event("input", { bubbles: true }));
+    $("erBriefMay").value = "Fix it today under 2000\nOnly if free";
+    const held = defer();
+    T.post = () => held.promise;
+    const before = posts().length;
+    $("erPreOk").click();
+    await sleep(20);
+    const sent = posts()[posts().length - 1];
+    check("brief: one post carries the brief and a key", posts().length === before + 1 && sent && sent.brief && sent.brief.public_task === brief.public_task && sent.brief.allowed_actions.join("|") === "Fix it today under 2000|Only if free" && typeof sent.idempotency_key === "string" && sent.idempotency_key.length > 8, sent);
+    $("erPreOk").click();
+    await sleep(20);
+    check("brief: a second click does not dial again", posts().length === before + 1, posts().length);
+    held.resolve(ok({ ok: true, errand: { id: "synth-brief", status: "queued", number: "000009", name: "", task: "Ask the shop" } }));
+    await sleep(30);
+  });
+
+  // A brief with a detail still missing (no callback number set): the card keeps the brief
+  // and asks that one question once; the answer goes with the brief.
+  await run("universal brief with a gap", async () => {
+    await reset();
+    const PHONE = { key: "phone", item: "phone", type: "phone", question: "Callback number?" };
+    const brief = { public_task: "Ask if they deliver on Sunday", allowed_actions: [], unresolved: [] };
+    await start("000010", "Ask the shop about Sunday", { ok: true, missing: [PHONE], optional: [], note: "One detail first", brief });
+    check("brief gap: the brief shows", !$("erBrief").hidden && $("erBriefTask").value === brief.public_task, {
+      brief: $("erBrief").hidden, task: $("erBriefTask").value,
+    });
+    const asked = Array.from($("erPreList").querySelectorAll("input"));
+    const labels = Array.from($("erPreList").querySelectorAll("label")).map((l) => l.textContent);
+    check("brief gap: the missing number is asked once", asked.length === 1 && asked[0].id === "erPre_phone" && labels.filter((l) => l === "Callback number?").length === 1, { ids: asked.map((i) => i.id), labels });
+    check("brief gap: the note shows", !$("erPreNote").hidden && $("erPreNoteT").textContent === "One detail first", $("erPreNoteT").textContent);
+    input("erPre_phone", "+1 555 0100");
+    T.post = () => ok({ ok: true, errand: { id: "synth-gap", status: "queued", number: "000010", name: "", task: "Ask the shop about Sunday" } });
+    const before = posts().length;
+    $("erPreOk").click();
+    await sleep(30);
+    const sent = posts()[posts().length - 1];
+    check("brief gap: one post carries the brief and the answer", posts().length === before + 1 && sent && sent.brief && sent.brief.public_task === brief.public_task && sent.answers && sent.answers.phone === "+1 555 0100", sent);
+  });
+
   try { await reset(); } catch (e) { check("final reset", false, String((e && e.stack) || e)); }
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");
