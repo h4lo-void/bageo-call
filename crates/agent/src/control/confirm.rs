@@ -298,6 +298,24 @@ fn is_mcp(p: &Pending) -> bool {
     p.sender == ANY_SENDER
 }
 
+/// A card's closing lines with what the AI may do on its own on a universal
+/// errand that lets it act (plan of 2026-12-21 §4.2 #4, §5.2): the owner's
+/// yes is to those actions, by name, never a bare yes. One that only asks
+/// keeps the card as it was. `note`: the card's local note (may be empty).
+pub fn with_actions(note: &str, brief: &crate::errands::universal::UniversalBrief) -> String {
+    let acts = brief.allowed_actions.iter().chain(&brief.authority.may).any(|a| !a.trim().is_empty());
+    if !acts {
+        return if note.is_empty() { String::new() } else { format!("\n\n{note}") };
+    }
+    let actions = crate::errands::universal::actions_line(brief, crate::locale::notify_lang());
+    let lines: Vec<&str> = [note.trim(), actions.trim()].into_iter().filter(|s| !s.is_empty()).collect();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", lines.join("\n"))
+    }
+}
+
 /// A checklist card a typed number goes to: it lists two clock readings
 /// (`ck_choices`) or asks how many people (`ck_digits`), not yet answered. Its
 /// last line says to reply, not that 1 is yes and 2 is no. Whether the number

@@ -7,9 +7,11 @@
 //! the model's arithmetic; one result request after the call, its lines,
 //! speakers, amounts and calendar entry checked here.
 //!
-//! The Live side (the `check_proposal` tool and the six-line script) is
-//! wired in a later batch: until then part of this is used by tests only.
-#![cfg_attr(not(test), allow(dead_code))]
+//! The brief is made ready before the dial ([prepare]); the call gets the six
+//! lines and the four public boxes ([UniversalBrief::six_sentence_prompt_block])
+//! and hands each offer to the program (`check_proposal`); an offer only the
+//! owner can decide goes to them in their language ([owner_question]), and
+//! their reply reaches the call without the limit ([owner_reply_for_live]).
 
 use std::collections::HashSet;
 
@@ -860,8 +862,8 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
     ProposalVerdict::Allow { total_minor: checked.map(|(t, _)| t) }
 }
 
-/// The `check_proposal` declaration for the call's Live session (wired in
-/// a later batch). The model hands over the other side's own numbers only.
+/// The `check_proposal` declaration for the call's Live session. The model
+/// hands over the other side's own numbers only.
 pub fn check_proposal_declaration(name: &str) -> Value {
     json!({
         "name": name,
@@ -1548,6 +1550,393 @@ pub fn unreadable_outcome(summary: String, details: String) -> (Outcome, Effects
     )
 }
 
+// ---------------------------------------------------------------- before the dial
+
+/// The owner's words that ask for a message on voicemail, lower-case.
+const VOICEMAIL_ASKS: &[&str] = &[
+    "留言", "留個言", "留个言", "語音信箱", "语音信箱", "voicemail", "voice mail", "leave a message", "leave them a message",
+    "留守電", "留守番電話", "伝言", "メッセージを残", "음성사서함", "메시지를 남", "음성 메시지", "buzón de voz", "mensaje de voz",
+    "deja un mensaje", "deje un mensaje", "dejar un mensaje", "laisser un message", "laissez un message", "messagerie vocale",
+    "nachricht hinterlassen", "hinterlasse eine nachricht", "hinterlassen sie eine nachricht", "mailbox", "anrufbeantworter", "deixar recado", "deixe recado", "deixar uma mensagem",
+    "caixa postal", "correio de voz", "رسالة صوتية", "اترك رسالة", "اترك له رسالة", "البريد الصوتي", "ฝากข้อความ", "ข้อความเสียง",
+];
+
+/// The same words said the other way round: no message.
+const VOICEMAIL_NOT: &[&str] = &[
+    "不要留言", "不用留言", "別留言", "别留言", "勿留言", "不留言", "不必留言", "don't leave a message", "do not leave a message",
+    "no voicemail", "no message", "don't leave a voicemail", "do not leave a voicemail", "留守電に入れない", "伝言は不要",
+    "メッセージは残さない", "메시지 남기지", "메시지는 남기지", "no deje mensaje", "no dejes mensaje", "sin mensaje",
+    "ne laissez pas de message", "pas de message", "keine nachricht", "não deixe recado", "sem recado", "لا تترك رسالة",
+    "ไม่ต้องฝากข้อความ",
+];
+
+/// The owner's words ask for a message to be left on voicemail or a
+/// recording (plan §10.7 #3): only then may the AI leave one.
+pub fn asks_voicemail(task: &str) -> bool {
+    let low = task.to_lowercase();
+    !VOICEMAIL_NOT.iter().any(|w| low.contains(w)) && VOICEMAIL_ASKS.iter().any(|w| low.contains(w))
+}
+
+/// A brief made ready for a new errand (plan §4.1, §4.2, §10.5, §10.7).
+/// `task`: the owner's words, masked; `public_task`: what the call may say of
+/// them, masked (used when `base` has none). From `base` (the brief the owner
+/// saw and may have changed) the goals, limits, authority, allowed actions
+/// and facts are kept; the version, the revision floor and the commit state
+/// are the program's. `booking_name` and `callback_number` (the contact set
+/// for the SIM, else the global one) fill an empty fact; `owner_ref` how to
+/// call the owner. A message on voicemail only when the owner's words ask.
+pub fn prepare(base: Option<UniversalBrief>, task: &str, public_task: &str, booking_name: &str, callback_number: &str, owner_ref: &str) -> UniversalBrief {
+    let mut b = base.unwrap_or_default();
+    b.version = BRIEF_VERSION;
+    b.revision = b.revision.max(1);
+    b.commit_guard = CommitGuard::default();
+    b.task = one_line(task, 2000);
+    let public = if b.public_task.trim().is_empty() { public_task } else { b.public_task.as_str() };
+    b.public_task = one_line(public, 1000);
+    b.public_task_call_lang = one_line(&b.public_task_call_lang, 1000);
+    b.call_lang = one_line(&b.call_lang, 35);
+    let facts = &mut b.public_facts;
+    for (field, given) in [(&mut facts.booking_name, booking_name), (&mut facts.callback_number, callback_number), (&mut facts.owner_ref, owner_ref)] {
+        let kept = one_line(field.as_str(), ITEM_MAX);
+        *field = if kept.is_empty() { one_line(given, ITEM_MAX) } else { kept };
+    }
+    b.authority.allow_voicemail = b.authority.allow_voicemail || asks_voicemail(task);
+    b
+}
+
+/// The task put into the call's language `lang` (BCP 47): `translated` when
+/// there is one that says nothing of the owner's limits, else the masked words
+/// as they are (plan §10.2: never the owner's language mixed in when a
+/// translation exists; none, and the masked words go).
+pub fn set_call_lang(b: &mut UniversalBrief, lang: &str, translated: Option<&str>) {
+    b.call_lang = one_line(lang, 35);
+    b.public_task_call_lang = translated.map(|t| one_line(t, 1000)).filter(|t| !t.is_empty() && !b.leaks(t)).unwrap_or_default();
+}
+
+/// What a recording said (the other side's lines of a call only a
+/// recording answered): its opening hours and when to call again are in it
+/// (plan §10.4 P4). The last of it when it is long.
+pub fn recording_note(dialogue: &str) -> String {
+    let said: Vec<&str> = dialogue.lines().filter_map(|l| l.strip_prefix("對方：")).map(str::trim).filter(|l| !l.is_empty()).collect();
+    let all = one_line(&said.join(" "), usize::MAX);
+    let g: Vec<&str> = all.graphemes(true).collect();
+    g[g.len().saturating_sub(ITEM_MAX)..].concat()
+}
+
+// ---------------------------------------------------------------- the owner's side
+
+/// The owner's words of an offer only they can decide, in one language.
+struct OwnerWords {
+    ask: &'static str,
+    accept: &'static str,
+    decline: &'static str,
+    over_limit: &'static str,
+    currency: &'static str,
+    quantity: &'static str,
+    time: &'static str,
+    not_authorized: &'static str,
+    no_budget: &'static str,
+    may: &'static str,
+    only_ask: &'static str,
+}
+
+const OWNER_EN: OwnerWords = OwnerWords {
+    ask: "They offer: {offer}. {why}. Accept it this time?",
+    accept: "Accept: {offer}",
+    decline: "Decline: {offer}",
+    over_limit: "Over your limit of {limit}",
+    currency: "In another currency than your limit ({limit}); not converted",
+    quantity: "Not the quantity you asked for",
+    time: "Not the time you asked for",
+    not_authorized: "You did not let the AI decide this on its own",
+    no_budget: "It costs money and you set no budget",
+    may: "The AI may decide on its own: {list}",
+    only_ask: "The AI only asks and passes things on; it agrees to nothing for you.",
+};
+
+fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
+    use crate::locale::Lang;
+    const ZH_TW: OwnerWords = OwnerWords {
+        ask: "對方提議：{offer}。{why}。這次同意嗎？",
+        accept: "同意：{offer}",
+        decline: "不同意：{offer}",
+        over_limit: "超過你設定的上限 {limit}",
+        currency: "幣別和你設定的上限不同（{limit}），程式不換算",
+        quantity: "數量和你交代的不同",
+        time: "時間和你交代的不同",
+        not_authorized: "這件事你沒有授權 AI 自己決定",
+        no_budget: "要付費，但你沒有設定預算",
+        may: "AI 可以自己決定：{list}",
+        only_ask: "AI 只詢問和轉達，不替你答應任何事。",
+    };
+    const ZH_CN: OwnerWords = OwnerWords {
+        ask: "对方提议：{offer}。{why}。这次同意吗？",
+        accept: "同意：{offer}",
+        decline: "不同意：{offer}",
+        over_limit: "超过你设定的上限 {limit}",
+        currency: "币种和你设定的上限不同（{limit}），程序不换算",
+        quantity: "数量和你交代的不同",
+        time: "时间和你交代的不同",
+        not_authorized: "这件事你没有授权 AI 自己决定",
+        no_budget: "要付费，但你没有设定预算",
+        may: "AI 可以自己决定：{list}",
+        only_ask: "AI 只询问和转达，不替你答应任何事。",
+    };
+    const JA: OwnerWords = OwnerWords {
+        ask: "先方の提案：{offer}。{why}。今回は承諾しますか？",
+        accept: "承諾：{offer}",
+        decline: "断る：{offer}",
+        over_limit: "設定した上限 {limit} を超えています",
+        currency: "上限（{limit}）と通貨が違います（換算はしません）",
+        quantity: "指定した数量と違います",
+        time: "指定した時間と違います",
+        not_authorized: "AI が自分で決めてよいことになっていません",
+        no_budget: "費用がかかりますが、予算が設定されていません",
+        may: "AI が自分で決めてよいこと：{list}",
+        only_ask: "AI は確認と伝言だけで、あなたの代わりに何も約束しません。",
+    };
+    const KO: OwnerWords = OwnerWords {
+        ask: "상대방 제안: {offer}. {why}. 이번에 수락할까요?",
+        accept: "수락: {offer}",
+        decline: "거절: {offer}",
+        over_limit: "설정한 상한 {limit}을(를) 넘습니다",
+        currency: "상한({limit})과 통화가 다릅니다(환산하지 않음)",
+        quantity: "요청한 수량과 다릅니다",
+        time: "요청한 시간과 다릅니다",
+        not_authorized: "AI가 스스로 정하도록 허락하지 않은 일입니다",
+        no_budget: "비용이 드는데 예산을 정하지 않았습니다",
+        may: "AI가 스스로 정할 수 있는 일: {list}",
+        only_ask: "AI는 묻고 전달만 하며, 대신 약속하지 않습니다.",
+    };
+    const ES: OwnerWords = OwnerWords {
+        ask: "Ofrecen: {offer}. {why}. ¿Lo aceptas esta vez?",
+        accept: "Aceptar: {offer}",
+        decline: "Rechazar: {offer}",
+        over_limit: "Supera tu límite de {limit}",
+        currency: "En otra moneda que tu límite ({limit}); no se convierte",
+        quantity: "No es la cantidad que pediste",
+        time: "No es la hora que pediste",
+        not_authorized: "No dejaste que la IA decidiera esto por su cuenta",
+        no_budget: "Tiene un costo y no fijaste presupuesto",
+        may: "La IA puede decidir por su cuenta: {list}",
+        only_ask: "La IA solo pregunta y transmite; no acepta nada en tu nombre.",
+    };
+    const FR: OwnerWords = OwnerWords {
+        ask: "Ils proposent : {offer}. {why}. Acceptez-vous cette fois ?",
+        accept: "Accepter : {offer}",
+        decline: "Refuser : {offer}",
+        over_limit: "Dépasse votre limite de {limit}",
+        currency: "Dans une autre devise que votre limite ({limit}) ; pas de conversion",
+        quantity: "Ce n'est pas la quantité demandée",
+        time: "Ce n'est pas l'heure demandée",
+        not_authorized: "Vous n'avez pas laissé l'IA décider cela seule",
+        no_budget: "C'est payant et vous n'avez pas fixé de budget",
+        may: "L'IA peut décider seule : {list}",
+        only_ask: "L'IA se contente de demander et de transmettre ; elle n'accepte rien en votre nom.",
+    };
+    const DE: OwnerWords = OwnerWords {
+        ask: "Angebot: {offer}. {why}. Diesmal annehmen?",
+        accept: "Annehmen: {offer}",
+        decline: "Ablehnen: {offer}",
+        over_limit: "Über Ihrem Limit von {limit}",
+        currency: "In einer anderen Währung als Ihr Limit ({limit}); nicht umgerechnet",
+        quantity: "Nicht die gewünschte Menge",
+        time: "Nicht die gewünschte Zeit",
+        not_authorized: "Das darf die KI nicht selbst entscheiden",
+        no_budget: "Es kostet etwas, und Sie haben kein Budget festgelegt",
+        may: "Die KI darf selbst entscheiden: {list}",
+        only_ask: "Die KI fragt nur nach und richtet aus; sie sagt nichts für Sie zu.",
+    };
+    const PT: OwnerWords = OwnerWords {
+        ask: "Oferecem: {offer}. {why}. Aceita desta vez?",
+        accept: "Aceitar: {offer}",
+        decline: "Recusar: {offer}",
+        over_limit: "Acima do seu limite de {limit}",
+        currency: "Em outra moeda que o seu limite ({limit}); sem conversão",
+        quantity: "Não é a quantidade pedida",
+        time: "Não é o horário pedido",
+        not_authorized: "Você não deixou a IA decidir isso sozinha",
+        no_budget: "Tem custo e você não definiu orçamento",
+        may: "A IA pode decidir sozinha: {list}",
+        only_ask: "A IA só pergunta e repassa; não aceita nada em seu nome.",
+    };
+    const AR: OwnerWords = OwnerWords {
+        ask: "العرض: {offer}. {why}. هل توافق هذه المرة؟",
+        accept: "موافقة: {offer}",
+        decline: "رفض: {offer}",
+        over_limit: "يتجاوز الحد الذي وضعته {limit}",
+        currency: "بعملة غير عملة حدك ({limit})، دون تحويل",
+        quantity: "ليست الكمية التي طلبتها",
+        time: "ليس الوقت الذي طلبته",
+        not_authorized: "لم تسمح للمساعد بأن يقرر هذا بنفسه",
+        no_budget: "فيه تكلفة ولم تحدد ميزانية",
+        may: "يمكن للمساعد أن يقرر بنفسه: {list}",
+        only_ask: "المساعد يسأل وينقل فقط، ولا يوافق على شيء نيابةً عنك.",
+    };
+    const TH: OwnerWords = OwnerWords {
+        ask: "อีกฝ่ายเสนอ: {offer} {why} ครั้งนี้ตกลงไหม",
+        accept: "ตกลง: {offer}",
+        decline: "ไม่ตกลง: {offer}",
+        over_limit: "เกินวงเงินที่คุณตั้งไว้ {limit}",
+        currency: "สกุลเงินต่างจากวงเงินของคุณ ({limit}) ไม่มีการแปลงค่า",
+        quantity: "ไม่ใช่จำนวนที่คุณสั่งไว้",
+        time: "ไม่ใช่เวลาที่คุณสั่งไว้",
+        not_authorized: "คุณไม่ได้ให้ AI ตัดสินใจเรื่องนี้เอง",
+        no_budget: "มีค่าใช้จ่ายแต่คุณไม่ได้ตั้งงบไว้",
+        may: "AI ตัดสินใจเองได้: {list}",
+        only_ask: "AI แค่ถามและส่งต่อ ไม่รับปากอะไรแทนคุณ",
+    };
+    match lang {
+        Lang::ZhTw => &ZH_TW,
+        Lang::ZhCn => &ZH_CN,
+        Lang::Ja => &JA,
+        Lang::Ko => &KO,
+        Lang::Es => &ES,
+        Lang::Fr => &FR,
+        Lang::De => &DE,
+        Lang::Pt => &PT,
+        Lang::Ext(e) if e.code() == "ar" => &AR,
+        Lang::Ext(e) if e.code() == "th" => &TH,
+        _ => &OWNER_EN,
+    }
+}
+
+/// An offer only the owner can decide, for them: the question and its two
+/// choices, each naming the action (plan §5.2: never a bare "yes").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerQuestion {
+    pub text: String,
+    pub accept: String,
+    pub decline: String,
+}
+
+impl OwnerQuestion {
+    /// The `ask_owner` arguments that send it.
+    pub fn ask_args(&self) -> Value {
+        json!({"question": self.text, "options": [self.accept, self.decline]})
+    }
+}
+
+/// The offer `p` as the owner reads it: the action, the total the program
+/// worked out (written once), the quantity and the time.
+fn offer_text(p: &Proposal, ask: &OwnerAsk) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let action = one_line(&p.action, 60);
+    if !action.is_empty() {
+        parts.push(action);
+    }
+    if let Some(t) = ask.total_minor.filter(|_| !ask.currency.is_empty()) {
+        parts.push(format_money(t, &ask.currency));
+    }
+    if let Some(q) = p.quantity {
+        parts.push(format!("×{q}"));
+    }
+    if !p.time_local.trim().is_empty() {
+        parts.push(one_line(&p.time_local, 40).replace('T', " "));
+    }
+    parts.join(" · ")
+}
+
+/// The owner's question for an offer the program sent to them (plan §4.3):
+/// in `lang`, the limit and the offer written by the program. Never for the call.
+pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: crate::locale::Lang) -> OwnerQuestion {
+    let w = owner_words(lang);
+    let limit = b
+        .money_limits()
+        .into_iter()
+        .find(|m| m.id == ask.limit_id)
+        .map(|m| format_money(m.max_minor, m.currency.as_deref().unwrap_or("")))
+        .unwrap_or_default();
+    let why = match ask.why {
+        OwnerWhy::OverLimit => w.over_limit,
+        OwnerWhy::CurrencyDiffers => w.currency,
+        OwnerWhy::QuantityDiffers => w.quantity,
+        OwnerWhy::TimeDiffers => w.time,
+        OwnerWhy::NotAuthorized => w.not_authorized,
+        OwnerWhy::NoBudget => w.no_budget,
+    }
+    .replace("{limit}", limit.trim());
+    let offer = offer_text(p, ask);
+    OwnerQuestion {
+        text: w.ask.replace("{offer}", &offer).replace("{why}", &why),
+        accept: w.accept.replace("{offer}", &offer),
+        decline: w.decline.replace("{offer}", &offer),
+    }
+}
+
+/// What the owner said to an offer's question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerReply {
+    Approved,
+    Declined,
+    /// Their own words.
+    Said(String),
+    /// Asked again since: the newer question's answer stands.
+    Superseded,
+    /// No answer: neither a yes nor a no.
+    None,
+}
+
+/// The owner's reply to `q` as `ask_owner` hands it back (`answer`: the
+/// choice they picked or their words; none when they did not answer).
+pub fn owner_reply(q: &OwnerQuestion, response: &Value, same: impl Fn(&str, &str) -> bool) -> OwnerReply {
+    if response.get("superseded").and_then(Value::as_bool) == Some(true) {
+        return OwnerReply::Superseded;
+    }
+    match response.get("answer").and_then(Value::as_str).map(str::trim).filter(|a| !a.is_empty()) {
+        Some(a) if same(a, &q.decline) => OwnerReply::Declined,
+        Some(a) if same(a, &q.accept) => OwnerReply::Approved,
+        Some(a) => OwnerReply::Said(a.to_string()),
+        None => OwnerReply::None,
+    }
+}
+
+/// What the call hears once an offer's question is with the owner: to hold
+/// off and ask the other side to hold it; never the question itself.
+pub fn with_owner_live_json() -> Value {
+    let mut v = ProposalVerdict::AskOwner(OwnerAsk { why: OwnerWhy::NotAuthorized, total_minor: None, currency: String::new(), limit_id: String::new() }).to_live_json();
+    v["sent"] = json!(true);
+    v
+}
+
+/// What the call hears of the owner's reply: the next step, and their own
+/// words without the limit (plan §4.3: the question, the limit and the
+/// difference never reach the call).
+pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
+    match reply {
+        OwnerReply::Approved => json!({
+            "decision": "owner_approved",
+            "instruction": "The person you call for agreed to this exact offer: you may accept it now, once. Repeat the key terms back to them.",
+        }),
+        OwnerReply::Declined => json!({
+            "decision": "owner_declined",
+            "instruction": "The person you call for does not accept this offer. Decline it politely; accept nothing else in its place.",
+        }),
+        OwnerReply::Said(words) => json!({
+            "decision": "owner_replied",
+            "answer": one_line(&b.scrub(words), ITEM_MAX),
+            "instruction": "This is what the person you call for said. Follow it, and check any offer again before you accept it.",
+        }),
+        OwnerReply::Superseded => json!({"answer": Value::Null, "owner_available": false, "superseded": true}),
+        OwnerReply::None => json!({
+            "decision": "owner_unanswered",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing; ask the other side whether they can hold it, and until when.",
+        }),
+    }
+}
+
+/// What the AI may decide on its own, for the owner's card before the dial
+/// (plan §4.2 #4, §5.2): the actions by name, or that it only asks.
+pub fn actions_line(b: &UniversalBrief, lang: crate::locale::Lang) -> String {
+    let w = owner_words(lang);
+    let list: Vec<String> = b.allowed().iter().map(|a| one_line(a, 60)).filter(|a| !a.is_empty()).collect();
+    if list.is_empty() {
+        w.only_ask.to_string()
+    } else {
+        w.may.replace("{list}", &list.join(", "))
+    }
+}
+
 // ---------------------------------------------------------------- text checks
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2185,6 +2574,183 @@ mod tests {
         let input = result_input(&gift(true), SHOP, &["改成三盒也可以".to_string()], &[("要加購賀卡嗎？".into(), Some("不要".into())), ("可以等嗎？".into(), None)]);
         for want in ["總額低於 50 美元", "below USD 50.00", "quantity exactly 2", "改成三盒也可以", "要加購賀卡嗎？ -> 不要", "(NOT ANSWERED by the owner)", "L3 Other side: Two boxes", "L2 AI: Hi", "Never allowed: pay; substitute"] {
             assert!(input.contains(want), "{want}: {input}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod wiring_tests {
+    //! The brief made ready before the dial, the owner's side of an offer and
+    //! what the call hears back (plan of 2026-12-21 §4.2, §4.3, §5.2, §10.4
+    //! P3/P4/P8, §10.7). Every value is made up; most cases are not Chinese.
+
+    use super::*;
+    use crate::locale::{Ext, Lang};
+
+    fn ext(code: &str) -> Lang {
+        Lang::Ext(Ext::from_code(code).unwrap_or_else(|| panic!("{code}")))
+    }
+
+    fn limited() -> UniversalBrief {
+        let mut b = prepare(None, "Order two boxes, at most 50 dollars in all", "Order two boxes of the original kind.", "", "", "");
+        b.revision = 3;
+        b.limits = vec![Limit {
+            id: "c1".into(),
+            kind: LimitRule::Money { scope: "total".into(), currency: "USD".into(), max_minor: 5000, strict_lt: false },
+            source: "at most 50 dollars in all".into(),
+        }];
+        b.allowed_actions = vec!["order".into()];
+        b
+    }
+
+    fn offer(total: i64) -> Proposal {
+        Proposal {
+            proposal_id: "1-1".into(),
+            brief_revision: 3,
+            quote_revision: 1,
+            action: "order".into(),
+            total_minor: Some(total),
+            quantity: Some(2),
+            currency: Some("USD".into()),
+            currency_explicit: true,
+            includes_all_fees: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn voicemail_only_when_the_owner_asks_in_any_language() {
+        for asks in [
+            "Leave a message on their voicemail if nobody answers",
+            "留守電にメッセージを残してください",
+            "Si no contestan, deja un mensaje en el buzón de voz",
+            "S'ils ne répondent pas, laissez un message",
+            "Bitte auf die Mailbox sprechen und eine Nachricht hinterlassen",
+            "إذا لم يرد أحد اترك رسالة صوتية",
+            "ถ้าไม่มีคนรับ ให้ฝากข้อความไว้",
+            "沒人接就留言",
+        ] {
+            assert!(asks_voicemail(asks), "{asks}");
+        }
+        for not in [
+            "Ask whether they open on Sunday",
+            "Don't leave a message, just call back later",
+            "メッセージは残さないでください",
+            "No deje mensaje",
+            "Ne laissez pas de message",
+            "Keine Nachricht hinterlassen",
+            "لا تترك رسالة",
+            "ไม่ต้องฝากข้อความ",
+            "不要留言",
+            "",
+        ] {
+            assert!(!asks_voicemail(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn prepare_fills_the_contact_once_and_keeps_the_owners_terms() {
+        let b = prepare(None, "Book a table for two", "Book a table for two", "Lin", "+1 555 0100", "Ms. Lin");
+        assert_eq!((b.version, b.revision), (BRIEF_VERSION, 1));
+        assert_eq!((b.public_facts.booking_name.as_str(), b.public_facts.callback_number.as_str(), b.public_facts.owner_ref.as_str()), ("Lin", "+1 555 0100", "Ms. Lin"));
+        assert!(!b.authority.allow_voicemail);
+        // What the owner saw and changed is kept; the commit state is the program's.
+        let mut seen = limited();
+        seen.public_facts.booking_name = "Wang".into();
+        seen.commit_guard.state = CommitState::ConfirmedCommit;
+        seen.authority.allow_voicemail = true;
+        let b = prepare(Some(seen), "Order two boxes", "Order two boxes", "Lin", "+1 555 0100", "");
+        assert_eq!(b.public_facts.booking_name, "Wang", "a name the owner gave is not replaced");
+        assert_eq!(b.public_facts.callback_number, "+1 555 0100", "an empty one is filled in");
+        assert_eq!(b.commit_guard, CommitGuard::default(), "never the client's commit state");
+        assert_eq!(b.revision, 3);
+        assert!(b.authority.allow_voicemail && b.limits.len() == 1 && b.allowed_actions == vec!["order".to_string()]);
+    }
+
+    #[test]
+    fn the_call_language_takes_no_translation_that_names_the_limit() {
+        let mut b = limited();
+        set_call_lang(&mut b, "ja", Some("元の箱を2つ注文してください。"));
+        assert_eq!((b.call_lang.as_str(), b.outbound_context().task.as_str()), ("ja", "元の箱を2つ注文してください。"));
+        set_call_lang(&mut b, "fr", Some("Commandez deux boîtes, 50 dollars au plus."));
+        assert_eq!(b.public_task_call_lang, "", "a translation that says the limit is not used");
+        assert_eq!(b.outbound_context().task, "Order two boxes of the original kind.", "the masked words instead");
+        set_call_lang(&mut b, "es", None);
+        assert_eq!((b.call_lang.as_str(), b.public_task_call_lang.as_str()), ("es", ""));
+    }
+
+    /// L01: over the limit, the owner gets the question in their language with
+    /// the action named in both choices; the call never hears the limit.
+    #[test]
+    fn l01_the_owner_is_asked_by_name_and_the_call_hears_no_limit() {
+        let b = limited();
+        let p = offer(6000);
+        let v = evaluate_proposal(&b, &p);
+        let ProposalVerdict::AskOwner(ask) = &v else { panic!("{v:?}") };
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::Fr, Lang::De, ext("ar"), ext("th"), Lang::ZhTw, Lang::Ko, Lang::Pt, Lang::ZhCn] {
+            let q = owner_question(&b, ask, &p, lang);
+            assert!(q.text.contains("USD 60.00") && q.text.contains("USD 50.00"), "{lang:?}: the program's numbers for the owner: {}", q.text);
+            assert_eq!(q.text.matches("USD 60.00").count(), 1, "{lang:?}: written once: {}", q.text);
+            for choice in [&q.accept, &q.decline] {
+                assert!(choice.contains("order") && choice.contains("USD 60.00") && choice.contains("×2"), "{lang:?}: never a bare yes: {choice}");
+            }
+            assert_ne!(q.accept, q.decline);
+            assert_eq!(q.ask_args()["options"].as_array().map(Vec::len), Some(2));
+        }
+        let ar = owner_question(&b, ask, &p, ext("ar"));
+        assert!(ar.text.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)), "Arabic in its own script: {}", ar.text);
+        let th = owner_question(&b, ask, &p, ext("th"));
+        assert!(th.text.chars().any(|c| ('\u{0e00}'..='\u{0e7f}').contains(&c)), "Thai in its own script: {}", th.text);
+        // What the call hears: before, while and after the owner is asked.
+        let q = owner_question(&b, ask, &p, Lang::En);
+        let heard = [
+            v.to_live_json(),
+            with_owner_live_json(),
+            owner_reply_for_live(&b, &owner_reply(&q, &json!({"answer": q.accept}), |a, b| a == b)),
+            owner_reply_for_live(&b, &owner_reply(&q, &json!({"answer": q.decline}), |a, b| a == b)),
+            owner_reply_for_live(&b, &owner_reply(&q, &json!({"answer": "No, 50 dollars at most, tell them"}), |a, b| a == b)),
+            owner_reply_for_live(&b, &owner_reply(&q, &json!({"answer": null}), |a, b| a == b)),
+        ];
+        for h in &heard {
+            let s = h.to_string();
+            assert!(!b.leaks(&s) && !s.contains("USD 50") && !s.contains("over") && !s.contains(&q.text), "{s}");
+        }
+        assert_eq!(heard[2]["decision"], "owner_approved");
+        assert_eq!(heard[3]["decision"], "owner_declined");
+        assert_eq!(heard[4]["decision"], "owner_replied");
+        assert_eq!(heard[5]["decision"], "owner_unanswered");
+        assert_eq!(owner_reply(&q, &json!({"superseded": true}), |a, b| a == b), OwnerReply::Superseded);
+    }
+
+    /// L10 and L05: exactly at the limit is allowed; once it may be placed,
+    /// every later offer only asks about the existing one.
+    #[test]
+    fn l10_at_the_limit_then_l05_only_the_existing_order() {
+        let mut b = limited();
+        let p = offer(5000);
+        assert_eq!(evaluate_proposal(&b, &p), ProposalVerdict::Allow { total_minor: Some(5000) });
+        b.record_proposal(&p);
+        b.commit_guard.state = CommitState::PossibleCommit;
+        let saved: UniversalBrief = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        let again = Proposal { quote_revision: 2, proposal_id: "2-2".into(), ..offer(4800) };
+        assert_eq!(evaluate_proposal(&saved, &again), ProposalVerdict::QueryExistingOnly, "after a restart too");
+        assert!(!ProposalVerdict::QueryExistingOnly.to_live_json().to_string().contains("50"));
+    }
+
+    #[test]
+    fn the_recording_and_the_actions_line() {
+        let dialogue = "對方：Luigi's, we're closed now.\n接聽：(nothing)\n對方：Our hours are 11 am to 9 pm, Tuesday to Sunday.";
+        let note = recording_note(dialogue);
+        assert!(note.contains("11 am to 9 pm") && !note.contains("nothing"), "{note}");
+        assert_eq!(recording_note(""), "");
+        let long = format!("對方：{}", "อ".repeat(600));
+        assert!(recording_note(&long).graphemes(true).count() <= ITEM_MAX);
+        let b = limited();
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::Fr, Lang::De, ext("ar"), ext("th"), Lang::ZhTw] {
+            let line = actions_line(&b, lang);
+            assert!(line.contains("order") && !b.leaks(&line), "{lang:?}: {line}");
+            let only = actions_line(&UniversalBrief::default(), lang);
+            assert!(!only.is_empty() && !only.contains("{list}"), "{lang:?}: {only}");
         }
     }
 }
