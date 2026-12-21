@@ -54,12 +54,13 @@ use crate::core_pack::words::errand_cues::{ACCEPT_PHRASES, BLOCKED_CARD_PHRASES,
 use crate::locale::Lang;
 
 /// The call languages the checklist takes a call in (plan §14.0, 2026-12-21):
-/// the core nine and Italian. Arabic, Russian, Thai, Hindi, Vietnamese and
+/// the core nine. Italian, Arabic, Russian, Thai, Hindi, Vietnamese and
 /// Indonesian have their never-said words already, but too few yes words: on
-/// a stand-in call none of six bookings made read as done, every one asked the
-/// owner to read the transcript. They go on the old path until plan E5-5 adds
-/// their words; so does any other language, Cantonese included.
-const CALL_LANGS: [&str; 10] = ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "it"];
+/// a stand-in call no booking made in them read as done, every one asked the
+/// owner to read the transcript (Italian also lacks its question endings and
+/// number words). They go on the old path until plan E5-5 adds their words;
+/// so does any other language, Cantonese included.
+const CALL_LANGS: [&str; 9] = ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"];
 
 /// The checklist can read a call in `lang` (plan §8.6, §14.0): one of
 /// [CALL_LANGS], with its words in `errand_cues.json` for their yes

@@ -79,7 +79,7 @@ impl Drop for Rig {
 async fn checklist_call_words_a_language_without_them_goes_the_old_way() {
     let rig = Rig::new();
     let sims = [(1, "tr"), (2, "eg"), (3, "tw"), (4, "it")];
-    let cases = [("+902123456789", 1, "tr", false), ("+20223456789", 2, "ar", false), ("0223456789", 3, "zh-TW", true), ("+390612345678", 4, "it", true)];
+    let cases = [("+902123456789", 1, "tr", false), ("+20223456789", 2, "ar", false), ("0223456789", 3, "zh-TW", true), ("+390612345678", 4, "it", false)];
     for (i, (number, sub, speaks, kept)) in cases.into_iter().enumerate() {
         let (script, _) = script_plan(number, Some(sims[i].1), rig.rt.lang(), "886", &rig.rt.sim_languages, &rig.rt.cantonese_choice());
         assert_eq!((script.lang.code(), script.spoken), (speaks, None), "{number}: the call's language");

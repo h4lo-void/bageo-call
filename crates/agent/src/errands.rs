@@ -14386,10 +14386,10 @@ mod tests {
     /// own), and by the call's language, not the owner's.
     #[test]
     fn checklist_reads_call_only_in_a_language_with_its_words() {
-        for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "it"] {
+        for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"] {
             assert!(checklist::has_call_words(Lang::parse_any(code).unwrap()), "{code}");
         }
-        for code in ["ar", "ru", "hi", "th", "vi", "id", "tr", "nl", "pl", "sv", "ms", "fa"] {
+        for code in ["it", "ar", "ru", "hi", "th", "vi", "id", "tr", "nl", "pl", "sv", "ms", "fa"] {
             assert!(!checklist::has_call_words(Lang::parse_any(code).unwrap_or_else(|| panic!("{code}"))), "{code}");
         }
         let mut rt = RuntimeSettings::from_base(&Settings::from_env());
@@ -14399,7 +14399,7 @@ mod tests {
         assert!(checklist_reads_call(&rt, "0223456789", Some("tw")));
         assert!(checklist_reads_call(&rt, "0223456789", None), "no line picked yet: the owner's country");
         assert!(!checklist_reads_call(&rt, "+20223456789", Some("eg")), "Arabic waits for its words");
-        assert!(checklist_reads_call(&rt, "+390612345678", Some("it")));
+        assert!(!checklist_reads_call(&rt, "+390612345678", Some("it")), "Italian waits for its words");
         assert!(!checklist_reads_call(&rt, "+902123456789", Some("tr")));
         assert!(!checklist_reads_call(&rt, "+902123456789", None), "a call abroad speaks their language, not the owner's");
         let row = |speak: &str| -> std::collections::BTreeMap<String, crate::settings_store::SimLang> {
