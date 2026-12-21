@@ -37,6 +37,7 @@ The current version is 2.7.4 (module v2.7.4, app 2.7.4). Install only one of the
 ## Which phones work
 
 - Android 10 or newer, rooted with Magisk or KernelSU.
+- Install stops if the phone is older than Android 10. The phone-only edition also stops on a 32-bit phone: install the computer edition, or use a 64-bit phone.
 - Tried on a real device: Google Pixel (7, 7a, 8, 9) and the MediaTek Redmi K60 Ultra.
 - Other rooted phones have not been tested. Test one yourself. After you install, call it from another phone and talk to the AI for about 20 seconds. Bageo adjusts itself and shows the result (see [First use on a new phone](#first-use-on-a-new-phone-test-the-call-audio)).
 - Phones with a Samsung Exynos chip mostly do not work, because they have no system path that sends sound into the call.
@@ -74,6 +75,8 @@ If you do not want that, switch the phone to a [normal phone](#normal-phone-mode
 The app itself does not need root. If the root manager asks, allowing or refusing either is fine.
 
 ### Updating
+
+After it is installed, Magisk or KernelSU shows a new version when one is published. Install it there, then restart. If it will not install, the message says why.
 
 Install the new zip over the old module the same way, then restart. The mode, the connection address and the permissions are kept. An official release and a build of your own are signed differently. To switch between them, remove the module and restart first.
 

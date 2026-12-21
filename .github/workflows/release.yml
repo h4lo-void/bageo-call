@@ -210,6 +210,12 @@ jobs:
         run: |
           rustup toolchain install "$BAGEO_RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android --target armv7-linux-androideabi
           bash android/scripts/build-roothelper.sh
+      - name: Test phone module scripts
+        run: |
+          sh android/magisk/tests/test_mode_scripts.sh
+          sh android/magisk/tests/test_sms_queue.sh
+          sh android/magisk/tests/test_install_checks.sh
+          sh android/magisk/tests/test_module_update_json.sh
       - name: Build and package bridge and standalone modules
         working-directory: android
         env:
@@ -223,6 +229,15 @@ jobs:
             bash scripts/package-uplink-module.sh
             bash scripts/package-uplink-module.sh --standalone --skip-rust-build
           fi
+      - name: Write phone module update JSON
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [[ "${GITHUB_REF_NAME:-}" == *-beta* ]]; then
+            only=standalone
+          else
+            only=both
+          fi
+          bash android/scripts/write-module-update-json.sh --dist android/magisk/dist --tag "${GITHUB_REF_NAME}" --only "$only"
       - name: Check the audio helper is in the phone modules
         run: bash android/scripts/check-roothelper-in-module.sh android/magisk/dist/bageo-phone-*.zip
       - name: Check the app in each module is not debuggable
@@ -268,6 +283,13 @@ jobs:
         with:
           name: phone-module
           path: android/magisk/dist/*.zip
+      - name: Upload phone module update JSON
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-module-update-json
+          path: android/magisk/dist/*-update.json
+          if-no-files-found: error
 
   # A run by hand publishes nothing: it makes the SHA256SUMS.txt a release
   # would have, signs it like a release, and keeps both as the "checksums"

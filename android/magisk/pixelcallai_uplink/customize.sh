@@ -9,7 +9,41 @@
 #      touch /data/adb/modules/pixelcallai_uplink/disable && reboot
 #      OR touch /data/adb/modules/pixelcallai_uplink/remove && reboot
 
-ui_print "- pixelcallai_uplink: priv-app + telephony uplink permissions"
+# Which edition this zip is. Magisk and KernelSU set $API and $ARCH before this runs.
+SELF_ID=$(sed -n 's/^id=//p' "$MODPATH/module.prop" | tr -d '\r' | head -n 1)
+SELF_NAME=$(sed -n 's/^name=//p' "$MODPATH/module.prop" | tr -d '\r' | head -n 1)
+SELF_VER=$(sed -n 's/^version=//p' "$MODPATH/module.prop" | tr -d '\r' | head -n 1)
+
+# Android 10 is API 29. Older phones cannot run this module.
+SDK="${API:-}"
+if [ -z "$SDK" ]; then
+  SDK=$(getprop ro.build.version.sdk 2>/dev/null | tr -d ' \r' | head -n 1)
+fi
+case "$SDK" in
+  ''|*[!0-9]*)
+    abort "! This phone's Android version could not be read, so update to Android 10 or newer and install again."
+    ;;
+esac
+if [ "$SDK" -lt 29 ]; then
+  abort "! This phone is older than Android 10, so update it and install again."
+fi
+
+# The phone-only edition ships libbageo_agent.so for arm64-v8a only.
+# The computer edition also runs on armeabi-v7a.
+PHONE_ABI=
+case "${ARCH:-}" in
+  arm64|arm64-v8a) PHONE_ABI=arm64-v8a ;;
+  arm|armeabi-v7a|armeabi) PHONE_ABI=armeabi-v7a ;;
+  '')
+    case "$(getprop ro.product.cpu.abi 2>/dev/null | tr -d ' \r')" in
+      arm64-v8a) PHONE_ABI=arm64-v8a ;;
+      armeabi-v7a|armeabi) PHONE_ABI=armeabi-v7a ;;
+    esac
+    ;;
+esac
+if [ "$SELF_ID" = "bageo_ai_call_agent" ] && [ "$PHONE_ABI" != "arm64-v8a" ]; then
+  abort "! This edition only runs on a 64-bit phone, so install Bageo Uplink (for a computer) instead."
+fi
 
 if pm path com.pixelcallai.streamer 2>/dev/null | grep -q '^package:/data/app/'; then
   ui_print "! FATAL: user-installed com.pixelcallai.streamer detected"
@@ -96,10 +130,11 @@ fi
 # pixelcallai_uplink (computer-linked) and bageo_ai_call_agent (phone-only)
 # install the same app. Keep only the module being installed: the other one
 # is removed at the next reboot.
-SELF_ID=$(sed -n 's/^id=//p' "$MODPATH/module.prop" | tr -d '\r' | head -n 1)
 for OTHER in pixelcallai_uplink bageo_ai_call_agent; do
   [ "$OTHER" = "$SELF_ID" ] && continue
   [ -d "/data/adb/modules/$OTHER" ] || continue
   touch "/data/adb/modules/$OTHER/remove"
   ui_print "- replacing $OTHER: removed at the next reboot"
 done
+
+ui_print "- Installed ${SELF_NAME} ${SELF_VER}"
