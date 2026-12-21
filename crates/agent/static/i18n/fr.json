@@ -179,6 +179,7 @@
     "d_tr_get": "Télécharger",
     "d_tr_busy": "Traduction…",
     "d_tr_fail": "Traduction impossible. Téléchargez la traduction hors ligne ou réessayez.",
+    "d_tr_nosvc": "Lisez cet appel tel quel, ou traduisez-le sur le téléphone.",
     "d_copy_dlg": "Copier la conversation",
     "d_follow_now": "Revenir à la phrase en cours",
     "d_line_play": "Écouter à partir de cette phrase",

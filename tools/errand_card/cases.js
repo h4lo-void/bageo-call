@@ -79,6 +79,7 @@
     else if ($("erErr")) { $("erErr").textContent = ""; $("erErr").hidden = true; }
     T.pre = null;
     T.post = null;
+    T.tr = null;
     await sleep(800);
     T.calls.length = 0;
   }
@@ -898,6 +899,112 @@
     check("relang long private: OK still off after the unlock", !(erPre && erPre.waiting) && $("erPrePop").open && $("erPrePop_id_number").value.length === 85 && $("erPrePopOk").disabled && note && !note.hidden, {
       waiting: erPre && erPre.waiting, open: $("erPrePop").open, len: $("erPrePop_id_number").value.length, okDis: $("erPrePopOk").disabled, noteHidden: note && note.hidden,
     });
+  });
+
+  // A model error is remembered by code, so a language change still clears it when the check succeeds.
+  await run("lang switch clears model error", async () => {
+    await reset();
+    T.pre = () => ({ status: 503, data: { ok: false, error: "model_unreachable", code: "model_unreachable" } });
+    input("erTo", "000001");
+    input("erTask", "Book a table");
+    await sleep(900);
+    check("lang switch: code recorded", $("erErr").dataset.code === "model_unreachable" && $("erErr").textContent === t("er_err_model_unreachable"), $("erErr").dataset.code);
+    const before = $("erErr").textContent;
+    setLang("zh-TW");
+    await sleep(40);
+    check("lang switch: code stays, words follow the language", $("erErr").dataset.code === "model_unreachable" && $("erErr").textContent === t("er_err_model_unreachable") && $("erErr").textContent !== before, $("erErr").textContent);
+    T.pre = () => ok({ ok: true, kind: "booking", type: "restaurant", note: "", remind: false, missing: [], optional: [] });
+    input("erTask", "Ask what time they open");
+    await sleep(900);
+    check("lang switch: a later check clears the code", $("erErr").textContent === "" && !$("erErr").dataset.code, $("erErr").dataset.code);
+  });
+
+  // The computer page sends the picked phone and SIM with the check, including when the language changes.
+  await run("preflight sends line", async () => {
+    if (!callsLine()) { skip("preflight sends line", "computer line list only"); return; }
+    await reset();
+    setConsoleLines([{ serial: "synth-line", sub: 7, num: "+15555550107" }]);
+    $("erPhone").value = "synth-line:7";
+    T.pre = () => ok({ ok: true, kind: "ask", type: "", missing: [], optional: [], remind: false });
+    input("erTo", "000001");
+    input("erTask", "Ask the hours");
+    await sleep(900);
+    const typed = pres()[pres().length - 1];
+    check("preflight line: typing sends serial and sub_id", typed && typed.serial === "synth-line" && typed.sub_id === 7 && !("answers" in typed), typed);
+    const n = pres().length;
+    $("erForm").requestSubmit();
+    await sleep(40);
+    const sent = pres()[pres().length - 1];
+    check("preflight line: the button sends them too", pres().length === n + 1 && sent && sent.serial === "synth-line" && sent.sub_id === 7, sent);
+    await reset();
+    setConsoleLines([{ serial: "synth-line", sub: 7, num: "+15555550107" }]);
+    $("erPhone").value = "synth-line:7";
+    await start("000001", "Book a table", (req) => ok(card(req.spec || "restaurant.book", { sure: !!req.spec, missing: [NAME] })));
+    setLang("zh-TW");
+    await sleep(50);
+    const again = pres()[pres().length - 1];
+    check("preflight line: a language change keeps them", again && again.serial === "synth-line" && again.sub_id === 7 && again.lang === "zh-TW" && again.spec === "restaurant.book", again);
+    await reset();
+    setConsoleLines([{ serial: "synth-bare", sub: -1, num: "" }]);
+    $("erPhone").value = "synth-bare";
+    T.pre = () => ok({ ok: true, kind: "ask", type: "", missing: [], optional: [], remind: false });
+    input("erTo", "000001");
+    input("erTask", "Ask the hours");
+    await sleep(900);
+    const bare = pres()[pres().length - 1];
+    check("preflight line: a phone without a SIM sends serial only", bare && bare.serial === "synth-bare" && !("sub_id" in bare), bare);
+    $("erPhone").value = "";
+    input("erTask", "Ask the hours again");
+    await sleep(900);
+    const auto = pres()[pres().length - 1];
+    check("preflight line: auto sends neither", auto && !("serial" in auto) && !("sub_id" in auto), auto);
+  });
+
+  // An errand call is not translated by the service (409). Say so once, and do not keep asking.
+  await run("errand translation stops", async () => {
+    if (typeof liveTranslate !== "function" || typeof translateRest !== "function") {
+      skip("errand translation stops", "phone page translation only");
+      return;
+    }
+    await reset();
+    if ($("toast")) $("toast").textContent = "";
+    const gone = { status: 409, data: { ok: false, code: "errand_no_service", error: "an errand call is not sent to the translation service; translate it on the device" } };
+    T.tr = () => gone;
+    const trPosts = () => T.calls.filter((c) => c[0] === "translate" && c[1] === "POST");
+    showTr = true;
+    detail.id = "synth-live";
+    detail.call = { id: "synth-live", status: "active", caller_id: "000001", started_at: "2026-01-01T00:00:00Z" };
+    Object.assign(liveTx, { id: "synth-live", dialogue: "對方：Hello.", lang: "en", tr: new Map(), asked: new Set(), need: [], busy: false, noSvc: false, lastSvc: 0 });
+    await liveTranslate();
+    const first = trPosts().length;
+    liveTx.dialogue = "對方：Hello.\n對方：Again.";
+    await liveTranslate();
+    check("errand live: one cloud request, then stop", first === 1 && trPosts().length === 1 && liveTx.noSvc === true, trPosts());
+    check("errand live: says to read it, not that translation failed", !$("dTrPack").hidden && $("dTrPackT").textContent === t("d_tr_nosvc") && $("toast").textContent !== t("d_tr_fail"), $("dTrPackT").textContent);
+    T.calls.length = 0;
+    detail.id = "synth-done";
+    detail.call = { id: "synth-done", status: "ended", caller_id: "000001", started_at: "2026-01-01T00:00:00Z" };
+    detail.notes = { dialogue: "對方：Hello.", dialogue_translations: [] };
+    detail.trAsk = { id: "synth-done", lines: [{ i: 0, text: "Hello." }], lang: "en" };
+    detail.trNoSvc = "";
+    showTr = false;
+    await translateRest("synth-done");
+    const after = trPosts().length;
+    detail.trAsk = { id: "synth-done", lines: [{ i: 0, text: "Hello." }], lang: "en" };
+    await translateRest("synth-done");
+    check("errand done: one cloud request, then stop", after === 1 && trPosts().length === 1 && detail.trNoSvc === "synth-done", trPosts());
+    check("errand done: no retry message", $("toast").textContent !== t("d_tr_fail") && $("dTrPackT").textContent === t("d_tr_nosvc"), [$("toast").textContent, $("dTrPackT").textContent]);
+    clearTimeout(liveTx.timer);
+    liveTx.busy = false;
+    liveTx.noSvc = false;
+    liveTx.id = "";
+    detail.trNoSvc = "";
+    detail.id = null;
+    detail.call = null;
+    detail.notes = undefined;
+    detail.trAsk = null;
+    showTr = false;
+    if ($("dTrPack")) $("dTrPack").hidden = true;
   });
 
   // The form changed after the card came up: the card goes, the next press checks again.
