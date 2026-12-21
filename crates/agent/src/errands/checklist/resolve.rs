@@ -3,15 +3,15 @@
 
 //! Which checklist spec an errand is, before it dials.
 //!
-//! The literal read ([kind_of]) and the small model run side by side: the
-//! literal read does not wait for the model. Account and complaint words win
-//! over the model. When the two disagree, or the action would move a booking
-//! already made (`cancel`, `reschedule`), [KindGuess::sure] is false so the
-//! owner confirms it on the card. When they agree, the model's code is the
-//! one kept. A timeout, an offline model, or a code that is not on the open
-//! list falls back to the literal read, and only when that spec is itself on
-//! the open list. Still nothing: [KindGuess::spec] is
-//! [None] and the caller keeps the old path.
+//! The small model picks from the open list. Account and complaint words win
+//! over the model and are not sent to it. [KindGuess::sure] is the model's
+//! result alone: cancel and reschedule are never sure, so the owner confirms
+//! those on the card. A code that is not on the open list, or an answer that
+//! names none, is no guess and the caller keeps the old path. A timeout, a
+//! refused connection, an HTTP error, or a body that cannot be read is
+//! [KindRead::Unreachable]: the caller tells the owner, and does not guess,
+//! create, or dial. The literal read ([kind_of]) is not a fallback. An empty
+//! open list does not call the model.
 
 use std::time::Duration;
 
@@ -25,12 +25,21 @@ use crate::preflight::has_word;
 
 use super::{enabled, spec, SpecId};
 
-/// A guessed spec. `sure` is false when the owner should confirm the kind
-/// on the card (the two reads disagreed, or the action moves a booking).
+/// A guessed spec. `sure` is the model's result: false when the action would
+/// move a booking already made (`cancel`, `reschedule`), so the owner confirms
+/// it on the card. True when the model picked another kind on the open list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KindGuess {
     pub spec: Option<SpecId>,
     pub sure: bool,
+}
+
+/// The kind read before dialing. [KindRead::Unreachable] is not a guess: the
+/// model could not be asked, and the caller must say so instead of the old path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KindRead {
+    Guess(KindGuess),
+    Unreachable,
 }
 
 /// The literal read. Place first ([PLACE_WORDS], then a restaurant named in
@@ -74,10 +83,12 @@ pub fn open_codes(setting: &str) -> Vec<String> {
         .collect()
 }
 
-/// Literal read and the small model, started so the literal read is already
-/// done before the model is awaited. `limit` is the model's budget
-/// ([crate::preflight::MODEL_TIMEOUT] on the real path). An empty open list
-/// does not call the model: nothing is guessed, the old path stands.
+/// The small model, within `limit` ([crate::preflight::MODEL_TIMEOUT] on the
+/// real path). An empty open list, or account and complaint words, does not
+/// call the model: nothing is guessed, the old path stands. An empty key, a
+/// timeout, a refused connection, an HTTP error, or a body that cannot be
+/// read is [KindRead::Unreachable]. A readable answer that names no open spec
+/// is no guess.
 #[allow(clippy::too_many_arguments)]
 pub async fn kind_alongside(
     http: &reqwest::Client,
@@ -88,37 +99,31 @@ pub async fn kind_alongside(
     lang: Lang,
     setting: &str,
     limit: Duration,
-) -> KindGuess {
-    let literal = kind_of(task, lang);
+) -> KindRead {
     let specs = open_codes(setting);
-    // Account and complaint words: the old path, and no request to the model either.
+    // Account and complaint words, or nothing open: the old path, and no request.
     if specs.is_empty() || forbidden(task) {
-        return none();
+        return KindRead::Guess(none());
+    }
+    if key.trim().is_empty() {
+        return KindRead::Unreachable;
     }
     let refs: Vec<&str> = specs.iter().map(String::as_str).collect();
     let local = crate::preflight::local_with(task, known);
-    let code = crate::preflight::model_spec_code(http, base, key, task, &local, known, lang, &refs, limit).await;
-    let model = code.as_deref().and_then(|c| in_list(c, &refs));
-    decide(literal, model, task, &refs)
+    match crate::preflight::model_spec_code(http, base, key, task, &local, known, lang, &refs, limit).await {
+        crate::preflight::SpecRead::Unreachable => KindRead::Unreachable,
+        crate::preflight::SpecRead::Answered(code) => {
+            let model = code.as_deref().and_then(|c| in_list(c, &refs));
+            KindRead::Guess(from_model(model))
+        }
+    }
 }
 
-fn decide(literal: KindGuess, model: Option<SpecId>, task: &str, allowed: &[&str]) -> KindGuess {
-    if forbidden(task) {
-        return none();
-    }
+/// The model's pick. Sure unless it would move a booking already made.
+fn from_model(model: Option<SpecId>) -> KindGuess {
     match model {
-        Some(picked) => {
-            let same = literal.spec.is_some_and(|s| s.place == picked.place && s.action == picked.action);
-            KindGuess { spec: Some(picked), sure: same && !moves_booking(picked.action) }
-        }
-        None => {
-            // No usable model answer. The literal read is kept only when that
-            // spec is on the open list; otherwise the old path stands.
-            let Some(spec) = literal.spec.and_then(|s| in_list(&format!("{}.{}", s.place, s.action), allowed)) else {
-                return none();
-            };
-            KindGuess { spec: Some(spec), sure: literal.sure && !moves_booking(spec.action) }
-        }
+        Some(picked) => KindGuess { spec: Some(picked), sure: !moves_booking(picked.action) },
+        None => none(),
     }
 }
 
@@ -493,65 +498,63 @@ mod tests {
         (base, seen)
     }
 
-    async fn ask(task: &str, status: u16, delay_ms: u64, answer: &str, limit: Duration) -> KindGuess {
+    async fn ask(task: &str, status: u16, delay_ms: u64, answer: &str, limit: Duration) -> KindRead {
         let (base, _) = stand_in(status, delay_ms, gemini(answer)).await;
         kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, limit).await
     }
 
+    fn guessed(read: KindRead) -> KindGuess {
+        match read {
+            KindRead::Guess(g) => g,
+            KindRead::Unreachable => panic!("the model could not be reached"),
+        }
+    }
+
     #[tokio::test]
     async fn checklist_kind_of_model_agrees_and_disagrees() {
-        let agreed = ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await;
+        let agreed = guessed(ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await);
         assert_eq!(pair(agreed), Some(("restaurant", "book")));
-        assert!(agreed.sure, "the two reads agree, and it is not a move");
-        let split = ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"restaurant.ask"}"#, Duration::from_secs(2)).await;
-        assert_eq!(pair(split), Some(("restaurant", "ask")), "the model wins, the owner confirms");
-        assert!(!split.sure);
+        assert!(agreed.sure, "the model picked a booking, so it is sure");
+        let split = guessed(ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"restaurant.ask"}"#, Duration::from_secs(2)).await);
+        assert_eq!(pair(split), Some(("restaurant", "ask")), "the model wins");
+        assert!(split.sure, "sure follows the model, not whether the literal read agreed");
     }
 
     #[tokio::test]
     async fn checklist_kind_of_forbidden_overrides_the_model() {
-        let g = ask("我要投訴這家餐廳", 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await;
+        let g = guessed(ask("我要投訴這家餐廳", 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await);
         assert_eq!(g.spec, None);
         assert!(!g.sure);
     }
 
     #[tokio::test]
     async fn checklist_kind_of_cancel_is_not_sure() {
-        let g = ask("取消餐廳的訂位", 200, 5, r#"{"spec":"restaurant.cancel"}"#, Duration::from_secs(2)).await;
+        let g = guessed(ask("取消餐廳的訂位", 200, 5, r#"{"spec":"restaurant.cancel"}"#, Duration::from_secs(2)).await);
         assert_eq!(pair(g), Some(("restaurant", "cancel")));
         assert!(!g.sure);
-        let moved = ask("餐廳訂位改到下週三", 200, 5, r#"{"spec":"restaurant.reschedule"}"#, Duration::from_secs(2)).await;
+        let moved = guessed(ask("餐廳訂位改到下週三", 200, 5, r#"{"spec":"restaurant.reschedule"}"#, Duration::from_secs(2)).await);
         assert_eq!(pair(moved), Some(("restaurant", "reschedule")));
         assert!(!moved.sure);
     }
 
+    /// A readable answer that names nothing on the open list is the old path,
+    /// not a guess and not an error. A timeout does not keep the literal read.
     #[tokio::test]
-    async fn checklist_kind_of_model_miss_timeout_and_offline_use_the_literal_read() {
-        let missed = ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"clinic.book"}"#, Duration::from_secs(2)).await;
-        assert_eq!(pair(missed), Some(("restaurant", "book")), "a code off the list is not a guess");
-        let unknown = ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"nope"}"#, Duration::from_secs(2)).await;
-        assert_eq!(pair(unknown), Some(("restaurant", "book")));
+    async fn checklist_kind_of_a_miss_is_the_old_path_and_a_timeout_is_unreachable() {
+        let missed = guessed(ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"clinic.book"}"#, Duration::from_secs(2)).await);
+        assert_eq!(missed.spec, None, "a code off the list is not a guess");
+        let unknown = guessed(ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":"nope"}"#, Duration::from_secs(2)).await);
+        assert_eq!(unknown.spec, None);
+        let empty = guessed(ask("幫我訂餐廳，明晚七點", 200, 5, r#"{"spec":""}"#, Duration::from_secs(2)).await);
+        assert_eq!(empty.spec, None, "a readable empty spec is not a guess");
 
         // The model answers after 5 s; the budget is 80 ms. Done well before
         // that answer is the point, not a tight wall-clock figure (a loaded
         // machine once took 504 ms here).
         let t0 = Instant::now();
         let late = ask("幫我訂餐廳，明晚七點", 200, 5_000, r#"{"spec":"restaurant.ask"}"#, Duration::from_millis(80)).await;
-        assert_eq!(pair(late), Some(("restaurant", "book")));
-        assert!(t0.elapsed() < Duration::from_millis(3_000), "the literal read waited for the model: {} ms", t0.elapsed().as_millis());
-
-        let offline = kind_alongside(
-            &reqwest::Client::new(),
-            "http://127.0.0.1:1",
-            "test-key",
-            "幫我訂餐廳，明晚七點",
-            &crate::preflight::Known::default(),
-            Lang::ZhTw,
-            OPEN,
-            Duration::from_secs(2),
-        )
-        .await;
-        assert_eq!(pair(offline), Some(("restaurant", "book")));
+        assert_eq!(late, KindRead::Unreachable);
+        assert!(t0.elapsed() < Duration::from_millis(3_000), "waited past the budget: {} ms", t0.elapsed().as_millis());
     }
 
     #[tokio::test]
@@ -695,7 +698,7 @@ mod tests {
     #[tokio::test]
     async fn checklist_kind_of_account_and_complaint_variants_override_the_model() {
         for task in ["Check my balance", "Transfer money to my account", "Freeze my card", "I'd like to complain about the restaurant", "I have a complaint about the restaurant", "meu saldo", "銀行にお金を振り込んで"] {
-            let g = ask(task, 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await;
+            let g = guessed(ask(task, 200, 5, r#"{"spec":"restaurant.book"}"#, Duration::from_secs(2)).await);
             assert_eq!(g.spec, None, "{task}");
             assert!(!g.sure, "{task}");
         }
@@ -756,14 +759,14 @@ mod tests {
             assert!(forbidden(task), "{task}");
             let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
             let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
-            assert_eq!(g.spec, None, "{task}");
+            assert_eq!(g, KindRead::Guess(none()), "{task}");
             assert!(seen.lock().unwrap().is_empty(), "{task}: the model was asked");
         }
         // The control: a booking at a restaurant still reads, and is still sent.
         assert!(!forbidden("Book a table at the restaurant"));
         let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
         let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", "Book a table at the restaurant", &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
-        assert_eq!(pair(g), Some(("restaurant", "book")));
+        assert_eq!(pair(guessed(g)), Some(("restaurant", "book")));
         assert!(!seen.lock().unwrap().is_empty());
     }
 
@@ -805,14 +808,126 @@ mod tests {
         assert!(clashes(id("restaurant", "ask"), "Book a table at the restaurant tomorrow"));
     }
 
+    /// A readable answer off the open list is the old path. A late answer is not
+    /// filled in from the words.
     #[tokio::test]
-    async fn checklist_kind_of_literal_fallback_stays_on_the_open_list() {
+    async fn checklist_kind_of_an_answer_off_the_list_is_no_guess() {
         let only = "restaurant.book";
         let (base, _) = stand_in(200, 5, gemini(r#"{"spec":"clinic.book"}"#)).await;
         let off = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_secs(2)).await;
-        assert_eq!(off.spec, None, "clinic.book is not on the open list");
+        assert_eq!(off, KindRead::Guess(none()), "clinic.book is not on the open list");
         let (base, _) = stand_in(200, 800, gemini(r#"{"spec":"restaurant.book"}"#)).await;
         let late = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_millis(80)).await;
-        assert_eq!(late.spec, None, "a late model does not keep a spec off the list");
+        assert_eq!(late, KindRead::Unreachable, "a late model is not a guess");
+    }
+
+    /// Timeout, HTTP 500, a dropped connection, and a body that cannot be read
+    /// are the same failure: not a guess, and not the literal read.
+    #[tokio::test]
+    async fn checklist_kind_of_an_unreachable_model_is_not_a_guess() {
+        let task = "幫我訂餐廳，明晚七點";
+        let http = reqwest::Client::new();
+        let known = crate::preflight::Known::default();
+        let offline = kind_alongside(&http, "http://127.0.0.1:1", "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_millis(400)).await;
+        assert_eq!(offline, KindRead::Unreachable);
+        let refused = ask(task, 500, 5, "no", Duration::from_secs(2)).await;
+        assert_eq!(refused, KindRead::Unreachable);
+        let garbage = ask(task, 200, 5, "not json at all", Duration::from_secs(2)).await;
+        assert_eq!(garbage, KindRead::Unreachable, "a body that cannot be read is not a miss");
+        let (raw, _) = stand_in(200, 5, "<<<not-json>>>".into()).await;
+        let raw_read = kind_alongside(&http, &raw, "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        assert_eq!(raw_read, KindRead::Unreachable, "a garbled HTTP body is not a miss");
+        let (base, _) = drop_after_request().await;
+        let dropped = kind_alongside(&http, &base, "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        assert_eq!(dropped, KindRead::Unreachable);
+        let no_key = kind_alongside(&http, "http://127.0.0.1:1", "  ", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        assert_eq!(no_key, KindRead::Unreachable, "nothing to call");
+    }
+
+    /// One failed attempt is tried again inside the same budget.
+    #[tokio::test]
+    async fn checklist_kind_of_retries_once_inside_the_budget() {
+        let (base, hits) = fail_then(500, gemini(r#"{"spec":"restaurant.book"}"#)).await;
+        let g = kind_alongside(
+            &reqwest::Client::new(),
+            &base,
+            "test-key",
+            "幫我訂餐廳，明晚七點",
+            &crate::preflight::Known::default(),
+            Lang::ZhTw,
+            OPEN,
+            Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(pair(guessed(g)), Some(("restaurant", "book")));
+        assert!(guessed(g).sure);
+        assert_eq!(*hits.lock().unwrap(), 2, "one retry");
+    }
+
+    /// The flag off, or no open spec, does not call the model.
+    #[tokio::test]
+    async fn checklist_kind_of_a_closed_setting_does_not_call_the_model() {
+        let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
+        let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", "幫我訂餐廳，明晚七點", &crate::preflight::Known::default(), Lang::ZhTw, "off", Duration::from_secs(2)).await;
+        assert_eq!(g, KindRead::Guess(none()));
+        assert!(seen.lock().unwrap().is_empty(), "the model was asked");
+    }
+
+    /// Accepts one request and closes without an answer.
+    async fn drop_after_request() -> (String, Arc<Mutex<String>>) {
+        let seen = Arc::new(Mutex::new(String::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen_task = Arc::clone(&seen);
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if let Ok(mut slot) = seen_task.lock() {
+                    *slot = String::from_utf8_lossy(&buf[..n]).into_owned();
+                }
+                let _ = sock.shutdown().await;
+            }
+        });
+        (base, seen)
+    }
+
+    /// The first request is an HTTP error; the second is `body`.
+    async fn fail_then(status: u16, body: String) -> (String, Arc<Mutex<u32>>) {
+        let hits = Arc::new(Mutex::new(0u32));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits_task = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let body = body.clone();
+                let hits_task = Arc::clone(&hits_task);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    let n = {
+                        let mut slot = hits_task.lock().unwrap();
+                        *slot += 1;
+                        *slot
+                    };
+                    let (code, payload) = if n == 1 { (status, "no".to_string()) } else { (200, body) };
+                    let resp = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (base, hits)
     }
 }

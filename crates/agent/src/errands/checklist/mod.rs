@@ -40,5 +40,5 @@ pub use prompt::{
     ask_item_property, before_bye, extra_answers, item_words, note_item_declaration, note_item_response, prompt_block, status_note, tool_items, without_note_item, ScriptCtx, ToolItems, NOTE_EVENTS, NOTE_ITEM,
 };
 #[allow(unused_imports)]
-pub use resolve::{clashes, forbidden, kind_alongside, kind_of, open_codes, KindGuess};
+pub use resolve::{clashes, forbidden, kind_alongside, kind_of, open_codes, KindGuess, KindRead};
 pub use state::{terms_complete, Checklist};

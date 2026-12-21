@@ -2016,28 +2016,18 @@ fn month_len(lower_rest: &str) -> Option<usize> {
     best
 }
 
-/// The `spec` code in a generateContent body, if the model wrote one.
-pub(crate) fn spec_code_of(body: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(body.trim()).ok()?;
-    let text: String = v
-        .pointer("/candidates/0/content/parts")?
-        .as_array()?
-        .iter()
-        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
-        .filter_map(|p| p.get("text").and_then(Value::as_str))
-        .collect();
-    let (start, end) = (text.find('{')?, text.rfind('}')?);
-    if end <= start {
-        return None;
-    }
-    let answer: Value = serde_json::from_str(&text[start..=end]).ok()?;
-    let spec = answer.get("spec")?.as_str()?.trim();
-    if spec.is_empty() { None } else { Some(spec.to_string()) }
+/// What one generateContent call for a spec code came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SpecRead {
+    /// The service answered. [None]: it named no spec (empty, missing, or not a string).
+    Answered(Option<String>),
+    /// Timeout, a refused connection, an HTTP error, or a body that could not be read.
+    Unreachable,
 }
 
-/// The spec code from one generateContent call, or [None] on timeout, a
-/// refused connection, or an answer that does not name one. `specs` empty:
-/// no call. The literal read does not wait on this.
+/// The spec code from one generateContent call. `specs` empty: no call, [SpecRead::Answered]
+/// with no code. An empty key is [SpecRead::Unreachable] (nothing to call). One failed
+/// attempt is tried again once, only with the time still left in `limit`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn model_spec_code(
     http: &Client,
@@ -2049,19 +2039,236 @@ pub(crate) async fn model_spec_code(
     lang: Lang,
     specs: &[&str],
     limit: Duration,
-) -> Option<String> {
-    if specs.is_empty() || key.trim().is_empty() {
-        return None;
+) -> SpecRead {
+    if specs.is_empty() {
+        return SpecRead::Answered(None);
     }
+    if key.trim().is_empty() {
+        return SpecRead::Unreachable;
+    }
+    let deadline = Instant::now() + limit;
+    let first = ask_spec_once(http, base, key, task, l, known, lang, specs, limit).await;
+    if matches!(first, SpecRead::Answered(_)) {
+        return first;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left < Duration::from_millis(20) {
+        return SpecRead::Unreachable;
+    }
+    ask_spec_once(http, base, key, task, l, known, lang, specs, left).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ask_spec_once(
+    http: &Client,
+    base: &str,
+    key: &str,
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> SpecRead {
     let call = async {
         let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-        let resp = http.post(&url).header("x-goog-api-key", key).json(&request_body_for(task, l, known, lang, specs)).send().await.ok()?;
+        let resp = match http.post(&url).header("x-goog-api-key", key).json(&request_body_for(task, l, known, lang, specs)).send().await {
+            Ok(resp) => resp,
+            Err(_) => return SpecRead::Unreachable,
+        };
         if !resp.status().is_success() {
-            return None;
+            return SpecRead::Unreachable;
         }
-        spec_code_of(&resp.text().await.ok()?)
+        match resp.text().await {
+            Ok(body) => spec_body_read(&body),
+            Err(_) => SpecRead::Unreachable,
+        }
     };
-    tokio::time::timeout(limit, call).await.ok().flatten()
+    match tokio::time::timeout(limit, call).await {
+        Ok(read) => read,
+        Err(_) => SpecRead::Unreachable,
+    }
+}
+
+/// A readable answer names a spec or names none. A body that is not that shape cannot be read.
+fn spec_body_read(body: &str) -> SpecRead {
+    let Ok(v) = serde_json::from_str::<Value>(body.trim()) else {
+        return SpecRead::Unreachable;
+    };
+    let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(Value::as_array) else {
+        return SpecRead::Unreachable;
+    };
+    let text: String = parts
+        .iter()
+        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect();
+    if text.trim().is_empty() {
+        return SpecRead::Unreachable;
+    }
+    let Some(start) = text.find('{') else {
+        return SpecRead::Unreachable;
+    };
+    let Some(end) = text.rfind('}') else {
+        return SpecRead::Unreachable;
+    };
+    if end <= start {
+        return SpecRead::Unreachable;
+    }
+    let Ok(answer) = serde_json::from_str::<Value>(&text[start..=end]) else {
+        return SpecRead::Unreachable;
+    };
+    match answer.get("spec").and_then(Value::as_str).map(str::trim) {
+        Some(spec) if !spec.is_empty() => SpecRead::Answered(Some(spec.to_string())),
+        _ => SpecRead::Answered(None),
+    }
+}
+
+/// The address kind classification uses. Tests may stand in for it; production is [GEMINI_BASE].
+pub(crate) fn model_base() -> String {
+    #[cfg(test)]
+    {
+        if let Ok(base) = MODEL_BASE_OVERRIDE.try_with(|s| s.clone()) {
+            if !base.is_empty() {
+                return base;
+            }
+        }
+        echo_kind_base()
+    }
+    #[cfg(not(test))]
+    {
+        GEMINI_BASE.to_string()
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static MODEL_BASE_OVERRIDE: String;
+}
+
+/// Run `fut` with [model_base] pointing at `base` (tests).
+#[cfg(test)]
+pub(crate) async fn with_model_base<T>(base: &str, fut: impl std::future::Future<Output = T>) -> T {
+    MODEL_BASE_OVERRIDE.scope(base.to_string(), fut).await
+}
+
+/// A stand-in that names the spec the words name, when that code is in the request.
+/// Tests use it so a kind read does not need a real model or a literal fallback.
+#[cfg(test)]
+pub(crate) fn echo_kind_base() -> String {
+    static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else { return };
+                    tokio::spawn(async move { echo_kind_answer(&mut sock).await });
+                }
+            });
+        });
+        rx.recv().unwrap()
+    })
+    .clone()
+}
+
+#[cfg(test)]
+async fn echo_kind_answer(sock: &mut tokio::net::TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut header_at = None;
+    let mut need = 0usize;
+    loop {
+        let n = sock.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if header_at.is_none() {
+            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                need = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                header_at = Some(p + 4);
+            }
+        }
+        if header_at.is_some_and(|at| buf.len() >= at + need) {
+            break;
+        }
+    }
+    let at = header_at.unwrap_or(0);
+    let raw = String::from_utf8_lossy(&buf[at..]).into_owned();
+    let text = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v["contents"][0]["parts"][0]["text"].as_str().map(str::to_string)).unwrap_or_default();
+    let task = text.strip_prefix("Request:\n").and_then(|s| s.split("\n\n").next()).unwrap_or(text.as_str());
+    let guess = crate::errands::checklist::kind_of(task, Lang::En);
+    let code = guess.spec.map(|s| format!("{}.{}", s.place, s.action)).filter(|c| text.contains(c.as_str())).unwrap_or_default();
+    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": serde_json::json!({"spec": code}).to_string()}]}}]}).to_string();
+    let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+    let _ = sock.write_all(resp.as_bytes()).await;
+    let _ = sock.shutdown().await;
+}
+
+/// A local generateContent stand-in. `hang` never answers. `500` is HTTP 500.
+/// `drop` closes after the request. `garbage` is HTTP 200 that is not JSON.
+/// Anything else is a readable answer whose `spec` is that string (empty: none).
+#[cfg(test)]
+pub(crate) async fn failing_model(mode: &str) -> String {
+    let mode = mode.to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let mode = mode.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let mut header_at = None;
+                let mut need = 0usize;
+                loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_at.is_none() {
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                            need = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                            header_at = Some(p + 4);
+                        }
+                    }
+                    if header_at.is_some_and(|at| buf.len() >= at + need) {
+                        break;
+                    }
+                }
+                if mode == "hang" {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    return;
+                }
+                if mode == "drop" {
+                    let _ = sock.shutdown().await;
+                    return;
+                }
+                let (status, payload) = if mode == "500" {
+                    (500u16, "no".to_string())
+                } else if mode == "garbage" {
+                    (200, "<<<not-json>>>".to_string())
+                } else {
+                    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": format!(r#"{{"spec":"{mode}"}}"#)}]}}]}).to_string();
+                    (200, answer)
+                };
+                let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    base
 }
 
 /// One clean line of at most [LOCAL_NOTE_MAX_CHARS] characters.

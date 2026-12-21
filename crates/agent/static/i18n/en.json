@@ -1785,6 +1785,7 @@
     "er_pre_ref": "Booking number",
     "er_pre_orig": "Original time",
     "er_err_bad_spec": "This kind isn't available. Pick another, or rewrite it.",
+    "er_err_model_unreachable": "The AI model can't be reached right now. Try again in a moment.",
     "er_err_spec_mismatch": "That doesn't match what you picked. Pick again.",
     "er_err_need_reference": "To cancel or change the time, add the booking number or the original time.",
     "er_err_need_ampm": "Pick a time first.",

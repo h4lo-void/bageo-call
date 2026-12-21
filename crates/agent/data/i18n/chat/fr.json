@@ -19,6 +19,7 @@
     "ck_list_open": "Il manque : {1}",
     "ck_private_not_taken": "Le chat ne garde pas ceci : {1}. Ajoutez-le dans la console ou l'application mobile.",
     "ck_bad_spec": "Ce type d'appel n'est pas encore disponible. Dites-le encore avec vos mots.",
+    "ck_model_unreachable": "Le modèle d'IA est injoignable pour le moment. Réessayez plus tard.",
     "ck_need_reference": "Pour annuler ou changer l'heure, ajoutez le numéro de réservation ou l'heure d'origine, puis renvoyez.",
     "ck_spec_mismatch": "Cela ne correspond pas au type choisi. Dites encore ce qu'il faut faire.",
     "closed": "Délai dépassé ; l'IA a continué.",

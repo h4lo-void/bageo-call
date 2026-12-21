@@ -227,14 +227,16 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | `spec` | 可空 | `place.action`，例如 `restaurant.book`。隐藏设定 `errand_checklist` 没开任何种类时不读这个字段，照原本的代打。`null` 或空字符串视同没带；前后空白先去掉，再算长度。不是字符串、去掉空白后超过 64 字、或不是已知种类回 `bad_spec`。投诉或账户类（含销户、重置密码）的交办不建清单，照原本的代打，不回错。交办明确写了别的店家类别或别的动作（例如选 `clinic.book` 却写“帮我订餐厅”，选 `restaurant.book` 却写“帮我问营业时间”）回 `spec_mismatch`；交办没有动作字眼、或同时有两种动作时，照这个字段。取消或改期没有原单号（`reference_no`、`booking_ref`）或明确标成原本订的时间（例如“原本订明晚七点”“was booked for 7pm”“7時に予約していた”）回 `need_reference`；只有新时间、或“原本想订”不算。答案里的原时间要读得出日期或时间、单号要像单号，`unknown` 这类不算。没带这个字段、由交办自动判断出的改期或取消没有原约时不回错，照原本的代打。 |
 | `follow_up_of` | 可空 | 接上一笔再打。找不到回 `not_found`。 |
 
-其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`。紧急电话、短码、加值付费号码不拨。
+其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`、`model_unreachable`。紧急电话、短码、加值付费号码不拨。
+
+判断种类时连不到模型（超时、离线、回应读不出来）回 `model_unreachable`（HTTP 503）：不建立代打、不拨号，请稍后再试。模型有回应但选不到开放清单上的种类，或交办是账户、投诉，仍照原本的代打。清单没开时不调用模型。
 
 有 `checklist` 时：
 
 | 字段 | 意思 |
 |---|---|
 | `spec` | `place.action`，例如 `restaurant.book`。 |
-| `sure` | 两种判断不一致，或这一动会改到既有预约时为 `false`，请主人确认种类。 |
+| `sure` | 取消或改期为 `false`，请主人确认种类。模型选到开放清单上的其他种类为 `true`。 |
 | `label` | 主人语言的种类，例如 `餐厅・订位`。 |
 | `choices` | 可改的 `{spec, label}`。 |
 | `confirm` | 对方要接受的项目标签。 |

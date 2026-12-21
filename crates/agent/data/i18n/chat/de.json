@@ -19,6 +19,7 @@
     "ck_list_open": "Noch nötig: {1}",
     "ck_private_not_taken": "Der Chat speichert das nicht: {1}. Trag es in der Konsole oder in der Handy-App ein.",
     "ck_bad_spec": "Diese Art von Anruf gibt es noch nicht. Sag es noch einmal in eigenen Worten.",
+    "ck_model_unreachable": "Das KI-Modell ist gerade nicht erreichbar. Versuch es später noch einmal.",
     "ck_need_reference": "Zum Absagen oder Verschieben brauchst du die Buchungsnummer oder die ursprüngliche Zeit. Ergänze sie und sende es noch einmal.",
     "ck_spec_mismatch": "Das passt nicht zur gewählten Art. Sag noch einmal, was zu tun ist.",
     "closed": "Zeit abgelaufen; die KI hat weitergemacht.",

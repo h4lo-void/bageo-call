@@ -384,6 +384,22 @@
     check("long answer: not sent", posts().length === 0 && $("erErr").textContent === t("er_err_answer_too_long"));
   });
 
+  // The kind cannot be read: the error stays on the form, nothing is sent, and the button tries again.
+  await run("model unreachable", async () => {
+    await reset();
+    const down = () => ({ status: 503, data: { ok: false, error: "model_unreachable", code: "model_unreachable" } });
+    T.pre = down;
+    input("erTo", "000001");
+    input("erTask", "Book a table");
+    $("erForm").requestSubmit();
+    await sleep(40);
+    check("model down: says so, nothing sent", $("erErr").textContent === t("er_err_model_unreachable") && posts().length === 0 && !$("erGo").disabled, $("erErr").textContent);
+    T.pre = () => ok(card("restaurant.book", { missing: [NAME] }));
+    $("erForm").requestSubmit();
+    await sleep(40);
+    check("model down: a later try shows the card", erPre && erPre.spec === "restaurant.book" && $("erErr").textContent === "", erPre && erPre.spec);
+  });
+
   // Computer page. The same holes the phone page found, on this page's line list and card.
   // A page without that line list skips these; it is not a failure.
   const NOTE = { key: "note", item: "note", type: "text", question: "Note?" };

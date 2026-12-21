@@ -227,14 +227,16 @@ Body of `POST /calls/api/errands`:
 | `spec` | Optional | `place.action`, such as `restaurant.book`. When the hidden setting `errand_checklist` turns no kind on, this field is not read and the errand goes the old way. `null` or an empty string counts as not sent. Spaces around it are trimmed before the length is counted. A value that is not a string, longer than 64 characters after trimming, or not a known kind returns `bad_spec`. A complaint or an account matter (closing an account and resetting a password among them) gets no checklist and goes the old way, with no error. When the task's words clearly name another kind of place or another action (`clinic.book` sent for "book a table at the restaurant", `restaurant.book` for "ask the restaurant's opening hours"), the response is `spec_mismatch`. When the words name no action, or two, this field stands. Cancel or reschedule without a reference (`reference_no`, `booking_ref`) or a time marked as the one already booked ("was booked for 7pm", "原本訂明晚七點", "7時に予約していた") returns `need_reference`. A new time alone, or a time the owner only wanted ("originally wanted 7pm"), does not count. An original time in the answers must read as a day or a time, and a reference as one: `unknown` and the like do not count. Without this field, a cancel or reschedule read from the task with no original booking is not an error; it goes the old way. |
 | `follow_up_of` | Optional | Call again, following an earlier errand. Not found returns `not_found`. |
 
-Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `spec_mismatch`, `need_reference`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `bad_spec`, `spec_mismatch`, `need_reference`, `model_unreachable`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
+
+When the kind cannot be read because the model cannot be reached (timeout, offline, or a reply that cannot be read), the response is `model_unreachable` (HTTP 503): no errand is created and nothing is dialed. Try again in a moment. A reply that names no open kind, or an account or complaint task, still goes the old way. The model is not called when the checklist is off.
 
 `checklist`, when present:
 
 | Field | Meaning |
 |---|---|
 | `spec` | `place.action`, such as `restaurant.book`. |
-| `sure` | `false` when the owner should confirm the kind (the two reads disagreed, or the action would move a booking). |
+| `sure` | `false` for cancel or reschedule, so the owner confirms the kind. `true` when the model picked another kind on the open list. |
 | `label` | Kind label in the owner's language, such as `Restaurant・Table`. |
 | `choices` | `{spec, label}` the owner can switch to. |
 | `confirm` | Labels of what the other side must accept. |
