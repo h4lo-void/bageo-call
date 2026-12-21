@@ -22,6 +22,11 @@
       return reply(r.status || 200, r.data);
     }
     if (/\/api\/errands/.test(u)) return reply(200, { ok: true, errands: [] });
+    if (/\/translate/.test(u)) {
+      T.calls.push(["translate", method, u, body]);
+      const r = await (T.tr ? T.tr(u, body, method) : { status: 200, data: {} });
+      return reply(r.status || 200, r.data);
+    }
     return reply(200, {});
   };
 })();

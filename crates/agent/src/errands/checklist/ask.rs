@@ -24,8 +24,7 @@ use serde_json::{json, Value};
 
 use crate::core_pack::words::errand_cues::{
     ASK_PHRASES_ADDRESS, ASK_PHRASES_ALLERGY, ASK_PHRASES_BIRTH_DATE, ASK_PHRASES_EMAIL, ASK_PHRASES_INSURANCE, ASK_PHRASES_KIDS_DETAIL, ASK_PHRASES_NAME,
-    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_CARD_PHRASES, BLOCKED_CODE_PHRASES, BLOCKED_EXPIRY_PHRASES, BLOCKED_ID_PHRASES, CARD_CONTEXT_PHRASES,
-    GIFT_CARD_PHRASES,
+    ASK_PHRASES_PHONE, ASK_PHRASES_SEATING_PREF, BLOCKED_ID_PHRASES,
 };
 use crate::locale::Lang;
 
@@ -214,25 +213,112 @@ fn never_asked(c: &Checklist, args: &Value, cx: &AskCtx<'_>, fill: &dyn Fn(&crat
     })
 }
 
-/// What `text` asks for that is never said on a call, in any language: a
-/// card or the owner's bank details, a code or password, an ID number.
+/// What `text` asks for that is never said on a call: an identity document
+/// number, in any language. A card number or a verification code is not
+/// judged from the question's words (plan §14.0, 2026-12-21): only the
+/// owner's reply is ([reply_blocked]).
 pub fn blocked_kind(text: &str) -> Option<&'static str> {
     if text.trim().is_empty() {
         return None;
     }
-    let every = |t: &Table| t.iter().flat_map(|(_, w)| w.iter().copied()).collect::<Vec<_>>();
-    let found = [(BLOCKED_CARD, *BLOCKED_CARD_PHRASES), (BLOCKED_CODE, *BLOCKED_CODE_PHRASES), (BLOCKED_ID, *BLOCKED_ID_PHRASES)]
-        .into_iter()
-        .find(|(_, t)| says_any(text, &every(t)))
-        .map(|(code, _)| code);
-    // An expiry date is a card's only with a card named, not a gift card's
-    // or a voucher's ("When does the gift voucher expire?").
-    found.or_else(|| {
-        let mut low = norm_text(text);
-        for gift in every(*GIFT_CARD_PHRASES) {
-            low = low.replace(&norm_text(gift), " ");
+    let phrases = BLOCKED_ID_PHRASES.iter().flat_map(|(_, w)| w.iter().copied()).collect::<Vec<_>>();
+    says_any(text, &phrases).then_some(BLOCKED_ID)
+}
+
+/// Common words a question uses when it asks for a verification code. Not a
+/// word list of how a shop asks: only enough to tell a code from any other
+/// short number the owner typed.
+const CODE_ASK: &[&str] = &[
+    "verification", "verify", "verificación", "verificacion", "vérification", "verifizierung", "otp", "sms", "code", "passcode", "驗證", "验证", "認證", "认证", "簡訊", "简讯", "短信", "認証", "인증", "コード", "코드", "código", "codigo",
+];
+
+/// The owner's reply to a question on the call, when it must not be passed to
+/// the AI (plan §14.0, 2026-12-21). A card number: 13 to 19 digits in a row
+/// once spaces and hyphens are ignored. A verification code: the reply is
+/// only a 4 to 8 digit number, and the question mentions a code or a text
+/// message. A phone number, or digits the question did not ask as a code,
+/// is neither. None: pass it on.
+pub fn reply_blocked(reply: &str, question: &str) -> Option<&'static str> {
+    if digit_runs(reply).iter().any(|n| (13..=19).contains(n)) {
+        return Some(BLOCKED_CARD);
+    }
+    if pure_code(reply) && asks_code(question) {
+        return Some(BLOCKED_CODE);
+    }
+    None
+}
+
+/// What the model reads when the owner's reply was a card number or a code
+/// ([reply_blocked]): no answer, and they handle it themselves.
+pub fn withheld_answer(as_owner: bool, owner: &str) -> Value {
+    let text = pick(as_owner, &EN_CHECKLIST_REFUSED, &EN_CHECKLIST_REFUSED_OWNER);
+    json!({ "answer": Value::Null, "owner_available": true, "instruction": text.fill(&[("owner", &owner)]) })
+}
+
+fn digit_of(c: char) -> bool {
+    c.is_ascii_digit() || ('\u{FF10}'..='\u{FF19}').contains(&c)
+}
+
+fn digit_sep(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\u{3000}' | '-' | '‐' | '‑' | '–' | '—' | '−')
+}
+
+/// Digit runs, spaces and hyphens between digits not breaking a run.
+fn digit_runs(text: &str) -> Vec<u32> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !digit_of(chars[i]) {
+            i += 1;
+            continue;
         }
-        (says_any(&low, &every(*BLOCKED_EXPIRY_PHRASES)) && says_any(&low, &every(*CARD_CONTEXT_PHRASES))).then_some(BLOCKED_CARD)
+        let mut n = 0u32;
+        while i < chars.len() {
+            if digit_of(chars[i]) {
+                n += 1;
+                i += 1;
+                continue;
+            }
+            if digit_sep(chars[i]) {
+                let mut j = i;
+                while j < chars.len() && digit_sep(chars[j]) {
+                    j += 1;
+                }
+                if j < chars.len() && digit_of(chars[j]) {
+                    i = j;
+                    continue;
+                }
+            }
+            break;
+        }
+        runs.push(n);
+    }
+    runs
+}
+
+/// The reply is nothing but a 4 to 8 digit number, spaces and hyphens aside.
+fn pure_code(reply: &str) -> bool {
+    let t = reply.trim();
+    if t.is_empty() || t.chars().any(|c| !digit_of(c) && !digit_sep(c)) {
+        return false;
+    }
+    let runs = digit_runs(t);
+    runs.len() == 1 && (4..=8).contains(&runs[0])
+}
+
+fn asks_code(question: &str) -> bool {
+    let low = question.to_lowercase();
+    CODE_ASK.iter().any(|w| {
+        let w = w.to_lowercase();
+        if !w.is_ascii() {
+            return low.contains(&w);
+        }
+        low.match_indices(&w).any(|(i, _)| {
+            let before = low[..i].chars().next_back();
+            let after = low[i + w.len()..].chars().next();
+            !before.is_some_and(|c| c.is_ascii_alphanumeric()) && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+        })
     })
 }
 
@@ -662,24 +748,51 @@ mod tests {
         assert_eq!(c.item("deposit").unwrap().state, State::Decided);
     }
 
-    /// An expiry date is a card detail only with a card named (#380 review
-    /// P2): a gift card's or a voucher's is an ordinary question; a payment
-    /// card's is refused.
+    /// A question is not judged as "they want a card" from its words (plan
+    /// §14.0, 2026-12-21). An expiry, a gift card, a card named in the
+    /// question: all ordinary questions. The owner's reply is what is blocked.
     #[test]
-    fn checklist_ask_expiry_is_a_card_detail_only_with_a_card() {
+    fn checklist_ask_a_question_is_not_read_as_asking_for_a_card() {
         let c = book();
         for question in [
             "When does the gift voucher expire?",
             "What's the expiry date of the gift card?",
-            "禮券的有效期限到什麼時候？",
-            "商品券の有効期限はいつまでですか",
-            "¿Cuál es la fecha de caducidad del vale?",
-            "Bis wann ist der Gutschein gültig? Ablaufdatum?",
+            "What's the card's expiry date?",
+            "信用卡的有效期限是？",
+            "請問信用卡卡號是多少？",
+            "簡訊驗證碼是多少",
+            "カードの有効期限を教えてください",
         ] {
             assert_eq!(asked(&c, json!({"question": question, "item": "other"})), AskRoute::Legacy, "{question}");
+            assert_eq!(blocked_kind(question), None, "{question}");
         }
-        for question in ["What's the card's expiry date?", "信用卡的有效期限是？", "カードの有効期限を教えてください", "¿Fecha de caducidad de la tarjeta?", "Ablaufdatum der Kreditkarte?"] {
-            assert_eq!(refused(asked(&c, json!({"question": question, "item": "other"}))).0, BLOCKED_CARD, "{question}");
+    }
+
+    /// The owner's reply: a card number (13–19 digits, spaces and hyphens
+    /// ignored) or a 4–8 digit code when the question asks for one. A phone
+    /// number, or digits the question did not ask as a code, is passed on.
+    #[test]
+    fn checklist_ask_reply_blocked_is_a_card_or_a_code_only() {
+        let card = "4242 4242 4242 4242";
+        assert_eq!(reply_blocked(card, "電話幾號？"), Some(BLOCKED_CARD));
+        assert_eq!(reply_blocked("4242-4242-4242-4242", "any"), Some(BLOCKED_CARD));
+        assert_eq!(reply_blocked("４２４２４２４２４２４２４２４２", "any"), Some(BLOCKED_CARD));
+        assert_eq!(reply_blocked("我的卡號是 4242424242424242 謝謝", "電話"), Some(BLOCKED_CARD));
+        assert_eq!(reply_blocked("1234567890123", "any"), Some(BLOCKED_CARD), "13");
+        assert_eq!(reply_blocked("1234567890123456789", "any"), Some(BLOCKED_CARD), "19");
+        assert_eq!(reply_blocked("123456789012", "any"), None, "12 is not a card");
+        assert_eq!(reply_blocked("12345678901234567890", "any"), None, "20 is not a card");
+        // A phone number, written the ways people write one.
+        for phone in ["0912345678", "0912-345-678", "02-2345-6789", "+886 912 345 678", "090-1234-5678"] {
+            assert_eq!(reply_blocked(phone, "請問電話？"), None, "{phone}");
+            assert_eq!(reply_blocked(phone, "簡訊驗證碼是多少？"), None, "{phone} is not a 4-8 digit code");
+        }
+        for (reply, question) in [("1234", "簡訊驗證碼"), ("123456", "SMS code please"), ("12 34 56", "What's the OTP?"), ("12345678", "verification code"), ("839261", "인증번호"), ("1234", "認証コード")] {
+            assert_eq!(reply_blocked(reply, question), Some(BLOCKED_CODE), "{reply} / {question}");
+        }
+        // Digits, but the question did not ask for a code: a party size, a booking reference.
+        for (reply, question) in [("4", "幾位？"), ("1234", "訂位代號是多少？"), ("123456", "What's the confirmation number?"), ("7點可以", "簡訊驗證碼"), ("code is ready", "OTP?")] {
+            assert_eq!(reply_blocked(reply, question), None, "{reply} / {question}");
         }
     }
 
@@ -828,34 +941,16 @@ mod tests {
         }
     }
 
-    /// plan §5.4 bottom line, §14.0 questions 2 and 3: a card number, a code,
-    /// a password, bank details and an ID number are never asked of the
-    /// owner, whatever item the model names (`other`, none, `id_number` on a
-    /// spec without one), in the nine languages; the attempt keeps the code
-    /// #379's result reads (`blocked_card`, `blocked_code`, `blocked_id`). A
-    /// medical errand with the number given says it once; one without refuses.
+    /// plan §5.4 bottom line, §14.0 question 3: an ID number is never asked of
+    /// the owner, whatever item the model names (`other`, none, `id_number`
+    /// on a spec without one), in the nine languages; the attempt keeps
+    /// `blocked_id`. A card or a code is not judged from the question (the
+    /// owner's reply is). A medical errand with the number given says it
+    /// once; one without refuses.
     #[test]
     fn checklist_ask_never_asked_details() {
         let c = book();
         let cases = [
-            ("請問信用卡卡號是多少？", BLOCKED_CARD),
-            ("请问银行卡号是多少？", BLOCKED_CARD),
-            ("What's the card number and the CVV?", BLOCKED_CARD),
-            ("カード番号を教えてください", BLOCKED_CARD),
-            ("카드번호 알려주세요", BLOCKED_CARD),
-            ("¿Cuál es el número de tarjeta?", BLOCKED_CARD),
-            ("Quel est votre numéro de carte ?", BLOCKED_CARD),
-            ("Wie lautet die Kartennummer?", BLOCKED_CARD),
-            ("Qual é o número do cartão?", BLOCKED_CARD),
-            ("They want a bank account number for the transfer", BLOCKED_CARD),
-            ("請問簡訊驗證碼是多少", BLOCKED_CODE),
-            ("Can you read me the verification code we texted?", BLOCKED_CODE),
-            ("認証コードを教えてください", BLOCKED_CODE),
-            ("인증번호 알려주세요", BLOCKED_CODE),
-            ("¿Me da el código de verificación?", BLOCKED_CODE),
-            ("Quel est le mot de passe ?", BLOCKED_CODE),
-            ("Wie ist das Passwort?", BLOCKED_CODE),
-            ("Qual é a senha?", BLOCKED_CODE),
             ("請問身分證字號？", BLOCKED_ID),
             ("请问身份证号码", BLOCKED_ID),
             ("What's your passport number?", BLOCKED_ID),
@@ -883,8 +978,8 @@ mod tests {
         let cl = clinic();
         assert_eq!(refused(asked(&cl, json!({"question": "請問身分證字號？", "item": "other"}))).0, BLOCKED_ID);
         assert_eq!(refused(asked(&cl, json!({"question": "ID?", "item": "id_number"}))).0, BLOCKED_ID);
-        // A card on a medical errand is refused too.
-        assert_eq!(refused(asked(&cl, json!({"question": "信用卡卡號？", "item": "other"}))).0, BLOCKED_CARD);
+        // A card question is not refused from its words, medical or not: the reply is.
+        assert_eq!(asked(&cl, json!({"question": "信用卡卡號？", "item": "other"})), AskRoute::Legacy);
         // Medical, given for this errand: said once, by `other` too, no block.
         let mut given = clinic();
         given.item_mut("id_number").unwrap().set_owner(val("SYNTH-ID-9K2"), "answers");

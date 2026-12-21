@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! The errand checklist's code table: item ids, actions, roles, and the 49
+//! The errand checklist's code table: item ids, actions, roles, and the 50
 //! place/action pairs. One copy, used by the pack builder
 //! ([crate::vpk::errands], with the `vpk` feature) and by the agent when it
 //! reads the built-in tables. Region overlays are checked here too
@@ -11,7 +11,7 @@
 //! A kind file that is present must declare exactly the actions [spec_ids]
 //! gives that place. Kind files not written yet are not an error: this tree
 //! ships the eight action templates and `restaurant`, `clinic`, `beauty`,
-//! `pet` and `activity`. Requiring all 49 files is a later batch.
+//! `pet` and `activity`. Requiring a file for every spec is a later batch.
 //! `id_number` may appear only on clinic book, reschedule and cancel, never
 //! in an action template. Nine-language item labels are not checked here.
 
@@ -166,7 +166,7 @@ const MAX_FILE_BYTES: usize = 256 * 1024;
 /// Only these items are `each_time` (a saved value is not carried in).
 const EACH_TIME: &[&str] = &["address", "birth_date", "id_number"];
 
-/// The 49 specs, in the order of the plan's place table. A place's actions
+/// The 50 specs, in the order of the plan's place table. A place's actions
 /// are exactly the ones a kind file for that place must declare.
 const SPEC_TABLE: &[(&str, &[&str])] = &[
     ("restaurant", &["book", "reschedule", "cancel", "ask"]),
@@ -180,7 +180,7 @@ const SPEC_TABLE: &[(&str, &[&str])] = &[
     ("repair", &["reschedule", "cancel", "ask", "report"]),
     ("property", &["ask", "report"]),
     ("takeout", &["ask", "order"]),
-    ("shop_order", &["ask", "hold"]),
+    ("shop_order", &["ask", "hold", "order"]),
     ("tracking", &["reschedule", "track"]),
     ("customer_service", &["ask"]),
     ("government_school", &["ask"]),
@@ -218,7 +218,7 @@ pub struct MergedDone {
 
 /// SHA-256 of [content_digest] for the specs shipped with this version.
 /// A change to `data/errands` must update `items.json`'s `version` and this.
-pub const SPEC_DIGEST: &str = "acff738416042cce4c46645f05c95a8610411310e37dcbc889e81fe94b3995d5";
+pub const SPEC_DIGEST: &str = "6b43daeece53c026b0a2d936b33b4dee1567d0c89fca803e4cee6148371ddbf3";
 
 /// The checked source tree: ready to be written as the three tables.
 #[derive(Debug, Clone, PartialEq)]
@@ -264,7 +264,7 @@ fn put(buf: &mut Vec<u8>, part: &str) {
     buf.extend_from_slice(part.as_bytes());
 }
 
-/// The 49 `(place, action)` pairs.
+/// The 50 `(place, action)` pairs.
 pub fn spec_ids() -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
     for (place, actions) in SPEC_TABLE {
@@ -275,7 +275,7 @@ pub fn spec_ids() -> Vec<(&'static str, &'static str)> {
     out
 }
 
-/// Whether `(place, action)` is one of the 49.
+/// Whether `(place, action)` is one of the 50.
 pub fn is_spec(place: &str, action: &str) -> bool {
     SPEC_TABLE.iter().any(|(p, actions)| *p == place && actions.contains(&action))
 }
@@ -830,18 +830,22 @@ mod tests {
     }
 
     #[test]
-    fn spec_ids_are_the_49_and_only_those() {
+    fn spec_ids_are_the_50_and_only_those() {
         let ids = spec_ids();
-        assert_eq!(ids.len(), 49);
+        assert_eq!(ids.len(), 50);
         let set: BTreeSet<_> = ids.iter().copied().collect();
-        assert_eq!(set.len(), 49);
+        assert_eq!(set.len(), 50);
         assert!(is_spec("restaurant", "book"));
         assert!(is_spec("repair", "report"));
         assert!(is_spec("tracking", "reschedule"));
         assert!(is_spec("inquiry", "ask"));
+        assert!(is_spec("shop_order", "ask"));
+        assert!(is_spec("shop_order", "hold"));
+        assert!(is_spec("shop_order", "order"));
         assert!(!is_spec("repair", "book"));
         assert!(!is_spec("contact", "ask"));
         assert!(!is_spec("restaurant", "order"));
+        assert!(!is_spec("shop_order", "book"));
         let places: BTreeSet<&str> = SPEC_TABLE.iter().map(|(p, _)| *p).collect();
         assert_eq!(places, PLACES.iter().copied().collect());
         for id in ITEM_IDS {
@@ -895,6 +899,22 @@ mod tests {
         let party = items.iter().find(|i| i.id == "party").unwrap();
         assert_eq!(party.role, "give");
         assert_eq!(party.need, "if_asked");
+        let shop = tree.kinds["shop_order"]["actions"].as_object().unwrap();
+        assert!(shop["ask"].as_object().unwrap().is_empty());
+        assert!(shop["hold"].as_object().unwrap().is_empty());
+        let (items, done) = merge_spec(&tree.actions["order"], &shop["order"]).unwrap();
+        let mut before: Vec<_> = items.iter().filter(|i| i.need == "before_dial").collect();
+        before.sort_by_key(|i| i.order);
+        assert_eq!(before.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["spec", "pickup", "name", "phone"]);
+        assert!(items.iter().any(|i| i.id == "budget" && i.role == "give" && i.need == "if_asked"));
+        assert!(items.iter().any(|i| i.id == "substitute" && i.need == "if_asked"));
+        assert!(items.iter().any(|i| i.id == "stock" && i.role == "get" && i.need == "required"));
+        assert!(items.iter().any(|i| i.id == "price" && i.role == "get"));
+        assert!(items.iter().any(|i| i.id == "booking_ref" && i.role == "get"));
+        assert!(items.iter().any(|i| i.id == "held" && i.role == "get"));
+        assert!(items.iter().any(|i| i.id == "accepted" && i.need == "required"));
+        assert!(done.accept.iter().any(|g| g == &vec!["spec".to_string()]));
+        assert!(done.calendar);
     }
 
     #[test]

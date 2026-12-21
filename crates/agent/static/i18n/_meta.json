@@ -1989,6 +1989,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "d_tr_nosvc": {
+    "where": "note on a call's page when this call is not sent for translation. The owner reads it as said, or translates it on the phone. Not an error to retry. English: Read this call as said, or translate it on the phone.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_src_fallback": {
     "where": "a label or sentence in the console. English: No summary, only a rough note.",
     "who": "the owner",

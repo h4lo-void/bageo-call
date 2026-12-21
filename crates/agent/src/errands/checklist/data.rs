@@ -619,4 +619,44 @@ mod tests {
         assert_eq!(item(&activity, "party").order, 3);
         assert!(activity.done.accept.iter().any(|g| g == &["party".to_string()]));
     }
+
+    /// Pickup orders for a shop: the four questions before dial, in that order,
+    /// and the items the shop reports. `DEFAULT_SPECS` stays empty.
+    #[test]
+    fn checklist_data_shop_order_loads_and_asks_in_order() {
+        assert!(DEFAULT_SPECS.is_empty());
+        let id = SpecId { place: "shop_order", action: "order" };
+        assert!(!enabled(id, ""));
+        assert!(!enabled(id, "off"));
+        for action in ["ask", "hold", "order"] {
+            let r = spec(SpecId { place: "shop_order", action }).unwrap_or_else(|| panic!("shop_order.{action}"));
+            assert!(!r.items.is_empty(), "{action}");
+        }
+        let r = spec(id).unwrap();
+        let mut before: Vec<_> = r.items.iter().filter(|i| i.need == Need::BeforeDial).collect();
+        before.sort_by_key(|i| i.order);
+        let ids: Vec<_> = before.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["spec", "pickup", "name", "phone"]);
+        assert_eq!((item(&r, "budget").role, item(&r, "budget").need), (Role::Give, Need::IfAsked));
+        assert_eq!((item(&r, "substitute").role, item(&r, "substitute").need), (Role::Decide, Need::IfAsked));
+        assert_eq!((item(&r, "stock").role, item(&r, "stock").need), (Role::Get, Need::Required));
+        assert_eq!((item(&r, "price").role, item(&r, "price").need), (Role::Get, Need::Optional));
+        assert_eq!((item(&r, "booking_ref").role, item(&r, "booking_ref").need), (Role::Get, Need::Optional));
+        assert_eq!((item(&r, "held").role, item(&r, "held").need), (Role::Get, Need::Optional));
+        assert_eq!(item(&r, "accepted").need, Need::Required);
+        assert!(r.done.accept.iter().any(|g| g == &["spec".to_string()]));
+        assert!(r.done.accept.iter().any(|g| g == &["pickup".to_string()]));
+        assert!(r.done.calendar);
+        let owner = crate::errands::checklist::OwnerFacts { name: "" };
+        let at = chrono::DateTime::parse_from_rfc3339("2026-12-20T10:00:00+08:00").unwrap();
+        let clock = crate::errands::CallClock::for_number_at(at, "+886212345678", "tw");
+        let (missing, optional) = crate::errands::checklist::asked(id, None, "訂禮盒", &owner, &clock, "+886212345678", "tw", crate::locale::Lang::ZhTw)
+            .expect("shop_order.order");
+        let keys: Vec<_> = missing.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
+        assert_eq!(keys, ["spec", "pickup", "name", "phone"], "{keys:?}");
+        let more: Vec<_> = optional.iter().filter_map(|v| v.get("key").and_then(Value::as_str)).collect();
+        assert!(more.contains(&"budget"), "{more:?}");
+        assert!(more.contains(&"substitute"), "{more:?}");
+        assert!(!more.iter().any(|k| matches!(*k, "stock" | "price" | "booking_ref" | "held" | "accepted")), "{more:?}");
+    }
 }
