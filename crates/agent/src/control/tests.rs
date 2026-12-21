@@ -1322,7 +1322,7 @@ fn answers_after(rig: &Rig, c: &Controller, number: &str, out: &Outbound) -> Val
 const PRIVATE_IDS: [&str; 3] = ["address", "birth_date", "id_number"];
 
 #[tokio::test]
-async fn checklist_reply_the_chat_points_private_values_to_the_console_and_never_takes_them() {
+async fn checklist_reply_the_chat_takes_popup_items_and_shows_which_one() {
     let rig = Rig::with_env_bot();
     rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-priv").await;
@@ -1331,20 +1331,22 @@ async fn checklist_reply_the_chat_points_private_values_to_the_console_and_never
     let card = c.handle(&owner(&format!("/errand {number} 我想掛號看醫生 明天下午三點"))).await.unwrap();
     let lang = crate::locale::notify_lang();
     let hint = chat_phrase_tail("ck_card_optional");
-    assert!(card.text.contains(hint.trim()), "one line points to the console or the app: {}", card.text);
+    assert!(card.text.contains(hint.trim()), "the card says these can be replied: {}", card.text);
     assert!(card.text.contains(&item_label(lang, "birth_date")) && card.text.contains(&item_label(lang, "id_number")), "{}", card.text);
     assert_eq!(card.text.matches(hint.trim()).count(), 1, "{}", card.text);
     let secret = "SYNTH-ID-9K2";
     let sent = c.handle(&reply_owner(&format!("生日：1991-03-04\n證件號：{secret}\n地址：SYNTH-ADDR-1"))).await.unwrap();
-    assert!(rig.state.errands.list().iter().all(|e| e.number != number), "a reply of private values only does not dial: {}", sent.text);
-    assert!(sent.text.contains(chat_head("ck_private_not_taken").trim()), "it says the chat did not keep them: {}", sent.text);
+    assert!(rig.state.errands.list().iter().all(|e| e.number != number), "missing questions stay: {}", sent.text);
+    assert!(sent.text.contains(&format!("{}：1991-03-04", item_label(lang, "birth_date"))), "the card names the birthday: {}", sent.text);
+    assert!(sent.text.contains(&format!("{}：{secret}", item_label(lang, "id_number"))), "the card names the id: {}", sent.text);
+    assert!(!sent.text.contains("SYNTH-ADDR-1"), "an address is not a popup item on this card: {}", sent.text);
+    assert!(sent.text.contains(chat_head("ck_private_not_taken").trim()), "the address is still not taken: {}", sent.text);
     let answers = answers_after(&rig, &c, number, &sent);
-    for id in PRIVATE_IDS {
-        assert!(answers.get(id).is_none(), "{id} must not be taken by the chat: {answers}");
-    }
-    for value in [secret, "SYNTH-ADDR-1", "1991-03-04"] {
-        assert!(!sent.text.contains(value) && !answers.to_string().contains(value), "PRIV_CLINIC_MULTILINE {value}: {} {answers}", sent.text);
-    }
+    assert_eq!(answers["birth_date"], json!("1991-03-04"), "{answers}");
+    assert_eq!(answers["id_number"], json!(secret), "{answers}");
+    assert!(answers.get("address").is_none(), "{answers}");
+    assert!(!answers.get("note").and_then(|n| n.as_str()).unwrap_or("").contains("SYNTH-ADDR-1"), "{answers}");
+    assert!(!answers.to_string().contains("SYNTH-ADDR-1"), "{answers}");
 }
 
 const SECRETS: [&str; 6] = ["SYNTH-ID-9K2", "SYNTH-ADDR-1", "1991-03-04", "SYNTH-ID-MCP1", "SYNTH-ADDR-MCP1", "A123456789"];
@@ -1382,20 +1384,17 @@ async fn dialled_script(rig: &Rig, phone: &mut crate::callback::test_socket::Pho
     format!("{dial}\n{}", call.script)
 }
 
-/// PRIV_CLINIC_MULTILINE end to end: a medical card's reply of a birthday, an id
-/// number and an address on their own lines, then a Taiwan ID number with no
-/// label next to a note. None of them reaches the answers, the note, the chat,
-/// the saved call (what the summary is written from), errands.json, the dial or
-/// the script the AI is given.
+/// A chat reply of a birthday and an id number is kept for this call only.
+/// The owner's card shows the words. The task, the note, the script, the
+/// backup copy and what a summary model would be sent do not. A seal clears them.
 #[tokio::test]
-async fn checklist_reply_private_values_reach_no_answer_note_echo_file_or_script() {
+async fn checklist_reply_popup_values_stay_on_this_call_and_are_masked_when_sent() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key"}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key", "gemini_live_enabled": true}));
     let serial = "pixel-ck-priv-all";
     let (sink, mut phone) = crate::callback::test_socket::phone_socket().await;
     rig.state.control.register_client(serial.into(), sink).await;
     rig.state.errands.sims.note(serial, 1, "tw");
-    // The kind comes from the stand-in model, not a literal fallback.
     let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
     let number = "0223459877";
@@ -1403,33 +1402,99 @@ async fn checklist_reply_private_values_reach_no_answer_note_echo_file_or_script
     let code = confirm_code_of(&card).expect(&card.text);
     let Some(Job::Errand { mut body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", card.text) };
     assert_eq!(body["ck_on"], json!(true), "{body}");
-    // As a sure read names it: the call then never asks a model which kind it is.
+    assert!(body["ck_popup"].as_array().is_some_and(|a| !a.is_empty()), "the card lists its popup items: {body}");
     body["spec"] = json!("clinic.book");
+    // Already asked once: the next reply can go ahead, with the popup values on it.
+    body["ck_again"] = body["ck_missing"].clone();
     c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
-    let mut shown = vec![card.text.clone()];
-    let first = c.handle(&reply_owner("生日：1991-03-04\n證件號：SYNTH-ID-9K2\n地址：SYNTH-ADDR-1")).await.unwrap();
-    shown.push(first.text.clone());
-    assert!(first.text.contains(chat_head("ck_private_not_taken").trim()), "{}", first.text);
-    let second = c.handle(&reply_owner("A123456789 請準時")).await.unwrap();
-    shown.push(second.text.clone());
-    assert!(second.text.contains(chat_head("ck_private_not_taken").trim()), "{}", second.text);
-    let code = confirm_code_of(&second).expect(&second.text);
-    rig.set(json!({"gemini_live_enabled": true, "gemini_api_key": "test-gemini-key"}));
-    let done = c.handle(&press(&format!("k:{code}:y"))).await.unwrap();
-    shown.push(done.text.clone());
-    let saved = rig.state.errands.list().into_iter().find(|e| e.number == number).unwrap_or_else(|| panic!("{}", done.text));
-    assert!(saved.answers.get("note").is_some_and(|n| n.contains("請準時")), "the note around it stays: {:?}", saved.answers);
-    for id in PRIVATE_IDS {
-        assert!(!saved.answers.contains_key(id), "{id}: {:?}", saved.answers);
-    }
-    assert_no_secret("the chat", &shown.join("\n"));
-    assert_no_secret("the answers and note", &json!(saved.answers).to_string());
-    assert_no_secret("the saved call", &serde_json::to_string(&saved).unwrap());
+    let sent = c.handle(&reply_owner("生日：1991-03-04\n證件號：SYNTH-ID-9K2\n請準時")).await.unwrap();
+    let saved = rig.state.errands.list().into_iter().find(|e| e.number == number).unwrap_or_else(|| panic!("{}", sent.text));
+    assert!(sent.text.contains("1991-03-04") && sent.text.contains("SYNTH-ID-9K2"), "the owner's own reply shows what was taken: {}", sent.text);
+    assert!(!saved.task.contains("1991-03-04") && !saved.task.contains("SYNTH-ID-9K2"), "not the task: {}", saved.task);
+    assert!(!saved.answers.contains_key("birth_date") && !saved.answers.contains_key("id_number"), "taken off the script's map: {:?}", saved.answers);
+    assert!(saved.answers.get("note").is_some_and(|n| n.contains("請準時") && !n.contains("1991-03-04")), "{:?}", saved.answers);
+    let list = saved.checklist.as_ref().expect("snapshot");
+    assert_eq!(list.item("birth_date").and_then(|i| i.owner.as_ref()).map(|v| v.text.as_str()), Some("1991-03-04"));
+    assert_eq!(list.item("id_number").and_then(|i| i.owner.as_ref()).map(|v| v.text.as_str()), Some("SYNTH-ID-9K2"));
+    let said = "生日 1991-03-04 證件 SYNTH-ID-9K2";
+    let masked = crate::errands::for_models(&rig.state.errands, Some(&saved.id), "", false, said).expect("the values are still known");
+    assert!(!masked.contains("1991-03-04") && !masked.contains("SYNTH-ID-9K2"), "summary text: {masked}");
+    assert!(masked.contains("•••"), "{masked}");
     rig.state.errands.persist().await;
-    assert_no_secret("errands.json", &std::fs::read_to_string(rig.root.join("errands.json")).unwrap());
+    let raw = std::fs::read(rig.root.join("errands.json")).unwrap();
+    let sent_file = crate::errands::backup_copy(&raw).expect("errands");
+    let sent_text = String::from_utf8(sent_file).unwrap();
+    assert!(!sent_text.contains("1991-03-04") && !sent_text.contains("SYNTH-ID-9K2"), "sent errands.json: {sent_text}");
     let script = dialled_script(&rig, &mut phone, serial, &saved.id, "+886223459877").await;
     assert!(script.contains("請準時"), "this is the call's own script: {script}");
-    assert_no_secret("the dial and the script", &script);
+    // The live prompt names a birthday the owner gave, the same way the console popup does.
+    // An id number stays out of that prompt until the other side asks.
+    assert!(script.contains("1991-03-04"), "the birthday is on the call, as the popup path keeps it: {script}");
+    assert!(!script.contains("SYNTH-ID-9K2"), "the id number is not in the prompt: {script}");
+    let mut cleared = list.clone();
+    cleared.seal();
+    assert!(cleared.item("birth_date").unwrap().owner.is_none() && cleared.item("id_number").unwrap().owner.is_none(), "a seal clears them");
+}
+
+/// One popup item, an address: free text fills that item, not the task.
+#[tokio::test]
+async fn checklist_reply_one_address_popup_fills_the_address_and_not_the_task() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "home_service.book", "gemini_api_key": "test-kind-key"}));
+    phone_for(&rig, "pixel-ck-addr").await;
+    let c = rig.controller();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let number = "0223459882";
+    let body = ck_body(number, &[], json!({"ck_popup": ["address"], "spec": "home_service.book", "task": "找水電師傅", "ck_again": []}));
+    c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
+    let sent = c.handle(&reply_owner("台北市信義路一段1號")).await.unwrap();
+    let saved = rig.state.errands.list().into_iter().find(|e| e.number == number).unwrap_or_else(|| panic!("{}", sent.text));
+    assert!(!saved.task.contains("信義路"), "not the task: {}", saved.task);
+    assert!(!saved.answers.contains_key("address"), "taken off the script's map: {:?}", saved.answers);
+    assert!(saved.answers.get("note").is_none_or(|n| !n.contains("信義路")), "{:?}", saved.answers);
+    let text = saved.checklist.as_ref().and_then(|c| c.item("address")).and_then(|i| i.owner.as_ref()).map(|v| v.text.clone());
+    assert_eq!(text.as_deref(), Some("台北市信義路一段1號"));
+    assert!(sent.text.contains("地址：台北市信義路一段1號"), "{}", sent.text);
+}
+
+/// Two popup items: a date is the birthday, an id-shaped token is the id number,
+/// and words that read as neither ask which one. A bad birthday is asked again.
+#[tokio::test]
+async fn checklist_reply_two_popup_items_are_told_apart_and_a_bad_birthday_is_asked_again() {
+    let rig = Rig::with_env_bot();
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key"}));
+    phone_for(&rig, "pixel-ck-which").await;
+    let c = rig.controller();
+    let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+    let number = "0223459881";
+    let popup = json!({"ck_popup": ["birth_date", "id_number"], "spec": "clinic.book"});
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: ck_body(number, &["time"], popup.clone()) }).unwrap();
+    let dated = c.handle(&reply_owner("1990/1/2")).await.unwrap();
+    let dated_answers = answers_after(&rig, &c, number, &dated);
+    assert_eq!(dated_answers["birth_date"], json!("1990/1/2"), "{dated_answers}");
+    assert!(dated_answers.get("id_number").is_none(), "{dated_answers}");
+    assert!(dated.text.contains("生日：1990/1/2"), "{}", dated.text);
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: ck_body(number, &["time"], popup.clone()) }).unwrap();
+    let id = c.handle(&reply_owner("A123456789")).await.unwrap();
+    let id_answers = answers_after(&rig, &c, number, &id);
+    assert_eq!(id_answers["id_number"], json!("A123456789"), "{id_answers}");
+    assert!(id_answers.get("birth_date").is_none(), "{id_answers}");
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: ck_body(number, &["time"], popup.clone()) }).unwrap();
+    let muddle = c.handle(&reply_owner("看不出來的補充")).await.unwrap();
+    assert!(muddle.text.contains(chat_head("ck_which").trim()), "ask which item, do not guess: {}", muddle.text);
+    let muddle_answers = answers_after(&rig, &c, number, &muddle);
+    assert!(muddle_answers.get("birth_date").is_none() && muddle_answers.get("id_number").is_none(), "{muddle_answers}");
+    assert!(muddle_answers.get("note").and_then(|n| n.as_str()).is_none_or(|n| !n.contains("看不出來")), "{muddle_answers}");
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: ck_body(number, &["time"], popup.clone()) }).unwrap();
+    let labeled = c.handle(&reply_owner("生日 1990/1/2")).await.unwrap();
+    assert_eq!(answers_after(&rig, &c, number, &labeled)["birth_date"], json!("1990/1/2"));
+    c.confirms.ask(&chat_key, "42", Job::Errand { body: ck_body(number, &["time"], popup) }).unwrap();
+    let bad = c.handle(&reply_owner("生日：不是日期")).await.unwrap();
+    assert!(bad.text.contains(chat_phrase_tail("ck_refill").trim()), "ask to send the birthday again: {}", bad.text);
+    let bad_answers = answers_after(&rig, &c, number, &bad);
+    assert!(bad_answers.get("birth_date").is_none(), "{bad_answers}");
+    assert!(bad_answers.get("note").and_then(|n| n.as_str()).is_none_or(|n| !n.contains("不是日期")), "{bad_answers}");
+    assert!(rig.state.errands.list().iter().all(|e| e.number != number), "none of these dial");
 }
 
 /// PRIV_MCP: a reply to an MCP client's card keeps no private value either.
@@ -1469,15 +1534,16 @@ async fn checklist_reply_a_card_that_falls_back_to_the_old_path_keeps_no_private
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
     let number = "0223459863";
-    // A card from before this change could still list a private item; it has no named spec.
-    let body = ck_body(number, &["time"], json!({"ck_popup": ["address"]}));
+    // A checklist card whose popup is only an address takes the reply onto answers, not the task.
+    let body = ck_body(number, &["time"], json!({"ck_popup": ["address"], "spec": "restaurant.book"}));
     c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
-    let first = c.handle(&reply_owner("地址：SYNTH-ADDR-LEAK")).await.unwrap();
-    assert!(!first.text.contains("SYNTH-ADDR-LEAK"), "LEGACY_FALLBACK echo: {}", first.text);
-    assert!(first.text.contains(chat_head("ck_private_not_taken").trim()), "{}", first.text);
+    let first = c.handle(&reply_owner("台北市信義路一段1號")).await.unwrap();
+    assert!(first.text.contains("地址：台北市信義路一段1號"), "the owner's card names the item: {}", first.text);
+    assert!(!first.text.contains("訂餐廳") || first.text.contains("地址："), "{}", first.text);
     let again = answers_after(&rig, &c, number, &first);
-    assert!(again.get("address").is_none() && !again.to_string().contains("SYNTH-ADDR-LEAK"), "LEGACY_FALLBACK {again}");
-    let mut body = ck_body(number, &["time"], json!({"ck_popup": ["address"], "ck_again": ["time"]}));
+    assert_eq!(again["address"], json!("台北市信義路一段1號"), "{again}");
+    assert!(again.get("note").and_then(|n| n.as_str()).is_none_or(|n| !n.contains("信義路")), "not the note: {again}");
+    let mut body = ck_body(number, &["time"], json!({"ck_popup": ["address"], "ck_again": ["time"], "spec": "restaurant.book"}));
     body["answers"] = again;
     c.confirms.ask(&chat_key, "42", Job::Errand { body }).unwrap();
     c.handle(&reply_owner("好")).await.unwrap();

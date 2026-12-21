@@ -6,9 +6,11 @@
 //! One line can fill several items ("7點 2位" fills time and party). Several
 //! lines follow the question order and are not reshuffled. What does not fit
 //! stays in [Filled::left_over] and is not written into a missing item: a note
-//! does not clear a required question. The chat never takes an address, a
-//! birthday or an id number: those are cut out of the reply before anything
-//! else reads it, and only their kind is kept ([Filled::private]).
+//! does not clear a required question. A labelled address, birthday or id
+//! number is cut out before anything else reads the line ([Filled::private]).
+//! The chat may keep one when the card's popup asks for it
+//! ([cut_labelled_private], [check_popup], [read_popup_text]); an MCP client's
+//! card does not, and still only learns the kind.
 //!
 //! A value is the words the owner wrote for it, cut from the line as one run of
 //! neighbouring words ("明天 晚上 7點", "오후 7시", "7:00 pm", "2 people"). Words
@@ -329,6 +331,214 @@ fn drop_private(text: &str, bounds: &[&str], lang: Lang) -> (String, Vec<String>
         return (text.to_string(), kinds);
     }
     (lines.join("\n"), kinds)
+}
+
+/// How an unlabelled reply reads against the card's popup items. The chat
+/// asks when it cannot tell; it does not guess, and it does not keep a value
+/// that fails its check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopupRead {
+    /// One item, and the words pass that item's check.
+    Taken { id: String, value: String },
+    /// The words were for this item, and they fail its check. Not stored.
+    Bad { id: String },
+    /// More than one item could take these words, or none of them reads as one.
+    Unclear,
+}
+
+/// The most graphemes a value given only for this call may be. The same limit
+/// the checklist path refuses with `answer_too_long` ([crate::preflight::each_time_too_long]).
+const POPUP_CHARS: usize = 80;
+
+/// `text` with each labelled address, birthday or id number, and each bare
+/// Taiwan ID number, cut out, and those values in the order written. A value
+/// stops at the next label, a sentence end, or the end of the line. `bounds`
+/// are the card's other labels, where a value also stops. Text with none of
+/// these comes back as it was.
+pub fn cut_labelled_private(text: &str, bounds: &[&str], lang: Lang) -> (String, Vec<(String, String)>) {
+    let labels = private_labels(lang);
+    let mut hits: Vec<(String, String)> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut changed = false;
+    for line in text.lines() {
+        let (cut, labelled) = cut_line(line, &labels, bounds);
+        let had_label = !labelled.is_empty();
+        if had_label {
+            changed = true;
+        }
+        for (kind, value) in labelled {
+            let value = value.trim().to_string();
+            if !value.is_empty() {
+                hits.push((kind.to_string(), value));
+            }
+        }
+        let (no_id, ids) = cut_id_numbers(&cut);
+        if !ids.is_empty() {
+            changed = true;
+            hits.extend(ids.into_iter().map(|id| ("id_number".to_string(), id)));
+        }
+        if !had_label && no_id == line {
+            lines.push(line.to_string());
+            continue;
+        }
+        let words: Vec<&str> = no_id.split_whitespace().collect();
+        let joined = words.join(" ");
+        if !trim_edges(&joined).is_empty() {
+            lines.push(joined);
+        }
+    }
+    if !changed {
+        return (text.to_string(), hits);
+    }
+    (lines.join("\n"), hits)
+}
+
+/// The owner's words for popup item `id`, cleaned as the checklist path keeps
+/// them, or nothing when they are empty, too long, or not that item's form.
+/// A birthday must read as one date. An id number follows the reference rule
+/// (letters and digits, at most 32, spaces and dashes ignored). An address is
+/// the words themselves, within the length. The words are not cut to fit.
+pub fn check_popup(id: &str, value: &str, lang: Lang, number: &str, home: &str) -> Option<String> {
+    let cleaned = crate::errands::prompt_safe(value, usize::MAX);
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() || hidden_marker(&cleaned) || crate::errands::over_graphemes(&cleaned, POPUP_CHARS) {
+        return None;
+    }
+    let ok = match id {
+        "birth_date" => date_ok(&cleaned, lang, number, home),
+        "id_number" => id_ok(&cleaned),
+        "address" => true,
+        _ => false,
+    };
+    ok.then_some(cleaned)
+}
+
+/// Unlabelled `text` read as one of the card's popup items. `card` is every
+/// popup item on the card. `open` is the ones not filled yet. One item on the
+/// card: the words fill it when they pass its check, else they are [PopupRead::Bad].
+/// Two or more: a date is a birthday, an id-shaped token is an id number, an
+/// address-shaped line is an address, and only when that item is still open.
+/// Anything else is [PopupRead::Unclear].
+pub fn read_popup_text(text: &str, card: &[String], open: &[String], lang: Lang, number: &str, home: &str) -> PopupRead {
+    let text = text.trim();
+    if text.is_empty() || open.is_empty() {
+        return PopupRead::Unclear;
+    }
+    if card.len() == 1 {
+        let id = &card[0];
+        if !open.iter().any(|o| o == id) {
+            return PopupRead::Unclear;
+        }
+        return match check_popup(id, text, lang, number, home) {
+            Some(value) => PopupRead::Taken { id: id.clone(), value },
+            None => PopupRead::Bad { id: id.clone() },
+        };
+    }
+    let dated = date_ok(text, lang, number, home);
+    let token = id_token(text);
+    let mut hits: Vec<&str> = Vec::new();
+    if dated && open.iter().any(|id| id == "birth_date") {
+        hits.push("birth_date");
+    }
+    if !dated && token && open.iter().any(|id| id == "id_number") {
+        hits.push("id_number");
+    }
+    if address_like(text) && !dated && !token && open.iter().any(|id| id == "address") {
+        hits.push("address");
+    }
+    match hits.as_slice() {
+        [id] => match check_popup(id, text, lang, number, home) {
+            Some(value) => PopupRead::Taken { id: (*id).to_string(), value },
+            None => PopupRead::Bad { id: (*id).to_string() },
+        },
+        _ => PopupRead::Unclear,
+    }
+}
+
+fn date_ok(text: &str, lang: Lang, number: &str, home: &str) -> bool {
+    let clock = crate::errands::CallClock::for_number(number, home);
+    let dest = Destination::from_clock(&clock, number, home);
+    let norm = parse_value(ValueType::Date, text, lang, &dest).norm;
+    norm.as_str().is_some_and(|s| s.len() >= 8 && s.as_bytes().get(4) == Some(&b'-'))
+}
+
+fn id_ok(text: &str) -> bool {
+    let clock = crate::errands::CallClock::for_number(DEFAULT_NUMBER, DEFAULT_HOME);
+    let dest = Destination::from_clock(&clock, DEFAULT_NUMBER, DEFAULT_HOME);
+    parse_value(ValueType::Ref, text, Lang::En, &dest).norm.as_str().is_some()
+}
+
+/// One token that reads as an id number: a digit in it, and the reference
+/// rule keeps four to thirty-two letters and digits. A date is not one.
+fn id_token(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let clock = crate::errands::CallClock::for_number(DEFAULT_NUMBER, DEFAULT_HOME);
+    let dest = Destination::from_clock(&clock, DEFAULT_NUMBER, DEFAULT_HOME);
+    let Some(norm) = parse_value(ValueType::Ref, t, Lang::En, &dest).norm.as_str().map(str::to_string) else {
+        return false;
+    };
+    (4..=32).contains(&norm.len()) && norm.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Words that mark a line as an address, in the nine languages, besides a label.
+fn address_like(text: &str) -> bool {
+    const MARKS: &[&str] = &[
+        "路", "街", "巷", "弄", "號", "号", "段", "樓", "楼", "大道", "丁目", "番地", "번지", "road", "street", "avenue", "lane", "drive", "boulevard", "rue", "calle",
+        "strasse", "straße", "rua", "morada",
+    ];
+    let low = text.to_lowercase();
+    MARKS.iter().any(|m| low.contains(*m))
+}
+
+fn cut_line(line: &str, labels: &[PrivateLabel], bounds: &[&str]) -> (String, Vec<(&'static str, String)>) {
+    let mut out = String::with_capacity(line.len());
+    let mut hits = Vec::new();
+    let mut prev: Option<char> = None;
+    let mut i = 0;
+    while i < line.len() {
+        let Some(ch) = line[i..].chars().next() else { break };
+        if !inside_word(prev, ch) {
+            if let Some((kind, value_at)) = private_at(&line[i..], labels) {
+                let from = i + value_at;
+                let end = from + value_end(&line[from..], labels, bounds);
+                let value = line[from..end].trim().to_string();
+                if !value.is_empty() {
+                    hits.push((kind, value));
+                    out.push(' ');
+                    prev = Some(' ');
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        prev = Some(ch);
+        i += ch.len_utf8();
+    }
+    (out, hits)
+}
+
+fn cut_id_numbers(text: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut ids = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let alone_before = i == 0 || !chars[i - 1].is_alphanumeric();
+        let alone_after = chars.get(i + 10).is_none_or(|c| !c.is_alphanumeric());
+        if alone_before && alone_after && i + 10 <= chars.len() && tw_id(&chars[i..i + 10]) {
+            ids.push(chars[i..i + 10].iter().collect());
+            out.push(' ');
+            i += 10;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    (out, ids)
 }
 
 fn note_kind(kinds: &mut Vec<String>, kind: &str) {
@@ -1443,5 +1653,28 @@ mod tests {
         assert_eq!(got(&ar, "time"), "٧點", "arabic-indic: {ar:?}");
         let hi = parse_reply("७點", &ids(&["time"]), Lang::ZhTw);
         assert_eq!(got(&hi, "time"), "७點", "devanagari: {hi:?}");
+    }
+
+    #[test]
+    fn checklist_reply_a_popup_value_is_kept_when_the_card_asks_for_it() {
+        let (rest, hits) = cut_labelled_private("地址：台北市信義路一段1號\n7點", &["時間"], Lang::ZhTw);
+        assert_eq!(hits, vec![("address".to_string(), "台北市信義路一段1號".to_string())], "{rest}");
+        assert!(rest.contains('7') && !rest.contains("信義路"), "{rest}");
+        let addr = check_popup("address", "台北市信義路一段1號", Lang::ZhTw, "+886212345678", "tw").unwrap();
+        assert_eq!(addr, "台北市信義路一段1號");
+        assert!(check_popup("address", &"路".repeat(81), Lang::ZhTw, "+886212345678", "tw").is_none(), "over 80 graphemes is refused whole");
+        let address = ids(&["address"]);
+        let both = ids(&["birth_date", "id_number"]);
+        let one = read_popup_text("台北市信義路一段1號", &address, &address, Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(one, PopupRead::Taken { id: "address".into(), value: "台北市信義路一段1號".into() });
+        let day = read_popup_text("1990/1/2", &both, &both, Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(day, PopupRead::Taken { id: "birth_date".into(), value: "1990/1/2".into() });
+        let id = read_popup_text("A123456789", &both, &both, Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(id, PopupRead::Taken { id: "id_number".into(), value: "A123456789".into() });
+        let muddle = read_popup_text("看不出來的補充", &both, &both, Lang::ZhTw, "+886212345678", "tw");
+        assert_eq!(muddle, PopupRead::Unclear);
+        assert!(check_popup("birth_date", "不是日期", Lang::ZhTw, "+886212345678", "tw").is_none());
+        let labeled = cut_labelled_private("生日 1990/1/2", &[], Lang::ZhTw);
+        assert_eq!(labeled.1, vec![("birth_date".to_string(), "1990/1/2".to_string())]);
     }
 }
