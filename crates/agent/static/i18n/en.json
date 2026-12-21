@@ -1792,6 +1792,27 @@
     "er_pre_time_orig": "Pick the original time",
     "er_pre_pop_id": "Skip the ID. The clinic checks it with you later.",
     "er_err_answer_too_long": "Too long. Shorten it.",
-    "er_err_stale": "That changed. Press \"Start the call\" again."
+    "er_err_stale": "That changed. Press \"Start the call\" again.",
+    "er_ck_progress": "Confirmed {n} of {m}",
+    "er_ck_col_item": "Item",
+    "er_ck_col_status": "Status",
+    "er_ck_col_value": "Value",
+    "er_ck_item_other": "Other item",
+    "er_ck_st_confirmed": "Confirmed",
+    "er_ck_st_heard": "They said",
+    "er_ck_st_unconfirmed": "Not confirmed by the other side",
+    "er_ck_st_missing": "Still missing",
+    "er_ck_st_decide": "Your decision needed",
+    "er_ck_st_not_talked": "Not discussed",
+    "er_ck_st_declined": "They said no",
+    "er_ck_st_refused": "The AI declined",
+    "er_ck_warn_ai_number": "The AI said a number you didn't give. Please check.",
+    "er_ck_warn_ai_answered": "The AI answered without asking you: {item}. Please check.",
+    "er_ck_warn_ai_out_of_range": "The AI agreed to {item} outside what you allowed. Please check.",
+    "er_ck_warn_role_swap": "The AI asked them for {item}, which was yours to give. Please check.",
+    "er_ck_warn_ai_answered_plain": "The AI answered without asking you. Please check.",
+    "er_ck_warn_ai_out_of_range_plain": "The AI agreed to something outside what you allowed. Please check.",
+    "er_ck_warn_role_swap_plain": "The AI asked them for a detail that was yours to give. Please check.",
+    "er_ck_warn_other": "This call has something to check. Please see the transcript."
   }
 }

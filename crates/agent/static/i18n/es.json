@@ -1792,6 +1792,27 @@
     "er_pre_time_orig": "Hora original",
     "er_pre_pop_id": "Si no pones el documento, la clínica lo comprueba contigo después.",
     "er_err_answer_too_long": "Es demasiado largo. Acórtalo.",
-    "er_err_stale": "Eso cambió. Pulsa «Llamar» otra vez."
+    "er_err_stale": "Eso cambió. Pulsa «Llamar» otra vez.",
+    "er_ck_progress": "Confirmado {n} de {m}",
+    "er_ck_col_item": "Elemento",
+    "er_ck_col_status": "Estado",
+    "er_ck_col_value": "Valor",
+    "er_ck_item_other": "Otro dato",
+    "er_ck_st_confirmed": "Confirmado",
+    "er_ck_st_heard": "Dijeron",
+    "er_ck_st_unconfirmed": "Sin confirmar por la otra parte",
+    "er_ck_st_missing": "Falta",
+    "er_ck_st_decide": "Tienes que decidir",
+    "er_ck_st_not_talked": "No se habló",
+    "er_ck_st_declined": "Ellos dijeron que no",
+    "er_ck_st_refused": "La IA se negó",
+    "er_ck_warn_ai_number": "La IA dijo un número que no diste. Revísalo.",
+    "er_ck_warn_ai_answered": "La IA respondió sin preguntarte: {item}. Revísalo.",
+    "er_ck_warn_ai_out_of_range": "La IA aceptó {item} fuera de lo que permitiste. Revísalo.",
+    "er_ck_warn_role_swap": "La IA les pidió {item}, que te tocaba dar a ti. Revísalo.",
+    "er_ck_warn_ai_answered_plain": "La IA respondió sin preguntarte. Revísalo.",
+    "er_ck_warn_ai_out_of_range_plain": "La IA aceptó algo fuera de lo que permitiste. Revísalo.",
+    "er_ck_warn_role_swap_plain": "La IA les pidió un dato que te tocaba dar. Revísalo.",
+    "er_ck_warn_other": "Hay algo que confirmar en esta llamada. Revisa la transcripción."
   }
 }

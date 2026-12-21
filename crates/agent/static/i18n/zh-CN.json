@@ -1792,6 +1792,27 @@
     "er_pre_time_orig": "选原来的时间",
     "er_pre_pop_id": "证件号不填，请院方之后核对。",
     "er_err_answer_too_long": "太长了，请缩短。",
-    "er_err_stale": "内容改了，请再按一次「开始打」。"
+    "er_err_stale": "内容改了，请再按一次「开始打」。",
+    "er_ck_progress": "已确认 {n}／{m}",
+    "er_ck_col_item": "项目",
+    "er_ck_col_status": "状态",
+    "er_ck_col_value": "值",
+    "er_ck_item_other": "其他项目",
+    "er_ck_st_confirmed": "已确认",
+    "er_ck_st_heard": "对方说",
+    "er_ck_st_unconfirmed": "未经对方确认",
+    "er_ck_st_missing": "还缺",
+    "er_ck_st_decide": "要你决定",
+    "er_ck_st_not_talked": "没谈到",
+    "er_ck_st_declined": "对方不行",
+    "er_ck_st_refused": "AI 已婉拒",
+    "er_ck_warn_ai_number": "AI 报了一个你没给的号码，请确认。",
+    "er_ck_warn_ai_answered": "AI 没先问你就回答了：{item}，请确认。",
+    "er_ck_warn_ai_out_of_range": "AI 答应了超出你范围的{item}，请确认。",
+    "er_ck_warn_role_swap": "AI 向对方要了本该由你提供的{item}，请确认。",
+    "er_ck_warn_ai_answered_plain": "AI 没先问你就回答了，请确认。",
+    "er_ck_warn_ai_out_of_range_plain": "AI 答应了超出你范围的事，请确认。",
+    "er_ck_warn_role_swap_plain": "AI 向对方要了本该由你提供的资料，请确认。",
+    "er_ck_warn_other": "这通电话有需要确认的项目，请看逐字稿。"
   }
 }

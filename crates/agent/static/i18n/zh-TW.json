@@ -1792,6 +1792,27 @@
     "er_pre_time_orig": "選原本的時間",
     "er_pre_pop_id": "證件號不填，請院方之後核對。",
     "er_err_answer_too_long": "太長了，請縮短。",
-    "er_err_stale": "內容改了，請再按一次「開始打」。"
+    "er_err_stale": "內容改了，請再按一次「開始打」。",
+    "er_ck_progress": "已確認 {n}／{m}",
+    "er_ck_col_item": "項目",
+    "er_ck_col_status": "狀態",
+    "er_ck_col_value": "值",
+    "er_ck_item_other": "其他項目",
+    "er_ck_st_confirmed": "已確認",
+    "er_ck_st_heard": "對方說",
+    "er_ck_st_unconfirmed": "未經對方確認",
+    "er_ck_st_missing": "還缺",
+    "er_ck_st_decide": "要你決定",
+    "er_ck_st_not_talked": "沒談到",
+    "er_ck_st_declined": "對方不行",
+    "er_ck_st_refused": "AI 已婉拒",
+    "er_ck_warn_ai_number": "AI 說了一個你沒給的號碼，請確認。",
+    "er_ck_warn_ai_answered": "AI 沒先問你就回答了：{item}，請確認。",
+    "er_ck_warn_ai_out_of_range": "AI 答應了你範圍外的{item}，請確認。",
+    "er_ck_warn_role_swap": "AI 向對方要了該由你給的{item}，請確認。",
+    "er_ck_warn_ai_answered_plain": "AI 沒先問你就回答了，請確認。",
+    "er_ck_warn_ai_out_of_range_plain": "AI 答應了你範圍外的事，請確認。",
+    "er_ck_warn_role_swap_plain": "AI 向對方要了該由你給的資料，請確認。",
+    "er_ck_warn_other": "這通電話有需要確認的項目，請看逐字稿。"
   }
 }
