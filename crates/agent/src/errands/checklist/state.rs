@@ -550,6 +550,11 @@ impl Checklist {
         id == "id_number" || self.item(id).is_some_and(|i| i.share == Share::EachTime)
     }
 
+    /// The owner gave a value of a [Checklist::private_item]: a seal clears it.
+    pub fn holds_once_values(&self) -> bool {
+        self.items.iter().any(|i| i.owner.is_some() && self.private_item(&i.id))
+    }
+
     /// The owner's values of the [Checklist::private_item]s, folded to
     /// lower-case letters and digits, a date in each way it is said; the
     /// shortest are left out ([private_values]).

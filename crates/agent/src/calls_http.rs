@@ -931,10 +931,10 @@ async fn call_label_dismiss(
 /// `POST /api/call/{id}/live/translate` `{"lines":[{"i","text"}]}`: lines of a call
 /// going on now that the phone could not translate, translated by the summary's
 /// service into the owner's language (one request; lines already in it are left
-/// out). An errand's private values still held for this call are masked first
-/// ([crate::errands::for_models]); a call that is not an errand, or one with
-/// nothing left to match, is sent as said. Answers `{"lines":[{"i","text"}]}`;
-/// 503 `translate_unavailable`.
+/// out). An errand's private values are masked first ([crate::errands::for_models]);
+/// a call that is not an errand is sent as said. Answers `{"lines":[{"i","text"}]}`;
+/// 503 `translate_unavailable`; 409 `private_unmasked` when an errand's values
+/// can no longer be masked (nothing is sent).
 async fn call_live_translate(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -954,9 +954,9 @@ async fn call_live_translate(
     let Ok(parsed) = serde_json::from_slice::<TranslateBody>(&body) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_body", "the body must be {\"lines\": [{\"i\": 0, \"text\": \"…\"}]}");
     };
-    if !state.store.live_calls().await.iter().any(|c| c.id == id) {
+    let Some(errand_record) = state.store.live_calls().await.iter().find(|c| c.id == id).map(|c| crate::errands::is_errand_record(&c.events)) else {
         return api_error(StatusCode::NOT_FOUND, "not_live", "this call is not going on now");
-    }
+    };
     // One numbered line each, as a record's dialogue reads (at most 20 a time).
     let asked: Vec<(usize, String)> = parsed
         .lines
@@ -972,7 +972,9 @@ async fn call_live_translate(
     // Same mask as the summary and a calendar suggestion: the summary service
     // never reads an address, birth date, document number, phone number or a
     // value given only for this errand.
-    let dialogue = crate::errands::for_models(&state.errands, None, &id, &dialogue);
+    let Some(dialogue) = crate::errands::for_models(&state.errands, None, &id, errand_record, &dialogue) else {
+        return private_unmasked();
+    };
     let eff = state.settings_store.snapshot().effective(&state.settings);
     let owner = crate::locale::notify_lang();
     let got = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
@@ -1057,9 +1059,9 @@ async fn call_translate_get(
 /// translated them on the device (only lines still to translate are taken, put in
 /// the owner's script and names); `{}`: the summary's service translates them.
 /// An errand sends the masked copy saved when the call ended
-/// ([crate::errands::model_dialogue]); without one, [crate::errands::for_models]
-/// is used. GET does not send anything to a model. Answers the record's
-/// translations, or 503
+/// ([crate::errands::dialogue_for_models]); an errand's call whose values can
+/// no longer be masked sends nothing (409 `private_unmasked`). GET does not
+/// send anything to a model. Answers the record's translations, or 503
 /// `translate_unavailable`.
 async fn call_translate(
     State(state): State<CallsState>,
@@ -1096,11 +1098,11 @@ async fn call_translate(
     let (found, source): (Vec<(usize, String)>, &str) = if parsed.lines.is_empty() {
         let eff = state.settings_store.snapshot().effective(&state.settings);
         // The copy saved when the call ended, before the errand cleared its
-        // values. Without one (an older record, or not an errand), mask now.
-        let dialogue = if notes.model_dialogue.is_empty() {
-            crate::errands::for_models(&state.errands, None, &id, &notes.dialogue)
-        } else {
-            notes.model_dialogue.clone()
+        // values. Without one (an older record, or not an errand), mask now;
+        // an errand's whose values are gone is not sent.
+        let errand_record = state.store.get(&id).await.is_some_and(|r| crate::errands::is_errand_record(&r.events));
+        let Some(dialogue) = crate::errands::dialogue_for_models(&state.errands, &id, errand_record, &notes) else {
+            return private_unmasked();
         };
         let all = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
         let want: std::collections::HashSet<usize> = wanted.iter().map(|(i, _)| *i).collect();
@@ -4130,6 +4132,12 @@ async fn tasks_ignore(
 /// HTTP 400 for a task decision without `Content-Type: application/json`.
 fn json_required() -> Response {
     api_error(StatusCode::BAD_REQUEST, "bad_request", "Content-Type must be application/json")
+}
+
+/// HTTP 409 for an errand's call whose private values can no longer be
+/// masked: nothing of it went to the summary service (plan §14.0).
+fn private_unmasked() -> Response {
+    api_error(StatusCode::CONFLICT, "private_unmasked", "this errand call's private values can no longer be hidden; nothing was sent")
 }
 
 /// The body of `POST /api/appointments/{id}/retry-sms`: empty, `{}` or
@@ -8058,6 +8066,97 @@ pub(crate) mod tests {
         crate::locale::set_active(saved_lang);
         crate::summary::set_provider(saved_provider);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #390 third review P1-1: an errand cancelled (sealed) while its call is on,
+    /// one also deleted before the call's end, and an older record whose errand
+    /// is sealed with no masked copy: Translate sends none of the address,
+    /// birth date, document number or phone. On 3a7b202b all three leak.
+    #[tokio::test]
+    async fn privtr3_p1_1_an_errand_sealed_before_its_call_ends_sends_no_private_value() {
+        let saved_lang = crate::locale::active();
+        let saved_provider = crate::summary::provider();
+        let root = std::env::temp_dir().join(format!("bageo-tr-cancel-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let (base_url, seen) = translation_stand_in().await;
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "summary_api_base": base_url,
+                "summary_model": "stand-in-model",
+                "summary_provider": "custom",
+            }))
+            .unwrap();
+        let mut active = crate::locale::active();
+        active.notify_lang = crate::locale::Lang::ZhTw;
+        crate::locale::set_active(active);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let dialogue = "對方：お届け先は SYNTH-ADDR-7Q4 Lane 9、番号は SYNTH-ID-9K2、誕生日は 1987-03-04、電話は 0900-123-987 です。\n對方：七時に予約済みです。";
+
+        let mut records = Vec::new();
+        for (errand, deleted, legacy) in [("ck-cancel", false, false), ("ck-cancel-gone", true, false), ("ck-legacy", false, true)] {
+            let mut call = state.store.start("pixel-test-tr", "0900000777", 16000, "active").await.unwrap();
+            call.push_event(crate::errands::ERRAND_EVENT);
+            call.write_uplink(&vec![42u8; 3200]);
+            let call = state.store.finalize(call, "ended").await;
+            let mut checklist = clinic_with_secrets();
+            if legacy {
+                checklist.seal();
+            }
+            state.errands.insert(crate::errands::Errand {
+                id: errand.into(),
+                record_id: call.id.clone(),
+                number: "0223456789".into(),
+                task: "診所預約".into(),
+                status: if legacy { crate::errands::DONE.into() } else { crate::errands::ON_CALL.into() },
+                attempts: 1,
+                checklist: Some(checklist),
+                ..Default::default()
+            });
+            let model_dialogue = if legacy {
+                String::new()
+            } else {
+                // The owner cancels on the call: the seal comes before the call's end.
+                state.errands.testing_finish(errand);
+                if deleted {
+                    state.errands.testing_remove(errand);
+                }
+                // The call's end takes its masked copy then.
+                crate::errands::model_dialogue(&state.errands, Some(errand), &call.id, dialogue)
+            };
+            state
+                .store
+                .save_notes(&call.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), model_dialogue, ..Default::default() })
+                .await
+                .unwrap();
+            records.push((errand, call.id.clone()));
+        }
+
+        let mut answers = Vec::new();
+        for (errand, id) in &records {
+            let res = client.post(format!("{base}/api/call/{id}/translate")).header("content-type", "application/json").body("{}").send().await.unwrap();
+            answers.push(format!("{errand}={}", res.status().as_u16()));
+        }
+        let bodies = seen.lock().unwrap().clone();
+        let mut leaked = Vec::new();
+        for body in &bodies {
+            for secret in ["SYNTH-ADDR-7Q4", "SYNTH-ID-9K2", "1987-03-04", "0900-123-987"] {
+                if body.contains(secret) {
+                    leaked.push(secret);
+                }
+            }
+        }
+        leaked.sort();
+        leaked.dedup();
+        eprintln!("PRIVTR3 P1-1 translate answers={answers:?} requests={} leaked={leaked:?}", bodies.len());
+        crate::locale::set_active(saved_lang);
+        crate::summary::set_provider(saved_provider);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(leaked.is_empty(), "leaked={leaked:?} answers={answers:?}");
+        assert!(bodies.iter().any(|b| b.contains("予約済み")), "a cancelled errand's masked words are still translated: {answers:?}");
+        assert!(answers.contains(&"ck-legacy=409".to_string()), "an old record with nothing to mask by is refused: {answers:?}");
     }
 
     /// The call's page gets where each line starts in the recording (a line

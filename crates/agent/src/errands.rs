@@ -522,20 +522,24 @@ impl Errand {
     /// this try's and earlier ones, nor the owner's phone number in them
     /// ([checklist::Checklist::redact_for_model]; the checklist keeps the
     /// number itself: it is the owner's own, kept like their settings, for
-    /// a follow-up). One under way keeps it.
-    fn seal_if_over(&mut self) {
-        if self.is_final() {
-            if let Some(c) = self.checklist.as_mut() {
-                for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
-                    for_result_text(r, |s| {
-                        if !s.is_empty() {
-                            *s = c.redact_for_model(s);
-                        }
-                    });
-                }
-                c.seal();
-            }
+    /// a follow-up). One under way keeps it. The checklist as it was, when
+    /// the seal cleared a value: its call's end still masks its words with
+    /// it ([ErrandStore::hold_mask]).
+    fn seal_if_over(&mut self) -> Option<checklist::Checklist> {
+        if !self.is_final() {
+            return None;
         }
+        let c = self.checklist.as_mut()?;
+        let before = c.holds_once_values().then(|| c.clone());
+        for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
+            for_result_text(r, |s| {
+                if !s.is_empty() {
+                    *s = c.redact_for_model(s);
+                }
+            });
+        }
+        c.seal();
+        before
     }
 
     /// The time a scheduled errand dials at.
@@ -2485,7 +2489,26 @@ pub struct ErrandStore {
     translator: Mutex<Option<Translator>>,
     /// Wakes the timer of scheduled errands and next tries ([ErrandStore::next_due]).
     wake: tokio::sync::Notify,
+    /// Checklists as they were before a seal cleared their values, kept in
+    /// memory only until their call's end has masked its words
+    /// ([ErrandStore::hold_mask]). Taken after the list lock, never before it.
+    held: Mutex<Vec<HeldMask>>,
 }
+
+/// An errand's checklist from before its seal ([ErrandStore::hold_mask]).
+struct HeldMask {
+    errand: String,
+    /// The call records of its tries.
+    records: Vec<String>,
+    checklist: checklist::Checklist,
+    at: std::time::Instant,
+}
+
+/// The most checklists held for a call's end at once: the oldest goes first.
+const HELD_MAX: usize = 32;
+
+/// How long one is held: a call's end is worked out within minutes.
+const HELD_FOR: Duration = Duration::from_secs(30 * 60);
 
 impl ErrandStore {
     /// The errands in `path`. One that was still under way when the agent
@@ -2520,7 +2543,9 @@ impl ErrandStore {
             stopped += 1;
         }
         // Over now, or saved over by an earlier build: no document number stays.
-        list.iter_mut().for_each(Errand::seal_if_over);
+        for e in list.iter_mut() {
+            e.seal_if_over();
+        }
         if resumed > 0 {
             info!("redialing errands when the agent stopped: {resumed}, they go on");
         }
@@ -2535,6 +2560,7 @@ impl ErrandStore {
             question_notifier: Mutex::new(None),
             translator: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
+            held: Mutex::new(Vec::new()),
         });
         if stopped + resumed > 0 && store.writable {
             if stopped > 0 {
@@ -2585,7 +2611,9 @@ impl ErrandStore {
             let outcome = if status == CANCELLED { "not_done" } else { "failed" };
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
-        list.iter_mut().for_each(Errand::seal_if_over);
+        for e in list.iter_mut() {
+            e.seal_if_over();
+        }
         let n = list.len();
         if self.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
@@ -2911,7 +2939,7 @@ impl ErrandStore {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id)?;
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -2921,9 +2949,42 @@ impl ErrandStore {
         let mut list = self.guard();
         let e = list.iter_mut().find(|e| e.id == id && !e.is_final())?;
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
+    }
+
+    /// [Errand::seal_if_over], the checklist as it was held for its call's end.
+    fn seal(&self, e: &mut Errand) {
+        if let Some(before) = e.seal_if_over() {
+            self.hold_mask(e, before);
+        }
+    }
+
+    /// Keeps `before`, errand `e`'s checklist from before its seal, in memory
+    /// only: a cancel, a failure or a delete can come before its call's end,
+    /// and what that end sends a model is still masked with the values it
+    /// cleared (plan §14.0). Released at the call's end ([release_mask]);
+    /// one never released goes after [HELD_FOR] or when [HELD_MAX] are held.
+    fn hold_mask(&self, e: &Errand, before: checklist::Checklist) {
+        let records: Vec<String> = std::iter::once(e.record_id.clone()).chain(e.history.iter().map(|a| a.record_id.clone())).filter(|r| !r.is_empty()).collect();
+        let mut held = self.held.lock().unwrap_or_else(|x| x.into_inner());
+        held.retain(|h| h.errand != e.id && h.at.elapsed() < HELD_FOR);
+        if held.len() >= HELD_MAX {
+            held.remove(0);
+        }
+        held.push(HeldMask { errand: e.id.clone(), records, checklist: before, at: std::time::Instant::now() });
+    }
+
+    /// The checklist held for errand `id`'s call's end, else for the errand
+    /// whose try was call record `record_id` ([Self::hold_mask]).
+    fn held_mask(&self, id: Option<&str>, record_id: &str) -> Option<checklist::Checklist> {
+        let mut held = self.held.lock().unwrap_or_else(|x| x.into_inner());
+        held.retain(|h| h.at.elapsed() < HELD_FOR);
+        held.iter()
+            .rev()
+            .find(|h| id.is_some_and(|id| h.errand == id) || (!record_id.is_empty() && h.records.iter().any(|r| r == record_id)))
+            .map(|h| h.checklist.clone())
     }
 
     /// [`Self::update`] only when `when` holds for the errand as it is (checked
@@ -2935,7 +2996,7 @@ impl ErrandStore {
             return None;
         }
         f(e);
-        e.seal_if_over();
+        self.seal(e);
         e.updated_at = now_stamp();
         Some(e.clone())
     }
@@ -4244,7 +4305,11 @@ impl CallHooks {
         let (id, qid, who) = (self.errand_id.clone(), qid.to_string(), who.to_string());
         let asked: Vec<String> = std::iter::once(question.to_string()).chain(options.iter().cloned()).collect();
         // The summary service gets the mask. The record keeps what was asked.
-        let for_service: Vec<String> = asked.iter().map(|t| for_models(&store, Some(&id), "", t)).collect();
+        let Some(for_service) = asked.iter().map(|t| for_models(&store, Some(&id), "", true, t)).collect::<Option<Vec<String>>>() else {
+            info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: its private values can no longer be hidden");
+            self.store.left_untranslated(&id, &qid, &who, question, options, wait);
+            return;
+        };
         let started = Instant::now();
         crate::call_snap::spawn_in_scope(async move {
             match tokio::time::timeout(TRANSLATE_WAIT, translate(for_service, owner)).await {
@@ -7867,31 +7932,82 @@ fn todo_or_result(lang: Lang, outcome: &str, todo: Option<String>) -> String {
     })
 }
 
+/// What masks the words a model reads of an errand's call ([mask_of]).
+enum Mask {
+    /// No errand here has that call: not one, or one gone with nothing held.
+    NotFound,
+    /// An errand without a checklist: no values of its own to hide.
+    Plain,
+    By(Box<checklist::Checklist>),
+    /// Over, its values cleared, none held: what it hid is not known any more.
+    Lost,
+}
+
+/// The checklist that masks errand `id`'s call (else the call record
+/// `record_id` of a try): the errand's own while it is under way; once it
+/// is over, the one held from before its seal ([ErrandStore::hold_mask]).
+fn mask_of(store: &ErrandStore, id: Option<&str>, record_id: &str) -> Mask {
+    let record_id = record_id.trim();
+    let errand = id.and_then(|id| store.get(id)).or_else(|| {
+        (!record_id.is_empty()).then(|| store.all().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
+    });
+    match errand {
+        Some(e) if !e.is_final() => e.checklist.map_or(Mask::Plain, |c| Mask::By(Box::new(c))),
+        found => match (store.held_mask(id, record_id), found) {
+            (Some(c), _) => Mask::By(Box::new(c)),
+            (None, None) => Mask::NotFound,
+            (None, Some(e)) => match e.checklist {
+                None => Mask::Plain,
+                Some(c) if c.items.iter().any(|i| c.private_item(&i.id)) => Mask::Lost,
+                Some(c) => Mask::By(Box::new(c)),
+            },
+        },
+    }
+}
+
 /// The words of errand `id`'s call (else of the errand whose try is call
 /// record `record_id`) as any model may read them: on a checklist, without
 /// the owner's address, birth date, document number, phone number or a
 /// value given only for this errand ([checklist::Checklist::redact_for_model]).
 /// The call's summary, a summary written again later, a calendar suggestion
 /// and a transcript translation all read this text. Unchanged without a
-/// checklist, and unchanged once a finished errand has cleared the values
-/// there is nothing left to match.
-pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> String {
-    let record_id = record_id.trim();
-    let errand = id.and_then(|id| store.get(id)).or_else(|| {
-        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
-    });
-    match errand.and_then(|e| e.checklist) {
-        Some(c) => c.redact_for_model(text),
-        None => text.to_string(),
+/// checklist, and for a call that is no errand here unless `errand_record`
+/// (the record says it was one). None when the values to hide are no
+/// longer known (plan §14.0: nothing is sent then).
+pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, errand_record: bool, text: &str) -> Option<String> {
+    match mask_of(store, id, record_id) {
+        Mask::By(c) => Some(c.redact_for_model(text)),
+        Mask::Plain => Some(text.to_string()),
+        Mask::NotFound if !errand_record => Some(text.to_string()),
+        Mask::NotFound | Mask::Lost => None,
     }
 }
 
-/// `dialogue` as [for_models] reads it, or empty when that is the same text.
-/// Saved on the call when it ends, before the errand clears the values, so a
-/// later translation still has a mask (plan §14.0).
+/// `dialogue` as [for_models] reads it, or empty when that is the same text
+/// (or nothing may be read).
 pub fn model_dialogue(store: &ErrandStore, id: Option<&str>, record_id: &str, dialogue: &str) -> String {
-    let masked = for_models(store, id, record_id, dialogue);
-    if masked == dialogue { String::new() } else { masked }
+    for_models(store, id, record_id, true, dialogue).filter(|m| m != dialogue).unwrap_or_default()
+}
+
+/// A call record's dialogue as a model outside may read it (a translation,
+/// a chat or MCP lookup, a follow-up's script): the masked copy saved when
+/// the call ended ([crate::calls::CallNotes::model_dialogue]); without one,
+/// masked now when the errand's values are still known ([for_models]).
+/// None: an errand's call whose values are not known any more.
+pub fn dialogue_for_models(store: &ErrandStore, record_id: &str, errand_record: bool, notes: &crate::calls::CallNotes) -> Option<String> {
+    if !notes.model_dialogue.is_empty() {
+        return Some(notes.model_dialogue.clone());
+    }
+    if notes.model_checked {
+        return Some(notes.dialogue.clone());
+    }
+    for_models(store, None, record_id, errand_record, &notes.dialogue)
+}
+
+/// The call of errand `id` has ended and its words are masked: the
+/// checklist held for that is let go ([ErrandStore::hold_mask]).
+pub fn release_mask(store: &ErrandStore, id: &str) {
+    store.held.lock().unwrap_or_else(|x| x.into_inner()).retain(|h| h.errand != id);
 }
 
 /// Private values held aside as tokens, so a translation can be made without

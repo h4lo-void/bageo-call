@@ -169,6 +169,12 @@ pub struct CallNotes {
     /// errand has cleared them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_dialogue: String,
+    /// `model_dialogue` was worked out when the call ended: left empty, it is
+    /// `dialogue` as said. False for a call that was no errand, one whose
+    /// values were already gone then (nothing of it goes to a model), and a
+    /// record from before this was kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub model_checked: bool,
     /// The owner's-language translation of each `dialogue` line said in another
     /// language (same index as the line; `None` = said in the owner's language,
     /// too short, or not translated). Empty: nothing translated, or a record from

@@ -1923,3 +1923,65 @@ async fn privtr2_an_errand_call_transcript_sent_to_chat_hides_private_values() {
     assert!(other.transcript.contains("SYNTH-ID-9K2"), "a call that is not an errand stays as said: {}", other.transcript);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// #390 third review P1-1: an errand cancelled while its call is on (sealed
+/// before the call's end) and an older record whose errand is sealed with no
+/// masked copy: a chat or MCP lookup hands out none of its private values.
+/// On 3a7b202b both leak.
+#[tokio::test]
+async fn privtr3_p1_1_a_cancelled_or_old_errand_call_sent_to_chat_hides_private_values() {
+    let rig = Rig::new();
+    let dialogue = "對方：番号は SYNTH-ID-9K2、誕生日は 1987-03-04、住所 SYNTH-ADDR-7Q4 Lane 9、電話 0900-123-987";
+    let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+    let mut v = serde_json::to_value(crate::errands::checklist::Checklist::from_spec(&spec)).unwrap();
+    v["items"].as_array_mut().unwrap().push(json!({"id": "address", "role": "give", "need": "if_asked", "share": "each_time", "ty": "address", "state": "open"}));
+    let mut checklist: crate::errands::checklist::Checklist = serde_json::from_value(v).unwrap();
+    for (id, text) in [("id_number", "SYNTH-ID-9K2"), ("birth_date", "1987-03-04"), ("address", "SYNTH-ADDR-7Q4 Lane 9"), ("phone", "0900-123-987")] {
+        checklist.item_mut(id).unwrap().set_owner(crate::errands::checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+    }
+    let ctrl = rig.controller();
+    let rt = rig.state.settings_store.snapshot();
+    let mut seen = Vec::new();
+    for (errand, legacy) in [("ck-chat-cancel", false), ("ck-chat-legacy", true)] {
+        let mut call = rig.state.store.start("pixel-test", "0900000333", 16000, "active").await.unwrap();
+        call.push_event(crate::errands::ERRAND_EVENT);
+        call.write_uplink(&vec![42u8; 3200]);
+        let call = rig.state.store.finalize(call, "ended").await;
+        let mut c = checklist.clone();
+        if legacy {
+            c.seal();
+        }
+        rig.state.errands.insert(crate::errands::Errand {
+            id: errand.into(),
+            record_id: call.id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: if legacy { crate::errands::DONE.into() } else { crate::errands::ON_CALL.into() },
+            attempts: 1,
+            checklist: Some(c),
+            ..Default::default()
+        });
+        let model_dialogue = if legacy {
+            String::new()
+        } else {
+            rig.state.errands.testing_finish(errand);
+            crate::errands::model_dialogue(&rig.state.errands, Some(errand), &call.id, dialogue)
+        };
+        rig.state
+            .store
+            .save_notes(&call.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), model_dialogue, ..Default::default() })
+            .await
+            .unwrap();
+        let out = ctrl.call(&rt, "chat-priv3", &call.id).await;
+        let Outcome::Call { call } = out else { panic!("{out:?}") };
+        seen.push((errand, call.transcript));
+    }
+    let _ = std::fs::remove_dir_all(&rig.root);
+    eprintln!("PRIVTR3 P1-1 chat transcripts={seen:?}");
+    for (errand, transcript) in &seen {
+        for secret in ["SYNTH-ID-9K2", "1987-03-04", "SYNTH-ADDR-7Q4", "0900-123-987"] {
+            assert!(!transcript.contains(secret), "{errand}: chat leaked {secret}: {transcript}");
+        }
+    }
+    assert!(seen[0].1.contains("番号は"), "the cancelled errand's masked words still go: {}", seen[0].1);
+}
