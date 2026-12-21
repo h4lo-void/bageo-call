@@ -3652,6 +3652,15 @@ impl CallHooks {
         checklist::status_note(&c)
     }
 
+    /// `text` (the call so far, an instruction of the owner's) as a fresh
+    /// session of this call reads it again after the connection switched:
+    /// without the owner's private values, which are said once (plan §14.0);
+    /// asked again, the AI gets one from the checklist. None when they are
+    /// not known any more: nothing of it goes.
+    pub fn for_history(&self, text: &str) -> Option<String> {
+        for_models(&self.store, Some(&self.errand_id), "", true, text)
+    }
+
     /// The owner as this call's notes name them, and what the AI says when
     /// they cannot answer now.
     fn owner_words(&self, as_owner: bool) -> (String, String) {
@@ -5956,7 +5965,7 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         crate::contacts::by_id(&e.contact_id).map(|c| c.note).unwrap_or_default()
     };
     let earlier = match env.store.get(&e.follow_up_of) {
-        Some(prev) if !e.follow_up_of.is_empty() => Some(earlier_of(env.calls, &prev).await),
+        Some(prev) if !e.follow_up_of.is_empty() => Some(earlier_of(env.store, env.calls, &prev).await),
         _ => None,
     };
     let answers: Vec<(String, String)> = e.answers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -6212,13 +6221,12 @@ fn local_ways(e: &Errand, home: &str) -> (String, Vec<&'static str>) {
     (crate::place_habits::call_block_for(&region, &kind, e.identity == "owner"), crate::place_habits::asked_codes(&region, &kind))
 }
 
-async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
+/// What a follow-up's script says of the errand it follows: its words as a
+/// model may read them ([dialogue_for_models]), none when its values are gone.
+async fn earlier_of(store: &ErrandStore, calls: &CallStore, prev: &Errand) -> Earlier {
     let r = prev.result.clone().unwrap_or_default();
-    let dialogue = if prev.record_id.is_empty() {
-        String::new()
-    } else {
-        calls.load_notes(&prev.record_id).await.map(|n| n.dialogue).unwrap_or_default()
-    };
+    let notes = if prev.record_id.is_empty() { None } else { calls.load_notes(&prev.record_id).await };
+    let dialogue = notes.and_then(|n| dialogue_for_models(store, &prev.record_id, true, &n)).unwrap_or_default();
     let lines: Vec<&str> = dialogue.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(FOLLOW_UP_LINES)..].join("\n");
     Earlier { task: prev.task.clone(), summary: r.summary, details: r.details, options: r.options, dialogue: tail }
@@ -16387,6 +16395,66 @@ mod tests {
         }
         let kept = &record[0];
         assert!(kept.original.contains("TEST-QX-719") || kept.text.contains("TEST-QX-719"), "the owner's record keeps it: {kept:?}");
+    }
+
+    /// #390 third review P1-3: a follow-up's script quotes the earlier call
+    /// masked (its copy saved at the call's end), and an older record with no
+    /// copy and its values gone is not quoted. On 3a7b202b both scripts carry
+    /// the document number.
+    #[tokio::test]
+    async fn privtr3_p1_3_a_follow_up_script_does_not_quote_the_earlier_calls_private_values() {
+        let mut rig = Rig::new();
+        // Recording on: the earlier call has a record of its own.
+        rig.calls = CallStore::new(rig.root.join("calls-rec"), true, false);
+        let dialogue = "對方：番号は TEST-QX-719、お電話 0900-123-987 ですね。\n接聽：はい、予約は金曜で。";
+        let mut scripts = Vec::new();
+        for (prev, saved_copy) in [("e-prev-copy", true), ("e-prev-old", false)] {
+            let mut call = rig.calls.start("pixel-test", "0223456789", 16000, "active").await.unwrap();
+            call.push_event(ERRAND_EVENT);
+            call.write_uplink(&vec![42u8; 3200]);
+            let call = rig.calls.finalize(call, "ended").await;
+            let mut checklist = clinic_secrets();
+            if !saved_copy {
+                // Sealed by an earlier build, which kept no copy.
+                checklist.seal();
+            }
+            rig.store.insert(Errand {
+                id: prev.into(),
+                record_id: call.id.clone(),
+                number: "0223456789".into(),
+                task: "診所預約".into(),
+                status: if saved_copy { ON_CALL.into() } else { DONE.into() },
+                attempts: 1,
+                checklist: Some(checklist),
+                result: Some(Outcome { outcome: "done".into(), summary: "預約好了".into(), ..Default::default() }),
+                ..Default::default()
+            });
+            let model_dialogue = if saved_copy {
+                rig.store.testing_finish(prev);
+                model_dialogue(&rig.store, Some(prev), &call.id, dialogue)
+            } else {
+                String::new()
+            };
+            rig.calls.save_notes(&call.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), model_dialogue, ..Default::default() }).await.unwrap();
+            let next = Errand {
+                id: format!("{prev}-next"),
+                number: "0223456789".into(),
+                task: "再問一次預約".into(),
+                identity: "assistant".into(),
+                follow_up_of: prev.into(),
+                ..Default::default()
+            };
+            rig.store.insert(next.clone());
+            scripts.push(build_script(&rig.env(vec![]), &next, "tw").await);
+        }
+        let _ = std::fs::remove_dir_all(&rig.root);
+        eprintln!("PRIVTR3 P1-3 follow-up quotes: copy={} old={}", scripts[0].contains("予約は金曜"), scripts[1].contains("予約は金曜"));
+        for script in &scripts {
+            for secret in ["TEST-QX-719", "0900-123-987"] {
+                assert!(!script.contains(secret), "{secret} in a follow-up's script");
+            }
+        }
+        assert!(scripts[0].contains("予約は金曜"), "the masked earlier call is still quoted");
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.

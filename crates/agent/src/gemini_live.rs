@@ -7699,13 +7699,18 @@ pub async fn run_session(
                                 Some(status) => format!("{} {status}", crate::errands::history_note()),
                                 None => crate::errands::history_note(),
                             };
-                            history_turns_noted(&t, LIVE_HISTORY_MAX_CHARS, note)
+                            // The owner's private values are not given again (plan §14.0):
+                            // asked again, the AI gets one from the checklist.
+                            history_turns_noted(&e.for_history(&t).unwrap_or_default(), LIVE_HISTORY_MAX_CHARS, note)
                         } else {
                             history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect, note_lang, cantonese, lang_plan.region)
                         }
                     })
                     // What the owner told the AI so far still holds on the new socket.
-                    .map(|h| with_owner_notes(h, &owner_said))
+                    .map(|h| match &errand {
+                        Some(e) => with_owner_notes(h, &owner_said.iter().filter_map(|n| e.for_history(n)).collect::<Vec<_>>()),
+                        None => with_owner_notes(h, &owner_said),
+                    })
                     .unwrap_or_default();
                 // Appointments: the new session gets the current time.
                 let fresh_setup;

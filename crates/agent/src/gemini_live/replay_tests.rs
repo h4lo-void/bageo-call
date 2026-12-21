@@ -4421,6 +4421,37 @@ async fn replay_e15_test_rotate_carries_the_history_note() {
     assert!(!force);
 }
 
+/// #390 third review P1-3: an errand's call switches to a fresh session; the
+/// history it carries has the owner's phone number masked (said once, plan
+/// §14.0; the checklist gives it again when asked) and keeps the rest. On
+/// 3a7b202b the number goes to the new session.
+#[tokio::test]
+async fn privtr3_p1_3_an_errand_rotation_carries_no_private_value() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _rotate = RotateAfter::secs(1);
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::replay_store_with_checklist(root.join("errands.json"), "replay-checklist");
+    store.replay_set_owner("replay-checklist", "phone", "0900-123-987");
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let mut first = opened();
+    first.push(Step::Send(in_text("お電話番号は0900-123-987ですね？明日の七時、二名様で承ります。")));
+    first.push(Step::Send(out_text("はい、お願いします。")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)]]).await;
+    let call = Call::start(Opts { persona: true, transcript: Some(transcript), errand: Some(store.attach_call("replay-checklist", "")), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") == 1).await, "rotated");
+    let history = cc_text(&fake.of(1, "clientContent").remove(0));
+    let (r, force) = call.hang_up().await;
+    report("privtr3_rotate", &fake, &r, force);
+    let _ = std::fs::remove_dir_all(&root);
+    eprintln!("PRIVTR3 P1-3 rotate history={history}");
+    for secret in ["0900-123-987", "123-987", "0900"] {
+        assert!(!history.contains(secret), "{secret} went to the fresh session: {history}");
+    }
+    assert!(history.contains("二名様"), "the call so far is in the history: {history}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
 /// E15: a normal rotation waits until a blocking tool has been answered.
 #[tokio::test]
 async fn replay_e15_rotation_waits_for_an_open_tool() {
