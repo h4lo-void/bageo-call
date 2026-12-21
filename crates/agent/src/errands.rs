@@ -16397,6 +16397,37 @@ mod tests {
         assert!(kept.original.contains("TEST-QX-719") || kept.text.contains("TEST-QX-719"), "the owner's record keeps it: {kept:?}");
     }
 
+    /// #390 third review P1-4: what the owner types for the AI goes to the
+    /// translation with the same masking as a model reads: a phone number
+    /// split over two lines, and a birth date written with its month's name,
+    /// year and all. On 3a7b202b the two halves and the year go out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr3_p1_4_typed_words_to_translate_share_the_models_mask() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        rig.store.set_translator(fake_translator(Vec::new(), Duration::from_millis(1), asked.clone()));
+        let hooks = call_in(&rig, "e-typed-mask", Lang::Ja);
+        rig.store.update("e-typed-mask", |e| e.checklist = Some(clinic_secrets()));
+        let mut says = hooks.take_says().unwrap();
+        for typed in ["請告訴對方預約電話是0900\n123987", "請告訴對方我的生日是March 4, 1987", "請告訴對方生日是 4 mars 1987"] {
+            assert_eq!(say(&rig.store, "e-typed-mask", typed, None), Ok(()));
+            let _ = says.try_recv();
+        }
+        locale::set_active(saved);
+        let sent: Vec<String> = asked.lock().unwrap().iter().flat_map(|(texts, _)| texts.clone()).collect();
+        eprintln!("PRIVTR3 P1-4 sent to translate={sent:?}");
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        for text in &sent {
+            for secret in ["0900", "123987", "1987", "March 4", "4 mars"] {
+                assert!(!text.contains(secret), "{secret} went to the translation: {text}");
+            }
+        }
+    }
+
     /// #390 third review P1-3: a follow-up's script quotes the earlier call
     /// masked (its copy saved at the call's end), and an older record with no
     /// copy and its values gone is not quoted. On 3a7b202b both scripts carry

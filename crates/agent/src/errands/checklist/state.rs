@@ -565,57 +565,33 @@ impl Checklist {
     /// `text` as a model may read it, and as a model's words about the call
     /// are kept (plan §14.0 question 4): the owner's address, birth date,
     /// document number and phone number, and any value given only for this
-    /// errand, masked where written as given (a number also with spaces or
-    /// dashes in it, a phone number also with or without its country code or
-    /// trunk 0); a line that still carries one in another form (a date said
-    /// another way) is masked whole.
+    /// errand, masked where said ([Matchers::spans]: in any case, a number
+    /// also with spaces or dashes in it or split over lines, a phone number
+    /// also with or without its country code or trunk 0, a date said another
+    /// way, its year and all); the rest of the line stays.
     pub fn redact_for_model(&self, text: &str) -> String {
-        const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
-        self.redact_where(text, |i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
-    }
-
-    fn redact_where(&self, text: &str, hide: impl Fn(&ItemState) -> bool) -> String {
-        let hidden: Vec<ItemState> = self.items.iter().filter(|i| hide(i)).map(|i| ItemState { share: Share::EachTime, ..i.clone() }).collect();
-        let private = private_values(&hidden);
-        let raws = raw_private(&hidden);
-        let has_short = raws.iter().any(|(s, _)| is_short(s));
-        if private.is_empty() && !has_short {
-            return text.to_string();
-        }
-        let mut lines: Vec<String> = if private.is_empty() {
-            text.lines().map(str::to_string).collect()
-        } else {
-            text.lines()
-                .map(|line| {
-                    let mut out = line.to_string();
-                    for (raw, phone) in &raws {
-                        if is_short(raw) {
-                            continue;
-                        }
-                        out = replace_folded_case(&out, raw);
-                        for digits in digit_keys(raw, *phone) {
-                            out = mask_digit_runs(&out, &digits);
-                        }
-                    }
-                    if carries_private(&out, &private) { super::outcome::MASK.to_string() } else { out }
-                })
-                .collect()
-        };
-        if !private.is_empty() {
-            let keys: Vec<String> = raws.iter().filter(|(s, _)| !is_short(s)).flat_map(|(raw, phone)| digit_keys(raw, *phone)).collect();
-            mask_split_across_lines(&mut lines, &keys);
-        }
-        let shorts: Vec<&str> = raws.iter().filter(|(s, _)| is_short(s)).map(|(s, _)| s.as_str()).collect();
-        for line in &mut lines {
-            *line = mask_exact_short(line, &shorts);
-        }
-        lines.join("\n")
+        let found = self.model_matchers().spans(text);
+        replace_spans(text, &found, |_| super::outcome::MASK.to_string())
     }
 
     /// `text` with private values replaced by tokens the translation can keep,
-    /// and the tokens to put the original spans back. A value said only as a
-    /// date form is one token for that span, else for the whole line.
+    /// and the tokens to put the original spans back: the same spans
+    /// [Checklist::redact_for_model] masks.
     pub fn shield_for_translate(&self, text: &str) -> (String, Vec<(String, String)>) {
+        let found = self.model_matchers().spans(text);
+        let chars: Vec<char> = text.chars().collect();
+        let mut slots: Vec<(String, String)> = Vec::new();
+        let shielded = replace_spans(text, &found, |(start, end)| {
+            let token = format!("⟦P{}⟧", slots.len());
+            slots.push((token.clone(), chars[start..end].iter().collect()));
+            token
+        });
+        (shielded, slots)
+    }
+
+    /// What finds, for a model, the owner's address, birth date, document
+    /// number and phone number, and every value given only for this errand.
+    fn model_matchers(&self) -> Matchers {
         const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
         let hidden: Vec<ItemState> = self
             .items
@@ -623,44 +599,7 @@ impl Checklist {
             .filter(|i| MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime)
             .map(|i| ItemState { share: Share::EachTime, ..i.clone() })
             .collect();
-        let private = private_values(&hidden);
-        let raws = raw_private(&hidden);
-        if private.is_empty() && raws.is_empty() {
-            return (text.to_string(), Vec::new());
-        }
-        let mut slots = Vec::new();
-        let mut n = 0usize;
-        let mut next = || {
-            let token = format!("⟦P{n}⟧");
-            n += 1;
-            token
-        };
-        let lines: Vec<String> = text
-            .lines()
-            .map(|line| {
-                let mut out = line.to_string();
-                for (raw, phone) in &raws {
-                    if is_short(raw) {
-                        continue;
-                    }
-                    out = take_folded_case(&out, raw, &mut next, &mut slots);
-                    for digits in digit_keys(raw, *phone) {
-                        out = take_digit_runs(&out, &digits, &mut next, &mut slots);
-                    }
-                    for surface in date_surfaces(raw) {
-                        out = take_folded_case(&out, &surface, &mut next, &mut slots);
-                    }
-                }
-                if carries_private(&out, &private) {
-                    let token = next();
-                    slots.push((token.clone(), line.to_string()));
-                    token
-                } else {
-                    out
-                }
-            })
-            .collect();
-        (lines.join("\n"), slots)
+        Matchers::of(&hidden)
     }
 
     /// Their value, words and line on `id`, without any of this errand's
@@ -1078,72 +1017,251 @@ fn cjk_number(n: u32) -> String {
     }
 }
 
-/// The words of `text`, Latin letters and digits apart from other scripts:
-/// "patient ID A12號" is `patient`, `id`, `a12`, `號`.
-fn words_of(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut prev: Option<bool> = None;
-    for c in super::evidence::norm_text(text).chars() {
-        if !c.is_alphanumeric() {
-            prev = None;
+/// `text` carries one of `private` ([Matchers::spans]).
+fn carries_private(text: &str, private: &[Private]) -> bool {
+    !private.is_empty() && !Matchers { private: private.to_vec(), keys: Vec::new(), exact: Vec::new() }.spans(text).is_empty()
+}
+
+/// What finds the owner's private values in other words, one way for every
+/// text a model or a translation reads (and for what a checklist keeps):
+/// their folded forms ([private_values]), the digits a number is found by
+/// in a run of digits ([digit_keys]), and short values found only as all a
+/// line says.
+#[derive(Debug, Default)]
+struct Matchers {
+    private: Vec<Private>,
+    keys: Vec<String>,
+    /// Shorter than four letters and digits, folded ([is_short]).
+    exact: Vec<String>,
+}
+
+impl Matchers {
+    /// For the owner's values of `hidden`, every one of them private.
+    fn of(hidden: &[ItemState]) -> Self {
+        let mut m = Matchers { private: private_values(hidden), ..Matchers::default() };
+        // The longest first: a whole date before the month and day in it.
+        m.private.sort_by_key(|p| std::cmp::Reverse(p.folded.chars().count()));
+        for item in hidden {
+            let phone = item.id == "phone" || item.ty == ValueType::Phone;
+            for v in &item.owner {
+                for s in std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)).map(str::trim).filter(|s| !s.is_empty()) {
+                    if is_short(s) {
+                        let folded = super::evidence::fold(s);
+                        if !m.exact.contains(&folded) {
+                            m.exact.push(folded);
+                        }
+                        continue;
+                    }
+                    for key in digit_keys(s, phone) {
+                        if !m.keys.contains(&key) {
+                            m.keys.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        m
+    }
+
+    /// Where `text` says a private value: ranges of its characters, none
+    /// across a line break. A value is found in any case, with spaces and
+    /// signs between its letters and digits; a number also split across two
+    /// or three lines.
+    fn spans(&self, text: &str) -> Vec<(usize, usize)> {
+        if self.private.is_empty() && self.keys.is_empty() && self.exact.is_empty() {
+            return Vec::new();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let lines = line_ranges(&chars);
+        let mut found = Vec::new();
+        for &(start, end) in &lines {
+            self.line_spans(&chars, start, end, &mut found);
+        }
+        split_number_spans(&chars, &lines, &self.keys, &mut found);
+        merge_spans(found)
+    }
+
+    fn line_spans(&self, chars: &[char], start: usize, end: usize, found: &mut Vec<(usize, usize)>) {
+        // Each folded letter or digit and the character it came from.
+        let mut folded: Vec<char> = Vec::new();
+        let mut at: Vec<usize> = Vec::new();
+        for (i, c) in chars.iter().enumerate().take(end).skip(start) {
+            for f in super::evidence::fold(&c.to_string()).chars() {
+                folded.push(f);
+                at.push(i);
+            }
+        }
+        for p in &self.private {
+            let want: Vec<char> = p.folded.chars().collect();
+            if want.is_empty() || want.len() > folded.len() {
+                continue;
+            }
+            for k in 0..=folded.len() - want.len() {
+                if folded[k..k + want.len()] != want[..] {
+                    continue;
+                }
+                let (s, e) = (at[k], at[k + want.len() - 1] + 1);
+                if !p.whole || (!s.checked_sub(1).is_some_and(|b| b >= start && latin_word(chars[b])) && !(e < end && latin_word(chars[e]))) {
+                    found.push((s, e));
+                }
+            }
+        }
+        for (s, e, digits) in digit_runs(chars, start, end) {
+            if self.keys.iter().any(|k| digits.contains(k.as_str())) {
+                found.push((s, e));
+            }
+        }
+        if !self.exact.is_empty() {
+            let line: String = chars[start..end].iter().collect();
+            let (prefix, body) = split_speaker(&line);
+            if self.exact.contains(&super::evidence::fold(body.trim())) && !body.trim().is_empty() {
+                let from = start + prefix.chars().count() + (body.chars().count() - body.trim_start().chars().count());
+                found.push((from, from + body.trim().chars().count()));
+            }
+        }
+    }
+}
+
+/// The owner's answer to a question on `item` as kept: their words, and in
+/// `norm` the value in them that it is found by again ([Matchers]): a date
+/// as `YYYY-MM-DD`, a phone number's digits, a document number; not the
+/// whole sentence ("我的出生日期是1991年6月12日" is `1991-06-12`, plan §14.0).
+pub(super) fn owner_answer(item: &ItemState, text: &str) -> Val {
+    let value = match item.ty {
+        ValueType::Date => date_in(text),
+        ValueType::Phone => phone_in(text),
+        ValueType::Ref => code_in(text),
+        _ => None,
+    };
+    Val { text: text.to_string(), norm: Value::String(value.unwrap_or_else(|| text.to_string())) }
+}
+
+/// A whole date in `text` (with its year, 1900 to 2100) as `YYYY-MM-DD`:
+/// year, month, day in digits ("1991年6月12日", "1991/06/12"), or a month
+/// named with the day beside the year ("June 12, 1991", "12 juin 1991").
+fn date_in(text: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let low = super::evidence::norm_text(text);
+    let chars: Vec<char> = low.chars().collect();
+    // Each number in order, with how many digits it has.
+    let mut nums: Vec<(u32, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        let mut v: u32 = 0;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            v = v.saturating_mul(10).saturating_add(chars[i].to_digit(10).unwrap_or(0));
+            i += 1;
+        }
+        if i > start {
+            nums.push((v, i - start));
+        } else {
+            i += 1;
+        }
+    }
+    let named = (1..=12u32)
+        .filter_map(|m| {
+            let english = MONTHS[(m - 1) as usize];
+            std::iter::once(english.to_string())
+                .chain(std::iter::once(english[..3].to_string()))
+                .chain(month_names(m))
+                .filter(|w| w.chars().count() >= 3 && low.contains(w.as_str()))
+                .map(|w| (w.chars().count(), m))
+                .max()
+        })
+        .max()
+        .map(|(_, m)| m);
+    let day = |y: u32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y as i32, m, d).map(|_| format!("{y:04}-{m:02}-{d:02}"));
+    for (k, &(y, n)) in nums.iter().enumerate() {
+        if n != 4 || !(1900..=2100).contains(&y) {
             continue;
         }
-        let latin = c.is_ascii_alphanumeric();
-        match out.last_mut() {
-            Some(w) if prev == Some(latin) => w.push(c),
-            _ => out.push(c.to_string()),
+        let found = match named {
+            Some(m) => [k.checked_sub(1), Some(k + 1)].into_iter().flatten().filter_map(|j| nums.get(j)).filter(|(_, n)| *n <= 2).find_map(|&(d, _)| day(y, m, d)),
+            None => match (nums.get(k + 1), nums.get(k + 2), k.checked_sub(2).map(|j| (nums[j].0, nums[j + 1].0))) {
+                (Some(&(m, _)), Some(&(d, _)), _) if day(y, m, d).is_some() => day(y, m, d),
+                // Day and month before the year: only when one of them cannot be a month.
+                (_, _, Some((a, b))) if a > 12 => day(y, b, a),
+                (_, _, Some((a, b))) if b > 12 => day(y, a, b),
+                _ => None,
+            },
+        };
+        if found.is_some() {
+            return found;
         }
-        prev = Some(latin);
+    }
+    None
+}
+
+/// The digits of a phone number in `text` (seven to fifteen), a `+` before them kept.
+fn phone_in(text: &str) -> Option<String> {
+    let digits: String = text.chars().filter_map(mask_digit).filter_map(|d| char::from_digit(d, 10)).collect();
+    if !(7..=15).contains(&digits.len()) {
+        return None;
+    }
+    let plus = text.chars().take_while(|c| mask_digit(*c).is_none()).any(|c| c == '+' || c == '＋');
+    Some(if plus { format!("+{digits}") } else { digits })
+}
+
+/// The longest run of Latin letters, digits and dashes in `text` that has a
+/// digit and four letters and digits or more ("TEST-QX-719").
+fn code_in(text: &str) -> Option<String> {
+    // Full-width letters and digits as ASCII, the case kept.
+    let norm: String = text.chars().map(|c| if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c }).collect();
+    norm.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .map(|t| t.trim_matches('-'))
+        .filter(|t| t.chars().any(|c| c.is_ascii_digit()) && t.chars().filter(char::is_ascii_alphanumeric).count() >= 4)
+        .max_by_key(|t| t.len())
+        .map(str::to_string)
+}
+
+/// A letter or digit of a script that puts spaces between words: a short
+/// code is a word of its own ("A12" is not in "KA123").
+fn latin_word(c: char) -> bool {
+    c.is_alphanumeric() && (c as u32) < 0x2E80
+}
+
+/// The lines of `chars`: where each starts and ends, its break left out.
+fn line_ranges(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '\n' {
+            out.push((start, i));
+            start = i + 1;
+        }
+    }
+    out.push((start, chars.len()));
+    out
+}
+
+/// Overlapping or touching ranges as one, in order.
+fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    spans.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (s, e) in spans {
+        match out.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => out.push((s, e)),
+        }
     }
     out
 }
 
-fn carries_private(text: &str, private: &[Private]) -> bool {
-    if private.is_empty() {
-        return false;
-    }
-    let folded = super::evidence::fold(text);
-    let words = if private.iter().any(|p| p.whole) { words_of(text) } else { Vec::new() };
-    // A whole value is one word, or words said one after another ("A 12").
-    let whole = |p: &str| {
-        (0..words.len()).any(|i| {
-            let mut run = String::new();
-            for w in &words[i..] {
-                run.push_str(w);
-                if !p.starts_with(run.as_str()) {
-                    return false;
-                }
-                if run == p {
-                    return true;
-                }
-            }
-            false
-        })
-    };
-    private.iter().any(|p| if p.whole { whole(&p.folded) } else { folded.contains(&p.folded) })
-}
-
-/// `text` with every `raw` in it, in any case, masked.
-fn replace_folded_case(text: &str, raw: &str) -> String {
-    let low = text.to_lowercase();
-    let want = raw.to_lowercase();
-    // Lower-casing kept every byte offset: the match is at the same place in `text`.
-    if want.is_empty() || low.len() != text.len() || !low.contains(&want) {
+/// `text` with each of `spans` (in order, apart) replaced by `with` of it.
+fn replace_spans(text: &str, spans: &[(usize, usize)], mut with: impl FnMut((usize, usize)) -> String) -> String {
+    if spans.is_empty() {
         return text.to_string();
     }
+    let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
-    let mut at = 0;
-    while let Some(i) = low[at..].find(&want) {
-        let start = at + i;
-        let (Some(before), true) = (text.get(at..start), text.is_char_boundary(start + want.len())) else {
-            // Offsets moved after all: left whole, for the line check after it.
-            return text.to_string();
-        };
-        out.push_str(before);
-        out.push_str(super::outcome::MASK);
-        at = start + want.len();
+    let mut i = 0;
+    for &(s, e) in spans {
+        out.extend(&chars[i..s]);
+        out.push_str(&with((s, e)));
+        i = e;
     }
-    out.push_str(text.get(at..).unwrap_or(""));
+    out.extend(&chars[i..]);
     out
 }
 
@@ -1168,43 +1286,6 @@ fn mask_digit(c: char) -> Option<u32> {
 fn is_short(s: &str) -> bool {
     let n = super::evidence::fold(s).chars().count();
     (1..4).contains(&n)
-}
-
-fn raw_private(hidden: &[ItemState]) -> Vec<(String, bool)> {
-    hidden
-        .iter()
-        .flat_map(|i| {
-            let phone = i.id == "phone" || i.ty == ValueType::Phone;
-            i.owner.iter().flat_map(move |v| std::iter::once(v.text.as_str()).chain(norm_strings(&v.norm)).map(move |s| (s.trim().to_string(), phone)))
-        })
-        .filter(|(s, _)| !s.is_empty() && (is_short(s) || s.chars().count() >= 2))
-        .collect()
-}
-
-/// The ways a `YYYY-MM-DD` value is written, not folded, so a translation can
-/// lift that span out and put it back.
-fn date_surfaces(s: &str) -> Vec<String> {
-    let t = s.trim();
-    let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
-    let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else { return Vec::new() };
-    if !matches!(t.as_bytes().get(4), Some(b'-' | b'/' | b'.')) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return Vec::new();
-    }
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    let name = MONTHS[(m - 1) as usize];
-    let yy = y % 100;
-    let mut v = vec![
-        format!("{y}年{m}月{d}日"),
-        format!("{y}年{m}月{d}號"),
-        format!("{y}年{m}月{d}号"),
-        format!("{yy}年{m}月{d}日"),
-        format!("{m}月{d}日"),
-        format!("{m}月{d}號"),
-        format!("{name} {d}"),
-        format!("{d} {name}"),
-    ];
-    v.extend(month_names(m).into_iter().map(|n| format!("{d} {n}")));
-    v
 }
 
 /// The digits a value is found by in a run of digits: all of them (four or
@@ -1240,54 +1321,48 @@ const JOINS: &[char] = &[
     ' ', '-', '.', '(', ')', '+', 'の', '\u{30FC}', '\u{3000}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{FF0D}', '\u{FF0B}', '\u{FF08}', '\u{FF09}', '\u{FF0E}',
 ];
 
-/// `text` with every run of digits (spaces, dashes, dots, brackets and a
-/// plus between them) whose digits hold `digits` masked.
-fn mask_digit_runs(text: &str, digits: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let digit = mask_digit;
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if digit(chars[i]).is_none() {
-            out.push(chars[i]);
+/// The runs of digits in `chars[start..end]` (spaces, dashes, dots, brackets
+/// and a plus between them): where each starts and ends, and its digits.
+fn digit_runs(chars: &[char], start: usize, end: usize) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let mut i = start;
+    while i < end {
+        if mask_digit(chars[i]).is_none() {
             i += 1;
             continue;
         }
-        let (mut j, mut end, mut seen) = (i, i, String::new());
-        while j < chars.len() && (digit(chars[j]).is_some() || JOINS.contains(&chars[j])) {
-            if let Some(d) = digit(chars[j]) {
+        let (mut j, mut last, mut seen) = (i, i, String::new());
+        while j < end && (mask_digit(chars[j]).is_some() || JOINS.contains(&chars[j])) {
+            if let Some(d) = mask_digit(chars[j]) {
                 seen.extend(char::from_digit(d, 10));
-                end = j + 1;
+                last = j + 1;
             }
             j += 1;
         }
-        if seen.contains(digits) {
-            out.push_str(super::outcome::MASK);
-        } else {
-            out.extend(&chars[i..end]);
-        }
-        i = end;
+        out.push((i, last, seen));
+        i = last;
     }
     out
 }
 
-/// A private number split across two or three lines: the joined digits hold
-/// the whole value, and the digits of that match are masked on each line.
-/// A 4-digit time or price is left, because it is not that value.
-fn mask_split_across_lines(lines: &mut [String], keys: &[String]) {
+/// A private number split across two or three lines (`lines` of `chars`):
+/// the joined digits hold the whole value, and the digits of that match on
+/// each line go to `found`. A 4-digit time or price is left, because it is
+/// not that value.
+fn split_number_spans(chars: &[char], lines: &[(usize, usize)], keys: &[String], found: &mut Vec<(usize, usize)>) {
     let keys: Vec<&str> = keys.iter().filter(|k| k.len() >= 4).map(String::as_str).collect();
     if keys.is_empty() || lines.len() < 2 {
         return;
     }
-    let mut mark: Vec<Vec<bool>> = lines.iter().map(|l| vec![false; l.chars().count()]).collect();
-    let width_max = 3.min(lines.len());
-    for width in 2..=width_max {
-        for start in 0..=lines.len() - width {
+    let mut marked = vec![false; chars.len()];
+    for width in 2..=3.min(lines.len()) {
+        for first in 0..=lines.len() - width {
+            // Each digit of these lines: its line and its place.
             let mut digits: Vec<(usize, usize)> = Vec::new();
             let mut joined = String::new();
-            for li in start..start + width {
-                for (ci, ch) in lines[li].chars().enumerate() {
-                    if let Some(d) = mask_digit(ch) {
+            for (li, &(start, end)) in lines.iter().enumerate().skip(first).take(width) {
+                for (ci, ch) in chars.iter().enumerate().take(end).skip(start) {
+                    if let Some(d) = mask_digit(*ch) {
                         digits.push((li, ci));
                         joined.push(char::from_digit(d, 10).unwrap_or('0'));
                     }
@@ -1295,63 +1370,33 @@ fn mask_split_across_lines(lines: &mut [String], keys: &[String]) {
             }
             for key in &keys {
                 let mut from = 0;
-                while let Some(pos) = joined[from..].find(key) {
+                while let Some(pos) = joined.get(from..).and_then(|j| j.find(key)) {
                     let begin = from + pos;
-                    let end = begin + key.len();
-                    let hit: std::collections::BTreeSet<usize> = digits[begin..end].iter().map(|(li, _)| *li).collect();
-                    if hit.len() > 1 {
-                        for (li, ci) in &digits[begin..end] {
-                            mark[*li][*ci] = true;
+                    let hit = &digits[begin..begin + key.len()];
+                    if hit.iter().any(|(li, _)| *li != hit[0].0) {
+                        for (_, ci) in hit {
+                            marked[*ci] = true;
                         }
                     }
                     from = begin + 1;
-                    if from >= joined.len() {
-                        break;
-                    }
                 }
             }
         }
     }
-    for (li, line) in lines.iter_mut().enumerate() {
-        if mark[li].iter().any(|m| *m) {
-            *line = mask_marked_digits(line, &mark[li]);
-        }
-    }
-}
-
-fn mask_marked_digits(line: &str, marked: &[bool]) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::new();
+    // Each marked run, the signs between its digits too.
     let mut i = 0;
     while i < chars.len() {
-        if !marked.get(i).copied().unwrap_or(false) {
-            out.push(chars[i]);
+        if !marked[i] {
             i += 1;
             continue;
         }
         let mut end = i + 1;
-        while end < chars.len() && (marked.get(end).copied().unwrap_or(false) || (JOINS.contains(&chars[end]) && marked.get(end + 1).copied().unwrap_or(false))) {
+        while end < chars.len() && (marked[end] || (JOINS.contains(&chars[end]) && marked.get(end + 1).copied().unwrap_or(false))) {
             end += 1;
         }
-        out.push_str(super::outcome::MASK);
+        found.push((i, end));
         i = end;
     }
-    out
-}
-
-/// A short value is masked only when the whole line, or the words after a
-/// speaker label, are that value. Not as a substring ("12" in "12月12日").
-fn mask_exact_short(line: &str, shorts: &[&str]) -> String {
-    if shorts.is_empty() {
-        return line.to_string();
-    }
-    let (prefix, body) = split_speaker(line);
-    let body = body.trim();
-    let hit = shorts.iter().any(|s| !s.trim().is_empty() && super::evidence::fold(body) == super::evidence::fold(s.trim()));
-    if !hit {
-        return line.to_string();
-    }
-    if prefix.is_empty() { super::outcome::MASK.to_string() } else { format!("{prefix}{}", super::outcome::MASK) }
 }
 
 fn split_speaker(line: &str) -> (&str, &str) {
@@ -1364,60 +1409,6 @@ fn split_speaker(line: &str) -> (&str, &str) {
         }
     }
     ("", line)
-}
-
-fn take_folded_case(text: &str, raw: &str, next: &mut impl FnMut() -> String, slots: &mut Vec<(String, String)>) -> String {
-    let low = text.to_lowercase();
-    let want = raw.to_lowercase();
-    if want.is_empty() || low.len() != text.len() || !low.contains(&want) {
-        return text.to_string();
-    }
-    let mut out = String::new();
-    let mut at = 0;
-    while let Some(i) = low[at..].find(&want) {
-        let start = at + i;
-        let end = start + want.len();
-        let (Some(before), Some(hit), true) = (text.get(at..start), text.get(start..end), text.is_char_boundary(end)) else {
-            return text.to_string();
-        };
-        let token = next();
-        slots.push((token.clone(), hit.to_string()));
-        out.push_str(before);
-        out.push_str(&token);
-        at = end;
-    }
-    out.push_str(text.get(at..).unwrap_or(""));
-    out
-}
-
-fn take_digit_runs(text: &str, digits: &str, next: &mut impl FnMut() -> String, slots: &mut Vec<(String, String)>) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if mask_digit(chars[i]).is_none() {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let (mut j, mut end, mut seen) = (i, i, String::new());
-        while j < chars.len() && (mask_digit(chars[j]).is_some() || JOINS.contains(&chars[j])) {
-            if let Some(d) = mask_digit(chars[j]) {
-                seen.extend(char::from_digit(d, 10));
-                end = j + 1;
-            }
-            j += 1;
-        }
-        if seen.contains(digits) {
-            let token = next();
-            slots.push((token.clone(), chars[i..end].iter().collect()));
-            out.push_str(&token);
-        } else {
-            out.extend(&chars[i..end]);
-        }
-        i = end;
-    }
-    out
 }
 
 fn redact_value(value: &mut Val, private: &[Private]) {
@@ -1796,9 +1787,11 @@ mod tests {
         c.item_mut("phone").unwrap().set_owner(val("0912-000-111", json!("0912000111")), "answers");
         let text = "AI: The number is 0912 000 111, id synth-id-9k2.\nOther side: Born May 2, 1990? No, 1990年1月2日 right\nAI: Address SYNTH-ADDR-9K2 Road 1\nOther side: OK, 7 pm for two is fine.";
         let out = c.redact_for_model(text);
-        for secret in ["0912", "000 111", "SYNTH-ID-9K2", "synth-id-9k2", "1990", "SYNTH-ADDR-9K2"] {
+        for secret in ["0912", "000 111", "SYNTH-ID-9K2", "synth-id-9k2", "1990年1月2日", "SYNTH-ADDR-9K2"] {
             assert!(!out.contains(secret), "{secret}: {out}");
         }
+        // Only what says the value is masked: another date on that line stays.
+        assert!(out.contains("Born May 2, 1990? No, "), "{out}");
         assert!(out.contains("OK, 7 pm for two is fine."), "{out}");
         assert!(out.contains("The number is"), "a line keeps what is not private: {out}");
         assert_eq!(out.lines().count(), 4);
@@ -1879,7 +1872,8 @@ mod tests {
             c.item_mut("birth_date").unwrap().set_owner(val(given, json!(given)), "answers");
             let text = format!("{said}\nOther side: 5 mars 1987 est complet, OK pour 19h.");
             let out = c.redact_for_model(&text);
-            assert_eq!(out.lines().next(), Some(super::super::outcome::MASK), "{given} / {said}: {out}");
+            let first = out.lines().next().unwrap_or_default();
+            assert!(!first.contains(&given[..4]) && first.contains(super::super::outcome::MASK), "{given} / {said}: {out}");
             assert!(out.ends_with("5 mars 1987 est complet, OK pour 19h."), "the control: another date stays: {out}");
         }
     }

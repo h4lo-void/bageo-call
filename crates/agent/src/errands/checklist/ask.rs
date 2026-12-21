@@ -494,7 +494,8 @@ pub fn answered(c: &mut Checklist, qid: &str, answer: Option<&str>) -> bool {
     match answer.map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) => {
             item.unanswered = false;
-            item.set_owner(Val { text: a.to_string(), norm: Value::String(a.to_string()) }, "ask_owner");
+            let value = super::state::owner_answer(item, a);
+            item.set_owner(value, "ask_owner");
         }
         None => item.unanswered = true,
     }
@@ -537,6 +538,26 @@ mod tests {
 
     fn ask(c: &Checklist, item: &str, waiting: &[String]) -> AskRoute {
         on_ask(c, &json!({"question": "q?", "item": item}), &cx(waiting, false), Lang::ZhTw, "Bistro", "請問有過敏嗎")
+    }
+
+    /// #390 third review P1-4: the owner answers a question in a sentence; the
+    /// value in it is what is kept to find it again, so the other side saying
+    /// only the date (or the number) back is masked for a model. On 3a7b202b
+    /// the whole sentence was the value and the date said back is not masked.
+    #[test]
+    fn privtr3_p1_4_an_answer_in_a_sentence_keeps_the_value_it_gives() {
+        let mut c = clinic();
+        for (item, qid, answer) in [("birth_date", "q1", "我的出生日期是1991年6月12日"), ("id_number", "q2", "請告訴對方我的證件號碼是TEST-QX-719")] {
+            mark_asked(&mut c, item, qid, None);
+            assert!(answered(&mut c, qid, Some(answer)), "{item}");
+        }
+        let said = "對方：生年月日は1991年6月12日ですね。\n對方：June 12, 1991 and ID test-qx-719, right?";
+        let out = c.redact_for_model(said);
+        eprintln!("PRIVTR3 P1-4 answer echo={out}");
+        for secret in ["1991年6月12日", "June 12, 1991", "test-qx-719"] {
+            assert!(!out.contains(secret), "{secret}: {out}");
+        }
+        assert!(out.contains("生年月日は"), "the rest of the line stays: {out}");
     }
 
     /// plan §5.4, row by row.
