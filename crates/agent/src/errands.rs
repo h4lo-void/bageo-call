@@ -7624,7 +7624,8 @@ enum Mask {
     /// An errand without a checklist: no values of its own to hide.
     Plain,
     By(Box<checklist::Checklist>),
-    /// Over, its values cleared, none held: what it hid is not known any more.
+    /// Over, its seal cleared a value, none held: what it hid is not known
+    /// any more. One whose seal cleared nothing still masks with its own.
     Lost,
 }
 
@@ -7643,7 +7644,8 @@ fn mask_of(store: &ErrandStore, id: Option<&str>, record_id: &str) -> Mask {
             (None, None) => Mask::NotFound,
             (None, Some(e)) => match e.checklist {
                 None => Mask::Plain,
-                Some(c) if c.items.iter().any(|i| c.private_item(&i.id)) => Mask::Lost,
+                // Its seal cleared a value; not known (never sealed here): when it could have.
+                Some(c) if c.sealed.unwrap_or_else(|| c.items.iter().any(|i| c.private_item(&i.id))) => Mask::Lost,
                 Some(c) => Mask::By(Box::new(c)),
             },
         },
@@ -15690,6 +15692,40 @@ mod tests {
         eprintln!("PRIVTR4 P1-1 leaked={leaked:?} task_kept={}", scripts[0].contains("幫我約週五看診"));
         assert!(leaked.is_empty(), "leaked={leaked:?}");
         assert!(scripts[0].contains("幫我約週五看診") && scripts[0].contains("週六上午"), "the masked task and result are still quoted");
+    }
+
+    /// #390 fourth review P2-1: clinic.book with only the owner's phone
+    /// given, cancelled before its call's end: its seal clears nothing, so
+    /// its call's words are still masked with the phone, before and after
+    /// the call's end lets go of what was held. On 685a2e2e nothing is held
+    /// and the words are lost (None).
+    #[tokio::test]
+    async fn privtr4_p2_1_a_phone_only_errand_over_still_masks_its_call() {
+        let rig = Rig::new();
+        let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut c = checklist::Checklist::from_spec(&spec);
+        c.item_mut("phone").unwrap().set_owner(checklist::Val { text: "0988-777-666".into(), norm: json!("0988-777-666") }, "answers");
+        rig.store.insert(Errand {
+            id: "e-p21".into(),
+            record_id: "rec-p21".into(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(c),
+            ..Default::default()
+        });
+        rig.store.update("e-p21", |e| e.status = CANCELLED.into());
+        let text = "對方：電話是0988-777-666對嗎？\n對方：好的，週五見。";
+        let held = rig.store.held.lock().unwrap().iter().filter(|h| h.errand == "e-p21").count();
+        let at_end = for_models(&rig.store, Some("e-p21"), "rec-p21", true, text);
+        release_mask(&rig.store, "e-p21");
+        let later = for_models(&rig.store, None, "rec-p21", true, text);
+        eprintln!("PRIVTR4 P2-1 held_count={held} at_end={at_end:?} later={later:?}");
+        for masked in [&at_end, &later] {
+            let m = masked.as_deref().unwrap_or_default();
+            assert!(!m.is_empty() && !m.contains("777-666") && m.contains("週五見"), "{masked:?}");
+        }
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.
