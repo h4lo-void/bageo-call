@@ -877,7 +877,14 @@ enum Find {
     /// The month and day without the year ("3月4日"): not after a year
     /// ("2027年3月4日" is another date) nor beside other digits.
     MonthDay,
+    /// A date with a two-digit year ("07年3月4日"): not after a digit nor
+    /// after an era's name ("令和7年3月4日", "民國7年" are other years).
+    ShortYear,
 }
+
+/// The last character of an era's name before its year (令和, 平成, 昭和,
+/// 民國, 大正, 明治): a two-digit year after it is that era's ([Find::ShortYear]).
+const ERA_ENDS: &str = "和成國国正治";
 
 /// See [Checklist::private_values]. A date ("1990-05-12") is looked for in
 /// the ways it is said too ("May 12, 1990", "1990年5月12日", "民國79年5月12日").
@@ -900,7 +907,7 @@ fn private_values(items: &[ItemState]) -> Vec<Private> {
             _ if folded.chars().any(|c| c.is_ascii_alphanumeric()) => Some(Find::Word),
             _ => Some(Find::Anywhere),
         };
-        let forms = find.map(|find| Private { folded, find }).into_iter().chain(date_forms(s).into_iter().map(|(folded, month_day)| Private { folded, find: if month_day { Find::MonthDay } else { Find::Date } }));
+        let forms = find.map(|find| Private { folded, find }).into_iter().chain(date_forms(s).into_iter().map(|(folded, find)| Private { folded, find }));
         for p in forms {
             if !out.iter().any(|o| o.folded == p.folded) {
                 out.push(p);
@@ -919,8 +926,8 @@ fn private_values(items: &[ItemState]) -> Vec<Private> {
 /// named in French, German, Spanish, Portuguese, Italian or Dutch, with the
 /// day before or after it ("12 mai 1990", "12. Mai 1990", "12 de mayo de
 /// 1990", "1er mai 1990"); the month and day alone in CJK ("3月4日",
-/// true beside it: [Find::MonthDay]).
-fn date_forms(s: &str) -> Vec<(String, bool)> {
+/// [Find::MonthDay]); a two-digit year ("87年3月4日", [Find::ShortYear]).
+fn date_forms(s: &str) -> Vec<(String, Find)> {
     let t = s.trim();
     let (Some(y), Some(m), Some(d)) = (t.get(..4), t.get(5..7), t.get(8..10)) else { return Vec::new() };
     let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else { return Vec::new() };
@@ -972,9 +979,10 @@ fn date_forms(s: &str) -> Vec<(String, bool)> {
     // this birthday's, not after another year.
     let yy = y % 100;
     let mut month_day = Vec::new();
+    let mut short = Vec::new();
     for mark in DAY_MARKS {
-        v.push(format!("{yy}年{m}月{d}{mark}"));
-        v.push(format!("{yy:02}年{m:02}月{d:02}{mark}"));
+        short.push(format!("{yy}年{m}月{d}{mark}"));
+        short.push(format!("{yy:02}年{m:02}月{d:02}{mark}"));
         month_day.push(format!("{m}月{d}{mark}"));
         month_day.push(format!("{m:02}月{d:02}{mark}"));
     }
@@ -987,7 +995,11 @@ fn date_forms(s: &str) -> Vec<(String, bool)> {
         }
     }
     let fold = |f: String| super::evidence::fold(&f);
-    v.into_iter().map(|f| (fold(f), false)).chain(month_day.into_iter().map(|f| (fold(f), true))).collect()
+    v.into_iter()
+        .map(|f| (fold(f), Find::Date))
+        .chain(short.into_iter().map(|f| (fold(f), Find::ShortYear)))
+        .chain(month_day.into_iter().map(|f| (fold(f), Find::MonthDay)))
+        .collect()
 }
 
 /// Month names of the other languages a call is held in (the core nine's
@@ -1145,12 +1157,17 @@ impl Matchers {
                 let found_here = match p.find {
                     Find::Anywhere | Find::Line => true,
                     Find::Word => !before.is_some_and(latin_word) && !after.is_some_and(latin_word),
-                    Find::Date | Find::MonthDay => {
+                    Find::Date | Find::MonthDay | Find::ShortYear => {
                         let edges = !(first.is_ascii_digit() && digit(fb))
                             && !(last.is_ascii_digit() && digit(fa))
                             && !(first.is_alphabetic() && letter(before))
                             && !(last.is_alphabetic() && letter(after));
-                        edges && (p.find == Find::Date || (!digit(fb) && !digit(fa) && fb != Some('年')))
+                        edges
+                            && match p.find {
+                                Find::MonthDay => !digit(fb) && !digit(fa) && fb != Some('年'),
+                                Find::ShortYear => !digit(fb) && !fb.is_some_and(|c| ERA_ENDS.contains(c)),
+                                _ => true,
+                            }
                     }
                 };
                 if found_here {
@@ -2117,6 +2134,41 @@ mod tests {
         }
         eprintln!("PRIVTR4 P1-2 leaked={leaked:?}");
         assert!(leaked.is_empty(), "{leaked:#?}");
+    }
+
+    /// #390 fourth review P2-2: a birth date's two-digit year ("7年3月4日"
+    /// for 2007-03-04) is not found in a date of an era with that year
+    /// ("令和7年3月4日" is 2025), nor after a digit; it is still found alone
+    /// and the birth date's own era and ROC years are. On 685a2e2e the
+    /// booking date of 令和 is masked.
+    #[test]
+    fn privtr4_p2_2_a_two_digit_year_is_not_an_eras_year() {
+        let mut c = clinic();
+        c.item_mut("birth_date").unwrap().set_owner(val("2007-03-04", json!("2007-03-04")), "answers");
+        let stays = [
+            "對方：預約令和7年3月4日晚上七點",
+            "對方：民國7年3月4日的資料",
+            "相手：平成7年3月4日のご予約",
+            "相手：大正7年3月4日",
+            "相手：明治07年03月04日",
+            "對方：2027年3月4日可以",
+        ];
+        let masked = ["對方：您是7年3月4日生的嗎", "對方：07年03月04日對嗎", "相手：平成19年3月4日ですね", "對方：民國96年3月4日對嗎", "對方：2007年3月4日對嗎"];
+        let mut wrong = Vec::new();
+        for said in stays {
+            let out = c.redact_for_model(said);
+            if out != said {
+                wrong.push(format!("over: {out}"));
+            }
+        }
+        for said in masked {
+            let out = c.redact_for_model(said);
+            if !out.contains(super::super::outcome::MASK) {
+                wrong.push(format!("left: {out}"));
+            }
+        }
+        eprintln!("PRIVTR4 P2-2 wrong={wrong:?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
