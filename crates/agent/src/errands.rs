@@ -2835,8 +2835,13 @@ impl ErrandStore {
     /// and what that end sends a model is still masked with the values it
     /// cleared (plan §14.0). Released at the call's end ([release_mask]);
     /// one never released goes after [HELD_FOR] or when [HELD_MAX] are held.
+    /// One that never had a call (cancelled or failed before its session
+    /// took its script) has no call's end to wait for: nothing is held.
     fn hold_mask(&self, e: &Errand, before: checklist::Checklist) {
         let records: Vec<String> = std::iter::once(e.record_id.clone()).chain(e.history.iter().map(|a| a.record_id.clone())).filter(|r| !r.is_empty()).collect();
+        if records.is_empty() {
+            return;
+        }
         let mut held = self.held.lock().unwrap_or_else(|x| x.into_inner());
         held.retain(|h| h.errand != e.id && h.at.elapsed() < HELD_FOR);
         if held.len() >= HELD_MAX {
@@ -15726,6 +15731,33 @@ mod tests {
             let m = masked.as_deref().unwrap_or_default();
             assert!(!m.is_empty() && !m.contains("777-666") && m.contains("週五見"), "{masked:?}");
         }
+    }
+
+    /// #390 fourth review P3-2: an errand cancelled or failed before any
+    /// call was placed (no call record) holds nothing for a call's end; one
+    /// with a call does. Its words are still not read unmasked. On 685a2e2e
+    /// the first two are held for 30 minutes.
+    #[tokio::test]
+    async fn privtr4_p3_2_an_errand_over_before_its_call_holds_nothing() {
+        let rig = Rig::new();
+        for (id, record, status) in [("e-p32-cancel", "", CANCELLED), ("e-p32-fail", "", FAILED), ("e-p32-call", "rec-p32", CANCELLED)] {
+            rig.store.insert(Errand {
+                id: id.into(),
+                record_id: record.into(),
+                number: "0223456789".into(),
+                task: "診所預約".into(),
+                status: DIALING.into(),
+                attempts: 1,
+                checklist: Some(clinic_secrets()),
+                ..Default::default()
+            });
+            rig.store.update(id, |e| e.status = status.into());
+        }
+        let held: Vec<String> = rig.store.held.lock().unwrap().iter().filter(|h| h.errand.starts_with("e-p32")).map(|h| h.errand.clone()).collect();
+        let read = for_models(&rig.store, Some("e-p32-cancel"), "", true, "番号は TEST-QX-719");
+        eprintln!("PRIVTR4 P3-2 held={held:?} read={read:?}");
+        assert_eq!(held, ["e-p32-call"]);
+        assert!(read.as_deref().is_none_or(|r| !r.contains("TEST-QX-719")), "{read:?}");
     }
 
     /// #390 fourth review P3-1: with no translation service, a question the
