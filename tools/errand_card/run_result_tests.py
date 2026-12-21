@@ -2,10 +2,14 @@
 """Headless Chrome tests for the errand progress line and result table.
 
 Same page build as run_card_tests.py, with result_cases.js instead of cases.js.
-Does not edit that runner or cases.js.
+Does not edit that runner or cases.js. The same cases run on the computer page
+and the phone page.
 
     python3 tools/errand_card/run_result_tests.py
+    python3 tools/errand_card/run_result_tests.py --page crates/agent/static/standalone.html
+    python3 tools/errand_card/run_result_tests.py --chrome /path/to/chrome --keep
 """
+import argparse
 import html
 import json
 import os
@@ -57,16 +61,19 @@ def build(page_path, out_dir):
 
 
 def main():
-    chrome = os.environ.get("CHROME", MAC_CHROME)
-    if len(sys.argv) > 1 and sys.argv[1] == "--chrome" and len(sys.argv) > 2:
-        chrome = sys.argv[2]
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--page", default=os.path.join(STATIC, "calls.html"))
+    ap.add_argument("--chrome", default=os.environ.get("CHROME", MAC_CHROME))
+    ap.add_argument("--budget", type=int, default=600000, help="virtual time in ms")
+    ap.add_argument("--keep", action="store_true", help="keep the built page and the profile")
+    args = ap.parse_args()
     work = tempfile.mkdtemp(prefix="errand-result-")
     try:
-        target = build(os.path.join(STATIC, "calls.html"), work)
+        target = build(args.page, work)
         cmd = [
-            chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            args.chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
             "--disable-extensions", "--user-data-dir=" + os.path.join(work, "profile"),
-            "--virtual-time-budget=600000", "--dump-dom", "file://" + target,
+            "--virtual-time-budget=" + str(args.budget), "--dump-dom", "file://" + target,
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         m = re.search(r'<pre id="cardTestOut">(.*?)</pre>', res.stdout, re.S)
@@ -82,7 +89,10 @@ def main():
             return 1
         return 0
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if args.keep:
+            print("kept", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
