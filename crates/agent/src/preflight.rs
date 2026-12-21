@@ -2019,20 +2019,25 @@ fn month_len(lower_rest: &str) -> Option<usize> {
 /// What one generateContent call for a spec code came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SpecRead {
-    /// The service answered. [None]: it named no spec (empty, missing, or not a string).
+    /// The service answered. [None]: it named no spec (empty, missing, blocked, or no JSON in the text).
     Answered(Option<String>),
-    /// Timeout, a refused connection, an HTTP error, or a body that could not be read.
+    /// The connection failed, the request timed out, the status was an HTTP error, or the body was not JSON.
     Unreachable,
 }
 
-/// The spec code from one generateContent call. `specs` empty: no call, [SpecRead::Answered]
-/// with no code. An empty key is [SpecRead::Unreachable] (nothing to call). One failed
-/// attempt is tried again once, only with the time still left in `limit`.
+/// The spec code from generateContent, trying `keys` in order (the main key, then the
+/// backups). A key at its limit (429) or refused (403) moves on at once
+/// ([crate::gemini_live::key_ring::with_keys]). Every such key failing, or a
+/// connection failure, a timeout, another HTTP error, or a body that is not JSON, is
+/// [SpecRead::Unreachable]. A JSON body that is blocked, has no candidate, or no JSON
+/// in its text is [SpecRead::Answered] with no code. `specs` empty, or no key: no
+/// call, [SpecRead::Answered] with no code. One failed attempt is tried again once,
+/// only with the time still left in `limit`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn model_spec_code(
     http: &Client,
     base: &str,
-    key: &str,
+    keys: &[String],
     task: &str,
     l: &Local,
     known: &Known,
@@ -2040,14 +2045,11 @@ pub(crate) async fn model_spec_code(
     specs: &[&str],
     limit: Duration,
 ) -> SpecRead {
-    if specs.is_empty() {
+    if specs.is_empty() || keys.iter().all(|k| k.trim().is_empty()) {
         return SpecRead::Answered(None);
     }
-    if key.trim().is_empty() {
-        return SpecRead::Unreachable;
-    }
     let deadline = Instant::now() + limit;
-    let first = ask_spec_once(http, base, key, task, l, known, lang, specs, limit).await;
+    let first = ask_spec_keys(http, base, keys, task, l, known, lang, specs, limit).await;
     if matches!(first, SpecRead::Answered(_)) {
         return first;
     }
@@ -2055,11 +2057,42 @@ pub(crate) async fn model_spec_code(
     if left < Duration::from_millis(20) {
         return SpecRead::Unreachable;
     }
-    ask_spec_once(http, base, key, task, l, known, lang, specs, left).await
+    ask_spec_keys(http, base, keys, task, l, known, lang, specs, left).await
 }
 
+/// One pass over `keys`. A 429 or 403 moves to the next key. Any other error, or no key left, is unreachable.
 #[allow(clippy::too_many_arguments)]
-async fn ask_spec_once(
+async fn ask_spec_keys(
+    http: &Client,
+    base: &str,
+    keys: &[String],
+    task: &str,
+    l: &Local,
+    known: &Known,
+    lang: Lang,
+    specs: &[&str],
+    limit: Duration,
+) -> SpecRead {
+    let deadline = Instant::now() + limit;
+    let asked = crate::gemini_live::key_ring::with_keys(keys, "kind", |key| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        async move {
+            if left < Duration::from_millis(20) {
+                anyhow::bail!("kind model timed out");
+            }
+            ask_spec_result(http, base, &key, task, l, known, lang, specs, left).await
+        }
+    })
+    .await;
+    match asked {
+        Ok(read) => read,
+        Err(_) => SpecRead::Unreachable,
+    }
+}
+
+/// One key. `Err` carries the status so a limit or a refused key can move on. A JSON body is `Ok`, even when it names no spec.
+#[allow(clippy::too_many_arguments)]
+async fn ask_spec_result(
     http: &Client,
     base: &str,
     key: &str,
@@ -2069,34 +2102,43 @@ async fn ask_spec_once(
     lang: Lang,
     specs: &[&str],
     limit: Duration,
-) -> SpecRead {
+) -> anyhow::Result<SpecRead> {
     let call = async {
         let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-        let resp = match http.post(&url).header("x-goog-api-key", key).json(&request_body_for(task, l, known, lang, specs)).send().await {
-            Ok(resp) => resp,
-            Err(_) => return SpecRead::Unreachable,
-        };
-        if !resp.status().is_success() {
-            return SpecRead::Unreachable;
+        let resp = http
+            .post(&url)
+            .header("x-goog-api-key", key)
+            .json(&request_body_for(task, l, known, lang, specs))
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("kind model request: {}", e.without_url()))?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| anyhow::anyhow!("kind model answer: {}", e.without_url()))?;
+        if !status.is_success() {
+            let body: String = body.chars().take(300).collect();
+            anyhow::bail!("kind model status {}: {body}", status.as_u16());
         }
-        match resp.text().await {
-            Ok(body) => spec_body_read(&body),
-            Err(_) => SpecRead::Unreachable,
-        }
+        Ok(spec_body_read(&body))
     };
     match tokio::time::timeout(limit, call).await {
         Ok(read) => read,
-        Err(_) => SpecRead::Unreachable,
+        Err(_) => anyhow::bail!("kind model timed out"),
     }
 }
 
-/// A readable answer names a spec or names none. A body that is not that shape cannot be read.
+/// A JSON body names a spec, or names none (blocked, no candidate, empty text, or no JSON in the text). A body that is not JSON cannot be read.
 fn spec_body_read(body: &str) -> SpecRead {
     let Ok(v) = serde_json::from_str::<Value>(body.trim()) else {
         return SpecRead::Unreachable;
     };
+    if v.pointer("/promptFeedback/blockReason").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+        return SpecRead::Answered(None);
+    }
+    if v.pointer("/candidates/0/finishReason").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("SAFETY")) {
+        return SpecRead::Answered(None);
+    }
     let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(Value::as_array) else {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     };
     let text: String = parts
         .iter()
@@ -2104,19 +2146,19 @@ fn spec_body_read(body: &str) -> SpecRead {
         .filter_map(|p| p.get("text").and_then(Value::as_str))
         .collect();
     if text.trim().is_empty() {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     }
     let Some(start) = text.find('{') else {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     };
     let Some(end) = text.rfind('}') else {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     };
     if end <= start {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     }
     let Ok(answer) = serde_json::from_str::<Value>(&text[start..=end]) else {
-        return SpecRead::Unreachable;
+        return SpecRead::Answered(None);
     };
     match answer.get("spec").and_then(Value::as_str).map(str::trim) {
         Some(spec) if !spec.is_empty() => SpecRead::Answered(Some(spec.to_string())),
@@ -2263,6 +2305,48 @@ pub(crate) async fn failing_model(mode: &str) -> String {
                     (200, answer)
                 };
                 let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    base
+}
+
+/// The main key is answered with `refused`; every other key gets `good` (HTTP 200).
+#[cfg(test)]
+pub(crate) async fn keyed_model(bad: &str, refused: (u16, &str), good: &str) -> String {
+    let bad = bad.to_string();
+    let refused_body = refused.1.to_string();
+    let good = good.to_string();
+    let status = refused.0;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let (bad, refused_body, good) = (bad.clone(), refused_body.clone(), good.clone());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let head = loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                        let want = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if buf.len() >= p + 4 + want {
+                            break head;
+                        }
+                    }
+                };
+                let key = head.lines().find_map(|l| l.strip_prefix("x-goog-api-key:")).map(|v| v.trim().to_string()).unwrap_or_default();
+                let (code, payload) = if key == bad.to_lowercase() { (status, refused_body) } else { (200, good) };
+                let resp = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
                 let _ = sock.write_all(resp.as_bytes()).await;
                 let _ = sock.shutdown().await;
             });

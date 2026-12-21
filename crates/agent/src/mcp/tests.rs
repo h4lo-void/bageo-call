@@ -198,6 +198,28 @@ async fn request_call_says_when_the_model_cannot_be_reached() {
     }
 }
 
+/// Only model_unreachable is an owner-language sentence. The other checklist
+/// refusals keep the original JSON result.
+#[test]
+fn mcp_keeps_the_original_refusal_except_model_unreachable() {
+        let rig = Rig::new();
+        let c = rig.controller();
+        let rt = c.settings();
+        for code in ["bad_spec", "spec_mismatch", "need_reference"] {
+            let v = result(&c, &rt, &Outcome::Failed { code: code.into() });
+            assert!(v.get("structuredContent").and_then(|s| s.get("message")).is_none(), "{code} {v}");
+            let text = v["content"][0]["text"].as_str().unwrap_or("");
+            assert!(text.contains(code), "{code}: {text}");
+            assert_eq!(v["structuredContent"]["code"], code);
+            assert_eq!(v["isError"], true);
+        }
+        let v = result(&c, &rt, &Outcome::Failed { code: "model_unreachable".into() });
+        let want = crate::control::owner_fail_line("model_unreachable").unwrap_or_default();
+        assert_eq!(v["content"][0]["text"], want);
+        assert_eq!(v["structuredContent"]["message"], want);
+        assert!(!v["content"][0]["text"].as_str().unwrap_or("").contains("model_unreachable"));
+}
+
 #[tokio::test]
 async fn a_call_request_is_checked_and_counted() {
     let rig = Rig::new();

@@ -668,7 +668,7 @@ fn with_checklists(brief: impl Fn(&str) -> Option<Value>, data: &mut Value) {
 fn result(ctrl: &Controller, rt: &RuntimeSettings, o: &Outcome) -> Value {
     let mut data = ctrl.outcome_json(rt, o);
     let phrase = match o {
-        Outcome::Failed { code } => crate::control::owner_fail_line(code),
+        Outcome::Failed { code } if code == "model_unreachable" => crate::control::owner_fail_line(code),
         _ => None,
     };
     if let Some(text) = phrase {

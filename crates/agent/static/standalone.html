@@ -6164,6 +6164,7 @@ async function erPreAuto() {
   try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
+  if (pre && $("erErr").textContent === t("er_err_model_unreachable")) erFormErr("");
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
 }

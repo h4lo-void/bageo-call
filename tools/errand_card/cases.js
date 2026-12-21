@@ -400,6 +400,34 @@
     check("model down: a later try shows the card", erPre && erPre.spec === "restaurant.book" && $("erErr").textContent === "", erPre && erPre.spec);
   });
 
+  // rv392: typing again after the model was down must clear that error (erPreAuto).
+  await run("rv392 auto clears", async () => {
+    await reset();
+    const down = () => ({ status: 503, data: { ok: false, error: "model_unreachable", code: "model_unreachable" } });
+    T.pre = down;
+    input("erTo", "000001");
+    input("erTask", "Book a table");
+    await sleep(900);
+    check("rv392 auto shows error", $("erErr").textContent === t("er_err_model_unreachable") && !$("erGo").disabled && !posts().length, $("erErr").textContent);
+    T.pre = () => ok(card("restaurant.book", { missing: [NAME] }));
+    input("erTask", "Book a table for two");
+    await sleep(900);
+    check("rv392 auto success clears error", !!erPre && erPre.spec === "restaurant.book" && $("erErr").textContent === "", [erPre && erPre.spec, $("erErr").textContent]);
+  });
+  // rv392: a normal preflight with no card also clears the leftover model error.
+  await run("rv392 plain clears", async () => {
+    await reset();
+    T.pre = () => ({ status: 503, data: { ok: false, error: "model_unreachable", code: "model_unreachable" } });
+    input("erTo", "000001");
+    input("erTask", "Book a table");
+    await sleep(900);
+    check("rv392 plain shows error", $("erErr").textContent === t("er_err_model_unreachable"), $("erErr").textContent);
+    T.pre = () => ok({ ok: true, kind: "booking", type: "restaurant", note: "", remind: false, missing: [], optional: [] });
+    input("erTask", "Ask the restaurant what time they open");
+    await sleep(900);
+    check("rv392 plain success clears error", $("erErr").textContent === "" && !erPre, [$("erErr").textContent, !!erPre]);
+  });
+
   // Computer page. The same holes the phone page found, on this page's line list and card.
   // A page without that line list skips these; it is not a failure.
   const NOTE = { key: "note", item: "note", type: "text", question: "Note?" };

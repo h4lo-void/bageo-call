@@ -1393,11 +1393,11 @@ impl Controller {
             return Ok(None);
         }
         let lang = locale::notify_lang();
-        let key = rt.gemini_keys().into_iter().next().unwrap_or_default();
+        let keys = rt.gemini_keys();
         let read = crate::errands::checklist::kind_alongside(
             &self.state.http,
             &self.gemini_base,
-            &key,
+            &keys,
             task,
             known,
             lang,

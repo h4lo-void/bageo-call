@@ -8,10 +8,11 @@
 //! result alone: cancel and reschedule are never sure, so the owner confirms
 //! those on the card. A code that is not on the open list, or an answer that
 //! names none, is no guess and the caller keeps the old path. A timeout, a
-//! refused connection, an HTTP error, or a body that cannot be read is
+//! refused connection, an HTTP error, or a body that is not JSON is
 //! [KindRead::Unreachable]: the caller tells the owner, and does not guess,
-//! create, or dial. The literal read ([kind_of]) is not a fallback. An empty
-//! open list does not call the model.
+//! create, or dial. A JSON body that is blocked, empty, or has no JSON in its
+//! text is no guess, and the old path stands. The literal read ([kind_of]) is
+//! not a fallback. An empty open list, or no Gemini key, does not call the model.
 
 use std::time::Duration;
 
@@ -84,16 +85,18 @@ pub fn open_codes(setting: &str) -> Vec<String> {
 }
 
 /// The small model, within `limit` ([crate::preflight::MODEL_TIMEOUT] on the
-/// real path). An empty open list, or account and complaint words, does not
-/// call the model: nothing is guessed, the old path stands. An empty key, a
-/// timeout, a refused connection, an HTTP error, or a body that cannot be
-/// read is [KindRead::Unreachable]. A readable answer that names no open spec
-/// is no guess.
+/// real path). An empty open list, account and complaint words, or no Gemini
+/// key, does not call the model: nothing is guessed, the old path stands (a
+/// dial with no key still fails as `no_ai`). `keys` are tried in order; a key
+/// at its limit or refused moves on. Every key failing that way, a timeout, a
+/// refused connection, another HTTP error, or a body that is not JSON is
+/// [KindRead::Unreachable]. A JSON answer that names no open spec, or that
+/// cannot be classified, is no guess.
 #[allow(clippy::too_many_arguments)]
 pub async fn kind_alongside(
     http: &reqwest::Client,
     base: &str,
-    key: &str,
+    keys: &[String],
     task: &str,
     known: &crate::preflight::Known,
     lang: Lang,
@@ -101,16 +104,13 @@ pub async fn kind_alongside(
     limit: Duration,
 ) -> KindRead {
     let specs = open_codes(setting);
-    // Account and complaint words, or nothing open: the old path, and no request.
-    if specs.is_empty() || forbidden(task) {
+    // Account and complaint words, nothing open, or no key: the old path, and no request.
+    if specs.is_empty() || forbidden(task) || keys.iter().all(|k| k.trim().is_empty()) {
         return KindRead::Guess(none());
-    }
-    if key.trim().is_empty() {
-        return KindRead::Unreachable;
     }
     let refs: Vec<&str> = specs.iter().map(String::as_str).collect();
     let local = crate::preflight::local_with(task, known);
-    match crate::preflight::model_spec_code(http, base, key, task, &local, known, lang, &refs, limit).await {
+    match crate::preflight::model_spec_code(http, base, keys, task, &local, known, lang, &refs, limit).await {
         crate::preflight::SpecRead::Unreachable => KindRead::Unreachable,
         crate::preflight::SpecRead::Answered(code) => {
             let model = code.as_deref().and_then(|c| in_list(c, &refs));
@@ -454,6 +454,10 @@ mod tests {
         }
     }
 
+    fn one(k: &str) -> Vec<String> {
+        vec![k.to_string()]
+    }
+
     fn gemini(text: &str) -> String {
         serde_json::json!({"candidates": [{"content": {"parts": [{"text": text}]}}]}).to_string()
     }
@@ -500,7 +504,7 @@ mod tests {
 
     async fn ask(task: &str, status: u16, delay_ms: u64, answer: &str, limit: Duration) -> KindRead {
         let (base, _) = stand_in(status, delay_ms, gemini(answer)).await;
-        kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, limit).await
+        kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, limit).await
     }
 
     fn guessed(read: KindRead) -> KindGuess {
@@ -561,7 +565,7 @@ mod tests {
     async fn checklist_kind_of_request_hides_sensitive_values() {
         let task = "幫我訂餐廳。電話 0912000111。生日 1990-01-15。地址 123 Fake Street。證件號 A123456789。Birthday 15 January 1990. Address 99 Other Road. +1 202 555 0199";
         let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
-        let _ = kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        let _ = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
         let sent = seen.lock().unwrap().clone();
         for secret in ["0912000111", "1990-01-15", "123 Fake Street", "A123456789", "15 January 1990", "99 Other Road", "202 555 0199"] {
             assert!(!sent.contains(secret), "{secret} was sent to the model");
@@ -758,14 +762,14 @@ mod tests {
         for task in ["Please close my account", "I need to reset my account password", "幫我打去銀行關戶", "幫我重設密碼", "パスワードを再設定したい"] {
             assert!(forbidden(task), "{task}");
             let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
-            let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", task, &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
+            let g = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), task, &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
             assert_eq!(g, KindRead::Guess(none()), "{task}");
             assert!(seen.lock().unwrap().is_empty(), "{task}: the model was asked");
         }
         // The control: a booking at a restaurant still reads, and is still sent.
         assert!(!forbidden("Book a table at the restaurant"));
         let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
-        let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", "Book a table at the restaurant", &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
+        let g = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), "Book a table at the restaurant", &crate::preflight::Known::default(), Lang::En, OPEN, Duration::from_secs(2)).await;
         assert_eq!(pair(guessed(g)), Some(("restaurant", "book")));
         assert!(!seen.lock().unwrap().is_empty());
     }
@@ -814,10 +818,10 @@ mod tests {
     async fn checklist_kind_of_an_answer_off_the_list_is_no_guess() {
         let only = "restaurant.book";
         let (base, _) = stand_in(200, 5, gemini(r#"{"spec":"clinic.book"}"#)).await;
-        let off = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_secs(2)).await;
+        let off = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_secs(2)).await;
         assert_eq!(off, KindRead::Guess(none()), "clinic.book is not on the open list");
         let (base, _) = stand_in(200, 800, gemini(r#"{"spec":"restaurant.book"}"#)).await;
-        let late = kind_alongside(&reqwest::Client::new(), &base, "test-key", "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_millis(80)).await;
+        let late = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), "我想預約牙醫", &crate::preflight::Known::default(), Lang::ZhTw, only, Duration::from_millis(80)).await;
         assert_eq!(late, KindRead::Unreachable, "a late model is not a guess");
     }
 
@@ -828,20 +832,39 @@ mod tests {
         let task = "幫我訂餐廳，明晚七點";
         let http = reqwest::Client::new();
         let known = crate::preflight::Known::default();
-        let offline = kind_alongside(&http, "http://127.0.0.1:1", "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_millis(400)).await;
+        let offline = kind_alongside(&http, "http://127.0.0.1:1", &one("test-key"), task, &known, Lang::ZhTw, OPEN, Duration::from_millis(400)).await;
         assert_eq!(offline, KindRead::Unreachable);
         let refused = ask(task, 500, 5, "no", Duration::from_secs(2)).await;
         assert_eq!(refused, KindRead::Unreachable);
         let garbage = ask(task, 200, 5, "not json at all", Duration::from_secs(2)).await;
-        assert_eq!(garbage, KindRead::Unreachable, "a body that cannot be read is not a miss");
+        assert_eq!(garbage, KindRead::Guess(none()), "JSON with no spec in the text is a miss");
         let (raw, _) = stand_in(200, 5, "<<<not-json>>>".into()).await;
-        let raw_read = kind_alongside(&http, &raw, "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        let raw_read = kind_alongside(&http, &raw, &one("test-key"), task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
         assert_eq!(raw_read, KindRead::Unreachable, "a garbled HTTP body is not a miss");
         let (base, _) = drop_after_request().await;
-        let dropped = kind_alongside(&http, &base, "test-key", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        let dropped = kind_alongside(&http, &base, &one("test-key"), task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
         assert_eq!(dropped, KindRead::Unreachable);
-        let no_key = kind_alongside(&http, "http://127.0.0.1:1", "  ", task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
-        assert_eq!(no_key, KindRead::Unreachable, "nothing to call");
+        let no_key = kind_alongside(&http, "http://127.0.0.1:1", &one("  "), task, &known, Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+        assert_eq!(no_key, KindRead::Guess(none()), "no key is the old path, not unreachable");
+    }
+
+    /// HTTP 200 Gemini JSON that is blocked, empty, or has no JSON in the text
+    /// is a miss (the old path), not a failure to reach the model.
+    #[tokio::test]
+    async fn a_blocked_or_empty_reply_is_the_old_path() {
+        let task = "幫我訂餐廳，明晚七點";
+        let bodies = [
+            r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#,
+            r#"{"candidates":[{"finishReason":"SAFETY","content":{"parts":[{"text":"no"}]}}]}"#,
+            r#"{"candidates":[]}"#,
+            r#"{"candidates":[{"content":{"parts":[{"text":""}]}}]}"#,
+            r#"{"candidates":[{"content":{"parts":[{"text":"I cannot tell"}]}}]}"#,
+        ];
+        for body in bodies {
+            let (base, _) = stand_in(200, 5, body.to_string()).await;
+            let read = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), task, &crate::preflight::Known::default(), Lang::ZhTw, OPEN, Duration::from_secs(2)).await;
+            assert_eq!(read, KindRead::Guess(none()), "{body}");
+        }
     }
 
     /// One failed attempt is tried again inside the same budget.
@@ -851,7 +874,7 @@ mod tests {
         let g = kind_alongside(
             &reqwest::Client::new(),
             &base,
-            "test-key",
+            &one("test-key"),
             "幫我訂餐廳，明晚七點",
             &crate::preflight::Known::default(),
             Lang::ZhTw,
@@ -868,7 +891,7 @@ mod tests {
     #[tokio::test]
     async fn checklist_kind_of_a_closed_setting_does_not_call_the_model() {
         let (base, seen) = stand_in(200, 5, gemini(r#"{"spec":"restaurant.book"}"#)).await;
-        let g = kind_alongside(&reqwest::Client::new(), &base, "test-key", "幫我訂餐廳，明晚七點", &crate::preflight::Known::default(), Lang::ZhTw, "off", Duration::from_secs(2)).await;
+        let g = kind_alongside(&reqwest::Client::new(), &base, &one("test-key"), "幫我訂餐廳，明晚七點", &crate::preflight::Known::default(), Lang::ZhTw, "off", Duration::from_secs(2)).await;
         assert_eq!(g, KindRead::Guess(none()));
         assert!(seen.lock().unwrap().is_empty(), "the model was asked");
     }

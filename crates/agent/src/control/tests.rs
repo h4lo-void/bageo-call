@@ -1146,6 +1146,24 @@ async fn checklist_reply_says_when_the_model_cannot_be_reached() {
     }
 }
 
+/// The main key is limited; a backup key that names the kind still shows the card.
+#[tokio::test]
+async fn chat_uses_a_backup_key_when_the_main_key_is_limited() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let main = format!("test-chat-main-{id}");
+        let backup = format!("test-chat-backup-{id}");
+        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"spec\":\"restaurant.book\"}"}]}}]}"#;
+        let base = crate::preflight::keyed_model(&main, (429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), good).await;
+        let rig = Rig::with_env_bot();
+        rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": main, "gemini_api_keys_backup": [backup]}));
+        phone_for(&rig, "pixel-ck-backup").await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let out = c.handle(&owner("/errand 0223459898 訂餐廳")).await.unwrap();
+        let down = crate::locales_store::texts(crate::locales_store::TextFile::Chat, crate::locale::notify_lang()).get("ck_model_unreachable").unwrap_or("").to_string();
+        assert!(!out.text.contains(down.trim()), "backup key should not say the model is down: {}", out.text);
+        assert!(out.text.contains(chat_head("ck_card_confirm").trim()), "checklist card: {}", out.text);
+}
+
 #[test]
 fn checklist_reply_redacted_set_is_not_shown_as_a_value() {
     let marker = r#"{"set": true}"#;
