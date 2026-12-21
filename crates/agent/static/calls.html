@@ -10411,6 +10411,9 @@ function erRenderPhones() {
   clear(sel).append(later ? h("option", { value: "", disabled: true, text: t("er_phone_pick") }) : h("option", { value: "", text: t("er_phone_auto") }));
   for (const o of opts) sel.append(h("option", { value: o.value, disabled: o.normal, text: o.text }));
   sel.value = opts.some((o) => o.value === keep && !o.normal) ? keep : "";
+  // The line that was picked is gone, or it is no longer a line. Drop the card now,
+  // and what was given for this call only. Setting the value does not fire "change".
+  if (sel.value !== keep) erPreInvalidate("line");
   $("erPhoneHelp").hidden = !phones.some((p) => p.normal);
 }
 function erRenderPick() {
@@ -10444,11 +10447,13 @@ function erSending(on) {
 // a known kind also holds its answers, times and kinds still, so nothing typed is lost.
 function erPreLock() {
   const busy = !!(er.sending || (erPre && erPre.waiting));
-  for (const id of ["erPreOk", "erPreGo", "erPreNo", "erPreKind"]) if ($(id)) $(id).disabled = busy;
+  for (const id of ["erPreOk", "erPreGo", "erPreNo", "erPreKind", "erPrePopOk", "erPrePopSkip"]) if ($(id)) $(id).disabled = busy;
   const still = busy && !!(erPre && erPre.checklist);
   for (const el of document.querySelectorAll("#erPreList input, #erPreList button, #erPreOptList input, #erPreOptList button, #erPreTime button, #erPreKindList button")) el.disabled = still;
   if (erPre && erPre.checklist) $("erPre").setAttribute("aria-busy", String(busy));
   else $("erPre").removeAttribute("aria-busy");
+  // Unlocking must not make an overlong private value confirmable again.
+  if (!busy && $("erPrePop") && $("erPrePop").open) erPrePopOver();
 }
 function erResetForm() {
   erPick = null;
@@ -10831,9 +10836,8 @@ function erPreClearPrivate() {
   if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
   const pop = $("erPrePop");
   if (pop && pop.open) {
-    erPopClosing = true;
+    erPopCloseSkip++;
     pop.close();
-    erPopClosing = false;
   }
 }
 function erPreEnsureOpt(fold) {
@@ -10950,7 +10954,11 @@ function erPreReadFields() {
 function erPreWriteFields(saved) {
   for (const [k, v] of Object.entries(saved || {})) {
     const el = $("erPre_" + k);
-    if (el) el.value = v;
+    if (!el) continue;
+    el.value = v;
+    const box = el.closest(".bfld");
+    const note = box && box.querySelector(".er-pre-len");
+    if (note) note.hidden = !erPreTooLong(v);
   }
 }
 function erCollectPreAnswers() {
@@ -11022,6 +11030,11 @@ function erPreSubmit(skip) {
   }
   const over = erPreOverField();
   if (over) {
+    const det = over.closest("details");
+    if (det && !det.open) {
+      det.open = true;
+      if (erPre) erPre.optOpen = true;
+    }
     erFormErr(t("er_err_answer_too_long"), over);
     return;
   }
@@ -11055,7 +11068,14 @@ function erPreField(m, number, dirAuto) {
   if (number && (m.key === "phone" || m.key === "contact")) {
     row.append(h("button", {
       type: "button", class: "btn sm ghost", text: t("er_pre_sim"),
-      onclick: () => { input.value = m.key === "contact" && input.value.trim() ? input.value.trim() + " " + number : number; input.focus(); },
+      onclick: () => {
+        input.value = m.key === "contact" && input.value.trim() ? input.value.trim() + " " + number : number;
+        input.focus();
+        if (!plain) {
+          erBump();
+          note.hidden = !erPreTooLong(input.value);
+        }
+      },
     }));
   }
   const label = h("label", { for: "erPre_" + m.key, text: m.question });
@@ -11153,11 +11173,19 @@ async function erPreFetch(spec, picked) {
   const active = document.activeElement;
   const focusId = active && active.id && $("erPre").contains(active) ? active.id : "";
   const op = erOp();
-  prev.waiting = { spec, picked };
+  prev.waiting = { spec, picked, gen: op.gen };
   erPreLock();
   let got = null;
   try { got = await erPreflight(prev.body.task, prev.body.number, spec); } catch (_) { got = null; }
-  if (!erOpLive(op) || erPre !== prev) return;
+  // A change while this check is out must not leave the card locked. Only the
+  // check that still owns the wait may clear it.
+  if (!erOpLive(op) || erPre !== prev) {
+    if (erPre === prev && prev.waiting && prev.waiting.gen === op.gen) {
+      prev.waiting = null;
+      erPreLock();
+    }
+    return;
+  }
   prev.waiting = null;
   const card = got && got.checklist && typeof got.checklist === "object" ? got.checklist : null;
   if (!card || !card.spec || (picked && card.spec !== spec)) {
@@ -11366,12 +11394,13 @@ function erPrePopOver() {
     if (note) note.hidden = !bad;
     if (bad) over = true;
   });
-  if ($("erPrePopOk")) $("erPrePopOk").disabled = over;
+  if ($("erPrePopOk")) $("erPrePopOk").disabled = over || !!(er.sending || (erPre && erPre.waiting));
   return over;
 }
-let erPopClosing = false;
+let erPopCloseSkip = 0;
 function erPrePopClose(keep, focusAfter) {
   const d = $("erPrePop");
+  if (keep && erPre && (erPre.waiting || er.sending)) return;
   if (keep && erPre) {
     if (erPrePopOver()) return;
     erBump();
@@ -11390,9 +11419,8 @@ function erPrePopClose(keep, focusAfter) {
   const list = $("erPrePopList");
   if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
   if (d && d.open) {
-    erPopClosing = true;
+    erPopCloseSkip++;
     d.close();
-    erPopClosing = false;
   }
   if (focusAfter) erPreFocusAfterPop();
 }
@@ -11453,7 +11481,8 @@ $("erPreOpt").addEventListener("toggle", () => { if (erPre) erPre.optOpen = $("e
 $("erPrePopForm").addEventListener("submit", (ev) => { ev.preventDefault(); erPrePopClose(true, true); });
 $("erPrePopSkip").addEventListener("click", () => erPrePopClose(false, true));
 $("erPrePop").addEventListener("close", () => {
-  if (erPopClosing) return;
+  if (erPopCloseSkip > 0) { erPopCloseSkip--; return; }
+  if ($("erPrePop").open) return;
   if (!erPre || erPre.popAsked) { erPreFocusAfterPop(); return; }
   erPre.popupAnswers = {};
   erPre.popAsked = true;
