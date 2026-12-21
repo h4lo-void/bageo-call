@@ -1346,9 +1346,11 @@ fn digit_keys(raw: &str, phone: bool) -> Vec<String> {
     out
 }
 
-/// Spaces, dashes, dots, brackets, a plus, and the Japanese の / ー a number is split with.
+/// Spaces, dashes, dots, brackets, a plus, the Japanese の / ー and the CJK
+/// enumeration comma a number is split with, whatever its digits are
+/// written in ([mask_digit]: "0900、123" and "〇九〇〇、一二三" alike).
 const JOINS: &[char] = &[
-    ' ', '-', '.', '(', ')', '+', 'の', '\u{30FC}', '\u{3000}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{FF0D}', '\u{FF0B}', '\u{FF08}', '\u{FF09}', '\u{FF0E}',
+    ' ', '-', '.', '(', ')', '+', 'の', '\u{30FC}', '\u{3000}', '\u{3001}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{FF0D}', '\u{FF0B}', '\u{FF08}', '\u{FF09}', '\u{FF0E}',
 ];
 
 /// The runs of digits in `chars[start..end]` (spaces, dashes, dots, brackets
@@ -2096,6 +2098,29 @@ mod tests {
         }
         eprintln!("PRIVTR3 P2-2 over-masked={changed:?} left={left:?}");
         assert!(changed.is_empty() && left.is_empty(), "over-masked={changed:?} left={left:?}");
+    }
+
+    /// #390 third review P2-3: a number said in CJK digits split with the
+    /// enumeration comma is masked as the same number in Arabic digits is.
+    /// On 3a7b202b the CJK ones stay.
+    #[test]
+    fn privtr3_p2_3_cjk_digits_split_with_a_comma_are_masked() {
+        let phone = with_phone("0900-123-987");
+        let code = with_each_time("code", "839261");
+        let mut left = Vec::new();
+        for (c, said) in [
+            (&phone, "對方：電話は〇九〇〇、一二三、九八七ですね"),
+            (&phone, "對方：電話是零九零零、一二三、九八七對嗎"),
+            (&phone, "對方：電話是0900、123、987對嗎"),
+            (&code, "對方：驗證碼八三九、二六一"),
+        ] {
+            let out = c.redact_for_model(said);
+            if ["〇九〇〇", "零九零零", "一二三", "九八七", "0900", "八三九", "二六一"].iter().any(|s| out.contains(s)) || !out.contains("•••") {
+                left.push(format!("{said:?} -> {out:?}"));
+            }
+        }
+        eprintln!("PRIVTR3 P2-3 left={left:?}");
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// #390 review: a value shorter than 4 significant characters is not a substring mask.
