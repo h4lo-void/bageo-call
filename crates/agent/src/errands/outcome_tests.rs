@@ -584,7 +584,7 @@ async fn checklist_review_rv2_cut_off_answer_is_no_verdict() {
         rig.eff.summary_api_key = "stand-in".into();
         rig.eff.summary_model = "stand-in-model".into();
         let c = booking(true);
-        let verdict = checklist::review(&rig.http, &rig.eff, &c, DIALOGUE).await;
+        let verdict = checklist::review(&rig.http, &rig.eff, &c, DIALOGUE, &universal::ReviewContext::default()).await;
         let number = crate::phone_region::routing_example("tw");
         for lang in locale::ALL {
             let at = checklist::Where { number: &number, home: "tw", owner: &taipei, who: "王記" };
@@ -773,4 +773,192 @@ async fn checklist_outcome_rv2_summary_again_in_another_language_keeps_the_todo(
     let mut same = format!("對方：王記\n{}{}{}", zh.s_todo, zh.sep, zh.s_nothing);
     keep_checklist_todo(&r, &old, &mut same, Lang::ZhTw);
     assert_eq!(same, old, "the same language: the result's line word for word");
+}
+
+// ---------------------------------------------------------------- universal errands (plan of 2026-12-21)
+
+/// Two gift boxes, at most USD 50 in all, ordering allowed.
+fn gift_brief() -> universal::UniversalBrief {
+    universal::UniversalBrief {
+        revision: 1,
+        task: "訂兩盒禮盒，總額最多 50 美元".into(),
+        public_task: "Order two gift boxes.".into(),
+        allowed_actions: vec!["order".into()],
+        limits: vec![universal::Limit {
+            id: "c1".into(),
+            kind: universal::LimitRule::Money { scope: "total".into(), currency: "USD".into(), max_minor: 5000, strict_lt: false },
+            source: "總額最多 50 美元".into(),
+        }],
+        authority: universal::Authority { may: vec!["order".into()], ..Default::default() },
+        ..Default::default()
+    }
+}
+
+const BAKERY: &str = "對方：Hello, Sunny Bakery.\n接聽：Hi, two gift boxes for Friday pickup, what is the total with tax?\n對方：Two boxes come to 60 US dollars with tax.\n對方：OK, I've put the order in for you.";
+
+/// The end of a call to a universal errand on `brief` (grab mode on), the
+/// stand-in answering `reply` to every request: the result, every request
+/// body and the errand after it.
+async fn ended_universal(brief: universal::UniversalBrief, reply: Value, dialogue: &str) -> (Outcome, Vec<String>, Errand) {
+    let mut rig = Rig::new();
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let replies = Replies { summary: reply, review: r#"{"result": "done"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
+    rig.eff.summary_api_key = "stand-in".into();
+    rig.eff.summary_model = "stand-in-model".into();
+    rig.store.insert(Errand {
+        id: "ue".into(),
+        number: crate::phone_region::routing_example("tw"),
+        name: "Sunny Bakery".into(),
+        task: brief.task.clone(),
+        identity: "assistant".into(),
+        status: ON_CALL.into(),
+        attempts: 1,
+        redial: true,
+        brief: Some(brief),
+        ..Default::default()
+    });
+    let env = rig.env();
+    assert_eq!(after_call(&env.cb(), &rig.store, "ue", "rec-ue", dialogue, "", true).await, None);
+    let e = rig.store.get("ue").expect("the errand");
+    let r = e.result.clone().expect("a result");
+    let bodies = seen.lock().unwrap().clone();
+    (r, bodies, e)
+}
+
+/// §4.4, §9.3 R01: one request with the whole brief (the limit and its
+/// words) and no second look; placed past the limit is the owner's with the
+/// amount written once, never done, never dialed again, and the next call
+/// only asks about the existing order.
+#[tokio::test]
+async fn universal_errand_one_request_and_over_limit_accepted() {
+    let reply = json!({"outcome": "done", "summary": "店家已接單", "confirmed": {"line": 4, "quote": "I've put the order in"}, "accepted": true,
+                       "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "USD", "includes_all_fees": true}]});
+    let (r, bodies, e) = ended_universal(gift_brief(), reply, BAKERY).await;
+    assert_eq!(bodies.len(), 1, "one result request");
+    assert!(!bodies[0].contains(REVIEW_MARK), "no second look");
+    for want in ["總額最多 50 美元", "at most USD 50.00", "L4 Other side: OK, I've put the order in"] {
+        assert!(bodies[0].contains(want), "{want}: {}", bodies[0]);
+    }
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "over_limit_accepted"), "{r:?}");
+    assert!(r.over_limit_accepted && r.event.is_none() && r.summary.matches("USD 60.00").count() == 1, "{r:?}");
+    assert!(r.next_call_hint.as_ref().is_some_and(|h| !h.can_redial));
+    assert_eq!(e.status, DONE);
+    assert!(!e.redial, "no more tries");
+    assert_eq!(e.brief.as_ref().map(|b| b.commit_guard.state), Some(universal::CommitState::PossibleCommit));
+}
+
+/// §10.5: the other side asked not to be called again: no more tries of
+/// the run, kept on the brief.
+#[tokio::test]
+async fn universal_errand_do_not_call_stops_redial() {
+    let brief = universal::UniversalBrief { revision: 1, task: "問下週有沒有空檔".into(), ..Default::default() };
+    let call = "對方：Guten Tag, Praxis Sonnenschein.\n接聽：Guten Tag, ich rufe im Auftrag an, um nach einem Termin zu fragen.\n對方：Wir sprechen nicht mit Maschinen. Bitte rufen Sie hier nicht mehr an.";
+    let reply = json!({"outcome": "not_done", "reason_code": "callee_do_not_call", "summary": "對方請我們別再打來", "next": {"do_not_call": true}});
+    let (r, bodies, e) = ended_universal(brief, reply, call).await;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("not_done", "callee_do_not_call"));
+    assert!(!e.redial && e.status == DONE, "{e:?}");
+    assert!(e.brief.as_ref().is_some_and(|b| b.commit_guard.do_not_call_again));
+}
+
+/// §10.4 P7.1: an answer that does not read is asked once more; still none:
+/// the owner's, with the reason, never dialed again on its own.
+#[tokio::test]
+async fn universal_errand_unreadable_twice_is_the_owners() {
+    let (r, bodies, e) = ended_universal(gift_brief(), Value::String("I could not tell what happened".into()), BAKERY).await;
+    assert_eq!(bodies.len(), 2, "the answer and one more try");
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", universal::MODEL_UNREADABLE));
+    assert!(!r.summary.is_empty() && r.event.is_none());
+    assert_eq!(e.status, DONE, "not queued for another try");
+}
+
+/// The old path (no brief) gets the look's fixes too (§9.3 R01, R02): the
+/// owner's words, limits, answers and typed lines go with the call, and a
+/// 15,000-letter call keeps its last line, the gap marked.
+#[tokio::test]
+async fn checklist_review_reads_the_whole_brief_and_the_last_line() {
+    let mut rig = Rig::new();
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let replies = Replies { summary: done_reply(), review: r#"{"result": "full"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
+    rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
+    rig.eff.summary_api_key = "stand-in".into();
+    rig.eff.summary_model = "stand-in-model".into();
+    let mut lines = vec!["對方：您好，王記餐廳。".to_string(), "接聽：想訂明天晚上七點兩位。".to_string(), "對方：好，幫您訂好了。".to_string()];
+    while lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() < 15_000 {
+        lines.push("對方：請稍候，我再確認一下。".to_string());
+    }
+    lines.push("對方：抱歉，剛剛看錯了，明天晚上已經客滿。".to_string());
+    let call = lines.join("\n");
+    assert!(!call.chars().take(12_000).collect::<String>().contains("已經客滿"), "the control: past the old cut");
+    let ctx = universal::ReviewContext {
+        task: "幫我訂明天晚上 7 點 2 位，訂金超過 500 先問我".into(),
+        limits: vec!["- c1: money (total) at most TWD 500.00".into()],
+        owner_instructions: vec!["可以改八點".into()],
+        answered: vec![("要付訂金嗎？".into(), "不要".into())],
+    };
+    let verdict = checklist::review(&rig.http, &rig.eff, &booking(true), &call, &ctx).await;
+    assert_eq!(format!("{verdict:?}"), "Full");
+    let bodies = seen.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 1);
+    for want in ["已經客滿", "left out here", "可以改八點", "要付訂金嗎？ -> 不要", "at most TWD 500.00", "訂金超過 500 先問我", "A yes that goes past one of the owner's limits"] {
+        assert!(bodies[0].contains(want), "{want}: {}", bodies[0]);
+    }
+}
+
+/// Records saved before keep reading, and a result without the new fields is
+/// saved as it was; `fallback` reads, never as done; a new record round-trips.
+#[test]
+fn universal_old_records_read_and_new_fields_stay_out() {
+    let old = r#"{"id": "old", "task": "訂位", "status": "done", "result": {"outcome": "done", "summary": "好了", "details": "", "follow_up": "", "options": [], "event": null}}"#;
+    let e: Errand = serde_json::from_str(old).unwrap();
+    assert!(e.brief.is_none());
+    let r = e.result.clone().unwrap();
+    assert!(r.reason_code.is_empty() && r.said_commitments.is_empty() && r.next_call_hint.is_none() && !r.over_limit_accepted);
+    let saved = serde_json::to_string(&e).unwrap();
+    for key in ["\"brief\"", "reason_code", "said_commitments", "unanswered_by_owner", "next_call_hint", "over_limit_accepted", "original_text"] {
+        assert!(!saved.contains(key), "{key}: {saved}");
+    }
+    assert_eq!(serde_json::to_string(&e.result).unwrap(), r#"{"outcome":"done","summary":"好了","details":"","follow_up":"","options":[],"event":null}"#);
+    assert_eq!(parse_result(r#"{"outcome": "fallback", "summary": "照備案保留原訂位"}"#).map(|o| o.outcome), Some("fallback".to_string()));
+    assert_eq!(status_of("fallback"), DONE);
+    let w = words(Lang::ZhTw);
+    assert_eq!(outcome_label(&w, "fallback"), outcome_label(&w, "partial"));
+    assert_ne!(outcome_label(&w, "fallback"), outcome_label(&w, "done"));
+    let mut new = e.clone();
+    new.brief = Some(gift_brief());
+    new.result = Some(Outcome {
+        outcome: "need_owner".into(),
+        reason_code: "over_limit_accepted".into(),
+        said_commitments: vec![universal::AiCommitment { text: "請店家下單".into(), kind: "order".into(), quote: "please place it".into(), line: 2, exceeded_authority: true }],
+        unanswered_by_owner: vec!["要不要賀卡".into()],
+        next_call_hint: Some(universal::NextCallHint { can_redial: false, hold_until: "18:00".into(), ..Default::default() }),
+        over_limit_accepted: true,
+        ..Default::default()
+    });
+    let back: Errand = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+    assert_eq!(back, new);
+}
+
+/// `check_proposal` stays apart from the errand's declared tools until the
+/// Live batch; its answer carries the next step only.
+#[test]
+fn check_proposal_tool_helpers() {
+    let decl = check_proposal_declaration(true);
+    assert_eq!((decl["name"].as_str(), decl["behavior"].as_str()), (Some(CHECK_PROPOSAL), Some("BLOCKING")));
+    assert_eq!(tool_declarations(false, false)[0]["functionDeclarations"].as_array().map(Vec::len), Some(1), "ask_owner only, as before");
+    let b = gift_brief();
+    let p = universal::Proposal {
+        brief_revision: 1,
+        action: "order".into(),
+        total_minor: Some(6000),
+        currency: Some("USD".into()),
+        currency_explicit: true,
+        includes_all_fees: true,
+        ..Default::default()
+    };
+    let v = universal::evaluate_proposal(&b, &p);
+    let out = check_proposal_response("call-a", &v).to_string();
+    assert!(out.contains("ask_owner") && out.contains(CHECK_PROPOSAL), "{out}");
+    assert!(!out.chars().any(|c| c.is_ascii_digit()), "{out}");
 }
