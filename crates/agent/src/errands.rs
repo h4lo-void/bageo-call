@@ -415,6 +415,11 @@ pub struct Errand {
     pub contact_id: String,
     /// The owner's own words: what to get done on the call.
     pub task: String,
+    /// `task` as a model may read it, masked at the checklist's first seal
+    /// ([Errand::seal_if_over]): a follow-up's script quotes this. Empty
+    /// before, and for one sealed by an earlier build.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_task: String,
     /// `assistant` (the owner's assistant calls) or `owner` (as the owner).
     pub identity: String,
     /// The phone that dials it.
@@ -535,6 +540,9 @@ impl Errand {
         // Its first seal: any value its call may still say is masked at the call's end.
         let first = c.sealed.is_none();
         let before = (first && c.holds_model_values()).then(|| c.clone());
+        if first {
+            self.model_task = c.redact_for_model(&self.task);
+        }
         for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
             for_result_text(r, |s| {
                 if !s.is_empty() {
@@ -5879,15 +5887,23 @@ fn local_ways(e: &Errand, home: &str) -> (String, Vec<&'static str>) {
     (crate::place_habits::call_block_for(&region, &kind, e.identity == "owner"), crate::place_habits::asked_codes(&region, &kind))
 }
 
-/// What a follow-up's script says of the errand it follows: its words as a
-/// model may read them ([dialogue_for_models]), none when its values are gone.
+/// What a follow-up's script says of the errand it follows, as a model may
+/// read it ([for_models], [dialogue_for_models]): its task as masked at its
+/// seal, its result as masked then; for one sealed by an earlier build, each
+/// part masked now, and none whose values are gone.
 async fn earlier_of(store: &ErrandStore, calls: &CallStore, prev: &Errand) -> Earlier {
     let r = prev.result.clone().unwrap_or_default();
     let notes = if prev.record_id.is_empty() { None } else { calls.load_notes(&prev.record_id).await };
     let dialogue = notes.and_then(|n| dialogue_for_models(store, &prev.record_id, true, &n)).unwrap_or_default();
     let lines: Vec<&str> = dialogue.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(FOLLOW_UP_LINES)..].join("\n");
-    Earlier { task: prev.task.clone(), summary: r.summary, details: r.details, options: r.options, dialogue: tail }
+    // Sealed by this build: its result was masked with its values then.
+    let sealed_here = !prev.model_task.is_empty();
+    let model = |s: &str| for_models(store, Some(&prev.id), &prev.record_id, true, s);
+    let result = |s: &str| model(s).or_else(|| sealed_here.then(|| s.to_string())).unwrap_or_default();
+    let task = if sealed_here { prev.model_task.clone() } else { model(&prev.task).unwrap_or_default() };
+    let options = r.options.iter().map(|o| result(o)).filter(|o| !o.is_empty()).collect();
+    Earlier { task, summary: result(&r.summary), details: result(&r.details), options, dialogue: tail }
 }
 
 // ---------------------------------------------------------------- the time of the call
@@ -15611,6 +15627,69 @@ mod tests {
             }
         }
         assert!(scripts[0].contains("予約は金曜"), "the masked earlier call is still quoted");
+    }
+
+    /// #390 fourth review P1-1: a follow-up's script quotes the earlier
+    /// errand's task and result without its document number, birth date or
+    /// phone: one over in this build (its call's end done), and one sealed by
+    /// an earlier build that kept its task and result as written. On
+    /// 685a2e2e both scripts carry the task's values, the older one its
+    /// result's too.
+    #[tokio::test]
+    async fn privtr4_p1_1_a_follow_up_script_does_not_quote_the_earlier_task_private_values() {
+        let rig = Rig::new();
+        let secrets = ["SYNTH-ID-77Z", "1989-11-23", "0988-777-666"];
+        let mut scripts = Vec::new();
+        for (prev, older) in [("e-p11-done", false), ("e-p11-old", true)] {
+            let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+            let mut c = checklist::Checklist::from_spec(&spec);
+            for (id, text) in [("id_number", "SYNTH-ID-77Z"), ("birth_date", "1989-11-23"), ("phone", "0988-777-666")] {
+                c.item_mut(id).unwrap().set_owner(checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+            }
+            if older {
+                c.seal();
+            }
+            rig.store.insert(Errand {
+                id: prev.into(),
+                record_id: format!("rec-{prev}"),
+                number: "0223456789".into(),
+                task: "幫我約週五看診，證件號 SYNTH-ID-77Z，生日 1989-11-23，電話 0988-777-666".into(),
+                status: if older { DONE.into() } else { ON_CALL.into() },
+                attempts: 1,
+                checklist: Some(c),
+                result: Some(Outcome {
+                    outcome: "done".into(),
+                    summary: "已用 SYNTH-ID-77Z 約好週五".into(),
+                    details: "對方確認生日 1989-11-23、電話 0988-777-666".into(),
+                    options: vec!["週五 0988-777-666 回電".into(), "週六上午".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            if !older {
+                rig.store.testing_finish(prev);
+                // Its call's summary is written: nothing is held for it any more.
+                release_mask(&rig.store, prev);
+            }
+            let next = Errand {
+                id: format!("{prev}-next"),
+                number: "0223456789".into(),
+                task: "再問一次預約".into(),
+                identity: "assistant".into(),
+                follow_up_of: prev.into(),
+                ..Default::default()
+            };
+            rig.store.insert(next.clone());
+            scripts.push(build_script(&rig.env(vec![]), &next, "tw").await);
+        }
+        let leaked: Vec<String> = scripts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| secrets.iter().filter(|x| s.contains(**x)).map(move |x| format!("{i}:{x}")))
+            .collect();
+        eprintln!("PRIVTR4 P1-1 leaked={leaked:?} task_kept={}", scripts[0].contains("幫我約週五看診"));
+        assert!(leaked.is_empty(), "leaked={leaked:?}");
+        assert!(scripts[0].contains("幫我約週五看診") && scripts[0].contains("週六上午"), "the masked task and result are still quoted");
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.
