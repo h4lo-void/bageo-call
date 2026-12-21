@@ -498,6 +498,13 @@ pub struct Errand {
     pub dialed_at: Vec<String>,
 }
 
+/// The errands read over already ([checklist::Checklist::mark_sealed_before]).
+fn mark_sealed_before(list: &mut [Errand]) {
+    for c in list.iter_mut().filter(|e| e.is_final()).filter_map(|e| e.checklist.as_mut()) {
+        c.mark_sealed_before();
+    }
+}
+
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(stamp.trim()).ok().map(|t| t.with_timezone(&chrono::Utc))
 }
@@ -516,15 +523,18 @@ impl Errand {
     /// this try's and earlier ones, nor the owner's phone number in them
     /// ([checklist::Checklist::redact_for_model]; the checklist keeps the
     /// number itself: it is the owner's own, kept like their settings, for
-    /// a follow-up). One under way keeps it. The checklist as it was, when
-    /// the seal cleared a value: its call's end still masks its words with
-    /// it ([ErrandStore::hold_mask]).
+    /// a follow-up). One under way keeps it. The checklist as it was, at its
+    /// first seal when it had a value no model reads: its call's end still
+    /// masks its words with it ([ErrandStore::hold_mask]), even once the
+    /// errand is deleted.
     fn seal_if_over(&mut self) -> Option<checklist::Checklist> {
         if !self.is_final() {
             return None;
         }
         let c = self.checklist.as_mut()?;
-        let before = c.holds_once_values().then(|| c.clone());
+        // Its first seal: any value its call may still say is masked at the call's end.
+        let first = c.sealed.is_none();
+        let before = (first && c.holds_model_values()).then(|| c.clone());
         for r in self.result.iter_mut().chain(self.history.iter_mut().filter_map(|a| a.result.as_mut())) {
             for_result_text(r, |s| {
                 if !s.is_empty() {
@@ -2510,6 +2520,7 @@ impl ErrandStore {
     pub fn open(path: PathBuf, sims: Arc<SimBook>) -> Arc<Self> {
         let (file, writable) = read_json::<ErrandFile>(&path, "errands");
         let mut list = file.unwrap_or_default().errands;
+        mark_sealed_before(&mut list);
         let w = words(locale::notify_lang());
         let mut stopped = 0;
         let mut resumed = 0;
@@ -2585,6 +2596,7 @@ impl ErrandStore {
     pub fn reload(&self) -> usize {
         let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
         let mut list = file.unwrap_or_default().errands;
+        mark_sealed_before(&mut list);
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
         let restored = plan_w.restored.as_ref();

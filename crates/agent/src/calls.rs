@@ -381,10 +381,17 @@ pub struct ActiveCall {
     /// started, or the ring prewarm's when it adopts that session; kept through
     /// a reconnect and handed to the summary.
     snap: Arc<crate::call_snap::CallSnap>,
+    /// The store's calls going on now that are an errand's ([`CallStore::errand_live`]).
+    errand_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 impl ActiveCall {
+    /// An errand's mark is known to the store at once, while the call goes
+    /// on: nothing of it goes to a translation service (plan §14.0).
     pub fn push_event(&mut self, ev: &str) {
+        if ev == crate::errands::ERRAND_EVENT {
+            self.errand_calls.lock().unwrap_or_else(|e| e.into_inner()).insert(self.id.clone());
+        }
         self.events.push(ev.to_string());
     }
 
@@ -2293,6 +2300,9 @@ pub struct CallStore {
     /// read-modify-write ([`CallStore::update_notes`]), runs under it. Entries nobody
     /// holds are dropped on the next lookup, so the table stays small.
     notes_locks: std::sync::Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>,
+    /// Calls going on now marked an errand's ([`ActiveCall::push_event`]):
+    /// their index rows say so only once they end.
+    errand_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 const LISTEN_CACHE_MAX: usize = 6;
@@ -2352,7 +2362,13 @@ impl CallStore {
             index_written: Arc::new(std::sync::Mutex::new(0)),
             listen_cache: std::sync::Mutex::new(Vec::new()),
             notes_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            errand_calls: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         })
+    }
+
+    /// Call `id`, going on now, was marked an errand's ([`ActiveCall::push_event`]).
+    pub fn errand_live(&self, id: &str) -> bool {
+        self.errand_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(id)
     }
 
     /// Serialize the index while the caller still holds the lock (cheap, in-memory),
@@ -2679,6 +2695,7 @@ impl CallStore {
             scam: None,
             ended_by: None,
             snap: crate::call_snap::for_this_call(),
+            errand_calls: self.errand_calls.clone(),
         }
     }
 
@@ -2774,6 +2791,8 @@ impl CallStore {
             self.snapshot_index(&idx)
         };
         self.write_index_snapshot(snap).await;
+        // Its row now says so itself.
+        self.errand_calls.lock().unwrap_or_else(|e| e.into_inner()).remove(&final_record.id);
         let mix_secs = if final_record.audio_path.is_some() {
             raw_mix_secs
         } else {
@@ -3718,6 +3737,7 @@ mod tests {
             scam: None,
             ended_by: None,
             snap: crate::call_snap::for_this_call(),
+            errand_calls: Arc::default(),
         }
     }
 

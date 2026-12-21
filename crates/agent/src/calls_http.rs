@@ -958,9 +958,15 @@ async fn call_live_translate(
     let Ok(parsed) = serde_json::from_slice::<TranslateBody>(&body) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_body", "the body must be {\"lines\": [{\"i\": 0, \"text\": \"…\"}]}");
     };
-    let Some(errand_record) = state.store.live_calls().await.iter().find(|c| c.id == id).map(|c| crate::errands::is_errand_record(&c.events)) else {
+    let Some(live) = state.store.live_calls().await.into_iter().find(|c| c.id == id) else {
         return api_error(StatusCode::NOT_FOUND, "not_live", "this call is not going on now");
     };
+    // An errand's call from its start: marked so once its session takes the
+    // script, and before that the call the phone dials for an errand. Its
+    // errand may be cancelled or deleted meanwhile (plan §14.0).
+    let errand_record = crate::errands::is_errand_record(&live.events)
+        || state.store.errand_live(&id)
+        || crate::appointments::outgoing_call_on(&live.serial, &live.caller_id).is_some_and(|c| c.errand);
     // One numbered line each, as a record's dialogue reads (at most 20 a time).
     let asked: Vec<(usize, String)> = parsed
         .lines
@@ -1101,6 +1107,7 @@ async fn call_translate(
         // A masked copy is kept only for an errand's call.
         let errand_record = notes.model_checked
             || !notes.model_dialogue.is_empty()
+            || state.store.errand_live(&id)
             || state.store.get(&id).await.is_some_and(|r| crate::errands::is_errand_record(&r.events));
         if crate::errands::errand_call(&state.errands, &id, errand_record) {
             return errand_no_service();
@@ -8271,6 +8278,105 @@ pub(crate) mod tests {
         assert!(leaked.is_empty(), "leaked={leaked:?}");
         // Plan §14.0 scope cut 2: the phone shows an errand's lines as said.
         assert!(errand_requests == 0 && answers.iter().all(|a| *a == 409), "answers={answers:?} requests={errand_requests}");
+        assert_eq!(plain_res.status(), StatusCode::OK);
+        assert!(bodies.iter().any(|b| b.contains("3500円")), "a call that is not an errand is translated");
+    }
+
+    /// #390 fourth review P0-1: an errand cancelled and deleted while its
+    /// call is still on (only the phone number given, or no checklist), and
+    /// the call the phone dials for an errand before its AI starts: the live
+    /// translate sends nothing (409). A call that is not an errand still
+    /// goes. On 685a2e2e each errand call answers 200 and its phone number
+    /// goes to the summary service.
+    #[tokio::test]
+    async fn privtr4_p0_1_a_live_errand_call_cancelled_and_deleted_is_not_translated() {
+        let saved_lang = crate::locale::active();
+        let saved_provider = crate::summary::provider();
+        let root = std::env::temp_dir().join(format!("bageo-tr-p01-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let (base_url, seen) = translation_stand_in().await;
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "summary_api_base": base_url,
+                "summary_model": "stand-in-model",
+                "summary_provider": "custom",
+            }))
+            .unwrap();
+        let mut active = crate::locale::active();
+        active.notify_lang = crate::locale::Lang::ZhTw;
+        crate::locale::set_active(active);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let line = "ご予約のお電話番号は0988-777-666でよろしいですか";
+        let post = |id: String, text: &str| {
+            client
+                .post(format!("{base}/api/call/{id}/live/translate"))
+                .header("content-type", "application/json")
+                .body(json!({"lines": [{"i": 0, "text": text}]}).to_string())
+                .send()
+        };
+        let mut answers = Vec::new();
+        let mut keep = Vec::new();
+        for (errand, with_checklist) in [("ck-p01-phone", true), ("ck-p01-plain", false)] {
+            let mut live = state.store.start("pixel-test-p01", "0223456781", 16000, "active").await.unwrap();
+            // Its session took the errand's script.
+            live.push_event(crate::errands::ERRAND_EVENT);
+            let checklist = with_checklist.then(|| {
+                let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "restaurant", action: "book" }).expect("restaurant.book");
+                let mut c = crate::errands::checklist::Checklist::from_spec(&spec);
+                c.item_mut("phone").unwrap().set_owner(val_text("0988-777-666"), "answers");
+                c
+            });
+            state.errands.insert(crate::errands::Errand {
+                id: errand.into(),
+                record_id: live.id.clone(),
+                number: "0223456781".into(),
+                task: "訂位".into(),
+                status: crate::errands::ON_CALL.into(),
+                attempts: 1,
+                checklist,
+                ..Default::default()
+            });
+            // The owner cancels it on the call, then deletes it: the call is still on.
+            state.errands.testing_finish(errand);
+            state.errands.testing_remove(errand);
+            let res = post(live.id.clone(), line).await.unwrap();
+            answers.push(format!("{errand}={}", res.status().as_u16()));
+            keep.push(live);
+        }
+        // Dialed for an errand, before its session takes the script.
+        let serial = format!("pixel-p01-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+        state.control.register_client(serial.clone(), sink).await;
+        let placed = crate::appointments::place_errand_call(&state.control, "ck-p01-dial", "+886223456782", &serial, None, false, "S".into()).await;
+        let dialed = state.store.start(&serial, "+886223456782", 16000, "active").await.unwrap();
+        let res = post(dialed.id.clone(), line).await.unwrap();
+        answers.push(format!("ck-p01-dial({placed})={}", res.status().as_u16()));
+        let errand_requests = seen.lock().unwrap().len();
+        // The control: a call that is not an errand is still translated.
+        let plain = state.store.start("pixel-test-p01", "0900000997", 16000, "active").await.unwrap();
+        let plain_res = post(plain.id.clone(), "お会計は3500円です").await.unwrap();
+
+        let eff = state.settings_store.snapshot().effective(&state.settings);
+        let ctx = crate::appointments::CallbackCtx {
+            http: &state.http,
+            settings: &eff,
+            tasks: state.task_store.as_ref(),
+            control: state.control.as_ref(),
+            errands: Some(state.errands.as_ref()),
+        };
+        crate::appointments::end_gated_call(&ctx, "ck-p01-dial").await;
+        let bodies = seen.lock().unwrap().clone();
+        crate::locale::set_active(saved_lang);
+        crate::summary::set_provider(saved_provider);
+        let _ = std::fs::remove_dir_all(&root);
+        let _keep = (keep, dialed, plain);
+        let leaked = bodies.iter().any(|b| b.contains("777-666"));
+        eprintln!("PRIVTR4 P0-1 answers={answers:?} errand_requests={errand_requests} leaked_phone={leaked} plain={}", plain_res.status());
+        assert!(errand_requests == 0 && !leaked, "answers={answers:?} requests={errand_requests}");
+        assert!(answers.iter().all(|a| a.ends_with("=409")), "answers={answers:?}");
         assert_eq!(plain_res.status(), StatusCode::OK);
         assert!(bodies.iter().any(|b| b.contains("3500円")), "a call that is not an errand is translated");
     }

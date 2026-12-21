@@ -485,6 +485,11 @@ pub struct Checklist {
     pub warnings: Vec<Warning>,
     pub past: Vec<AttemptSummary>,
     pub notes: Vec<Note>,
+    /// Over and sealed ([Checklist::seal]): true when the seal cleared a
+    /// value given only for this errand. None while under way; one saved
+    /// over by an earlier build is marked when read ([Checklist::mark_sealed_before]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<bool>,
 }
 
 impl Default for Checklist {
@@ -505,9 +510,14 @@ impl Default for Checklist {
             warnings: Vec::new(),
             past: Vec::new(),
             notes: Vec::new(),
+            sealed: None,
         }
     }
 }
+
+/// The owner's details no model reads ([Checklist::redact_for_model]), with
+/// every value given only for this errand.
+const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
 
 fn empty_done() -> DoneRule {
     DoneRule { accept: Vec::new(), heard: Vec::new(), or_heard: Vec::new(), calendar: false }
@@ -555,6 +565,20 @@ impl Checklist {
         self.items.iter().any(|i| i.owner.is_some() && self.private_item(&i.id))
     }
 
+    /// The owner gave a value a model may not read ([Checklist::redact_for_model]):
+    /// their address, birth date, document or phone number, or one given only for this errand.
+    pub fn holds_model_values(&self) -> bool {
+        self.items.iter().any(|i| i.owner.is_some() && (MODEL_PRIVATE.contains(&i.id.as_str()) || i.share == Share::EachTime))
+    }
+
+    /// Saved over and sealed by an earlier build, which did not say whether
+    /// its seal cleared a value: taken as cleared when it could have been.
+    pub fn mark_sealed_before(&mut self) {
+        if self.sealed.is_none() {
+            self.sealed = Some(self.items.iter().any(|i| self.private_item(&i.id)));
+        }
+    }
+
     /// The owner's values of the [Checklist::private_item]s, folded to
     /// lower-case letters and digits, a date in each way it is said; the
     /// shortest are left out ([private_values]).
@@ -577,7 +601,6 @@ impl Checklist {
     /// What finds, for a model, the owner's address, birth date, document
     /// number and phone number, and every value given only for this errand.
     fn model_matchers(&self) -> Matchers {
-        const MODEL_PRIVATE: [&str; 4] = ["address", "birth_date", "id_number", "phone"];
         let hidden: Vec<ItemState> = self
             .items
             .iter()
@@ -690,6 +713,7 @@ impl Checklist {
         self.warnings.clear();
         self.blocked.clear();
         self.call_at.clear();
+        self.sealed = None;
     }
 
     /// plan_final.md §3.9 line 416: a restart that lacks this attempt's full
@@ -702,6 +726,9 @@ impl Checklist {
     /// birth date, an address: plan §14.0 question 4), in this attempt, in
     /// an earlier one or in a report.
     pub fn seal(&mut self) {
+        // Whether a seal cleared a value: once it did, that stays.
+        let cleared = self.holds_once_values();
+        self.sealed = Some(self.sealed.unwrap_or(false) || cleared);
         let private = self.private_values();
         scrub_items(&mut self.items, &private);
         let once: Vec<String> = self.items.iter().filter(|i| self.private_item(&i.id)).map(|i| i.id.clone()).collect();
