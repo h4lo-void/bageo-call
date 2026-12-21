@@ -11,8 +11,35 @@
 #   android\magisk\dist\bageo-phone-standalone-<versionName>.zip
 param(
     [switch]$Standalone,
-    [switch]$SkipRustBuild
+    [switch]$SkipRustBuild,
+    [string]$RewriteStandaloneProp
 )
+
+# Same text as package-uplink-module.sh. The phone-only zip must carry these.
+$StandaloneUpdateJson = 'https://github.com/h4lo-void/bageo-call/releases/latest/download/bageo-phone-standalone-update.json'
+$StandaloneDescription = 'Runs Bageo on this phone, with no computer. The computer edition is Bageo Uplink. Before you remove this, switch to a normal phone in the app.'
+
+function Update-StandaloneProp([string]$Text) {
+    $Text = [regex]::Replace($Text, '(?m)^id=.*$', 'id=bageo_ai_call_agent')
+    $Text = [regex]::Replace($Text, '(?m)^name=.*$', 'name=Bageo AI Call Agent')
+    $Text = [regex]::Replace($Text, '(?m)^updateJson=.*$', "updateJson=$StandaloneUpdateJson")
+    $Text = [regex]::Replace($Text, '(?m)^description=.*$', "description=$StandaloneDescription")
+    if ($Text -notmatch '(?m)^id=bageo_ai_call_agent$') { throw 'standalone module.prop is missing id=bageo_ai_call_agent' }
+    if ($Text -notmatch "(?m)^updateJson=$([regex]::Escape($StandaloneUpdateJson))$") { throw 'standalone module.prop is missing updateJson' }
+    if ($Text -notmatch "(?m)^description=$([regex]::Escape($StandaloneDescription))$") { throw 'standalone module.prop description was not set' }
+    return $Text
+}
+
+# Proof path: rewrite one module.prop and exit. Does not build an APK.
+if ($RewriteStandaloneProp) {
+    if (-not (Test-Path -LiteralPath $RewriteStandaloneProp)) {
+        throw "module.prop not found: $RewriteStandaloneProp"
+    }
+    $raw = [System.IO.File]::ReadAllText($RewriteStandaloneProp)
+    $rewritten = Update-StandaloneProp $raw
+    [Console]::Out.Write($rewritten.TrimEnd("`r", "`n") + "`n")
+    exit 0
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -121,14 +148,11 @@ try {
             }
         }
         # Override module.prop metadata cleanly for standalone zip.
+        # Store ID bageo_ai_call_agent on modules.kernelsu.org. customize.sh
+        # removes pixelcallai_uplink if present.
         $stageProp = Join-Path $stage "module.prop"
-        $propText = Get-Content -Path $stageProp -Raw -Encoding UTF8
-        $propText = [regex]::Replace($propText, '(?m)^name=.*$', 'name=Bageo Standalone')
-        $propText = [regex]::Replace(
-            $propText,
-            '(?m)^description=.*$',
-            'description=All-in-one AI phone assistant running directly on your rooted Pixel without a computer. Rollback: switch to a normal phone in the app, then disable or remove this module and reboot. Do not also install the APK as a normal user app.'
-        )
+        $propText = [System.IO.File]::ReadAllText($stageProp)
+        $propText = Update-StandaloneProp $propText
         [System.IO.File]::WriteAllText($stageProp, $propText, (New-Object System.Text.UTF8Encoding($false)))
     }
 
