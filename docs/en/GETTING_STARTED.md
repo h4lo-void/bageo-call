@@ -32,12 +32,13 @@ Run only one Bageo on the computer. It talks to the phone and to Gemini, and it 
    | Windows | `bageo-call-<version>-windows-x64-setup.exe` |
    | macOS (Apple silicon) | `bageo-call-<version>-macos-arm64.dmg` |
    | macOS (Intel) | `bageo-call-<version>-macos-x64.dmg` |
-   | Linux | `bageo-call-<version>-linux-x64.tar.gz` |
+   | Linux (x64) | `bageo-call-<version>-linux-x64.tar.gz` |
+   | Linux (ARM64) | `bageo-call-<version>-linux-arm64.tar.gz` |
 
 2. Install and start:
    - **Windows:** run the installer. It does not need an administrator. It installs to `%LOCALAPPDATA%\Programs\Bageo`. Then open Bageo. If Windows says it protected your PC, choose More info, then Run anyway.
    - **macOS:** open the `.dmg`, drag Bageo into Applications, then open it. Data is in `~/Library/Application Support/Bageo`. If it says the developer cannot be verified: in Finder, right-click Bageo and choose Open.
-   - **Linux:** unpack, then run `./start.sh`.
+   - **Linux:** unpack, then run `./start.sh`. The ARM64 file is for a Raspberry Pi or an ARM NAS. To run in the background: `./start.sh --install-service`.
 3. On Windows and macOS the icon stays in the system tray or the menu bar. It stops only when you choose *Quit Bageo* in the icon menu. See [Status in the system tray or menu bar](#status-in-the-system-tray-or-menu-bar).
 4. The first time, set a console password. Before you open it from another device, set the password on the computer that runs Bageo. If you start it some way other than the icon, you also enter a setup code, in `console-setup-code.txt` in the data folder (the start-up log names the folder). After that, this computer uses <http://localhost:8787/>, and the same Wi-Fi uses <http://bageo.local/>. If Windows asks about the firewall, choose private networks. If you are upgrading from an older version and you use the [SMS forwarder](../../tools/sms_forward/README.md), put this password in `AGENT_TOKEN`, or forwarding stops.
 5. A USB connection needs `adb`. If it is not installed, click the icon and press *Download*.
@@ -140,7 +141,7 @@ Answering calls does not need these. The full description is in the [feature ove
 Bageo answers only while it is running. Keep the phone on a charger.
 
 - **Windows / macOS:** click the icon, open *Settings*, turn on *Start when I log in*, and keep the computer from sleeping.
-- **Linux:** run `start.sh --no-browser --yes` as a systemd user service, and `loginctl enable-linger`, so it runs when you are not logged in.
+- **Linux:** `./start.sh --install-service` runs it in the background and starts it when you log in. Run `loginctl enable-linger` once so it also starts at boot when you are not logged in. `./start.sh --remove-service` removes it. Logs: `journalctl --user -u bageo`. If you unpack a new version into another folder, run `./start.sh --install-service` again from there. If `adb devices` says `no permissions`, see [Troubleshooting](TROUBLESHOOTING.md).
 - **Docker:** `restart: unless-stopped` in `docker-compose.yml` brings it back after a restart.
 
 ### Status in the system tray or menu bar

@@ -35,7 +35,8 @@ Bageo 用你自己的手机号接电话，也可以替你打电话。自己部�
 | Windows | `bageo-call-<版本>-windows-x64-setup.exe` |
 | macOS（Apple 芯片） | `bageo-call-<版本>-macos-arm64.dmg` |
 | macOS（Intel） | `bageo-call-<版本>-macos-x64.dmg` |
-| Linux | `bageo-call-<版本>-linux-x64.tar.gz` |
+| Linux（x64） | `bageo-call-<版本>-linux-x64.tar.gz` |
+| Linux（ARM64） | `bageo-call-<版本>-linux-arm64.tar.gz` |
 
 手机用 KernelSU 或 Magisk 安装 `bageo-phone-module-<版本>.zip`（模块 ID `pixelcallai_uplink`）。也可以用现成镜像 `bageo/bageo-call` 或 `ghcr.io/h4lo-void/bageo-call`，手机改用 IP 配对。见[开始使用](docs/zh-CN/GETTING_STARTED.md#用-docker)。
 
@@ -45,7 +46,7 @@ Bageo 用你自己的手机号接电话，也可以替你打电话。自己部�
 
 手机已经 root 的话，从下载到第一通电话，照这五步。卡住了看[开始使用](docs/zh-CN/GETTING_STARTED.md)。
 
-1. 安装并打开 Bageo。Windows 点“Bageo”快捷方式。macOS 把 Bageo 拖进“应用程序”再打开。Linux 解压后运行 `./start.sh`。控制台在 <http://localhost:8787/>；设好密码后，同一个 Wi-Fi 也能用 <http://bageo.local/>。
+1. 安装并打开 Bageo。Windows 点“Bageo”快捷方式。macOS 把 Bageo 拖进“应用程序”再打开。Linux 解压后运行 `./start.sh`。要在后台运行：`./start.sh --install-service`。控制台在 <http://localhost:8787/>；设好密码后，同一个 Wi-Fi 也能用 <http://bageo.local/>。
 2. 在“设置 → 基本设置”填写“Gemini API 密钥”、“你的名字”和“语言”。密钥到 [Google AI Studio](https://aistudio.google.com/apikey) 申请。额度说明见[开始使用](docs/zh-CN/GETTING_STARTED.md#1-需要准备什么)。
 3. 选声音。菜单只列几个当地推荐的，其他用搜索框找。有现成的按“试听”；还没有的按“制作试听”。见[功能总览](docs/zh-CN/FEATURES.md#声音)。
 4. 在手机安装上面的模块，重启，打开 Bageo App，把设置步骤做完，再接上 USB。
