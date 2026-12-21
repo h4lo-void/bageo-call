@@ -165,8 +165,8 @@ pub struct CallNotes {
     pub dialogue: String,
     /// `dialogue` with an errand's private values masked, same lines. Empty when
     /// it would equal `dialogue`, or a record from before this was kept. A
-    /// translation and a chat lookup use this, so the values stay out after the
-    /// errand has cleared them.
+    /// chat or MCP lookup and a follow-up's script use this, so the values stay
+    /// out after the errand has cleared them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_dialogue: String,
     /// `model_dialogue` was worked out when the call ended: left empty, it is
