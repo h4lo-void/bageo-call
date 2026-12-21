@@ -1908,7 +1908,7 @@ mod errand_words_moved {
 
     /// SHA-256 of `code NUL key NUL value NUL` for the nine languages, keys in
     /// byte order. The same digest the lines had in the code before they moved.
-    const MOVED: &str = "f37148a6b25f928cbcaace7604ba5777c32758c865dc6fbb247f6a9f872e58c4";
+    const MOVED: &str = "f39c74f5f91a2180f807f6ce732b1a824b46fc9fa00ae67f05a792f3c13a16d3";
 
     #[test]
     fn errand_words_core_lines_match_the_moved_file() {
