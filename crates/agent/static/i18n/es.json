@@ -179,6 +179,7 @@
     "d_tr_get": "Descargar",
     "d_tr_busy": "Traduciendo…",
     "d_tr_fail": "No se pudo traducir. Descarga la traducción sin conexión o inténtalo más tarde.",
+    "d_tr_nosvc": "Lee esta llamada tal como se dijo, o tradúcela en el teléfono.",
     "d_copy_dlg": "Copiar conversación",
     "d_follow_now": "Volver a la frase actual",
     "d_line_play": "Reproducir desde esta frase",

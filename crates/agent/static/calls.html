@@ -10390,7 +10390,13 @@ function renderErrandForm() {
   if (!erIdTouched) erSetIdentity(erDefaultIdentity());
   erRenderPhones();
   renderErrandHelp();
-  if (erFormLang !== lang) { erFormLang = lang; erRenderPick(); erSending(er.sending); if (erPre) erPreRelang(); }
+  if (erFormLang !== lang) {
+    erFormLang = lang;
+    if ($("erErr") && $("erErr").dataset.code === "model_unreachable") $("erErr").textContent = t("er_err_model_unreachable");
+    erRenderPick();
+    erSending(er.sending);
+    if (erPre) erPreRelang();
+  }
 }
 // The connected phones; one in "normal phone" mode is listed but cannot be picked.
 function erPhones() {
@@ -10461,9 +10467,12 @@ function erRenderPick() {
   box.append(h("button", { type: "button", class: "btn sm ghost", text: t("er_clear"), onclick: () => { erPick = null; $("erTo").value = ""; erRenderPick(); erPreInvalidate("number"); $("erTo").focus(); } }));
 }
 function erCount() { $("erTaskCount").textContent = textLen($("erTask").value) + " / 1000"; }
-function erFormErr(msg, el) {
-  $("erErr").textContent = msg || "";
-  $("erErr").hidden = !msg;
+function erFormErr(msg, el, code) {
+  const box = $("erErr");
+  box.textContent = msg || "";
+  box.hidden = !msg;
+  if (code) box.dataset.code = code;
+  else delete box.dataset.code;
   if (el) el.focus();
 }
 function erSending(on) {
@@ -10630,7 +10639,7 @@ $("erForm").addEventListener("submit", async (ev) => {
   erSending(true);
   const op = erOp();
   let pre = null, preErr = null;
-  try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
+  try { pre = await erPreflight(body.task, body.number, "", body); } catch (err) { preErr = err; }
   if (!erOpLive(op)) { erSending(false); return; }
   if (erModelDown(preErr)) { erShowModelDown(); return; }
   erApplyPre(body, pre, op, true);
@@ -10691,10 +10700,13 @@ function erCallBody(strict) {
 }
 // The quick check before dialing: no answer within 3.5 seconds is no check (the owner confirms).
 // spec: the kind the card shows (picked by the owner, or kept when the language changes).
+// line: the phone and SIM already chosen for this call (`serial`, `sub_id`), the same names the call uses.
 // Answers are never sent.
-function erPreflight(task, number, spec) {
+function erPreflight(task, number, spec, line) {
   const req = { task, lang, number: number || "" };
   if (spec) req.spec = spec;
+  if (line && line.serial) req.serial = line.serial;
+  if (line && Number.isFinite(line.sub_id) && line.sub_id >= 0) req.sub_id = line.sub_id;
   const late = new Promise((resolve) => setTimeout(() => resolve(null), 3500));
   return Promise.race([erApi("/preflight", jsonBody("POST", req)), late]);
 }
@@ -10705,7 +10717,7 @@ function erModelDown(e) {
 }
 function erShowModelDown() {
   erSending(false);
-  erFormErr(t("er_err_model_unreachable"));
+  erFormErr(t("er_err_model_unreachable"), null, "model_unreachable");
 }
 // The check while the owner types: it can bring up a card, never place the call.
 async function erPreAuto() {
@@ -10715,10 +10727,10 @@ async function erPreAuto() {
   if (!body) return;
   const op = erOp();
   let pre = null, preErr = null;
-  try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
+  try { pre = await erPreflight(body.task, body.number, "", body); } catch (err) { preErr = err; }
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
-  if (pre && $("erErr").textContent === t("er_err_model_unreachable")) erFormErr("");
+  if (pre && $("erErr").dataset.code === "model_unreachable") erFormErr("");
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
 }
@@ -11219,7 +11231,7 @@ async function erPreFetch(spec, picked) {
   prev.waiting = { spec, picked, gen: op.gen };
   erPreLock();
   let got = null;
-  try { got = await erPreflight(prev.body.task, prev.body.number, spec); } catch (_) { got = null; }
+  try { got = await erPreflight(prev.body.task, prev.body.number, spec, prev.body); } catch (_) { got = null; }
   // A change while this check is out must not leave the card locked. Only the
   // check that still owns the wait may clear it.
   if (!erOpLive(op) || erPre !== prev) {

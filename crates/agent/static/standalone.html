@@ -4319,6 +4319,7 @@ async function openCallById(id) {
   detail.contact = undefined;
   detail.trAsk = null;
   detail.trNeed = [];
+  detail.trNoSvc = "";
   showTr = false;
   if (known) { renderDetail(); showDetailView(); }
   await loadDetail(id);
@@ -4368,6 +4369,7 @@ function closeDetail() {
   clearTimeout(detail.pollTimer);
   clearTimeout(liveTx.timer);
   liveTx.polling = liveTx.id = liveTx.dialogue = "";
+  liveTx.noSvc = false;
   $("dAudio").pause();
   if ($("moreDlg").open) $("moreDlg").close();
   detail.id = null;
@@ -4900,8 +4902,12 @@ function langNames(codes) {
 // The prompt to download a language pack the phone needs to translate on its own.
 function renderTrPack(need) {
   const can = !!(window.BageoAndroid && typeof window.BageoAndroid.openTranslateLanguages === "function");
-  $("dTrPack").hidden = !need.length || !can;
-  if (need.length) $("dTrPackT").textContent = t("d_tr_need", { langs: langNames(need) });
+  const pack = !!(need && need.length && can);
+  const nosvc = !pack && showTr && trCloudOff(detail.id);
+  $("dTrPack").hidden = !pack && !nosvc;
+  if ($("dTrPackGo")) $("dTrPackGo").hidden = !pack;
+  if (pack) $("dTrPackT").textContent = t("d_tr_need", { langs: langNames(need) });
+  else if (nosvc) $("dTrPackT").textContent = t("d_tr_nosvc");
 }
 $("dTrPackGo").addEventListener("click", () => {
   detail.trBack = true;
@@ -4958,7 +4964,9 @@ async function askTranslate(id) {
     if (detail.id !== id) return;
     detail.trAsk = { id, lines: Array.isArray(d.lines) ? d.lines : [], lang: d.lang || lang };
     renderDialogue();
-  } catch (_) {}
+  } catch (e) {
+    if (trNoService(e)) { trCloudStop(id); if (detail.id === id) renderTrPack(detail.trNeed || []); }
+  }
 }
 $("btnTrDlg").addEventListener("click", async () => {
   const id = detail.id;
@@ -4982,24 +4990,34 @@ async function translateRest(id) {
   btn.disabled = true;
   btn.textContent = t("d_tr_busy");
   const path = "/call/" + encodeURIComponent(id) + "/translate";
+  let noSvc = trCloudOff(id);
   try {
     const phone = await phoneTranslate(ask.lines, ask.lang, 60000);
     const got = phone.lines;
     let d = null;
-    if (got.length) { try { d = await api(path, jsonBody("POST", { lines: got })); } catch (_) {} }
-    if (!d || got.length < ask.lines.length) {
-      try { d = await api(path, jsonBody("POST", {})); } catch (e) { if (!d && !phone.need.length) throw e; }
+    if (got.length) {
+      try { d = await api(path, jsonBody("POST", { lines: got })); }
+      catch (e) { if (trNoService(e)) noSvc = true; }
     }
+    // An errand's call is not sent (409 errand_no_service). Stop asking; the note says to read it as said.
+    if (!noSvc && (!d || got.length < ask.lines.length)) {
+      try { d = await api(path, jsonBody("POST", {})); }
+      catch (e) {
+        if (trNoService(e)) noSvc = true;
+        else if (!d && !phone.need.length) throw e;
+      }
+    }
+    if (noSvc) trCloudStop(id);
     if (detail.id !== id) return;
     if (d && detail.notes) detail.notes.dialogue_translations = d.dialogue_translations || [];
     detail.trNeed = phone.need;
     showTr = true;
     // What is still left (a language the phone needs a pack for, the service out of quota).
-    await askTranslate(id);
+    if (!noSvc) await askTranslate(id);
     const left = detail.trAsk && detail.trAsk.id === id ? detail.trAsk.lines.length : 0;
-    if (left && !phone.need.length) toast(t("d_tr_fail"), true);
+    if (!noSvc && left && !phone.need.length) toast(t("d_tr_fail"), true);
   } catch (_) {
-    toast(t("d_tr_fail"), true);
+    if (!noSvc) toast(t("d_tr_fail"), true);
   } finally {
     btn.disabled = false;
     renderDialogue();
@@ -5013,7 +5031,7 @@ async function pollLiveTx(id) {
   try {
     const d = await api("/call/" + encodeURIComponent(id) + "/live");
     if (detail.id !== id) return;
-    if (liveTx.id !== id) Object.assign(liveTx, { id, dialogue: "", tr: new Map(), asked: new Set(), need: [] });
+    if (liveTx.id !== id) Object.assign(liveTx, { id, dialogue: "", tr: new Map(), asked: new Set(), need: [], noSvc: false });
     liveTx.lang = d.lang || lang;
     if (d.tag) verdictExtra.set(id, d.tag);
     else verdictExtra.delete(id);
@@ -5028,6 +5046,20 @@ async function pollLiveTx(id) {
   }
   if (detail.id === id) liveTx.timer = setTimeout(() => pollLiveTx(id), 1500);
   else liveTx.polling = "";
+}
+// 409 errand_no_service: this call is not sent for translation. Stop asking for it.
+function trNoService(e) {
+  if (!e || e.status !== 409) return false;
+  const data = e.data || {};
+  return String(data.code || "").trim() === "errand_no_service" || String(data.error || "").trim() === "errand_no_service";
+}
+function trCloudOff(id) {
+  if (!id) return false;
+  return (!!liveTx.noSvc && liveTx.id === id) || detail.trNoSvc === id;
+}
+function trCloudStop(id) {
+  if (liveTx.id === id) liveTx.noSvc = true;
+  detail.trNoSvc = id;
 }
 // Finished lines of the live dialogue not yet tried, translated on the phone.
 async function liveTranslate() {
@@ -5044,21 +5076,26 @@ async function liveTranslate() {
   for (const l of lines) liveTx.asked.add(l.text);
   liveTx.busy = true;
   let got = [];
+  let stopped = false;
   try {
     const phone = await phoneTranslate(lines, liveTx.lang, 30000);
     got = phone.lines;
     if (liveTx.id === id) liveTx.need = [...new Set([...(liveTx.need || []), ...phone.need])];
     // What the phone could not do (or a phone without it): the summary's service, one batch.
+    // A 409 errand_no_service stops that for this call: no more batches every 4 s.
     const rest = lines.filter((l) => !got.some((g) => g.i === l.i));
-    if (rest.length && liveTx.id === id) {
-      // At most one batch every 4 s: lines finished meanwhile go in the next one.
+    if (rest.length && liveTx.id === id && !liveTx.noSvc) {
       const wait = (liveTx.lastSvc || 0) + 4000 - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      liveTx.lastSvc = Date.now();
-      try {
-        const d = await api("/call/" + encodeURIComponent(id) + "/live/translate", jsonBody("POST", { lines: rest }));
-        got = got.concat(Array.isArray(d.lines) ? d.lines : []);
-      } catch (_) {}
+      if (liveTx.id === id && !liveTx.noSvc) {
+        liveTx.lastSvc = Date.now();
+        try {
+          const d = await api("/call/" + encodeURIComponent(id) + "/live/translate", jsonBody("POST", { lines: rest }));
+          got = got.concat(Array.isArray(d.lines) ? d.lines : []);
+        } catch (e) {
+          if (trNoService(e)) { trCloudStop(id); stopped = true; }
+        }
+      }
     }
   } finally { liveTx.busy = false; }
   if (liveTx.id !== id) return;
@@ -5066,6 +5103,7 @@ async function liveTranslate() {
     const src = lines.find((l) => l.i === g.i);
     if (src && g.text) liveTx.tr.set(src.text, g.text);
   }
+  if (stopped) renderTrPack(liveTx.need || []);
   if (got.length) renderDialogue();
   else if (liveTx.dialogue.split("\n").some((l, i, a) => lineBody(l) && !liveTx.asked.has(lineBody(l)) && i < a.length - 1)) liveTranslate();
 }
@@ -5944,7 +5982,12 @@ function renderErrandForm() {
   erRenderPick();
   // Grab mode's numbers come with the errands list.
   $("erRedialH").textContent = er.grab ? t("er_redial_h", { gap: er.grab.gap_s, min: er.grab.window_min }) : "";
-  if (erFormLang !== lang) { erFormLang = lang; erSending(er.sending); if (erPre) erPreRelang(); }
+  if (erFormLang !== lang) {
+    erFormLang = lang;
+    if ($("erErr") && $("erErr").dataset.code === "model_unreachable") $("erErr").textContent = t("er_err_model_unreachable");
+    erSending(er.sending);
+    if (erPre) erPreRelang();
+  }
 }
 function erRenderPick() {
   const box = clear($("erPick"));
@@ -6061,9 +6104,12 @@ document.querySelectorAll('input[name="er_identity"]').forEach((r) => r.addEvent
 $("erSimSel").addEventListener("change", () => erPreInvalidate("line"));
 $("erRedial").addEventListener("change", () => erPreInvalidate("redial"));
 
-function erFormErr(msg, el) {
-  $("erErr").textContent = msg || "";
-  $("erErr").hidden = !msg;
+function erFormErr(msg, el, code) {
+  const box = $("erErr");
+  box.textContent = msg || "";
+  box.hidden = !msg;
+  if (code) box.dataset.code = code;
+  else delete box.dataset.code;
   if (el) el.focus();
 }
 // While a call is being placed or the card is asked again, its buttons wait; a card for
@@ -6152,7 +6198,7 @@ function erModelDown(e) {
 }
 function erShowModelDown() {
   erSending(false);
-  erFormErr(t("er_err_model_unreachable"));
+  erFormErr(t("er_err_model_unreachable"), null, "model_unreachable");
 }
 async function erPreAuto() {
   if (er.sending || !erPhoneReady()) return;
@@ -6164,7 +6210,7 @@ async function erPreAuto() {
   try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
-  if (pre && $("erErr").textContent === t("er_err_model_unreachable")) erFormErr("");
+  if (pre && $("erErr").dataset.code === "model_unreachable") erFormErr("");
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
 }
