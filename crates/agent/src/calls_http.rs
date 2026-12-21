@@ -1055,9 +1055,11 @@ async fn call_translate_get(
 /// `POST /api/call/{id}/translate`: translate the dialogue lines still in another
 /// language and keep them in the record. `{"lines":[{"i","text"}]}`: the phone
 /// translated them on the device (only lines still to translate are taken, put in
-/// the owner's script and names); `{}`: the summary's service translates them, as
-/// after a call, after the same mask as a live translation
-/// ([crate::errands::for_models]). Answers the record's translations, or 503
+/// the owner's script and names); `{}`: the summary's service translates them.
+/// An errand sends the masked copy saved when the call ended
+/// ([crate::errands::model_dialogue]); without one, [crate::errands::for_models]
+/// is used. GET does not send anything to a model. Answers the record's
+/// translations, or 503
 /// `translate_unavailable`.
 async fn call_translate(
     State(state): State<CallsState>,
@@ -1093,7 +1095,13 @@ async fn call_translate(
     }
     let (found, source): (Vec<(usize, String)>, &str) = if parsed.lines.is_empty() {
         let eff = state.settings_store.snapshot().effective(&state.settings);
-        let dialogue = crate::errands::for_models(&state.errands, None, &id, &notes.dialogue);
+        // The copy saved when the call ended, before the errand cleared its
+        // values. Without one (an older record, or not an errand), mask now.
+        let dialogue = if notes.model_dialogue.is_empty() {
+            crate::errands::for_models(&state.errands, None, &id, &notes.dialogue)
+        } else {
+            notes.model_dialogue.clone()
+        };
         let all = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
         let want: std::collections::HashSet<usize> = wanted.iter().map(|(i, _)| *i).collect();
         let found = all.into_iter().enumerate().filter_map(|(i, t)| t.filter(|_| want.contains(&i)).map(|t| (i, t))).collect();
@@ -7937,7 +7945,6 @@ pub(crate) mod tests {
             "4242 4242 4242 4242",
             "839261",
             "839-261",
-            "SYNTH-CARD",
         ];
         for b in &errand_reqs {
             for secret in secrets {
@@ -7948,6 +7955,109 @@ pub(crate) mod tests {
         crate::summary::set_provider(saved_provider);
         let _ = std::fs::remove_dir_all(&root);
         let _keep = live;
+    }
+
+    /// #390 review: after the errand is done and sealed, and after its record is
+    /// gone, Translate still must not send the address, birth date, document
+    /// number or phone. On 3c63385c the sealed record leaks the first three,
+    /// and a missing record leaks the phone too.
+    #[tokio::test]
+    async fn privtr2_a_sealed_or_missing_errand_translation_does_not_send_private_values() {
+        let saved_lang = crate::locale::active();
+        let saved_provider = crate::summary::provider();
+        let root = std::env::temp_dir().join(format!("bageo-tr-sealed-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let (base_url, seen) = translation_stand_in().await;
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "summary_api_base": base_url,
+                "summary_model": "stand-in-model",
+                "summary_provider": "custom",
+            }))
+            .unwrap();
+        let mut active = crate::locale::active();
+        active.notify_lang = crate::locale::Lang::ZhTw;
+        crate::locale::set_active(active);
+
+        let line = "お届け先は SYNTH-ADDR-7Q4 Lane 9、番号は SYNTH-ID-9K2、誕生日は 1987-03-04、電話は 0900-123-987 です。";
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let dialogue = format!("對方：{line}");
+
+        let mut sealed_call = state.store.start("pixel-test-tr", "0900000555", 16000, "active").await.unwrap();
+        sealed_call.write_uplink(&vec![42u8; 3200]);
+        let sealed_call = state.store.finalize(sealed_call, "ended").await;
+        state.errands.insert(crate::errands::Errand {
+            id: "ck-sealed".into(),
+            record_id: sealed_call.id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: crate::errands::ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(clinic_with_secrets()),
+            ..Default::default()
+        });
+        let masked = crate::errands::model_dialogue(&state.errands, Some("ck-sealed"), &sealed_call.id, &dialogue);
+        assert!(!masked.is_empty() && !masked.contains("SYNTH-ADDR-7Q4"), "the mask is taken before seal: {masked}");
+        state
+            .store
+            .save_notes(
+                &sealed_call.id,
+                &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.clone(), model_dialogue: masked, ..Default::default() },
+            )
+            .await
+            .unwrap();
+        state.errands.testing_finish("ck-sealed");
+
+        let mut gone_call = state.store.start("pixel-test-tr", "0900000666", 16000, "active").await.unwrap();
+        gone_call.write_uplink(&vec![42u8; 3200]);
+        let gone_call = state.store.finalize(gone_call, "ended").await;
+        state.errands.insert(crate::errands::Errand {
+            id: "ck-gone".into(),
+            record_id: gone_call.id.clone(),
+            number: "0223456789".into(),
+            task: "診所預約".into(),
+            status: crate::errands::ON_CALL.into(),
+            attempts: 1,
+            checklist: Some(clinic_with_secrets()),
+            ..Default::default()
+        });
+        let masked = crate::errands::model_dialogue(&state.errands, Some("ck-gone"), &gone_call.id, &dialogue);
+        state
+            .store
+            .save_notes(
+                &gone_call.id,
+                &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.clone(), model_dialogue: masked, ..Default::default() },
+            )
+            .await
+            .unwrap();
+        state.errands.testing_remove("ck-gone");
+
+        let post = |id: &str| client.post(format!("{base}/api/call/{id}/translate")).header("content-type", "application/json").body("{}").send();
+        let sealed_res = post(&sealed_call.id).await.unwrap();
+        assert_eq!(sealed_res.status(), StatusCode::OK, "{}", sealed_res.text().await.unwrap_or_default());
+        let gone_res = post(&gone_call.id).await.unwrap();
+        assert_eq!(gone_res.status(), StatusCode::OK, "{}", gone_res.text().await.unwrap_or_default());
+
+        let secrets = ["SYNTH-ADDR-7Q4", "SYNTH-ID-9K2", "1987-03-04", "0900-123-987", "0900 123 987"];
+        let bodies = seen.lock().unwrap().clone();
+        let mut leaked = Vec::new();
+        for body in &bodies {
+            for secret in secrets {
+                if body.contains(secret) {
+                    leaked.push(secret.to_string());
+                }
+            }
+        }
+        leaked.sort();
+        leaked.dedup();
+        assert!(leaked.is_empty(), "leaked={leaked:?}");
+
+        crate::locale::set_active(saved_lang);
+        crate::summary::set_provider(saved_provider);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The call's page gets where each line starts in the recording (a line

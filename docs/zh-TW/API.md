@@ -94,7 +94,8 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | GET | `/calls/api/call/{id}/event.ics` | 這一筆的行事曆檔。沒有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再帶 `typology`。錯的回 `invalid_verdict` 或 `invalid_typology`。 |
 | POST | `/calls/api/call/{id}/label-dismiss` | 關掉這一通的短標籤。Body `{"tag":"scam"\|"sales"\|"stall_list"}`。較輕的關掉就保持關掉；後來判成詐騙再出現一次。現在沒有標籤回 `not_live`。 |
-| GET、POST | `/calls/api/call/{id}/translate` | 讀或產生逐字稿翻譯。代打若還留著這通的私密值，送去摘要服務前會先遮掉。 |
+| GET | `/calls/api/call/{id}/translate` | 讀還沒翻的逐字稿行。不送模型。 |
+| POST | `/calls/api/call/{id}/translate` | 產生逐字稿翻譯。空物件由摘要服務翻。代打送出的是通話結束時存下的遮罩版，封存或代打紀錄不在了也遮得掉。手機自己翻好送回的不經過模型。 |
 | GET | `/calls/api/call/{id}/live` | 這一筆的即時內容。 |
 | POST | `/calls/api/call/{id}/live/translate` | 即時翻譯，同樣先遮掉。 |
 | GET | `/calls/api/audio/{id}` | 整通錄音。新的是 FLAC，舊的是 WAV。沒有回 404 `no_audio`。 |

@@ -2636,7 +2636,7 @@ impl ErrandStore {
     /// differs, when the original has a number, a proper noun or an address,
     /// keeps the original beside it so a company name, floor or street is not
     /// left only as the machine rendered it.
-    fn to_call_language(&self, text: &str, call: Lang) -> String {
+    fn to_call_language(&self, errand_id: Option<&str>, text: &str, call: Lang) -> String {
         let trimmed = text.trim();
         if trimmed.is_empty() || already_in_call_language(trimmed, call) {
             return text.to_string();
@@ -2644,8 +2644,11 @@ impl ErrandStore {
         let Some(translate) = self.translator() else {
             return text.to_string();
         };
-        let spoken = wait_translation(translate, vec![trimmed.to_string()], call).unwrap_or_else(|| text.to_string());
-        with_source_reference(&spoken, trimmed)
+        // The summary service gets tokens, not the private values. The call
+        // still hears those values: they are put back after the translation.
+        let (shielded, slots) = shield_for_models(self, errand_id, "", trimmed);
+        let spoken = wait_translation(translate, vec![shielded], call).unwrap_or_else(|| text.to_string());
+        with_source_reference(&restore_slots(&spoken, &slots), trimmed)
     }
 
     /// The translation of question `qid` of errand `id` came (`found`: one
@@ -2935,6 +2938,18 @@ impl ErrandStore {
         e.seal_if_over();
         e.updated_at = now_stamp();
         Some(e.clone())
+    }
+
+    /// Mark `id` finished, which clears a checklist's private values (tests).
+    #[cfg(test)]
+    pub(crate) fn testing_finish(&self, id: &str) {
+        self.update(id, |e| e.status = DONE.to_string());
+    }
+
+    /// Drop `id` (tests: the record was cleared or pushed out).
+    #[cfg(test)]
+    pub(crate) fn testing_remove(&self, id: &str) {
+        self.remove(id);
     }
 
     /// Add an errand as it is, no checks (tests set up their errands so).
@@ -4228,9 +4243,11 @@ impl CallHooks {
         let store = self.store.clone();
         let (id, qid, who) = (self.errand_id.clone(), qid.to_string(), who.to_string());
         let asked: Vec<String> = std::iter::once(question.to_string()).chain(options.iter().cloned()).collect();
+        // The summary service gets the mask. The record keeps what was asked.
+        let for_service: Vec<String> = asked.iter().map(|t| for_models(&store, Some(&id), "", t)).collect();
         let started = Instant::now();
         crate::call_snap::spawn_in_scope(async move {
-            match tokio::time::timeout(TRANSLATE_WAIT, translate(asked.clone(), owner)).await {
+            match tokio::time::timeout(TRANSLATE_WAIT, translate(for_service, owner)).await {
                 Ok(Some(found)) => {
                     if !store.translated(&id, &qid, &who, &asked, &found, wait.saturating_sub(started.elapsed()), max) {
                         info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: no translation of it came back");
@@ -4347,7 +4364,7 @@ impl CallHooks {
         let answer = answer.map(|a| {
             match saved.as_ref().and_then(|e| e.questions.iter().rfind(|q| q.id == qid)).and_then(|q| choice_as_asked(q, &a)) {
                 Some(as_asked) => as_asked,
-                None => self.store.to_call_language(&a, self.script_lang()),
+                None => self.store.to_call_language(Some(&self.errand_id), &a, self.script_lang()),
             }
         });
         // Named in the answer: the model once picked the first of its own
@@ -7869,6 +7886,35 @@ pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: 
     }
 }
 
+/// `dialogue` as [for_models] reads it, or empty when that is the same text.
+/// Saved on the call when it ends, before the errand clears the values, so a
+/// later translation still has a mask (plan §14.0).
+pub fn model_dialogue(store: &ErrandStore, id: Option<&str>, record_id: &str, dialogue: &str) -> String {
+    let masked = for_models(store, id, record_id, dialogue);
+    if masked == dialogue { String::new() } else { masked }
+}
+
+/// Private values held aside as tokens, so a translation can be made without
+/// them and the original spans put back for the call to say.
+fn shield_for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, text: &str) -> (String, Vec<(String, String)>) {
+    let record_id = record_id.trim();
+    let errand = id.and_then(|id| store.get(id)).or_else(|| {
+        (!record_id.is_empty()).then(|| store.list().into_iter().find(|e| e.record_id == record_id || e.history.iter().any(|a| a.record_id == record_id))).flatten()
+    });
+    match errand.and_then(|e| e.checklist) {
+        Some(c) => c.shield_for_translate(text),
+        None => (text.to_string(), Vec::new()),
+    }
+}
+
+fn restore_slots(text: &str, slots: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (token, value) in slots {
+        out = out.replace(token, value);
+    }
+    out
+}
+
 /// Where errand `id`'s result stands on its checklist: item codes and
 /// states only ([checklist::brief]). None without one.
 pub fn checklist_brief(store: &ErrandStore, id: &str) -> Option<Value> {
@@ -9088,7 +9134,7 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     let line = l.say.clone().ok_or("not_on_call")?;
     let call = l.script_lang.unwrap_or_else(locale::current);
     drop(all);
-    let spoken = store.to_call_language(&text, call);
+    let spoken = store.to_call_language(Some(id), &text, call);
     let mut all = store.live();
     let l = all.get_mut(id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|s| s.same_channel(&line))).ok_or("not_on_call")?;
     line.send(spoken).map_err(|_| "not_on_call")?;
@@ -16068,6 +16114,57 @@ mod tests {
         assert_eq!(say(&rig.store, "e-typed-say", missed, None), Ok(()));
         assert_eq!(says.try_recv().unwrap(), missed);
         assert!(asked.lock().unwrap().len() > before, "a failed translation was still asked for");
+    }
+
+    /// #390 review: a question and an owner's answer are masked before the
+    /// summary service translates them. The answer the AI says still has the value.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn privtr2_asking_and_answering_does_not_send_private_values_to_the_translator() {
+        let saved = locale::active();
+        let mut active = saved.clone();
+        active.notify_lang = Lang::ZhTw;
+        locale::set_active(active);
+        let rig = Rig::new();
+        let spec = checklist::spec(checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+        let mut checklist = checklist::Checklist::from_spec(&spec);
+        checklist.item_mut("id_number").unwrap().set_owner(checklist::Val { text: "SYNTH-ID-9K2".into(), norm: json!("SYNTH-ID-9K2") }, "answers");
+        checklist.item_mut("birth_date").unwrap().set_owner(checklist::Val { text: "1987-03-04".into(), norm: json!("1987-03-04") }, "answers");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        rig.store.set_translator(fake_translator(Vec::new(), Duration::from_millis(1), asked.clone()));
+
+        let hooks = call_in(&rig, "e-mask-q", Lang::Ja);
+        rig.store.update("e-mask-q", |e| e.checklist = Some(checklist.clone()));
+        let question = "番号は SYNTH-ID-9K2 です。どちらにしますか？";
+        hooks.ask_send(&json!({"question": question, "item": "other"}), Duration::from_secs(5)).unwrap();
+        for _ in 0..50 {
+            if !asked.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let questions = asked.lock().unwrap().clone();
+        assert!(!questions.is_empty(), "the question was not sent to translate");
+        for (texts, _) in &questions {
+            for text in texts {
+                assert!(!text.contains("SYNTH-ID-9K2"), "question sent plaintext: {text}");
+            }
+        }
+
+        let hooks = call_in(&rig, "e-mask-a", Lang::Ja);
+        rig.store.update("e-mask-a", |e| e.checklist = Some(checklist));
+        let mut says = hooks.take_says().unwrap();
+        let before = asked.lock().unwrap().len();
+        assert_eq!(say(&rig.store, "e-mask-a", "生日是1987年3月4日", None), Ok(()));
+        let spoken = says.try_recv().unwrap_or_default();
+        let answers: Vec<_> = asked.lock().unwrap().iter().skip(before).cloned().collect();
+        assert!(!answers.is_empty(), "the answer was not sent to translate");
+        for (texts, _) in &answers {
+            for text in texts {
+                assert!(!text.contains("1987") && !text.contains("03-04") && !text.contains("3月4日"), "answer sent plaintext: {text}");
+            }
+        }
+        assert!(spoken.contains("1987") || spoken.contains("3月4日") || spoken.contains("03-04"), "the AI still has the value to say: {spoken}");
+        locale::set_active(saved);
     }
 
     /// Joiners and direction marks survive cleaning. Bidi overrides do not.

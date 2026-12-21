@@ -1862,3 +1862,64 @@ async fn checklist_reply_flag_on_without_a_spec_matches_the_old_bytes() {
     let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", out.text) };
     assert!(body.get("ck_on").is_none() && body.get("spec").is_none() && body.get("ck_optional").is_none(), "{body}");
 }
+
+/// #390 review: a chat or MCP lookup of an errand call must not hand the
+/// document number, birth date, address or phone to the outside service.
+/// A call that is not an errand is unchanged.
+#[tokio::test]
+async fn privtr2_an_errand_call_transcript_sent_to_chat_hides_private_values() {
+    let rig = Rig::new();
+    let dialogue = "對方：番号は SYNTH-ID-9K2、誕生日は 1987-03-04、住所 SYNTH-ADDR-7Q4 Lane 9、電話 0900-123-987";
+    let mut errand_call = rig.state.store.start("pixel-test", "0900000111", 16000, "active").await.unwrap();
+    errand_call.write_uplink(&vec![42u8; 3200]);
+    let errand_call = rig.state.store.finalize(errand_call, "ended").await;
+    rig.state
+        .store
+        .save_notes(&errand_call.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), ..Default::default() })
+        .await
+        .unwrap();
+    let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
+    let checklist = crate::errands::checklist::Checklist::from_spec(&spec);
+    let mut v = serde_json::to_value(&checklist).unwrap();
+    let items = v["items"].as_array_mut().unwrap();
+    items.push(json!({"id": "address", "role": "give", "need": "if_asked", "share": "each_time", "ty": "address", "state": "open"}));
+    let mut checklist: crate::errands::checklist::Checklist = serde_json::from_value(v).unwrap();
+    let set = |c: &mut crate::errands::checklist::Checklist, id: &str, text: &str| {
+        c.item_mut(id).unwrap().set_owner(crate::errands::checklist::Val { text: text.into(), norm: json!(text) }, "answers");
+    };
+    set(&mut checklist, "id_number", "SYNTH-ID-9K2");
+    set(&mut checklist, "birth_date", "1987-03-04");
+    set(&mut checklist, "address", "SYNTH-ADDR-7Q4 Lane 9");
+    set(&mut checklist, "phone", "0900-123-987");
+    rig.state.errands.insert(crate::errands::Errand {
+        id: "ck-chat".into(),
+        record_id: errand_call.id.clone(),
+        number: "0223456789".into(),
+        task: "診所預約".into(),
+        status: crate::errands::ON_CALL.into(),
+        attempts: 1,
+        checklist: Some(checklist),
+        ..Default::default()
+    });
+
+    let mut plain = rig.state.store.start("pixel-test", "0900000222", 16000, "active").await.unwrap();
+    plain.write_uplink(&vec![42u8; 3200]);
+    let plain = rig.state.store.finalize(plain, "ended").await;
+    rig.state
+        .store
+        .save_notes(&plain.id, &crate::calls::CallNotes { summary: "s".into(), dialogue: dialogue.into(), ..Default::default() })
+        .await
+        .unwrap();
+
+    let ctrl = rig.controller();
+    let rt = rig.state.settings_store.snapshot();
+    let errand = ctrl.call(&rt, "chat-priv", &errand_call.id).await;
+    let Outcome::Call { call } = errand else { panic!("{errand:?}") };
+    for secret in ["SYNTH-ID-9K2", "1987-03-04", "SYNTH-ADDR-7Q4", "0900-123-987"] {
+        assert!(!call.transcript.contains(secret), "chat leaked {secret}: {}", call.transcript);
+    }
+    let other = ctrl.call(&rt, "chat-plain", &plain.id).await;
+    let Outcome::Call { call: other } = other else { panic!("{other:?}") };
+    assert!(other.transcript.contains("SYNTH-ID-9K2"), "a call that is not an errand stays as said: {}", other.transcript);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}

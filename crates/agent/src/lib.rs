@@ -6616,6 +6616,7 @@ async fn record_whitelist_direct_transfer(
         let notes = calls::CallNotes {
             summary,
             dialogue: String::new(),
+            model_dialogue: String::new(),
             dialogue_translations: Vec::new(),
             dialogue_unheard: Vec::new(),
             dialogue_starts_ms: Vec::new(),
@@ -6705,6 +6706,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
     let notes = calls::CallNotes {
         summary,
         dialogue: String::new(),
+        model_dialogue: String::new(),
         dialogue_translations: Vec::new(),
         dialogue_unheard: Vec::new(),
         dialogue_starts_ms: Vec::new(),
@@ -9726,10 +9728,18 @@ fn ai_talk_tg_summary_now(
         };
 
         // The web console keeps the details; the notification stays short.
+        // Speaker labels in the owner's language ("Caller: …"). The masked copy
+        // is taken now, before the errand clears its private values (plan §14.0).
+        let dialogue = gemini_live::localize_dialogue(&live_full, locale::notify_lang());
+        let model_dialogue = if errand_call {
+            errands::model_dialogue(&errand_store, callback_task.as_deref(), &call_id, &dialogue)
+        } else {
+            String::new()
+        };
         let notes = calls::CallNotes {
             summary: body.clone(),
-            // Speaker labels in the owner's language ("Caller: …").
-            dialogue: gemini_live::localize_dialogue(&live_full, locale::notify_lang()),
+            dialogue,
+            model_dialogue,
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
             dialogue_unheard: unheard,

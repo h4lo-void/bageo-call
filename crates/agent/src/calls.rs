@@ -163,6 +163,12 @@ pub struct CallNotes {
     /// Gemini's labelled dialogue (`對方：` / `接聽：` lines), whole call.
     #[serde(default)]
     pub dialogue: String,
+    /// `dialogue` with an errand's private values masked, same lines. Empty when
+    /// it would equal `dialogue`, or a record from before this was kept. A
+    /// translation and a chat lookup use this, so the values stay out after the
+    /// errand has cleared them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_dialogue: String,
     /// The owner's-language translation of each `dialogue` line said in another
     /// language (same index as the line; `None` = said in the owner's language,
     /// too short, or not translated). Empty: nothing translated, or a record from
@@ -3011,6 +3017,9 @@ impl CallStore {
                 notes.dialogue_translations = translations;
                 changed = true;
             }
+            // Dialogue is not rewritten here. The masked copy was saved when the
+            // call ended, before the errand cleared its values; recomputing now
+            // would find nothing left to match.
             changed
         })
         .await
@@ -4493,6 +4502,8 @@ mod tests {
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_unheard"));
         assert!(old.dialogue_starts_ms.is_empty());
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_starts_ms"));
+        assert!(old.model_dialogue.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("model_dialogue"));
 
         let dir = std::env::temp_dir().join(format!("bageo-calls-tr-{}", Uuid::new_v4()));
         let store = CallStore::new(dir.clone(), true, false);

@@ -405,6 +405,17 @@ fn missed(c: &CallRecord) -> bool {
     !in_progress(c) && !c.events.iter().any(|e| e == "active")
 }
 
+/// What a chat or MCP lookup may send. An errand uses the masked copy saved
+/// when the call ended; without one, the values still held are masked now.
+/// A call that is not an errand is unchanged.
+fn transcript_for_outside(errands: &crate::errands::ErrandStore, id: &str, notes: &crate::calls::CallNotes) -> String {
+    if !notes.model_dialogue.is_empty() {
+        return notes.model_dialogue.clone();
+    }
+    let is_errand = errands.list().iter().any(|e| e.record_id == id || e.history.iter().any(|a| a.record_id == id));
+    if is_errand { crate::errands::for_models(errands, None, id, &notes.dialogue) } else { notes.dialogue.clone() }
+}
+
 fn scam(c: &CallRecord) -> bool {
     c.status == "blocked_spam" || c.events.iter().any(|e| e == "persona_stall_spam" || e == "blocked_spam")
 }
@@ -1691,7 +1702,7 @@ impl Controller {
             .filter(|s| !s.is_empty())
             .or_else(|| rec.summary.clone())
             .unwrap_or_default();
-        let transcript = notes.as_ref().map(|n| clip(n.dialogue.trim(), TRANSCRIPT_MAX_CHARS)).unwrap_or_default();
+        let transcript = notes.as_ref().map(|n| clip(transcript_for_outside(&self.state.errands, &id, n).trim(), TRANSCRIPT_MAX_CHARS)).unwrap_or_default();
         let link = crate::notify::call_detail_url(&rt.effective(&self.state.settings), &id);
         let line = self.call_line(&rec);
         Outcome::Call {
