@@ -1797,6 +1797,7 @@
     "er_ck_col_item": "Item",
     "er_ck_col_status": "Status",
     "er_ck_col_value": "Value",
+    "er_ck_item_other": "Other item",
     "er_ck_st_confirmed": "Confirmed",
     "er_ck_st_heard": "They said",
     "er_ck_st_unconfirmed": "Not confirmed by the other side",
@@ -1811,7 +1812,7 @@
     "er_ck_warn_role_swap": "The AI asked them for {item}, which was yours to give. Please check.",
     "er_ck_warn_ai_answered_plain": "The AI answered without asking you. Please check.",
     "er_ck_warn_ai_out_of_range_plain": "The AI agreed to something outside what you allowed. Please check.",
-    "er_ck_warn_role_swap_plain": "The AI asked them for a detail you were to give. Please check.",
-    "er_ck_warn_other": "This call has something to check. See the transcript."
+    "er_ck_warn_role_swap_plain": "The AI asked them for a detail that was yours to give. Please check.",
+    "er_ck_warn_other": "This call has something to check. Please see the transcript."
   }
 }

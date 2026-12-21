@@ -2207,6 +2207,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "er_ck_item_other": {
+    "where": "result table row name when this result has no name for the item. Never an item code. English: Other item",
+    "who": "the owner",
+    "placeholders": []
+  },
   "er_ck_progress": {
     "where": "one line under the errand title while the call is on: how many items are confirmed. English: Confirmed {n} of {m}",
     "who": "the owner",
@@ -2278,7 +2283,7 @@
     "placeholders": []
   },
   "er_ck_warn_other": {
-    "where": "top of the result: a warning this page does not name. Shown once. No code. English: This call has something to check. See the transcript.",
+    "where": "top of the result: a warning this page does not name. Shown once. No code. English: This call has something to check. Please see the transcript.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2288,7 +2293,7 @@
     "placeholders": ["{item}"]
   },
   "er_ck_warn_role_swap_plain": {
-    "where": "top of the result: the AI asked them for a detail the owner was to give, and this result has no name for it. No item code. English: The AI asked them for a detail you were to give. Please check.",
+    "where": "top of the result: the AI asked them for a detail the owner was to give, and this result has no name for it. No item code. English: The AI asked them for a detail that was yours to give. Please check.",
     "who": "the owner",
     "placeholders": []
   },

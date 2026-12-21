@@ -11483,8 +11483,10 @@ function erReveal(id, block = "center") {
 }
 
 // ---- the list: one card per errand, kept (with its captions and what is typed) while unchanged
+// On a call, every checklist step moves updated_at: only the progress line follows it
+// (erCkSyncProgress), so the card and what is being typed in it stay.
 function erSig(e) {
-  return JSON.stringify([lang, calApp(), e.updated_at, e.status, e.attempts, e.redial, e.grab_min, e.redial_at, e.scheduled_at, erMove.has(e.id), e.result, e.questions, e.history, e.record_id,
+  return JSON.stringify([lang, calApp(), ER_ACTIVE.includes(e.status) ? "" : e.updated_at, e.status, e.attempts, e.redial, e.grab_min, e.redial_at, e.scheduled_at, erMove.has(e.id), e.result, e.questions, e.history, e.record_id,
     e.device_label, e.serial, e.sub_id, e.sub_id_asked, e.sim_country, e.name, e.number, e.task, e.identity, er.busy.has(e.id), erExpanded.has(e.id), erFollow.has(e.id),
     phoneLineLabel(e.serial, e.sub_id ?? e.sub_id_asked, e.sim_country)]);
 }
@@ -11850,11 +11852,10 @@ function erCkCounts(e) {
   }
   const commitId = ["accepted", "cancel_ok", "held"].find((id) => erCkById(items, id));
   if (accept.length && commitId) slots.push(orDone || erCkById(items, commitId).state === "confirmed");
-  for (const id of heard) {
-    const item = erCkById(items, id);
-    if (!erCkAsked(item)) continue;
-    slots.push(erCkSaid(item));
-  }
+  // Before any answer, each question still waits (0 of 1); after, as done counts: the ones asked.
+  const present = heard.map((id) => erCkById(items, id)).filter(Boolean);
+  const asked = present.filter(erCkAsked);
+  for (const item of asked.length ? asked : present) slots.push(erCkSaid(item));
   if (!slots.length) return null;
   return { n: slots.filter(Boolean).length, m: slots.length };
 }
@@ -11946,7 +11947,7 @@ function erCkTable(r, e) {
     const known = ER_CK_STATUS.includes(status);
     const value = erCkShownValue(line, items);
     body.append(h("tr", { class: status === "decide" ? "er-ck-decide" : null },
-      h("th", { scope: "row", text: String(line.label || "").trim() || String(line.item || ""), dir: "auto" }),
+      h("th", { scope: "row", text: String(line.label || "").trim() || erCkLabel(line.item, lines, items) || t("er_ck_item_other"), dir: "auto" }),
       h("td", { text: known ? t("er_ck_st_" + status) : t("er_ck_st_unconfirmed") }),
       h("td", {}, value ? h("bdi", { text: value, dir: "auto" }) : null)));
   }

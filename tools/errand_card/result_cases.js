@@ -15,12 +15,18 @@
   const SECRET = "SYNTH-SECRET-9";
   const UNREVIEWED = "This result wasn't double-checked by the model";
   const list = [];
+  const liveQ = {};
   const orig = window.fetch;
   window.fetch = async function (url, init) {
     const u = String((url && url.url) || url);
     const method = String((init && init.method) || "GET").toUpperCase();
     if (method === "GET" && /\/api\/errands\/?(?:\?|$)/.test(u)) {
       return new Response(JSON.stringify({ ok: true, errands: list }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    const lv = method === "GET" && u.match(/\/api\/errands\/([^/?]+)\/live/);
+    if (lv) {
+      const id = decodeURIComponent(lv[1]);
+      return new Response(JSON.stringify({ ok: true, lines: [], question: liveQ[id] || null }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     return orig.apply(this, arguments);
   };
@@ -81,9 +87,42 @@
       ],
     },
   }));
+  // The backend moves updated_at on every checklist step of a live call.
+  list.push(base("type", "Type Cafe", "on_call", {
+    updated_at: "2026-12-20T10:01:00+08:00",
+    checklist: {
+      items: [
+        item("time", "request", "before_dial", "confirmed"),
+        item("party", "request", "before_dial", "open"),
+        item("accepted", "get", "required", "open"),
+      ],
+    },
+  }));
+  liveQ.type = { id: "q-type", text: "Is a deposit OK?", options: [], expires_at: "2099-01-01T00:00:00Z" };
+  // An ended errand still follows updated_at: a checklist read later changes its table.
+  list.push(base("later", "Later Cafe", "done", {
+    updated_at: "2026-12-20T10:05:00+08:00",
+    checklist: { items: [item("nickname", "give", "if_asked", "heard")] },
+    result: { outcome: "done", summary: "Booked", checklist_lines: [{ item: "nickname", label: "Nickname", value: "SYNTH-LATE", status: "heard" }] },
+  }));
+  const own = (text) => ({ owner: { text } });
   const kinds = {
     ask: { done: { accept: [], heard: ["answer_1", "answer_2", "answer_3"] }, items: [item("answer_1", "get", "required", "heard"), item("answer_2", "get", "required", "open"), item("answer_3", "get", "required", "open")], want: "1,1" },
     track: { done: { accept: [], heard: ["next_step"] }, items: [item("next_step", "get", "required", "heard")], want: "1,1" },
+    track_live: { done: { accept: [], heard: ["next_step"] }, items: [item("next_step", "get", "required", "open")], want: "0,1" },
+    ask_live: { done: { accept: [], heard: ["answer_1"] }, items: [item("answer_1", "get", "required", "open")], want: "0,1" },
+    ask_given_live: { done: { accept: [], heard: ["answer_1", "answer_2"] }, items: [item("answer_1", "get", "required", "open", own("Vegan dishes?")), item("answer_2", "get", "required", "open", own("Parking?"))], want: "0,2" },
+    ask_given_one: { done: { accept: [], heard: ["answer_1", "answer_2"] }, items: [item("answer_1", "get", "required", "heard", own("Vegan dishes?")), item("answer_2", "get", "required", "open", own("Parking?"))], want: "1,2" },
+    ask_given_done: { done: { accept: [], heard: ["answer_1", "answer_2"] }, items: [item("answer_1", "get", "required", "heard", own("Vegan dishes?")), item("answer_2", "get", "required", "confirmed", own("Parking?"))], want: "2,2" },
+    ask_done: { done: { accept: [], heard: ["answer_1"] }, items: [item("answer_1", "get", "required", "heard")], want: "1,1" },
+    no_slot: { done: { accept: [], heard: ["answer_1"] }, items: [item("time", "request", "before_dial", "open")], want: null },
+    book_done: { done: { accept: [["time"]], heard: [] }, items: [item("time", "request", "before_dial", "confirmed"), item("party", "request", "before_dial", "confirmed"), item("accepted", "get", "required", "confirmed")], want: "2,2" },
+    reschedule_done: { done: { accept: [["reference_no", "orig_time"], ["time"]], heard: [] }, items: [item("reference_no", "give", "before_dial", "open", own("R-100")), item("time", "request", "before_dial", "confirmed"), item("accepted", "get", "required", "confirmed")], want: "2,2" },
+    cancel_done: { done: { accept: [["reference_no", "orig_time"]], heard: [] }, items: [item("reference_no", "give", "before_dial", "open", own("R-100")), item("cancel_ok", "get", "required", "confirmed")], want: "1,1" },
+    order_done: { done: { accept: [["spec"], ["pickup"]], heard: [] }, items: [item("spec", "request", "before_dial", "confirmed"), item("pickup", "request", "before_dial", "confirmed"), item("accepted", "get", "required", "confirmed")], want: "3,3" },
+    hold_done: { done: { accept: [["spec"]], heard: [] }, items: [item("spec", "request", "before_dial", "confirmed"), item("held", "get", "required", "confirmed")], want: "2,2" },
+    report_done_accept: { done: { accept: [["item"], ["time"]], heard: [], or_heard: ["next_step"] }, items: [item("item", "request", "before_dial", "confirmed"), item("time", "request", "if_asked", "confirmed"), item("accepted", "get", "optional", "confirmed"), item("next_step", "get", "optional", "open")], want: "3,3" },
+    transport_done: { done: { accept: [["time"], ["pickup_place"]], heard: [] }, items: [item("time", "request", "before_dial", "confirmed"), item("pickup_place", "request", "before_dial", "confirmed"), item("dropoff_place", "request", "before_dial", "confirmed"), item("accepted", "get", "required", "confirmed")], want: "3,3" },
     report: { done: { accept: [["item"], ["time"]], heard: [], or_heard: ["next_step"] }, items: [item("item", "request", "before_dial", "open"), item("time", "request", "if_asked", "open"), item("accepted", "get", "optional", "open"), item("next_step", "get", "optional", "heard")], want: "equal" },
     transport: { done: { accept: [["time"], ["pickup_place"]], heard: [] }, items: [item("time", "request", "before_dial", "open"), item("pickup_place", "request", "before_dial", "open"), item("dropoff_place", "request", "before_dial", "confirmed"), item("accepted", "get", "required", "open")], want: "0,3" },
     cancel: { done: { accept: [["reference_no", "orig_time"]], heard: [] }, items: [item("reference_no", "give", "before_dial", "given"), item("cancel_ok", "get", "required", "open")], want: "0,1" },
@@ -110,6 +149,8 @@
         { item: "nickname", label: "Nickname", value: "SYNTH-EACH", status: "heard" },
         { item: "note", label: "Note", value: "keep-this-plain", status: "heard" },
         { item: "deposit", label: "Deposit", value: "later", status: "refused" },
+        { item: "pickup_place", label: "", value: "Main Station", status: "confirmed" },
+        { item: "floor_elevator", status: "missing" },
       ],
     },
   }));
@@ -169,6 +210,66 @@
   check("focus stays while the list changes", focusBefore && document.activeElement === sayAfter && sayAfter.value === "typing now", {
     focusBefore, focusAfter: document.activeElement === sayAfter, value: sayAfter && sayAfter.value,
   });
+
+  // The checklist and updated_at change together, as on a real call.
+  await erPoll("type");
+  await sleep(20);
+  const typeCard = () => cardOf("Type Cafe");
+  const typeProg = () => {
+    const p = typeCard() && typeCard().querySelector(".er-ck-progress");
+    return p ? Array.from(p.querySelectorAll("bdi")).map((el) => el.textContent).join(",") : null;
+  };
+  const typeEntry = list.find((e) => e.id === "type");
+  const bump = (id, stamp) => {
+    typeEntry.checklist.items.find((i) => i.id === id).state = "confirmed";
+    typeEntry.updated_at = stamp;
+  };
+  const typeIn = async (sel, text, at, id, stamp) => {
+    const card0 = typeCard();
+    const el = card0 && card0.querySelector(sel);
+    if (!el) return { found: false };
+    el.focus();
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.setSelectionRange(at, at);
+    const before = { focused: document.activeElement === el, prog: typeProg() };
+    bump(id, stamp);
+    await loadErrands();
+    await sleep(40);
+    const now = typeCard() && typeCard().querySelector(sel);
+    return {
+      found: true, before, sameCard: typeCard() === card0, sameNode: now === el, focused: document.activeElement === el,
+      sel: el ? [el.selectionStart, el.selectionEnd] : null, val: el ? el.value : null, prog: typeProg(),
+    };
+  };
+  const sayGot = await typeIn(".er-live > .er-say input", "typing during call", 6, "party", "2026-12-20T10:02:00+08:00");
+  check("focus kept in Tell the AI when updated_at moves", sayGot.found && sayGot.before.focused && sayGot.sameCard && sayGot.sameNode && sayGot.focused
+    && sayGot.sel.join(",") === "6,6" && sayGot.val === "typing during call", sayGot);
+  check("progress follows in place when updated_at moves", sayGot.before && sayGot.before.prog === "1,3" && sayGot.prog === "2,3", sayGot);
+  const qGot = await typeIn(".er-q input", "only if refundable", 4, "accepted", "2026-12-20T10:03:00+08:00");
+  check("focus kept in the answer box when updated_at moves", qGot.found && qGot.before.focused && qGot.sameCard && qGot.sameNode && qGot.focused
+    && qGot.sel.join(",") === "4,4" && qGot.val === "only if refundable", qGot);
+  check("progress follows in place under a question", qGot.prog === "3,3", qGot);
+  // What must still be redrawn on the live card: its status, and the result once it ends.
+  typeEntry.status = "done";
+  typeEntry.updated_at = "2026-12-20T10:04:00+08:00";
+  typeEntry.result = { outcome: "done", summary: "Booked for two", checklist_lines: [{ item: "time", label: "Time", value: "19:00", status: "confirmed" }] };
+  await loadErrands();
+  await sleep(40);
+  const ended = typeCard();
+  check("ended call is redrawn with its result", ended && !ended.querySelector(".er-ck-progress") && !ended.querySelector(".er-live")
+    && ended.querySelector(".er-res .er-ck") && ended.textContent.indexOf("Booked for two") >= 0, ended && ended.textContent);
+  const laterVal = () => {
+    const b = cardOf("Later Cafe") && cardOf("Later Cafe").querySelector(".er-ck tbody bdi");
+    return b ? b.textContent : null;
+  };
+  const laterBefore = laterVal();
+  const laterEntry = list.find((e) => e.id === "later");
+  laterEntry.checklist.items[0].share = "each_time";
+  laterEntry.updated_at = "2026-12-20T10:06:00+08:00";
+  await loadErrands();
+  await sleep(40);
+  check("ended card still follows updated_at", laterBefore === "SYNTH-LATE" && laterVal() === "•••", [laterBefore, laterVal()]);
   const counts = (name) => {
     const prog = cardOf(name) && cardOf(name).querySelector(".er-ck-progress");
     return prog ? Array.from(prog.querySelectorAll("bdi")).map((el) => el.textContent).join(",") : null;
@@ -196,6 +297,10 @@
   check("mask card code phone each_time refused", ["Card", "Code", "Phone", "Nickname", "Deposit"].every((label) => leakRow(label) === "•••"), ["Card", "Code", "Phone", "Nickname", "Deposit"].map((label) => label + "=" + leakRow(label)));
   check("plain value still shown", leakRow("Note") === "keep-this-plain" && leakRow("Time") === "19:00", leakRow("Note") + "/" + leakRow("Time"));
   check("secrets absent from the leak card", leak && LEAKS.every((s) => leak.textContent.indexOf(s) < 0), leak && leak.textContent);
+  const heads = leak ? Array.from(leak.querySelectorAll(".er-ck tbody th")).map((el) => el.textContent) : [];
+  check("no label: no item code in the table", heads.length > 0 && heads.every((s) => !/_/.test(s) && s.trim() !== "")
+    && leak.textContent.indexOf("pickup_place") < 0 && leak.textContent.indexOf("floor_elevator") < 0, heads);
+  check("no label: a plain name instead", heads.filter((s) => s === "Other item").length === 2 && leakRow("Other item") === "Main Station", heads);
   const frame = document.createElement("iframe");
   frame.style.cssText = "width:320px;height:900px;border:0;position:absolute";
   document.body.append(frame);
@@ -228,6 +333,29 @@
   const offerZh = cardOf("Result Cafe");
   const decideZh = offerZh && Array.from(offerZh.querySelectorAll(".er-ck-decide td"))[0];
   check("zh-TW decide", decideZh && decideZh.textContent === "要你決定", decideZh && decideZh.textContent);
+  const leakZh = cardOf("Leak Cafe");
+  check("zh-TW no label name", leakZh && Array.from(leakZh.querySelectorAll(".er-ck tbody th")).filter((el) => el.textContent === "其他項目").length === 2);
+
+  // The same words as the rest of the page: the result tag and the transcript.
+  const wordsIn = async (code) => {
+    await loadLang(code);
+    setLang(code);
+    await sleep(40);
+    const decide = cardOf("Result Cafe") && cardOf("Result Cafe").querySelector(".er-ck-decide td");
+    const warns = cardOf("Leak Cafe") ? Array.from(cardOf("Leak Cafe").querySelectorAll(".er-ck-warn")).map((el) => el.textContent) : [];
+    return { lang, decide: decide && decide.textContent, needOwner: t("er_oc_need_owner"), warns };
+  };
+  const ja = await wordsIn("ja");
+  check("ja decide matches the result tag", ja.lang === "ja" && ja.decide === ja.needOwner && ja.decide === "あなたの判断が必要", ja);
+  check("ja transcript word", ja.warns.some((s) => s.indexOf("文字起こし") >= 0) && ja.warns.every((s) => s.indexOf("逐語録") < 0), ja.warns);
+  const ko = await wordsIn("ko");
+  check("ko decide matches the result tag", ko.lang === "ko" && ko.decide === ko.needOwner && ko.decide === "결정 필요", ko);
+  check("ko transcript words", ko.warns.some((s) => s.indexOf("대화 기록을 확인해 주세요") >= 0) && ko.warns.every((s) => s.indexOf("녹취") < 0), ko.warns);
+  const fr = await wordsIn("fr");
+  check("fr role swap without a name", fr.lang === "fr" && fr.warns.some((s) => s === "L'IA leur a demandé un détail, alors que c'était à vous de le donner. Vérifiez."), fr.warns);
+  check("fr no broken phrase", fr.warns.every((s) => s.indexOf("un détail que c'était") < 0), fr.warns);
+  setLang("en");
+  await sleep(30);
 
   check("no page errors", errors.length === 0, errors);
   out.push("DONE " + passed + " passed, " + failed + " failed");
