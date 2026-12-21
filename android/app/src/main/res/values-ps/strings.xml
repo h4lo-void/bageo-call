@@ -92,7 +92,6 @@
     <string name="route_custom">ستاسو دننه شوې پتې سره نښلول شوی.</string>
     <string name="route_usb">د USB مزي له لارې نښلول شوی.</string>
     <string name="route_wifi">د Wi-Fi له لارې نښلول شوی.</string>
-    <string name="sa_update_channel">اوسمهالونه</string>
     <string name="section_connection">اړیکه</string>
     <string name="section_details">تفصیلي کتنې</string>
     <string name="section_runtime_perms">د اپلیکیشن اجازې</string>

@@ -92,7 +92,6 @@
     <string name="route_custom">Ansluten till adressen du angav.</string>
     <string name="route_usb">Ansluten via USB-kabel.</string>
     <string name="route_wifi">Ansluten via Wi-Fi.</string>
-    <string name="sa_update_channel">Uppdateringar</string>
     <string name="section_connection">Anslutning</string>
     <string name="section_details">Detaljerade kontroller</string>
     <string name="section_runtime_perms">Appbehörigheter</string>

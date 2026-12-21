@@ -92,7 +92,6 @@
     <string name="route_custom">A megadott címhez csatlakozva.</string>
     <string name="route_usb">USB-kábellel csatlakozva.</string>
     <string name="route_wifi">Wi-Fi-n keresztül csatlakozva.</string>
-    <string name="sa_update_channel">Frissítések</string>
     <string name="section_connection">Kapcsolat</string>
     <string name="section_details">Részletes ellenőrzések</string>
     <string name="section_runtime_perms">Alkalmazás-engedélyek</string>

@@ -92,7 +92,6 @@
     <string name="route_custom">Падключана да ўведзенага адраса.</string>
     <string name="route_usb">Падключана праз кабель USB.</string>
     <string name="route_wifi">Падключана праз Wi-Fi.</string>
-    <string name="sa_update_channel">Абнаўленні</string>
     <string name="section_connection">Злучэнне</string>
     <string name="section_details">Падрабязныя праверкі</string>
     <string name="section_runtime_perms">Дазволы праграмы</string>

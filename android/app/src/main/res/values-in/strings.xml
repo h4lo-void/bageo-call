@@ -92,7 +92,6 @@
     <string name="route_custom">Terhubung ke alamat yang Anda masukkan.</string>
     <string name="route_usb">Terhubung lewat kabel USB.</string>
     <string name="route_wifi">Terhubung lewat Wi-Fi.</string>
-    <string name="sa_update_channel">Pembaruan</string>
     <string name="section_connection">Koneksi</string>
     <string name="section_details">Pemeriksaan rinci</string>
     <string name="section_runtime_perms">Izin aplikasi</string>

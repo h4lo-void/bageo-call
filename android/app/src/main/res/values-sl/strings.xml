@@ -92,7 +92,6 @@
     <string name="route_custom">Povezano z vnesenim naslovom.</string>
     <string name="route_usb">Povezano s kablom USB.</string>
     <string name="route_wifi">Povezano prek omrežja Wi-Fi.</string>
-    <string name="sa_update_channel">Posodobitve</string>
     <string name="section_connection">Povezava</string>
     <string name="section_details">Podrobna preverjanja</string>
     <string name="section_runtime_perms">Dovoljenja aplikacije</string>

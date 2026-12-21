@@ -11,7 +11,6 @@
     <string name="notification_text_normal">Normal phone mode</string>
     <string name="channel_service">Bageo service</string>
     <string name="channel_info">Bageo alerts</string>
-    <string name="sa_update_channel">Updates</string>
     <string name="uplink_missing_title">The caller cannot hear the AI</string>
     <string name="uplink_missing_text">Install and enable the Bageo module, then reboot.</string>
 

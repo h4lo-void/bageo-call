@@ -92,7 +92,6 @@
     <string name="route_custom">Ühendatud sinu sisestatud aadressiga.</string>
     <string name="route_usb">Ühendatud USB-kaabliga.</string>
     <string name="route_wifi">Ühendatud Wi-Fi kaudu.</string>
-    <string name="sa_update_channel">Uuendused</string>
     <string name="section_connection">Ühendus</string>
     <string name="section_details">Täpsemad kontrollid</string>
     <string name="section_runtime_perms">Rakenduse load</string>

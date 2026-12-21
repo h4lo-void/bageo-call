@@ -92,7 +92,6 @@
     <string name="route_custom">Таны оруулсан хаягт холбогдсон.</string>
     <string name="route_usb">USB кабелиар холбогдсон.</string>
     <string name="route_wifi">Wi-Fi-аар холбогдсон.</string>
-    <string name="sa_update_channel">Шинэчлэлтүүд</string>
     <string name="section_connection">Холболт</string>
     <string name="section_details">Нарийвчилсан шалгалт</string>
     <string name="section_runtime_perms">Аппын эрхүүд</string>

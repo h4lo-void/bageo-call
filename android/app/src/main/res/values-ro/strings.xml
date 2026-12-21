@@ -92,7 +92,6 @@
     <string name="route_custom">Conectat la adresa introdusă de tine.</string>
     <string name="route_usb">Conectat prin cablu USB.</string>
     <string name="route_wifi">Conectat prin Wi-Fi.</string>
-    <string name="sa_update_channel">Actualizări</string>
     <string name="section_connection">Conexiune</string>
     <string name="section_details">Verificări detaliate</string>
     <string name="section_runtime_perms">Permisiunile aplicației</string>

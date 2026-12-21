@@ -11,7 +11,6 @@
     <string name="notification_text_normal">Normaler Telefonmodus</string>
     <string name="channel_service">Bageo-Dienst</string>
     <string name="channel_info">Bageo-Hinweise</string>
-    <string name="sa_update_channel">Updates</string>
     <string name="uplink_missing_title">Der Anrufer kann die KI nicht hören</string>
     <string name="uplink_missing_text">Installiere und aktiviere das Bageo-Modul, dann starte neu.</string>
 

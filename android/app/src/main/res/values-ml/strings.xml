@@ -92,7 +92,6 @@
     <string name="route_custom">നിങ്ങൾ നൽകിയ വിലാസവുമായി ബന്ധിപ്പിച്ചു.</string>
     <string name="route_usb">USB കേബിൾ വഴി ബന്ധിപ്പിച്ചു.</string>
     <string name="route_wifi">Wi-Fi വഴി ബന്ധിപ്പിച്ചു.</string>
-    <string name="sa_update_channel">അപ്ഡേറ്റുകൾ</string>
     <string name="section_connection">കണക്ഷൻ</string>
     <string name="section_details">വിശദമായ പരിശോധന</string>
     <string name="section_runtime_perms">ആപ്പ് അനുമതികൾ</string>

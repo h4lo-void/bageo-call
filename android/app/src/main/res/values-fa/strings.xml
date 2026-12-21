@@ -92,7 +92,6 @@
     <string name="route_custom">متصل به نشانی واردشده شما.</string>
     <string name="route_usb">متصل با کابل USB.</string>
     <string name="route_wifi">متصل از طریق Wi-Fi.</string>
-    <string name="sa_update_channel">به‌روزرسانی‌ها</string>
     <string name="section_connection">اتصال</string>
     <string name="section_details">بررسی‌های دقیق</string>
     <string name="section_runtime_perms">مجوزهای برنامه</string>

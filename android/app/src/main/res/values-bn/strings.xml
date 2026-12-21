@@ -92,7 +92,6 @@
     <string name="route_custom">আপনার দেওয়া ঠিকানায় সংযুক্ত।</string>
     <string name="route_usb">USB কেবলের মাধ্যমে সংযুক্ত।</string>
     <string name="route_wifi">Wi-Fi-এর মাধ্যমে সংযুক্ত।</string>
-    <string name="sa_update_channel">আপডেট</string>
     <string name="section_connection">সংযোগ</string>
     <string name="section_details">বিস্তারিত যাচাই</string>
     <string name="section_runtime_perms">অ্যাপের অনুমতি</string>

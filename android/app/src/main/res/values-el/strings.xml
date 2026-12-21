@@ -92,7 +92,6 @@
     <string name="route_custom">Συνδέθηκε με τη διεύθυνση που εισαγάγατε.</string>
     <string name="route_usb">Συνδέθηκε με καλώδιο USB.</string>
     <string name="route_wifi">Συνδέθηκε μέσω Wi-Fi.</string>
-    <string name="sa_update_channel">Ενημερώσεις</string>
     <string name="section_connection">Σύνδεση</string>
     <string name="section_details">Αναλυτικοί έλεγχοι</string>
     <string name="section_runtime_perms">Δικαιώματα εφαρμογής</string>

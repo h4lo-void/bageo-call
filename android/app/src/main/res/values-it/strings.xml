@@ -92,7 +92,6 @@
     <string name="route_custom">Connesso all\'indirizzo che hai inserito.</string>
     <string name="route_usb">Connesso con il cavo USB.</string>
     <string name="route_wifi">Connesso via Wi-Fi.</string>
-    <string name="sa_update_channel">Aggiornamenti</string>
     <string name="section_connection">Connessione</string>
     <string name="section_details">Controlli dettagliati</string>
     <string name="section_runtime_perms">Permessi dell\'app</string>

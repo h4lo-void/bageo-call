@@ -11,7 +11,6 @@
     <string name="notification_text_normal">通常の電話モード</string>
     <string name="channel_service">Bageo サービス</string>
     <string name="channel_info">Bageo のお知らせ</string>
-    <string name="sa_update_channel">更新</string>
     <string name="uplink_missing_title">相手に AI の声が届いていません</string>
     <string name="uplink_missing_text">Bageo モジュールをインストールして有効にし、再起動してください。</string>
 

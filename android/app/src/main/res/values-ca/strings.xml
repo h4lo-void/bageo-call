@@ -92,7 +92,6 @@
     <string name="route_custom">Connectat a l\'adreça introduïda.</string>
     <string name="route_usb">Connectat per cable USB.</string>
     <string name="route_wifi">Connectat per Wi-Fi.</string>
-    <string name="sa_update_channel">Actualitzacions</string>
     <string name="section_connection">Connexió</string>
     <string name="section_details">Comprovacions detallades</string>
     <string name="section_runtime_perms">Permisos de l\'aplicació</string>
