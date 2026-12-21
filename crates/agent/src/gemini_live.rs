@@ -8811,6 +8811,9 @@ pub async fn run_session(
                 closing_sm.hangup(if errand_vm_silent { "errand_voicemail_silent" } else { "errand_voicemail_left" });
             }
             if errand_vm_silent {
+                // What the owner typed meanwhile reaches nobody (as on any voicemail below).
+                errand_says_waiting.clear();
+                owner_notes_drop(serial);
                 info!("Errand call: voicemail, no message asked for and none left serial={serial} — hang up");
             } else {
                 info!("Errand call: the message is left on voicemail serial={serial} — hang up");
