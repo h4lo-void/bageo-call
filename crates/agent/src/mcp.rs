@@ -666,7 +666,20 @@ fn with_checklists(brief: impl Fn(&str) -> Option<Value>, data: &mut Value) {
 }
 
 fn result(ctrl: &Controller, rt: &RuntimeSettings, o: &Outcome) -> Value {
-    wrap(ctrl.outcome_json(rt, o), is_error(o))
+    let mut data = ctrl.outcome_json(rt, o);
+    let phrase = match o {
+        Outcome::Failed { code } if code == "model_unreachable" => crate::control::owner_fail_line(code),
+        _ => None,
+    };
+    if let Some(text) = phrase {
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert("message".to_string(), json!(text));
+        }
+        let mut wrapped = wrap(data, true);
+        wrapped["content"][0]["text"] = json!(text);
+        return wrapped;
+    }
+    wrap(data, is_error(o))
 }
 
 fn wrap(data: Value, error: bool) -> Value {

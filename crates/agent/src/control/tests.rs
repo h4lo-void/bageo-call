@@ -66,7 +66,7 @@ impl Rig {
     }
 
     fn controller(&self) -> Arc<Controller> {
-        Controller::new(self.state.clone())
+        Controller::with(self.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base())
     }
 
     async fn task(&self, id: &str, summary: &str) -> String {
@@ -1121,12 +1121,47 @@ async fn checklist_reply_error_codes_are_chat_text() {
     }
     for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
         let texts = crate::locales_store::texts(crate::locales_store::TextFile::Chat, lang);
-        for key in ["ck_bad_spec", "ck_spec_mismatch", "ck_need_reference"] {
+        for key in ["ck_bad_spec", "ck_spec_mismatch", "ck_need_reference", "ck_model_unreachable"] {
             let line = texts.get(key).unwrap_or("");
             assert!(!line.is_empty(), "{lang:?} {key}");
-            assert!(!line.contains("bad_spec") && !line.contains("spec_mismatch") && !line.contains("need_reference"), "{lang:?} {key}: {line}");
+            assert!(!line.contains("bad_spec") && !line.contains("spec_mismatch") && !line.contains("need_reference") && !line.contains("model_unreachable"), "{lang:?} {key}: {line}");
         }
     }
+}
+
+/// Timeout, HTTP 500, a dropped connection, and a garbled reply: the chat says so and does not dial.
+#[tokio::test]
+async fn checklist_reply_says_when_the_model_cannot_be_reached() {
+    for (i, mode) in ["hang", "500", "drop", "garbage"].into_iter().enumerate() {
+        let base = crate::preflight::failing_model(mode).await;
+        let rig = Rig::with_env_bot();
+        rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
+        phone_for(&rig, &format!("pixel-ck-down-{i}")).await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let out = c.handle(&owner("/errand 0223459899 訂餐廳")).await.unwrap();
+        let line = crate::locales_store::texts(crate::locales_store::TextFile::Chat, crate::locale::notify_lang()).get("ck_model_unreachable").unwrap_or("").to_string();
+        assert!(out.text.contains(line.trim()), "{mode}: {}", out.text);
+        assert!(!out.text.contains("model_unreachable"), "{mode}: {}", out.text);
+        assert!(rig.state.errands.list().is_empty(), "{mode} created an errand");
+    }
+}
+
+/// The main key is limited; a backup key that names the kind still shows the card.
+#[tokio::test]
+async fn chat_uses_a_backup_key_when_the_main_key_is_limited() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let main = format!("test-chat-main-{id}");
+        let backup = format!("test-chat-backup-{id}");
+        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"spec\":\"restaurant.book\"}"}]}}]}"#;
+        let base = crate::preflight::keyed_model(&main, (429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), good).await;
+        let rig = Rig::with_env_bot();
+        rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": main, "gemini_api_keys_backup": [backup]}));
+        phone_for(&rig, "pixel-ck-backup").await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let out = c.handle(&owner("/errand 0223459898 訂餐廳")).await.unwrap();
+        let down = crate::locales_store::texts(crate::locales_store::TextFile::Chat, crate::locale::notify_lang()).get("ck_model_unreachable").unwrap_or("").to_string();
+        assert!(!out.text.contains(down.trim()), "backup key should not say the model is down: {}", out.text);
+        assert!(out.text.contains(chat_head("ck_card_confirm").trim()), "checklist card: {}", out.text);
 }
 
 #[test]
@@ -1212,7 +1247,7 @@ async fn checklist_reply_flag_off_card_and_note_match_the_old_bytes() {
 #[tokio::test]
 async fn checklist_reply_note_does_not_clear_the_gate_and_asks_once() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-again").await;
     let c = rig.controller();
     let number = "0223459812";
@@ -1235,7 +1270,7 @@ async fn checklist_reply_note_does_not_clear_the_gate_and_asks_once() {
 #[tokio::test]
 async fn checklist_reply_time_choices_take_one_or_two() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-time").await;
     let c = rig.controller();
     let card = c.handle(&owner("/errand 0223459813 訂餐廳 7點")).await.unwrap();
@@ -1289,7 +1324,7 @@ const PRIVATE_IDS: [&str; 3] = ["address", "birth_date", "id_number"];
 #[tokio::test]
 async fn checklist_reply_the_chat_points_private_values_to_the_console_and_never_takes_them() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-priv").await;
     let c = rig.controller();
     let number = "0223459861";
@@ -1355,13 +1390,13 @@ async fn dialled_script(rig: &Rig, phone: &mut crate::callback::test_socket::Pho
 #[tokio::test]
 async fn checklist_reply_private_values_reach_no_answer_note_echo_file_or_script() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "clinic.book", "gemini_api_key": "test-kind-key"}));
     let serial = "pixel-ck-priv-all";
     let (sink, mut phone) = crate::callback::test_socket::phone_socket().await;
     rig.state.control.register_client(serial.into(), sink).await;
     rig.state.errands.sims.note(serial, 1, "tw");
-    // No model is reached: a dead address stands in for Gemini.
-    let c = Controller::with(rig.state.clone(), CONFIRM_TTL, "http://127.0.0.1:9");
+    // The kind comes from the stand-in model, not a literal fallback.
+    let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
     let number = "0223459877";
     let card = c.handle(&owner(&format!("/errand {number} 我想掛號看醫生 明天下午三點"))).await.unwrap();
@@ -1401,7 +1436,7 @@ async fn checklist_reply_private_values_reach_no_answer_note_echo_file_or_script
 #[tokio::test]
 async fn checklist_reply_an_mcp_card_keeps_no_private_value() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true, "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key", "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true}));
     phone_for(&rig, "pixel-ck-priv-mcp").await;
     let c = rig.controller();
     let mut cards = c.subscribe();
@@ -1429,7 +1464,7 @@ fn chat_phrase_tail(key: &str) -> String {
 #[tokio::test]
 async fn checklist_reply_a_card_that_falls_back_to_the_old_path_keeps_no_private_value() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-legacy").await;
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
@@ -1480,7 +1515,7 @@ fn how_line() -> String {
 #[tokio::test]
 async fn checklist_reply_a_card_with_time_choices_does_not_say_1_is_yes_and_2_is_no() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-how").await;
     let c = rig.controller();
     let card = c.handle(&owner("/errand 0223459864 訂餐廳 7點")).await.unwrap();
@@ -1499,7 +1534,7 @@ async fn checklist_reply_a_card_with_time_choices_does_not_say_1_is_yes_and_2_is
 #[tokio::test]
 async fn checklist_reply_a_typed_2_without_replying_picks_the_time_and_does_not_cancel() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-typed").await;
     let c = rig.controller();
     let number = "0223459866";
@@ -1514,7 +1549,7 @@ async fn checklist_reply_a_typed_2_without_replying_picks_the_time_and_does_not_
 #[tokio::test]
 async fn checklist_reply_a_card_an_mcp_client_asked_takes_1_or_2_for_the_time() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true, "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key", "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true}));
     phone_for(&rig, "pixel-ck-mcp").await;
     let c = rig.controller();
     let mut cards = c.subscribe();
@@ -1536,7 +1571,7 @@ async fn checklist_reply_a_card_an_mcp_client_asked_takes_1_or_2_for_the_time() 
 #[tokio::test]
 async fn checklist_reply_another_card_never_turns_a_2_into_a_note_that_dials() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-stale").await;
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
@@ -1559,7 +1594,7 @@ async fn checklist_reply_another_card_never_turns_a_2_into_a_note_that_dials() {
 #[tokio::test]
 async fn checklist_reply_a_lone_number_answers_how_many_and_is_not_a_yes_or_a_no() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-party").await;
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
@@ -1596,7 +1631,7 @@ fn waiting_answers(c: &Controller, out: &Outbound) -> Value {
 #[tokio::test]
 async fn checklist_reply_a_lone_number_on_a_card_with_several_questions_asks_again_and_never_dials() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-ced1").await;
     let c = rig.controller();
     let w = for_lang(crate::locale::notify_lang());
@@ -1621,7 +1656,7 @@ async fn checklist_reply_a_lone_number_on_a_card_with_several_questions_asks_aga
 #[tokio::test]
 async fn checklist_reply_a_number_with_two_cards_waiting_asks_for_the_button() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-ced2").await;
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
@@ -1644,7 +1679,7 @@ async fn checklist_reply_a_number_with_two_cards_waiting_asks_for_the_button() {
 #[tokio::test]
 async fn checklist_reply_a_number_that_is_no_choice_asks_again() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-ced3").await;
     let c = rig.controller();
     let chat_key = access::chat_key(ENV_TELEGRAM, "42");
@@ -1667,7 +1702,7 @@ async fn checklist_reply_a_number_that_is_no_choice_asks_again() {
 #[tokio::test]
 async fn checklist_reply_a_contact_card_keeps_the_number_it_calls() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-contact").await;
     let body = json!({"contact_id": "c-1", "ck_number": "0223459918"});
     assert_eq!(super::errand_number(&body), "0223459918");
@@ -1730,7 +1765,7 @@ fn checklist_reply_the_list_of_more_details_has_no_internal_names_and_no_calls_f
 #[tokio::test]
 async fn checklist_reply_the_real_cards_have_no_internal_names_and_no_second_note() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book,restaurant.cancel,clinic.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book,restaurant.cancel,clinic.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-real").await;
     let c = rig.controller();
     let rt = rig.state.settings_store.snapshot();
@@ -1752,7 +1787,7 @@ async fn checklist_reply_the_real_cards_have_no_internal_names_and_no_second_not
 #[tokio::test]
 async fn checklist_reply_list_adds_a_state_line_only_when_a_checklist_is_saved() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-list").await;
     let c = rig.controller();
     let day = chrono::Local::now().date_naive() + chrono::Duration::days(4);
@@ -1825,7 +1860,7 @@ fn checklist_reply_questions_follow_how_many_are_missing() {
 #[tokio::test]
 async fn checklist_reply_optional_detail_is_taken_and_does_not_hold_the_call() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-more").await;
     let c = rig.controller();
     let number = "0223459817";
@@ -1852,7 +1887,7 @@ async fn checklist_reply_optional_detail_is_taken_and_does_not_hold_the_call() {
 #[tokio::test]
 async fn checklist_reply_flag_on_without_a_spec_matches_the_old_bytes() {
     let rig = Rig::with_env_bot();
-    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key_clear": true}));
+    rig.set(json!({"call_notify": false, "country_code": "886", "errand_checklist": "restaurant.book", "gemini_api_key": "test-kind-key"}));
     phone_for(&rig, "pixel-ck-nospec").await;
     let c = rig.controller();
     let out = c.handle(&owner("/errand 0223459818 我要投訴店家服務很差")).await.unwrap();

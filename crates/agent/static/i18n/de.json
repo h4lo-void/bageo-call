@@ -1785,6 +1785,7 @@
     "er_pre_ref": "Buchungsnummer",
     "er_pre_orig": "Ursprüngliche Zeit",
     "er_err_bad_spec": "Diese Art gibt es noch nicht. Wähl eine andere oder schreib es neu.",
+    "er_err_model_unreachable": "Das KI-Modell ist gerade nicht erreichbar. Versuch es später noch einmal.",
     "er_err_spec_mismatch": "Das passt nicht zur gewählten Art. Wähl noch einmal.",
     "er_err_need_reference": "Zum Absagen oder Verschieben brauchst du die Buchungsnummer oder die ursprüngliche Zeit.",
     "er_err_need_ampm": "Wähl eine Uhrzeit.",

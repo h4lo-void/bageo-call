@@ -10611,9 +10611,10 @@ $("erForm").addEventListener("submit", async (ev) => {
   if (!body) return;
   erSending(true);
   const op = erOp();
-  let pre = null;
-  try { pre = await erPreflight(body.task, body.number, ""); } catch (_) { pre = null; }
+  let pre = null, preErr = null;
+  try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
   if (!erOpLive(op)) { erSending(false); return; }
+  if (erModelDown(preErr)) { erShowModelDown(); return; }
   erApplyPre(body, pre, op, true);
 });
 // Who, what, as whom, from which line. strict: say what is missing and return null.
@@ -10679,6 +10680,15 @@ function erPreflight(task, number, spec) {
   const late = new Promise((resolve) => setTimeout(() => resolve(null), 3500));
   return Promise.race([erApi("/preflight", jsonBody("POST", req)), late]);
 }
+// The kind could not be read because the model could not be reached. Shown in place; the button tries again.
+function erModelDown(e) {
+  const code = String((e && e.data && (e.data.error || e.data.code)) || "").trim();
+  return code === "model_unreachable";
+}
+function erShowModelDown() {
+  erSending(false);
+  erFormErr(t("er_err_model_unreachable"));
+}
 // The check while the owner types: it can bring up a card, never place the call.
 async function erPreAuto() {
   if (er.sending) return;
@@ -10686,9 +10696,11 @@ async function erPreAuto() {
   const body = erCallBody(false);
   if (!body) return;
   const op = erOp();
-  let pre = null;
-  try { pre = await erPreflight(body.task, body.number, ""); } catch (_) { pre = null; }
+  let pre = null, preErr = null;
+  try { pre = await erPreflight(body.task, body.number, ""); } catch (err) { preErr = err; }
   if (!erOpLive(op) || er.sending) return;
+  if (erModelDown(preErr)) { erShowModelDown(); return; }
+  if (pre && $("erErr").textContent === t("er_err_model_unreachable")) erFormErr("");
   if (!pre || !pre.checklist) return;
   erApplyPre(body, pre, op, false);
 }

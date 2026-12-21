@@ -1785,6 +1785,7 @@
     "er_pre_ref": "예약 번호",
     "er_pre_orig": "원래 시간",
     "er_err_bad_spec": "이 종류는 아직 쓸 수 없어요. 다시 고르거나 다시 쓰세요.",
+    "er_err_model_unreachable": "지금 AI 모델에 연결되지 않아요. 잠시 후 다시 시도해 주세요.",
     "er_err_spec_mismatch": "내용이 고른 종류와 달라요. 다시 고르세요.",
     "er_err_need_reference": "취소나 시간 변경은 예약 번호나 원래 시간이 필요해요. 적어 주세요.",
     "er_err_need_ampm": "시간을 하나 고르세요.",

@@ -19,6 +19,7 @@
     "ck_list_open": "Falta: {1}",
     "ck_private_not_taken": "O chat não guarda isto: {1}. Preencha no console ou no app do celular.",
     "ck_bad_spec": "Esse tipo de ligação ainda não dá. Diga de novo com suas palavras.",
+    "ck_model_unreachable": "Não dá para falar com o modelo de IA agora. Tente de novo daqui a pouco.",
     "ck_need_reference": "Para cancelar ou mudar o horário, coloque o número da reserva ou o horário original e envie de novo.",
     "ck_spec_mismatch": "Isso não bate com o tipo escolhido. Diga de novo o que precisa.",
     "closed": "Tempo esgotado; a IA continuou.",

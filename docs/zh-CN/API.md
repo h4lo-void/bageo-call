@@ -228,14 +228,16 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | `spec` | 可空 | `place.action`，例如 `restaurant.book`。隐藏设定 `errand_checklist` 没开任何种类时不读这个字段，照原本的代打。`null` 或空字符串视同没带；前后空白先去掉，再算长度。不是字符串、去掉空白后超过 64 字、或不是已知种类回 `bad_spec`。投诉或账户类（含销户、重置密码）的交办不建清单，照原本的代打，不回错。交办明确写了别的店家类别或别的动作（例如选 `clinic.book` 却写“帮我订餐厅”，选 `restaurant.book` 却写“帮我问营业时间”）回 `spec_mismatch`；交办没有动作字眼、或同时有两种动作时，照这个字段。取消或改期没有原单号（`reference_no`、`booking_ref`）或明确标成原本订的时间（例如“原本订明晚七点”“was booked for 7pm”“7時に予約していた”）回 `need_reference`；只有新时间、或“原本想订”不算。答案里的原时间要读得出日期或时间、单号要像单号，`unknown` 这类不算。没带这个字段、由交办自动判断出的改期或取消没有原约时不回错，照原本的代打。 |
 | `follow_up_of` | 可空 | 接上一笔再打。找不到回 `not_found`。 |
 
-其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`。紧急电话、短码、加值付费号码不拨。
+其他常见错误：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`bad_spec`、`spec_mismatch`、`need_reference`、`model_unreachable`。紧急电话、短码、加值付费号码不拨。
+
+判断种类时连不到模型（连接失败、超时、HTTP 错误含 429 与 5xx、或回应不是 JSON）回 `model_unreachable`（HTTP 503）：不建立代打、不拨号，请稍后再试。模型有回应但判断不出（被挡、没有候选、文字是空的、或文字里没有 JSON），或选不到开放清单上的种类，或交办是账户、投诉，仍照原本的代打。清单没开、或没有设置 Gemini 密钥时不调用模型。
 
 有 `checklist` 时：
 
 | 字段 | 意思 |
 |---|---|
 | `spec` | `place.action`，例如 `restaurant.book`。 |
-| `sure` | 两种判断不一致，或这一动会改到既有预约时为 `false`，请主人确认种类。 |
+| `sure` | 取消或改期为 `false`，请主人确认种类。模型选到开放清单上的其他种类为 `true`。 |
 | `label` | 主人语言的种类，例如 `餐厅・订位`。 |
 | `choices` | 可改的 `{spec, label}`。 |
 | `confirm` | 对方要接受的项目标签。 |
@@ -248,7 +250,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清单。保留最新 500 笔。还没结束的（含指定时间）最多 50 笔。 |
 | POST | `/calls/api/errands` | 添加一笔。见上表。 |
-| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，可另带 `spec`（卡片上显示的种类：主人点过的，或切换语言时沿用的）。没带 `spec` 就照交办判断。带了就直接用该规格算卡片，不再猜一次；规则与建立代打的 `spec` 相同（`bad_spec`）。投诉或账户类仍不建清单。这个请求不读 `answers`，不要带地址、生日、证件号。`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。`missing` 与 `optional` 每项变成 `{key, item, type, question}`（`key`、`question` 照旧，`item` 是项目代码，`type` 是值的类型，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 题：规格的必问项依序，再来是当地需要的项目；放不下的、规格的选填、地区加的选填都在 `optional`（更多选项，主人可不填）。主人可先决定的（候补、缺货替代、备案、预算）也列在选填，由主人决定要不要加；订金只在当地常收或交办有提到时才列。对方自己提出的替代、加收费用，通话中再问。这个语言没有题目文字的项目不列，不会显示代码。只给这一笔的项目（地址、生日、证件号）只在 `popup`，规格没有的就不问。原单号和原时间有其一，另一个移到 `optional`。询问则是题目或整句。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。 |
+| POST | `/calls/api/errands/preflight` | 拨出前检查还缺什么。不拨号。Body `{task, lang, number}`，可另带 `spec`（卡片上显示的种类：主人点过的，或切换语言时沿用的）。没带 `spec` 就照交办判断。带了就直接用该规格算卡片，不再猜一次；规则与建立代打的 `spec` 相同（`bad_spec`）。投诉或账户类仍不建清单。这个请求不读 `answers`，不要带地址、生日、证件号。`task` 必填（`no_task`、`task_too_long`），`lang` 不带就用通知的语言，`number` 用来判断当地习惯。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified}`，`missing` 与 `optional` 每项是 `{key, question}`。隐藏设定 `errand_checklist` 有开这一种时，同一个回应另外有 `checklist`（见下）。`missing` 与 `optional` 每项变成 `{key, item, type, question}`（`key`、`question` 照旧，`item` 是项目代码，`type` 是值的类型，例如 `datetime`、`party`、`phone`、`text`）。`missing` 最多 5 题：规格的必问项依序，再来是当地需要的项目；放不下的、规格的选填、地区加的选填都在 `optional`（更多选项，主人可不填）。主人可先决定的（候补、缺货替代、备案、预算）也列在选填，由主人决定要不要加；订金只在当地常收或交办有提到时才列。对方自己提出的替代、加收费用，通话中再问。这个语言没有题目文字的项目不列，不会显示代码。只给这一笔的项目（地址、生日、证件号）只在 `popup`，规格没有的就不问。原单号和原时间有其一，另一个移到 `optional`。询问则是题目或整句。设定是空的或 `off`、种类不明、或规格不在清单里时，没有 `checklist`，其他字段与现在相同。判断种类时连不到模型则回 HTTP 503 `model_unreachable`，不附其他字段。 |
 | GET | `/calls/api/errands/lines` | 可以选的手机与 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 删除记录。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消还没打完的。 |

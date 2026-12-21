@@ -1785,6 +1785,7 @@
     "er_pre_ref": "Número de reserva",
     "er_pre_orig": "Hora original",
     "er_err_bad_spec": "Este tipo aún no está. Elige otro o escríbelo de nuevo.",
+    "er_err_model_unreachable": "Ahora no hay conexión con el modelo de IA. Inténtalo más tarde.",
     "er_err_spec_mismatch": "No coincide con lo que elegiste. Elige de nuevo.",
     "er_err_need_reference": "Para cancelar o cambiar la hora, añade el número de reserva o la hora original.",
     "er_err_need_ampm": "Elige una hora.",

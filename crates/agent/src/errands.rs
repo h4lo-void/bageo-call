@@ -8508,9 +8508,13 @@ async fn checklist_for(
             owner_named: !env.rt.owner_name.trim().is_empty(),
             region: crate::place_habits::for_number(number, &home_region(env.rt)),
         };
-        let key = env.rt.gemini_keys().into_iter().next().unwrap_or_default();
-        let guess =
-            checklist::kind_alongside(env.http, crate::preflight::GEMINI_BASE, &key, task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT).await;
+        let keys = env.rt.gemini_keys();
+        let model = crate::preflight::model_base();
+        let read = checklist::kind_alongside(env.http, &model, &keys, task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT).await;
+        let guess = match read {
+            checklist::KindRead::Unreachable => return Err("model_unreachable".into()),
+            checklist::KindRead::Guess(guess) => guess,
+        };
         (guess.spec, guess.sure)
     };
     let Some(id) = id else {
@@ -9211,9 +9215,11 @@ fn unauthorized() -> Response {
         .into_response()
 }
 
-/// An error answer, HTTP 400: `error` and `code` both carry the code.
+/// An error answer. `model_unreachable` is HTTP 503; every other code is HTTP 400.
+/// `error` and `code` both carry the code.
 fn bad(code: &str) -> Response {
-    (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": code, "code": code}))).into_response()
+    let status = if code == "model_unreachable" { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_REQUEST };
+    (status, Json(json!({"ok": false, "error": code, "code": code}))).into_response()
 }
 
 /// An error on `…/errands/{id}…`: an unknown errand is HTTP 404 `not_found`.
@@ -9556,7 +9562,6 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     let number = body_str(&body, "number").trim().to_string();
     let setting = rt.errand_checklist.clone();
     let keys = rt.gemini_keys();
-    let key = keys.first().cloned().unwrap_or_default();
     // The number called says which region's habits apply (none without one).
     let known = crate::preflight::Known {
         owner_named: !rt.owner_name.trim().is_empty(),
@@ -9590,10 +9595,15 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
             (v, checklist::KindGuess { spec: None, sure: false })
         }
         PreflightForce::Guess => {
-            tokio::join!(
-                crate::preflight::check_keys_with(&state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
-                checklist::kind_alongside(&state.http, crate::preflight::GEMINI_BASE, &key, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
-            )
+            let model = crate::preflight::model_base();
+            let (v, read) = tokio::join!(
+                crate::preflight::check_keys_with(&state.http, &model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
+                checklist::kind_alongside(&state.http, &model, &keys, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
+            );
+            match read {
+                checklist::KindRead::Unreachable => return bad("model_unreachable"),
+                checklist::KindRead::Guess(guess) => (v, guess),
+            }
         }
     };
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
@@ -9946,6 +9956,11 @@ mod tests {
     /// item code the old path never kept (a document number among them).
     #[tokio::test]
     async fn checklist_legacy_when_off_matches_the_baseline_fixture() {
+        let base = crate::preflight::failing_model("").await;
+        crate::preflight::with_model_base(&base, legacy_fixture_body()).await;
+    }
+
+    async fn legacy_fixture_body() {
         let cases = legacy_cases();
         assert_eq!(cases.len(), LEGACY_FIXTURE.len());
         for ((setting, body), want) in cases.iter().zip(LEGACY_FIXTURE) {
@@ -10066,6 +10081,11 @@ mod tests {
     /// `spec: null` is no spec; a spec with spaces around is read trimmed.
     #[tokio::test]
     async fn checklist_spec_null_is_none_and_a_spec_is_trimmed() {
+        let base = crate::preflight::failing_model("restaurant.book").await;
+        crate::preflight::with_model_base(&base, spec_null_body()).await;
+    }
+
+    async fn spec_null_body() {
         let mut rig = Rig::new();
         rig.rt.errand_checklist = "restaurant.book".into();
         let body = |spec: Value, i: i64| {
@@ -10165,6 +10185,11 @@ mod tests {
     /// guessed, never sure, goes on the old path instead.
     #[tokio::test]
     async fn checklist_need_reference_only_when_the_owner_picked_the_spec() {
+        let base = crate::preflight::failing_model("restaurant.reschedule").await;
+        crate::preflight::with_model_base(&base, need_reference_body()).await;
+    }
+
+    async fn need_reference_body() {
         let mut rig = Rig::new();
         rig.rt.errand_checklist = "restaurant.book,restaurant.reschedule".into();
         let body = |spec: Value, i: i64| {
@@ -11488,6 +11513,198 @@ mod tests {
             codes.push(create_with(&rig.env(phones), &body).await.unwrap_err().code);
         }
         assert_eq!(codes, vec!["spec_mismatch", "need_reference", "need_reference", "need_reference"]);
+    }
+
+    /// A model that cannot be reached does not create an errand and does not dial.
+    /// A readable miss, an exclusion word, and a closed flag stay on the old path.
+    #[tokio::test]
+    async fn checklist_model_unreachable_does_not_create_or_dial() {
+        for mode in ["hang", "500", "drop", "garbage"] {
+            let base = crate::preflight::failing_model(mode).await;
+            let mut rig = Rig::new();
+            rig.rt.errand_checklist = "restaurant.book".into();
+            let serial = "pixel-model-off";
+            let (sink, _ph) = phone_socket().await;
+            rig.control.register_client(serial.into(), sink).await;
+            let env = rig.env(vec![phone(serial, &[(1, "tw")])]);
+            let body = json!({"number": "0223456789", "task": "幫我訂餐廳 明晚七點 兩位"});
+            let err = crate::preflight::with_model_base(&base, async { create_with(&env, &body).await }).await.unwrap_err();
+            assert_eq!(err.code, "model_unreachable", "{mode}");
+            assert!(rig.store.list().is_empty(), "{mode} created an errand and would have dialed");
+            let status = preflight_code(&base, "restaurant.book", "幫我訂餐廳 明晚七點 兩位").await;
+            assert_eq!(status, (503, "model_unreachable".to_string()), "{mode}");
+        }
+        let base = crate::preflight::failing_model("").await;
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let env = rig.env(vec![phone("pixel-model-miss", &[(1, "tw")])]);
+        let missed = crate::preflight::with_model_base(&base, async {
+            create_with(&env, &json!({"number": "0223456791", "task": "幫我訂餐廳 明晚七點 兩位", "serial": "pixel-model-miss", "sub_id": 1, "scheduled_at": in_minutes(80)})).await
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.code));
+        assert!(missed.checklist.is_none(), "a readable miss stays on the old path");
+        let base = crate::preflight::failing_model("500").await;
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        let env = rig.env(vec![phone("pixel-model-forbid", &[(1, "tw")])]);
+        let complaint = crate::preflight::with_model_base(&base, async {
+            create_with(&env, &json!({"number": "0223456792", "task": "我要投訴餐廳服務", "serial": "pixel-model-forbid", "sub_id": 1, "scheduled_at": in_minutes(90)})).await
+        })
+        .await
+        .unwrap_or_else(|e| panic!("exclusion must not need the model: {}", e.code));
+        assert!(complaint.checklist.is_none());
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "".into();
+        let env = rig.env(vec![phone("pixel-model-off-flag", &[(1, "tw")])]);
+        let off = crate::preflight::with_model_base(&base, async {
+            create_with(&env, &json!({"number": "0223456793", "task": "幫我訂餐廳 明晚七點 兩位", "serial": "pixel-model-off-flag", "sub_id": 1, "scheduled_at": in_minutes(100)})).await
+        })
+        .await
+        .unwrap_or_else(|e| panic!("flag off must not call the model: {}", e.code));
+        assert!(off.checklist.is_none());
+    }
+
+    /// The main key is at its limit; a backup key that answers still takes the checklist.
+    #[tokio::test]
+    async fn a_backup_key_reads_the_kind_when_the_main_key_is_limited() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let main = format!("test-kind-main-{id}");
+        let backup = format!("test-kind-backup-{id}");
+        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"spec\":\"restaurant.book\"}"}]}}]}"#;
+        let base = crate::preflight::keyed_model(&main, (429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), good).await;
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        rig.rt.gemini_api_key = main.clone();
+        rig.rt.gemini_api_keys_backup = vec![backup];
+        let serial = "pixel-kind-backup";
+        let (sink, _ph) = phone_socket().await;
+        rig.control.register_client(serial.into(), sink).await;
+        let env = rig.env(vec![phone(serial, &[(1, "tw")])]);
+        let body = json!({
+            "number": "0223456789",
+            "task": "幫我訂餐廳 明晚七點 兩位",
+            "serial": serial,
+            "sub_id": 1,
+            "scheduled_at": in_minutes(80),
+        });
+        let made = crate::preflight::with_model_base(&base, async { create_with(&env, &body).await }).await;
+        let e = made.unwrap_or_else(|err| panic!("backup key should read the kind, got {}", err.code));
+        assert_eq!(e.checklist.as_ref().map(|c| c.spec.as_str()), Some("restaurant.book"));
+    }
+
+    /// No Gemini key at all: do not call the model, and fail the dial as no_ai, as on main.
+    #[tokio::test]
+    async fn checklist_with_no_gemini_key_fails_as_no_ai() {
+        let mut rig = Rig::new();
+        rig.rt.errand_checklist = "restaurant.book".into();
+        rig.rt.gemini_live_enabled = true;
+        rig.rt.gemini_api_key = "".into();
+        rig.rt.gemini_api_keys_backup.clear();
+        let (sink, mut ph) = phone_socket().await;
+        rig.control.register_client("pixel-nokey-ck".into(), sink).await;
+        let env = rig.env(vec![phone("pixel-nokey-ck", &[(1, "tw")])]);
+        let made = create(&env, &json!({"number": "02-2345-6881", "task": "Book a table for 4 at 19:00 tonight under Alex"})).await;
+        let e = made.unwrap_or_else(|err| panic!("no key must not be model_unreachable, got {err}"));
+        assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "no_ai"));
+        assert!(e.checklist.is_none(), "no key stays on the old path");
+        assert_eq!(next_json(&mut ph, QUIET).await, None);
+    }
+
+    /// Preflight uses the backup key when the main key is limited, and returns the checklist.
+    #[tokio::test]
+    async fn preflight_uses_a_backup_key_when_the_main_key_is_limited() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let main = format!("test-pre-main-{id}");
+        let backup = format!("test-pre-backup-{id}");
+        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"spec\":\"restaurant.book\"}"}]}}]}"#;
+        let base = crate::preflight::keyed_model(&main, (429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), good).await;
+        let root = std::env::temp_dir().join(format!("bageo-preflight-backup-{id}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut eff = Settings::from_env();
+        eff.calls_data_dir = root.to_string_lossy().into_owned();
+        eff.calls_ui_token.clear();
+        eff.gemini_api_key = main.clone().into();
+        let settings_store = crate::settings_store::SettingsStore::load(eff.clone());
+        settings_store
+            .apply_patch(&json!({"errand_checklist": "restaurant.book", "gemini_api_key": main, "gemini_api_keys_backup": backup, "country_code": "886"}))
+            .unwrap();
+        let state = crate::calls_http::CallsState {
+            settings: eff,
+            store: CallStore::new(root.join("calls"), false, false),
+            settings_store,
+            task_store: TaskStore::new(root.join("tasks")),
+            http: Client::new(),
+            control: std::sync::Arc::new(ControlRegistry::default()),
+            ambience: std::sync::Arc::new(crate::ambience::AmbienceLibrary::load(&root, 16000)),
+            previews: std::sync::Arc::new(crate::voice_preview::VoicePreviews::new(root.join("voice_preview"), root.join("voices"))),
+            phones: crate::calls_http::PhoneDevices::new(),
+            contacts: crate::contacts::ContactStore::open(root.join("contacts.json")),
+            errands: ErrandStore::open(root.join("errands.json"), SimBook::in_memory()),
+            sms: crate::sms_store::SmsStore::open(root.join("sms"), crate::sms_store::now_ms(), 15),
+        };
+        let raw = json!({"task": "幫我訂餐廳 明晚七點 兩位", "number": "0223456789", "lang": "zh-TW"}).to_string();
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+        let resp = crate::preflight::with_model_base(&base, async {
+            super::preflight_errand(
+                axum::extract::State(state),
+                headers,
+                axum::extract::Query(super::ApiQuery { token: None, after: None, at: None, grab: None, grab_min: None, except: None }),
+                axum::body::Bytes::from(raw),
+            )
+            .await
+        })
+        .await;
+        let status = resp.status().as_u16();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap_or_default();
+        let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(status, 200, "{v}");
+        assert_eq!(v["checklist"]["spec"], "restaurant.book", "{v}");
+    }
+
+    async fn preflight_code(base: &str, setting: &str, task: &str) -> (u16, String) {
+        let root = std::env::temp_dir().join(format!("bageo-preflight-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut eff = Settings::from_env();
+        eff.calls_data_dir = root.to_string_lossy().into_owned();
+        eff.calls_ui_token.clear();
+        eff.gemini_api_key = "test-key".into();
+        let settings_store = crate::settings_store::SettingsStore::load(eff.clone());
+        settings_store.apply_patch(&json!({"errand_checklist": setting, "gemini_api_key": "test-key", "country_code": "886"})).unwrap();
+        let state = crate::calls_http::CallsState {
+            settings: eff,
+            store: CallStore::new(root.join("calls"), false, false),
+            settings_store,
+            task_store: TaskStore::new(root.join("tasks")),
+            http: Client::new(),
+            control: std::sync::Arc::new(ControlRegistry::default()),
+            ambience: std::sync::Arc::new(crate::ambience::AmbienceLibrary::load(&root, 16000)),
+            previews: std::sync::Arc::new(crate::voice_preview::VoicePreviews::new(root.join("voice_preview"), root.join("voices"))),
+            phones: crate::calls_http::PhoneDevices::new(),
+            contacts: crate::contacts::ContactStore::open(root.join("contacts.json")),
+            errands: ErrandStore::open(root.join("errands.json"), SimBook::in_memory()),
+            sms: crate::sms_store::SmsStore::open(root.join("sms"), crate::sms_store::now_ms(), 15),
+        };
+        let raw = json!({"task": task, "number": "0223456789", "lang": "zh-TW"}).to_string();
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+        let resp = crate::preflight::with_model_base(base, async {
+            super::preflight_errand(
+                axum::extract::State(state),
+                headers,
+                axum::extract::Query(super::ApiQuery { token: None, after: None, at: None, grab: None, grab_min: None, except: None }),
+                axum::body::Bytes::from(raw),
+            )
+            .await
+        })
+        .await;
+        let status = resp.status().as_u16();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap_or_default();
+        let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let _ = std::fs::remove_dir_all(&root);
+        (status, v["code"].as_str().unwrap_or("").to_string())
     }
 
     #[tokio::test]

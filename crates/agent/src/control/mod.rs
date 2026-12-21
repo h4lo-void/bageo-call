@@ -762,18 +762,24 @@ fn reply(o: &Outcome, w: &Words) -> Outbound {
     Outbound { text: words::render(o, w), ..Default::default() }
 }
 
-/// A checklist refusal the chat room received. The owner sees the chat line,
-/// never the English code.
-fn checklist_fail_text(o: &Outcome) -> Option<String> {
-    let Outcome::Failed { code } = o else { return None };
-    let key = match code.as_str() {
+/// A checklist refusal the owner can read. The sentence, never the English code.
+pub fn owner_fail_line(code: &str) -> Option<String> {
+    let key = match code {
         "bad_spec" => "ck_bad_spec",
         "spec_mismatch" => "ck_spec_mismatch",
         "need_reference" => "ck_need_reference",
+        "model_unreachable" => "ck_model_unreachable",
         _ => return None,
     };
     let text = chat_phrase(locale::notify_lang(), key);
     (!text.is_empty()).then_some(text)
+}
+
+/// A checklist refusal the chat room received. The owner sees the chat line,
+/// never the English code.
+fn checklist_fail_text(o: &Outcome) -> Option<String> {
+    let Outcome::Failed { code } = o else { return None };
+    owner_fail_line(code)
 }
 
 /// [nlu::read] with several Gemini keys (the main key, then the backup keys):
@@ -1388,17 +1394,18 @@ impl Controller {
     /// The checklist object a preflight response would add, or nothing when the
     /// flag is off or this task is not one of those specs. The body gains `spec`
     /// and, when the card has something to answer, the `ck_*` fields. The old
-    /// card is left untouched when this returns [None].
-    async fn checklist_extra(&self, rt: &RuntimeSettings, number: &str, task: &str, known: &crate::preflight::Known, body: &mut Value) -> Option<String> {
+    /// card is left untouched when this returns [Ok(None)]. [Err] is
+    /// `model_unreachable`: the kind could not be read, so no card and no call.
+    async fn checklist_extra(&self, rt: &RuntimeSettings, number: &str, task: &str, known: &crate::preflight::Known, body: &mut Value) -> Result<Option<String>, &'static str> {
         if crate::errands::checklist::open_codes(&rt.errand_checklist).is_empty() {
-            return None;
+            return Ok(None);
         }
         let lang = locale::notify_lang();
-        let key = rt.gemini_keys().into_iter().next().unwrap_or_default();
-        let guess = crate::errands::checklist::kind_alongside(
+        let keys = rt.gemini_keys();
+        let read = crate::errands::checklist::kind_alongside(
             &self.state.http,
             &self.gemini_base,
-            &key,
+            &keys,
             task,
             known,
             lang,
@@ -1406,11 +1413,19 @@ impl Controller {
             crate::preflight::MODEL_TIMEOUT,
         )
         .await;
-        let id = guess.spec?;
+        let guess = match read {
+            crate::errands::checklist::KindRead::Unreachable => return Err("model_unreachable"),
+            crate::errands::checklist::KindRead::Guess(guess) => guess,
+        };
+        let Some(id) = guess.spec else {
+            return Ok(None);
+        };
         let home = errands::home_region(rt);
         let clock = errands::CallClock::for_number(number, &home);
         let owner = crate::errands::checklist::OwnerFacts { name: &rt.owner_name };
-        let view = crate::errands::checklist::card(guess, &rt.errand_checklist, known.region.as_deref(), task, &owner, &clock, number, &home, &rt.country_code, lang)?;
+        let Some(view) = crate::errands::checklist::card(guess, &rt.errand_checklist, known.region.as_deref(), task, &owner, &clock, number, &home, &rt.country_code, lang) else {
+            return Ok(None);
+        };
         let (missing, optional) = crate::errands::checklist::asked(id, known.region.as_deref(), task, &owner, &clock, number, &home, lang).unwrap_or_default();
         let offer = offer_of(lang, &view, &missing, &optional);
         // Only a read that was sure names the spec: a named spec can be refused
@@ -1429,7 +1444,7 @@ impl Controller {
             // A contact's errand has no number in its body: the reply reads dates on this one's clock.
             body["ck_number"] = json!(number);
         }
-        Some(offer.text)
+        Ok(Some(offer.text))
     }
 
     /// The owner's yes or no to the confirmation waiting in the chat.
@@ -1942,7 +1957,11 @@ impl Controller {
                 let ask = words::ask_errand(w, &who, &number, &task);
                 let planned = if when.is_empty() { String::new() } else { format!("\n\n{}", self.plan_errand(&now, &number, &when, grab_min, &mut body)?.0) };
                 let known = errand_known(&now.rt, &number);
-                if let Some(extra) = self.checklist_extra(&now.rt, &number, &task, &known, &mut body).await {
+                let extra = match self.checklist_extra(&now.rt, &number, &task, &known, &mut body).await {
+                    Ok(extra) => extra,
+                    Err(code) => return Err(error_outcome(code)),
+                };
+                if let Some(extra) = extra {
                     // The card's own warning lines stand in for the old fixed note.
                     let asked = if extra.is_empty() { String::new() } else { format!("\n\n{extra}") };
                     if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
@@ -2262,7 +2281,11 @@ impl Controller {
         let ask = words::ask_errand(w, &who, &number, &task);
         let known = errand_known(&now.rt, &number);
         let planned_at = |planned: &str| if planned.is_empty() { String::new() } else { format!("\n\n{planned}") };
-        let (asked, note) = if let Some(extra) = self.checklist_extra(&now.rt, &number, &task, &known, &mut body).await {
+        let extra = match self.checklist_extra(&now.rt, &number, &task, &known, &mut body).await {
+            Ok(extra) => extra,
+            Err(code) => return error_outcome(code),
+        };
+        let (asked, note) = if let Some(extra) = extra {
             let asked = if extra.is_empty() { String::new() } else { format!("\n\n{extra}") };
             if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
                 body["preflight_gaps"] = json!(true);
