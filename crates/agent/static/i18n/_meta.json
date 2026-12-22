@@ -8562,8 +8562,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_ring_secs": {
-    "where": "Phone app, Settings > Notifications under ring preview switch: selector for 3 to 8 seconds before AI answers. English: Preview duration",
+  "m_ring_preview_h": {
+    "where": "one line under the switch Full-screen preview while ringing, on the page with how long the phone rings before the AI answers: with the preview on it rings 3 seconds or more. English: Rings at least 3 seconds.",
     "who": "the owner",
     "placeholders": []
   },

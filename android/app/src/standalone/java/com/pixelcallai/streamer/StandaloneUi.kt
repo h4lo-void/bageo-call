@@ -54,6 +54,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.pixelcallai.streamer.live.LiveJsBridge
 import com.pixelcallai.streamer.live.NotifyEvent
 import com.pixelcallai.streamer.live.NotifyPolicy
+import com.pixelcallai.streamer.live.NotifySettingsStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -665,6 +666,7 @@ class StandaloneUi(private val activity: Activity) {
         if (st.ready && !embeddedSettingsSynced) {
             embeddedSettingsSynced = true
             EmbeddedAgent.patchSettings(activity, JSONObject().put("gemini_live_enabled", true).toString())
+            adoptOldRingPreviewSecs()
             try {
                 httpExecutor.execute { adoptAgentWhitelistAction() }
             } catch (e: Exception) {
@@ -687,6 +689,22 @@ class StandaloneUi(private val activity: Activity) {
             val openCall = pendingOpenCallId!!
             pendingOpenCallId = null
             webView.evaluateJavascript("location.hash='#call=' + ${JSONObject.quote(openCall)};", null)
+        }
+    }
+
+    /**
+     * The ring preview had seconds of its own, which won over Bageo's "Ring before answering". Now
+     * there is one time: with the preview on, the seconds that counted become Bageo's, once.
+     */
+    private fun adoptOldRingPreviewSecs() {
+        try {
+            val kv = NotifySettingsStore.kv(activity)
+            val secs = NotifySettingsStore.oldRingPreviewSecs(kv) ?: return
+            val used = NotifyPolicy.settings(activity).ringPreviewOn
+            if (used && !EmbeddedAgent.patchSettings(activity, JSONObject().put("answer_ring_ms", secs * 1000).toString())) return
+            NotifySettingsStore.dropOldRingPreviewSecs(kv)
+        } catch (e: Exception) {
+            Log.w(TAG, "old ring preview time not taken over: ${e.message}")
         }
     }
 

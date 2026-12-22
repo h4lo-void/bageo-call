@@ -60,7 +60,6 @@ data class NotifySettings(
     val events: Map<NotifyEvent, EventSetting>,
     val liveTranslate: String,
     val ringPreviewOn: Boolean,
-    val ringPreviewSecs: Int,
 )
 
 data class LiveLine(
@@ -287,9 +286,12 @@ object LiveFrames {
     /** Section 12: stall does not drop the note. Later blocks must not re-add that drop. */
     const val OWNER_NOTE_BLOCKED_DURING_STALL = false
 
+    /** With the ring preview on, a call rings at least this long: time to see it and decide. */
     const val RING_PREVIEW_SECS_MIN = 3
     const val RING_PREVIEW_SECS_MAX = 8
-    const val RING_PREVIEW_SECS_DEFAULT = 6
+
+    /** The ring of a replayed call with the preview forced on. */
+    const val RING_PREVIEW_SECS_REPLAY = 6
 
     /** Only these may replace the call the hub is showing. */
     fun mayOpenCall(t: String): Boolean = t == "ring" || t == "open" || t == "snapshot"
@@ -304,6 +306,14 @@ object LiveFrames {
     }
 
     fun clampRingPreviewSecs(secs: Int): Int = secs.coerceIn(RING_PREVIEW_SECS_MIN, RING_PREVIEW_SECS_MAX)
+
+    /**
+     * How long a call rings with the preview on: Bageo's own ring time ("Ring before answering"),
+     * at least [RING_PREVIEW_SECS_MIN]. [oldSecs]: the preview's own time an older version stored,
+     * until it has become Bageo's.
+     */
+    fun previewRingMs(agentMs: Long, oldSecs: Int?): Long =
+        oldSecs?.let { clampRingPreviewSecs(it) * 1000L } ?: agentMs.coerceAtLeast(RING_PREVIEW_SECS_MIN * 1000L)
 
     /** Parse then write. Null when the text is not one JSON value. */
     fun canonical(text: String): String? = LiveJson.parse(text)?.let { LiveJson.write(it) }
@@ -522,7 +532,6 @@ object NotifyDefaults {
         events = NotifyEvent.entries.associateWith { eventSetting(it) },
         liveTranslate = "auto",
         ringPreviewOn = false,
-        ringPreviewSecs = LiveFrames.RING_PREVIEW_SECS_DEFAULT,
     )
 
     /** Flat key table, same keys the settings store will use. */
@@ -539,7 +548,6 @@ object NotifyDefaults {
         }
         out["n.live.translate"] = s.liveTranslate
         out["n.ring_preview.on"] = if (s.ringPreviewOn) "true" else "false"
-        out["n.ring_preview.secs"] = s.ringPreviewSecs.toString()
         return out
     }
 
@@ -562,7 +570,7 @@ object NotifyDefaults {
         NotifyEvent.SUMMARY -> EventSetting(true, "tray", sound = true, vibrate = false, lock = "system")
         NotifyEvent.ERRAND_RESULT -> EventSetting(true, "banner", sound = true, vibrate = false, lock = "system")
         NotifyEvent.AI_QUESTION -> EventSetting(true, "banner", sound = true, vibrate = true, lock = "system")
-        NotifyEvent.REMINDER -> EventSetting(true, "tray", sound = true, vibrate = false, lock = "system")
+        NotifyEvent.REMINDER -> EventSetting(true, "banner", sound = true, vibrate = false, lock = "system")
     }
 }
 

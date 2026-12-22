@@ -96,7 +96,7 @@ object LiveCallHub {
         replaySkipPromote = fromReplay && skipPromote
         val (changed, labels) = try {
             synchronized(lock) {
-                core.ringPreviewMs = previewMs(ctx)
+                core.previewRing = previewRing(ctx)
                 val before = core.uiLabels
                 val c = core.ingest(text, fromReplay, ringingInstance())
                 c to core.uiLabels?.takeIf { it !== before }?.labels
@@ -168,14 +168,13 @@ object LiveCallHub {
     }
 
     /**
-     * How long call [agentDelayMs] rings before the AI answers: the ring preview time while
-     * the preview is on and this call's ring reached the hub, else the agent's own time.
+     * How long a call rings before the AI answers: the agent's own time ([agentDelayMs]), at least
+     * [LiveFrames.RING_PREVIEW_SECS_MIN] while the preview is on (from the start: the preview's own
+     * ring comes moments after the agent's time, too late for a call set to be answered at once).
      */
     fun ringMs(ctx: Context, agentDelayMs: Long): Long {
         if (!BuildConfig.STANDALONE) return agentDelayMs
-        val preview = previewMs(ctx) ?: return agentDelayMs
-        val s = state() ?: return agentDelayMs
-        return if (s.phase == LivePhase.RINGING) preview else agentDelayMs
+        return previewRing(ctx)?.invoke(agentDelayMs) ?: agentDelayMs
     }
 
     /**
@@ -250,15 +249,15 @@ object LiveCallHub {
         }
     }
 
-    private fun previewMs(ctx: Context): Long? {
-        if (replayPreview) return LiveFrames.RING_PREVIEW_SECS_DEFAULT * 1000L
-        val s = try {
-            NotifyPolicy.settings(ctx)
+    private fun previewRing(ctx: Context): ((Long) -> Long)? {
+        if (replayPreview) return { LiveFrames.RING_PREVIEW_SECS_REPLAY * 1000L }
+        val old = try {
+            if (!NotifyPolicy.settings(ctx).ringPreviewOn) return null
+            NotifySettingsStore.oldRingPreviewSecs(NotifySettingsStore.kv(ctx))
         } catch (_: Exception) {
             return null
         }
-        if (!s.ringPreviewOn) return null
-        return LiveFrames.clampRingPreviewSecs(s.ringPreviewSecs) * 1000L
+        return { LiveFrames.previewRingMs(it, old) }
     }
 
     private fun ringingInstance(): Long = try {
@@ -338,7 +337,7 @@ object LiveCallHub {
     private fun syncRingNotice(ctx: Context, s: LiveState?) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val want = s != null && s.phase == LivePhase.RINGING &&
-            (replayPreview || previewMs(ctx) != null) &&
+            (replayPreview || previewRing(ctx) != null) &&
             !isSurfaceShown(SurfaceKind.WEB) &&
             !isSurfaceShown(SurfaceKind.PREVIEW)
         if (!want) {

@@ -44,7 +44,7 @@ internal class PrefsNotifyKv(private val sp: SharedPreferences) : NotifyKv {
 /**
  * Notify settings (plan 3.7). Device-protected storage `bageo_notify`, so the ring and
  * lock-screen notifications can read it before the first unlock.
- * Keys: `n.<event>.on|style|sound|vibrate|lock`, `n.live.translate`, `n.ring_preview.on|secs`,
+ * Keys: `n.<event>.on|style|sound|vibrate|lock`, `n.live.translate`, `n.ring_preview.on`,
  * `n.float.x|y`. Defaults come from [NotifyDefaults] (section 12 applied). Keys an
  * older version stored that are not listed here are never read.
  */
@@ -53,6 +53,7 @@ object NotifySettingsStore {
 
     private const val KEY_MIGRATED = "n.migrated"
     private const val LABEL_PREFIX = "n.label."
+    private const val KEY_OLD_RING_SECS = "n.ring_preview.secs"
 
     private val STYLES = setOf("full", "float", "banner", "tray")
     private val LOCKS = setOf("system", "full", "hidden")
@@ -72,7 +73,6 @@ object NotifySettingsStore {
             events = NotifyEvent.entries.associateWith { event(kv, it) },
             liveTranslate = pick(kv.get("n.live.translate"), SWITCH, d.liveTranslate),
             ringPreviewOn = bool(kv.get("n.ring_preview.on"), d.ringPreviewOn),
-            ringPreviewSecs = ringPreviewSecs(kv),
         )
     }
 
@@ -88,10 +88,14 @@ object NotifySettingsStore {
         )
     }
 
-    fun ringPreviewSecs(kv: NotifyKv): Int {
-        val raw = kv.get("n.ring_preview.secs")?.trim()?.toIntOrNull()
-        return LiveFrames.clampRingPreviewSecs(raw ?: LiveFrames.RING_PREVIEW_SECS_DEFAULT)
-    }
+    /**
+     * The ring preview's own seconds from an older version, which now shares Bageo's ring time;
+     * null when there are none. They hold until [dropOldRingPreviewSecs], once Bageo has them.
+     */
+    fun oldRingPreviewSecs(kv: NotifyKv): Int? =
+        kv.get(KEY_OLD_RING_SECS)?.trim()?.toIntOrNull()?.let { LiveFrames.clampRingPreviewSecs(it) }
+
+    fun dropOldRingPreviewSecs(kv: NotifyKv) = kv.remove(KEY_OLD_RING_SECS)
 
     /**
      * One write from the settings page. `group` is an event key (`summary`) or `live`,
@@ -112,9 +116,6 @@ object NotifySettingsStore {
         return when (group to field) {
             "live" to "translate" -> if (v in SWITCH) { kv.put("n.live.translate", v); true } else false
             "ring_preview" to "on" -> parseBool(v)?.let { kv.put("n.ring_preview.on", it.toString()) } != null
-            "ring_preview" to "secs" -> v.toIntOrNull()?.let {
-                kv.put("n.ring_preview.secs", LiveFrames.clampRingPreviewSecs(it).toString())
-            } != null
             "float" to "x", "float" to "y" -> v.toDoubleOrNull()?.takeIf { !it.isNaN() && !it.isInfinite() }?.let {
                 kv.put("n.float.$field", it.coerceIn(0.0, 1.0).toString())
             } != null

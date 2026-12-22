@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "Shown only when their language differs from yours.",
     "m_nset_live_tr_auto": "Auto",
     "m_nset_ring_preview": "Full-screen preview while ringing",
-    "m_nset_ring_secs": "Preview duration",
+    "m_ring_preview_h": "Rings at least 3 seconds.",
     "m_nset_perm_overlay_t": "Turn on floating window",
     "m_nset_perm_overlay_d": "Shows a small card at the top over other apps; uses banners otherwise.",
     "m_nset_perm_promo_t": "Turn on top live display",

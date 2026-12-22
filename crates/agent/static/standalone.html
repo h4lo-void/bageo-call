@@ -1019,6 +1019,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <button type="button" class="icon-btn" id="hdrSearch" data-i18n-aria="search_ph" hidden>
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg>
     </button>
+    <button type="button" class="icon-btn" id="hdrErrandSet" data-i18n-aria="tab_settings" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h8.7M17.3 7.5H20M4 16.5h2.7M11.3 16.5H20M15 9.8a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6zM9 18.8a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z"/></svg>
+    </button>
     <button type="button" class="icon-btn" id="hdrRefresh" data-i18n-aria="refresh">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.2 12a7.2 7.2 0 1 1-2.1-5.1M19.4 4.6v3.8h-3.8"/></svg>
     </button>
@@ -1398,6 +1401,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       </div>
       <h2 class="gl" data-i18n="m_sg_g_more"></h2>
       <div class="list bgroup">
+        <button type="button" class="srow" data-sub="errand">
+          <span class="sl" data-i18n="tab_errands"></span>
+          <span class="sv" id="subErrand"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
         <button type="button" class="srow" data-sub="notify">
           <span class="sl" data-i18n="m_sg_notify"></span>
           <span class="sv" id="subNotify"></span>
@@ -1589,6 +1597,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <label for="f-answer_ring_ms" data-i18n="f_ring"></label>
             <div class="inline"><input type="number" id="f-answer_ring_ms" data-k="answer_ring_ms" data-t="sec2ms" min="0" max="8" step="0.5" inputmode="decimal" /><span class="muted" data-i18n="unit_seconds"></span></div>
             <div class="help" data-i18n="f_ring_h"></div>
+          </div>
+          <div id="nsetAdvPhone" hidden>
+            <label class="bsw">
+              <span><b data-i18n="m_nset_ring_preview"></b><small data-i18n="m_ring_preview_h"></small></span>
+              <span class="switch icon"><input type="checkbox" id="nsetRingOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
+            </label>
           </div>
           <div class="bfld">
             <label for="f-persona_normal_max_min" data-i18n="f_normal_max"></label>
@@ -1819,19 +1833,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
           <div class="beer">
             <div class="bcard">
-              <div id="nsetAdvPhone" hidden>
-                <label class="bsw">
-                  <span><b data-i18n="m_nset_ring_preview"></b></span>
-                  <span class="switch icon"><input type="checkbox" id="nsetRingOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
-                </label>
-                <div class="bfld nset-sub" id="nsetRingSecsBox" hidden>
-                  <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
-                  <div class="field border suffix">
-                    <select id="nsetRingSecs"></select>
-                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
-                  </div>
-                </div>
-              </div>
               <div class="bfld">
                 <label for="f-notify_language" data-i18n="f_notify_lang"></label>
                 <div class="field border suffix"><select id="f-notify_language" data-k="notify_language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
@@ -1875,17 +1876,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <label for="langSel" data-i18n="lang_label"></label>
             <div class="field border suffix"><select id="langSel"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
-          <div class="bfld">
-            <label for="f-errand_identity" data-i18n="f_er_identity"></label>
-            <div class="field border suffix"><select id="f-errand_identity" data-k="errand_identity" data-t="text">
-              <option value="assistant" data-i18n="er_id_opt_assistant"></option>
-              <option value="owner" data-i18n="er_id_opt_owner"></option>
-            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
-          </div>
-          <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
-            <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
-          <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
-            <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
         </div>
 
         <div class="bcard">
@@ -1934,6 +1924,34 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
       </div>
 
+      <!-- Subpage: AI errands: who the AI says it is, what it may give a shop, and what comes back to the owner -->
+      <div class="spage" id="sp-errand" data-sp="errand" hidden>
+        <div class="bcard">
+          <div class="bfld">
+            <label for="f-errand_identity" data-i18n="f_er_identity"></label>
+            <div class="field border suffix"><select id="f-errand_identity" data-k="errand_identity" data-t="text">
+              <option value="assistant" data-i18n="er_id_opt_assistant"></option>
+              <option value="owner" data-i18n="er_id_opt_owner"></option>
+            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
+          </div>
+          <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
+            <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
+          <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
+            <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
+        </div>
+
+        <div class="bcard">
+          <h3 class="gl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></h3>
+          <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
+          <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
+        </div>
+
+        <div class="beer" id="nsetErrandBox" hidden>
+          <h3 class="gl" data-i18n="m_sg_notify"></h3>
+          <div class="list bgroup" id="nsetErrandList"></div>
+        </div>
+      </div>
+
       <!-- Subpage: permissions, SIMs and the rest -->
       <div class="spage" id="sp-adv" data-sp="adv" hidden>
         <div class="bcard">
@@ -1959,9 +1977,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="rows" id="simLangRows" data-k="sim_languages" data-t="simlangs" role="group" aria-labelledby="lbl-simlang"></div>
           <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
           <div class="help" data-i18n="f_simlang_h_phone"></div>
-          <h3 class="gl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></h3>
-          <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
-          <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
         </div>
 
         <div class="bcard" id="stayOwnerField">
@@ -2472,11 +2487,11 @@ function applyNotifOff() {
   // The bookings page has nothing to do with notifications: its old banner stays out of sight.
   const banner2 = $("nsetOffBanner2");
   if (banner2) banner2.hidden = true;
-  const ids = ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetLiveTr",
+  const ids = ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
-  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main").forEach((b) => { b.disabled = off; });
-  document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input").forEach((b) => { b.disabled = off; });
+  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main, #nsetErrandList .nset-main").forEach((b) => { b.disabled = off; });
+  document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input, #nsetErrandList .nset-sw input").forEach((b) => { b.disabled = off; });
 }
 
 window.__onBageoNativeState = function (st) {
@@ -3202,9 +3217,10 @@ const SUBPAGES = {
   notify: "m_sg_notify",
   data: "m_sg_data",
   adv: "m_sg_adv",
+  errand: "tab_errands",
 };
 // Subpages with fields to save (data acts at once and has nothing to save).
-const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "phone", "notify", "adv"]);
+const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "phone", "notify", "adv", "errand"]);
 let view = "calls";
 let settingsSub = "";
 
@@ -3304,7 +3320,7 @@ function renderHeader() {
   const sub = inDetail || inSubpage;
   document.body.classList.toggle("subpage-open", sub);
   $("appBack").hidden = !sub;
-  $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
+  $("appBackLabel").textContent = sub ? t(inDetail ? "tab_calls" : backTo ? "tab_" + backTo : "tab_settings") : "";
 
   let title = "", isNumber = false;
   if (inDetail) {
@@ -3325,6 +3341,7 @@ function renderHeader() {
   $("pageTitle").hidden = false;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
+  $("hdrErrandSet").hidden = sub || view !== "errands";
   $("hdrSearch").hidden = sub || view !== "calls";
   if ($("upPill")) $("upPill").hidden = sub || !(Array.isArray(upState.items) && upState.items.length);
   const canCallBack = inDetail && detail.call && String(detail.call.caller_id || "").trim().length > 0;
@@ -3426,6 +3443,7 @@ function showTab(name, sub) {
     $("setForm").hidden = !S || !settingsSub;
     document.querySelectorAll("#setForm .spage").forEach((sp) => { sp.hidden = sp.dataset.sp !== settingsSub; });
     if (settingsSub === "data") { bkLoad(); pkLoad(); renderAppIcons(); }
+    if ((settingsSub === "errand" || settingsSub === "answer") && typeof window.__nsetReload === "function") window.__nsetReload();
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
   }
 
@@ -3461,6 +3479,11 @@ $("tabBar").addEventListener("click", (e) => {
   // The tab already open: back to its top.
   if (b.dataset.tab === view && !isSubScreen()) { window.scrollTo({ top: 0, behavior: lessMotion() ? "auto" : "smooth" }); return; }
   setHash(b.dataset.tab);
+});
+$("hdrErrandSet").addEventListener("click", () => {
+  haptic("tap");
+  backTo = "errands";
+  setHash("settings/errand");
 });
 $("hdrSearch").addEventListener("click", () => {
   haptic("tap");
@@ -8914,6 +8937,7 @@ function renderSetMenuSummaries() {
   const nsum = typeof window.__nsetSummary === "function" ? window.__nsetSummary() : "";
   $("subNotify").textContent = nsum || (S.call_notify === false ? t("off") : names.join(t("list_sep")));
 
+  $("subErrand").textContent = t(S.errand_identity === "owner" ? "er_id_opt_owner" : "er_id_opt_assistant");
   $("subPhone").textContent = t(S.appointment_mode === "confirm" ? "appt_confirm" : "appt_off");
 
   const tm = document.documentElement.dataset.themeMode || "auto";
@@ -9995,7 +10019,10 @@ async function upRefresh() {
     if (d && d.ok) upApplyState(d);
   } catch (_) {}
 }
+let upLoading = false;
 async function upLoad() {
+  if (upLoading) return;
+  upLoading = true;
   upSayDoneAfterRestart();
   try {
     const d = await api("/updates" + upAppQuery());
@@ -10013,6 +10040,11 @@ async function upLoad() {
       }
     }
   } catch (_) {}
+  finally { upLoading = false; }
+}
+// Back in the app: what the last check found, and a new check when Bageo says one is due.
+function upResumed() {
+  if (S && upAutoOnce && !upBusy && !upRestartId) upLoad();
 }
 function upBkAsk() {
   return new Promise((resolve) => {
@@ -10491,9 +10523,9 @@ $("exLangDlg").addEventListener("close", lpRender);
   "use strict";
   let g = null;
   // The screen below is the one going back lands on: a settings page opened from the calls home
-  // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
+  // or from AI errands (backTo) shows that tab, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: t("tab_calls") };
+    if (view === "settings" && settingsSub && backTo) return { top: $("setForm"), under: $("view-" + backTo), underTitle: t("tab_" + backTo) };
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
     if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: t("tab_calls") };
     return null;
@@ -10644,10 +10676,10 @@ setInterval(() => {
 }, 1000);
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") trResumed();
+  if (document.visibilityState === "visible") { trResumed(); upResumed(); }
 });
 // Back from downloading a translation language: try the lines left again.
-window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); };
+window.__bageoResumed = () => { followSystemTheme(); trResumed(); upResumed(); lastCanBack = null; syncCanBack(); };
 function trResumed() {
   if (detail.trBack && detail.id) {
     detail.trBack = false;
@@ -11439,7 +11471,7 @@ window.__bageoHandleBack = function () {
     summary: { on: true, style: "tray", sound: true, vibrate: false, lock: "system" },
     errand_result: { on: true, style: "banner", sound: true, vibrate: false, lock: "system" },
     ai_question: { on: true, style: "banner", sound: true, vibrate: true, lock: "system" },
-    reminder: { on: true, style: "tray", sound: true, vibrate: false, lock: "system" },
+    reminder: { on: true, style: "banner", sound: true, vibrate: false, lock: "system" },
   };
   const SYS_FLAGS = { channel_blocked: false, channel_pop_blocked: false, channel_sound_off: false };
 
@@ -11447,7 +11479,6 @@ window.__bageoHandleBack = function () {
     events: {},
     live_translate: "auto",
     ring_preview_on: false,
-    ring_preview_secs: 6,
     can_overlay: true,
     can_promote: true,
     can_full_screen_intent: true,
@@ -11490,6 +11521,7 @@ window.__bageoHandleBack = function () {
     const supported = hasNotifyBridge();
     root.hidden = !supported;
     $("nsetAdvPhone").hidden = !supported;
+    $("nsetErrandBox").hidden = !supported;
     $("nsetPersistWrap").hidden = !supported;
     // "Phone alerts" had its own switch for the summary notification: the same setting as
     // the "Call summary" row here, so only this one is shown.
@@ -11663,17 +11695,6 @@ window.__bageoHandleBack = function () {
     $("nsetPermLater").hidden = !d.later;
   }
 
-  function fillRingSecsSelect() {
-    const sel = $("nsetRingSecs");
-    if (!sel) return;
-    clear(sel);
-    for (let s = 3; s <= 8; s++) {
-      sel.append(h("option", { value: String(s), text: fmtUnit(s, "second") }));
-    }
-    const cur = Math.min(8, Math.max(3, Number(nset.ring_preview_secs) || 6));
-    sel.value = String(cur);
-  }
-
   function fillList(id, keys) {
     const box = clear($(id));
     box.classList.toggle("nset-off", nsetOff());
@@ -11684,19 +11705,19 @@ window.__bageoHandleBack = function () {
     if ($("nsetRoot").hidden) return;
     // A rebuilt row keeps the focus it had (a switch just flipped, a row just opened).
     const was = document.activeElement && document.activeElement.dataset ? document.activeElement : null;
-    const keep = was && was.dataset.ev ? { ev: was.dataset.ev, part: was.dataset.part } : null;
+    const keepIn = was && was.dataset.ev ? was.closest(".bgroup") : null;
+    const keep = keepIn && keepIn.id ? { box: keepIn.id, ev: was.dataset.ev, part: was.dataset.part } : null;
     renderPermBanner();
     $("nsetRingOn").checked = !!nset.ring_preview_on;
-    $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
-    fillRingSecsSelect();
     fillList("nsetCallsTop", URGENT_EVENTS);
     fillList("nsetCallsRest", IN_CALL_EVENTS);
     fillList("nsetOtherList", AFTER_EVENTS);
+    fillList("nsetErrandList", ["ai_question", "errand_result"]);
     $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
     applyNotifOff();
     if (keep && !($("nsetDlg") && $("nsetDlg").open)) {
-      const el = document.querySelector('#nsetRoot [data-ev="' + keep.ev + '"][data-part="' + keep.part + '"]');
+      const el = document.querySelector('#' + keep.box + ' [data-ev="' + keep.ev + '"][data-part="' + keep.part + '"]');
       if (el && el !== was) { try { el.focus({ preventScroll: true }); } catch (_) {} }
     }
     if (typeof renderSetMenuSummaries === "function") renderSetMenuSummaries();
@@ -11838,9 +11859,6 @@ window.__bageoHandleBack = function () {
 
   $("nsetRingOn").addEventListener("change", (e) => {
     nsetWrite("ring_preview", "on", e.target.checked ? "true" : "false");
-  });
-  $("nsetRingSecs").addEventListener("change", (e) => {
-    nsetWrite("ring_preview", "secs", e.target.value);
   });
   $("nsetLiveTr").addEventListener("change", (e) => {
     nsetWrite("live", "translate", e.target.value === "off" ? "off" : "auto");

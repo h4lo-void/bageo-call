@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "あなたの言語と違う場合だけ表示します。",
     "m_nset_live_tr_auto": "自動",
     "m_nset_ring_preview": "着信中に全画面プレビュー",
-    "m_nset_ring_secs": "プレビュー秒数",
+    "m_ring_preview_h": "3 秒以上鳴ります。",
     "m_nset_perm_overlay_t": "フローティング表示を許可",
     "m_nset_perm_overlay_d": "許可すると上部に小さなカードを表示します。未許可時はバナーになります。",
     "m_nset_perm_promo_t": "上部ライブ表示を許可",

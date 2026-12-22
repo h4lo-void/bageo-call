@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "Affiché seulement si la langue diffère de la vôtre.",
     "m_nset_live_tr_auto": "Automatique",
     "m_nset_ring_preview": "Aperçu plein écran à la sonnerie",
-    "m_nset_ring_secs": "Durée d'aperçu",
+    "m_ring_preview_h": "Sonne au moins 3 secondes.",
     "m_nset_perm_overlay_t": "Activer la fenêtre flottante",
     "m_nset_perm_overlay_d": "Affiche une petite carte en haut ; sinon utilise des bannières.",
     "m_nset_perm_promo_t": "Activer l'affichage en direct",

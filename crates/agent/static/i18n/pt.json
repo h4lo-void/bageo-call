@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "Aparece só quando o idioma for diferente do seu.",
     "m_nset_live_tr_auto": "Automático",
     "m_nset_ring_preview": "Prévia em tela cheia ao tocar",
-    "m_nset_ring_secs": "Duração da prévia",
+    "m_ring_preview_h": "Toca por pelo menos 3 segundos.",
     "m_nset_perm_overlay_t": "Ativar janela flutuante",
     "m_nset_perm_overlay_d": "Mostra um cartão pequeno no topo; sem permissão usa banners.",
     "m_nset_perm_promo_t": "Ativar exibição ao vivo no topo",

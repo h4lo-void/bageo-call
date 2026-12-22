@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "Solo aparece cuando su idioma es distinto al tuyo.",
     "m_nset_live_tr_auto": "Automático",
     "m_nset_ring_preview": "Vista previa a pantalla completa",
-    "m_nset_ring_secs": "Segundos de vista previa",
+    "m_ring_preview_h": "Suena al menos 3 segundos.",
     "m_nset_perm_overlay_t": "Activa ventana flotante",
     "m_nset_perm_overlay_d": "Muestra una tarjeta pequeña arriba; sin permiso usa banners.",
     "m_nset_perm_promo_t": "Activa avisos superiores en vivo",

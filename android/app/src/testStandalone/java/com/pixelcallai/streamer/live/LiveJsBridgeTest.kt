@@ -119,7 +119,6 @@ class LiveJsBridgeTest {
     fun notify_settings_codec_round_trips_with_notify_settings_store() {
         val kv = MemoryNotifyKv()
         assertTrue(NotifySettingsStore.set(kv, "ring_preview", "on", "true"))
-        assertTrue(NotifySettingsStore.set(kv, "ring_preview", "secs", "99"))
         assertTrue(NotifySettingsStore.set(kv, "scam", "style", "banner"))
         assertTrue(NotifySettingsStore.set(kv, "summary", "sound", "false"))
         assertTrue(NotifySettingsStore.set(kv, "live", "translate", "off"))
@@ -135,7 +134,7 @@ class LiveJsBridgeTest {
         )
         val obj = LiveJson.parse(json) as LiveJson.Obj
         assertTrue((obj.map["ring_preview_on"] as LiveJson.Bool).value)
-        assertEquals("8", (obj.map["ring_preview_secs"] as LiveJson.Num).raw)
+        assertNull(obj.map["ring_preview_secs"])
         assertEquals("off", (obj.map["live_translate"] as LiveJson.Str).value)
         assertNull(obj.map["vendor_island"])
         val events = (obj.map["events"] as LiveJson.Obj).map
@@ -170,7 +169,7 @@ class LiveJsBridgeTest {
     fun notify_settings_keep_every_old_field_and_add_the_diagnostics() {
         val root = encode(d = diag(dnd = true, ringer = "vibrate"))
         for (k in listOf(
-            "events", "live_translate", "ring_preview_on", "ring_preview_secs", "can_overlay", "can_promote",
+            "events", "live_translate", "ring_preview_on", "can_overlay", "can_promote",
             "can_full_screen_intent", "sdk_int", "notif_enabled", "dnd_blocking", "ringer_mode", "daily_sound", "ai_mode",
         )) {
             assertNotNull(k, root[k])

@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "내 언어와 다를 때만 표시합니다.",
     "m_nset_live_tr_auto": "자동",
     "m_nset_ring_preview": "벨이 울릴 때 전체 화면 미리보기",
-    "m_nset_ring_secs": "미리보기 시간",
+    "m_ring_preview_h": "최소 3초 동안 울립니다.",
     "m_nset_perm_overlay_t": "다른 앱 위에 표시 켜기",
     "m_nset_perm_overlay_d": "켜면 상단에 작은 카드가 표시되며, 끄면 배너로 나옵니다.",
     "m_nset_perm_promo_t": "상단 실시간 표시 켜기",

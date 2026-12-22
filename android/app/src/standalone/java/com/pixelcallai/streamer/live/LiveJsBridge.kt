@@ -539,7 +539,6 @@ internal object NotifySettingsCodec {
             "events" to LiveJson.Obj(eventsMap),
             "live_translate" to LiveJson.Str(settings.liveTranslate),
             "ring_preview_on" to LiveJson.Bool(settings.ringPreviewOn),
-            "ring_preview_secs" to LiveJson.Num(LiveFrames.clampRingPreviewSecs(settings.ringPreviewSecs).toString()),
             "can_overlay" to LiveJson.Bool(canOverlay),
             "can_promote" to LiveJson.Bool(canPromote),
             "can_full_screen_intent" to LiveJson.Bool(canFullScreenIntent),

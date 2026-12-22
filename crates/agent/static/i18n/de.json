@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "Erscheint nur bei fremder Sprache.",
     "m_nset_live_tr_auto": "Automatisch",
     "m_nset_ring_preview": "Vollbild-Vorschau beim Klingeln",
-    "m_nset_ring_secs": "Vorschaudauer",
+    "m_ring_preview_h": "Klingelt mindestens 3 Sekunden.",
     "m_nset_perm_overlay_t": "Schwebefenster erlauben",
     "m_nset_perm_overlay_d": "Zeigt oben eine kleine Karte; sonst werden Banner genutzt.",
     "m_nset_perm_promo_t": "Live-Anzeige oben erlauben",

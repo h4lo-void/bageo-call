@@ -1638,7 +1638,7 @@
     "m_nset_live_tr_h": "只在对方说的语言和你的不同时才显示。",
     "m_nset_live_tr_auto": "自动",
     "m_nset_ring_preview": "响铃时全屏预览",
-    "m_nset_ring_secs": "预览响几秒",
+    "m_ring_preview_h": "至少响 3 秒。",
     "m_nset_perm_overlay_t": "开启悬浮窗",
     "m_nset_perm_overlay_d": "开启后可在顶部显示悬浮小卡片，未开启时先用横幅。",
     "m_nset_perm_promo_t": "开启顶部实时显示",
