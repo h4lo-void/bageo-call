@@ -15969,6 +15969,7 @@ mod tests {
             "Sesli mesajınızı aldık, şimdi sizi geri arıyoruz",
             "你好，我們餐廳已經幫您保留位子囉",
             "聽日朝早十一點開門，要唔要幫你留低張枱？",
+            "佢唔喺度，你可以留低口訊俾我。",
             "Kal subah 11 baje khulte hain, sandesh mil gaya.",
         ] {
             assert!(!voicemail_message(human), "false positive voicemail: {human}");
@@ -18975,7 +18976,7 @@ mod moved_words {
         "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
-        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "留低口訊", "留低口信",
+        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "後留低口訊", "後留低口信",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
         // ja
@@ -19013,7 +19014,7 @@ mod moved_words {
         "pesan suara", "kotak suara", "tinggalkan pesan", "setelah nada", "setelah bunyi bip",
         // hi
         "वॉइसमेल", "वॉयसमेल", "संदेश छोड़ें", "अपना संदेश छोड़ें", "बीप के बाद", "टोन के बाद",
-        "beep ke baad", "sandesh chod",
+        "beep ke baad",
         // ar
         "البريد الصوتي", "رسالة صوتية", "اترك رسالة", "اترك رسالتك", "بعد سماع الصافرة", "بعد النغمة", "بعد الصافرة",
         // tr
