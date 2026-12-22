@@ -1,4 +1,4 @@
-![Bageo: your number, answered by AI.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/banner.en.svg)
+![Bageo: your number, answered by AI.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/banner.en.svg)
 
 **An AI phone assistant for the number you already have.** It answers calls, and can place calls for you. You run it yourself: a spare rooted Android phone with your SIM, this container on a computer or NAS that stays on, and your own Gemini key.
 
@@ -15,11 +15,11 @@
 - **Takes appointments.** A caller who wants a time lands under "To do". You accept or decline, and Bageo texts or calls them back. Off by default: set "Appointments" under "Settings" → "Summary & calendar".
 - **Your data stays on your disk.** Recordings, transcripts and settings are plain files in this container's volume. Backups can run on a schedule, and can be encrypted. There is no account with us.
 
-![Live call screen with the transcript](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/en-live-call.webp)
+![Live call screen with the transcript](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/readme/en-live-call.webp)
 
-![A scammer calls and Bageo keeps them talking without giving out any details.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/scene-stall.en.svg)
+![A scammer calls and Bageo keeps them talking without giving out any details.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/scene-stall.en.svg)
 
-![An AI errand: Bageo places the call, and checks with you before it agrees.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/scene-errand.en.svg)
+![An AI errand: Bageo places the call, and checks with you before it agrees.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/scene-errand.en.svg)
 
 ## Why Bageo
 
@@ -32,7 +32,7 @@
 
 ## How it works
 
-![How Bageo works: the caller reaches your spare phone; the phone passes the call audio over Wi-Fi to Bageo, which talks to Gemini Live. Recordings stay on your disk and notifications go to your chat apps.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/how-it-works.en.svg)
+![How Bageo works: the caller reaches your spare phone; the phone passes the call audio over Wi-Fi to Bageo, which talks to Gemini Live. Recordings stay on your disk and notifications go to your chat apps.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/how-it-works.en.svg)
 
 The phone carries the call. Everything else runs in this container.
 
@@ -115,7 +115,7 @@ Everything else is set in the web console. Full list: [Settings reference](https
 | Tag | Meaning |
 |---|---|
 | `latest` | The newest release |
-| `2.7.4` | Exactly this version. Each release is tagged `X.Y.Z` the same way. |
+| `2.7.5` | Exactly this version. Each release is tagged `X.Y.Z` the same way. |
 
 Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h4lo-void/bageo-call`.
 
@@ -132,7 +132,7 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 
 ## 繁體中文
 
-![Bageo：你的門號，由 AI 接聽。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/banner.zh-TW.svg)
+![Bageo：你的門號，由 AI 接聽。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/banner.zh-TW.svg)
 
 **用你原本的門號，讓 AI 接電話，也可以替你打。** 自己架設、開放原始碼：一支已 root、插著你 SIM 卡的備用 Android 手機，這個容器跑在一直開著的電腦或 NAS 上，再加上你自己的 Gemini 金鑰。
 
@@ -145,7 +145,7 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 - **幫你收預約。** 想約時間的來電會進「待處理事項」，由你按「同意」或「不同意」，Bageo 再傳簡訊或回電告訴對方。預設關閉，在「設定」→「摘要與行事曆」的「行程預約」打開。
 - **資料在你的磁碟上。** 沒有帳號。
 
-![通話中的畫面，有逐字稿。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.4/docs/images/readme/zh-TW-live-call.webp)
+![通話中的畫面，有逐字稿。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.5/docs/images/readme/zh-TW-live-call.webp)
 
 這個容器要配電腦連動版模組 `bageo-phone-module-<版本>.zip`（模組 ID `pixelcallai_uplink`，管理器顯示 **Bageo Uplink (for Bageo on a computer)**）。
 
@@ -174,7 +174,7 @@ docker run -d --name bageo-call --restart unless-stopped \
 
 Windows、macOS、Linux 都有 [Releases](https://github.com/h4lo-void/bageo-call/releases) 下載檔。桌機用下載檔比較方便，USB 也能用。容器裡不能用 `bageo.local`，請用主機的 IP。
 
-標籤：`latest` 是最新版，`2.7.4` 是這個版本。每個版本都是 `X.Y.Z`。平台是 `linux/amd64` 和 `linux/arm64`。
+標籤：`latest` 是最新版，`2.7.5` 是這個版本。每個版本都是 `X.Y.Z`。平台是 `linux/amd64` 和 `linux/arm64`。
 
 完整說明：[中文 README](https://github.com/h4lo-void/bageo-call/blob/main/README.zh-TW.md) · [開始使用](https://github.com/h4lo-void/bageo-call/blob/main/docs/zh-TW/GETTING_STARTED.md)
 
