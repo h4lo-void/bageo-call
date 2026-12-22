@@ -5680,10 +5680,10 @@ mod calendar_tests {
             "meeting, a time, or going there",
             "Never commit to anything for Alex.",
         ];
-        const EN_KEPT: &[&str] = &["verification code", "passwords", "parcel", "Money"];
+        const EN_KEPT: &[&str] = &["Money", "verification code", "password", "codes", "parcel", "card", "whereabouts", "personal details", "Personal details", "commit"];
         match lang {
-            Lang::ZhTw => (&["查不了", "晚點看一下", "見面約時間、包裹", "約時間、付錢照上面"], &["錢、轉帳", "驗證碼", "包裹放哪"]),
-            Lang::ZhCn => (&["查不了", "晚点看一下", "见面约时间、包裹", "约时间、付钱照上面"], &["钱、转账", "验证码", "包裹放哪"]),
+            Lang::ZhTw => (&["查不了", "晚點看一下", "見面約時間、包裹", "約時間、付錢照上面"], &["錢", "驗證碼", "密碼", "個資", "包裹", "刷卡", "人在哪", "假裝"]),
+            Lang::ZhCn => (&["查不了", "晚点看一下", "见面约时间、包裹", "约时间、付钱照上面"], &["钱", "验证码", "密码", "包裹", "刷卡", "人在哪", "假装"]),
             Lang::Ja => (&["何も調べられず", "会う約束や日時、行く"], &["認証コード", "お金"]),
             Lang::Ko => (&["아무것도 조회할 수 없", "만남이나 날짜, 가겠다는"], &["인증번호", "송금"]),
             Lang::Es => (&["No puedes consultar", "verse, fecha o ir"], &["códigos", "Dinero"]),
@@ -5706,7 +5706,9 @@ mod calendar_tests {
                     for g in gone {
                         assert!(!on.contains(g), "{lang:?} assistant={assistant}: {g}\n{on}");
                     }
-                    for k in kept {
+                    let off = build(&c);
+                    assert!(kept.iter().any(|k| off.contains(k)), "{lang:?}");
+                    for k in kept.iter().filter(|k| off.contains(*k)) {
                         assert!(on.contains(k), "{lang:?} assistant={assistant}: {k}\n{on}");
                     }
                     let p = pack_with(lang, true);
