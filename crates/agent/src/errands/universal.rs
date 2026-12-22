@@ -818,6 +818,16 @@ fn time_within(t: &str, local: &str, window_end: &str) -> Option<bool> {
     Some(start <= t && t <= end)
 }
 
+/// One time the owner would like best, with a window around it among their
+/// other limits ("7, if not then 6:30 to 8"): the window is the limit.
+fn only_preferred(local: &str, window_end: &str, limits: &[Limit]) -> bool {
+    window_end.trim().is_empty()
+        && limits.iter().any(|l| match &l.kind {
+            LimitRule::Time { local: from, window_end: to, .. } if !to.trim().is_empty() => time_within(local, from, to) == Some(true),
+            _ => false,
+        })
+}
+
 /// The program's check of an offer against the brief (plan §4.3, §9.2
 /// L01–L17, §9.5). Every rule must pass for [ProposalVerdict::Allow].
 pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
@@ -873,7 +883,7 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
     }
     for l in &brief.limits {
         if let LimitRule::Time { local, window_end, .. } = &l.kind {
-            if local.trim().is_empty() {
+            if local.trim().is_empty() || only_preferred(local, window_end, &brief.limits) {
                 continue;
             }
             if p.time_local.trim().is_empty() {
@@ -3383,6 +3393,24 @@ mod tests {
         // The model's 21:00 is not in the words.
         let b = brief("Reserva a las 20 h", "a las 20 h", "21:00", "");
         assert!(matches!(offer(&b, "21:00"), ProposalVerdict::AskOwner(_)) && b.outbound_context().task.contains("a las 20 h"), "{b:?}");
+    }
+
+    /// "7, if not then 6:30 to 8": the model gives both; a time in the window
+    /// is fine, one outside is the owner's, and one time alone stays exact.
+    #[test]
+    fn a_preferred_time_does_not_close_the_window_around_it() {
+        let time = |local: &str, end: &str| Limit { id: local.into(), kind: LimitRule::Time { local: local.into(), tz: String::new(), window_end: end.into() }, source: "7".into() };
+        let brief = |limits: Vec<Limit>| UniversalBrief { revision: 1, task: "訂位".into(), allowed_actions: vec!["訂位".into()], limits, ..Default::default() };
+        let ok = |b: &UniversalBrief, at: &str| {
+            let args = json!({"action": "訂位", "time_local": at, "clarifying_with_callee": false});
+            matches!(evaluate_proposal(b, &Proposal::from_tool_args(&args, "p", 1, 1)), ProposalVerdict::Allow { .. })
+        };
+        let both = brief(vec![time("19:00", ""), time("18:30", "20:00")]);
+        assert!(ok(&both, "2026-12-23T19:30") && ok(&both, "2026-12-23T19:00") && !ok(&both, "2026-12-23T20:30"));
+        let one = brief(vec![time("19:00", "")]);
+        assert!(ok(&one, "2026-12-23T19:00") && !ok(&one, "2026-12-23T19:30"));
+        let apart = brief(vec![time("12:00", ""), time("18:30", "20:00")]);
+        assert!(!ok(&apart, "2026-12-23T19:30"), "a time outside the window is a limit of its own");
     }
 
     /// An amount mark the model wrote wrong (`{6000}`, `{USD 60.00}`) is

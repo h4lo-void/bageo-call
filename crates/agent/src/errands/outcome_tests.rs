@@ -1078,4 +1078,14 @@ fn check_proposal_tool_helpers() {
     let out = check_proposal_response("call-a", &v).to_string();
     assert!(out.contains("ask_owner") && out.contains(CHECK_PROPOSAL), "{out}");
     assert!(!out.chars().any(|c| c.is_ascii_digit()), "{out}");
+    // The call picks the action as the owner's words name it, whatever language it is in.
+    let mut setup = json!({"setup": {"tools": universal_tool_declarations(true, false)}});
+    let plain = setup.clone();
+    name_allowed_actions(&mut setup, &[]);
+    assert_eq!(setup, plain, "nothing allowed: as before");
+    name_allowed_actions(&mut setup, &["訂禮盒".to_string()]);
+    let fns = setup["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
+    let check = fns.iter().find(|f| f["name"] == CHECK_PROPOSAL).unwrap();
+    assert_eq!(check["parameters"]["properties"]["action"]["enum"], json!(["訂禮盒", "something else"]));
+    assert!(fns.iter().filter(|f| f["name"] != CHECK_PROPOSAL).all(|f| !f.to_string().contains("訂禮盒")));
 }

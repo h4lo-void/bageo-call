@@ -4920,6 +4920,24 @@ pub fn universal_tool_declarations(explicit_blocking: bool, as_owner: bool) -> V
     decl
 }
 
+/// Holds `check_proposal`'s `action` in a Live `setup` to the owner's allowed
+/// actions as they are written: on a call in another language the model put
+/// them in its own words, and the program found none of them allowed.
+pub fn name_allowed_actions(setup: &mut Value, actions: &[String]) {
+    if actions.is_empty() {
+        return;
+    }
+    let mut names: Vec<&str> = actions.iter().map(String::as_str).collect();
+    names.push(OTHER_ACTION);
+    let Some(fns) = setup.pointer_mut("/setup/tools/0/functionDeclarations").and_then(Value::as_array_mut) else { return };
+    for f in fns.iter_mut().filter(|f| f["name"] == CHECK_PROPOSAL) {
+        f["parameters"]["properties"]["action"]["enum"] = json!(names);
+    }
+}
+
+/// Anything the owner did not allow, in [name_allowed_actions].
+const OTHER_ACTION: &str = "something else";
+
 /// The answer to one `check_proposal` call: the next step only, never the
 /// owner's limit ([universal::ProposalVerdict::to_live_json]).
 pub fn check_proposal_response(id: &str, verdict: &universal::ProposalVerdict) -> Value {

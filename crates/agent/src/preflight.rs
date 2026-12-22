@@ -2574,10 +2574,9 @@ pub fn universal_brief(
 /// How long the read of the owner's terms may take where the owner does not
 /// wait on a card already (a create, a chat's card).
 pub const TERMS_WAIT: Duration = Duration::from_secs(7);
-/// How long one try of it may take, and the pause before the next: a busy
-/// model (503) or a slow one is asked again, the second time another model.
-const TERMS_TRY: Duration = Duration::from_secs(3);
-const TERMS_PAUSE: Duration = Duration::from_millis(300);
+/// A busy (503) or slow model is not waited out: every such pause another one
+/// is asked beside it, and the first answer counts.
+const TERMS_PAUSE: Duration = Duration::from_millis(1500);
 const TERMS_MODELS: [&str; 3] = [MODEL, crate::summary::GEMINI_SUMMARY_MODEL, MODEL];
 /// How long a read of the owner's terms is kept for the same words.
 const TERMS_KEEP: Duration = Duration::from_secs(30 * 60);
@@ -2613,20 +2612,22 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         return universal::unread_terms(&masked);
     }
     let terms = {
+        let masked_words = masked.as_str();
         let asked = async {
+            use futures_util::StreamExt;
+            let mut tries: futures_util::stream::FuturesUnordered<_> = TERMS_MODELS
+                .iter()
+                .zip(0u32..)
+                .map(|(model, i)| async move {
+                    tokio::time::sleep(TERMS_PAUSE * i).await;
+                    crate::gemini_live::key_ring::with_keys(keys, "terms", |k| async move { ask_terms(http, base, model, &k, masked_words).await }).await
+                })
+                .collect();
             let mut last = anyhow::anyhow!("not asked");
-            for (i, model) in TERMS_MODELS.iter().enumerate() {
-                if i > 0 {
-                    tokio::time::sleep(TERMS_PAUSE).await;
-                }
-                let one = crate::gemini_live::key_ring::with_keys(keys, "terms", |k| {
-                    let masked = masked.as_str();
-                    async move { ask_terms(http, base, model, &k, masked).await }
-                });
-                match tokio::time::timeout(TERMS_TRY, one).await {
-                    Ok(Ok(text)) => return Ok(text),
-                    Ok(Err(e)) => last = e,
-                    Err(_) => last = anyhow::anyhow!("one try too slow"),
+            while let Some(answer) = tries.next().await {
+                match answer {
+                    Ok(text) => return Ok(text),
+                    Err(e) => last = e,
                 }
             }
             Err(last)

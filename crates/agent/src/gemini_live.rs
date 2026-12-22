@@ -6323,6 +6323,9 @@ pub async fn run_session(
         }
         if errand.is_some() {
             with_errand_tools_set(&mut setup, explicit_blocking, errand_as_owner, non_blocking, errand_items.as_ref(), errand_brief.is_some());
+            if let Some(b) = &errand_brief {
+                crate::errands::name_allowed_actions(&mut setup, &b.outbound_context().allowed_actions);
+            }
         }
         setup
     };
