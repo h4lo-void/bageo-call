@@ -2571,6 +2571,133 @@ pub fn universal_brief(
     b
 }
 
+/// How long the read of the owner's terms may take where the owner does not
+/// wait on a card already (a create, a chat's card).
+pub const TERMS_WAIT: Duration = Duration::from_secs(7);
+/// A busy (503) or slow model is not waited out: every such pause another one
+/// is asked beside it, and the first answer counts.
+const TERMS_PAUSE: Duration = Duration::from_millis(1500);
+const TERMS_MODELS: [&str; 3] = [MODEL, crate::summary::GEMINI_SUMMARY_MODEL, MODEL];
+/// How long a read of the owner's terms is kept for the same words.
+const TERMS_KEEP: Duration = Duration::from_secs(30 * 60);
+const TERMS_KEPT_MAX: usize = 128;
+
+type KeptTerms = std::sync::Mutex<Vec<(Instant, String, crate::errands::universal::Terms)>>;
+
+fn kept_terms() -> &'static KeptTerms {
+    static KEPT: std::sync::OnceLock<KeptTerms> = std::sync::OnceLock::new();
+    KEPT.get_or_init(Default::default)
+}
+
+/// The owner's terms in their words `task` (masked here, as in
+/// [universal_brief]) before a universal errand dials (§4.2): one read by the
+/// text model with the Gemini keys in turn, within `limit`, checked by the
+/// program ([crate::errands::universal::parse_terms]). No key, no answer, a
+/// late or unreadable one: [crate::errands::universal::unread_terms], never
+/// "no limit". `country` (ISO 3166) is where the call goes out or to, for
+/// a currency the words leave open. A recent read for the same task and country
+/// can be reused when the owner confirms their card.
+pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &str, country: &str, limit: Duration) -> crate::errands::universal::Terms {
+    use crate::errands::universal;
+    let masked = redact_for_model(task.trim());
+    let key = format!("{}\n{}\n{}", base.trim_end_matches('/'), country.trim().to_ascii_uppercase(), masked);
+    {
+        let mut kept = kept_terms().lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|(at, _, _)| at.elapsed() < TERMS_KEEP);
+        if let Some((_, _, t)) = kept.iter().find(|(_, k, _)| *k == key) {
+            return t.clone();
+        }
+    }
+    if keys.iter().all(|k| k.trim().is_empty()) {
+        return universal::unread_terms(&masked);
+    }
+    let terms = {
+        let masked_words = masked.as_str();
+        let asked = async {
+            use futures_util::StreamExt;
+            let mut tries: futures_util::stream::FuturesUnordered<_> = TERMS_MODELS
+                .iter()
+                .zip(0u32..)
+                .map(|(model, i)| async move {
+                    tokio::time::sleep(TERMS_PAUSE * i).await;
+                    crate::gemini_live::key_ring::with_keys(keys, "terms", |k| async move { ask_terms(http, base, model, &k, masked_words).await }).await
+                })
+                .collect();
+            let mut last = anyhow::anyhow!("not asked");
+            while let Some(answer) = tries.next().await {
+                match answer {
+                    Ok(text) => return Ok(text),
+                    Err(e) => last = e,
+                }
+            }
+            Err(last)
+        };
+        match tokio::time::timeout(limit, asked).await {
+            Ok(Ok(text)) => universal::parse_terms(&text, &masked, country),
+            Ok(Err(e)) => {
+                tracing::warn!("owner's terms not read: {e:#}");
+                return universal::unread_terms(&masked);
+            }
+            Err(_) => {
+                tracing::warn!("owner's terms not read: too slow");
+                return universal::unread_terms(&masked);
+            }
+        }
+    };
+    let mut kept = kept_terms().lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() >= TERMS_KEPT_MAX {
+        kept.remove(0);
+    }
+    kept.push((Instant::now(), key, terms.clone()));
+    terms
+}
+
+/// One key's answer text to the read of the owner's terms; `Err` carries the
+/// status so a key at its limit or refused moves on.
+async fn ask_terms(http: &Client, base: &str, model: &str, key: &str, masked: &str) -> anyhow::Result<String> {
+    use crate::errands::universal;
+    let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
+    let body = json!({
+        "systemInstruction": {"parts": [{"text": universal::terms_system()}]},
+        "contents": [{"role": "user", "parts": [{"text": universal::terms_input(masked)}]}],
+        "generationConfig": {
+            "temperature": 0,
+            "maxOutputTokens": 800,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingLevel": "minimal"}
+        }
+    });
+    let resp = http
+        .post(&url)
+        .header("x-goog-api-key", key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("terms request: {}", e.without_url()))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| anyhow::anyhow!("terms answer: {}", e.without_url()))?;
+    if !status.is_success() {
+        // Keep the existing key rotation signals without logging the model body.
+        let reason = match crate::voice_preview::ai_fail_kind(&text) {
+            crate::voice_preview::AiFailKind::Quota => "quota",
+            crate::voice_preview::AiFailKind::Key => "api_key_invalid",
+            crate::voice_preview::AiFailKind::Other => "",
+        };
+        anyhow::bail!("terms model status {} {reason}", status.as_u16());
+    }
+    let v: Value = serde_json::from_str(text.trim()).map_err(|_| anyhow::anyhow!("terms answer is not JSON"))?;
+    Ok(v.pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<String>()
+        })
+        .unwrap_or_default())
+}
+
 /// What a universal errand still needs from the owner before the dial, at
 /// most once (plan §10.4 P3, P4, P8; §10.7 #2): a booking, an order, an
 /// appointment or a change needs a number to call back and a name, unless

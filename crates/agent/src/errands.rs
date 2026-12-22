@@ -4920,6 +4920,24 @@ pub fn universal_tool_declarations(explicit_blocking: bool, as_owner: bool) -> V
     decl
 }
 
+/// Holds `check_proposal`'s `action` in a Live `setup` to the owner's allowed
+/// actions as they are written: on a call in another language the model put
+/// them in its own words, and the program found none of them allowed.
+pub fn name_allowed_actions(setup: &mut Value, actions: &[String]) {
+    if actions.is_empty() {
+        return;
+    }
+    let mut names: Vec<&str> = actions.iter().map(String::as_str).collect();
+    names.push(OTHER_ACTION);
+    let Some(fns) = setup.pointer_mut("/setup/tools/0/functionDeclarations").and_then(Value::as_array_mut) else { return };
+    for f in fns.iter_mut().filter(|f| f["name"] == CHECK_PROPOSAL) {
+        f["parameters"]["properties"]["action"]["enum"] = json!(names);
+    }
+}
+
+/// Anything the owner did not allow, in [name_allowed_actions].
+const OTHER_ACTION: &str = "something else";
+
 /// The answer to one `check_proposal` call: the next step only, never the
 /// owner's limit ([universal::ProposalVerdict::to_live_json]).
 pub fn check_proposal_response(id: &str, verdict: &universal::ProposalVerdict) -> Value {
@@ -5922,7 +5940,13 @@ fn universal_script(env: &Env<'_>, e: &Errand, b: &universal::UniversalBrief, la
     s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
+    } else {
+        s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
     }
+    if universal::price_unknown(&b) {
+        s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
+    }
+    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
     let home = home_region(env.rt);
     let clock = CallClock::for_number(&e.number, call_habits(sim, &home));
     s.push('\n');
@@ -7705,6 +7729,12 @@ fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// The waits before each round of asking for a result while the service is busy.
+#[cfg(not(test))]
+const RESULT_PAUSES: [Duration; 4] = [Duration::ZERO, Duration::from_secs(4), Duration::from_secs(12), Duration::from_secs(30)];
+#[cfg(test)]
+const RESULT_PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_millis(20), Duration::from_millis(20)];
+
 /// The result of a call on a universal brief (plan of 2026-12-21 §4.4,
 /// §10.5): one request with the whole brief and the call, checked by the
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
@@ -7728,26 +7758,41 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
     let ctx = universal::VerifyCtx { brief: b, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
     let mut tries = 0;
-    'models: for model in &endpoint.models {
-        loop {
-            if tries >= 2 {
-                break 'models;
-            }
-            tries += 1;
-            match crate::summary::chat_reply_at(cb.http, &endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
-                Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
-                Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
-                    Ok(v) => {
-                        info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
-                        return (v.outcome, v.effects);
+    // The call is over: a busy service is waited for, not given up on.
+    for pause in RESULT_PAUSES {
+        tokio::time::sleep(pause).await;
+        let mut busy = false;
+        'models: for model in &endpoint.models {
+            loop {
+                if tries >= 2 {
+                    break 'models;
+                }
+                tries += 1;
+                match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
+                    Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
+                    Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
+                        Ok(v) => {
+                            info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
+                            return (v.outcome, v.effects);
+                        }
+                        Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
+                    },
+                    Err(err) => {
+                        warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                        busy |= crate::summary::is_busy(&err);
+                        tries -= 1; // no answer to count
+                        continue 'models;
                     }
-                    Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
-                },
-                Err(err) => {
-                    warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                }
+                // The second try goes to the next model when there is one.
+                if endpoint.models.last().is_some_and(|m| m != model) {
                     continue 'models;
                 }
             }
+        }
+        // One answer that did not read, and no other model to ask: the same one once more.
+        if tries >= 2 || !(busy || tries == 1) {
+            break;
         }
     }
     unreadable()
@@ -8871,10 +8916,39 @@ fn request_brief(body: &Value) -> Result<Option<universal::UniversalBrief>, Refu
 /// ([crate::preflight::universal_brief]), the task in the call's opening language.
 async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str, number: &str, sim: &str, answers: &BTreeMap<String, String>) -> universal::UniversalBrief {
     let contact = env.rt.errand_contact_for(sim);
+    let given_limits = !base.limits.is_empty();
+    let clear_public_task = base.public_task.trim().is_empty();
+    let card_task = base.task.clone();
     let mut b = crate::preflight::universal_brief(task, Some(base), &contact, &env.rt.owner_name, answers);
+    let reviewed = !card_task.is_empty() && b.task == card_task;
+    if reviewed && clear_public_task {
+        b.public_task.clear();
+        b.public_task_call_lang.clear();
+    }
+    let public_given = reviewed || !clear_public_task;
+    // The owner's terms, read before the dial on every way an errand is made
+    // (the console, the phone's page, a chat's card, MCP and the API): the
+    // card's read again when the owner saw one, else one read now.
+    if !given_limits {
+        let country = terms_country(sim, number, &home_region(env.rt));
+        let terms =
+            crate::preflight::universal_terms(env.http, &crate::preflight::model_base(), &env.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
+        universal::apply_terms(&mut b, &terms, reviewed, public_given);
+    }
     let (speaks, _) = script_plan(number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
     put_in_call_lang(env, &mut b, speaks.lang).await;
     b
+}
+
+/// The country whose currency an amount the owner left open is in: the SIM's
+/// the call goes out on, else the number's (ISO 3166, upper case; empty: none).
+fn terms_country(sim: &str, number: &str, home: &str) -> String {
+    let sim = sim.trim();
+    if sim.len() == 2 {
+        return sim.to_ascii_uppercase();
+    }
+    let home = Some(home.trim()).filter(|h| !h.is_empty());
+    crate::phone_region::errand_destination(number, home).map(|d| d.country.to_ascii_uppercase()).unwrap_or_default()
 }
 
 /// How long the task's words may take to be put into the call's language.
@@ -9816,10 +9890,15 @@ pub async fn now_of(state: &CallsState) -> Now {
 /// 2026-12-21 §5.2): made ready the console's way
 /// ([crate::preflight::universal_brief]) on the contact set for the SIM the
 /// number goes out on, and put in the create `body`. No kind of call is read.
-/// The words are masked: an MCP request carries no private value.
-pub fn universal_body(now: &Now, number: &str, task: &str, body: &mut Value) -> universal::UniversalBrief {
+/// The words are masked: an MCP request carries no private value. The
+/// owner's terms are read once (the text model at `base`), so the card names
+/// what the AI may really do and the create reads them no second time.
+pub async fn universal_body(now: &Now, http: &Client, base: &str, number: &str, task: &str, body: &mut Value) -> universal::UniversalBrief {
     let sim = pick_phone(&now.phones, number, "", &home_region(&now.rt)).map(|p| p.country).unwrap_or_default();
-    let b = crate::preflight::universal_brief(task, None, &now.rt.errand_contact_for(&sim), &now.rt.owner_name, &BTreeMap::new());
+    let mut b = crate::preflight::universal_brief(task, None, &now.rt.errand_contact_for(&sim), &now.rt.owner_name, &BTreeMap::new());
+    let country = terms_country(&sim, number, &home_region(&now.rt));
+    let terms = crate::preflight::universal_terms(http, base, &now.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
+    universal::apply_terms(&mut b, &terms, false, false);
     body["brief"] = serde_json::to_value(&b).unwrap_or(Value::Null);
     b
 }
@@ -10148,37 +10227,60 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         Err(r) => return bad(r.code),
     };
     let universal_asked = base.is_some();
+    let given_limits = base.as_ref().is_some_and(|b| !b.limits.is_empty());
+    let public_given = base.as_ref().is_some_and(|b| !b.public_task.trim().is_empty());
     let sim = pick_phone(&now_of(&state).await.phones, &number, "", &home_region(&rt)).map(|p| p.country).unwrap_or_default();
-    let brief = crate::preflight::universal_brief(&task, base, &rt.errand_contact_for(&sim), &rt.owner_name, &BTreeMap::new());
-    let (v, guess) = match forced {
-        PreflightForce::Spec(id) => {
-            let v = crate::preflight::check_keys_with(
-                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
-            )
-            .await;
-            (v, checklist::KindGuess { spec: Some(id), sure: true })
+    let mut brief = crate::preflight::universal_brief(&task, base, &rt.errand_contact_for(&sim), &rt.owner_name, &BTreeMap::new());
+    // The owner's terms are read beside the other looks, not after them: the
+    // card waits for no extra round.
+    let country = terms_country(&sim, &number, &home_region(&rt));
+    let terms_model = crate::preflight::model_base();
+    let terms = async {
+        if given_limits {
+            None
+        } else {
+            Some(crate::preflight::universal_terms(&state.http, &terms_model, &keys, &task, &country, crate::preflight::TERMS_WAIT).await)
         }
-        PreflightForce::Old => {
-            let v = crate::preflight::check_keys_with(
-                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
-            )
-            .await;
-            (v, checklist::KindGuess { spec: None, sure: false })
-        }
-        PreflightForce::Guess => {
-            let model = crate::preflight::model_base();
-            let (v, read) = tokio::join!(
-                crate::preflight::check_keys_with(&state.http, &model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
-                checklist::kind_alongside(&state.http, &model, &keys, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
-            );
-            match read {
-                // A universal errand goes on without a kind (no card).
-                checklist::KindRead::Unreachable if universal_asked => (v, checklist::KindGuess { spec: None, sure: false }),
-                checklist::KindRead::Unreachable => return bad("model_unreachable"),
-                checklist::KindRead::Guess(guess) => (v, guess),
+    };
+    let looks = async {
+        match forced {
+            PreflightForce::Spec(id) => {
+                let v = crate::preflight::check_keys_with(
+                    &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+                )
+                .await;
+                Ok((v, checklist::KindGuess { spec: Some(id), sure: true }))
+            }
+            PreflightForce::Old => {
+                let v = crate::preflight::check_keys_with(
+                    &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+                )
+                .await;
+                Ok((v, checklist::KindGuess { spec: None, sure: false }))
+            }
+            PreflightForce::Guess => {
+                let model = crate::preflight::model_base();
+                let (v, read) = tokio::join!(
+                    crate::preflight::check_keys_with(&state.http, &model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
+                    checklist::kind_alongside(&state.http, &model, &keys, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
+                );
+                match read {
+                    // A universal errand goes on without a kind (no card).
+                    checklist::KindRead::Unreachable if universal_asked => Ok((v, checklist::KindGuess { spec: None, sure: false })),
+                    checklist::KindRead::Unreachable => Err("model_unreachable"),
+                    checklist::KindRead::Guess(guess) => Ok((v, guess)),
+                }
             }
         }
     };
+    let (looked, terms) = tokio::join!(looks, terms);
+    let (v, guess) = match looked {
+        Ok(found) => found,
+        Err(code) => return bad(code),
+    };
+    if let Some(terms) = terms {
+        universal::apply_terms(&mut brief, &terms, false, public_given);
+    }
     // The contact set for the SIM is never asked again; what a booking or a
     // message still needs is asked once (plan §10.4 P3, P4, P8).
     let keys_asked = crate::preflight::with_universal_gaps(&v.missing, &task, &brief);
@@ -10239,6 +10341,9 @@ mod role_tests;
 
 #[cfg(test)]
 mod outcome_tests;
+
+#[cfg(test)]
+pub(crate) mod terms_tests;
 
 #[cfg(test)]
 mod tests {
@@ -15860,6 +15965,11 @@ mod tests {
             "Vui lòng để lại lời nhắn sau tiếng bíp.",
             "Silakan tinggalkan pesan suara setelah nada bip.",
             "कृपया बीप के बाद अपना संदेश छोड़ें।",
+            // As the speech-to-text wrote them on simulated calls (2026-12-22).
+            "Hum roz subah 11:00 baje se raat 9:00 baje tak khulte hain. Kripya beep ke baad apna sandesh chodein.",
+            "您好，我們現在已經打烊了。請在聽到提示音後留言。",
+            "您好。我們現在已經打烊了。請在聽到嗶一聲後留言。",
+            "你好,我們現在已經休息。請在嗶一聲之後留低口訊。",
             "يرجى ترك رسالة بعد سماع الصافرة في البريد الصوتي.",
             "Aradığınız kişiye şu anda ulaşılamıyor, lütfen sinyal sesinden sonra mesajınızı bırakın.",
             "İYİ GÜNLER, SİNYAL SESİNDEN SONRA MESAJINIZI BIRAKIN.",
@@ -15878,6 +15988,9 @@ mod tests {
             "Merhaba, hastane sekreterliği, size nasıl yardımcı olabilirim?",
             "Sesli mesajınızı aldık, şimdi sizi geri arıyoruz",
             "你好，我們餐廳已經幫您保留位子囉",
+            "聽日朝早十一點開門，要唔要幫你留低張枱？",
+            "佢唔喺度，你可以留低口訊俾我。",
+            "Kal subah 11 baje khulte hain, sandesh mil gaya.",
         ] {
             assert!(!voicemail_message(human), "false positive voicemail: {human}");
         }
@@ -18883,6 +18996,7 @@ mod moved_words {
         "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
+        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "嗶一聲", "哔一声", "後留低口訊", "後留低口信",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
         // ja
@@ -18920,6 +19034,7 @@ mod moved_words {
         "pesan suara", "kotak suara", "tinggalkan pesan", "setelah nada", "setelah bunyi bip",
         // hi
         "वॉइसमेल", "वॉयसमेल", "संदेश छोड़ें", "अपना संदेश छोड़ें", "बीप के बाद", "टोन के बाद",
+        "beep ke baad",
         // ar
         "البريد الصوتي", "رسالة صوتية", "اترك رسالة", "اترك رسالتك", "بعد سماع الصافرة", "بعد النغمة", "بعد الصافرة",
         // tr

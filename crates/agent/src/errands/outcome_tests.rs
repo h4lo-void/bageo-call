@@ -805,10 +805,18 @@ async fn ended_universal(brief: universal::UniversalBrief, reply: Value, dialogu
 
 /// [ended_universal]; `vm_silent`: a recording answered and no message was left.
 async fn ended_universal_on(brief: universal::UniversalBrief, reply: Value, dialogue: &str, vm_silent: bool) -> (Outcome, Vec<String>, Errand) {
-    let mut rig = Rig::new();
     let seen = Arc::new(StdMutex::new(Vec::new()));
     let replies = Replies { summary: reply, review: r#"{"result": "done"}"#.into(), review_after: Duration::ZERO, review_finish: "stop" };
-    rig.eff.summary_api_base = stand_in(replies, seen.clone()).await;
+    let base = stand_in(replies, seen.clone()).await;
+    let (r, e) = ended_universal_at(brief, base, dialogue, vm_silent).await;
+    let bodies = seen.lock().unwrap().clone();
+    (r, bodies, e)
+}
+
+/// [ended_universal_on] with the summary service at `base`.
+async fn ended_universal_at(brief: universal::UniversalBrief, base: String, dialogue: &str, vm_silent: bool) -> (Outcome, Errand) {
+    let mut rig = Rig::new();
+    rig.eff.summary_api_base = base;
     rig.eff.summary_api_key = "stand-in".into();
     rig.eff.summary_model = "stand-in-model".into();
     rig.store.insert(Errand {
@@ -830,8 +838,7 @@ async fn ended_universal_on(brief: universal::UniversalBrief, reply: Value, dial
     assert_eq!(after_call(&env.cb(), &rig.store, "ue", "rec-ue", dialogue, "", true).await, None);
     let e = rig.store.get("ue").expect("the errand");
     let r = e.result.clone().expect("a result");
-    let bodies = seen.lock().unwrap().clone();
-    (r, bodies, e)
+    (r, e)
 }
 
 /// §4.4, §9.3 R01: one request with the whole brief (the limit and its
@@ -880,6 +887,19 @@ async fn universal_errand_unreadable_twice_is_the_owners() {
     assert!(!r.summary.is_empty() && r.event.is_none());
     assert_eq!(e.status, DONE, "not queued for another try");
     assert!(!e.redial, "no rule dials it again");
+}
+
+/// The service is overloaded (503) when the call ends: it is waited for and
+/// asked again, the result is not given up on.
+#[tokio::test]
+async fn universal_errand_waits_for_a_busy_service() {
+    let brief = universal::UniversalBrief { revision: 1, task: "問幾點開門".into(), ..Default::default() };
+    let call = "對方：Museo, buenos días.\n接聽：¿A qué hora abren mañana?\n對方：Abrimos a las diez.";
+    let reply = json!({"outcome": "done", "summary": "明天十點開門", "confirmed": {"line": 3, "quote": "Abrimos a las diez"}});
+    let payload = json!({"choices": [{"message": {"content": reply.to_string()}, "finish_reason": "stop"}]});
+    let base = format!("{}/v1", super::terms_tests::busy_then(2, payload).await);
+    let (r, _) = ended_universal_at(brief, base, call, false).await;
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("done", ""), "{r:?}");
 }
 
 /// A recording answered and no message was left, but the result could not
@@ -1058,4 +1078,14 @@ fn check_proposal_tool_helpers() {
     let out = check_proposal_response("call-a", &v).to_string();
     assert!(out.contains("ask_owner") && out.contains(CHECK_PROPOSAL), "{out}");
     assert!(!out.chars().any(|c| c.is_ascii_digit()), "{out}");
+    // The call picks the action as the owner's words name it, whatever language it is in.
+    let mut setup = json!({"setup": {"tools": universal_tool_declarations(true, false)}});
+    let plain = setup.clone();
+    name_allowed_actions(&mut setup, &[]);
+    assert_eq!(setup, plain, "nothing allowed: as before");
+    name_allowed_actions(&mut setup, &["訂禮盒".to_string()]);
+    let fns = setup["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
+    let check = fns.iter().find(|f| f["name"] == CHECK_PROPOSAL).unwrap();
+    assert_eq!(check["parameters"]["properties"]["action"]["enum"], json!(["訂禮盒", "something else"]));
+    assert!(fns.iter().filter(|f| f["name"] != CHECK_PROPOSAL).all(|f| !f.to_string().contains("訂禮盒")));
 }
