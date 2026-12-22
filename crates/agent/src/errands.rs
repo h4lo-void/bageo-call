@@ -316,6 +316,10 @@ pub struct Errand {
     /// Earlier call records whose one-time values were discarded on upgrade.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub legacy_private_records: Vec<String>,
+    /// Details the owner gave an errand saved before briefs, kept until its
+    /// next dial puts them into one (the keys of [crate::preflight::KEYS]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, String>,
     /// `assistant` (the owner's assistant calls) or `owner` (as the owner).
     pub identity: String,
     /// The phone that dials it.
@@ -2155,6 +2159,10 @@ fn drop_saved_checklist(row: &mut Value) {
     let Some(obj) = row.as_object_mut() else { return };
     let old = obj.remove("checklist").filter(|v| !v.is_null());
     let answers = obj.remove("answers");
+    let mut kept = BTreeMap::new();
+    if !obj.get("brief").is_some_and(Value::is_object) {
+        kept = crate::preflight::sanitize_answers(answers.as_ref());
+    }
     if let Some(old) = old {
         let mut secrets = Vec::new();
         let mut codes = vec!["address".to_string(), "birth_date".to_string(), "id_number".to_string()];
@@ -2203,6 +2211,7 @@ fn drop_saved_checklist(row: &mut Value) {
             }
         }
         secrets.retain(|s| !s.is_empty());
+        kept.retain(|key, value| !codes.contains(key) && !secrets.contains(&fold_private(value)));
         let records: Vec<String> = obj.get("history").and_then(Value::as_array).into_iter().flatten()
             .filter_map(|attempt| attempt.get("record_id").and_then(Value::as_str))
             .chain(obj.get("record_id").and_then(Value::as_str))
@@ -2215,6 +2224,9 @@ fn drop_saved_checklist(row: &mut Value) {
                 scrub_saved_text(v, &secrets);
             }
         }
+    }
+    if !kept.is_empty() {
+        obj.insert("answers".to_string(), json!(kept));
     }
     if let Some(result) = obj.get_mut("result").and_then(Value::as_object_mut) {
         result.remove("checklist_lines");
@@ -6294,12 +6306,21 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
     };
     if placed.brief.is_none() {
         // Schedules and retries created before briefs read their terms at the first dial.
-        let brief = ready_brief(env, universal::UniversalBrief::default(), &placed.task, &placed.number, &pick.country, &BTreeMap::new()).await;
+        let mut answers = std::mem::take(&mut placed.answers);
+        // A budget is a term to keep, not a detail the call may say.
+        let task = match answers.remove("budget") {
+            Some(budget) => format!("{}\nBudget: {budget}", placed.task),
+            None => placed.task.clone(),
+        };
+        let brief = ready_brief(env, universal::UniversalBrief::default(), &task, &placed.number, &pick.country, &answers).await;
         placed.brief = Some(brief);
         if env.store.update_if(
             id,
             |e| e.status == DIALING && e.attempts == placed.attempts && e.dialed_at.last() == Some(&stamp),
-            |e| e.brief = placed.brief.clone(),
+            |e| {
+                e.brief = placed.brief.clone();
+                e.answers.clear();
+            },
         ).is_none() {
             return (env.store.get(id), false);
         }
@@ -7788,6 +7809,21 @@ mod tests {
         assert!(store.reload() == 1);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-9K2"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// An errand from before briefs keeps the details its owner gave, without
+    /// the one-time ones, for its next dial; one with a brief needs none.
+    #[test]
+    fn an_errand_saved_before_briefs_keeps_its_details() {
+        let mut old = json!({"id": "old", "status": SCHEDULED, "task": "Book a table",
+            "answers": {"name": "Lin", "party": "4", "address": "SYNTH-ADDR-9K2", "id_number": "SYNTH-ID-9K2"},
+            "checklist": {"items": [{"id": "address", "share": "each_time", "owner": {"text": "SYNTH-ADDR-9K2"}}]}});
+        let mut briefed = old.clone();
+        briefed["brief"] = json!({"task": "Book a table"});
+        drop_saved_checklist(&mut old);
+        assert_eq!(old["answers"], json!({"name": "Lin", "party": "4"}));
+        drop_saved_checklist(&mut briefed);
+        assert!(briefed.get("answers").is_none(), "{briefed}");
     }
 
     #[test]
@@ -12046,6 +12082,7 @@ mod tests {
         let path = rig.root.join("errands.json");
         let mut raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         raw["errands"][0].as_object_mut().unwrap().remove("brief");
+        raw["errands"][0]["answers"] = json!({"name": "Lin", "party": "4", "budget": "800"});
         std::fs::write(&path, raw.to_string()).unwrap();
         rig.store = ErrandStore::open(rig.root.join("errands.json"), SimBook::in_memory());
         let kept = rig.store.get(&e.id).unwrap();
@@ -12065,7 +12102,12 @@ mod tests {
         assert!(late < chrono::Duration::seconds(5), "timer woke {late:?} after its moment, limit 5s");
         assert_eq!(placed["task_id"].as_str(), Some(e.id.as_str()));
         let going = rig.store.get(&e.id).unwrap();
-        assert!(going.brief.as_ref().is_some_and(|b| !b.task.is_empty()));
+        // What the owner gave it then goes along; the budget only as a term.
+        let b = going.brief.as_ref().unwrap();
+        assert_eq!(b.public_facts.booking_name, "Lin");
+        assert!(b.public_facts.extra.iter().any(|(_, v)| v == "4"), "{:?}", b.public_facts.extra);
+        assert!(!b.public_facts.extra.iter().any(|(_, v)| v.contains("800")) && b.task.contains("800"), "{b:?}");
+        assert!(going.answers.is_empty());
         assert_eq!((going.status.as_str(), going.attempts, going.dialed_at.len(), going.grab_since.as_str()), (DIALING, 1, 1, e.scheduled_at.as_str()));
         assert_eq!(plan_notices(&e.id), vec![false, true]);
         // Its first ring is told as our call going out.

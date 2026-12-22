@@ -354,6 +354,7 @@ mod tests {
             }
         }
         let countries: Vec<String> = t.countries.keys().cloned().collect();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-22T10:00:00+08:00").unwrap();
         for iso in &countries {
             put(format!("country {iso}"), &format!("{:?} {:?} {:?}", Region::of_country(iso), cp::hello_of_country(iso), cp::stt_of_country(iso)));
             for lang in &langs {
@@ -371,7 +372,7 @@ mod tests {
                     for identity in ["assistant", "owner"] {
                         let task = "Book a table for two at seven tonight";
                         let brief = crate::errands::universal::prepare(None, task, task, "Alex", "", "Alex");
-                        let clock = crate::errands::CallClock::for_number("+15551234567", iso);
+                        let clock = crate::errands::CallClock::for_number_at(now, "+15551234567", iso);
                         let script = crate::errands::universal_script(&brief, *lang, None, identity == "owner", false, "Alex", &clock);
                         put(format!("errand {iso} {} {identity}", lang.code()), &script);
                     }
