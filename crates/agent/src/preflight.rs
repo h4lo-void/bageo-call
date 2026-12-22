@@ -37,9 +37,6 @@ pub const BLOCK_MAX_CHARS: usize = 300;
 pub const MISSING_MAX: usize = 3;
 /// Every known key and the note: the owner may answer all the questions.
 const ANSWERS_MAX: usize = KEYS.len() + OPTIONAL_KEYS.len() + 1;
-/// Every item code, the older keys that are not items, and the note
-/// ([sanitize_item_answers]).
-const ITEM_ANSWERS_MAX: usize = 80;
 const ANSWER_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 120;
 /// The most characters of the local note the model words for the owner.
@@ -1516,17 +1513,8 @@ pub struct Answer {
 }
 
 pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
-    request_body_for(task, l, known, lang, &[])
-}
-
-/// [request_body], plus the checklist codes the model may pick when `specs`
-/// is not empty. An empty list is that request unchanged: the checklist is
-/// off, and the task is not rewritten. A non-empty list redacts a birthday,
-/// an address, an id number and a phone from the task before it is sent, and
-/// adds the `spec` field the model must fill from the list.
-pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang, specs: &[&str]) -> Value {
     let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
-    let task = if specs.is_empty() { raw } else { redact_for_model(&raw) };
+    let task = redact_for_model(&raw);
     let place = match known.region.as_deref() {
         Some(r) => format!("The number called is in {} ({}).", r.region_name, r.countries.join(", ")),
         None => "The number called is in no region with local notes: use the general needs below.".to_string(),
@@ -1545,7 +1533,7 @@ pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang,
     );
     let mut types: Vec<&str> = crate::place_habits::TYPES.to_vec();
     types.push("contact");
-    let mut body = json!({
+    json!({
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT.get()}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {
@@ -1563,24 +1551,12 @@ pub(crate) fn request_body_for(task: &str, l: &Local, known: &Known, lang: Lang,
                 "required": ["type", "missing", "note"]
             }
         }
-    });
-    if specs.is_empty() {
-        return body;
-    }
-    if let Some(text) = body["contents"][0]["parts"][0]["text"].as_str() {
-        let extra = format!("\n\nChecklist spec codes to choose from, or an empty string if none fits: {}.", specs.join(", "));
-        body["contents"][0]["parts"][0]["text"] = Value::String(format!("{text}{extra}"));
-    }
-    let mut enums = vec![""];
-    enums.extend(specs.iter().copied());
-    body["generationConfig"]["responseSchema"]["properties"]["spec"] = json!({"type": "STRING", "enum": enums});
-    body
+    })
 }
 
 /// The task with a birthday, an address, an id number and a phone taken out,
-/// so a checklist model request does not carry them. A reservation time and
-/// a party size stay. A date is removed only when it sits next to a birth
-/// word (before it, or after a connector such as 是), not out of "birthday
+/// so a model request does not carry them. A reservation time and party size stay.
+/// A date is removed only if it is next to a birth word, including after 是, and stays in "birthday
 /// dinner" or "慶生". An address runs to the end of the sentence. A short
 /// number, a date, and a clock are not a phone.
 pub(crate) fn redact_for_model(task: &str) -> String {
@@ -2016,157 +1992,7 @@ fn month_len(lower_rest: &str) -> Option<usize> {
     best
 }
 
-/// What one generateContent call for a spec code came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SpecRead {
-    /// The service answered. [None]: it named no spec (empty, missing, blocked, or no JSON in the text).
-    Answered(Option<String>),
-    /// The connection failed, the request timed out, the status was an HTTP error, or the body was not JSON.
-    Unreachable,
-}
-
-/// The spec code from generateContent, trying `keys` in order (the main key, then the
-/// backups). A key at its limit (429) or refused (403) moves on at once
-/// ([crate::gemini_live::key_ring::with_keys]). Every such key failing, or a
-/// connection failure, a timeout, another HTTP error, or a body that is not JSON, is
-/// [SpecRead::Unreachable]. A JSON body that is blocked, has no candidate, or no JSON
-/// in its text is [SpecRead::Answered] with no code. `specs` empty, or no key: no
-/// call, [SpecRead::Answered] with no code. One failed attempt is tried again once,
-/// only with the time still left in `limit`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn model_spec_code(
-    http: &Client,
-    base: &str,
-    keys: &[String],
-    task: &str,
-    l: &Local,
-    known: &Known,
-    lang: Lang,
-    specs: &[&str],
-    limit: Duration,
-) -> SpecRead {
-    if specs.is_empty() || keys.iter().all(|k| k.trim().is_empty()) {
-        return SpecRead::Answered(None);
-    }
-    let deadline = Instant::now() + limit;
-    let first = ask_spec_keys(http, base, keys, task, l, known, lang, specs, limit).await;
-    if matches!(first, SpecRead::Answered(_)) {
-        return first;
-    }
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left < Duration::from_millis(20) {
-        return SpecRead::Unreachable;
-    }
-    ask_spec_keys(http, base, keys, task, l, known, lang, specs, left).await
-}
-
-/// One pass over `keys`. A 429 or 403 moves to the next key. Any other error, or no key left, is unreachable.
-#[allow(clippy::too_many_arguments)]
-async fn ask_spec_keys(
-    http: &Client,
-    base: &str,
-    keys: &[String],
-    task: &str,
-    l: &Local,
-    known: &Known,
-    lang: Lang,
-    specs: &[&str],
-    limit: Duration,
-) -> SpecRead {
-    let deadline = Instant::now() + limit;
-    let asked = crate::gemini_live::key_ring::with_keys(keys, "kind", |key| {
-        let left = deadline.saturating_duration_since(Instant::now());
-        async move {
-            if left < Duration::from_millis(20) {
-                anyhow::bail!("kind model timed out");
-            }
-            ask_spec_result(http, base, &key, task, l, known, lang, specs, left).await
-        }
-    })
-    .await;
-    match asked {
-        Ok(read) => read,
-        Err(_) => SpecRead::Unreachable,
-    }
-}
-
-/// One key. `Err` carries the status so a limit or a refused key can move on. A JSON body is `Ok`, even when it names no spec.
-#[allow(clippy::too_many_arguments)]
-async fn ask_spec_result(
-    http: &Client,
-    base: &str,
-    key: &str,
-    task: &str,
-    l: &Local,
-    known: &Known,
-    lang: Lang,
-    specs: &[&str],
-    limit: Duration,
-) -> anyhow::Result<SpecRead> {
-    let call = async {
-        let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-        let resp = http
-            .post(&url)
-            .header("x-goog-api-key", key)
-            .json(&request_body_for(task, l, known, lang, specs))
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("kind model request: {}", e.without_url()))?;
-        let status = resp.status();
-        let body = resp.text().await.map_err(|e| anyhow::anyhow!("kind model answer: {}", e.without_url()))?;
-        if !status.is_success() {
-            let body: String = body.chars().take(300).collect();
-            anyhow::bail!("kind model status {}: {body}", status.as_u16());
-        }
-        Ok(spec_body_read(&body))
-    };
-    match tokio::time::timeout(limit, call).await {
-        Ok(read) => read,
-        Err(_) => anyhow::bail!("kind model timed out"),
-    }
-}
-
-/// A JSON body names a spec, or names none (blocked, no candidate, empty text, or no JSON in the text). A body that is not JSON cannot be read.
-fn spec_body_read(body: &str) -> SpecRead {
-    let Ok(v) = serde_json::from_str::<Value>(body.trim()) else {
-        return SpecRead::Unreachable;
-    };
-    if v.pointer("/promptFeedback/blockReason").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
-        return SpecRead::Answered(None);
-    }
-    if v.pointer("/candidates/0/finishReason").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("SAFETY")) {
-        return SpecRead::Answered(None);
-    }
-    let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(Value::as_array) else {
-        return SpecRead::Answered(None);
-    };
-    let text: String = parts
-        .iter()
-        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
-        .filter_map(|p| p.get("text").and_then(Value::as_str))
-        .collect();
-    if text.trim().is_empty() {
-        return SpecRead::Answered(None);
-    }
-    let Some(start) = text.find('{') else {
-        return SpecRead::Answered(None);
-    };
-    let Some(end) = text.rfind('}') else {
-        return SpecRead::Answered(None);
-    };
-    if end <= start {
-        return SpecRead::Answered(None);
-    }
-    let Ok(answer) = serde_json::from_str::<Value>(&text[start..=end]) else {
-        return SpecRead::Answered(None);
-    };
-    match answer.get("spec").and_then(Value::as_str).map(str::trim) {
-        Some(spec) if !spec.is_empty() => SpecRead::Answered(Some(spec.to_string())),
-        _ => SpecRead::Answered(None),
-    }
-}
-
-/// The address kind classification uses. Tests may stand in for it; production is [GEMINI_BASE].
+/// The preflight model endpoint. Tests may stand in for it; production is [GEMINI_BASE].
 pub(crate) fn model_base() -> String {
     #[cfg(test)]
     {
@@ -2175,7 +2001,7 @@ pub(crate) fn model_base() -> String {
                 return base;
             }
         }
-        echo_kind_base()
+        empty_model_base()
     }
     #[cfg(not(test))]
     {
@@ -2194,10 +2020,9 @@ pub(crate) async fn with_model_base<T>(base: &str, fut: impl std::future::Future
     MODEL_BASE_OVERRIDE.scope(base.to_string(), fut).await
 }
 
-/// A stand-in that names the spec the words name, when that code is in the request.
-/// Tests use it so a kind read does not need a real model or a literal fallback.
+/// A local model endpoint returning an empty response for tests.
 #[cfg(test)]
-pub(crate) fn echo_kind_base() -> String {
+pub(crate) fn empty_model_base() -> String {
     static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BASE.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2208,7 +2033,7 @@ pub(crate) fn echo_kind_base() -> String {
                 tx.send(format!("http://{}", listener.local_addr().unwrap())).unwrap();
                 loop {
                     let Ok((mut sock, _)) = listener.accept().await else { return };
-                    tokio::spawn(async move { echo_kind_answer(&mut sock).await });
+                    tokio::spawn(async move { empty_model_answer(&mut sock).await });
                 }
             });
         });
@@ -2218,7 +2043,7 @@ pub(crate) fn echo_kind_base() -> String {
 }
 
 #[cfg(test)]
-async fn echo_kind_answer(sock: &mut tokio::net::TcpStream) {
+async fn empty_model_answer(sock: &mut tokio::net::TcpStream) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -2241,13 +2066,7 @@ async fn echo_kind_answer(sock: &mut tokio::net::TcpStream) {
             break;
         }
     }
-    let at = header_at.unwrap_or(0);
-    let raw = String::from_utf8_lossy(&buf[at..]).into_owned();
-    let text = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v["contents"][0]["parts"][0]["text"].as_str().map(str::to_string)).unwrap_or_default();
-    let task = text.strip_prefix("Request:\n").and_then(|s| s.split("\n\n").next()).unwrap_or(text.as_str());
-    let guess = crate::errands::checklist::kind_of(task, Lang::En);
-    let code = guess.spec.map(|s| format!("{}.{}", s.place, s.action)).filter(|c| text.contains(c.as_str())).unwrap_or_default();
-    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": serde_json::json!({"spec": code}).to_string()}]}}]}).to_string();
+    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).to_string();
     let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
     let _ = sock.write_all(resp.as_bytes()).await;
     let _ = sock.shutdown().await;
@@ -2412,17 +2231,9 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
 /// an error says why there was none, for [crate::gemini_live::key_ring::with_keys]
 /// to tell a key's limit or a refused key from anything else.
 #[allow(clippy::too_many_arguments)]
-async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> anyhow::Result<Option<Answer>> {
+async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
     let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-    // No spec list on this path, so the request is [request_body]. With the
-    // checklist on (`minimal`), the task in it is the one the kind read sends:
-    // without a birthday, an address, an id number or a phone.
-    let body = if minimal {
-        let raw: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
-        request_body_for(&redact_for_model(&raw), l, known, lang, &[])
-    } else {
-        request_body_for(task, l, known, lang, &[])
-    };
+    let body = request_body(task, l, known, lang);
     let resp = http
         .post(&url)
         .header("x-goog-api-key", key)
@@ -2442,8 +2253,8 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
 /// [ask_model] with the first of `keys` that is not resting, on at once to
 /// the next backup key when one reaches its limit or is refused.
 #[allow(clippy::too_many_arguments)]
-async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang, minimal: bool) -> Option<Answer> {
-    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang, minimal).await })
+async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
+    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang).await })
         .await
         .ok()
         .flatten()
@@ -2472,15 +2283,6 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
 /// The look described above with the Gemini keys in order (the main key, then
 /// the backup keys: the next one at once when a key reaches its limit or is refused).
 pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration) -> Verdict {
-    check_keys_with(http, base, keys, task, known, lang, limit, false).await
-}
-
-/// [check_keys]; `minimal` (the checklist is on): the task the model reads
-/// has a birthday, an address, an id number and a phone taken out
-/// ([redact_for_model]), as the kind read's does. The local look still reads
-/// the whole task.
-#[allow(clippy::too_many_arguments)]
-pub async fn check_keys_with(http: &Client, base: &str, keys: &[String], task: &str, known: &Known, lang: Lang, limit: Duration, minimal: bool) -> Verdict {
     let t0 = Instant::now();
     let l = local_with(task, known);
     let ladder = ladder_of(task, l.kind);
@@ -2497,7 +2299,7 @@ pub async fn check_keys_with(http: &Client, base: &str, keys: &[String], task: &
     if (settled && !words_wanted) || keys.iter().all(|k| k.trim().is_empty()) {
         return unchecked(l, ladder, "local");
     }
-    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang, minimal)).await {
+    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang)).await {
         Ok(Some(a)) => {
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
@@ -2531,7 +2333,7 @@ pub fn chat_gaps(task: &str, known: &Known) -> Vec<&'static str> {
 // ---------------------------------------------------------------- the universal errand
 
 /// The universal look before a dial (plan of 2026-12-21 §1, §4.2, §10.5):
-/// no kind of call, no checklist spec and no region data needed, so an
+/// no kind of call or region data needed, so an
 /// unknown trade and a place with no data go ahead the same way. The
 /// owner's words masked (no birthday, address, id or phone), what the call
 /// may say of them, the contact the owner set for the SIM (`contact`) where
@@ -2935,74 +2737,19 @@ pub fn opening(lang: Lang) -> &'static str {
 /// The answers a request carries, kept: known keys only, one clean line each.
 pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     let keys: Vec<&str> = KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]).collect();
-    sanitize_with(v, &keys, ANSWERS_MAX, false)
-}
-
-/// [sanitize_answers] for an errand that takes a checklist snapshot: every
-/// item code of the errand tables is kept too (`booking_ref`, `email`,
-/// `birth_date`, `id_number`…). Only that path may call it: the old path keeps
-/// [sanitize_answers] as it was.
-pub fn sanitize_item_answers(v: Option<&Value>) -> BTreeMap<String, String> {
-    let mut keys: Vec<&str> = bageo_packs::errand_spec::ITEM_IDS.to_vec();
-    for key in KEYS.iter().chain(&OPTIONAL_KEYS).copied().chain(["note"]) {
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    sanitize_with(v, &keys, ITEM_ANSWERS_MAX, true)
-}
-
-/// True when a value given only for this errand (address, birthday, id
-/// number) is longer than [ANSWER_MAX_CHARS] graphemes after it is cleaned.
-/// The checklist path refuses that request. It does not cut the tail.
-pub fn each_time_too_long(v: Option<&Value>) -> bool {
-    let Some(map) = v.and_then(Value::as_object) else {
-        return false;
-    };
-    for id in crate::errands::checklist::each_time_ids() {
-        let Some(Value::String(s)) = map.get(&id) else {
-            continue;
-        };
-        let line = crate::errands::prompt_safe(s, usize::MAX);
-        if crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
-            return true;
-        }
-    }
-    false
-}
-
-fn each_time_key(key: &str) -> bool {
-    crate::errands::checklist::each_time_ids().iter().any(|id| id == key)
-}
-
-/// `whole_each_time`: the checklist path, where a value given only for this
-/// errand is kept whole or not at all. The old path cuts every answer at the
-/// limit, `address` included, as it always has.
-fn sanitize_with(v: Option<&Value>, keys: &[&str], most: usize, whole_each_time: bool) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(map) = v.and_then(Value::as_object) else {
         return out;
     };
-    for &key in keys {
+    for key in keys {
         let raw = match map.get(key) {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => continue,
         };
-        let value = if whole_each_time && each_time_key(key) {
-            // Kept whole up to the grapheme limit. A longer one is empty here;
-            // the checklist path has already refused it ([each_time_too_long]).
-            let line = crate::errands::prompt_safe(&raw, usize::MAX);
-            if line.is_empty() || crate::errands::over_graphemes(&line, ANSWER_MAX_CHARS) {
-                String::new()
-            } else {
-                line
-            }
-        } else {
-            let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
-            crate::errands::prompt_safe(&raw, max)
-        };
-        if !value.is_empty() && out.len() < most {
+        let max = if key == "note" { NOTE_MAX_CHARS } else { ANSWER_MAX_CHARS };
+        let value = crate::errands::prompt_safe(&raw, max);
+        if !value.is_empty() && out.len() < ANSWERS_MAX {
             out.insert(key.to_string(), value);
         }
     }
@@ -3257,28 +3004,6 @@ mod tests {
         assert!(v.ms < 250.0, "{}", v.ms);
     }
 
-    /// With the checklist on, the existing look's model request leaves out
-    /// a birthday, an address and a phone, as the kind read's does; off, it
-    /// is the request it always was.
-    #[tokio::test]
-    async fn checklist_on_the_existing_look_sends_the_least_words() {
-        let task = "Запишите к врачу. Birthday 15 January 1990. Address 99 Other Road. +1 202 555 0199";
-        let answer = gemini_json(r#"{"type":"clinic","missing":[],"note":""}"#);
-        let keys = vec!["key".to_string()];
-        let (base, seen) = stand_in_seen(answer.clone()).await;
-        let v = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, true).await;
-        assert_eq!(v.source, "model");
-        let sent = seen.lock().unwrap().concat();
-        assert!(sent.contains("Запишите"), "the request still goes: {sent}");
-        for private in ["15 January 1990", "99 Other Road", "202 555 0199"] {
-            assert!(!sent.contains(private), "{private} was sent");
-        }
-        let (base, seen) = stand_in_seen(answer).await;
-        let _ = check_keys_with(&Client::new(), &base, &keys, task, &Known::default(), Lang::En, MODEL_TIMEOUT, false).await;
-        let sent = seen.lock().unwrap().concat();
-        assert!(sent.contains("99 Other Road") && sent.contains("15 January 1990"), "off: the old request, unchanged");
-    }
-
     #[tokio::test]
     async fn a_request_the_local_look_cannot_read_asks_the_model_for_what_is_missing() {
         let base = stand_in(200, 20, gemini_json(r#"{"type":"restaurant","missing":["party","backup","party","phone"],"note":""}"#)).await;
@@ -3432,9 +3157,6 @@ mod tests {
         assert!(cut.chars().count() <= LOCAL_NOTE_MAX_CHARS && cut.ends_with('…') && !cut.contains(" num…"), "{cut}");
         assert_eq!(question_for(Lang::ZhTw, "party", "transport"), "幾位？（幾大幾小）");
         assert_eq!(question_for(Lang::ZhTw, "party", "restaurant"), "幾位用餐？（幾大幾小）");
-        // Checklist off: the request is the one above, and the response has no spec.
-        let off = request_body_for("訂餐廳", &local("訂餐廳"), &none, Lang::ZhTw, &[]);
-        assert_eq!(body.to_string(), off.to_string());
         assert!(body["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"contact","missing":["time"]}"#), &none).map(|a| a.missing), Some(vec![]));
         assert_eq!(parse_answer(&gemini_json(r#"{"type":"cooking","missing":[]}"#), &none), None);
@@ -3447,16 +3169,12 @@ mod tests {
         assert_eq!(ride.missing, ["name", "phone"]);
     }
 
-    /// The checklist flag is off (no spec list). The model request and the
-    /// verdict the console reads stay the ones this look already returned.
     #[tokio::test]
-    async fn the_preflight_response_is_unchanged_when_the_checklist_is_off() {
+    async fn the_preflight_response_uses_the_model_verdict() {
         let task = "Book a table at Luigi's tomorrow, 7 pm";
         let known = Known { owner_named: false, region: crate::place_habits::for_country("us") };
         let l = local_with(task, &known);
         let plain = request_body(task, &l, &known, Lang::En);
-        let off = request_body_for(task, &l, &known, Lang::En, &[]);
-        assert_eq!(plain.to_string(), off.to_string());
         assert!(plain["generationConfig"]["responseSchema"]["properties"].get("spec").is_none());
         let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":["party"],"note":"Busy."}"#)).await;
         let v = check(&Client::new(), &base, "key", task, &known, Lang::En, MODEL_TIMEOUT).await;
@@ -3556,51 +3274,6 @@ mod tests {
         assert_eq!(a["note"].chars().count(), NOTE_MAX_CHARS);
         assert!(sanitize_answers(Some(&json!("text"))).is_empty());
         assert!(sanitize_answers(None).is_empty());
-    }
-
-    /// The old path keeps only the keys it always had; item codes that only
-    /// the checklist knows (a document number among them) are dropped there.
-    #[test]
-    fn checklist_item_codes_are_kept_only_on_the_checklist_path() {
-        let body = json!({
-            "id_number": "SYNTH-ID-9K2", "booking_ref": "SYNTH-REF-9K2", "email": "a@example.com",
-            "birth_date": "1990-01-02", "insurance": "public", "address": "SYNTH-ADDR-9K2", "party": 2, "note": "n",
-        });
-        let old = sanitize_answers(Some(&body));
-        let keys: Vec<&str> = old.keys().map(String::as_str).collect();
-        assert_eq!(keys, vec!["address", "note", "party"]);
-        let all = sanitize_item_answers(Some(&body));
-        for key in ["id_number", "booking_ref", "email", "birth_date", "insurance", "address", "party", "note"] {
-            assert!(all.contains_key(key), "{key}");
-        }
-        assert!(!sanitize_item_answers(Some(&json!({"evil": "x"}))).contains_key("evil"));
-    }
-
-    /// A private value is counted in graphemes. Past the limit it is not cut
-    /// down to 80 characters; the caller refuses it. At the limit it is kept whole.
-    #[test]
-    fn checklist_each_time_is_counted_in_graphemes_and_not_cut() {
-        let mark = "e\u{0301}".repeat(80);
-        assert_eq!(mark.chars().count(), 160);
-        assert!(!each_time_too_long(Some(&json!({"address": mark}))));
-        let kept = sanitize_item_answers(Some(&json!({"address": mark})));
-        assert_eq!(kept.get("address").map(String::as_str), Some(mark.as_str()));
-        assert!(each_time_too_long(Some(&json!({"address": "a".repeat(81)}))));
-        assert!(sanitize_item_answers(Some(&json!({"address": "a".repeat(81)}))).get("address").is_none());
-        assert!(!each_time_too_long(Some(&json!({"party": "a".repeat(81)}))), "a normal answer is not this check");
-    }
-
-    /// The old path is unchanged: an address from a client without the
-    /// checklist is cut at the limit as before, not dropped.
-    #[test]
-    fn checklist_old_path_still_cuts_a_long_address() {
-        let long = "a".repeat(81);
-        let old = sanitize_answers(Some(&json!({"address": long})));
-        assert_eq!(old.get("address").map(String::as_str), Some("a".repeat(80).as_str()));
-        let mark = "e\u{0301}".repeat(80);
-        let old = sanitize_answers(Some(&json!({"address": mark})));
-        assert_eq!(old.get("address").map(|s| s.chars().count()), Some(80), "the old cut counts characters, as it did");
-        assert!(sanitize_item_answers(Some(&json!({"address": long}))).get("address").is_none());
     }
 
     #[test]

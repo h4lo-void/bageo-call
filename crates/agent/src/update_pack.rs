@@ -724,6 +724,25 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_old_vpk_with_checklist_data_still_loads() {
+        use bageo_packs::vpk;
+        let versions = testing::next_versions();
+        let mut parts = testing::Parts::builtin_at(versions);
+        let places = parts.regions["place_habits"].as_array_mut().unwrap();
+        let place = places.iter_mut().find_map(|region| region["types"]["restaurant"].as_object_mut()).unwrap();
+        place.insert("checklist".into(), serde_json::json!({"schema": 1, "deposit": "sometimes"}));
+        let bytes = testing::edited(&parts, |tables| {
+            tables.push(("errand_items".into(), vec![vpk::Row {
+                id: "party".into(),
+                fields: vec![("value".into(), serde_json::json!({"role": "request"}))],
+            }]));
+        });
+        let update = read(bytes).unwrap_or_else(|issues| panic!("{issues:?}"));
+        assert_eq!(update.versions, versions);
+        assert!(update.regions.is_some());
+    }
+
     fn packs_tmp() -> PathBuf {
         let packs = std::env::temp_dir().join(format!("bageo-update-pack-{}", uuid::Uuid::new_v4())).join("packs");
         std::fs::create_dir_all(&packs).unwrap();

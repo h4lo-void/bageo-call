@@ -1777,7 +1777,7 @@ mod tests {
         ("cmd_mode", "Switch answering mode"),
         ("cmd_mode_args", "<phone> ai|normal"),
     ];
-    const ERRAND_EN_SAMPLE: [(&str, &str); 2] = [("ek_progress", "Confirmed {n} of {m}"), ("ek_state_done", "Confirmed")];
+    const ERRAND_EN_SAMPLE: [(&str, &str); 2] = [("er_label_unconfirmed", "Confirmed {n} of {m}"), ("er_outcome_done", "Confirmed")];
 
     /// Bageo's English with the samples as its chat and errand text.
     fn english_with_samples() -> English {
@@ -1870,7 +1870,7 @@ mod tests {
         let t = use_packs(
             &en,
             &[
-                ("ar", text_pack("ar", &[], json!({ "chat": strings(&ar_chat), "errand": strings(&[("ek_progress", "تم تأكيد {n} من {m}")]) }))),
+                ("ar", text_pack("ar", &[], json!({ "chat": strings(&ar_chat), "errand": strings(&[("er_label_unconfirmed", "تم تأكيد {n} من {m}")]) }))),
                 ("he", text_pack("he", &[], json!({ "chat": strings(&he_chat) }))),
                 ("hi", text_pack("hi", &[], json!({ "chat": strings(&hi_chat) }))),
             ],
@@ -1888,8 +1888,8 @@ mod tests {
         assert_eq!(chat.get("usage"), Some("Use: {1}"));
         assert_eq!(chat.get("no_such_key"), None);
         let errand = texts(TextFile::Errand, ar);
-        assert_eq!(errand.get("ek_progress"), Some("تم تأكيد {n} من {m}"));
-        assert_eq!(errand.get("ek_state_done"), Some("Confirmed"));
+        assert_eq!(errand.get("er_label_unconfirmed"), Some("تم تأكيد {n} من {m}"));
+        assert_eq!(errand.get("er_outcome_done"), Some("Confirmed"));
         // Hebrew: its own lines, the rest English; no errand text in its pack.
         let chat = texts(TextFile::Chat, he);
         assert_eq!((chat.get("cmd_mode"), chat.get("usage"), chat.get("hint")), (Some("החלפת מצב מענה"), Some("שימוש: {1}"), Some(CHAT_EN_SAMPLE[0].1)));
@@ -1908,7 +1908,7 @@ mod tests {
             ("cmd_mode", "\u{200F}تبديل وضع الرد"),
         ];
         let plain = use_packs(&en, &[("ar", text_pack("ar", &[], json!({})))]).get(ext("ar")).unwrap().dropped;
-        let t = use_packs(&en, &[("ar", text_pack("ar", &[], json!({ "chat": strings(&bad), "errand": strings(&[("ek_progress", "تم تأكيد {n}"), ("ek_state_done", "تم التأكيد")]) })))]);
+        let t = use_packs(&en, &[("ar", text_pack("ar", &[], json!({ "chat": strings(&bad), "errand": strings(&[("er_label_unconfirmed", "تم تأكيد {n}"), ("er_outcome_done", "تم التأكيد")]) })))]);
         let l = t.get(ext("ar")).unwrap();
         assert!(l.stage >= Stage::Notify, "the language stays");
         assert_eq!(l.dropped - plain, 5, "each broken line counted once");
@@ -1916,7 +1916,7 @@ mod tests {
         let chat = texts(TextFile::Chat, Lang::Ext(ext("ar")));
         assert!(std::ptr::eq(&*chat, &*texts(TextFile::Chat, Lang::En)));
         let errand = texts(TextFile::Errand, Lang::Ext(ext("ar")));
-        assert_eq!((errand.get("ek_progress"), errand.get("ek_state_done")), (Some("Confirmed {n} of {m}"), Some("تم التأكيد")));
+        assert_eq!((errand.get("er_label_unconfirmed"), errand.get("er_outcome_done")), (Some("Confirmed {n} of {m}"), Some("تم التأكيد")));
         // The notifications are untouched by it.
         assert_eq!(crate::locale::words(Lang::Ext(ext("ar"))).n_incoming, builtin().get(ext("ar")).unwrap().names.native);
         testing::use_builtin();
@@ -1925,8 +1925,8 @@ mod tests {
     #[test]
     fn errand_words_need_the_notify_stage_and_a_pack() {
         let en = english_with_samples();
-        let it_fields = json!({ "chat": strings(&[("cmd_mode", "Cambia modalità")]), "errand": strings(&[("ek_state_done", "Confermato")]) });
-        let th_fields = json!({ "chat": strings(&[("cmd_mode", "เปลี่ยนโหมดการรับสาย")]), "errand": strings(&[("ek_state_done", "ยืนยันแล้ว")]) });
+        let it_fields = json!({ "chat": strings(&[("cmd_mode", "Cambia modalità")]), "errand": strings(&[("er_outcome_done", "Confermato")]) });
+        let th_fields = json!({ "chat": strings(&[("cmd_mode", "เปลี่ยนโหมดการรับสาย")]), "errand": strings(&[("er_outcome_done", "ยืนยันแล้ว")]) });
         // Below the notify share: the language stays at Call and both read English.
         let notify_en: Value = serde_json::from_str(NOTIFY_EN).unwrap();
         let few: Vec<&str> = notify_en["strings"].as_object().unwrap().keys().take(20).map(String::as_str).collect();
@@ -1936,7 +1936,7 @@ mod tests {
         assert!(std::ptr::eq(&*texts(TextFile::Errand, Lang::Ext(ext("it"))), &*texts(TextFile::Errand, Lang::En)));
         // At Notify: read.
         assert!(t.stage(ext("th")) >= Stage::Notify);
-        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("th"))).get("ek_state_done"), Some("ยืนยันแล้ว"));
+        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("th"))).get("er_outcome_done"), Some("ยืนยันแล้ว"));
         assert_eq!(texts(TextFile::Chat, Lang::Ext(ext("th"))).get("cmd_mode"), Some("เปลี่ยนโหมดการรับสาย"));
         // No pack at all (built-in translations only): English.
         set_current(Arc::new(LocaleTable::of_in(&en, builtin_base().unwrap(), BTreeMap::new())));
@@ -1953,7 +1953,7 @@ mod tests {
     fn errand_words_old_and_new_packs_read_side_by_side() {
         let en = english_with_samples();
         let old = text_pack("ar", &[], json!({}));
-        let new = text_pack("ar", &[], json!({ "chat": strings(&[("cmd_mode", "تبديل وضع الرد")]), "errand": strings(&[("ek_state_done", "تم التأكيد")]), "later": { "strings": { "x": "y" } } }));
+        let new = text_pack("ar", &[], json!({ "chat": strings(&[("cmd_mode", "تبديل وضع الرد")]), "errand": strings(&[("er_outcome_done", "تم التأكيد")]), "later": { "strings": { "x": "y" } } }));
         // An old pack (no chat, no errand) reaches the same stage with the same notifications as a new one.
         let t_old = use_packs(&en, &[("ar", old)]);
         let (old_stage, old_words) = (t_old.stage(ext("ar")), serde_json::to_value(&*crate::locale::words(Lang::Ext(ext("ar")))).unwrap());
@@ -1963,7 +1963,7 @@ mod tests {
         assert_eq!(t_new.stage(ext("ar")), old_stage);
         assert_eq!(serde_json::to_value(&*crate::locale::words(Lang::Ext(ext("ar")))).unwrap(), old_words);
         assert_eq!(t_new.get(ext("ar")).unwrap().dropped, old_dropped, "an unknown field is no issue");
-        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("ar"))).get("ek_state_done"), Some("تم التأكيد"));
+        assert_eq!(texts(TextFile::Errand, Lang::Ext(ext("ar"))).get("er_outcome_done"), Some("تم التأكيد"));
         // Installed the real way, against the English this build ships: the
         // old pack, then the new one (a newer version), both install; keys
         // this build has no English for are left out quietly.

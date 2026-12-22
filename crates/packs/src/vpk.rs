@@ -27,8 +27,6 @@
 //! - `opencc`: one row per OpenCC dictionary file, id the file name, field
 //!   `body` (the file's text as it is). The source is
 //!   `crates/agent/data/opencc` ([load_opencc], the seven files by name).
-//! - `errand_items`, `errand_actions`, `errand_kinds`: the errand checklist
-//!   specs ([errands]), from `crates/agent/data/errands`. Not in the download.
 //! - The region data and the call wording of the other languages
 //!   ([call_data]: `regions`, `places`, `bubbles`, `countries`, `call_locale`,
 //!   ... and their heads in `heads`), from the agent's `data/packs`.
@@ -40,7 +38,6 @@
 //! build-update-vpk`) is [update::update_input], built the same way.
 
 pub mod call_data;
-pub mod errands;
 pub mod scams;
 pub mod update;
 
@@ -405,7 +402,7 @@ pub fn build_core_with(words: &[WordList], prompts: &[PromptRow], opencc: &[Open
 /// `words`, the `prompts` table of `prompts` and the `opencc` table of
 /// `opencc` (none when it is empty). The agent's build script and `packs
 /// build-vpk` add the other tables to it ([call_data::add_tables],
-/// [scams::add_tables], [errands::add_tables]) and [build] it.
+/// [scams::add_tables]) and [build] it.
 pub fn core_input(words: &[WordList], prompts: &[PromptRow], opencc: &[OpenCcFile]) -> Result<PackInput, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;

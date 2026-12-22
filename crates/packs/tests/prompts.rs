@@ -132,7 +132,6 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "short_text_hold",
                 "short_text_not_human",
                 "sys",
-                "errands_ai_disclosure",
                 "errands_ai_disclosure_owner",
                 "appointments_callback_prompt_in",
                 "appointments_callback_contact",
@@ -346,7 +345,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 29);
+    assert_eq!(seen, 28);
 }
 
 // ---- the download ------------------------------------------------------------------------------

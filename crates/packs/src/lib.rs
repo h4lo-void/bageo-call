@@ -33,7 +33,6 @@
 
 pub mod check;
 pub mod data;
-pub mod errand_spec;
 pub mod export;
 pub mod extras;
 pub mod guard;

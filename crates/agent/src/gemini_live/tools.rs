@@ -11,12 +11,6 @@ pub(crate) struct ToolSet {
     pub end_call: bool,
     /// `Some`: the errand package (`ask_owner`), which replaces the others.
     pub errand_as_owner: Option<bool>,
-    /// The errand's checklist items: `ask_owner` takes one, and `note_item`
-    /// comes with it when `non_blocking`.
-    pub errand_items: Option<crate::errands::ToolItems>,
-    /// A universal errand: `ask_owner` told what it is for, and `check_proposal`
-    /// ([crate::errands::universal_tool_declarations]). It has no checklist.
-    pub errand_universal: bool,
 }
 
 /// The setup's `tools` value, or none when nothing is declared.
@@ -24,15 +18,11 @@ pub(crate) struct ToolSet {
 /// Appointments and end_call share one array, in the order
 /// `check_availability`, `propose_appointment`, `end_call`. An errand is its
 /// own package. `non_blocking` marks propose_appointment and end_call
-/// `NON_BLOCKING`, and declares an errand's `note_item`. `explicit_blocking`
+/// `NON_BLOCKING`. `explicit_blocking`
 /// marks the ones the model waits for `BLOCKING`.
 pub(crate) fn declare(set: ToolSet, non_blocking: bool, explicit_blocking: bool) -> Option<Value> {
     if let Some(as_owner) = set.errand_as_owner {
-        return Some(match set.errand_items.as_ref() {
-            Some(items) => crate::errands::tool_declarations_with(explicit_blocking, non_blocking, as_owner, Some(items)),
-            None if set.errand_universal => crate::errands::universal_tool_declarations(explicit_blocking, as_owner),
-            None => crate::errands::tool_declarations(explicit_blocking, as_owner),
-        });
+        return Some(crate::errands::universal_tool_declarations(explicit_blocking, as_owner));
     }
     if !set.appointments && !set.end_call {
         return None;

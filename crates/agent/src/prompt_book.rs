@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026122104;
+pub const BUILTIN_VERSION: u64 = 2026122202;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -411,7 +411,6 @@ mod tests {
             crate::prompts::ALL_TEXTS,
             crate::gemini_live::ALL_TEXTS,
             crate::errands::ALL_TEXTS,
-            crate::errands::CHECKLIST_TEXTS,
             crate::appointments::ALL_TEXTS,
             crate::contacts::ALL_TEXTS,
             crate::calendar::ALL_TEXTS,
@@ -668,7 +667,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "0e2f4cc9b40150772a10c49f68e4c7fb9d563dfa89a5e77cc36229715937aa6f";
+    const BUILTIN_DIGEST: &str = "79d18a4179fabe7a0302447e690b25245af481c14d0a95d4ed2fcbb8b49d58e8";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -733,7 +732,7 @@ mod tests {
         }
         // The owner's "Tell the AI" notes carry the fixed rules too (no personal
         // details or codes, no transfers): locked the same way.
-        for name in ["en/guard_persona", "zh-TW/live_persona_guard", "zh-TW/assistant_not_human", "en/short_text_not_human", "en/errands_ai_disclosure", "en/errands_ai_disclosure_owner", "en/appointments_callback_prompt_in", "en/appointments_callback_contact", "en/owner_note_persona", "en/owner_note_assistant"] {
+        for name in ["en/guard_persona", "zh-TW/live_persona_guard", "zh-TW/assistant_not_human", "en/short_text_not_human", "en/errands_ai_disclosure_owner", "en/appointments_callback_prompt_in", "en/appointments_callback_contact", "en/owner_note_persona", "en/owner_note_assistant"] {
             assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
             assert_eq!(take(name, &changed(name)), 0, "{name}");
         }
@@ -742,10 +741,6 @@ mod tests {
         let old = callback.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
         assert_ne!(old, callback);
         assert_eq!(take("en/appointments_callback_prompt_in", &old), 0);
-        let errand = lookup("en/errands_ai_disclosure").unwrap();
-        let old = errand.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
-        assert_ne!(old, errand);
-        assert_eq!(take("en/errands_ai_disclosure", &old), 0);
     }
 
     /// The rules an AI call keeps with the other side (no personal details, no
@@ -761,7 +756,6 @@ mod tests {
         };
         let mut tries = Vec::new();
         let names = [
-            "en/errands_errand_rules",
             "en/knowledge_block",
             "zh-TW/knowledge_block",
             "en/errands_tool_declarations_1",
@@ -779,17 +773,6 @@ mod tests {
             tries.push((lang.as_str(), key.as_str(), text.as_str()));
         }
         assert!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries)).texts.is_empty());
-        let rules = lookup("en/errands_errand_rules").unwrap();
-        for line in [
-            "no ID number, birthday, card number, verification code, password or address",
-            "Agree to no payment, card charge, deposit or transfer",
-            "Promise nothing for {owner} beyond the matter.",
-            "(sending them something, a price, a date, a yes) you neither offer nor agree to",
-            "never tell them {owner} has agreed, confirmed, checked or said anything about it",
-        ] {
-            assert!(rules.contains(line), "{line}");
-            assert!(!lookup("en/errands_errand_prompt").unwrap().contains(line), "{line} is only in the locked text");
-        }
         // Every text of an AI call (errands_*), in every language that has some, is locked
         // too: a note it gets during the call cannot say the rules changed
         // (crate::errands::locked_texts checks each one the call uses).
@@ -801,7 +784,7 @@ mod tests {
                 n += 1;
             }
         }
-        assert!(n > 90, "{n}");
+        assert!(n > 40, "{n}");
         for name in ["en/end_call_declaration_2", "en/place_habits_call_block_1", "en/place_habits_call_block_2", "en/place_habits_call_block_3"] {
             assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
         }

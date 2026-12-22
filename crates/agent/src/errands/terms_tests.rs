@@ -585,7 +585,7 @@ async fn preflight_reply(base: &str, body: Value) -> (u16, Value) {
     eff.calls_ui_token.clear();
     eff.gemini_api_key = "test-key".into();
     let settings_store = crate::settings_store::SettingsStore::load(eff.clone());
-    settings_store.apply_patch(&json!({"errand_checklist": "", "gemini_api_key": "test-key", "country_code": "886"})).unwrap();
+    settings_store.apply_patch(&json!({"gemini_api_key": "test-key", "country_code": "886"})).unwrap();
     let state = crate::calls_http::CallsState {
         settings: eff,
         store: CallStore::new(root.join("calls"), false, false),

@@ -583,17 +583,6 @@ dialog .terms li+li{margin-top:8px}
 .er-pre .er-pre-in{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .er-pre .er-pre-in input{align-self:stretch;min-width:0}
 .er-pre .er-pre-opt{margin-top:12px}
-.er-pre-kind{position:relative;margin-top:8px;max-inline-size:100%}
-#erPreKind{block-size:auto;min-block-size:2.25rem;white-space:normal;text-align:start;max-inline-size:100%;overflow-wrap:anywhere}
-.er-pre-kind-list{position:absolute;inset-inline:0;top:calc(100% + 4px);z-index:30;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-sm);box-shadow:0 10px 30px rgba(0,0,0,.18);max-block-size:16rem;overflow:auto;padding:4px}
-.er-pre-kind-list button{display:block;width:100%;text-align:start;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);cursor:pointer;white-space:normal;overflow-wrap:anywhere}
-.er-pre-kind-list button.on,.er-pre-kind-list button:hover,.er-pre-kind-list button:focus-visible{background:var(--surface2)}
-.er-pre-times{display:flex;flex-wrap:wrap;gap:8px}
-.er-pre-times .btn{block-size:auto;min-block-size:2.25rem;white-space:normal}
-.er-pre-warn p{margin:8px 0 0}
-details.er-pre-opt:not(.fold)>summary{display:block;padding:0;list-style:none;cursor:default;font-weight:inherit;color:inherit;pointer-events:none}
-details.er-pre-opt:not(.fold)>summary::-webkit-details-marker{display:none}
-details.er-pre-opt:not(.fold)>summary::marker{content:none}
 .er-count{font-variant-numeric:tabular-nums;white-space:nowrap}
 .er-list-head{margin:6px 0 10px}
 .er-list-head h2{font-size:1.04rem;font-weight:650}
@@ -640,19 +629,6 @@ details.er-pre-opt:not(.fold)>summary::marker{content:none}
 .er-hist p{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
 .er-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .er-acts .er-del{margin-inline-start:auto}
-.er-ck-progress{margin-block-start:2px;font-size:.85rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.er-ck-warn{margin:8px 0 0;color:var(--warn);font-weight:600;overflow-wrap:anywhere}
-.er-ck{width:100%;border-collapse:collapse;margin-block-start:10px}
-.er-ck th,.er-ck td{text-align:start;padding-block:6px;padding-inline:0 10px;vertical-align:top;overflow-wrap:anywhere;font-weight:400}
-.er-ck thead th{font-size:.78rem;color:var(--muted);font-weight:600}
-.er-ck tbody th{font-weight:600}
-.er-ck tr.er-ck-decide td{color:var(--warn);font-weight:600}
-@media (max-width:480px){
-  .er-ck thead{display:none}
-  .er-ck,.er-ck tbody,.er-ck tr,.er-ck th,.er-ck td{display:block;width:auto}
-  .er-ck tr{padding-block:8px;border-block-end:1px solid var(--line)}
-  .er-ck th,.er-ck td{padding-inline:0;padding-block:2px}
-}
 .er-brief{display:flex;flex-direction:column;gap:10px;margin-block-start:8px}
 .er-brief textarea{min-block-size:4.5rem}
 .er-brief-ask{margin:0;font-weight:600}
@@ -1290,10 +1266,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <div class="inline"><input type="number" id="erGrabMin" min="1" max="120" step="1" value="30" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div></div>
       <div class="er-pre" id="erPre" role="group" aria-labelledby="erPreT" hidden>
         <b id="erPreT" data-i18n="er_pre_t"></b>
-        <div class="er-pre-kind" id="erPreKindBox" hidden>
-          <button type="button" class="btn sm" id="erPreKind" aria-haspopup="listbox" aria-expanded="false" aria-controls="erPreKindList"></button>
-          <div class="er-pre-kind-list" id="erPreKindList" role="listbox" aria-labelledby="erPreKind" hidden></div>
-        </div>
         <div class="er-brief" id="erBrief" hidden>
           <div class="bfld"><label for="erBriefTask" data-i18n="er_brief_task"></label>
             <textarea id="erBriefTask" rows="3" maxlength="1000" dir="auto"></textarea></div>
@@ -1304,8 +1276,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <textarea id="erBriefAsk" rows="2" maxlength="2000" dir="auto"></textarea></div>
         </div>
         <p class="er-pre-note" id="erPreNote" hidden><b data-i18n="er_pre_note"></b> <span id="erPreNoteT"></span></p>
-        <div id="erPreWarn" hidden></div>
-        <div id="erPreTime" hidden></div>
         <div id="erPreList"></div>
         <div class="er-pre-opt" id="erPreOpt" hidden><b id="erPreOptT" data-i18n="er_pre_opt"></b><div id="erPreOptList"></div></div>
         <div class="row" style="margin-top:12px;gap:8px">
@@ -2270,17 +2240,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     <div class="ex-list" id="vsList"></div>
     <div class="dlg-btns">
       <button type="button" class="btn" id="vsClose" data-i18n="close"></button>
-    </div>
-  </form>
-</dialog>
-<dialog id="erPrePop" aria-labelledby="erPrePopT">
-  <form method="dialog" id="erPrePopForm" autocomplete="off">
-    <h2 id="erPrePopT" data-i18n="er_pre_pop_t"></h2>
-    <p id="erPrePopB" data-i18n="er_pre_pop_b"></p>
-    <div id="erPrePopList"></div>
-    <div class="dlg-btns">
-      <button type="button" class="btn" id="erPrePopSkip" data-i18n="er_pre_pop_skip"></button>
-      <button type="submit" class="btn primary" id="erPrePopOk" data-i18n="er_pre_pop_ok"></button>
     </div>
   </form>
 </dialog>
@@ -10589,17 +10548,11 @@ function erSending(on) {
   if (on) b.append(h("span", { class: "spin", attr: { "aria-hidden": "true" } }));
   b.append(h("span", { text: t(on ? "er_starting" : "er_start") }));
 }
-// While a call is being placed or the card is asked again, its buttons wait; a card for
-// a known kind also holds its answers, times and kinds still, so nothing typed is lost.
+// While a call is being placed, the card's buttons wait.
 function erPreLock() {
-  const busy = !!(er.sending || (erPre && erPre.waiting));
-  for (const id of ["erPreOk", "erPreGo", "erPreNo", "erPreKind", "erPrePopOk", "erPrePopSkip"]) if ($(id)) $(id).disabled = busy;
-  const still = busy && !!(erPre && erPre.checklist);
-  for (const el of document.querySelectorAll("#erPreList input, #erPreList button, #erPreOptList input, #erPreOptList button, #erPreTime button, #erPreKindList button")) el.disabled = still;
-  if (erPre && erPre.checklist) $("erPre").setAttribute("aria-busy", String(busy));
-  else $("erPre").removeAttribute("aria-busy");
-  // Unlocking must not make an overlong private value confirmable again.
-  if (!busy && $("erPrePop") && $("erPrePop").open) erPrePopOver();
+  const busy = !!er.sending;
+  for (const id of ["erPreOk", "erPreGo", "erPreNo"]) if ($(id)) $(id).disabled = busy;
+  for (const el of document.querySelectorAll("#erPreList input, #erPreList button, #erPreOptList input, #erPreOptList button")) el.disabled = busy;
 }
 function erResetForm() {
   erPick = null;
@@ -10677,18 +10630,14 @@ $("erSugg").addEventListener("keydown", (ev) => {
 });
 document.addEventListener("click", (ev) => {
   if (!ev.target.closest || !ev.target.closest(".er-to")) erHideSugg();
-  if (!ev.target.closest || !ev.target.closest(".er-pre-kind")) erPreKindOpen(false);
 });
 $("erTask").addEventListener("input", erCount);
-// One generation for every step of the card: each change the owner makes (the form, the kind,
-// "Other", a time, an answer, the language) starts a new one, and a reply that comes back to
-// an older one is dropped. What is sent is the copy taken when the card came up, never the
-// form read again; a form changed since is asked again.
+// One generation for every step of the card: each change the owner makes starts a new one,
+// and a reply that comes back to an older one is dropped. What is sent is the copy taken
+// when the card came up, never the form read again; a form changed since is asked again.
 let erGen = 0;
 let erPreTimer = 0;
 const ER_ANSWER_MAX = 80;
-// Given for this call only: sent only when the kind shown asks it in the popup.
-const ER_PRIVATE = ["address", "birth_date", "id_number"];
 function erBump() { return ++erGen; }
 // A step starting now: its generation and the form it is for.
 function erOp() { return { gen: erBump(), sig: erPreSnap() }; }
@@ -10709,12 +10658,8 @@ function erPreSnap() {
     when: erWhen(), at: $("erAt").value, redial: $("erRedial").checked, grab: $("erGrabMin").value,
   });
 }
-function erPreMoves(spec) {
-  return /\.(cancel|reschedule)$/.test(String(spec || ""));
-}
 function erPreInvalidate(which) {
   erBump();
-  if (which === "number") erPreClearPrivate();
   if (erPre) erPreHide(false);
   clearTimeout(erPreTimer);
   erPreTimer = setTimeout(erPreAuto, 700);
@@ -10745,7 +10690,7 @@ $("erForm").addEventListener("submit", async (ev) => {
   erSending(true);
   const op = erOp();
   let pre = null, preErr = null;
-  try { pre = await erPreflight(body.task, body.number, "", body); } catch (err) { preErr = err; }
+  try { pre = await erPreflight(body.task, body.number, body); } catch (err) { preErr = err; }
   if (!erOpLive(op)) { erSending(false); return; }
   if (erModelDown(preErr)) { erShowModelDown(); return; }
   erApplyPre(body, pre, op, true);
@@ -10805,12 +10750,10 @@ function erCallBody(strict) {
   return body;
 }
 // The quick check before dialing: no answer within 3.5 seconds is no check (the owner confirms).
-// spec: the kind the card shows (picked by the owner, or kept when the language changes).
 // line: the phone and SIM already chosen for this call (`serial`, `sub_id`), the same names the call uses.
 // Answers are never sent.
-function erPreflight(task, number, spec, line) {
+function erPreflight(task, number, line) {
   const req = { task, lang, number: number || "" };
-  if (spec) req.spec = spec;
   if (line && line.serial) req.serial = line.serial;
   if (line && Number.isFinite(line.sub_id) && line.sub_id >= 0) req.sub_id = line.sub_id;
   const late = new Promise((resolve) => setTimeout(() => resolve(null), 3500));
@@ -10833,17 +10776,16 @@ async function erPreAuto() {
   if (!body) return;
   const op = erOp();
   let pre = null, preErr = null;
-  try { pre = await erPreflight(body.task, body.number, "", body); } catch (err) { preErr = err; }
+  try { pre = await erPreflight(body.task, body.number, body); } catch (err) { preErr = err; }
   if (!erOpLive(op) || er.sending) return;
   if (erModelDown(preErr)) { erShowModelDown(); return; }
   if (pre && $("erErr").dataset.code === "model_unreachable") erFormErr("");
-  if (pre && erHasBrief(pre)) { erApplyPre(body, pre, op, false); return; }
-  if (!pre || !pre.checklist) return;
-  erApplyPre(body, pre, op, false);
+  if (pre && erHasBrief(pre)) erApplyPre(body, pre, op, false);
 }
 // body: the form as it was when the check started (kept as it is from here on).
+// A leftover checklist on an old reply is ignored; the brief is what the card shows.
 function erHasBrief(pre) {
-  return !!(pre && pre.brief && typeof pre.brief === "object" && !Array.isArray(pre.brief) && !(pre.checklist && typeof pre.checklist === "object"));
+  return !!(pre && pre.brief && typeof pre.brief === "object" && !Array.isArray(pre.brief));
 }
 function erNewKey() {
   if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -10870,7 +10812,7 @@ function erBriefPayload() {
 function erBriefShow(fill) {
   const box = $("erBrief");
   if (!box) return;
-  const on = !!(erPre && erPre.brief && !erPre.checklist);
+  const on = !!(erPre && erPre.brief);
   box.hidden = !on;
   if (!on) return;
   if (fill) {
@@ -10889,44 +10831,26 @@ function erApplyPre(body, pre, op, fromStart) {
     // The brief and what is still missing for it (a callback number), asked once on the same card.
     erSending(false);
     erPre = {
-      body, brief: pre.brief, checklist: false, sig: op.sig, trigger: $("erGo"),
+      body, brief: pre.brief, sig: op.sig, trigger: $("erGo"),
       missing, optional: Array.isArray(pre.optional) ? pre.optional : [], remind: false,
       note: typeof pre.note === "string" ? pre.note : "", briefShown: false,
     };
     erPreRender({ fillBrief: true });
     return;
   }
-  const card = pre && pre.checklist && typeof pre.checklist === "object" ? pre.checklist : null;
-  if (!card) {
-    if (!fromStart) return;
-    if (!pre || missing.length || pre.remind === true) {
-      erSending(false);
-      erPre = {
-        body, missing, remind: !missing.length,
-        optional: pre && Array.isArray(pre.optional) ? pre.optional : [],
-        note: pre && typeof pre.note === "string" ? pre.note : "",
-        checklist: false, sig: op.sig, trigger: $("erGo"),
-      };
-      erPreRender();
-      return;
-    }
-    erCreate(Object.assign({}, body), op);
+  if (!fromStart) return;
+  if (!pre || missing.length || pre.remind === true) {
+    erSending(false);
+    erPre = {
+      body, missing, remind: !missing.length,
+      optional: pre && Array.isArray(pre.optional) ? pre.optional : [],
+      note: pre && typeof pre.note === "string" ? pre.note : "",
+      sig: op.sig, trigger: $("erGo"),
+    };
+    erPreRender();
     return;
   }
-  const next = erPreChecklist(body, pre, missing);
-  const direct = !erPreNeedsCard(next) && pre.remind !== true;
-  if (direct && !fromStart) return;
-  next.sig = op.sig;
-  next.trigger = $("erGo");
-  erPre = next;
-  if (direct) {
-    erPre.hiddenCard = true;
-    erCreate(erPreBody(null), op);
-    return;
-  }
-  erSending(false);
-  erPreRender();
-  erPrePopOpen();
+  erCreate(Object.assign({}, body), op);
 }
 // What goes out for the card: its form, the kind it shows, and only the answers it asks for.
 function erPreBody(answers) {
@@ -10935,22 +10859,15 @@ function erPreBody(answers) {
   delete body.spec;
   delete body.legacy;
   delete body.abroad_ok;
-  if (erPreSendLegacy()) body.legacy = true;
-  else if (erPreSendSpec()) body.spec = erPre.spec;
-  if (erPre && erPre.brief && !erPre.checklist) body.brief = erBriefPayload();
+  if (erPre && erPre.brief) body.brief = erBriefPayload();
   const kept = erPreAllowed(answers);
   if (Object.keys(kept).length) body.answers = kept;
   return body;
 }
-// A value given for this call only goes out with the kind whose popup asked it, and no other.
 function erPreAllowed(answers) {
   const out = {};
   if (!answers) return out;
-  const pop = new Set(erPreOn() ? (erPre.popup || []).map((x) => x.item) : []);
-  for (const [k, v] of Object.entries(answers)) {
-    if (erPre && erPre.checklist && ER_PRIVATE.includes(k) && !pop.has(k)) continue;
-    out[k] = v;
-  }
+  for (const [k, v] of Object.entries(answers)) out[k] = v;
   return out;
 }
 // body: what was frozen when the owner pressed the button. op: the step it belongs to.
@@ -10984,27 +10901,6 @@ async function erCreate(body, op) {
     }
     return erCreate(Object.assign({}, body, { abroad_ok: true }), op);
   }
-  const code = String((e && e.data && (e.data.error || e.data.code)) || "").trim();
-  if (erPreOn() && code === "answer_too_long" && (erPre.popup || []).length) {
-    erFormErr(t("er_err_answer_too_long"));
-    erPre.hiddenCard = false;
-    erPreRenderKeeping();
-    erPrePopOpen(true);
-    return;
-  }
-  if (erPre && erPre.checklist && (code === "bad_spec" || code === "spec_mismatch" || code === "need_reference")) {
-    erFormErr(erErrText(e));
-    erPre.hiddenCard = false;
-    if (code === "need_reference") erPreNeedRef();
-    else {
-      const saved = erPreReadFields();
-      erPre.kindOpen = true;
-      erPreRender({ keepFocus: true });
-      erPreWriteFields(saved);
-      $("erPreKind").focus();
-    }
-    return;
-  }
   erFormErr(erErrText(e));
 }
 function erCountryName(code) {
@@ -11023,125 +10919,17 @@ function erPreHide(focusBack) {
   const back = focusBack !== false && erPre && erPre.trigger;
   clearTimeout(erPreTimer);
   erBump();
-  erPrePopClose(false, false);
   erPre = null;
-  erPreEnsureOpt(false);
   $("erPre").hidden = true;
   $("erPreNote").hidden = true;
   const opt = $("erPreOpt");
   if (opt) opt.hidden = true;
-  $("erPreKindBox").hidden = true;
-  $("erPreKindList").hidden = true;
   if ($("erBrief")) $("erBrief").hidden = true;
-  $("erPreWarn").hidden = true;
-  $("erPreTime").hidden = true;
   $("erGo").parentElement.hidden = false;
   clear($("erPreList"));
   clear($("erPreOptList"));
-  clear($("erPreWarn"));
-  clear($("erPreTime"));
-  clear($("erPreKindList"));
   if (back && typeof back.focus === "function") back.focus();
 }
-function erPreClearPrivate() {
-  if (erPre) {
-    erPre.popupAnswers = {};
-    erPre.popAsked = false;
-  }
-  const list = $("erPrePopList");
-  if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
-  const pop = $("erPrePop");
-  if (pop && pop.open) {
-    erPopCloseSkip++;
-    pop.close();
-  }
-}
-function erPreEnsureOpt(fold) {
-  let el = $("erPreOpt");
-  if (!el) return null;
-  if (fold && el.tagName !== "DETAILS") {
-    const det = document.createElement("details");
-    det.id = "erPreOpt";
-    det.className = "er-pre-opt fold more";
-    const sum = document.createElement("summary");
-    sum.tabIndex = 0;
-    const label = el.querySelector("b") || h("b", { id: "erPreOptT" });
-    sum.append(label);
-    det.append(sum, $("erPreOptList"));
-    el.replaceWith(det);
-    det.addEventListener("toggle", () => { if (erPre) erPre.optOpen = det.open; });
-    return det;
-  }
-  if (!fold && el.tagName === "DETAILS") {
-    const div = document.createElement("div");
-    div.id = "erPreOpt";
-    div.className = "er-pre-opt";
-    const label = el.querySelector("b");
-    if (label) div.append(label);
-    div.append($("erPreOptList"));
-    el.replaceWith(div);
-    return div;
-  }
-  return el;
-}
-function erPreSafe(item) {
-  const s = String(item || "").replace(/[^A-Za-z0-9_]/g, "");
-  return s || "x";
-}
-function erPreUnique(rows) {
-  const out = [];
-  const seen = new Set();
-  for (const m of rows) {
-    if (!m || !m.key || seen.has(m.key)) continue;
-    seen.add(m.key);
-    out.push(m);
-  }
-  return out;
-}
-// Time rows share the 5 visible questions. What does not fit is more options.
-function erPreFit(missing, optional, timeChoices) {
-  const times = (timeChoices || []).slice(0, 5);
-  const room = Math.max(0, 5 - times.length);
-  const asked = (missing || []).slice(0, room);
-  const more = erPreUnique((missing || []).slice(room).concat(optional || []));
-  return { missing: asked, optional: more, timeChoices: times };
-}
-// The card for a recognized kind. Questions stay at 5, time rows included; the rest are more options.
-function erPreChecklist(body, pre, missing) {
-  const card = pre.checklist;
-  const popup = Array.isArray(card.popup) ? card.popup.filter((x) => x && x.item && x.label) : [];
-  const timeChoices = Array.isArray(card.time_choices) ? card.time_choices.filter((x) => x && x.item && Array.isArray(x.candidates) && x.candidates.length >= 2) : [];
-  const warns = Array.isArray(card.warn) ? card.warn.filter((w) => typeof w === "string" && w.trim()).slice(0, 2).map((w) => w.trim()) : [];
-  const choices = Array.isArray(card.choices) ? card.choices.filter((c) => c && typeof c.spec === "string" && c.spec) : [];
-  const fit = erPreFit(missing, Array.isArray(pre.optional) ? pre.optional : [], timeChoices);
-  const spec = typeof card.spec === "string" ? card.spec : "";
-  return {
-    body, missing: fit.missing, optional: fit.optional,
-    note: typeof pre.note === "string" ? pre.note : "",
-    remind: !fit.missing.length && !fit.timeChoices.length,
-    checklist: true,
-    spec, sure: card.sure === true, picked: false,
-    label: typeof card.label === "string" ? card.label : "",
-    choices, popup, warns, timeChoices: fit.timeChoices,
-    times: {}, popupAnswers: {}, popAsked: false, legacy: false, kindOpen: false, optOpen: false, waiting: false,
-  };
-}
-function erPreNeedsCard(p) {
-  return p.missing.length || p.optional.length || p.popup.length || p.timeChoices.length || p.warns.length || !p.sure || erPreMoves(p.spec);
-}
-function erPreOn() {
-  return !!(erPre && erPre.checklist && !erPre.legacy);
-}
-function erPreSendSpec() {
-  if (!erPre || !erPre.checklist || erPre.legacy || !erPre.spec) return false;
-  if (erPre.picked) return true;
-  if (erPreMoves(erPre.spec)) return false;
-  return erPre.sure === true;
-}
-function erPreSendLegacy() {
-  return !!(erPre && erPre.checklist && erPre.legacy && erPre.picked);
-}
-// The number of the line picked in "Number to call from"; empty unless it is one number.
 function erLineNumber() {
   const v = $("erPhone").value;
   const colon = v.indexOf(":");
@@ -11158,68 +10946,14 @@ function erLineNumber() {
   }
   return nums.length === 1 ? nums[0] : "";
 }
-function erPreReadFields() {
-  const saved = {};
-  if (!erPre) return saved;
-  for (const m of erPre.missing.concat(erPre.optional)) {
-    const el = $("erPre_" + m.key);
-    if (el) saved[m.key] = el.value;
-  }
-  return saved;
-}
-function erPreWriteFields(saved) {
-  for (const [k, v] of Object.entries(saved || {})) {
-    const el = $("erPre_" + k);
-    if (!el) continue;
-    el.value = v;
-    const box = el.closest(".bfld");
-    const note = box && box.querySelector(".er-pre-len");
-    if (note) note.hidden = !erPreTooLong(v);
-  }
-}
 function erCollectPreAnswers() {
   const answers = {};
   if (!erPre) return answers;
-  const rows = !erPre.checklist || !erPre.legacy ? erPre.missing.concat(erPre.optional) : [];
-  for (const m of rows) {
+  for (const m of (erPre.missing || []).concat(erPre.optional || [])) {
     const el = $("erPre_" + m.key);
     if (el && el.value.trim()) answers[m.key] = el.value.trim();
   }
-  if (erPreOn()) Object.assign(answers, erPreKeptAnswers());
   return answers;
-}
-// The popup's values for the items this kind's popup asks, and the times picked for its rows.
-function erPreKeptAnswers() {
-  const answers = {};
-  for (const item of erPre.popup || []) {
-    const v = String((erPre.popupAnswers || {})[item.item] || "").trim();
-    if (v) answers[item.item] = v;
-  }
-  for (const row of erPre.timeChoices || []) {
-    const v = row && row.item && (erPre.times || {})[row.item];
-    if (v) answers[row.item] = v;
-  }
-  return answers;
-}
-// A skip keeps a time already picked and anything added for this call only. It does not keep the questions.
-function erPreSkipAnswers() {
-  if (!erPreOn()) return null;
-  const answers = erPreKeptAnswers();
-  return Object.keys(answers).length ? answers : null;
-}
-function erPreTimeMissing() {
-  if (!erPreOn() || !erPre.timeChoices) return false;
-  return erPre.timeChoices.some((row) => row && row.item && !erPre.times[row.item]);
-}
-function erPreFocusTime() {
-  const groups = $("erPreTime").querySelectorAll(".er-pre-times");
-  for (const g of groups) {
-    if (g.querySelector('button[data-on="1"]')) continue;
-    const b = g.querySelector("button");
-    if (b) { b.focus(); return; }
-  }
-  const any = $("erPreTime").querySelector("button");
-  if (any) any.focus();
 }
 function erPreOverField() {
   if (!erPre) return null;
@@ -11229,52 +10963,26 @@ function erPreOverField() {
   }
   return null;
 }
-function erPrePopTooLong() {
-  return erPreOn() && (erPre.popup || []).some((item) => erPreTooLong((erPre.popupAnswers || {})[item.item]));
-}
 function erPreSubmit(skip) {
-  if (!erPre || er.sending || erPre.waiting) return;
+  if (!erPre || er.sending) return;
   if (erPre.sig !== erPreSnap()) {
     erFormErr(t("er_err_stale"));
     erPreInvalidate("submit");
     return;
   }
-  if (erPreTimeMissing()) {
-    erFormErr(t("er_err_need_ampm"));
-    erPreFocusTime();
-    return;
-  }
   const over = erPreOverField();
   if (over) {
-    const det = over.closest("details");
-    if (det && !det.open) {
-      det.open = true;
-      if (erPre) erPre.optOpen = true;
-    }
     erFormErr(t("er_err_answer_too_long"), over);
     return;
   }
-  if (erPrePopTooLong()) {
-    erFormErr(t("er_err_answer_too_long"));
-    erPrePopOpen(true);
-    return;
-  }
   erFormErr("");
-  const answers = skip ? (erPre.remind ? erCollectPreAnswers() : erPreSkipAnswers()) : erCollectPreAnswers();
+  const answers = skip ? (erPre.remind ? erCollectPreAnswers() : null) : erCollectPreAnswers();
   const body = erPreBody(answers);
   erCreate(body, erOp());
 }
 // One question of the card: its field (with "use this line's number" for a number).
-// The card without a known kind keeps its field as it always was (80 at most, no count).
 function erPreField(m, number, dirAuto) {
-  const plain = !(erPre && erPre.checklist);
-  const input = h("input", { type: "text", id: "erPre_" + m.key, maxlength: plain ? 80 : null, autocomplete: "off", placeholder: t("er_pre_ph") });
-  const note = plain ? null : h("p", { class: "er-pre-note er-pre-len", hidden: true, text: t("er_err_answer_too_long") });
-  if (!plain) {
-    if (m.type === "phone") input.inputMode = "tel";
-    else if (m.type === "party") input.inputMode = "numeric";
-    input.addEventListener("input", () => { erBump(); note.hidden = !erPreTooLong(input.value); });
-  }
+  const input = h("input", { type: "text", id: "erPre_" + m.key, maxlength: 80, autocomplete: "off", placeholder: t("er_pre_ph") });
   input.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter" || ev.isComposing || ev.keyCode === 229) return;
     ev.preventDefault();
@@ -11287,432 +10995,61 @@ function erPreField(m, number, dirAuto) {
       onclick: () => {
         input.value = m.key === "contact" && input.value.trim() ? input.value.trim() + " " + number : number;
         input.focus();
-        if (!plain) {
-          erBump();
-          note.hidden = !erPreTooLong(input.value);
-        }
       },
     }));
   }
   const label = h("label", { for: "erPre_" + m.key, text: m.question });
   if (dirAuto) label.dir = "auto";
-  return h("div", { class: "bfld" }, label, row, note);
+  return h("div", { class: "bfld" }, label, row);
 }
-// The card before dialing: the questions, or (nothing missing) a reminder with
-// "Call anyway" and "Cancel"; what may also be added is optional in both.
-// A recognized kind adds a label you can change, a time to pick, and folded extra details.
-// Without one, those stay hidden and this is the card it always was.
+// The card before dialing: the brief, and any detail still missing for it.
 function erPreRender(opt) {
   const box = clear($("erPreList"));
   const optList = clear($("erPreOptList"));
   const number = erLineNumber();
-  const on = erPreOn();
   const title = erPre.remind ? "er_pre_rt" : "er_pre_t";
   $("erPreT").dataset.i18n = title;
   $("erPreT").textContent = t(title);
-  $("erPreOk").hidden = erPre.remind;
+  $("erPreOk").hidden = !!erPre.remind;
   const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
   $("erPreGo").dataset.i18n = goKey;
   $("erPreGo").textContent = t(goKey);
   $("erGo").parentElement.hidden = true;
   $("erPreNoteT").textContent = erPre.note || "";
   $("erPreNote").hidden = !erPre.note;
-  const kindOn = !!(erPre.checklist) && !(erPre.brief);
-  $("erPreKindBox").hidden = !kindOn;
-  if (erPre.brief && !erPre.checklist) {
+  if (erPre.brief) {
     $("erPreT").dataset.i18n = "er_brief_title";
     $("erPreT").textContent = t("er_brief_title");
   }
   erBriefShow(!!(opt && opt.fillBrief) || !erPre.briefShown);
   if (erPre.brief) erPre.briefShown = true;
-  if (kindOn) {
-    const label = erPre.legacy ? t("er_pre_other") : (erPre.label || t("er_pre_other"));
-    clear($("erPreKind")).append(h("bdi", { text: label }));
-    $("erPreKind").setAttribute("aria-expanded", String(!!erPre.kindOpen));
-    $("erPreKindList").hidden = !erPre.kindOpen;
-    if (erPre.kindOpen) erPreKindFill();
-  } else {
-    $("erPreKindList").hidden = true;
-  }
-  const warn = clear($("erPreWarn"));
-  if (on) for (const w of erPre.warns || []) warn.append(h("p", { class: "er-pre-note", dir: "auto", text: w }));
-  warn.hidden = !warn.childElementCount;
-  const times = clear($("erPreTime"));
-  if (on) for (const row of erPre.timeChoices || []) times.append(erPreTimeRow(row));
-  times.hidden = !times.childElementCount;
-  const showAsk = !erPre.checklist || !erPre.legacy;
-  if (showAsk) {
-    for (const m of erPre.missing) box.append(erPreField(m, number, on));
-    for (const m of erPre.optional) optList.append(erPreField(m, number, on));
-  }
-  const optEl = erPreEnsureOpt(on);
+  for (const m of erPre.missing || []) box.append(erPreField(m, number, false));
+  for (const m of erPre.optional || []) optList.append(erPreField(m, number, false));
+  const optEl = $("erPreOpt");
   const optLabel = $("erPreOptT");
   if (optEl && optLabel) {
-    if (on) {
-      optEl.open = !!erPre.optOpen;
-      optLabel.dataset.i18n = "more_opts";
-      optLabel.textContent = t("more_opts");
-    } else {
-      optLabel.dataset.i18n = "er_pre_opt";
-      optLabel.textContent = t("er_pre_opt");
-    }
-    optEl.hidden = !showAsk || !erPre.optional.length;
+    optLabel.dataset.i18n = "er_pre_opt";
+    optLabel.textContent = t("er_pre_opt");
+    optEl.hidden = !(erPre.optional && erPre.optional.length);
   }
   $("erPre").hidden = !!erPre.hiddenCard;
-  if ($("erPrePop").open) erPrePopText();
   erPreLock();
   if (opt && opt.keepFocus) return;
-  if (!erPre.checklist) {
-    const first = $("erPre").querySelector("input") || $("erPreGo");
-    if (first) first.focus();
-    return;
-  }
-  if (on && !erPre.popAsked && erPre.popup && erPre.popup.length) return;
-  erPreFocusAfterPop();
-}
-function erPreRenderKeeping() {
-  const saved = erPreReadFields();
-  erPreRender({ keepFocus: true });
-  erPreWriteFields(saved);
-  if (erPreOn() && !erPre.popAsked) erPrePopOpen();
-}
-// The language changed. The card without a known kind is asked again on the next start, as
-// it always was. A known kind is asked again for the same kind in the new language: its
-// answers, times and what was open are kept, and nothing changes while it is asked.
-function erPreRelang() {
-  if (!erPre) return;
-  if (!erPre.checklist) { erPreHide(false); return; }
-  if (er.sending || (erPre.legacy && erPre.picked)) { erPreRenderKeeping(); return; }
-  const want = erPre.waiting || { spec: erPre.spec, picked: false };
-  if (!want.spec) { erPreRenderKeeping(); return; }
-  erPreFetch(want.spec, want.picked);
-}
-// The card for `spec` from the server. picked: the owner chose it now from the kinds (else the
-// language changed). Until the answer comes the card shown stays as it is, held still; a failed
-// or late answer leaves it so, and the card is only replaced by one checked for that kind.
-async function erPreFetch(spec, picked) {
-  const prev = erPre;
-  const active = document.activeElement;
-  const focusId = active && active.id && $("erPre").contains(active) ? active.id : "";
-  const op = erOp();
-  prev.waiting = { spec, picked, gen: op.gen };
-  erPreLock();
-  let got = null;
-  try { got = await erPreflight(prev.body.task, prev.body.number, spec, prev.body); } catch (_) { got = null; }
-  // A change while this check is out must not leave the card locked. Only the
-  // check that still owns the wait may clear it.
-  if (!erOpLive(op) || erPre !== prev) {
-    if (erPre === prev && prev.waiting && prev.waiting.gen === op.gen) {
-      prev.waiting = null;
-      erPreLock();
-    }
-    return;
-  }
-  prev.waiting = null;
-  const card = got && got.checklist && typeof got.checklist === "object" ? got.checklist : null;
-  if (!card || !card.spec || (picked && card.spec !== spec)) {
-    if (picked) {
-      const saved = erPreReadFields();
-      erFormErr(t("er_err_bad_spec"));
-      prev.kindOpen = true;
-      erPreRender({ keepFocus: true });
-      erPreWriteFields(saved);
-      $("erPreKind").focus();
-    } else {
-      erPreRenderKeeping();
-      if (focusId && $(focusId)) $(focusId).focus();
-    }
-    return;
-  }
-  const saved = erPreReadFields();
-  const next = erPreChecklist(prev.body, got, Array.isArray(got.missing) ? got.missing : []);
-  const same = !prev.legacy && prev.spec === next.spec;
-  next.sig = prev.sig;
-  next.trigger = prev.trigger;
-  next.hiddenCard = !!prev.hiddenCard;
-  next.optOpen = !!prev.optOpen;
-  if (picked) {
-    next.picked = true;
-    next.sure = true;
-  } else {
-    // Another kind read in the new language is only a guess: the owner confirms it.
-    next.picked = same && !!prev.picked;
-    next.sure = same && !!prev.sure;
-    next.kindOpen = !!prev.kindOpen;
-  }
-  if (same) {
-    // The same kind: what was given for this call stays, and a time stays while it is offered.
-    next.popupAnswers = Object.assign({}, prev.popupAnswers || {});
-    next.popAsked = !!prev.popAsked;
-    for (const row of next.timeChoices) {
-      const v = (prev.times || {})[row.item];
-      if (v && row.candidates.map(String).includes(v)) next.times[row.item] = v;
-    }
-  }
-  if (picked) erFormErr("");
-  erPre = next;
-  erPreRender({ keepFocus: true });
-  erPreWriteFields(saved);
-  if (!same) erPreClearPrivate();
-  erPrePopOpen();
-  if ($("erPrePop").open) return;
-  if (picked) $("erPreKind").focus();
-  else if (focusId && $(focusId)) $(focusId).focus();
-}
-function erPreTimeLabel(item) {
-  return t(item === "orig_time" ? "er_pre_time_orig" : "er_pre_time_new");
-}
-function erPreTimeRow(row) {
-  const picked = (erPre.times && erPre.times[row.item]) || "";
-  const label = erPreTimeLabel(row.item);
-  const lid = "erPreTimeL_" + erPreSafe(row.item);
-  const head = h("div", { class: "lbl", id: lid, dir: "auto", text: label });
-  if (row.date) head.append(document.createTextNode(" "), h("bdi", { dir: "ltr", text: String(row.date) }));
-  const btns = h("div", { class: "er-pre-times", role: "group", attr: { "aria-labelledby": lid } });
-  for (const c of row.candidates) {
-    const on = picked === c;
-    btns.append(h("button", {
-      type: "button", class: "btn sm" + (on ? " primary" : ""),
-      attr: { "aria-pressed": String(on), "data-item": String(row.item), "data-on": on ? "1" : "0" },
-      onclick: () => erPrePickTime(row.item, String(c)),
-    }, h("bdi", { dir: "ltr", text: String(c) })));
-  }
-  return h("div", { class: "bfld" }, head, btns);
-}
-function erPrePickTime(item, value) {
-  if (!erPre || er.sending || erPre.waiting) return;
-  erBump();
-  const saved = erPreReadFields();
-  erPre.times[item] = value;
-  erFormErr("");
-  erPreRender({ keepFocus: true });
-  erPreWriteFields(saved);
-  const btn = Array.from($("erPreTime").querySelectorAll("button")).find((b) => b.getAttribute("data-item") === item && b.getAttribute("data-on") === "1");
-  if (btn) btn.focus();
-}
-function erPreKindFill() {
-  const box = clear($("erPreKindList"));
-  const seen = new Set();
-  for (const c of erPre.choices || []) {
-    if (!c || !c.spec || seen.has(c.spec)) continue;
-    seen.add(c.spec);
-    box.append(erPreKindOpt(c.spec, c.label || c.spec));
-  }
-  box.append(erPreKindOpt("", t("er_pre_other")));
-}
-function erPreKindOpt(spec, label) {
-  const on = spec ? (!erPre.legacy && erPre.spec === spec) : !!erPre.legacy;
-  return h("button", {
-    type: "button", role: "option", class: on ? "on" : "",
-    attr: { "aria-selected": String(on) },
-    onclick: () => erPreKindPick(spec),
-  }, h("bdi", { text: label }));
-}
-// A kind from the list. "Other" is the errand as it always was, with nothing for a kind kept.
-// The kind shown again is only confirmed. Another kind is checked first (erPreFetch).
-function erPreKindPick(spec) {
-  if (!erPre || er.sending || erPre.waiting) return;
-  erBump();
-  erPre.kindOpen = false;
-  if (!spec) {
-    erPreClearPrivate();
-    Object.assign(erPre, {
-      picked: true, legacy: true, spec: "", label: t("er_pre_other"),
-      missing: [], optional: [], popup: [], timeChoices: [], warns: [], remind: true,
-      times: {}, popupAnswers: {}, popAsked: false, waiting: null,
-    });
-    erFormErr("");
-    erPreRender({ keepFocus: true });
-    $("erPreKind").focus();
-    return;
-  }
-  if (!erPre.legacy && erPre.spec === spec) {
-    erPre.picked = true;
-    erFormErr("");
-    const saved = erPreReadFields();
-    erPreRender({ keepFocus: true });
-    erPreWriteFields(saved);
-    $("erPreKind").focus();
-    return;
-  }
-  erPreFetch(spec, true);
-}
-function erPreKindOpen(open) {
-  const list = $("erPreKindList");
-  const btn = $("erPreKind");
-  if (!erPre || !erPre.checklist) {
-    if (list) list.hidden = true;
-    if (btn) btn.setAttribute("aria-expanded", "false");
-    return;
-  }
-  erPre.kindOpen = !!open;
-  btn.setAttribute("aria-expanded", String(!!open));
-  list.hidden = !open;
-  if (open) erPreKindFill();
-}
-function erPreNeedRef() {
-  if (!erPre || !erPre.checklist) return;
-  const saved = erPreReadFields();
-  erPre.legacy = false;
-  erPre.hiddenCard = false;
-  const byKey = new Map();
-  for (const m of erPre.missing.concat(erPre.optional)) if (m && m.key) byKey.set(m.key, m);
-  const head = [
-    byKey.get("reference_no") || { key: "reference_no", item: "reference_no", type: "ref", question: t("er_pre_ref") },
-    byKey.get("orig_time") || { key: "orig_time", item: "orig_time", type: "datetime", question: t("er_pre_orig") },
-  ];
-  const rest = erPre.missing.concat(erPre.optional).filter((m) => m && m.key !== "reference_no" && m.key !== "orig_time");
-  const timeN = Math.min((erPre.timeChoices || []).length, 3);
-  const room = Math.max(0, 5 - head.length - timeN);
-  erPre.missing = head.concat(rest.slice(0, room));
-  erPre.optional = erPreUnique(rest.slice(room));
-  erPre.timeChoices = (erPre.timeChoices || []).slice(0, timeN);
-  erPre.remind = false;
-  erPre.kindOpen = false;
-  erPre.optOpen = false;
-  erPreRender({ keepFocus: true });
-  erPreWriteFields(saved);
-  const first = $("erPre_reference_no") || $("erPre_orig_time");
+  const first = $("erPre").querySelector("input") || $("erPreGo");
   if (first) first.focus();
 }
-function erPreFocusAfterPop() {
-  if (!erPre || $("erPre").hidden) return;
-  const visible = (el) => {
-    if (!el || el.disabled) return false;
-    if (el.closest("[hidden]")) return false;
-    const det = el.closest("details");
-    if (det && !det.open && el.tagName !== "SUMMARY") return false;
-    return true;
-  };
-  const empty = Array.from($("erPreList").querySelectorAll("input")).find((el) => visible(el) && !el.value.trim());
-  if (empty) { empty.focus(); return; }
-  const groups = $("erPreTime").querySelectorAll(".er-pre-times");
-  for (const g of groups) {
-    if (g.querySelector('button[data-on="1"]')) continue;
-    const b = g.querySelector("button");
-    if (b && visible(b)) { b.focus(); return; }
-  }
-  if (!$("erPreKindBox").hidden && visible($("erPreKind"))) { $("erPreKind").focus(); return; }
-  const sum = $("erPreOpt") && $("erPreOpt").querySelector("summary");
-  if (sum && visible($("erPreOpt")) && !$("erPreOpt").open) { sum.focus(); return; }
-  if (visible($("erPreGo"))) $("erPreGo").focus();
-}
-function erPrePopText() {
-  const hasId = (erPre.popup || []).some((x) => x.item === "id_number");
-  const key = hasId ? "er_pre_pop_id" : "er_pre_pop_b";
-  $("erPrePopT").textContent = t("er_pre_pop_t");
-  $("erPrePopB").dataset.i18n = key;
-  $("erPrePopB").textContent = t(key);
-  $("erPrePopSkip").textContent = t("er_pre_pop_skip");
-  $("erPrePopOk").textContent = t("er_pre_pop_ok");
-}
-function erPrePopOver() {
-  const list = $("erPrePopList");
-  if (!list) return false;
-  let over = false;
-  list.querySelectorAll("input").forEach((el) => {
-    const note = el.parentElement && el.parentElement.querySelector(".er-pre-len");
-    const bad = erPreTooLong(el.value);
-    if (note) note.hidden = !bad;
-    if (bad) over = true;
-  });
-  if ($("erPrePopOk")) $("erPrePopOk").disabled = over || !!(er.sending || (erPre && erPre.waiting));
-  return over;
-}
-let erPopCloseSkip = 0;
-function erPrePopClose(keep, focusAfter) {
-  const d = $("erPrePop");
-  if (keep && erPre && (erPre.waiting || er.sending)) return;
-  if (keep && erPre) {
-    if (erPrePopOver()) return;
-    erBump();
-    const answers = {};
-    for (const item of erPre.popup || []) {
-      const el = $("erPrePop_" + erPreSafe(item.item));
-      const v = el && el.value.trim();
-      if (v) answers[item.item] = v;
-    }
-    erPre.popupAnswers = answers;
-    erPre.popAsked = true;
-  } else if (erPre) {
-    erPre.popupAnswers = {};
-    erPre.popAsked = true;
-  }
-  const list = $("erPrePopList");
-  if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
-  if (d && d.open) {
-    erPopCloseSkip++;
-    d.close();
-  }
-  if (focusAfter) erPreFocusAfterPop();
-}
-// again: open once more with what was given (too long), to be shortened where it is.
-function erPrePopOpen(again) {
-  if (!erPreOn() || (erPre.popAsked && !again) || !erPre.popup.length) return;
-  const d = $("erPrePop");
-  if (!d || typeof d.showModal !== "function") {
-    erPre.popAsked = true;
-    erPre.popupAnswers = {};
-    return;
-  }
-  if (d.open) return;
-  const given = again ? Object.assign({}, erPre.popupAnswers || {}) : {};
-  if (again) erPre.popAsked = false;
-  const list = clear($("erPrePopList"));
-  let first = null;
-  for (const item of erPre.popup) {
-    const id = "erPrePop_" + erPreSafe(item.item);
-    const input = h("input", { type: "text", id, autocomplete: "off", attr: { spellcheck: "false" } });
-    if (given[item.item]) input.value = String(given[item.item]);
-    if (!first && erPreTooLong(input.value)) first = input;
-    const note = h("p", { class: "er-pre-note er-pre-len", hidden: true, text: t("er_err_answer_too_long") });
-    input.addEventListener("input", () => erPrePopOver());
-    list.append(h("div", { class: "bfld" }, h("label", { for: id, dir: "auto", text: item.label || "" }), input, note));
-  }
-  erPrePopText();
-  erPrePopOver();
-  d.showModal();
-  (first || $("erPrePopSkip")).focus();
+// The language changed. The card is asked again on the next start.
+function erPreRelang() {
+  if (!erPre) return;
+  erPreHide(false);
 }
 $("erPreOk").addEventListener("click", () => erPreSubmit(false));
 $("erPreGo").addEventListener("click", () => erPreSubmit(true));
 $("erPreNo").addEventListener("click", () => {
-  if (er.sending || (erPre && erPre.waiting)) return;
+  if (er.sending) return;
   erPreHide(true);
 });
 if ($("erBriefMay")) $("erBriefMay").addEventListener("input", () => { if (erPre && erPre.brief) erBriefShow(false); });
-$("erPreKind").addEventListener("click", () => {
-  if (!erPre || er.sending || erPre.waiting || !erPre.checklist) return;
-  erPreKindOpen(!erPre.kindOpen);
-});
-$("erPreKind").addEventListener("keydown", (ev) => {
-  if (ev.key === "ArrowDown") {
-    ev.preventDefault();
-    erPreKindOpen(true);
-    const b = $("erPreKindList").querySelector("button");
-    if (b) b.focus();
-  } else if (ev.key === "Escape") erPreKindOpen(false);
-});
-$("erPreKindList").addEventListener("keydown", (ev) => {
-  const b = ev.target.closest && ev.target.closest("button");
-  if (!b) return;
-  if (ev.key === "ArrowDown" && b.nextElementSibling) { ev.preventDefault(); b.nextElementSibling.focus(); }
-  else if (ev.key === "ArrowUp") { ev.preventDefault(); (b.previousElementSibling || $("erPreKind")).focus(); }
-  else if (ev.key === "Escape") { erPreKindOpen(false); $("erPreKind").focus(); }
-});
-$("erPreOpt").addEventListener("toggle", () => { if (erPre) erPre.optOpen = $("erPreOpt").open; });
-$("erPrePopForm").addEventListener("submit", (ev) => { ev.preventDefault(); erPrePopClose(true, true); });
-$("erPrePopSkip").addEventListener("click", () => erPrePopClose(false, true));
-$("erPrePop").addEventListener("close", () => {
-  if (erPopCloseSkip > 0) { erPopCloseSkip--; return; }
-  if ($("erPrePop").open) return;
-  if (!erPre || erPre.popAsked) { erPreFocusAfterPop(); return; }
-  erPre.popupAnswers = {};
-  erPre.popAsked = true;
-  const list = $("erPrePopList");
-  if (list) list.querySelectorAll("input").forEach((el) => { el.value = ""; });
-  erPreFocusAfterPop();
-});
 function erReveal(id, block = "center") {
   const c = erCards.get(id);
   if (!c) return;
@@ -11722,8 +11059,6 @@ function erReveal(id, block = "center") {
 }
 
 // ---- the list: one card per errand, kept (with its captions and what is typed) while unchanged
-// On a call, every checklist step moves updated_at: only the progress line follows it
-// (erCkSyncProgress), so the card and what is being typed in it stay.
 function erSig(e) {
   return JSON.stringify([lang, calApp(), ER_ACTIVE.includes(e.status) ? "" : e.updated_at, e.status, e.attempts, e.redial, e.grab_min, e.redial_at, e.scheduled_at, erMove.has(e.id), e.result, e.questions, e.history, e.record_id,
     e.device_label, e.serial, e.sub_id, e.sub_id_asked, e.sim_country, e.name, e.number, e.task, e.identity, er.busy.has(e.id), erExpanded.has(e.id), erFollow.has(e.id),
@@ -11759,7 +11094,7 @@ function renderErrands() {
       if (c && c.el.parentNode) c.el.replaceWith(el);
       c = { sig, el };
       erCards.set(e.id, c);
-    } else erCkSyncProgress(c.el, e);
+    }
     const want = prev ? prev.nextSibling : box.firstChild;
     if (want !== c.el) box.insertBefore(c.el, want);
     prev = c.el;
@@ -11787,7 +11122,6 @@ function errandCard(e) {
   card.append(h("div", { class: "er-head" },
     h("div", { style: "min-width:0" },
       h("div", { class: "who", text: erTitle(e) }),
-      active ? erCkProgress(e) : null,
       h("div", { class: "sub" },
         String(e.name || "").trim() && e.number ? h("span", { class: "mono", dir: "ltr", text: erPlainText(e.number) }) : null,
         h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
@@ -12028,93 +11362,6 @@ function errandTick() {
   if (erTicks % 5 === 0 && er.list.some(erOpen)) loadErrands();
 }
 
-// ---- checklist progress and the result table (no new id or data-k)
-const ER_CK_STATUS = ["confirmed", "heard", "unconfirmed", "missing", "decide", "not_talked", "declined", "refused"];
-const ER_CK_PRIVATE = { address: 1, birth_date: 1, id_number: 1, card: 1, code: 1, phone: 1 };
-const ER_CK_MASK = "•••";
-const ER_CK_WARN_NAMED = { ai_answered: 1, ai_out_of_range: 1, role_swap: 1 };
-function erCkItems(e) {
-  const c = e && e.checklist;
-  return c && Array.isArray(c.items) ? c.items : null;
-}
-function erCkById(items, id) {
-  return (items || []).find((i) => i && i.id === id) || null;
-}
-function erCkFilled(v) {
-  if (!v) return false;
-  if (typeof v === "string") return v.trim().length > 0;
-  if (String(v.text || "").trim()) return true;
-  const n = v.norm;
-  if (typeof n === "string") return n.trim().length > 0;
-  return !!(n && typeof n === "object" && Object.keys(n).length);
-}
-// Same "holds" as the checklist's done rule: a request needs confirmed; anything else needs a value, or words they actually said.
-function erCkHolds(item) {
-  if (!item) return false;
-  if (String(item.role || "") === "request") return item.state === "confirmed";
-  if (erCkFilled(item.owner) || erCkFilled(item.theirs)) return true;
-  return (item.state === "heard" || item.state === "confirmed") && String(item.quote || "").trim().length > 0;
-}
-function erCkSaid(item) {
-  return !!item && (item.state === "heard" || item.state === "confirmed");
-}
-// An answer counts only once there was a question for it (a value, or it left open).
-function erCkAsked(item) {
-  return !!item && (erCkFilled(item.owner) || String(item.state || "open") !== "open");
-}
-// Progress follows checklist.done, so the line matches "done" and never divides by zero.
-// Without a done rule, the older count is kept: required requests, plus their yes.
-function erCkCounts(e) {
-  const items = erCkItems(e);
-  if (!items || !items.length) return null;
-  const done = e.checklist && e.checklist.done;
-  const accept = done && Array.isArray(done.accept) ? done.accept : [];
-  const heard = done && Array.isArray(done.heard) ? done.heard : [];
-  const orHeard = done && Array.isArray(done.or_heard) ? done.or_heard : [];
-  if (!accept.length && !heard.length && !orHeard.length) {
-    const commit = ["accepted", "cancel_ok", "held"].find((id) => erCkById(items, id));
-    const track = items.filter((i) => {
-      if (!i) return false;
-      if (String(i.role || "") === "request" && (i.need === "before_dial" || i.need === "required")) return true;
-      return !!(commit && i.id === commit);
-    });
-    if (!track.length) return null;
-    return { n: track.filter((i) => i.state === "confirmed").length, m: track.length };
-  }
-  const orDone = orHeard.some((id) => erCkSaid(erCkById(items, id)));
-  const slots = [];
-  for (const group of accept) {
-    const ids = Array.isArray(group) ? group : [group];
-    const members = ids.map((id) => erCkById(items, id)).filter(Boolean);
-    if (!members.some((i) => String(i.role || "") === "request")) continue;
-    slots.push(orDone || members.some(erCkHolds));
-  }
-  const commitId = ["accepted", "cancel_ok", "held"].find((id) => erCkById(items, id));
-  if (accept.length && commitId) slots.push(orDone || erCkById(items, commitId).state === "confirmed");
-  // Before any answer, each question still waits (0 of 1); after, as done counts: the ones asked.
-  const present = heard.map((id) => erCkById(items, id)).filter(Boolean);
-  const asked = present.filter(erCkAsked);
-  for (const item of asked.length ? asked : present) slots.push(erCkSaid(item));
-  if (!slots.length) return null;
-  return { n: slots.filter(Boolean).length, m: slots.length };
-}
-// The live card stays. Only the progress line is added, rewritten or removed.
-function erCkSyncProgress(card, e) {
-  const who = card.querySelector(".er-head .who");
-  if (!who || !who.parentNode) return;
-  let cur = null;
-  for (const el of who.parentNode.children) if (el.classList && el.classList.contains("er-ck-progress")) cur = el;
-  const counts = ER_ACTIVE.includes(e.status) ? erCkCounts(e) : null;
-  if (!counts) {
-    if (cur) cur.remove();
-    return;
-  }
-  if (!cur) {
-    cur = h("div", { class: "er-ck-progress" });
-    who.insertAdjacentElement("afterend", cur);
-  }
-  cur.replaceChildren(erBdiFill("er_ck_progress", counts));
-}
 // {placeholders} become <bdi>, so a number, a time or an amount keeps its order.
 function erBdiFill(key, vars) {
   const raw = t(key);
@@ -12128,74 +11375,6 @@ function erBdiFill(key, vars) {
   }
   if (last < raw.length) frag.append(raw.slice(last));
   return frag;
-}
-function erCkProgress(e) {
-  const c = erCkCounts(e);
-  if (!c) return null;
-  return h("div", { class: "er-ck-progress" }, erBdiFill("er_ck_progress", c));
-}
-function erCkShownValue(line, items) {
-  const value = String(line.value || "").trim();
-  if (!value) return "";
-  const item = String(line.item || "");
-  const status = String(line.status || "");
-  if (status === "refused" || ER_CK_PRIVATE[item]) return ER_CK_MASK;
-  const hit = erCkById(items, item);
-  if (hit && String(hit.share || "") === "each_time") return ER_CK_MASK;
-  return value;
-}
-// A name only when this result already has that label. Never the raw item code, a number, or an empty spot.
-function erCkLabel(item, lines, items) {
-  const id = String(item || "");
-  if (!id) return "";
-  const fromLine = (lines || []).find((l) => l && l.item === id && String(l.label || "").trim());
-  if (fromLine) return String(fromLine.label).trim();
-  const fromItem = erCkById(items, id);
-  return fromItem && String(fromItem.label || "").trim() ? String(fromItem.label).trim() : "";
-}
-function erCkWarns(r, e) {
-  const lines = Array.isArray(r.checklist_lines) ? r.checklist_lines : [];
-  const items = erCkItems(e);
-  const known = { ai_number: 1, ai_answered: 1, ai_out_of_range: 1, role_swap: 1 };
-  const out = [];
-  const seen = {};
-  let other = false;
-  for (const raw of (Array.isArray(r.warnings) ? r.warnings : [])) {
-    const s = String(raw || "");
-    const cut = s.indexOf(":");
-    const code = (cut < 0 ? s : s.slice(0, cut)).trim();
-    const item = cut < 0 ? "" : s.slice(cut + 1).trim();
-    if (!known[code]) { other = true; continue; }
-    const label = ER_CK_WARN_NAMED[code] ? erCkLabel(item, lines, items) : "";
-    const key = ER_CK_WARN_NAMED[code] ? (label ? "er_ck_warn_" + code : "er_ck_warn_" + code + "_plain") : "er_ck_warn_" + code;
-    const mark = key + (label ? ":" + label : "");
-    if (seen[mark]) continue;
-    seen[mark] = 1;
-    out.push({ key, item: label });
-  }
-  if (other) out.push({ key: "er_ck_warn_other", item: "" });
-  return out;
-}
-function erCkTable(r, e) {
-  const lines = (Array.isArray(r.checklist_lines) ? r.checklist_lines : []).filter((l) => l && (l.item || l.label || l.status));
-  if (!lines.length) return null;
-  const items = erCkItems(e);
-  const body = h("tbody");
-  for (const line of lines) {
-    const status = String(line.status || "");
-    const known = ER_CK_STATUS.includes(status);
-    const value = erCkShownValue(line, items);
-    body.append(h("tr", { class: status === "decide" ? "er-ck-decide" : null },
-      h("th", { scope: "row", text: String(line.label || "").trim() || erCkLabel(line.item, lines, items) || t("er_ck_item_other"), dir: "auto" }),
-      h("td", { text: known ? t("er_ck_st_" + status) : t("er_ck_st_unconfirmed") }),
-      h("td", {}, value ? h("bdi", { text: value, dir: "auto" }) : null)));
-  }
-  return h("table", { class: "er-ck" },
-    h("thead", {}, h("tr", {},
-      h("th", { scope: "col", text: t("er_ck_col_item") }),
-      h("th", { scope: "col", text: t("er_ck_col_status") }),
-      h("th", { scope: "col", text: t("er_ck_col_value") }))),
-    body);
 }
 
 function erKnownText(key) {
@@ -12267,7 +11446,6 @@ function erResult(e) {
     return h("div", { class: "er-sec er-res" }, h("p", { class: "muted row" }, h("span", { class: "spin" }), h("span", { text: t("er_writing") })));
   }
   const sec = h("div", { class: "er-sec er-res" }, h("h3", { text: t("er_result") }));
-  for (const w of erCkWarns(r, e)) sec.append(h("p", { class: "er-ck-warn" }, erBdiFill(w.key, { item: w.item })));
   const oc = String(r.outcome || "");
   if (oc) sec.append(h("span", { class: "tag " + erOcTag(oc, r), text: tCode("er_oc_", oc) }));
   const reason = erReasonText(r.reason_code);
@@ -12283,8 +11461,6 @@ function erResult(e) {
   if (unconf.length) kv.append(h("dt", { text: t("er_unconfirmed") }), h("dd", { class: "er-unconf" }, ...unconf.flatMap((x, i) => (i ? [" / ", erBdiText(x)] : [erBdiText(x)]))));
   if (kv.childElementCount) sec.append(kv);
   erAppendUniversal(sec, r);
-  const table = erCkTable(r, e);
-  if (table) sec.append(table);
   const ev = r.event;
   if (ev && ev.start && parseStamp(ev.start)) {
     sec.append(h("div", { class: "cal" },

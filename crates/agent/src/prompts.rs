@@ -4969,7 +4969,7 @@ mod tests {
         for (lang, key) in [
             ("en", "stall_script_en_compact_block"),
             ("en", "sys"),
-            ("en", "errands_ai_disclosure"),
+            ("en", "errands_ai_disclosure_owner"),
             ("en", "contacts_caller_block_self"),
             ("zh-TW", "contacts_caller_block_assistant"),
             ("zh-TW", "contacts_caller_block_self_cn"),
