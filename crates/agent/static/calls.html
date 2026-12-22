@@ -11035,7 +11035,7 @@ function erPreRender(opt) {
   $("erPre").hidden = !!erPre.hiddenCard;
   erPreLock();
   if (opt && opt.keepFocus) return;
-  const first = $("erPre").querySelector("textarea, input") || $("erPreGo");
+  const first = $("erPre").querySelector("input") || $("erPreGo");
   if (first) first.focus();
 }
 // The language changed. The card is asked again on the next start.
