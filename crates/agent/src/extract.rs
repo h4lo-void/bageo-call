@@ -156,14 +156,22 @@ pub async fn extract_intent(
         chat_openrouter_intent(http, settings, openrouter_key.trim(), openrouter_model.trim(), user_body).await?
     } else if let Some(endpoint) = crate::summary::summary_endpoint(settings) {
         let system = intent_system_prompt(locale::notify_lang());
-        let model = endpoint.models.first().cloned().unwrap_or_default();
-        match crate::summary::chat_at(http, &endpoint, &model, &system, &user_body, 256).await {
-            Ok(text) => text,
-            // The service is busy or unreachable: the keywords still give an answer.
-            Err(e) => {
-                warn!("voicemail intent: summary service failed ({e:#}); using heuristic");
-                return Ok(heuristic_intent_with(trimmed, caller_id, spam_keywords));
+        let take = if crate::summary::planned(settings) { endpoint.models.len() } else { 1 };
+        let mut answer = None;
+        for model in crate::summary::models_now(&endpoint).iter().take(take) {
+            match crate::summary::chat_whole_at(http, &endpoint, model, &system, &user_body, 256).await {
+                Ok(text) if take > 1 && text.trim().is_empty() => warn!("voicemail intent: empty answer model={model}"),
+                Ok(text) => {
+                    answer = Some(text);
+                    break;
+                }
+                Err(e) => warn!("voicemail intent: summary service failed model={model} ({e:#})"),
             }
+        }
+        match answer {
+            Some(text) => text,
+            // The service is busy or unreachable: the keywords still give an answer.
+            None => return Ok(heuristic_intent_with(trimmed, caller_id, spam_keywords)),
         }
     } else {
         return Ok(heuristic_intent_with(trimmed, caller_id, spam_keywords));

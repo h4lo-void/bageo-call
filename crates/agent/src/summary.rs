@@ -106,9 +106,6 @@ pub struct Endpoint {
 
 pub const GEMINI_OPENAI_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-pub const GEMINI_SUMMARY_MODEL: &str = "gemini-flash-latest";
-/// Gemini's lowest-cost model: the first choice of [`Provider::Gemini`].
-pub const GEMINI_SUMMARY_LITE_MODEL: &str = "gemini-flash-lite-latest";
 
 /// Which service writes the summary (settings `summary_provider`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +147,10 @@ pub fn set_provider(p: Provider) {
 
 /// The running agent's [`Provider`]; unset (unit tests) = custom.
 pub fn provider() -> Provider {
+    #[cfg(test)]
+    if let Some(p) = test_gemini::provider() {
+        return p;
+    }
     *PROVIDER.read().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -169,8 +170,8 @@ pub fn summary_endpoint(settings: &Settings) -> Option<Endpoint> {
 }
 
 /// The service for a given [`Provider`]. `Gemini` without its key works like
-/// `Custom`. `Gemini` tries the settings' `summary_model` first when one is
-/// set, then [`GEMINI_SUMMARY_LITE_MODEL`], then [`GEMINI_SUMMARY_MODEL`].
+/// `Custom`. Gemini, chosen or for want of another service, tries the settings'
+/// `summary_model` first when one is set, then [`crate::model_plan::AFTER_CALL`].
 pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<Endpoint> {
     let model = settings.summary_model.trim();
     let own_models = |fallback: &[&str]| -> Vec<String> {
@@ -191,25 +192,10 @@ pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<E
     let gemini = keys.first().map(String::as_str).unwrap_or("");
     remember_backups(gemini, keys.get(1..).unwrap_or(&[]));
     if provider == Provider::Gemini && !gemini.is_empty() {
-        // A model name left over from another service (e.g. gpt-4o-mini) would
-        // fail on every summary before the lite model is tried: skip it.
-        let mut models: Vec<String> = Vec::new();
-        let own = settings.summary_model.trim();
-        let lower = own.to_ascii_lowercase();
-        let trimmed = lower.strip_prefix("models/").unwrap_or(&lower);
-        if trimmed.starts_with("gemini") {
-            let clean = own.get(own.len() - trimmed.len()..).unwrap_or(trimmed).to_ascii_lowercase();
-            models.push(clean);
-        }
-        for m in [GEMINI_SUMMARY_LITE_MODEL, GEMINI_SUMMARY_MODEL] {
-            if !models.iter().any(|x| x == m) {
-                models.push(m.to_string());
-            }
-        }
         return Some(Endpoint {
-            url: GEMINI_OPENAI_URL.to_string(),
+            url: gemini_url(),
             key: gemini.to_string(),
-            models,
+            models: plan_models(model, &crate::model_plan::AFTER_CALL),
         });
     }
     let base = settings.summary_api_base.trim();
@@ -223,9 +209,9 @@ pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<E
     }
     if !gemini.is_empty() {
         return Some(Endpoint {
-            url: GEMINI_OPENAI_URL.to_string(),
+            url: gemini_url(),
             key: gemini.to_string(),
-            models: own_models(&[GEMINI_SUMMARY_MODEL]),
+            models: plan_models(model, &crate::model_plan::AFTER_CALL),
         });
     }
     let openrouter = settings.openrouter_api_key.trim();
@@ -237,6 +223,113 @@ pub fn summary_endpoint_for(settings: &Settings, provider: Provider) -> Option<E
         });
     }
     None
+}
+
+/// The models of a job on Gemini: the owner's `summary_model` when it is a
+/// Gemini model, then `plan`.
+fn plan_models(own: &str, plan: &[&str]) -> Vec<String> {
+    let own = own.trim();
+    let lower = own.to_ascii_lowercase();
+    let trimmed = lower.strip_prefix("models/").unwrap_or(&lower);
+    let mut models: Vec<String> = Vec::new();
+    // A model name left over from another service (e.g. gpt-4o-mini) would
+    // fail on every summary before the planned models are tried: skip it.
+    if trimmed.starts_with("gemini") {
+        models.push(trimmed.to_string());
+    }
+    for m in plan {
+        if !models.iter().any(|x| x == m) {
+            models.push(m.to_string());
+        }
+    }
+    models
+}
+
+/// Whether the settings' requests go by [`crate::model_plan`]: the service used
+/// is Gemini and not an address the owner typed.
+pub(crate) fn planned(settings: &Settings) -> bool {
+    let own_address = !settings.summary_api_base.trim().is_empty()
+        && (provider() != Provider::Gemini || settings.gemini_keys().is_empty());
+    !own_address && summary_endpoint(settings).is_some_and(|e| is_gemini(&e))
+}
+
+/// The endpoint's models in the order to ask them now
+/// ([`crate::model_plan::order`]); another service's as they are set.
+pub(crate) fn models_now(endpoint: &Endpoint) -> Vec<String> {
+    if is_gemini(endpoint) {
+        crate::model_plan::order(&endpoint.url, &gemini_keys_of(&endpoint.key), &endpoint.models)
+    } else {
+        endpoint.models.clone()
+    }
+}
+
+/// [`chat_at`], where an answer Gemini cut off at the token limit is a failure.
+pub(crate) async fn chat_whole_at(http: &Client, endpoint: &Endpoint, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<String> {
+    let reply = chat_reply_at(http, endpoint, model, system, user, max_tokens).await?;
+    anyhow::ensure!(!(reply.cut && is_gemini(endpoint)), "answer cut off at the token limit");
+    Ok(reply.text)
+}
+
+/// [`summary_endpoint`] for work somebody waits for: on Gemini the fast models.
+pub(crate) fn waiting_endpoint(settings: &Settings) -> Option<Endpoint> {
+    let mut endpoint = summary_endpoint(settings)?;
+    if planned(settings) {
+        endpoint.models = plan_models(&settings.summary_model, &crate::model_plan::WHILE_WAITING);
+    }
+    Some(endpoint)
+}
+
+fn gemini_url() -> String {
+    #[cfg(test)]
+    if let Some((url, _)) = test_gemini::get() {
+        return url;
+    }
+    GEMINI_OPENAI_URL.to_string()
+}
+
+/// How long one request of [`chat_at`] is waited for.
+fn request_wait(endpoint: &Endpoint) -> std::time::Duration {
+    #[cfg(test)]
+    if let Some((_, wait)) = test_gemini::get() {
+        return wait;
+    }
+    if is_gemini(endpoint) {
+        crate::model_plan::MODEL_WAIT
+    } else {
+        std::time::Duration::from_secs(120)
+    }
+}
+
+/// A local stand-in for Gemini, for this test's thread.
+#[cfg(test)]
+pub(crate) mod test_gemini {
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
+
+    use super::Provider;
+
+    thread_local!(static AT: RefCell<Option<(String, Duration)>> = const { RefCell::new(None) });
+    thread_local!(static CUSTOM: Cell<bool> = const { Cell::new(false) });
+
+    /// This thread's provider is `Custom`, whatever other tests set.
+    pub(super) fn custom() {
+        CUSTOM.set(true);
+    }
+
+    pub(super) fn provider() -> Option<Provider> {
+        match get() {
+            Some(_) => Some(Provider::Gemini),
+            None => CUSTOM.get().then_some(Provider::Custom),
+        }
+    }
+
+    pub(crate) fn set(url: &str, wait: Duration) {
+        AT.with(|a| *a.borrow_mut() = Some((url.to_string(), wait)));
+    }
+
+    pub(super) fn get() -> Option<(String, Duration)> {
+        AT.with(|a| a.borrow().clone())
+    }
 }
 
 /// The backup Gemini keys of a main key (by its hash), as the settings last
@@ -285,8 +378,8 @@ fn gemini_keys_of(main: &str) -> Vec<String> {
 /// One chat completion against any OpenAI-compatible endpoint. The address is
 /// checked like a notification's ([`crate::notify::guarded_client`]): it
 /// carries the service key and the call's text. Gemini's endpoint goes on at
-/// once with the next backup key when a key reaches its limit or is refused
-/// ([`crate::gemini_live::key_ring::with_keys`], the resting times Live calls share).
+/// once with the next backup key when a key reaches its limit for this model
+/// or is refused ([`crate::model_plan::run`]).
 pub async fn chat_at(
     http: &Client,
     endpoint: &Endpoint,
@@ -328,7 +421,7 @@ pub async fn chat_json_at(endpoint: &Endpoint, model: &str, system: &str, user: 
 async fn ask(endpoint: &Endpoint, model: &str, system: &str, user: &str, max_tokens: u32, json: bool) -> Result<Reply> {
     if is_gemini(endpoint) && !endpoint.key.trim().is_empty() {
         let keys = gemini_keys_of(&endpoint.key);
-        return crate::gemini_live::key_ring::with_keys(&keys, "summary chat", |key| async move {
+        return crate::model_plan::run(&endpoint.url, &keys, &[model], "summary chat", None, |key, _| async move {
             chat_with_key(endpoint, &key, model, system, user, max_tokens, json).await
         })
         .await;
@@ -351,7 +444,7 @@ async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str
         hold_to_json(endpoint, &mut payload);
     }
     let http = crate::notify::guarded_client(&endpoint.url).await?;
-    let mut req = http.post(&endpoint.url).json(&payload).timeout(std::time::Duration::from_secs(120));
+    let mut req = http.post(&endpoint.url).json(&payload).timeout(request_wait(endpoint));
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -418,6 +511,15 @@ pub fn refusal_of(err: &anyhow::Error) -> Refusal {
     }
 }
 
+/// [`refusal_of`] for the model plan's own error answer.
+#[cfg(test)]
+pub(crate) fn refusal_of_body(err: &anyhow::Error) -> Refusal {
+    match err.downcast_ref::<crate::model_plan::Answered>() {
+        Some(a) => classify_refusal(a.status, &a.body),
+        None => refusal_of(err),
+    }
+}
+
 /// A service's error answer read as a [`Refusal`]: only "too many requests"
 /// (429) is a quota. Google sends `QuotaFailure` violations whose `quotaId`
 /// names the period, and `RetryInfo.retryDelay` ("5064s"); the body may be a
@@ -481,7 +583,7 @@ fn parse_retry_delay(s: &str) -> Option<std::time::Duration> {
 /// The longest a summary waits for its quota, in hours.
 pub const QUOTA_WAIT_MAX_HOURS: i64 = 24;
 /// Added to the time the service named, so the retry does not come a moment early.
-const QUOTA_MARGIN_SECS: i64 = 120;
+pub(crate) const QUOTA_MARGIN_SECS: i64 = 120;
 
 /// When no model wrote the summary: the time to try again if the quota ran
 /// out — a daily quota on any model, or "too many requests" from every one —
@@ -535,8 +637,15 @@ pub fn next_pacific_midnight(now: chrono::DateTime<chrono::Utc>) -> chrono::Date
 
 /// Gemini's OpenAI-compatible endpoint (only a Gemini key is set).
 fn is_gemini(endpoint: &Endpoint) -> bool {
-    endpoint.url == GEMINI_OPENAI_URL
+    endpoint.url == gemini_url()
 }
+
+/// Tokens a Gemini request gets at least: its thinking counts against the limit.
+const GEMINI_MIN_TOKENS: u32 = 2_000;
+/// The longest a summary on Gemini is worked at, every model and round in all.
+const SUMMARY_TOTAL: std::time::Duration = std::time::Duration::from_secs(90);
+/// The same for the lines of a call going on now.
+const LIVE_TRANSLATE_TOTAL: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// The request body. Gemini thinks before it answers and the thinking counts
 /// against `max_tokens`: with 400 a summary came back cut off mid-line
@@ -546,6 +655,7 @@ fn chat_payload(endpoint: &Endpoint, model: &str, system: &str, user: &str, max_
     let mut payload = model_request(model, system, user, max_tokens);
     if is_gemini(endpoint) {
         payload["reasoning_effort"] = json!("low");
+        payload["max_tokens"] = json!(max_tokens.max(GEMINI_MIN_TOKENS));
     }
     payload
 }
@@ -680,8 +790,13 @@ async fn summarize_inner(
         summary_system_prompt(lang, &active.owner, &active.owner_aliases)
     };
     let mut refusals: Vec<Refusal> = Vec::new();
+    let deadline = is_gemini(&endpoint).then(|| tokio::time::Instant::now() + SUMMARY_TOTAL);
+    let over = || deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
     // A busy service (503 on every model) gets one more round a few seconds later.
     for round in 0..2 {
+        if over() {
+            break;
+        }
         if round > 0 {
             // Every model's daily quota ran out: a few seconds change nothing.
             if refusals.iter().all(|r| matches!(r, Refusal::DailyQuota { .. })) {
@@ -690,8 +805,16 @@ async fn summarize_inner(
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             info!("call summary retry caller={}", crate::urgent_call::masked(caller));
         }
-        for model in &endpoint.models {
-            match chat_at(http, &endpoint, model, &system, &prompt, summary_max_tokens(&endpoint)).await {
+        for model in &models_now(&endpoint) {
+            if over() {
+                break;
+            }
+            let asked = chat_whole_at(http, &endpoint, model, &system, &prompt, summary_max_tokens(&endpoint));
+            let got = match deadline {
+                Some(d) => tokio::time::timeout_at(d, asked).await.unwrap_or_else(|_| Err(anyhow::anyhow!("the summary took too long"))),
+                None => asked.await,
+            };
+            match got {
                 Ok(text) if !text.trim().is_empty() => {
                     let text = locale::fix_names(&polish_summary(lang, &text, &trimmed));
                     info!(
@@ -708,12 +831,24 @@ async fn summarize_inner(
                 Err(e) => {
                     let why = refusal_of(&e);
                     warn!("call summary failed model={model} refusal={why:?}: {e:#}");
-                    refusals.push(why);
+                    // A model that is gone says nothing about the quota of the others.
+                    let gone = is_gemini(&endpoint) && e.downcast_ref::<Refused>().is_some_and(|r| r.status.as_u16() == 404);
+                    if !gone {
+                        refusals.push(why);
+                    }
                 }
             }
         }
     }
-    if let Some(at) = quota_back_at(&refusals, chrono::Utc::now()) {
+    let now = chrono::Utc::now();
+    let quota = quota_back_at(&refusals, now).map(|at| {
+        // On Gemini the first model that comes back can write it.
+        let first = is_gemini(&endpoint)
+            .then(|| crate::model_plan::quota_back(&endpoint.url, &gemini_keys_of(&endpoint.key), &endpoint.models, now))
+            .flatten();
+        first.unwrap_or(at)
+    });
+    if let Some(at) = quota {
         warn!("call summary: the summary quota ran out; back at {}", at.to_rfc3339());
         let text = if retry_later {
             quota_stand_in(lang, &trimmed, at)
@@ -1792,11 +1927,28 @@ pub fn translations_by_line(lines: usize, found: &[(usize, String)]) -> Vec<Opti
 /// no service is set or none answered usably: the record then shows the lines
 /// as they were said, and the summary and notification do not wait on this.
 pub async fn translate_dialogue(http: &Client, settings: &Settings, dialogue: &str, owner: Lang) -> Vec<Option<String>> {
+    translate_with(http, summary_endpoint(settings), dialogue, owner).await
+}
+
+/// [`translate_dialogue`] for a call going on now: on Gemini the fast models,
+/// given up after [`LIVE_TRANSLATE_TOTAL`].
+pub(crate) async fn translate_dialogue_live(http: &Client, settings: &Settings, dialogue: &str, owner: Lang) -> Vec<Option<String>> {
+    let asked = translate_with(http, waiting_endpoint(settings), dialogue, owner);
+    if !planned(settings) {
+        return asked.await;
+    }
+    tokio::time::timeout(LIVE_TRANSLATE_TOTAL, asked).await.unwrap_or_else(|_| {
+        warn!("live translation: no model answered in time");
+        Vec::new()
+    })
+}
+
+async fn translate_with(http: &Client, endpoint: Option<Endpoint>, dialogue: &str, owner: Lang) -> Vec<Option<String>> {
     let asked = lines_to_translate(dialogue, owner);
     if asked.is_empty() {
         return Vec::new();
     }
-    let Some(endpoint) = summary_endpoint(settings) else {
+    let Some(endpoint) = endpoint else {
         return Vec::new();
     };
     let active = locale::active();
@@ -1804,8 +1956,8 @@ pub async fn translate_dialogue(http: &Client, settings: &Settings, dialogue: &s
     let user = translate_request(&asked);
     let chars: usize = asked.iter().map(|(_, t)| t.chars().count()).sum();
     let max_tokens = translate_max_tokens(&endpoint, chars);
-    for model in &endpoint.models {
-        match chat_at(http, &endpoint, model, &system, &user, max_tokens).await {
+    for model in &models_now(&endpoint) {
+        match chat_whole_at(http, &endpoint, model, &system, &user, max_tokens).await {
             Ok(reply) => match parse_translations(&reply, &asked) {
                 Some(found) => {
                     let found: Vec<(usize, String)> = found
@@ -1928,7 +2080,7 @@ mod tests {
         let e = summary_endpoint(&s).unwrap();
         assert_eq!(e.url, GEMINI_OPENAI_URL);
         assert_eq!(e.key, "AIzaTEST");
-        assert_eq!(e.models, vec![GEMINI_SUMMARY_MODEL.to_string()]);
+        assert_eq!(e.models, crate::model_plan::AFTER_CALL);
         // A key without an address is not sent anywhere of its own.
         s.summary_api_key = "sk-test".into();
         let e = summary_endpoint(&s).unwrap();
@@ -1980,20 +2132,20 @@ mod tests {
         s.gemini_api_key = "AIzaTEST".into();
         s.summary_api_key = "sk-test".into();
         s.summary_api_base = "http://127.0.0.1:11434/v1".into();
-        // Gemini: its lowest-cost model, then the regular one; the own endpoint
+        // Gemini: the planned models, best first; the own endpoint
         // and its key are passed over.
         let e = summary_endpoint_for(&s, Provider::Gemini).unwrap();
         assert_eq!((e.url.as_str(), e.key.as_str()), (GEMINI_OPENAI_URL, "AIzaTEST"));
-        assert_eq!(models(&e), vec![GEMINI_SUMMARY_LITE_MODEL, GEMINI_SUMMARY_MODEL]);
+        assert_eq!(models(&e), crate::model_plan::AFTER_CALL.to_vec());
         assert_eq!(summary_max_tokens(&e), 1_500);
         // A model typed in the settings goes first.
         s.summary_model = "gemini-2.5-flash".into();
         let e = summary_endpoint_for(&s, Provider::Gemini).unwrap();
-        assert_eq!(models(&e), vec!["gemini-2.5-flash", GEMINI_SUMMARY_LITE_MODEL, GEMINI_SUMMARY_MODEL]);
+        assert_eq!(models(&e), [&["gemini-2.5-flash"][..], &crate::model_plan::AFTER_CALL].concat());
         // A model from another service is not sent to Gemini.
         s.summary_model = "gpt-4o-mini".into();
         let e = summary_endpoint_for(&s, Provider::Gemini).unwrap();
-        assert_eq!(models(&e), vec![GEMINI_SUMMARY_LITE_MODEL, GEMINI_SUMMARY_MODEL]);
+        assert_eq!(models(&e), crate::model_plan::AFTER_CALL.to_vec());
         s.summary_model = "gemini-2.5-flash".into();
         // Custom: the own endpoint first.
         let e = summary_endpoint_for(&s, Provider::Custom).unwrap();
@@ -2020,7 +2172,7 @@ mod tests {
         s.trtc_llm_config = "".into();
         s.gemini_api_key = "AIzaTEST".into();
         let e = summary_endpoint_for(&s, Provider::Custom).unwrap();
-        assert_eq!((e.url.as_str(), models(&e)), (GEMINI_OPENAI_URL, vec![GEMINI_SUMMARY_MODEL]));
+        assert_eq!((e.url.as_str(), models(&e)), (GEMINI_OPENAI_URL, crate::model_plan::AFTER_CALL.to_vec()));
         s.gemini_api_key = "".into();
         s.openrouter_api_key = "sk-or".into();
         let e = summary_endpoint_for(&s, Provider::Custom).unwrap();
@@ -2456,11 +2608,11 @@ mod tests {
 
     #[test]
     fn gemini_summaries_think_little_and_get_room_other_services_are_unchanged() {
-        let gemini = Endpoint { url: GEMINI_OPENAI_URL.into(), key: "k".into(), models: vec![GEMINI_SUMMARY_MODEL.into()] };
+        let gemini = Endpoint { url: GEMINI_OPENAI_URL.into(), key: "k".into(), models: vec![crate::model_plan::FLASH_LATEST.into()] };
         let other = Endpoint { url: "https://api.openai.com/v1/chat/completions".into(), key: "k".into(), models: vec!["gpt-4o-mini".into()] };
-        let g = chat_payload(&gemini, GEMINI_SUMMARY_MODEL, "sys", "call", summary_max_tokens(&gemini));
+        let g = chat_payload(&gemini, crate::model_plan::FLASH_LATEST, "sys", "call", summary_max_tokens(&gemini));
         assert_eq!(g["reasoning_effort"], "low");
-        assert_eq!(g["max_tokens"], 1500);
+        assert_eq!(g["max_tokens"], 2000);
         let d = chat_payload(&other, "gpt-4o-mini", "sys", "call", summary_max_tokens(&other));
         assert!(d.get("reasoning_effort").is_none());
         let (mut g, mut d) = (g, d);
@@ -2555,7 +2707,7 @@ mod tests {
         }
         // Read from the error chat_at returns; any other error is no quota.
         let err: anyhow::Error = Refused {
-            model: GEMINI_SUMMARY_LITE_MODEL.into(),
+            model: crate::model_plan::FLASH_LITE_LATEST.into(),
             status: reqwest::StatusCode::TOO_MANY_REQUESTS,
             body: DAILY_QUOTA_429.into(),
         }
@@ -2656,6 +2808,144 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A chat stand-in that answers its requests in the order of `script`
+    /// (status, body, delay), then 200 "About: parcel"; the models asked.
+    async fn chat_stand_in(script: Vec<(u16, &'static str, u64)>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            let mut script = script.into_iter();
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let (status, body, delay) = script.next().unwrap_or((200, r#"{"choices":[{"message":{"content":"About: parcel"}}]}"#, 0));
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    let model = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        let text = String::from_utf8_lossy(&buf);
+                        let Some((_, sent)) = text.split_once("\r\n\r\n") else { continue };
+                        if let Ok(v) = serde_json::from_str::<Value>(sent) {
+                            break v["model"].as_str().unwrap_or("").to_string();
+                        }
+                    };
+                    seen.lock().unwrap().push(model);
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                    let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (url, asked)
+    }
+
+    fn planned_settings() -> Settings {
+        let mut s = settings();
+        s.gemini_api_key = format!("test-summary-plan-{}", uuid::Uuid::new_v4().simple()).into();
+        s
+    }
+
+    #[tokio::test]
+    async fn a_summary_goes_down_the_list_past_a_limit_a_busy_and_a_silent_model() {
+        let (url, asked) = chat_stand_in(vec![(429, "{}", 0), (503, "busy", 0), (200, "{}", 3_000)]).await;
+        test_gemini::set(&url, std::time::Duration::from_millis(500));
+        let s = planned_settings();
+        let got = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
+        assert!(got.answered, "{got:?}");
+        assert_eq!(*asked.lock().unwrap(), crate::model_plan::AFTER_CALL[..4]);
+        let keys = s.gemini_keys();
+        assert_eq!(crate::gemini_live::key_ring::KeyRing::new(&keys).first_ready(tokio::time::Instant::now()), Some(0), "no Live key rests");
+    }
+
+    #[tokio::test]
+    async fn with_every_model_out_of_quota_the_summary_comes_later_sent_or_not() {
+        const DAILY: &str = r#"{"error":{"code":429,"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}"#;
+        let (url, asked) = chat_stand_in(vec![(429, DAILY, 0); 6]).await;
+        test_gemini::set(&url, std::time::Duration::from_secs(5));
+        let s = planned_settings();
+        let first = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
+        let back = next_pacific_midnight(chrono::Utc::now()) + chrono::Duration::seconds(QUOTA_MARGIN_SECS);
+        assert_eq!((first.answered, first.quota_back), (false, Some(back)));
+        assert_eq!(asked.lock().unwrap().len(), crate::model_plan::AFTER_CALL.len());
+        let second = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
+        assert_eq!((second.quota_back, second.text), (Some(back), first.text));
+        assert_eq!(asked.lock().unwrap().len(), crate::model_plan::AFTER_CALL.len(), "nothing sent while all rest");
+    }
+
+    #[tokio::test]
+    async fn a_summary_cut_off_goes_to_the_next_model() {
+        const CUT: &str = r#"{"choices":[{"message":{"content":"About: par"},"finish_reason":"length"}]}"#;
+        let (url, asked) = chat_stand_in(vec![(200, CUT, 0)]).await;
+        test_gemini::set(&url, std::time::Duration::from_secs(5));
+        let got = summarize_full(&Client::new(), &planned_settings(), "", "對方：包裹到了", false, true).await;
+        assert!(got.answered && got.text.contains("parcel"), "{got:?}");
+        assert_eq!(*asked.lock().unwrap(), crate::model_plan::AFTER_CALL[..2]);
+    }
+
+    #[tokio::test]
+    async fn a_live_calls_lines_are_translated_on_the_fast_model_first() {
+        let (url, asked) = chat_stand_in(Vec::new()).await;
+        test_gemini::set(&url, std::time::Duration::from_secs(5));
+        translate_dialogue_live(&Client::new(), &planned_settings(), "對方：Hello, your parcel is here", Lang::ZhTw).await;
+        assert_eq!(asked.lock().unwrap()[0], crate::model_plan::WHILE_WAITING[0]);
+    }
+
+    #[test]
+    fn a_small_token_limit_is_raised_for_gemini_only() {
+        let gemini = Endpoint { url: GEMINI_OPENAI_URL.into(), key: "k".into(), models: Vec::new() };
+        let other = Endpoint { url: "https://api.example/v1/chat/completions".into(), key: "k".into(), models: Vec::new() };
+        for small in [256, 600] {
+            assert_eq!(chat_payload(&gemini, "m", "s", "u", small)["max_tokens"], 2000);
+            assert_eq!(chat_payload(&other, "m", "s", "u", small)["max_tokens"], small);
+        }
+        assert_eq!(chat_payload(&gemini, "m", "s", "u", 9_000)["max_tokens"], 9_000);
+    }
+
+    #[test]
+    fn gemini_for_want_of_an_own_address_goes_by_the_plan() {
+        test_gemini::custom();
+        let mut s = planned_settings();
+        assert!(planned(&s));
+        assert_eq!(summary_endpoint(&s).unwrap().models, crate::model_plan::AFTER_CALL);
+        assert_eq!(waiting_endpoint(&s).unwrap().models, crate::model_plan::WHILE_WAITING);
+        s.summary_api_base = "https://api.example/v1".into();
+        s.summary_model = "own-model".into();
+        assert!(!planned(&s));
+    }
+
+    #[tokio::test]
+    async fn another_service_is_used_as_it_is_set() {
+        let (url, asked) = chat_stand_in(vec![(429, "{}", 0); 2]).await;
+        test_gemini::custom();
+        let mut s = planned_settings();
+        s.summary_api_base = url;
+        s.summary_model = "own-model".into();
+        let got = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
+        assert!(!got.answered && got.quota_back.is_some(), "{got:?}");
+        assert_eq!(*asked.lock().unwrap(), ["own-model", "own-model"], "no plan and no resting");
+        assert_eq!(waiting_endpoint(&s).unwrap().models, ["own-model"]);
+    }
+
+    #[test]
+    fn each_job_starts_on_its_own_model_after_the_owners() {
+        test_gemini::set("http://127.0.0.1:9", std::time::Duration::from_secs(1));
+        let mut s = planned_settings();
+        // The summary and the errand result share this endpoint.
+        assert_eq!(summary_endpoint(&s).unwrap().models[0], "gemini-4-hydrogen");
+        assert_eq!(waiting_endpoint(&s).unwrap().models, crate::model_plan::WHILE_WAITING);
+        s.summary_model = "gemini-own".into();
+        assert_eq!(summary_endpoint(&s).unwrap().models[0], "gemini-own");
+        assert_eq!(waiting_endpoint(&s).unwrap().models[..2], ["gemini-own", crate::model_plan::WHILE_WAITING[0]]);
     }
 }
 

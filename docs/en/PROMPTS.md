@@ -71,7 +71,7 @@ Asked whether it is an AI, *AI assistant* says yes. Asked during a stall, it sti
 - Off: it declines in the words of the prompt, then wraps up.
 - On: it sounds interested and keeps asking for details. It gives no information and agrees to nothing. If the other person wants to hang up, it may leave one more question.
 
-Before a stall starts, the program checks keywords, then has another model read that stretch (`gemini-flash-lite-latest`, the latest conversation, 3,000 characters at most). The judgement can be wrong. Read the summary. If you are not comfortable, turn it off.
+Before a stall starts, the program checks keywords, then has another model read that stretch (`gemini-flash-lite-latest`; if it cannot answer, `gemini-3.1-flash-lite`, then `gemini-3-flash-preview`; the latest conversation, 3,000 characters at most). The judgement can be wrong. Read the summary. If you are not comfortable, turn it off.
 
 These are treated as normal calls when they are reviewed: a contact talking about a transfer or a bill, a courier collecting cash on delivery, a card company checking a charge you made, and a bank or insurer telling you about an existing claim or card (no pitch for a new plan, and no request to use an ATM, a code or a safe account). If the other person has only said who they are, it waits until they say what they want, then looks again.
 

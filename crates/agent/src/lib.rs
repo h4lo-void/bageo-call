@@ -55,6 +55,7 @@ mod dialect;
 pub mod embedded;
 mod summary;
 mod summary_retry;
+mod model_plan;
 mod dtmf;
 mod end_call;
 mod ended_by;

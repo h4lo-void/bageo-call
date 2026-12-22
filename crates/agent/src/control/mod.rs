@@ -486,19 +486,18 @@ fn reply(o: &Outcome, w: &Words) -> Outbound {
     Outbound { text: words::render(o, w), ..Default::default() }
 }
 
-/// [nlu::read] with several Gemini keys (the main key, then the backup keys):
-/// the first that is not resting; on at once to the next when one reaches its
-/// limit or is refused ([crate::gemini_live::key_ring::with_keys], the resting
-/// times Live calls share). Anything else, or no answer within [nlu::TIMEOUT]
-/// for all of it: None. The keys never show in the log.
+/// The owner's free text as a command, read with the Gemini keys (the main
+/// key, then the backup keys) and [crate::model_plan::WHILE_WAITING]. No
+/// usable answer within [nlu::TIMEOUT] for all of it: None. The keys never
+/// show in the log.
 async fn read_with_keys(http: &reqwest::Client, base: &str, keys: &[String], text: &str, today: chrono::NaiveDate) -> Option<Action> {
-    let url = format!("{}/v1beta/models/{}:generateContent", base.trim_end_matches('/'), nlu::MODEL);
-    let url = url.as_str();
-    let ask = crate::gemini_live::key_ring::with_keys(keys, "chat command", |key| async move {
+    let models = &crate::model_plan::WHILE_WAITING;
+    let ask = crate::model_plan::run(base, keys, models, "chat command", Some(nlu::TIMEOUT), |key, model| async move {
+        let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
         let mut strict = true;
         loop {
             let resp = http
-                .post(url)
+                .post(&url)
                 .header("x-goog-api-key", key.as_str())
                 .json(&nlu::request_body(text, today, strict))
                 .send()
@@ -512,8 +511,8 @@ async fn read_with_keys(http: &reqwest::Client, base: &str, keys: &[String], tex
                 continue;
             }
             if !status.is_success() {
-                let body: String = body.chars().take(300).collect();
-                anyhow::bail!("chat command model status {}: {body}", status.as_u16());
+                let shown = format!("chat command model status {}", status.as_u16());
+                return Err(crate::model_plan::Answered { status: status.as_u16(), body, shown }.into());
             }
             return Ok(body);
         }
@@ -879,7 +878,6 @@ impl Controller {
         let today = chrono::Local::now().date_naive();
         let action = match keys.as_slice() {
             [] => return None,
-            [one] => nlu::read(&self.state.http, &self.gemini_base, one, text, today).await?,
             _ => read_with_keys(&self.state.http, &self.gemini_base, &keys, text, today).await?,
         };
         Some(with_call_time(action, text))
@@ -2426,7 +2424,7 @@ mod p1_11_tests {
     }
 
     /// The owner's free text is read with a backup key at once when the main
-    /// key is at its limit or refused; another failure does not try it; a
+    /// key is at its limit or refused; a server error tries the next model; a
     /// backup key alone (no main key) reads it too.
     #[tokio::test]
     async fn free_text_is_read_with_a_backup_key_when_the_main_key_is_at_its_limit() {
@@ -2447,7 +2445,7 @@ mod p1_11_tests {
                 assert_eq!(asked, [keys[0].to_lowercase(), keys[1].to_lowercase()], "{refused:?}");
             } else {
                 assert!(action.is_none(), "{refused:?}");
-                assert_eq!(asked, [keys[0].to_lowercase()], "{refused:?}: not the key's, no other key");
+                assert_eq!(asked, vec![keys[0].to_lowercase(); crate::model_plan::WHILE_WAITING.len()], "{refused:?}: each model, no other key");
             }
         }
         // The chat with only a backup key set: the model is asked with it.

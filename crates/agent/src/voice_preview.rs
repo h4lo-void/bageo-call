@@ -380,7 +380,7 @@ impl VoicePreviews {
         let sample = sample_lines(lang);
         let texts: Vec<[&str; 1]> = sample.iter().map(|line| [&**line]).collect();
         let texts = &texts;
-        let per_line = crate::gemini_live::key_ring::with_keys(api_keys, "voice preview", |key| async move {
+        let per_line = crate::model_plan::run(LIVE_SCOPE, api_keys, &[model], "voice preview", None, |key, _| async move {
             futures_util::future::try_join_all(
                 texts.iter().map(|line| crate::gemini_live::speak_lines(lang, &key, model, thinking_level, voice, line, sample_rate)),
             )
@@ -607,7 +607,7 @@ impl VoicePreviews {
             let mut got = None;
             for _ in 0..2 {
                 let piece_text = piece.as_str();
-                let (clip, heard) = crate::gemini_live::key_ring::with_keys(api_keys, "own reject words", |key| async move {
+                let (clip, heard) = crate::model_plan::run(LIVE_SCOPE, api_keys, &[model], "own reject words", None, |key, _| async move {
                     crate::gemini_live::speak_lines_coded(lang, system, &key, model, thinking_level, file_voice(voice), &[piece_text], sample_rate, Some(code_in)).await
                 })
                 .await?
@@ -696,7 +696,7 @@ impl VoicePreviews {
         let t0 = std::time::Instant::now();
         let system = crate::prompts::scope_plain(&crate::prompts::pack(lang).announce_system, lang, region);
         let (system, words): (&str, &str) = (&system, &words);
-        let pcm = crate::gemini_live::key_ring::with_keys(api_keys, "reject announcement", |key| async move {
+        let pcm = crate::model_plan::run(LIVE_SCOPE, api_keys, &[model], "reject announcement", None, |key, _| async move {
             crate::gemini_live::speak_lines_as(lang, system, &key, model, thinking_level, file_voice(voice), &[words], sample_rate).await
         })
         .await?
@@ -1127,6 +1127,10 @@ pub fn ai_fail_kind(text: &str) -> AiFailKind {
     }
     AiFailKind::Other
 }
+
+/// Where the model plan keeps the limits of the voices spoken over Live: apart
+/// from the text requests, and never a rest of the key for the calls.
+const LIVE_SCOPE: &str = "wss://generativelanguage.googleapis.com";
 
 /// An error that says Gemini's limit (rate, quota) is reached.
 fn quota_error(text: &str) -> bool {

@@ -719,10 +719,10 @@ async fn suggest_models(
     let now = chrono::Local::now().naive_local();
     let system = extraction_prompt(active.lang, &active.owner, now);
     let max_tokens = if endpoint.url == crate::summary::GEMINI_OPENAI_URL { 600 } else { 200 };
-    for model in &endpoint.models {
+    for model in &crate::summary::models_now(endpoint) {
         let asked = tokio::time::timeout(
             per_model,
-            crate::summary::chat_at(http, endpoint, model, &system, call, max_tokens),
+            crate::summary::chat_whole_at(http, endpoint, model, &system, call, max_tokens),
         )
         .await;
         let asked = match asked {

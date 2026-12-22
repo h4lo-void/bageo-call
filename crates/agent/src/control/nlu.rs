@@ -14,9 +14,7 @@
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveDate};
-use reqwest::Client;
 use serde_json::{json, Value};
-use tracing::warn;
 
 use super::command::{self, Action};
 
@@ -25,7 +23,6 @@ crate::prompt_book::prompt_texts! {
     SYSTEM_PROMPT = "en/nlu_system_prompt";
 }
 
-pub const MODEL: &str = crate::stall_review::REVIEW_MODEL;
 pub const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com";
 /// The owner waits for the answer in the chat; a slow model is no answer.
 pub const TIMEOUT: Duration = Duration::from_secs(8);
@@ -93,43 +90,10 @@ pub fn parse_answer(body: &str) -> Option<Action> {
     command::from_model(&answer)
 }
 
-/// The owner's free text as a command; None: no key, no answer in time, or
-/// nothing the agent can do.
-pub async fn read(http: &Client, base: &str, key: &str, text: &str, today: NaiveDate) -> Option<Action> {
-    let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
-    let ask = async {
-        let mut strict = true;
-        loop {
-            let resp = http.post(&url).header("x-goog-api-key", key).json(&request_body(text, today, strict)).send().await?;
-            let status = resp.status();
-            let body = resp.text().await?;
-            if status.as_u16() == 400 && strict {
-                strict = false;
-                continue;
-            }
-            return Ok::<_, reqwest::Error>((status, body));
-        }
-    };
-    match tokio::time::timeout(TIMEOUT, ask).await {
-        Ok(Ok((status, body))) if status.is_success() => parse_answer(&body),
-        Ok(Ok((status, _))) => {
-            warn!(status = status.as_u16(), "chat command model refused the request");
-            None
-        }
-        Ok(Err(e)) => {
-            warn!("chat command model request failed: {}", e.without_url());
-            None
-        }
-        Err(_) => {
-            warn!("chat command model did not answer in {} s", TIMEOUT.as_secs());
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::Client;
     use crate::control::command::{CallQuery, Day};
 
     fn answer(inner: &Value) -> String {
@@ -185,7 +149,8 @@ mod tests {
             let _ = sock.write_all(reply.as_bytes()).await;
         });
         let today = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap();
-        assert_eq!(read(&Client::new(), &base, "test-key", "昨天有誰打來", today).await, None);
+        let keys = ["test-key".to_string()];
+        assert_eq!(crate::control::read_with_keys(&Client::new(), &base, &keys, "昨天有誰打來", today).await, None);
     }
 }
 

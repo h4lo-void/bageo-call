@@ -28,7 +28,6 @@ crate::prompt_book::prompt_texts! {
 }
 
 pub const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com";
-pub const MODEL: &str = "gemini-flash-lite-latest";
 /// The most the model may take: the owner never waits longer to dial.
 pub const MODEL_TIMEOUT: Duration = Duration::from_millis(2500);
 /// What the script block may be, in characters.
@@ -2228,11 +2227,11 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
 }
 
 /// The model's answer with one key (`Ok(None)`: an answer it could not read);
-/// an error says why there was none, for [crate::gemini_live::key_ring::with_keys]
+/// an error says why there was none, for [crate::model_plan::run]
 /// to tell a key's limit or a refused key from anything else.
 #[allow(clippy::too_many_arguments)]
-async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
-    let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+async fn ask_model(http: &Client, base: &str, key: &str, model: &str, task: &str, l: &Local, known: &Known, lang: Lang) -> anyhow::Result<Option<Answer>> {
+    let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
     let body = request_body(task, l, known, lang);
     let resp = http
         .post(&url)
@@ -2244,17 +2243,18 @@ async fn ask_model(http: &Client, base: &str, key: &str, task: &str, l: &Local, 
     let status = resp.status();
     let body = resp.text().await.map_err(|e| anyhow::anyhow!("preflight answer: {}", e.without_url()))?;
     if !status.is_success() {
-        let body: String = body.chars().take(300).collect();
-        anyhow::bail!("preflight model status {}: {body}", status.as_u16());
+        let head: String = body.chars().take(300).collect();
+        let shown = format!("preflight model status {}: {head}", status.as_u16());
+        return Err(crate::model_plan::Answered { status: status.as_u16(), body, shown }.into());
     }
     Ok(parse_answer(&body, known))
 }
 
-/// [ask_model] with the first of `keys` that is not resting, on at once to
-/// the next backup key when one reaches its limit or is refused.
+/// [ask_model] with [crate::model_plan::WHILE_WAITING] and `keys`, all within `limit`.
 #[allow(clippy::too_many_arguments)]
-async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang) -> Option<Answer> {
-    crate::gemini_live::key_ring::with_keys(keys, "preflight", |key| async move { ask_model(http, base, &key, task, l, known, lang).await })
+async fn ask_model_keys(http: &Client, base: &str, keys: &[String], task: &str, l: &Local, known: &Known, lang: Lang, limit: Duration) -> Option<Answer> {
+    let models = &crate::model_plan::WHILE_WAITING;
+    crate::model_plan::run(base, keys, models, "preflight", Some(limit), |key, model| async move { ask_model(http, base, &key, &model, task, l, known, lang).await })
         .await
         .ok()
         .flatten()
@@ -2299,7 +2299,7 @@ pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, 
     if (settled && !words_wanted) || keys.iter().all(|k| k.trim().is_empty()) {
         return unchecked(l, ladder, "local");
     }
-    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang)).await {
+    match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang, limit)).await {
         Ok(Some(a)) => {
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
@@ -2377,9 +2377,9 @@ pub fn universal_brief(
 /// wait on a card already (a create, a chat's card).
 pub const TERMS_WAIT: Duration = Duration::from_secs(7);
 /// A busy (503) or slow model is not waited out: every such pause another one
-/// is asked beside it, and the first answer counts.
+/// is asked beside it, and the first answer counts. One that failed is
+/// followed by the next at once.
 const TERMS_PAUSE: Duration = Duration::from_millis(1500);
-const TERMS_MODELS: [&str; 3] = [MODEL, crate::summary::GEMINI_SUMMARY_MODEL, MODEL];
 /// How long a read of the owner's terms is kept for the same words.
 const TERMS_KEEP: Duration = Duration::from_secs(30 * 60);
 const TERMS_KEPT_MAX: usize = 128;
@@ -2417,22 +2417,26 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         let masked_words = masked.as_str();
         let asked = async {
             use futures_util::StreamExt;
-            let mut tries: futures_util::stream::FuturesUnordered<_> = TERMS_MODELS
-                .iter()
-                .zip(0u32..)
-                .map(|(model, i)| async move {
-                    tokio::time::sleep(TERMS_PAUSE * i).await;
-                    crate::gemini_live::key_ring::with_keys(keys, "terms", |k| async move { ask_terms(http, base, model, &k, masked_words).await }).await
-                })
-                .collect();
+            let one = |model: String| async move {
+                crate::model_plan::run(base, keys, &[model], "terms", None, |k, model| async move { ask_terms(http, base, &model, &k, masked_words).await }).await
+            };
+            let mut models = crate::model_plan::order(base, keys, &crate::model_plan::WHILE_WAITING).into_iter();
+            let mut tries = futures_util::stream::FuturesUnordered::new();
+            tries.extend(models.next().map(one));
             let mut last = anyhow::anyhow!("not asked");
-            while let Some(answer) = tries.next().await {
-                match answer {
-                    Ok(text) => return Ok(text),
-                    Err(e) => last = e,
+            loop {
+                tokio::select! {
+                    answer = tries.next() => match answer {
+                        Some(Ok(text)) => return Ok(text),
+                        Some(Err(e)) => {
+                            last = e;
+                            tries.extend(models.next().map(one));
+                        }
+                        None => return Err(last),
+                    },
+                    _ = tokio::time::sleep(TERMS_PAUSE), if models.len() > 0 => tries.extend(models.next().map(one)),
                 }
             }
-            Err(last)
         };
         match tokio::time::timeout(limit, asked).await {
             Ok(Ok(text)) => universal::parse_terms(&text, &masked, country),
@@ -2479,13 +2483,9 @@ async fn ask_terms(http: &Client, base: &str, model: &str, key: &str, masked: &s
     let status = resp.status();
     let text = resp.text().await.map_err(|e| anyhow::anyhow!("terms answer: {}", e.without_url()))?;
     if !status.is_success() {
-        // Keep the existing key rotation signals without logging the model body.
-        let reason = match crate::voice_preview::ai_fail_kind(&text) {
-            crate::voice_preview::AiFailKind::Quota => "quota",
-            crate::voice_preview::AiFailKind::Key => "api_key_invalid",
-            crate::voice_preview::AiFailKind::Other => "",
-        };
-        anyhow::bail!("terms model status {} {reason}", status.as_u16());
+        // The body is only read for the key rotation signals, never logged.
+        let shown = format!("terms model status {}", status.as_u16());
+        return Err(crate::model_plan::Answered { status: status.as_u16(), body: text, shown }.into());
     }
     let v: Value = serde_json::from_str(text.trim()).map_err(|_| anyhow::anyhow!("terms answer is not JSON"))?;
     Ok(v.pointer("/candidates/0/content/parts")
