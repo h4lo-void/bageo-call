@@ -158,8 +158,8 @@ pub async fn extract_intent(
         let system = intent_system_prompt(locale::notify_lang());
         let take = if crate::summary::planned(settings) { endpoint.models.len() } else { 1 };
         let mut answer = None;
-        for model in endpoint.models.iter().take(take) {
-            match crate::summary::chat_at(http, &endpoint, model, &system, &user_body, 256).await {
+        for model in crate::summary::models_now(&endpoint).iter().take(take) {
+            match crate::summary::chat_whole_at(http, &endpoint, model, &system, &user_body, 256).await {
                 Ok(text) if take > 1 && text.trim().is_empty() => warn!("voicemail intent: empty answer model={model}"),
                 Ok(text) => {
                     answer = Some(text);

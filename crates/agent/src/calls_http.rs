@@ -984,7 +984,7 @@ async fn call_live_translate(
     let dialogue = asked.iter().map(|(_, t)| format!("對方：{t}")).collect::<Vec<_>>().join("\n");
     let eff = state.settings_store.snapshot().effective(&state.settings);
     let owner = crate::locale::notify_lang();
-    let got = crate::summary::translate_dialogue(&state.http, &eff, &dialogue, owner).await;
+    let got = crate::summary::translate_dialogue_live(&state.http, &eff, &dialogue, owner).await;
     let lines: Vec<Value> = got
         .into_iter()
         .enumerate()

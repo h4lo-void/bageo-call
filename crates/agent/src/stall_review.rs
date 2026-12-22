@@ -1945,6 +1945,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_limit_or_server_error_is_answered_by_the_next_model() {
+        // The scam database and prompts load on first use: not part of the timing.
+        request_body("", &[], "", true);
         for status in [429, 503] {
             let (base, server) = serve(vec![(status, "{}", Duration::ZERO), (200, NORMAL, Duration::ZERO)]).await;
             let started = Instant::now();

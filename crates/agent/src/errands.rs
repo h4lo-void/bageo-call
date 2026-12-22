@@ -5512,6 +5512,21 @@ const RESULT_PAUSES: [Duration; 4] = [Duration::ZERO, Duration::from_secs(4), Du
 #[cfg(test)]
 const RESULT_PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_millis(20), Duration::from_millis(20)];
 
+/// The longest the whole read of a result takes, pauses included: with the
+/// summary's limit, well inside the time a call-back waits for an ended call.
+const RESULT_TOTAL: Duration = Duration::from_secs(120);
+
+#[cfg(test)]
+thread_local!(static RESULT_WAITS: std::cell::Cell<Option<(Duration, [Duration; 3])>> = const { std::cell::Cell::new(None) });
+
+fn result_waits() -> (Duration, Vec<Duration>) {
+    #[cfg(test)]
+    if let Some((total, pauses)) = RESULT_WAITS.get() {
+        return (total, pauses.to_vec());
+    }
+    (RESULT_TOTAL, RESULT_PAUSES.to_vec())
+}
+
 /// The result of a call on a universal brief (plan of 2026-12-21 §4.4,
 /// §10.5): one request with the whole brief and the call, checked by the
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
@@ -5532,49 +5547,62 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
     let ctx = universal::VerifyCtx { brief: b, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
     let mut tries = 0;
+    let (total, pauses) = result_waits();
+    let planned = crate::summary::planned(cb.settings);
     // The call is over: a busy service is waited for, not given up on.
-    for pause in RESULT_PAUSES {
-        tokio::time::sleep(pause).await;
-        let mut busy = false;
-        'models: for model in &endpoint.models {
-            loop {
-                if tries >= 2 {
-                    break 'models;
-                }
-                tries += 1;
-                match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
-                    Ok(reply) if reply.text.is_empty() && crate::summary::planned(cb.settings) => {
-                        warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: empty answer");
-                        tries -= 1;
-                        continue 'models;
+    let read = async {
+        for pause in pauses {
+            // With every model out of quota a wait changes nothing.
+            if planned && crate::model_plan::all_rest(&endpoint.url, &cb.settings.gemini_keys(), &endpoint.models) {
+                break;
+            }
+            tokio::time::sleep(pause).await;
+            let mut busy = false;
+            let models = crate::summary::models_now(&endpoint);
+            'models: for model in &models {
+                loop {
+                    if tries >= 2 {
+                        break 'models;
                     }
-                    Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
-                    Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
-                        Ok(v) => {
-                            info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
-                            return (v.outcome, v.effects);
+                    tries += 1;
+                    match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
+                        Ok(reply) if reply.text.is_empty() && planned => {
+                            warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: empty answer");
+                            tries -= 1;
+                            continue 'models;
                         }
-                        Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
-                    },
-                    Err(err) => {
-                        warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
-                        busy |= crate::summary::is_busy(&err);
-                        tries -= 1; // no answer to count
+                        Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
+                        Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
+                            Ok(v) => {
+                                info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
+                                return (v.outcome, v.effects);
+                            }
+                            Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
+                        },
+                        Err(err) => {
+                            warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                            busy |= crate::summary::is_busy(&err);
+                            tries -= 1; // no answer to count
+                            continue 'models;
+                        }
+                    }
+                    // The second try goes to the next model when there is one.
+                    if models.last().is_some_and(|m| m != model) {
                         continue 'models;
                     }
-                }
-                // The second try goes to the next model when there is one.
-                if endpoint.models.last().is_some_and(|m| m != model) {
-                    continue 'models;
                 }
             }
+            // One answer that did not read, and no other model to ask: the same one once more.
+            if tries >= 2 || !(busy || tries == 1) {
+                break;
+            }
         }
-        // One answer that did not read, and no other model to ask: the same one once more.
-        if tries >= 2 || !(busy || tries == 1) {
-            break;
-        }
-    }
-    unreadable()
+        unreadable()
+    };
+    tokio::time::timeout(total, read).await.unwrap_or_else(|_| {
+        warn!(errand = e.id.as_str(), "errand result: no model answered in time");
+        unreadable()
+    })
 }
 
 /// A universal errand's call that only a recording answered, no message left
@@ -12397,6 +12425,62 @@ mod tests {
         assert_ne!(late.status, SCHEDULED);
         assert!(!late.is_final(), "{late:?}");
         assert_eq!(plan_notices("e-plan-late"), vec![true]);
+    }
+
+    /// A Gemini stand-in answering every request with `status` after `delay`;
+    /// how many requests came.
+    async fn gemini_answering(status: u16, delay: Duration) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let _ = sock.read(&mut [0u8; 8192]).await;
+                    tokio::time::sleep(delay).await;
+                    let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (url, asked)
+    }
+
+    async fn result_on_gemini(rig: &Rig) -> (Outcome, universal::Effects) {
+        let env = rig.env(vec![]);
+        let cb = env.cb();
+        let brief = crate::preflight::universal_brief("訂位", None, &Default::default(), "", &Default::default());
+        universal_result(&cb, &Errand::default(), &brief, "對方：好的", "").await
+    }
+
+    #[tokio::test]
+    async fn with_every_model_busy_a_result_ends_within_its_total_limit() {
+        let (url, _) = gemini_answering(200, Duration::from_secs(30)).await;
+        crate::summary::test_gemini::set(&url, Duration::from_millis(300));
+        RESULT_WAITS.set(Some((Duration::from_millis(700), [Duration::ZERO, Duration::from_secs(30), Duration::from_secs(30)])));
+        let mut rig = Rig::new();
+        rig.eff.gemini_api_key = format!("test-result-busy-{}", uuid::Uuid::new_v4().simple()).into();
+        let t0 = std::time::Instant::now();
+        let (r, _) = result_on_gemini(&rig).await;
+        assert_eq!(r.reason_code, universal::MODEL_UNREADABLE);
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    }
+
+    #[tokio::test]
+    async fn with_every_model_out_of_quota_a_result_does_not_wait() {
+        let (url, asked) = gemini_answering(429, Duration::ZERO).await;
+        crate::summary::test_gemini::set(&url, Duration::from_secs(5));
+        RESULT_WAITS.set(Some((Duration::from_secs(60), [Duration::ZERO, Duration::from_secs(30), Duration::from_secs(30)])));
+        let mut rig = Rig::new();
+        rig.eff.gemini_api_key = format!("test-result-full-{}", uuid::Uuid::new_v4().simple()).into();
+        let t0 = std::time::Instant::now();
+        let (r, _) = result_on_gemini(&rig).await;
+        assert_eq!(r.reason_code, universal::MODEL_UNREADABLE);
+        assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), crate::model_plan::AFTER_CALL.len());
     }
 
     #[tokio::test]

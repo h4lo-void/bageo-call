@@ -7,7 +7,9 @@
 //! its own order of models and goes on to the next when one cannot answer.
 //! A limit rests that key **for that model only**: the Live call's keys
 //! ([`crate::gemini_live::key_ring`]) are not touched by it. A refused key
-//! rests whole, as before. All of it is in memory; a key is kept as a hash.
+//! rests whole, as before. A model that answered with a server error or not in
+//! time is busy for a while: asked last, not passed over. All of it is in
+//! memory; a key is kept as a hash.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -27,18 +29,21 @@ pub(crate) const FLASH_LITE_LATEST: &str = "gemini-flash-lite-latest";
 pub(crate) const FLASH_LATEST: &str = "gemini-flash-latest";
 
 /// Jobs where the other side is on the line or the owner waits: fastest first.
-pub(crate) const WHILE_WAITING: [&str; 3] = [FLASH_LITE_LATEST, "gemini-3.1-flash-lite", "gemini-3.6-flash"];
+pub(crate) const WHILE_WAITING: [&str; 3] = [FLASH_LITE_LATEST, "gemini-3.1-flash-lite", "gemini-3-flash-preview"];
 
 /// Jobs after the call has ended: best first.
 pub(crate) const AFTER_CALL: [&str; 6] =
     ["gemini-4-hydrogen", FLASH_LATEST, "gemini-3.6-flash", "gemini-3-flash-preview", FLASH_LITE_LATEST, "gemini-3.1-flash-lite"];
 
 /// The longest one model is waited for after a call.
-pub(crate) const MODEL_WAIT: Duration = Duration::from_secs(20);
+pub(crate) const MODEL_WAIT: Duration = Duration::from_secs(15);
 
 /// With a deadline, another request goes out only with at least this much left.
 pub(crate) const SWITCH_MIN_LEFT: Duration = Duration::from_millis(700);
 
+const BUSY_MINUTES: i64 = 10;
+/// A request given up by its caller after this long was not answered in time.
+const SLOW: Duration = Duration::from_secs(2);
 const MINUTE_REST: Duration = Duration::from_secs(60);
 const GONE_REST_HOURS: i64 = 24;
 
@@ -70,14 +75,15 @@ struct Rest {
 }
 
 /// By service origin, key hash and model.
-type Table = Mutex<HashMap<(String, u64, String), Rest>>;
+type Slot = (String, u64, String);
+type Table = Mutex<HashMap<Slot, Rest>>;
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(Default::default)
 }
 
-fn slot(base: &str, key: &str, model: &str) -> (String, u64, String) {
+fn slot(base: &str, key: &str, model: &str) -> Slot {
     let origin = reqwest::Url::parse(base).map(|u| u.origin().ascii_serialization()).unwrap_or_else(|_| base.to_string());
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.trim().hash(&mut h);
@@ -96,6 +102,52 @@ fn set_rest(base: &str, key: &str, model: &str, rest: Rest, now: DateTime<Utc>) 
     if slot.until < rest.until {
         *slot = rest;
     }
+}
+
+/// Until when each is busy: apart from [`table`], so it never reads as quota.
+fn busy_table() -> std::sync::MutexGuard<'static, HashMap<Slot, DateTime<Utc>>> {
+    static BUSY: OnceLock<Mutex<HashMap<Slot, DateTime<Utc>>>> = OnceLock::new();
+    BUSY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn busy(base: &str, key: &str, model: &str, now: DateTime<Utc>) -> bool {
+    busy_table().get(&slot(base, key, model)).is_some_and(|until| now < *until)
+}
+
+fn set_busy(slot: Slot, now: DateTime<Utc>) {
+    let mut table = busy_table();
+    table.retain(|_, until| now < *until);
+    table.insert(slot, now + chrono::Duration::minutes(BUSY_MINUTES));
+}
+
+/// A request on its way: one dropped unanswered after [`SLOW`] marks it busy.
+struct Waiting {
+    slot: Option<Slot>,
+    since: Instant,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(slot) = self.slot.take().filter(|_| self.since.elapsed() >= SLOW) {
+            set_busy(slot, Utc::now());
+        }
+    }
+}
+
+/// `models` in the order to ask them now: those busy on every key go last.
+pub(crate) fn order<M: AsRef<str>>(base: &str, keys: &[String], models: &[M]) -> Vec<String> {
+    let ring = KeyRing::new(keys);
+    let now = Utc::now();
+    let mut out: Vec<String> = models.iter().map(|m| m.as_ref().to_string()).collect();
+    out.sort_by_key(|m| !ring.is_empty() && (0..ring.len()).all(|i| busy(base, ring.key(i), m, now)));
+    out
+}
+
+/// Every one of these keys and models rests: nothing would be sent.
+pub(crate) fn all_rest<M: AsRef<str>>(base: &str, keys: &[String], models: &[M]) -> bool {
+    let ring = KeyRing::new(keys);
+    let now = Utc::now();
+    !ring.is_empty() && (0..ring.len()).all(|i| models.iter().all(|m| resting(base, ring.key(i), m.as_ref(), now).is_some()))
 }
 
 enum Trouble {
@@ -124,6 +176,9 @@ fn limit_rest(refusal: Refusal, now: DateTime<Utc>) -> Rest {
 }
 
 fn trouble_of(err: &anyhow::Error, now: DateTime<Utc>) -> Trouble {
+    if err.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout)) {
+        return Trouble::Busy;
+    }
     let answered = err
         .downcast_ref::<Answered>()
         .map(|a| (a.status, a.body.as_str()))
@@ -176,10 +231,11 @@ pub(crate) fn quota_back<M: AsRef<str>>(base: &str, keys: &[String], models: &[M
 }
 
 /// `ask(key, model)` with the first of `models` on each usable key of `keys`
-/// (the main key first), then the next model. A resting key and model is not
-/// asked at all. A limit or a model that is gone rests that key for that
-/// model; a refused key rests whole; a server error goes on to the next
-/// model. Any other error is returned at once. `budget`: all of it has this
+/// (the main key first), then the next model; a key and model that is busy
+/// comes after all the others. A resting key and model is not asked at all. A
+/// limit or a model that is gone rests that key for that model; a refused key
+/// rests whole; a server error or a timeout makes it busy and goes on to the
+/// next model. Any other error is returned at once. `budget`: all of it has this
 /// long (the caller still cuts it off), so no late second request goes out.
 /// With no key at all, `ask` gets an empty one.
 pub(crate) async fn run<M, T, F, Fut>(base: &str, keys: &[String], models: &[M], what: &str, budget: Option<Duration>, ask: F) -> anyhow::Result<T>
@@ -221,45 +277,57 @@ where
     let forced = ring.refused(usable[0], Instant::now());
     let mut last: Option<anyhow::Error> = None;
     let mut skipped: Option<(String, Rest)> = None;
-    for model in models {
-        let model = model.as_ref();
-        for &i in &usable {
-            if !forced && ring.refused(i, Instant::now()) {
-                continue;
+    let now = clock();
+    let mut turns: Vec<(&str, usize)> = models.iter().flat_map(|m| usable.iter().map(move |&i| (m.as_ref(), i))).collect();
+    turns.sort_by_key(|&(model, i)| busy(base, ring.key(i), model, now));
+    let mut failed: Vec<&str> = Vec::new();
+    for (model, i) in turns {
+        if failed.contains(&model) || !forced && ring.refused(i, Instant::now()) {
+            continue;
+        }
+        if let Some(rest) = resting(base, ring.key(i), model, clock()) {
+            // A limit says more than a gone model; then the earliest back.
+            if skipped.as_ref().is_none_or(|(_, s)| (rest.status != 429, rest.back) < (s.status != 429, s.back)) {
+                skipped = Some((model.to_string(), rest));
             }
-            if let Some(rest) = resting(base, ring.key(i), model, clock()) {
-                // A limit says more than a gone model; then the earliest back.
-                if skipped.as_ref().is_none_or(|(_, s)| (rest.status != 429, rest.back) < (s.status != 429, s.back)) {
-                    skipped = Some((model.to_string(), rest));
+            continue;
+        }
+        let late = deadline.is_some_and(|d| d.saturating_duration_since(Instant::now()) < SWITCH_MIN_LEFT);
+        if let Some(e) = last.take_if(|_| late) {
+            return Err(e);
+        }
+        let mut waiting = Waiting { slot: Some(slot(base, ring.key(i), model)), since: Instant::now() };
+        let answer = ask(ring.key(i).to_string(), model.to_string()).await;
+        let at = waiting.slot.take();
+        let e = match answer {
+            Ok(v) => {
+                if let Some(at) = at {
+                    busy_table().remove(&at);
                 }
-                continue;
+                return Ok(v);
             }
-            let late = deadline.is_some_and(|d| d.saturating_duration_since(Instant::now()) < SWITCH_MIN_LEFT);
-            if let Some(e) = last.take_if(|_| late) {
-                return Err(e);
+            Err(e) => e,
+        };
+        let now = clock();
+        let trouble = trouble_of(&e, now);
+        let why = match &trouble {
+            Trouble::Rest(r) if r.status == 404 => "model not available",
+            Trouble::Rest(r) if r.daily => "daily limit",
+            Trouble::Rest(_) => "limit",
+            Trouble::Key => "key refused",
+            Trouble::Busy => "busy",
+            Trouble::Other => return Err(e),
+        };
+        tracing::warn!("{what}: model={model} gemini key {} {why}", ring.label(i));
+        last = Some(e);
+        match trouble {
+            Trouble::Rest(rest) => set_rest(base, ring.key(i), model, rest, now),
+            Trouble::Key => ring.rest(i, KeyTrouble::Key, Instant::now()),
+            Trouble::Busy => {
+                set_busy(slot(base, ring.key(i), model), now);
+                failed.push(model);
             }
-            let e = match ask(ring.key(i).to_string(), model.to_string()).await {
-                Ok(v) => return Ok(v),
-                Err(e) => e,
-            };
-            let now = clock();
-            let trouble = trouble_of(&e, now);
-            let why = match &trouble {
-                Trouble::Rest(r) if r.status == 404 => "model not available",
-                Trouble::Rest(r) if r.daily => "daily limit",
-                Trouble::Rest(_) => "limit",
-                Trouble::Key => "key refused",
-                Trouble::Busy => "server error",
-                Trouble::Other => return Err(e),
-            };
-            tracing::warn!("{what}: model={model} gemini key {} {why}", ring.label(i));
-            last = Some(e);
-            match trouble {
-                Trouble::Rest(rest) => set_rest(base, ring.key(i), model, rest, now),
-                Trouble::Key => ring.rest(i, KeyTrouble::Key, Instant::now()),
-                Trouble::Busy => break,
-                Trouble::Other => {}
-            }
+            Trouble::Other => {}
         }
     }
     Err(last.unwrap_or_else(|| match skipped {
@@ -391,12 +459,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_busy_model_is_asked_last_until_it_answers_again() {
+        let k = keys(1);
+        let models: Vec<String> = ["a", "b", "c"].map(String::from).into();
+        let _ = ask(noon(), &k, &["a", "b", "c"], |_, m| (m == "a").then_some((503, "busy"))).await;
+        assert_eq!(order(BASE, &k, &models), ["a", "b", "c"], "that was at noon of another day");
+        let now = Utc::now();
+        let _ = ask(now, &k, &["a", "b", "c"], |_, m| (m == "a").then_some((503, "busy"))).await;
+        assert_eq!(order(BASE, &k, &models), ["b", "c", "a"]);
+        assert!(!all_rest(BASE, &k, &models) && quota_back(BASE, &k, &models, now).is_none(), "busy is not quota");
+        let (r, asked) = ask(now, &k, &["a", "b", "c"], |_, m| (m != "a").then_some((503, "busy"))).await;
+        assert_eq!((r.unwrap().as_str(), asked), ("a", pairs(&[(0, "b"), (0, "c"), (0, "a")])));
+        assert_eq!(order(BASE, &k, &models)[0], "a");
+        let (_, asked) = ask(now, &k, &["a", "b"], |_, _| None).await;
+        assert_eq!(asked, pairs(&[(0, "a")]), "back in its place once it answered");
+        assert_eq!(KeyRing::new(&k).first_ready(Instant::now()), Some(0), "no Live key rests");
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_unanswered_leaves_the_model_busy() {
+        let k = keys(1);
+        let asked = run(BASE, &k, &["a", "b"], "test", None, |_, _| std::future::pending::<anyhow::Result<()>>());
+        assert!(tokio::time::timeout(SLOW + Duration::from_millis(100), asked).await.is_err());
+        assert_eq!(order(BASE, &k, &["a", "b"]), ["b", "a"]);
+    }
+
+    #[tokio::test]
+    async fn no_key_is_asked_once_and_a_key_that_is_not_valid_goes_to_the_next() {
+        let asked = Mutex::new(Vec::new());
+        let r = run(BASE, &[], &["a", "b"], "test", None, |k, m| {
+            asked.lock().unwrap().push((k, m));
+            async { Err::<(), _>(answered(503, "busy")) }
+        })
+        .await;
+        assert!(r.is_err());
+        assert_eq!(asked.into_inner().unwrap(), [(String::new(), "a".to_string())]);
+        let k = keys(2);
+        let (r, asked) = ask(noon(), &k, &["a"], |i, _| (i == 0).then_some((400, "API key not valid. Please pass a valid API key."))).await;
+        assert_eq!((r.unwrap().as_str(), asked), ("a", pairs(&[(0, "a"), (1, "a")])));
+        assert!(KeyRing::new(&k).refused(0, Instant::now()), "the key rests whole");
+    }
+
+    #[tokio::test]
     async fn a_server_error_goes_to_the_next_model_and_rests_nothing() {
         let k = keys(2);
         let (r, asked) = ask(noon(), &k, &["a", "b"], |_, m| (m == "a").then_some((503, "busy"))).await;
         assert_eq!((r.unwrap().as_str(), asked), ("b", pairs(&[(0, "a"), (0, "b")])));
-        let (_, asked) = ask(noon(), &k, &["a", "b"], |_, _| None).await;
-        assert_eq!(asked, pairs(&[(0, "a")]));
+        assert!(!all_rest(BASE, &k, &["a", "b"]));
+        let k = keys(1);
         let (r, asked) = ask(noon(), &k, &["a", "b"], |_, _| Some((400, "Invalid JSON payload"))).await;
         assert!(r.is_err() && asked.len() == 1, "any other failure is returned at once");
     }

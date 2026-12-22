@@ -2417,10 +2417,10 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         let masked_words = masked.as_str();
         let asked = async {
             use futures_util::StreamExt;
-            let one = |model: &'static str| async move {
+            let one = |model: String| async move {
                 crate::model_plan::run(base, keys, &[model], "terms", None, |k, model| async move { ask_terms(http, base, &model, &k, masked_words).await }).await
             };
-            let mut models = crate::model_plan::WHILE_WAITING.into_iter();
+            let mut models = crate::model_plan::order(base, keys, &crate::model_plan::WHILE_WAITING).into_iter();
             let mut tries = futures_util::stream::FuturesUnordered::new();
             tries.extend(models.next().map(one));
             let mut last = anyhow::anyhow!("not asked");
