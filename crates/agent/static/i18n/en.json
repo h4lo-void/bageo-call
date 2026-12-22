@@ -1544,7 +1544,6 @@
     "imp_fwd_urgent": "Only if urgent (AI answers first)",
     "imp_fwd_ring": "As soon as they call",
     "end_by_owner": "You",
-    "ct_imp_formats_phone": "vCard, CSV, Excel, Word and text files all work. PDFs and pictures are read by the AI, which needs your AI key. Up to 10 MB.",
     "f_stall_max_h_phone": "3 to 360 (6 hours). Longer calls use more of your AI quota.",
     "f_reject_text_h_phone": "Leave empty for the built-in sentence. All SIMs share it; a change is recorded again with your AI key.",
     "sum_notready_phone": "Needs an AI key",

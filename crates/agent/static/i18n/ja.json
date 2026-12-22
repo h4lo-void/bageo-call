@@ -1544,7 +1544,6 @@
     "imp_fwd_urgent": "急ぎのときだけ（先に AI が出る）",
     "imp_fwd_ring": "かかってきたらすぐ",
     "end_by_owner": "あなた",
-    "ct_imp_formats_phone": "vCard、CSV、Excel、Word、テキストに対応。PDF と画像は AI が読み取ります（AI キーが必要）。最大 10 MB。",
     "f_stall_max_h_phone": "3〜360（6 時間）。通話が長いほど、AI の利用量が増えます。",
     "f_reject_text_h_phone": "空欄なら標準の文になります。すべての SIM で共通で、変えるとあなたの AI キーで音声を作り直します。",
     "sum_notready_phone": "AI キーが必要",

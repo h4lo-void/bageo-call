@@ -1544,7 +1544,6 @@
     "imp_fwd_urgent": "Seulement si c'est urgent (l'IA répond d'abord)",
     "imp_fwd_ring": "Dès qu'ils appellent",
     "end_by_owner": "Vous",
-    "ct_imp_formats_phone": "Les fichiers vCard, CSV, Excel, Word et texte sont acceptés. Les PDF et les images sont lus par l'IA (clé de l'IA requise). 10 Mo maximum.",
     "f_stall_max_h_phone": "De 3 à 360 (6 heures). Plus l'appel est long, plus il consomme de quota de l'IA.",
     "f_reject_text_h_phone": "Laissez vide pour la phrase par défaut. Elle sert à toutes les SIM ; une modification est réenregistrée avec votre clé de l'IA.",
     "sum_notready_phone": "Clé de l'IA requise",

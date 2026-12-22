@@ -1544,7 +1544,6 @@
     "imp_fwd_urgent": "Solo si es urgente (contesta la IA)",
     "imp_fwd_ring": "En cuanto llamen",
     "end_by_owner": "Tú",
-    "ct_imp_formats_phone": "Sirven archivos vCard, CSV, Excel, Word y de texto. Los PDF y las imágenes los lee la IA (hace falta tu clave de la IA). Hasta 10 MB.",
     "f_stall_max_h_phone": "De 3 a 360 (6 horas). Las llamadas largas consumen más cuota de la IA.",
     "f_reject_text_h_phone": "Déjalo vacío para usar la frase de siempre. Vale para todas las SIM; si lo cambias, se graba de nuevo con tu clave de la IA.",
     "sum_notready_phone": "Falta la clave de la IA",

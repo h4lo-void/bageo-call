@@ -1544,7 +1544,6 @@
     "imp_fwd_urgent": "有急事才轉（AI 先接）",
     "imp_fwd_ring": "一打來就轉",
     "end_by_owner": "你",
-    "ct_imp_formats_phone": "vCard、CSV、Excel、Word、文字檔都可以。PDF 和圖片由 AI 讀，要先填 AI 金鑰。最大 10 MB。",
     "f_stall_max_h_phone": "3 到 360（6 小時）。通話越久，用掉的 AI 額度越多。",
     "f_reject_text_h_phone": "留空就用內建那句。所有 SIM 共用這一句，改了會用你的 AI 金鑰重做語音。",
     "sum_notready_phone": "需要 AI 金鑰",

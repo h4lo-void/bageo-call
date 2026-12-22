@@ -8092,11 +8092,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "ct_imp_formats_phone": {
-    "where": "Phone app, Import contacts: which files work. Say AI, not the name of the AI service. English: vCard, CSV, Excel, Word and text files all work. PDFs and pictures are read by the AI, ...",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_stall_max_h_phone": {
     "where": "Phone app, Sales & scam calls page: help under the longest call kept talking. Say AI, not the name of the AI service. English: 3 to 360 (6 hours). Longer calls use more of your AI quota.",
     "who": "the owner",

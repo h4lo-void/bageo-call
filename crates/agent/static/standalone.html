@@ -610,7 +610,6 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .ct-row .kind.k-blacklist{color:var(--red)}
 .ct-row .nums{font-family:var(--mono);font-size:14px;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
 .ct-row .gist{color:var(--muted);font-size:14px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ct-drop{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:20px 14px;margin-top:10px;border:1.5px dashed var(--line-strong);border-radius:12px;cursor:pointer;color:var(--muted)}
 .ct-tbl-wrap{overflow:auto;max-height:46vh;margin-top:10px}
 .ct-tbl{width:100%;border-collapse:collapse;font-size:14px}
 .ct-tbl th{position:sticky;top:0;background:var(--bg);text-align:start;padding:8px;color:var(--muted);font-weight:500;border-bottom:.5px solid var(--line)}
@@ -1308,13 +1307,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     </div>
 
     <!-- A file of contacts: what is in it, then add -->
-    <div id="ctImp" hidden>
+    <div id="ctImp" style="scroll-margin-top:calc(var(--top-h) + var(--inset-top) + 8px)" hidden>
       <h3 class="gl"><span class="grow" data-i18n="ct_imp_title"></span><button type="button" class="link" id="ctImpClose" data-i18n="close"></button></h3>
-      <label class="ct-drop" id="ctDrop" tabindex="0">
-        <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
-        <b style="color:var(--text);font-weight:500" data-i18n="ct_imp_drop"></b>
-        <span class="small" data-i18n="ct_imp_formats_phone"></span>
-      </label>
+      <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
       <p class="help" id="ctImpStatus" role="status" hidden></p>
       <div id="ctPrev" hidden>
         <div class="row" style="margin-top:10px;justify-content:space-between">
@@ -5795,7 +5790,6 @@ function closeImport() {
 function renderImport() {
   const has = imp.entries.length > 0;
   $("ctPrev").hidden = !has;
-  $("ctDrop").hidden = has || imp.busy;
   const body = clear($("ctPrevBody"));
   imp.entries.forEach((e, i) => {
     body.append(h("tr", {},
@@ -5811,6 +5805,7 @@ function renderImport() {
 async function importFile(file) {
   if (!file || imp.busy) return;
   $("ctImp").hidden = false;
+  $("ctImp").scrollIntoView({ block: "start" });
   if (file.size > IMPORT_MAX) { $("ctImpStatus").textContent = t("err_file_too_large"); $("ctImpStatus").hidden = false; return; }
   if (!file.size) { $("ctImpStatus").textContent = t("err_empty_file"); $("ctImpStatus").hidden = false; return; }
   imp.busy = true;
@@ -5834,8 +5829,12 @@ async function importFile(file) {
     renderImport();
   }
 }
-$("ctImport").addEventListener("click", () => { $("ctImp").hidden = false; renderImport(); if (!imp.busy) $("ctFile").click(); });
-$("ctFile").addEventListener("change", () => importFile($("ctFile").files[0]));
+$("ctImport").addEventListener("click", () => { if (!imp.busy) $("ctFile").click(); });
+$("ctFile").addEventListener("change", () => {
+  const file = $("ctFile").files[0];
+  $("ctFile").value = "";
+  importFile(file);
+});
 $("ctImpClose").addEventListener("click", closeImport);
 $("ctImpCancel").addEventListener("click", closeImport);
 $("ctPrevBody").addEventListener("change", (ev) => {
