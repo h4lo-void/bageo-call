@@ -1,3 +1,9 @@
+# Unreleased
+
+- **One way to place an AI errand.** The old checklist way is removed. Older records can still be opened.
+- **代打只留一種做法。** 舊的清單式做法已移除，舊紀錄仍可查看。
+- **代打只留一种做法。** 旧的清单式做法已移除，旧记录仍可查看。
+
 # Bageo v2.7.4
 
 ## Calls and phone · 通話與手機 · 通话与手机
