@@ -1576,16 +1576,21 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
 
     // The owner's words: in their language, the amount written once by the program.
     let mut original_text = String::new();
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "")) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "", &[])) {
         original_text = summary.clone();
         summary = (ctx.label)(outcome.as_str());
     }
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details, "")) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details, "", &[])) {
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
-    summary = fix_amount_marks(&summary, &money_text);
-    details = fix_amount_marks(&details, &money_text);
+    let ceiling_minor: Vec<i64> = money
+        .iter()
+        .map(|m| m.max_minor)
+        .filter(|max| shown.as_ref().is_none_or(|(total, _)| total != max))
+        .collect();
+    summary = fix_amount_marks(&summary, &money_text, &ceiling_minor);
+    details = fix_amount_marks(&details, &money_text, &ceiling_minor);
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
         summary = format!("{} ({money_text})", summary.trim_end());
     }
@@ -1618,9 +1623,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
 
 /// `text` without an amount mark the model wrote wrong (`{6000}`, `{USD
 /// 60.00}`, `{amount }`): the amount the program worked out stands in its
-/// place, none when there is none. Braces with no digit and no `amount` in
+/// place, except for a mark that names only the ceiling in minor units.
+/// Braces with no digit and no `amount` in
 /// them are the owner's own words and stay.
-fn fix_amount_marks(text: &str, money_text: &str) -> String {
+fn fix_amount_marks(text: &str, money_text: &str, ceiling_minor: &[i64]) -> String {
     let c: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
@@ -1633,7 +1639,10 @@ fn fix_amount_marks(text: &str, money_text: &str) -> String {
                 let inner: String = c[i + 1..j].iter().collect();
                 let mark = !inner.contains(['{', '\u{FF5B}']) && (inner.chars().any(|ch| digit_value(ch).is_some()) || inner.to_lowercase().contains("amount"));
                 if mark {
-                    out.push_str(money_text);
+                    let is_ceiling = inner.trim().parse::<i64>().is_ok_and(|n| ceiling_minor.contains(&n));
+                    if !is_ceiling {
+                        out.push_str(money_text);
+                    }
                     changed = true;
                     i = amount_mark_end(&c, j + 1);
                     continue;
@@ -3239,9 +3248,9 @@ mod tests {
         assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("店家報價 要你決定", "含稅"), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店名 {Sunny} 要你決定", "accepted": false}));
         assert_eq!(r.outcome.summary, "店名 {Sunny} 要你決定");
-        assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00"), "報價 USD 60.00 超出預算");
-        assert_eq!(fix_amount_marks("{240000} 印度盧比", "INR 2400.00"), "INR 2400.00");
-        assert_eq!(fix_amount_marks("{100000} 元", ""), "");
+        assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00", &[5000]), "報價 USD 60.00 超出預算");
+        assert_eq!(fix_amount_marks("{240000} 印度盧比", "INR 2400.00", &[]), "INR 2400.00");
+        assert_eq!(fix_amount_marks("{100000} 元", "TWD 900.00", &[100000]), "");
     }
 
     /// §4.4's three cases: under the limit and not placed is not done; over
