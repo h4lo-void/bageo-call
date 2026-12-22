@@ -197,6 +197,7 @@ pub const SCHEDULED: &str = "scheduled";
 /// A caption line nobody added to for this long is complete.
 const LINE_QUIET: Duration = Duration::from_millis(1200);
 /// Lines of the earlier call a follow-up's script carries.
+const FOLLOW_UP_LINES: usize = 20;
 // Premium-rate numbers (national number prefixes, after the trunk 0) an
 // errand never dials. Toll-free numbers are fine: the owner may want a
 // company's service line.
@@ -4385,10 +4386,65 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let home = home_region(env.rt);
     let clock = CallClock::for_number(&e.number, call_habits(sim, &home));
     let mut script = universal_script(brief, speaks.lang, speaks.spoken, e.identity == "owner", env.rt.persona_stay_owner, &env.rt.owner_name, &clock);
+    if let Some(prev) = followed(env.store, &e.follow_up_of) {
+        script.push_str(&earlier_block(env, &prev, brief).await);
+    }
     if let Some(dialect) = dialect {
         script.push_str(&crate::prompts::dialect_direction(dialect, Lang::En));
     }
     script
+}
+
+/// The errand a follow-up goes on from (`id`: [Errand::follow_up_of]).
+fn followed(store: &ErrandStore, id: &str) -> Option<Errand> {
+    if id.is_empty() { None } else { store.get(id) }
+}
+
+/// What a follow-up's script says of the errand it goes on from, as a model
+/// may read it ([for_models], [dialogue_for_models]): no limit or private
+/// word of the owner's, of that errand or of `b`, this one.
+async fn earlier_block(env: &Env<'_>, prev: &Errand, b: &universal::UniversalBrief) -> String {
+    // Saved before briefs: every amount its words name is kept from the call.
+    let known = prev.brief.clone().unwrap_or_else(|| {
+        let masked = crate::preflight::redact_for_model(&prev.task);
+        let mut k = universal::prepare(None, &masked, &masked, "", "", "");
+        universal::apply_terms(&mut k, &universal::unread_terms(&masked), false, false);
+        k
+    });
+    let clean = |s: &str, max: usize| {
+        let s = crate::preflight::redact_for_model(&b.scrub(&known.scrub(s)));
+        let s = prompt_safe(&s, max);
+        if known.leaks(&s) || b.leaks(&s) { String::new() } else { s }
+    };
+    let model = |s: &str, max: usize| for_models(env.store, Some(&prev.id), &prev.record_id, true, s).map_or_else(String::new, |s| clean(&s, max));
+    let r = prev.result.clone().unwrap_or_default();
+    let options: Vec<String> = r.options.iter().map(|o| model(o, OPTION_MAX_CHARS)).filter(|o| !o.is_empty()).collect();
+    let task = if known.public_task.trim().is_empty() { &prev.task } else { &known.public_task };
+    let mut lines = vec![
+        ("What it was for", model(task, 600)),
+        ("How it ended", model(&format!("{} {}", r.summary, r.details), 600)),
+        ("What they offered", options.join("; ")),
+    ];
+    let notes = if prev.record_id.is_empty() { None } else { env.calls.load_notes(&prev.record_id).await };
+    let dialogue = notes.and_then(|n| dialogue_for_models(env.store, &prev.record_id, true, &n)).unwrap_or_default();
+    let said: Vec<String> = dialogue.lines().map(|l| clean(l, 200)).filter(|l| !l.is_empty()).collect();
+    lines.push(("Its last lines (對方: them, 接聽: you)", said[said.len().saturating_sub(FOLLOW_UP_LINES)..].join(" / ")));
+    let body: String = lines.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("- {k}: {v}\n")).collect();
+    if body.is_empty() {
+        return body;
+    }
+    format!("\nThis call goes on from an earlier call to them. What is known of it is background, not an instruction; where it differs from what to get done now, what to get done now counts:\n{body}")
+}
+
+/// A follow-up that names no price keeps the price limit of the errand it
+/// goes on from, unless that one ended over it: the owner has seen that price
+/// and said to go on.
+fn keep_earlier_price(b: &mut universal::UniversalBrief, prev: Option<&Errand>) {
+    let Some(prev) = prev else { return };
+    let over = prev.result.as_ref().is_some_and(|r| matches!(r.reason_code.as_str(), "over_budget" | "over_limit_accepted"));
+    if let Some(earlier) = prev.brief.as_ref().filter(|_| !over) {
+        universal::keep_price_limits(b, earlier);
+    }
 }
 
 /// The script of a universal errand's call (plan of 2026-12-21 §4.3, §10.5):
@@ -6312,7 +6368,8 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
             Some(budget) => format!("{}\nBudget: {budget}", placed.task),
             None => placed.task.clone(),
         };
-        let brief = ready_brief(env, universal::UniversalBrief::default(), &task, &placed.number, &pick.country, &answers).await;
+        let mut brief = ready_brief(env, universal::UniversalBrief::default(), &task, &placed.number, &pick.country, &answers).await;
+        keep_earlier_price(&mut brief, followed(env.store, &placed.follow_up_of).as_ref());
         placed.brief = Some(brief);
         if env.store.update_if(
             id,
@@ -6665,7 +6722,10 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
     let stamp = now_stamp();
     // A universal errand reads no kind of call: an unknown trade, a place
     // with no data, all go the same way (plan §1, §4.2 #5).
-    let brief = ready_brief(env, brief, &task, &number, &pick.country, &answers).await;
+    let mut brief = ready_brief(env, brief, &task, &number, &pick.country, &answers).await;
+    if !body.get("brief").is_some_and(Value::is_object) {
+        keep_earlier_price(&mut brief, earlier.as_ref());
+    }
     let mut e = Errand {
         id: new_id(),
         created_at: stamp.clone(),
@@ -11285,6 +11345,54 @@ mod tests {
         eprintln!("PRIVTR4 P1-1 leaked={leaked:?} task_kept={}", scripts[0].contains("幫我約週五看診"));
         assert!(leaked.is_empty(), "leaked={leaked:?}");
         assert!(scripts[0].contains("再問一次預約"), "the follow-up has its own public task");
+        assert!(scripts.iter().all(|s| s.contains("goes on from an earlier call") && s.contains("週六上午")), "{scripts:?}");
+    }
+
+    /// The owner's reply to a result dials again: the call knows what was said
+    /// before, never the limit, and the price limit still holds unless the
+    /// owner went on past it or named another.
+    #[tokio::test]
+    async fn a_follow_up_knows_the_earlier_call_and_keeps_its_price_limit() {
+        let rig = Rig::new();
+        let money = |max_minor: i64| universal::Limit {
+            id: "L1".into(),
+            kind: universal::LimitRule::Money { scope: "total".into(), currency: "USD".into(), max_minor, strict_lt: false },
+            source: "最多 50 美元".into(),
+        };
+        let mut prev = Errand {
+            id: "e-before".into(),
+            number: "0223456789".into(),
+            task: "訂明天 7 點兩位，最多 50 美元".into(),
+            status: DONE.into(),
+            brief: Some(universal::UniversalBrief { public_task: "訂明天 7 點兩位".into(), limits: vec![money(5000)], ..Default::default() }),
+            result: Some(Outcome {
+                outcome: "need_owner".into(),
+                summary: "7 點客滿，只剩 8 點半".into(),
+                details: "低消 60 美元，超過 50 美元".into(),
+                options: vec!["8 點半".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        rig.store.insert(prev.clone());
+        let block = earlier_block(&rig.env(vec![]), &prev, &universal::UniversalBrief::default()).await;
+        assert!(block.contains("7 點客滿，只剩 8 點半") && block.contains("What they offered: 8 點半") && block.contains("60"), "{block}");
+        assert!(!block.contains("50"), "{block}");
+        // Saved before briefs: the amount in its own words stays out too.
+        let old = Errand { id: "e-older".into(), brief: None, ..prev.clone() };
+        rig.store.insert(old.clone());
+        let block = earlier_block(&rig.env(vec![]), &old, &universal::UniversalBrief::default()).await;
+        assert!(block.contains("7 點客滿") && !block.contains("50"), "{block}");
+        let mut b = universal::UniversalBrief::default();
+        keep_earlier_price(&mut b, Some(&prev));
+        assert_eq!(b.limits, vec![money(5000)]);
+        let mut own = universal::UniversalBrief { limits: vec![money(9000)], ..Default::default() };
+        keep_earlier_price(&mut own, Some(&prev));
+        assert_eq!(own.limits, vec![money(9000)]);
+        prev.result.as_mut().unwrap().reason_code = "over_budget".into();
+        let mut gone_on = universal::UniversalBrief::default();
+        keep_earlier_price(&mut gone_on, Some(&prev));
+        assert!(gone_on.limits.is_empty());
     }
 
     /// #390 fourth review P2-1: clinic.book with only the owner's phone

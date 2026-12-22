@@ -1814,6 +1814,18 @@ pub fn price_unknown(b: &UniversalBrief) -> bool {
     b.limits.iter().any(unread_amount_limit)
 }
 
+/// A follow-up `b` that names no price keeps what `earlier`, the brief of the
+/// errand it follows, said of the price.
+pub fn keep_price_limits(b: &mut UniversalBrief, earlier: &UniversalBrief) {
+    let price = |l: &Limit| matches!(l.kind, LimitRule::Money { .. }) || unread_amount_limit(l);
+    if b.limits.iter().any(price) {
+        return;
+    }
+    for l in earlier.limits.iter().filter(|l| price(l)) {
+        b.limits.push(Limit { id: format!("L{}", b.limits.len() + 1), ..l.clone() });
+    }
+}
+
 /// The owner's terms as the program took them from the model's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Terms {
