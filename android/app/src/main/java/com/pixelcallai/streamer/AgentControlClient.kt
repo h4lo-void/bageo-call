@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
  * `answer_plan` reply to a ringing call's `incoming`, `set_mode` (AI phone / normal
  * phone), `agent_info` (the web console's address), `uplink_fit` (the owner says the
  * caller did not hear the AI; the hello carries `audio_fit`) and `send_sms` (the hello says
- * `supports_sms`). The hello's `supports_reject` tells the agent that this app declines a
+ * `supports_sms`) and, standalone only, `calendar_request` (the hello says `calendar`:
+ * `rw`, `r` or `none`). The hello's `supports_reject` tells the agent that this app declines a
  * ringing call when `answer_plan` says `reject` (older apps would answer it).
  * Sends a periodic `ping` so the idle registration stays alive; reconnects quickly on drop.
  *
@@ -225,7 +226,7 @@ class AgentControlClient(
                                 }
                                 onCommand(obj)
                             }
-                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit", "live_event", "ui_labels", "call_verdict" -> onCommand(obj)
+                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit", "live_event", "ui_labels", "call_verdict", "calendar_request" -> onCommand(obj)
                             else -> Log.i(TAG, "control TEXT type=${obj.optString("type")} len=${message.length}")
                         }
                     } catch (e: Exception) {
