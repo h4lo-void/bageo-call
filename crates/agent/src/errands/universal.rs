@@ -1958,7 +1958,11 @@ fn money_rule(item: &Value, source: &str, country: &str) -> Option<LimitRule> {
     }
     // The currency the words name; a sign or word several share (元, $,
     // dollars): the one where the call goes out or to; else none known.
-    let currency = currency_named(source).or_else(|| country_currency(country)).unwrap_or_default();
+    // A currency only the model read in the words ("45 加幣") that is not that
+    // country's: none known, never taken for the local one.
+    let read = iso_currency(&str_of(item.get("currency"), 10));
+    let local = country_currency(country).filter(|c| read.as_ref().is_none_or(|r| r == c));
+    let currency = currency_named(source).or(local).unwrap_or_default();
     let exp = minor_exponent(&currency);
     let scaled = value.checked_mul(10i128.pow(exp))?;
     if scaled % MILLI != 0 {
@@ -3225,6 +3229,29 @@ mod tests {
         assert_eq!(money_mentions("Bestelle Blumen für höchstens 1.200 €"), vec!["1.200 €".to_string()]);
         for none in ["Book a table for 2 at 7pm tomorrow", "Order at most 50 flyers", "明天下午三點兩位", "Frag den Imker, ob er am Samstag Honig verkauft"] {
             assert!(money_mentions(none).is_empty(), "{none}: {:?}", money_mentions(none));
+        }
+    }
+
+    /// A currency the program has no word for is not taken for the local one:
+    /// the model's reading differs, so the limit's currency is not known.
+    #[test]
+    fn a_foreign_currency_is_never_taken_for_the_local_one() {
+        let limit = |task: &str, source: &str, amount: &str, currency: &str, country: &str| {
+            let reply = json!({"limits": [{"kind": "money", "source": source, "amount": amount, "currency": currency, "scope": "total", "strict": false}], "actions": [], "public_task": ""}).to_string();
+            let t = parse_terms(&reply, task, country);
+            t.limits.into_iter().find_map(|l| match l.kind {
+                LimitRule::Money { currency, max_minor, .. } => Some((currency, max_minor)),
+                _ => None,
+            })
+        };
+        for (task, source, amount, currency, country, want) in [
+            ("訂兩盒，最多 45 加幣", "最多 45 加幣", "45", "CAD", "US", ("", 4500)),
+            ("Pide dos cajas, máximo 900 pesos mexicanos", "máximo 900 pesos mexicanos", "900", "MXN", "US", ("", 90000)),
+            ("訂兩盒，最多 200 巴西雷亞爾", "最多 200 巴西雷亞爾", "200", "BRL", "BR", ("BRL", 20000)),
+            ("訂兩盒，最多 1000 元", "最多 1000 元", "1000", "", "TW", ("TWD", 100000)),
+            ("Order two boxes, at most $50", "at most $50", "50", "", "US", ("USD", 5000)),
+        ] {
+            assert_eq!(limit(task, source, amount, currency, country), Some((want.0.to_string(), want.1)), "{task}");
         }
     }
 
