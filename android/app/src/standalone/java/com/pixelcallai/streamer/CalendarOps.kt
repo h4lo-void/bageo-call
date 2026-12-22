@@ -29,6 +29,41 @@ internal const val ACCESS_CONTRIBUTOR = 500
 
 private const val DAY_MS = 86_400_000L
 
+/**
+ * The capability as last found, so that reporting it never asks the calendar provider. Only
+ * [refresh] does, on [PhoneCalendar]'s thread. Permissions are checked by the caller at
+ * the time of asking. Until the first answer it is `r` at most: never more than is so.
+ */
+internal class CalendarCapability {
+    /** There is a calendar to write into; null = not looked yet, or cannot look. */
+    private var writable: Boolean? = null
+    private var reported: String? = null
+
+    @Synchronized
+    fun current(read: Boolean, write: Boolean): String = when {
+        !read -> CAL_NONE
+        write && writable == true -> CAL_RW
+        else -> CAL_READ
+    }
+
+    /** [current], noted as what the agent was told. */
+    @Synchronized
+    fun report(read: Boolean, write: Boolean): String = current(read, write).also { reported = it }
+
+    /**
+     * Look again, only with both permissions ([query] null = cannot look now). True when the
+     * agent should be told: the first answer, or another capability than it was told.
+     */
+    fun refresh(read: Boolean, write: Boolean, query: () -> Boolean?): Boolean {
+        val found = if (read && write) query() else null
+        return synchronized(this) {
+            val first = writable == null && found != null
+            writable = found
+            first || current(read, write) != reported
+        }
+    }
+}
+
 internal data class CalInfo(
     val id: Long,
     val name: String,
@@ -62,6 +97,7 @@ internal data class CalEvent(
     val deleted: Boolean,
     val allDay: Boolean,
     val recurring: Boolean,
+    val calendarId: Long,
 )
 
 internal data class CalNewEvent(
@@ -87,6 +123,9 @@ internal interface CalendarStore {
     fun chosenWrite(): Long?
     /** Calendars the owner does not want looked at. */
     fun excluded(): Set<Long>
+    /** The calendar an event of Bageo's was last seen in; null = not known. */
+    fun calendarOf(eventId: Long): Long?
+    fun rememberCalendar(eventId: Long, calendarId: Long)
     fun instances(calendarIds: Set<Long>, beginMs: Long, endMs: Long): List<CalInstance>
     /** Null = no such row. */
     fun event(id: Long): CalEvent?
@@ -188,7 +227,7 @@ internal fun instantOf(local: LocalDateTime, zone: ZoneId): Long? {
 internal fun parseEventId(text: String): Long? =
     if (EVENT_ID.matches(text)) text.substring(4).toLongOrNull() else null
 
-private val EVENT_ID = Regex("^dev:[0-9]{1,18}$")
+private val EVENT_ID = Regex("^dev:[0-9]{1,19}$")
 
 internal fun eventIdOf(id: Long): String = "dev:$id"
 
@@ -410,6 +449,7 @@ internal class CalendarOps(
         if (earlier.isNotEmpty()) {
             val same = earlier.firstOrNull { isAt(it, r.start, r.end, zone) } ?: throw CalFailure("changed")
             verify(same.id, r.tag, r.start, r.end, zone)
+            store.rememberCalendar(same.id, same.calendarId)
             return written(r.id, same.id, zone)
         }
         val all = store.calendars()
@@ -428,6 +468,7 @@ internal class CalendarOps(
                 appUri = appUri(r.tag),
             ),
         ) ?: throw CalFailure("provider_error")
+        store.rememberCalendar(eventId, target.id)
         verify(eventId, r.tag, r.start, r.end, zone)
         return written(r.id, eventId, zone)
     }
@@ -447,6 +488,7 @@ internal class CalendarOps(
         val zone = zone()
         val (startMs, endMs) = instants(r.start, r.end, zone)
         val e = ownEvent(eventId, r.tag)
+        store.rememberCalendar(eventId, e.calendarId)
         // Already there (a repeat after a restart).
         if (isAt(e, r.start, r.end, zone)) return written(r.id, eventId, zone)
         if (!isAt(e, r.oldStart, r.oldEnd, zone)) throw CalFailure("changed")
@@ -474,13 +516,17 @@ internal class CalendarOps(
 
     private fun status(r: CalRequest.Status): CalReply {
         requireAccess(write = false)
-        // With no calendar at all (an account taken off) a missing row says nothing.
-        if (store.calendars().isEmpty()) throw CalFailure("no_calendar")
+        // With no calendar at all, or the picked one gone (an account taken off), a missing
+        // row says nothing.
+        val all = store.calendars()
+        val chosen = store.chosenWrite()
+        val present = all.filter { it.synced }.map { it.id }.toSet()
+        if (all.isEmpty() || (chosen != null && chosen !in present)) throw CalFailure("no_calendar")
         val zone = zone()
-        return CalReply(r.id, items = r.items.map { itemState(it, zone) })
+        return CalReply(r.id, items = r.items.map { itemState(it, present, zone) })
     }
 
-    private fun itemState(item: CalItem, zone: ZoneId): CalItemState {
+    private fun itemState(item: CalItem, present: Set<Long>, zone: ZoneId): CalItemState {
         fun answer(state: String, start: String = item.start, end: String = item.end) =
             CalItemState(item.tag, item.eventId, state, start, end)
         val eventId = parseEventId(item.eventId) ?: return answer("unknown")
@@ -488,10 +534,23 @@ internal class CalendarOps(
             val e = store.event(eventId)
             when {
                 // Gone under this id, but the mark is still around (a re-sync): not deleted.
-                e == null || e.deleted -> answer(if (store.findByTag(item.tag).isEmpty()) "deleted" else "unknown")
+                // A row that is gone altogether counts only while its calendar is still there.
+                e == null || e.deleted -> {
+                    val sure = e != null || store.calendarOf(eventId)?.let { it in present } == true
+                    answer(if (sure && store.findByTag(item.tag).isEmpty()) "deleted" else "unknown")
+                }
                 !hasMark(e.appUri, e.description, item.tag) || e.allDay || e.recurring -> answer("unknown")
-                isAt(e, item.start, item.end, zone) -> answer("same")
-                else -> answer("moved", formatLocal(localOf(e.startMs, zone)), formatLocal(localOf(e.endMs, zone)))
+                else -> {
+                    store.rememberCalendar(eventId, e.calendarId)
+                    val start = localOf(e.startMs, zone)
+                    val end = localOf(e.endMs, zone)
+                    when {
+                        isAt(e, item.start, item.end, zone) -> answer("same")
+                        // The agent takes no times that end where they start (to the minute).
+                        formatLocal(start) >= formatLocal(end) -> answer("unknown")
+                        else -> answer("moved", formatLocal(start), formatLocal(end))
+                    }
+                }
             }
         } catch (_: Exception) {
             answer("unknown")

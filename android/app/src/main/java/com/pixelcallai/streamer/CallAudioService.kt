@@ -158,8 +158,6 @@ class CallAudioService : Service() {
     private val pendingControlJson = java.util.concurrent.ConcurrentLinkedQueue<org.json.JSONObject>()
     /** Last call state (ringing/active vs idle) reported to the agent in `status`. */
     @Volatile private var reportedInCall: Boolean? = null
-    /** The `calendar` capability last sent to the agent. */
-    @Volatile private var reportedCalendar: String? = null
     /** Result of a switch the agent asked for, found at start-up because the app was
      * stopped while the root script ran; sent as `set_mode_result` once connected.
      */
@@ -2253,6 +2251,7 @@ class CallAudioService : Service() {
                 // Text message results the agent may have missed while disconnected.
                 smsSender?.replay()
                 PhoneCalendar.replay { msg -> controlClient?.sendJson(msg) }
+                refreshCalendarSoon()
             },
             linkKey = { Prefs.linkKey(this) },
         )
@@ -2407,7 +2406,7 @@ class CallAudioService : Service() {
             "calendar_request" -> PhoneCalendar.handle(this, obj) { msg ->
                 controlClient?.sendJson(msg)
                 // The request may have found a permission or the calendar gone.
-                mainHandler.post { sendStatusIfCalendarChanged() }
+                refreshCalendarSoon()
             }
             "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
             "call_verdict" -> {
@@ -2643,15 +2642,26 @@ class CallAudioService : Service() {
 
     /** `calendar`: what the phone's calendar allows; left out in the linked app. */
     private fun putCalendar(message: org.json.JSONObject) {
-        PhoneCalendar.capability(this)?.let {
-            reportedCalendar = it
-            message.put("calendar", it)
+        PhoneCalendar.report(this)?.let { message.put("calendar", it) }
+    }
+
+    /** Never from a call: while one rings or is on, the look at the calendars waits. */
+    private val calendarRefresh = object : Runnable {
+        override fun run() {
+            if (isCallBusy()) {
+                mainHandler.postDelayed(this, CALENDAR_BUSY_WAIT_MS)
+                return
+            }
+            PhoneCalendar.refresh(this@CallAudioService) {
+                mainHandler.post { if (instance === this@CallAudioService) sendStatus() }
+            }
         }
     }
 
-    private fun sendStatusIfCalendarChanged() {
-        val now = PhoneCalendar.capability(this) ?: return
-        if (now != reportedCalendar) sendStatus()
+    /** Any thread. */
+    private fun refreshCalendarSoon() {
+        mainHandler.removeCallbacks(calendarRefresh)
+        mainHandler.post(calendarRefresh)
     }
 
     /**
@@ -3435,6 +3445,7 @@ class CallAudioService : Service() {
         stopLocalRingtone()
         mainHandler.removeCallbacks(emergencyPauseOver)
         mainHandler.removeCallbacks(consoleLinkCheck)
+        mainHandler.removeCallbacks(calendarRefresh)
         if (instance === this) instance = null
         // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
         // and so does a call the owner has that is still up (the service may come back for it).
@@ -4557,6 +4568,7 @@ class CallAudioService : Service() {
         internal const val CONSOLE_LINK_LINGER_MS = 120_000L
         /** Console gone but the link still needed (AI call in progress): look again this often. */
         private const val CONSOLE_LINK_RECHECK_MS = 15_000L
+        private const val CALENDAR_BUSY_WAIT_MS = 30_000L
         /** The AI's call notice with the newest line: rebuilt at most this often. */
         private const val LIVE_NOTICE_GAP_MS = 1_000L
         /** The ring wait looks again this often whether the ring preview's time applies. */
@@ -4617,8 +4629,7 @@ class CallAudioService : Service() {
 
         /** A calendar permission or the calendar to write into may have changed. */
         fun onCalendarAccessChanged() {
-            val svc = instance ?: return
-            svc.mainHandler.post { svc.sendStatusIfCalendarChanged() }
+            instance?.refreshCalendarSoon()
         }
 
         /**

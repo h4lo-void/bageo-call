@@ -4,10 +4,12 @@
 package com.pixelcallai.streamer
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
@@ -36,6 +38,8 @@ object PhoneCalendar {
         Thread(r, "bageo-calendar").apply { isDaemon = true }
     }
     private var ops: CalendarOps? = null
+    private val capability = CalendarCapability()
+    private var waitingForUnlock = false
 
     fun canRead(ctx: Context): Boolean = granted(ctx, Manifest.permission.READ_CALENDAR)
 
@@ -47,19 +51,47 @@ object PhoneCalendar {
     private fun unlocked(ctx: Context): Boolean =
         ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != false
 
-    /** `calendar` in the hello and in `status`: `rw`, `r` or `none`. Any thread. */
-    fun capability(ctx: Context): String? {
-        if (!canRead(ctx)) return CAL_NONE
-        if (!canWrite(ctx)) return CAL_READ
-        // Before the first unlock the calendars cannot be listed: the permissions decide.
-        if (!unlocked(ctx)) return CAL_RW
+    /** `rw`, `r` or `none` from the permissions and the last look. Any thread, no query. */
+    fun capability(ctx: Context): String = capability.current(canRead(ctx), canWrite(ctx))
+
+    /** [capability] for the hello and `status`, noted as what the agent was told. */
+    fun report(ctx: Context): String? = capability.report(canRead(ctx), canWrite(ctx))
+
+    /** Look at the calendars on the calendar thread; [changed] when the agent should be told. */
+    fun refresh(ctx: Context, changed: () -> Unit) {
+        val app = ctx.applicationContext
+        executor.execute {
+            val tell = capability.refresh(canRead(app), canWrite(app)) { lookForWriteCalendar(app) }
+            if (tell) changed()
+        }
+    }
+
+    private fun lookForWriteCalendar(ctx: Context): Boolean? {
+        // Before the first unlock the calendars cannot be listed: look again after it.
+        if (!unlocked(ctx)) {
+            waitForUnlock(ctx)
+            return null
+        }
         return try {
             val store = Store(ctx)
-            if (writeCalendar(store.calendars(), store.chosenWrite()) != null) CAL_RW else CAL_READ
+            writeCalendar(store.calendars(), store.chosenWrite()) != null
         } catch (e: Exception) {
             Log.w(TAG, "calendar capability: ${e.javaClass.simpleName}")
-            CAL_READ
+            false
         }
+    }
+
+    private fun waitForUnlock(ctx: Context) {
+        if (waitingForUnlock) return
+        waitingForUnlock = true
+        ContextCompat.registerReceiver(
+            ctx,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = CallAudioService.onCalendarAccessChanged()
+            },
+            IntentFilter(Intent.ACTION_USER_UNLOCKED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     /** A `calendar_request`; [reply] gets the `calendar_result` on the calendar thread. */
@@ -285,6 +317,11 @@ object PhoneCalendar {
 
         override fun excluded(): Set<Long> = Prefs.calendarExcluded(ctx)
 
+        override fun calendarOf(eventId: Long): Long? = Prefs.calendarEvents(ctx)[eventId]
+
+        override fun rememberCalendar(eventId: Long, calendarId: Long) =
+            Prefs.rememberCalendarEvent(ctx, eventId, calendarId)
+
         private fun <T> rows(
             uri: Uri,
             projection: Array<String>,
@@ -373,6 +410,7 @@ object PhoneCalendar {
                 Events.DELETED,
                 Events.ALL_DAY,
                 Events.RRULE,
+                Events.CALENDAR_ID,
             ),
             selection,
             args,
@@ -387,6 +425,7 @@ object PhoneCalendar {
                 deleted = it.getInt(5) == 1,
                 allDay = it.getInt(6) == 1,
                 recurring = !it.getString(7).isNullOrEmpty(),
+                calendarId = it.getLong(8),
             )
         }
 

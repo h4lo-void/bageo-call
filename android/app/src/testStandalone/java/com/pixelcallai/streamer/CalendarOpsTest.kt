@@ -47,6 +47,14 @@ class CalendarOpsTest {
         override fun chosenWrite() = picked
         override fun excluded() = off
 
+        val seenIn = HashMap<Long, Long>()
+
+        override fun calendarOf(eventId: Long) = seenIn[eventId]
+
+        override fun rememberCalendar(eventId: Long, calendarId: Long) {
+            seenIn[eventId] = calendarId
+        }
+
         override fun instances(calendarIds: Set<Long>, beginMs: Long, endMs: Long): List<CalInstance> {
             askedCalendars = calendarIds
             val own = events.values.filter { !it.deleted }.map { CalInstance(it.id, it.startMs, it.endMs, false, 0, 1, 0) }
@@ -65,7 +73,7 @@ class CalendarOpsTest {
             val id = ++next
             events[id] = CalEvent(
                 id, event.startMs + shiftMs, event.endMs + shiftMs, event.description, event.appUri,
-                deleted = false, allDay = false, recurring = false,
+                deleted = false, allDay = false, recurring = false, calendarId = event.calendarId,
             )
             return id
         }
@@ -324,6 +332,91 @@ class CalendarOpsTest {
         assertEquals("bad_request", ops.run(CalRequest.Invalid("x")).error)
         // A failed write is run again when its id comes back.
         assertTrue(book("r1").ok)
+    }
+
+    private val item = CalItem("tag-1", "dev:41", "2030-01-08T10:00", "2030-01-08T11:00")
+
+    private fun status(i: CalItem = item) = ops.run(CalRequest.Status("s", listOf(i)))
+
+    @Test
+    fun timesEndingWhereTheyStartAreUnknownNotMoved() {
+        book()
+        val event = store.events.getValue(41)
+        store.events[41] = event.copy(endMs = event.startMs)
+        assertEquals("unknown", status().items!!.single().state)
+        // Seconds apart is the same minute on the wire.
+        store.events[41] = event.copy(endMs = event.startMs + 30_000L)
+        assertEquals("unknown", status().items!!.single().state)
+    }
+
+    @Test
+    fun aMissingRowIsDeletedOnlyWhileItsCalendarIsThere() {
+        store.cals = listOf(cal(1, primary = true), cal(2))
+        store.picked = 1
+        book()
+        store.events.remove(41)
+        assertEquals("deleted", status().items!!.single().state)
+        store.cals = listOf(cal(2))
+        assertEquals("no_calendar", status().error)
+        // None picked: the default one it went into is gone.
+        store.picked = null
+        assertEquals("unknown", status().items!!.single().state)
+        // Never seen by this phone.
+        store.cals = listOf(cal(1), cal(2))
+        store.seenIn.clear()
+        assertEquals("unknown", status().items!!.single().state)
+    }
+
+    @Test
+    fun eventIdsHaveUpToNineteenDigits() {
+        assertEquals(Long.MAX_VALUE, parseEventId("dev:${Long.MAX_VALUE}"))
+        assertEquals(1_000_000_000_000_000_000L, parseEventId("dev:1000000000000000000"))
+        assertNull(parseEventId("dev:9999999999999999999"))
+        assertNull(parseEventId("dev:00000000000000000001"))
+        assertNull(parseEventId("dev:"))
+    }
+
+    @Test
+    fun capabilityComesFromTheLastLook() {
+        val capability = CalendarCapability()
+        var queries = 0
+        var found = true
+        fun refresh(read: Boolean = true, write: Boolean = true) = capability.refresh(read, write) {
+            queries++
+            found
+        }
+        // Before the first look: never more than is so, and asking does not look.
+        assertEquals(CAL_READ, capability.report(read = true, write = true))
+        assertEquals(CAL_NONE, capability.current(read = false, write = false))
+        assertEquals(0, queries)
+        assertTrue(refresh())
+        assertEquals(CAL_RW, capability.report(read = true, write = true))
+        assertEquals(CAL_RW, capability.current(read = true, write = true))
+        assertEquals(1, queries)
+        assertFalse(refresh())
+        // A permission taken away shows at once, before any look.
+        assertEquals(CAL_READ, capability.current(read = true, write = false))
+        assertEquals(CAL_NONE, capability.current(read = false, write = true))
+        // Without both permissions nothing is looked at.
+        assertTrue(refresh(read = false))
+        assertEquals(2, queries)
+        assertEquals(CAL_NONE, capability.report(read = false, write = true))
+        assertFalse(refresh(read = false))
+        assertEquals(CAL_READ, capability.current(read = true, write = true))
+        // The calendar to write into went away.
+        assertTrue(refresh())
+        capability.report(read = true, write = true)
+        found = false
+        assertTrue(refresh())
+        assertEquals(CAL_READ, capability.report(read = true, write = true))
+    }
+
+    @Test
+    fun theFirstLookIsSentAfterTheHelloEvenWhenItChangesNothing() {
+        val capability = CalendarCapability()
+        assertEquals(CAL_READ, capability.report(read = true, write = true))
+        assertTrue(capability.refresh(read = true, write = true) { false })
+        assertFalse(capability.refresh(read = true, write = true) { false })
     }
 
     @Test
