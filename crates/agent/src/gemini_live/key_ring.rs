@@ -146,10 +146,15 @@ impl KeyRing {
         self.at
     }
 
-    /// The key in use now: what the call's other requests (the second look at
-    /// sales / scam) go on, so they follow the call when it moves to a backup.
-    pub(crate) fn in_use(&self) -> &str {
-        &self.keys[self.at]
+    /// The key in use now, then the others in order: what the call's other
+    /// requests (the second look at sales / scam) go on, so they follow the call
+    /// when it moves to a backup and still have the rest to turn to.
+    pub(crate) fn in_use_first(&self) -> Vec<String> {
+        let mut keys = self.keys.clone();
+        if self.at < keys.len() {
+            keys[..=self.at].rotate_right(1);
+        }
+        keys
     }
 
     pub(crate) fn resting(&self, i: usize, now: Instant) -> bool {
@@ -314,10 +319,11 @@ mod tests {
 
     #[test]
     fn the_key_in_use_follows_the_call() {
-        let mut r = ring(&["test-key-a", "test-key-b"]);
-        assert_eq!(r.in_use(), "test-key-a");
+        let mut r = ring(&["test-key-a", "test-key-b", "test-key-c"]);
+        assert_eq!(r.in_use_first(), ["test-key-a", "test-key-b", "test-key-c"]);
         r.settle(1);
-        assert_eq!(r.in_use(), "test-key-b");
+        assert_eq!(r.in_use_first(), ["test-key-b", "test-key-a", "test-key-c"]);
+        assert!(ring(&[]).in_use_first().is_empty());
     }
 
     #[test]

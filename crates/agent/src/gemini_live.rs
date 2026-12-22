@@ -3385,7 +3385,7 @@ fn judgement_of(review: &crate::stall_review::Review, hits: &[String], why: Enga
 /// score it was asked at.
 fn spawn_stall_review(
     tx: &mpsc::UnboundedSender<(u32, crate::stall_review::Review)>,
-    key: &str,
+    keys: Vec<String>,
     transcript: &Option<Arc<std::sync::Mutex<String>>>,
     hits: &[String],
     ctx: crate::stall_review::CallerContext,
@@ -3396,7 +3396,6 @@ fn spawn_stall_review(
         .as_ref()
         .and_then(|b| b.lock().ok().map(|g| merge_dialogue_fragments(&g)))
         .unwrap_or_default();
-    let key = key.to_string();
     let hits: Vec<String> = hits.to_vec();
     let tx = tx.clone();
     crate::call_snap::spawn_in_scope(async move {
@@ -3405,7 +3404,7 @@ fn spawn_stall_review(
             let _ = tx.send((score, review));
             return;
         }
-        let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
+        let review = crate::stall_review::review_with_context(&keys, &dialogue, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
 }
@@ -10247,7 +10246,7 @@ pub async fn run_session(
                                             stall_review.seen(caller_said().1);
                                             spawn_stall_review(
                                                 &review_tx,
-                                                keys.in_use(),
+                                                keys.in_use_first(),
                                                 &transcript_out,
                                                 &stall_hits,
                                                 review_ctx(),
@@ -10700,7 +10699,7 @@ pub async fn run_session(
                                             if stall_review.should_ask_after_turn() {
                                                 spawn_stall_review(
                                                     &review_tx,
-                                                    keys.in_use(),
+                                                    keys.in_use_first(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -10719,7 +10718,7 @@ pub async fn run_session(
                                                 if !trusted_caller() && stall_review.should_ask_blind(units, turns, ctx.flagged_before) {
                                                     spawn_stall_review(
                                                         &review_tx,
-                                                        keys.in_use(),
+                                                        keys.in_use_first(),
                                                         &transcript_out,
                                                         &stall_hits,
                                                         ctx,
@@ -10746,7 +10745,7 @@ pub async fn run_session(
                                             if regular || identity {
                                                 spawn_stall_review(
                                                     &review_tx,
-                                                    keys.in_use(),
+                                                    keys.in_use_first(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -10771,7 +10770,7 @@ pub async fn run_session(
                                                 scenario_look_asked = true;
                                                 spawn_stall_review(
                                                     &scenario_look_tx,
-                                                    keys.in_use(),
+                                                    keys.in_use_first(),
                                                     &transcript_out,
                                                     &stall_hits,
                                                     review_ctx(),
@@ -11625,7 +11624,7 @@ pub async fn run_session(
                     StallVerdictStep::AskAgain if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) => {
                         spawn_stall_review(
                             &review_tx,
-                            keys.in_use(),
+                            keys.in_use_first(),
                             &transcript_out,
                             &stall_hits,
                             ctx,

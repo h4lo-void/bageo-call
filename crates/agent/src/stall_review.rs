@@ -333,17 +333,18 @@ fn client() -> &'static Client {
 }
 
 /// Ask the model which kind of call this is (`purpose`: why it is asked).
+/// `api_keys`: the key the call is on, then the backups.
 /// `dialogue` = the call so far (`對方：` / `接聽：` or `Caller:` / `AI:` lines),
 /// `hits` = the keywords that matched. Anything but a clear answer within
 /// [`REVIEW_TIMEOUT`] is [`Verdict::Unavailable`].
 pub async fn review_with_context(
-    api_key: &str,
+    api_keys: &[String],
     dialogue: &str,
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
 ) -> Review {
-    review_at_with_context(client(), GEMINI_BASE, api_key, dialogue, hits, ctx, purpose).await
+    review_at_with_context(client(), GEMINI_BASE, api_keys, dialogue, hits, ctx, purpose).await
 }
 
 /// [`review_with_context`] against any server (tests run a local one): the verdict.
@@ -360,7 +361,7 @@ async fn review_at(
         number: caller_id.to_string(),
         ..CallerContext::default()
     };
-    review_at_with_context(http, base, api_key, dialogue, hits, &ctx, Purpose::Keywords)
+    review_at_with_context(http, base, &[api_key.to_string()], dialogue, hits, &ctx, Purpose::Keywords)
         .await
         .verdict
 }
@@ -368,24 +369,23 @@ async fn review_at(
 async fn review_at_with_context(
     http: &Client,
     base: &str,
-    api_key: &str,
+    api_keys: &[String],
     dialogue: &str,
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
 ) -> Review {
     let dialogue_chars = dialogue.trim().chars().count();
-    let key = api_key.trim();
     let caller_id = ctx.number.as_str();
     let caller_tail = crate::urgent_call::masked(caller_id);
     // A family-emergency notice is only a fallback, after the model. It must
     // not replace a scam answer. No key: the model cannot be asked.
-    if key.is_empty() {
+    if api_keys.iter().all(|k| k.trim().is_empty()) {
         warn!("stall review: no Gemini key ({purpose:?}) caller={caller_tail} dialogue_chars={dialogue_chars}");
         return family_notice_or(dialogue, Review::unavailable(true), purpose, &caller_tail);
     }
     let started = Instant::now();
-    match tokio::time::timeout(REVIEW_TIMEOUT, ask(http, base, key, dialogue, hits, ctx, purpose)).await {
+    match tokio::time::timeout(REVIEW_TIMEOUT, ask(http, base, api_keys, dialogue, hits, ctx, purpose)).await {
         Ok(Ok(mut review)) => {
             review.ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
             if let Some(unsure) = unsure_on_dialect(review.clone(), dialogue, hits) {
@@ -624,7 +624,7 @@ fn local_fallback(dialogue: &str, hits: &[String]) -> Option<Review> {
 async fn ask(
     http: &Client,
     base: &str,
-    key: &str,
+    keys: &[String],
     dialogue: &str,
     hits: &[String],
     ctx: &CallerContext,
@@ -632,7 +632,7 @@ async fn ask(
 ) -> Result<Review> {
     crate::model_plan::run(
         base,
-        &[key.to_string()],
+        keys,
         &crate::model_plan::WHILE_WAITING,
         "stall review",
         Some(REVIEW_TIMEOUT),
@@ -1812,27 +1812,27 @@ mod tests {
         ])
         .await;
         let http = Client::new();
-        let scam = review_at_with_context(&http, &base, "test-key", line, &[], &ctx, Purpose::Content).await;
+        let scam = review_at_with_context(&http, &base, &["test-key".to_string()], line, &[], &ctx, Purpose::Content).await;
         assert_eq!(scam.verdict, Verdict::ScamOrSales, "a scam answer stands");
-        let low_scam = review_at_with_context(&http, &base, "test-key", line, &[], &ctx, Purpose::Content).await;
+        let low_scam = review_at_with_context(&http, &base, &["test-key".to_string()], line, &[], &ctx, Purpose::Content).await;
         assert_eq!(low_scam.verdict, Verdict::ScamOrSales, "a low-confidence scam still stands");
-        let early = review_at_with_context(&http, &base, "test-key", line, &[], &ctx, Purpose::Content).await;
+        let early = review_at_with_context(&http, &base, &["test-key".to_string()], line, &[], &ctx, Purpose::Content).await;
         assert_eq!(
             (early.verdict, early.scenario),
             (Verdict::Normal, Scenario::ImportantNotice),
             "too_early falls back to the notice"
         );
-        let unsure = review_at_with_context(&http, &base, "test-key", line, &[], &ctx, Purpose::Content).await;
+        let unsure = review_at_with_context(&http, &base, &["test-key".to_string()], line, &[], &ctx, Purpose::Content).await;
         assert_eq!((unsure.verdict, unsure.scenario), (Verdict::Normal, Scenario::ImportantNotice));
         server.await.unwrap();
-        let gone = review_at_with_context(&http, "http://127.0.0.1:9", "test-key", line, &[], &ctx, Purpose::Content).await;
+        let gone = review_at_with_context(&http, "http://127.0.0.1:9", &["test-key".to_string()], line, &[], &ctx, Purpose::Content).await;
         assert_eq!(
             (gone.verdict, gone.scenario),
             (Verdict::Normal, Scenario::ImportantNotice),
             "no answer falls back to the notice"
         );
         let money = "Caller: This is the hospital. Your mother needs surgery. Please pay the fee.";
-        let blocked = review_at_with_context(&http, "http://127.0.0.1:9", "test-key", money, &[], &ctx, Purpose::Content).await;
+        let blocked = review_at_with_context(&http, "http://127.0.0.1:9", &["test-key".to_string()], money, &[], &ctx, Purpose::Content).await;
         assert_ne!(blocked.scenario, Scenario::ImportantNotice, "money is not the notice");
     }
 
@@ -1959,6 +1959,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_key_at_its_limit_hands_the_look_to_the_backup_key() {
+        let (base, server) = serve(vec![(429, "{}", Duration::ZERO), (200, NORMAL, Duration::ZERO)]).await;
+        let keys = ["test-key-main", "test-key-backup"].map(String::from);
+        // Load what the request is built from before the clock starts.
+        let _ = request_body_for("對方：媽，我下午匯款給你", &hits(), &CallerContext::default(), Purpose::Keywords, true);
+        let r = review_at_with_context(&Client::new(), &base, &keys, "對方：媽，我下午匯款給你", &hits(), &CallerContext::default(), Purpose::Keywords).await;
+        assert_eq!(r.verdict, Verdict::Normal);
+        let seen = server.await.unwrap();
+        assert!(seen[0].contains(&keys[0]) && seen[1].contains(&keys[1]), "the backup key is asked next");
+        assert!(seen[1].contains(crate::model_plan::WHILE_WAITING[0]), "on the same model");
+    }
+
+    #[tokio::test]
     async fn an_introduction_alone_comes_back_too_early() {
         let (base, server) = serve(vec![(200, TOO_EARLY, Duration::ZERO)]).await;
         let dialogue = "接聽：Hello?\n對方：喂您好，這邊是大愛銀行信用卡風險管控中心。";
@@ -1986,12 +1999,12 @@ mod tests {
         let none = "http://127.0.0.1:9";
         let desk = "接聽：Hello?\n對方：喂您好，這邊是大愛銀行信用卡風險管控中心。\n接聽：你好，請說。\n對方：我們看到您的卡片昨天晚上11點左右在網路電器商店有一筆3280元的消費。想跟您確認是您本人刷的嗎?";
         let hits = vec!["信用卡".to_string(), "銀行".to_string()];
-        let r = review_at_with_context(&Client::new(), none, "test-key", desk, &hits, &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], desk, &hits, &ctx, Purpose::Keywords).await;
         assert_eq!((r.verdict, r.confidence, r.scenario), (Verdict::Normal, Confidence::Medium, Scenario::BankVerify));
         let en = "接聽：Hello?\n對方：Hello, Mr. Lee. This is the credit card risk-control center at First National Bank. I'm calling to verify a purchase on your account for about a hundred dollars.";
         // As the call loop collects them: the French 「crédit」 matched inside "credit card".
         let en_hits = vec!["credit card".to_string(), "account".to_string(), "bank".to_string(), "crédit".to_string()];
-        let r = review_at_with_context(&Client::new(), none, "test-key", en, &en_hits, &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], en, &en_hits, &ctx, Purpose::Keywords).await;
         assert_eq!((r.verdict, r.scenario), (Verdict::Normal, Scenario::BankVerify));
         let body = request_body(en, &en_hits, "", true);
         let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
@@ -1999,28 +2012,28 @@ mod tests {
         assert!(!user.contains("crédit") && types.contains("bank_card_sales") && !types.contains("loan_sales"), "{user}");
         // Only the introduction: no purchase asked about yet, no verdict.
         let intro = "接聽：Hello?\n對方：喂您好，這邊是大愛銀行信用卡風險管控中心。";
-        let r = review_at_with_context(&Client::new(), none, "test-key", intro, &hits, &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], intro, &hits, &ctx, Purpose::Keywords).await;
         assert_eq!(r.verdict, Verdict::Unavailable);
         // The fake bank of the installment story: still no verdict here, the
         // call loop's rules (hard words stall at once) decide.
         let fake = format!("{desk}\n對方：系統把您設成分期付款，要請您現在去ATM解除分期。");
         let fake_hits = vec!["信用卡".to_string(), "銀行".to_string(), "分期".to_string(), "atm".to_string()];
-        let r = review_at_with_context(&Client::new(), none, "test-key", &fake, &fake_hits, &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], &fake, &fake_hits, &ctx, Purpose::Keywords).await;
         assert_eq!(r.verdict, Verdict::Unavailable);
         // A courier, no keyword: ordinary, with its scenario…
         let courier = "接聽：喂？\n對方：喂，你好，請問是不是王先生啊?我是順豐派件的。";
-        let r = review_at_with_context(&Client::new(), none, "test-key", courier, &[], &ctx, Purpose::Content).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], courier, &[], &ctx, Purpose::Content).await;
         assert_eq!((r.verdict, r.scenario), (Verdict::Normal, Scenario::Delivery));
         // A clinic moving a checkup, no keyword: an important notice all the same.
         let clinic = "接聽：喂，你好。\n對方：王先生您好,我是健檢中心的櫃檯,您原本預約的健檢時間有做調整。幫您改到下週三上午10點。";
-        let r = review_at_with_context(&Client::new(), none, "test-key", clinic, &[], &ctx, Purpose::Content).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], clinic, &[], &ctx, Purpose::Content).await;
         assert_eq!((r.verdict, r.confidence, r.scenario), (Verdict::Normal, Confidence::Medium, Scenario::ImportantNotice));
         // …but not with a keyword that is clear on its own.
-        let r = review_at_with_context(&Client::new(), none, "test-key", courier, &["匯款".to_string()], &ctx, Purpose::Content).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], courier, &["匯款".to_string()], &ctx, Purpose::Content).await;
         assert_eq!(r.verdict, Verdict::Unavailable);
         // Anything else stays unanswered.
         let chat = "接聽：喂？\n對方：王先生，禮拜六有空嗎？一起吃飯。";
-        let r = review_at_with_context(&Client::new(), none, "test-key", chat, &[], &ctx, Purpose::Content).await;
+        let r = review_at_with_context(&Client::new(), none, &["test-key".to_string()], chat, &[], &ctx, Purpose::Content).await;
         assert_eq!(r.verdict, Verdict::Unavailable);
     }
 
@@ -2214,7 +2227,7 @@ mod tests {
     #[tokio::test]
     async fn no_key_keeps_the_caller_talking() {
         let ctx = CallerContext::default();
-        let r = review_at_with_context(&Client::new(), "http://127.0.0.1:9", " ", "對方：信用卡", &hits(), &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), "http://127.0.0.1:9", &[" ".to_string()], "對方：信用卡", &hits(), &ctx, Purpose::Keywords).await;
         assert_eq!(r.verdict, Verdict::Unavailable);
         assert!(r.no_key, "asking again will not help: {r:?}");
     }
@@ -2307,7 +2320,7 @@ mod tests {
         let r = review_at_with_context(
             &Client::new(),
             "http://127.0.0.1:9",
-            "test-key",
+            &["test-key".to_string()],
             "對方：兒子，我剛去銀行匯款到你帳戶喔",
             &["銀行".into(), "匯款".into(), "帳戶".into()],
             &mom,
@@ -2362,7 +2375,7 @@ mod tests {
         let typed = r#"{"candidates":[{"content":{"parts":[{"text":"{\"verdict\":\"scam_or_sales\",\"typology\":\"fake_bank_installment\",\"confidence\":\"high\"}"}]}}]}"#;
         let (base, server) = serve(vec![(200, typed, Duration::ZERO)]).await;
         let ctx = CallerContext::default();
-        let r = review_at_with_context(&Client::new(), &base, "test-key", "對方：請你去ATM解除分期", &["atm".into(), "分期".into()], &ctx, Purpose::Keywords).await;
+        let r = review_at_with_context(&Client::new(), &base, &["test-key".to_string()], "對方：請你去ATM解除分期", &["atm".into(), "分期".into()], &ctx, Purpose::Keywords).await;
         assert_eq!((r.verdict, r.typology.as_deref(), r.confidence), (Verdict::ScamOrSales, Some("fake_bank_installment"), Confidence::High));
         server.await.unwrap();
     }
