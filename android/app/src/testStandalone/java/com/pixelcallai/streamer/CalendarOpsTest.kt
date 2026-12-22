@@ -149,6 +149,17 @@ class CalendarOpsTest {
     }
 
     @Test
+    fun busyIsInWholeMinutesAndNeverEmptySpans() {
+        store.occurrences += occurrence("2030-01-08T10:00:20", "2030-01-08T10:00:50")
+        store.occurrences += occurrence("2030-01-08T12:00", "2030-01-08T12:00", eventId = 8)
+        store.occurrences += occurrence("2030-01-08T14:00:30", "2030-01-08T15:00:30", eventId = 9)
+        assertEquals(
+            listOf("2030-01-08T10:00" to "2030-01-08T10:01", "2030-01-08T14:00" to "2030-01-08T15:01"),
+            busy().busy,
+        )
+    }
+
+    @Test
     fun excludedEventAndNoCalendar() {
         store.occurrences += occurrence("2030-01-08T10:00", "2030-01-08T11:00", eventId = 41)
         assertEquals(emptyList<Pair<String, String>>(), busy(exclude = "dev:41").busy)

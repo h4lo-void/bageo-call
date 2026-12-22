@@ -9,6 +9,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
+import java.time.temporal.ChronoUnit
 
 /*
  * The rules of the phone's calendar, without Android: [PhoneCalendar] gives them the provider
@@ -259,7 +260,15 @@ internal fun localSpans(i: CalInstance, zone: ZoneId): List<Pair<LocalDateTime, 
     return spans
 }
 
-/** Cut to [from]..[to], sorted, with overlapping and touching spans joined. */
+private fun wholeMinuteUp(t: LocalDateTime): LocalDateTime {
+    val down = t.truncatedTo(ChronoUnit.MINUTES)
+    return if (down == t) t else down.plusMinutes(1)
+}
+
+/**
+ * Cut to [from]..[to], sorted, with overlapping and touching spans joined. Widened to whole
+ * minutes: a span is sent in minutes, and one that starts where it ends would be refused.
+ */
 internal fun clipAndMerge(
     spans: List<Pair<LocalDateTime, LocalDateTime>>,
     from: LocalDateTime,
@@ -267,7 +276,7 @@ internal fun clipAndMerge(
 ): List<Pair<LocalDateTime, LocalDateTime>> {
     val out = mutableListOf<Pair<LocalDateTime, LocalDateTime>>()
     val cut = spans
-        .map { maxOf(it.first, from) to minOf(it.second, to) }
+        .map { maxOf(it.first.truncatedTo(ChronoUnit.MINUTES), from) to minOf(wholeMinuteUp(it.second), to) }
         .filter { it.first.isBefore(it.second) }
         .sortedBy { it.first }
     for (span in cut) {
