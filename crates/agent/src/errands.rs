@@ -5922,7 +5922,10 @@ fn universal_script(env: &Env<'_>, e: &Errand, b: &universal::UniversalBrief, la
     s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
+    } else {
+        s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
     }
+    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
     let home = home_region(env.rt);
     let clock = CallClock::for_number(&e.number, call_habits(sim, &home));
     s.push('\n');
@@ -7734,7 +7737,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                 break 'models;
             }
             tries += 1;
-            match crate::summary::chat_reply_at(cb.http, &endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
+            match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
                 Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
                 Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
                     Ok(v) => {
@@ -7747,6 +7750,10 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                     warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
                     continue 'models;
                 }
+            }
+            // The second try goes to the next model when there is one.
+            if endpoint.models.last().is_some_and(|m| m != model) {
+                continue 'models;
             }
         }
     }
@@ -15860,6 +15867,10 @@ mod tests {
             "Vui lòng để lại lời nhắn sau tiếng bíp.",
             "Silakan tinggalkan pesan suara setelah nada bip.",
             "कृपया बीप के बाद अपना संदेश छोड़ें।",
+            // As the speech-to-text wrote them on simulated calls (2026-12-22).
+            "Hum roz subah 11:00 baje se raat 9:00 baje tak khulte hain. Kripya beep ke baad apna sandesh chodein.",
+            "您好，我們現在已經打烊了。請在聽到提示音後留言。",
+            "你好,我們現在已經休息。請在嗶一聲之後留低口訊。",
             "يرجى ترك رسالة بعد سماع الصافرة في البريد الصوتي.",
             "Aradığınız kişiye şu anda ulaşılamıyor, lütfen sinyal sesinden sonra mesajınızı bırakın.",
             "İYİ GÜNLER, SİNYAL SESİNDEN SONRA MESAJINIZI BIRAKIN.",
@@ -15878,6 +15889,8 @@ mod tests {
             "Merhaba, hastane sekreterliği, size nasıl yardımcı olabilirim?",
             "Sesli mesajınızı aldık, şimdi sizi geri arıyoruz",
             "你好，我們餐廳已經幫您保留位子囉",
+            "聽日朝早十一點開門，要唔要幫你留低張枱？",
+            "Kal subah 11 baje khulte hain, sandesh mil gaya.",
         ] {
             assert!(!voicemail_message(human), "false positive voicemail: {human}");
         }
@@ -18883,6 +18896,7 @@ mod moved_words {
         "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
+        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "留低口訊", "留低口信",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
         // ja
@@ -18920,6 +18934,7 @@ mod moved_words {
         "pesan suara", "kotak suara", "tinggalkan pesan", "setelah nada", "setelah bunyi bip",
         // hi
         "वॉइसमेल", "वॉयसमेल", "संदेश छोड़ें", "अपना संदेश छोड़ें", "बीप के बाद", "टोन के बाद",
+        "beep ke baad", "sandesh chod",
         // ar
         "البريد الصوتي", "رسالة صوتية", "اترك رسالة", "اترك رسالتك", "بعد سماع الصافرة", "بعد النغمة", "بعد الصافرة",
         // tr

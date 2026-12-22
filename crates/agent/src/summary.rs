@@ -315,14 +315,25 @@ pub async fn chat_reply_at(
     user: &str,
     max_tokens: u32,
 ) -> Result<Reply> {
+    ask(endpoint, model, system, user, max_tokens, false).await
+}
+
+/// [`chat_reply_at`] for an answer that is one JSON object: Gemini is held to
+/// it; another service may refuse the field and gets the prompt alone.
+/// `system` must ask for JSON itself.
+pub async fn chat_json_at(endpoint: &Endpoint, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<Reply> {
+    ask(endpoint, model, system, user, max_tokens, true).await
+}
+
+async fn ask(endpoint: &Endpoint, model: &str, system: &str, user: &str, max_tokens: u32, json: bool) -> Result<Reply> {
     if is_gemini(endpoint) && !endpoint.key.trim().is_empty() {
         let keys = gemini_keys_of(&endpoint.key);
         return crate::gemini_live::key_ring::with_keys(&keys, "summary chat", |key| async move {
-            chat_with_key(endpoint, &key, model, system, user, max_tokens).await
+            chat_with_key(endpoint, &key, model, system, user, max_tokens, json).await
         })
         .await;
     }
-    chat_with_key(endpoint, &endpoint.key, model, system, user, max_tokens).await
+    chat_with_key(endpoint, &endpoint.key, model, system, user, max_tokens, json).await
 }
 
 /// The answer of a chat completion's body: its text, and whether it ended
@@ -334,8 +345,11 @@ pub fn reply_of(data: &Value) -> Reply {
 }
 
 /// [`chat_at`] with one key.
-async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32) -> Result<Reply> {
-    let payload = chat_payload(endpoint, model, system, user, max_tokens);
+async fn chat_with_key(endpoint: &Endpoint, key: &str, model: &str, system: &str, user: &str, max_tokens: u32, json: bool) -> Result<Reply> {
+    let mut payload = chat_payload(endpoint, model, system, user, max_tokens);
+    if json {
+        hold_to_json(endpoint, &mut payload);
+    }
     let http = crate::notify::guarded_client(&endpoint.url).await?;
     let mut req = http.post(&endpoint.url).json(&payload).timeout(std::time::Duration::from_secs(120));
     if !key.is_empty() {
@@ -527,6 +541,13 @@ fn chat_payload(endpoint: &Endpoint, model: &str, system: &str, user: &str, max_
         payload["reasoning_effort"] = json!("low");
     }
     payload
+}
+
+/// Gemini answers with one JSON object and nothing around it.
+fn hold_to_json(endpoint: &Endpoint, payload: &mut Value) {
+    if is_gemini(endpoint) {
+        payload["response_format"] = json!({"type": "json_object"});
+    }
 }
 
 /// Tokens an OpenAI reasoning model (o1, o3, o4-mini, gpt-5…) gets at least:
@@ -2435,6 +2456,12 @@ mod tests {
         assert_eq!(g["max_tokens"], 1500);
         let d = chat_payload(&other, "gpt-4o-mini", "sys", "call", summary_max_tokens(&other));
         assert!(d.get("reasoning_effort").is_none());
+        let (mut g, mut d) = (g, d);
+        assert!(g.get("response_format").is_none());
+        hold_to_json(&gemini, &mut g);
+        hold_to_json(&other, &mut d);
+        assert_eq!(g["response_format"], json!({"type": "json_object"}));
+        assert!(d.get("response_format").is_none(), "another service may refuse it");
         assert_eq!(d["max_tokens"], 400);
         assert_eq!(d["messages"][1]["content"], "call");
     }
