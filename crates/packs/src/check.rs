@@ -839,51 +839,9 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
                 Some(_) => push(&mut out, hf, &format!("place_habits[{i}].{key}"), rule::FORMAT, "must be text"),
             }
         }
-        check_place_checklists(&mut out, p, i, sources_style, hf);
     }
 
     out
-}
-
-/// `types.<kind>.checklist` on a places file. Absent (old files) is fine.
-/// A present object is [crate::errand_spec::check_overlay]: only `schema`,
-/// `id_asked`, `deposit`, `name_form`, `local_phone`, `optional_add`, and
-/// only the listed values. The reader drops a bad key; the checker does not
-/// ship it.
-fn check_place_checklists(out: &mut Vec<Issue>, p: &serde_json::Value, i: usize, sources_style: bool, bundle_file: &str) {
-    let Some(types) = p.get("types").and_then(serde_json::Value::as_object) else { return };
-    let region = p.get("region").and_then(serde_json::Value::as_str).unwrap_or("");
-    let (file, prefix) = if sources_style && !region.is_empty() {
-        (format!("places/{region}.json"), String::new())
-    } else {
-        (bundle_file.to_string(), format!("place_habits[{i}]."))
-    };
-    for (kind, body) in types {
-        let Some(checklist) = body.get("checklist") else { continue };
-        if checklist.is_null() {
-            continue;
-        }
-        for (field, why) in crate::errand_spec::check_overlay(checklist) {
-            let path = if field == "checklist" {
-                format!("{prefix}types.{kind}.checklist")
-            } else {
-                format!("{prefix}types.{kind}.checklist.{field}")
-            };
-            push(out, &file, &path, checklist_issue_rule(&why), why);
-        }
-    }
-}
-
-fn checklist_issue_rule(why: &str) -> &'static str {
-    if why == "unknown field" {
-        rule::UNKNOWN_FIELD
-    } else if why.ends_with(" twice") {
-        rule::DUPLICATE
-    } else if why.starts_with("unknown value") || why.ends_with(" is not allowed") {
-        rule::CODE
-    } else {
-        rule::FORMAT
-    }
 }
 
 /// The optional region tips of places/<region>.json for an AI errand there:
