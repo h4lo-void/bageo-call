@@ -8871,10 +8871,34 @@ fn request_brief(body: &Value) -> Result<Option<universal::UniversalBrief>, Refu
 /// ([crate::preflight::universal_brief]), the task in the call's opening language.
 async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str, number: &str, sim: &str, answers: &BTreeMap<String, String>) -> universal::UniversalBrief {
     let contact = env.rt.errand_contact_for(sim);
+    let given_limits = !base.limits.is_empty();
+    let public_given = !base.public_task.trim().is_empty();
+    let card_task = base.task.clone();
     let mut b = crate::preflight::universal_brief(task, Some(base), &contact, &env.rt.owner_name, answers);
+    // The owner's terms, read before the dial on every way an errand is made
+    // (the console, the phone's page, a chat's card, MCP and the API): the
+    // card's read again when the owner saw one, else one read now.
+    if !given_limits {
+        let country = terms_country(sim, number, &home_region(env.rt));
+        let terms =
+            crate::preflight::universal_terms(env.http, &crate::preflight::model_base(), &env.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
+        let reviewed = !card_task.is_empty() && b.task == card_task;
+        universal::apply_terms(&mut b, &terms, reviewed, public_given);
+    }
     let (speaks, _) = script_plan(number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
     put_in_call_lang(env, &mut b, speaks.lang).await;
     b
+}
+
+/// The country whose currency an amount the owner left open is in: the SIM's
+/// the call goes out on, else the number's (ISO 3166, upper case; empty: none).
+fn terms_country(sim: &str, number: &str, home: &str) -> String {
+    let sim = sim.trim();
+    if sim.len() == 2 {
+        return sim.to_ascii_uppercase();
+    }
+    let home = Some(home.trim()).filter(|h| !h.is_empty());
+    crate::phone_region::errand_destination(number, home).map(|d| d.country.to_ascii_uppercase()).unwrap_or_default()
 }
 
 /// How long the task's words may take to be put into the call's language.
@@ -9816,10 +9840,15 @@ pub async fn now_of(state: &CallsState) -> Now {
 /// 2026-12-21 §5.2): made ready the console's way
 /// ([crate::preflight::universal_brief]) on the contact set for the SIM the
 /// number goes out on, and put in the create `body`. No kind of call is read.
-/// The words are masked: an MCP request carries no private value.
-pub fn universal_body(now: &Now, number: &str, task: &str, body: &mut Value) -> universal::UniversalBrief {
+/// The words are masked: an MCP request carries no private value. The
+/// owner's terms are read once (the text model at `base`), so the card names
+/// what the AI may really do and the create reads them no second time.
+pub async fn universal_body(now: &Now, http: &Client, base: &str, number: &str, task: &str, body: &mut Value) -> universal::UniversalBrief {
     let sim = pick_phone(&now.phones, number, "", &home_region(&now.rt)).map(|p| p.country).unwrap_or_default();
-    let b = crate::preflight::universal_brief(task, None, &now.rt.errand_contact_for(&sim), &now.rt.owner_name, &BTreeMap::new());
+    let mut b = crate::preflight::universal_brief(task, None, &now.rt.errand_contact_for(&sim), &now.rt.owner_name, &BTreeMap::new());
+    let country = terms_country(&sim, number, &home_region(&now.rt));
+    let terms = crate::preflight::universal_terms(http, base, &now.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
+    universal::apply_terms(&mut b, &terms, false, false);
     body["brief"] = serde_json::to_value(&b).unwrap_or(Value::Null);
     b
 }
@@ -10148,37 +10177,60 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         Err(r) => return bad(r.code),
     };
     let universal_asked = base.is_some();
+    let given_limits = base.as_ref().is_some_and(|b| !b.limits.is_empty());
+    let public_given = base.as_ref().is_some_and(|b| !b.public_task.trim().is_empty());
     let sim = pick_phone(&now_of(&state).await.phones, &number, "", &home_region(&rt)).map(|p| p.country).unwrap_or_default();
-    let brief = crate::preflight::universal_brief(&task, base, &rt.errand_contact_for(&sim), &rt.owner_name, &BTreeMap::new());
-    let (v, guess) = match forced {
-        PreflightForce::Spec(id) => {
-            let v = crate::preflight::check_keys_with(
-                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
-            )
-            .await;
-            (v, checklist::KindGuess { spec: Some(id), sure: true })
+    let mut brief = crate::preflight::universal_brief(&task, base, &rt.errand_contact_for(&sim), &rt.owner_name, &BTreeMap::new());
+    // The owner's terms are read beside the other looks, not after them: the
+    // card waits for no extra round.
+    let country = terms_country(&sim, &number, &home_region(&rt));
+    let terms_model = crate::preflight::model_base();
+    let terms = async {
+        if given_limits {
+            None
+        } else {
+            Some(crate::preflight::universal_terms(&state.http, &terms_model, &keys, &task, &country, crate::preflight::MODEL_TIMEOUT).await)
         }
-        PreflightForce::Old => {
-            let v = crate::preflight::check_keys_with(
-                &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
-            )
-            .await;
-            (v, checklist::KindGuess { spec: None, sure: false })
-        }
-        PreflightForce::Guess => {
-            let model = crate::preflight::model_base();
-            let (v, read) = tokio::join!(
-                crate::preflight::check_keys_with(&state.http, &model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
-                checklist::kind_alongside(&state.http, &model, &keys, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
-            );
-            match read {
-                // A universal errand goes on without a kind (no card).
-                checklist::KindRead::Unreachable if universal_asked => (v, checklist::KindGuess { spec: None, sure: false }),
-                checklist::KindRead::Unreachable => return bad("model_unreachable"),
-                checklist::KindRead::Guess(guess) => (v, guess),
+    };
+    let looks = async {
+        match forced {
+            PreflightForce::Spec(id) => {
+                let v = crate::preflight::check_keys_with(
+                    &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+                )
+                .await;
+                Ok((v, checklist::KindGuess { spec: Some(id), sure: true }))
+            }
+            PreflightForce::Old => {
+                let v = crate::preflight::check_keys_with(
+                    &state.http, crate::preflight::GEMINI_BASE, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal,
+                )
+                .await;
+                Ok((v, checklist::KindGuess { spec: None, sure: false }))
+            }
+            PreflightForce::Guess => {
+                let model = crate::preflight::model_base();
+                let (v, read) = tokio::join!(
+                    crate::preflight::check_keys_with(&state.http, &model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT, minimal),
+                    checklist::kind_alongside(&state.http, &model, &keys, &task, &known, lang, &setting, crate::preflight::MODEL_TIMEOUT),
+                );
+                match read {
+                    // A universal errand goes on without a kind (no card).
+                    checklist::KindRead::Unreachable if universal_asked => Ok((v, checklist::KindGuess { spec: None, sure: false })),
+                    checklist::KindRead::Unreachable => Err("model_unreachable"),
+                    checklist::KindRead::Guess(guess) => Ok((v, guess)),
+                }
             }
         }
     };
+    let (looked, terms) = tokio::join!(looks, terms);
+    let (v, guess) = match looked {
+        Ok(found) => found,
+        Err(code) => return bad(code),
+    };
+    if let Some(terms) = terms {
+        universal::apply_terms(&mut brief, &terms, false, public_given);
+    }
     // The contact set for the SIM is never asked again; what a booking or a
     // message still needs is asked once (plan §10.4 P3, P4, P8).
     let keys_asked = crate::preflight::with_universal_gaps(&v.missing, &task, &brief);
@@ -10239,6 +10291,9 @@ mod role_tests;
 
 #[cfg(test)]
 mod outcome_tests;
+
+#[cfg(test)]
+pub(crate) mod terms_tests;
 
 #[cfg(test)]
 mod tests {

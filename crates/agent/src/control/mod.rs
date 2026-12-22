@@ -2126,7 +2126,7 @@ impl Controller {
                     return Ok((Job::Errand { body }, format!("{ask}{planned}{asked}")));
                 }
                 // No checklist card: the universal errand, made ready as on the console (plan §5.2).
-                let brief = errands::universal_body(&now, &number, &task, &mut body);
+                let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
                 let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
                 let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
                 // What such places there are like, before the owner confirms,
@@ -2414,7 +2414,7 @@ impl Controller {
         if direct && planned.is_empty() {
             // The universal errand unless the checklist setting reads the kind first (its own path).
             if crate::errands::checklist::open_codes(&now.rt.errand_checklist).is_empty() {
-                errands::universal_body(&now, &number, &task, &mut body);
+                errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
             }
             return match errands::create_with(&errands::env_of(&self.state, &now), &body).await {
                 Ok(e) => {
@@ -2456,7 +2456,7 @@ impl Controller {
             (asked, String::new())
         } else {
             // No checklist card: the universal errand, made ready as on the console (plan §5.2).
-            let brief = errands::universal_body(&now, &number, &task, &mut body);
+            let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
             let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
             let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
             let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
@@ -3301,6 +3301,62 @@ mod tests_universal {
             let l = crate::errands::universal::actions_line(&acts, lang);
             assert!(l.contains("reschedule to 20:00") && l != "reschedule to 20:00", "{lang:?}: {l}");
         }
+    }
+
+    /// The chat's card and an MCP request read the owner's terms before the
+    /// dial, as the console does: the card names what the AI may really do,
+    /// the limit goes with the errand to the program's check and never to
+    /// the call. Made-up values.
+    #[tokio::test]
+    async fn the_chat_card_and_mcp_read_the_owners_terms() {
+        use crate::errands::universal::{evaluate_proposal, LimitRule, Proposal, ProposalVerdict};
+        let rig = Rig::new();
+        let serial = "pixel-universal-terms";
+        let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+        rig.state.control.register_client(serial.into(), sink).await;
+        rig.state.errands.sims.note(serial, 1, "tw");
+        let card_task = "Order two cakes for Friday pickup, at most USD 60 in total";
+        let mcp_task = "Pide dos pasteles para el viernes, máximo 60 USD en total";
+        let terms = |source: &str, action: &str, action_source: &str, public: &str| {
+            json!({"limits": [{"kind": "money", "source": source, "amount": "60", "currency": "USD", "scope": "total", "strict": false}],
+                "actions": [{"action": action, "source": action_source}], "public_task": public})
+        };
+        let base = crate::errands::terms_tests::terms_model(vec![
+            (card_task.into(), terms("at most USD 60 in total", "order two cakes", "Order two cakes", "Order two cakes for Friday pickup")),
+            (mcp_task.into(), terms("máximo 60 USD en total", "pedir dos pasteles", "Pide dos pasteles", "Pide dos pasteles para el viernes")),
+        ])
+        .await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let check = |b: &UniversalBrief, action: &str| {
+            assert!(b.limits.iter().any(|l| matches!(&l.kind, LimitRule::Money { currency, max_minor: 6000, .. } if currency == "USD")), "{:?}", b.limits);
+            let o = b.outbound_context();
+            assert!(!o.task.contains("60") && o.allowed_actions == vec![action.to_string()], "{o:?}");
+            let offer = |total: i64| {
+                let args = json!({"action": action, "total_minor": total, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+                evaluate_proposal(b, &Proposal::from_tool_args(&args, "p", b.revision, 1))
+            };
+            assert!(matches!(offer(7000), ProposalVerdict::AskOwner(_)), "{:?}", offer(7000));
+            assert!(matches!(offer(6000), ProposalVerdict::Allow { .. }), "{:?}", offer(6000));
+        };
+        let card = c.handle(&said(Body::Text(format!("/errand 0223459877 {card_task}")))).await.expect("a card");
+        assert!(card.text.contains("order two cakes"), "the card names what the AI may do: {}", card.text);
+        let code = confirm_code_of(&card).unwrap_or_else(|| panic!("{}", card.text));
+        let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{}", card.text) };
+        let b: UniversalBrief = serde_json::from_value(body["brief"].clone()).unwrap();
+        check(&b, "order two cakes");
+        // The owner's yes: the errand keeps the card's terms.
+        let card = c.handle(&said(Body::Text(format!("/errand 0223459877 {card_task}")))).await.expect("a card");
+        let code = confirm_code_of(&card).expect("a card");
+        let _ = c.handle(&said(Body::Button(format!("k:{code}:y")))).await;
+        let made = rig.state.errands.list().into_iter().find(|e| e.task == card_task).expect("the errand");
+        check(&made.brief.expect("a brief"), "order two cakes");
+        // MCP, straight to the call.
+        let rt = rig.state.settings_store.snapshot();
+        let o = c.request_errand(&rt, crate::mcp::MCP_CHAT, "0223459878", mcp_task, "", None, true, 10).await;
+        assert!(matches!(o, Outcome::ErrandStarted { .. }), "{o:?}");
+        let made = rig.state.errands.list().into_iter().find(|e| e.task == mcp_task).expect("the MCP errand");
+        check(&made.brief.expect("a brief"), "pedir dos pasteles");
     }
 
     /// The chat's errand list says what the notification and the page say of
