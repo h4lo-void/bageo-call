@@ -413,6 +413,44 @@ pub struct RuntimeSettings {
     /// `sms` or `call`. Also what the AI promises on the call.
     #[serde(default = "default_auto")]
     pub appointment_reply: String,
+    /// Look in the phone's calendar for appointments ([`crate::booking`]).
+    #[serde(default)]
+    pub appointment_calendar: bool,
+    /// What a free time gets: `hold` (default, the owner accepts), `direct` or
+    /// `direct_contacts`.
+    #[serde(default = "default_appointment_accept")]
+    pub appointment_accept: String,
+    /// Days and hours that can be booked.
+    #[serde(default = "crate::booking::default_hours")]
+    pub appointment_hours: Vec<crate::booking::Hours>,
+    /// Length of a booking, minutes (5–480).
+    #[serde(default = "default_appointment_minutes")]
+    pub appointment_minutes: u32,
+    /// Kept free between bookings, minutes (0–120).
+    #[serde(default)]
+    pub appointment_buffer_minutes: u32,
+    /// Earliest notice, minutes (0–10080); 0 = not set
+    /// ([`crate::booking::DEFAULT_NOTICE_MINUTES`]).
+    #[serde(default)]
+    pub appointment_min_notice_minutes: u32,
+    /// How long an unanswered time stays held, minutes (30–10080).
+    #[serde(default = "default_appointment_hold_minutes")]
+    pub appointment_hold_minutes: u32,
+    /// Remind the owner this long before a booking, minutes (0–10080); 0 = off.
+    #[serde(default)]
+    pub appointment_event_reminder_minutes: u32,
+    /// How many days ahead can be booked (1–180).
+    #[serde(default = "default_appointment_horizon_days")]
+    pub appointment_horizon_days: u32,
+    /// Callers may cancel or move their booking by calling again.
+    #[serde(default)]
+    pub appointment_caller_changes: bool,
+    /// Text the caller a reminder.
+    #[serde(default)]
+    pub appointment_remind_sms: bool,
+    /// How long before the booking that text goes, minutes (60–10080).
+    #[serde(default = "default_appointment_remind_minutes")]
+    pub appointment_remind_minutes: u32,
     /// Who the AI is on the calls it makes for the owner ([`crate::errands`]):
     /// `assistant` (the owner's assistant; default) or `owner` (the owner
     /// in person). Each errand may pick its own.
@@ -794,6 +832,26 @@ fn default_appointment_mode() -> String {
     "off".to_string()
 }
 
+fn default_appointment_accept() -> String {
+    "hold".to_string()
+}
+
+fn default_appointment_minutes() -> u32 {
+    60
+}
+
+fn default_appointment_hold_minutes() -> u32 {
+    2880
+}
+
+fn default_appointment_horizon_days() -> u32 {
+    30
+}
+
+fn default_appointment_remind_minutes() -> u32 {
+    1440
+}
+
 fn default_errand_identity() -> String {
     "assistant".to_string()
 }
@@ -978,6 +1036,44 @@ fn sanitize_reject_mode(s: &str) -> String {
 /// `off` / `confirm` (an old `auto` is `confirm`); anything else is off.
 fn sanitize_appointment_mode(s: &str) -> String {
     crate::appointments::Mode::parse(s).as_str().to_string()
+}
+
+/// `direct` / `direct_contacts`; anything else is `hold`.
+fn sanitize_appointment_accept(s: &str) -> String {
+    match s.trim().to_ascii_lowercase().as_str() {
+        v @ ("direct" | "direct_contacts") => v.to_string(),
+        _ => default_appointment_accept(),
+    }
+}
+
+/// The appointment lengths of time, each within what it may be.
+fn clamp_appointment_minutes(v: u32) -> u32 {
+    v.clamp(5, 480)
+}
+
+fn clamp_appointment_buffer(v: u32) -> u32 {
+    v.min(120)
+}
+
+/// `appointment_min_notice_minutes` and `appointment_event_reminder_minutes`.
+fn clamp_appointment_lead(v: u32) -> u32 {
+    v.min(10080)
+}
+
+fn clamp_appointment_hold(v: u32) -> u32 {
+    v.clamp(30, 10080)
+}
+
+fn clamp_appointment_horizon(v: u32) -> u32 {
+    v.clamp(1, 180)
+}
+
+fn clamp_appointment_remind(v: u32) -> u32 {
+    v.clamp(60, 10080)
+}
+
+fn read_appointment_hours<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<crate::booking::Hours>>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.as_ref().and_then(crate::booking::hours_from_value))
 }
 
 fn sanitize_language(s: &str) -> String {
@@ -1899,6 +1995,18 @@ impl RuntimeSettings {
             appointment_mode: sanitize_appointment_mode(&env_or("APPOINTMENT_MODE", "off")),
             appointment_sms: env_bool("APPOINTMENT_SMS", false),
             appointment_reply: crate::appointments::sanitize_reply_setting(&env_or("APPOINTMENT_REPLY", "auto")),
+            appointment_calendar: false,
+            appointment_accept: default_appointment_accept(),
+            appointment_hours: crate::booking::default_hours(),
+            appointment_minutes: default_appointment_minutes(),
+            appointment_buffer_minutes: 0,
+            appointment_min_notice_minutes: 0,
+            appointment_hold_minutes: default_appointment_hold_minutes(),
+            appointment_event_reminder_minutes: 0,
+            appointment_horizon_days: default_appointment_horizon_days(),
+            appointment_caller_changes: false,
+            appointment_remind_sms: false,
+            appointment_remind_minutes: default_appointment_remind_minutes(),
             errand_identity: sanitize_errand_identity(&env_or("ERRAND_IDENTITY", "assistant")),
             errand_booking_name: sanitize_errand_booking_name(&env_or("ERRAND_BOOKING_NAME", "")),
             errand_callback_number: sanitize_errand_callback_number(&env_or("ERRAND_CALLBACK_NUMBER", "")),
@@ -2452,6 +2560,8 @@ impl RuntimeSettings {
             appointment_mode,
             calendar_app,
             appointment_reply,
+            appointment_accept,
+            appointment_hours,
             errand_identity,
             errand_booking_name,
             errand_callback_number,
@@ -2555,6 +2665,16 @@ impl RuntimeSettings {
             knowledge_contacts_only,
             calendar_suggest,
             appointment_sms,
+            appointment_calendar,
+            appointment_minutes,
+            appointment_buffer_minutes,
+            appointment_min_notice_minutes,
+            appointment_hold_minutes,
+            appointment_event_reminder_minutes,
+            appointment_horizon_days,
+            appointment_caller_changes,
+            appointment_remind_sms,
+            appointment_remind_minutes,
             ui_password_prompted,
             talk_style_level,
             update_check,
@@ -2594,6 +2714,15 @@ impl RuntimeSettings {
         self.appointment_mode = sanitize_appointment_mode(&self.appointment_mode);
         self.calendar_app = crate::calendar::sanitize_app(&self.calendar_app);
         self.appointment_reply = crate::appointments::sanitize_reply_setting(&self.appointment_reply);
+        self.appointment_accept = sanitize_appointment_accept(&self.appointment_accept);
+        self.appointment_hours = crate::booking::sanitize_hours(&self.appointment_hours);
+        self.appointment_minutes = clamp_appointment_minutes(self.appointment_minutes);
+        self.appointment_buffer_minutes = clamp_appointment_buffer(self.appointment_buffer_minutes);
+        self.appointment_min_notice_minutes = clamp_appointment_lead(self.appointment_min_notice_minutes);
+        self.appointment_hold_minutes = clamp_appointment_hold(self.appointment_hold_minutes);
+        self.appointment_event_reminder_minutes = clamp_appointment_lead(self.appointment_event_reminder_minutes);
+        self.appointment_horizon_days = clamp_appointment_horizon(self.appointment_horizon_days);
+        self.appointment_remind_minutes = clamp_appointment_remind(self.appointment_remind_minutes);
         self.knowledge_notes = crate::prompts::sanitize_knowledge(&self.knowledge_notes);
         self.contact_knowledge_notes = crate::prompts::sanitize_knowledge(&self.contact_knowledge_notes);
         self.owner_aliases = clean_owner_aliases(&self.owner_aliases, &self.owner_name);
@@ -3099,6 +3228,30 @@ struct Overrides {
     appointment_sms: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_reply: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_calendar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_accept: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_appointment_hours")]
+    appointment_hours: Option<Vec<crate::booking::Hours>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_buffer_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_min_notice_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_hold_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_event_reminder_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_horizon_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_caller_changes: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_remind_sms: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_remind_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     errand_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4516,6 +4669,30 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.appointment_reply.take() {
         ov.appointment_reply = Some(crate::appointments::sanitize_reply_setting(&v));
     }
+    p_bool(patch, "appointment_calendar", &mut ov.appointment_calendar);
+    p_string(patch, "appointment_accept", &mut ov.appointment_accept);
+    if let Some(v) = ov.appointment_accept.take() {
+        ov.appointment_accept = Some(sanitize_appointment_accept(&v));
+    }
+    if let Some(v) = patch.get("appointment_hours").and_then(crate::booking::hours_from_value) {
+        ov.appointment_hours = Some(v);
+    }
+    p_u32(patch, "appointment_minutes", &mut ov.appointment_minutes);
+    ov.appointment_minutes = ov.appointment_minutes.map(clamp_appointment_minutes);
+    p_u32(patch, "appointment_buffer_minutes", &mut ov.appointment_buffer_minutes);
+    ov.appointment_buffer_minutes = ov.appointment_buffer_minutes.map(clamp_appointment_buffer);
+    p_u32(patch, "appointment_min_notice_minutes", &mut ov.appointment_min_notice_minutes);
+    ov.appointment_min_notice_minutes = ov.appointment_min_notice_minutes.map(clamp_appointment_lead);
+    p_u32(patch, "appointment_hold_minutes", &mut ov.appointment_hold_minutes);
+    ov.appointment_hold_minutes = ov.appointment_hold_minutes.map(clamp_appointment_hold);
+    p_u32(patch, "appointment_event_reminder_minutes", &mut ov.appointment_event_reminder_minutes);
+    ov.appointment_event_reminder_minutes = ov.appointment_event_reminder_minutes.map(clamp_appointment_lead);
+    p_u32(patch, "appointment_horizon_days", &mut ov.appointment_horizon_days);
+    ov.appointment_horizon_days = ov.appointment_horizon_days.map(clamp_appointment_horizon);
+    p_bool(patch, "appointment_caller_changes", &mut ov.appointment_caller_changes);
+    p_bool(patch, "appointment_remind_sms", &mut ov.appointment_remind_sms);
+    p_u32(patch, "appointment_remind_minutes", &mut ov.appointment_remind_minutes);
+    ov.appointment_remind_minutes = ov.appointment_remind_minutes.map(clamp_appointment_remind);
     p_string(patch, "errand_identity", &mut ov.errand_identity);
     if let Some(v) = ov.errand_identity.take() {
         ov.errand_identity = Some(sanitize_errand_identity(&v));
@@ -6013,6 +6190,90 @@ mod tests {
         assert_eq!(store.apply_patch(&json!({ "appointment_reply": " Call " })).unwrap().appointment_reply, "call");
         assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_reply, "call");
         assert_eq!(store.apply_patch(&json!({ "appointment_reply": "fax" })).unwrap().appointment_reply, "auto");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn appointment_values(rt: &RuntimeSettings) -> (bool, &str, [u32; 7], bool, bool) {
+        (
+            rt.appointment_calendar,
+            rt.appointment_accept.as_str(),
+            [
+                rt.appointment_minutes,
+                rt.appointment_buffer_minutes,
+                rt.appointment_min_notice_minutes,
+                rt.appointment_hold_minutes,
+                rt.appointment_event_reminder_minutes,
+                rt.appointment_horizon_days,
+                rt.appointment_remind_minutes,
+            ],
+            rt.appointment_caller_changes,
+            rt.appointment_remind_sms,
+        )
+    }
+
+    #[test]
+    fn appointment_booking_settings_default_off_clamp_and_persist() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-booking-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let path = dir.join("config").join("settings.json");
+        std::fs::write(&path, r#"{"appointment_mode":"auto"}"#).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        // An older file: nothing optional is on, and `auto` does not book.
+        assert_eq!(rt.appointment_mode, "confirm");
+        let defaults = (false, "hold", [60, 0, 0, 2880, 0, 30, 1440], false, false);
+        assert_eq!(appointment_values(&rt), defaults);
+        assert_eq!(rt.appointment_hours, crate::booking::default_hours());
+        let shown = store.masked_json();
+        assert_eq!(shown["appointment_calendar"], false);
+        assert_eq!(shown["appointment_accept"], "hold");
+        assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
+        assert_eq!(shown["appointment_hold_minutes"], 2880);
+
+        let hours = json!([{ "days": "67", "from": "10:00", "to": "00:00" }]);
+        let rt = store
+            .apply_patch(&json!({
+                "appointment_calendar": true, "appointment_accept": " Direct_Contacts ", "appointment_hours": hours,
+                "appointment_minutes": 1, "appointment_buffer_minutes": 999, "appointment_min_notice_minutes": 10,
+                "appointment_hold_minutes": 1, "appointment_event_reminder_minutes": 99999,
+                "appointment_horizon_days": 0, "appointment_caller_changes": true,
+                "appointment_remind_sms": true, "appointment_remind_minutes": 1
+            }))
+            .unwrap();
+        let set = (true, "direct_contacts", [5, 120, 10, 30, 10080, 1, 60], true, true);
+        assert_eq!(appointment_values(&rt), set);
+        let again = SettingsStore::load(base.clone());
+        assert_eq!(appointment_values(&again.snapshot()), set);
+        assert_eq!(again.masked_json()["appointment_hours"], hours);
+        // Values of the wrong kind, and other keys, leave what is saved.
+        let rt = again
+            .apply_patch(&json!({ "appointment_calendar": "no", "appointment_minutes": -5, "appointment_hours": "x", "appointment_sms": true }))
+            .unwrap();
+        assert_eq!(appointment_values(&rt), set);
+        assert_eq!(rt.appointment_hours[0].days, "67");
+        assert_eq!(again.apply_patch(&json!({ "appointment_accept": "auto" })).unwrap().appointment_accept, "hold");
+        let rt = again.apply_patch(&json!({ "appointment_hours": [{ "days": "9" }] })).unwrap();
+        assert_eq!(rt.appointment_hours, crate::booking::default_hours());
+
+        // A file edited by hand.
+        std::fs::write(
+            &path,
+            json!({
+                "appointment_calendar": "yes", "appointment_accept": "auto", "appointment_minutes": 9999,
+                "appointment_buffer_minutes": "5", "appointment_horizon_days": 999,
+                "appointment_hours": [{ "days": "1", "from": "15:00", "to": "09:00" }, { "days": "2", "from": "09:00", "to": "10:00" }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rt = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!(appointment_values(&rt), (false, "hold", [480, 0, 0, 2880, 0, 180, 1440], false, false));
+        assert_eq!(rt.appointment_hours.len(), 1);
+        assert_eq!(rt.appointment_hours[0].days, "2");
+        std::fs::write(&path, r#"{"appointment_hours":7}"#).unwrap();
+        assert_eq!(SettingsStore::load(base).snapshot().appointment_hours, crate::booking::default_hours());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
