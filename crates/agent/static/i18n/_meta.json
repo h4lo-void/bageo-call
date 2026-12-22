@@ -9313,7 +9313,7 @@
     "placeholders": []
   },
   "er_brief_may": {
-    "where": "Label of what the AI may decide, one item per line. English: You may decide",
+    "where": "Label of what the AI may decide, one item per line. English: AI may decide",
     "who": "the owner",
     "placeholders": []
   },

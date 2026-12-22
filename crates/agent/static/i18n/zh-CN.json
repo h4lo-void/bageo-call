@@ -1816,7 +1816,7 @@
     "er_last_title": "对方最后怎么说",
     "er_brief_title": "拨出前确认",
     "er_brief_task": "要办的事",
-    "er_brief_may": "可以自己决定",
+    "er_brief_may": "AI 可以自己决定",
     "er_brief_ask": "需要问你",
     "er_brief_ask_only": "只询问"
   }

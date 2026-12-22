@@ -1816,7 +1816,7 @@
     "er_last_title": "相手の最後の話",
     "er_brief_title": "発信前の確認",
     "er_brief_task": "頼まれたこと",
-    "er_brief_may": "自分で決めてよいこと",
+    "er_brief_may": "AIが決めてよいこと",
     "er_brief_ask": "あなたに確認",
     "er_brief_ask_only": "聞くだけ"
   }
