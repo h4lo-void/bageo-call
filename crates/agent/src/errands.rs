@@ -7790,7 +7790,8 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                 }
             }
         }
-        if !busy || tries >= 2 {
+        // One answer that did not read, and no other model to ask: the same one once more.
+        if tries >= 2 || !(busy || tries == 1) {
             break;
         }
     }
@@ -15967,6 +15968,7 @@ mod tests {
             // As the speech-to-text wrote them on simulated calls (2026-12-22).
             "Hum roz subah 11:00 baje se raat 9:00 baje tak khulte hain. Kripya beep ke baad apna sandesh chodein.",
             "您好，我們現在已經打烊了。請在聽到提示音後留言。",
+            "您好。我們現在已經打烊了。請在聽到嗶一聲後留言。",
             "你好,我們現在已經休息。請在嗶一聲之後留低口訊。",
             "يرجى ترك رسالة بعد سماع الصافرة في البريد الصوتي.",
             "Aradığınız kişiye şu anda ulaşılamıyor, lütfen sinyal sesinden sonra mesajınızı bırakın.",
@@ -18994,7 +18996,7 @@ mod moved_words {
         "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
-        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "後留低口訊", "後留低口信",
+        "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "嗶一聲", "哔一声", "後留低口訊", "後留低口信",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
         // ja

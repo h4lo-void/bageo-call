@@ -381,10 +381,11 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// The service itself failed for now (a 5xx such as 503, model overloaded):
-/// the same request may well work in a few seconds.
+/// The service cannot answer for now (a 5xx such as 503, model overloaded, or
+/// too many requests this minute): the same request may well work in a few
+/// seconds. A day's quota used up is not that.
 pub fn is_busy(err: &anyhow::Error) -> bool {
-    err.downcast_ref::<Refused>().is_some_and(|r| r.status.is_server_error())
+    err.downcast_ref::<Refused>().is_some_and(|r| r.status.is_server_error()) || matches!(refusal_of(err), Refusal::TooMany { .. })
 }
 
 /// What a failed summary request says about waiting.
