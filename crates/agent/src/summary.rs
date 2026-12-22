@@ -381,6 +381,12 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// The service itself failed for now (a 5xx such as 503, model overloaded):
+/// the same request may well work in a few seconds.
+pub fn is_busy(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<Refused>().is_some_and(|r| r.status.is_server_error())
+}
+
 /// What a failed summary request says about waiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {

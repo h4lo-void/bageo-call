@@ -454,6 +454,51 @@ async fn a_reading_the_words_do_not_bear_out_is_refused() {
     }
 }
 
+/// A stand-in service that is overloaded (503) for its first `busy` requests
+/// and answers `payload` after them.
+pub(crate) async fn busy_then(busy: usize, payload: Value) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut asked = 0;
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap_or(0);
+                buf.extend_from_slice(&chunk[..n]);
+                let whole = buf.windows(4).position(|w| w == b"\r\n\r\n").is_some_and(|p| {
+                    let head = String::from_utf8_lossy(&buf[..p]).to_lowercase();
+                    let need: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                    buf.len() >= p + 4 + need
+                });
+                if n == 0 || whole {
+                    break;
+                }
+            }
+            asked += 1;
+            let (status, body) = if asked <= busy { ("503 Service Unavailable", "{}".to_string()) } else { ("200 OK", payload.to_string()) };
+            let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    base
+}
+
+/// An overloaded model (503) is asked again before the terms are given up on.
+#[tokio::test]
+async fn a_busy_model_is_asked_again_for_the_terms() {
+    let task = "Reserva dos cajas de pasteles, máximo 40 euros en total";
+    let read = answer(vec![money("máximo 40 euros en total", "40", "EUR", "total", false)], &[("reservar dos cajas", "Reserva dos cajas")], "Reserva dos cajas de pasteles");
+    let base = busy_then(1, json!({"candidates": [{"content": {"parts": [{"text": read.to_string()}]}}]})).await;
+    let b = made(&Rig::new(), &base, "es", task).await;
+    assert!(matches!(&b.limits[0].kind, LimitRule::Money { currency, max_minor: 4000, .. } if currency == "EUR"), "{:?}", b.limits);
+    assert!(!universal::price_unknown(&b) && b.allowed_actions == vec!["reservar dos cajas".to_string()], "{b:?}");
+}
+
 /// No answer, an error, an answer that is no JSON, or one too late: never
 /// "no limit". Words with an amount: it is kept from the call and any price
 /// is the owner's; words with none go as they are.
@@ -469,6 +514,7 @@ async fn no_reading_is_never_no_limit() {
         assert!(o.allowed_actions.is_empty() && !b.limits.is_empty(), "{mode}: {b:?}");
         let v = universal::evaluate_proposal(&b, &offer(&b, "訂兩盒鳳梨酥禮盒", Some(4000), None, "USD"));
         assert!(why(&v).is_some(), "{mode}: {v:?}");
+        assert!(universal::price_unknown(&b), "{mode}: the call is told no price is all right");
         if mode == "500" {
             for words in ["Book a table for two at 7pm tomorrow", "Frag den Imker, ob er am Samstag Honig verkauft"] {
                 let b = made(&rig, &base, "us", words).await;

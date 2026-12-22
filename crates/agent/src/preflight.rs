@@ -2573,7 +2573,12 @@ pub fn universal_brief(
 
 /// How long the read of the owner's terms may take where the owner does not
 /// wait on a card already (a create, a chat's card).
-pub const TERMS_WAIT: Duration = Duration::from_secs(4);
+pub const TERMS_WAIT: Duration = Duration::from_secs(7);
+/// How long one try of it may take, and the pause before the next: a busy
+/// model (503) or a slow one is asked again, the second time another model.
+const TERMS_TRY: Duration = Duration::from_secs(3);
+const TERMS_PAUSE: Duration = Duration::from_millis(300);
+const TERMS_MODELS: [&str; 3] = [MODEL, crate::summary::GEMINI_SUMMARY_MODEL, MODEL];
 /// How long a read of the owner's terms is kept for the same words.
 const TERMS_KEEP: Duration = Duration::from_secs(30 * 60);
 const TERMS_KEPT_MAX: usize = 128;
@@ -2608,10 +2613,24 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         return universal::unread_terms(&masked);
     }
     let terms = {
-        let asked = crate::gemini_live::key_ring::with_keys(keys, "terms", |k| {
-            let masked = masked.as_str();
-            async move { ask_terms(http, base, &k, masked).await }
-        });
+        let asked = async {
+            let mut last = anyhow::anyhow!("not asked");
+            for (i, model) in TERMS_MODELS.iter().enumerate() {
+                if i > 0 {
+                    tokio::time::sleep(TERMS_PAUSE).await;
+                }
+                let one = crate::gemini_live::key_ring::with_keys(keys, "terms", |k| {
+                    let masked = masked.as_str();
+                    async move { ask_terms(http, base, model, &k, masked).await }
+                });
+                match tokio::time::timeout(TERMS_TRY, one).await {
+                    Ok(Ok(text)) => return Ok(text),
+                    Ok(Err(e)) => last = e,
+                    Err(_) => last = anyhow::anyhow!("one try too slow"),
+                }
+            }
+            Err(last)
+        };
         match tokio::time::timeout(limit, asked).await {
             Ok(Ok(text)) => universal::parse_terms(&text, &masked, country),
             Ok(Err(e)) => {
@@ -2634,9 +2653,9 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
 
 /// One key's answer text to the read of the owner's terms; `Err` carries the
 /// status so a key at its limit or refused moves on.
-async fn ask_terms(http: &Client, base: &str, key: &str, masked: &str) -> anyhow::Result<String> {
+async fn ask_terms(http: &Client, base: &str, model: &str, key: &str, masked: &str) -> anyhow::Result<String> {
     use crate::errands::universal;
-    let url = format!("{}/v1beta/models/{MODEL}:generateContent", base.trim_end_matches('/'));
+    let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
     let body = json!({
         "systemInstruction": {"parts": [{"text": universal::terms_system()}]},
         "contents": [{"role": "user", "parts": [{"text": universal::terms_input(masked)}]}],

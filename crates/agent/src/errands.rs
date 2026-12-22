@@ -5925,6 +5925,9 @@ fn universal_script(env: &Env<'_>, e: &Errand, b: &universal::UniversalBrief, la
     } else {
         s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
     }
+    if universal::price_unknown(&b) {
+        s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
+    }
     s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
     let home = home_region(env.rt);
     let clock = CallClock::for_number(&e.number, call_habits(sim, &home));
@@ -7708,6 +7711,12 @@ fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// The waits before each round of asking for a result while the service is busy.
+#[cfg(not(test))]
+const RESULT_PAUSES: [Duration; 4] = [Duration::ZERO, Duration::from_secs(4), Duration::from_secs(12), Duration::from_secs(30)];
+#[cfg(test)]
+const RESULT_PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_millis(20), Duration::from_millis(20)];
+
 /// The result of a call on a universal brief (plan of 2026-12-21 §4.4,
 /// §10.5): one request with the whole brief and the call, checked by the
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
@@ -7731,30 +7740,40 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
     let ctx = universal::VerifyCtx { brief: b, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
     let mut tries = 0;
-    'models: for model in &endpoint.models {
-        loop {
-            if tries >= 2 {
-                break 'models;
-            }
-            tries += 1;
-            match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
-                Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
-                Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
-                    Ok(v) => {
-                        info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
-                        return (v.outcome, v.effects);
+    // The call is over: a busy service is waited for, not given up on.
+    for pause in RESULT_PAUSES {
+        tokio::time::sleep(pause).await;
+        let mut busy = false;
+        'models: for model in &endpoint.models {
+            loop {
+                if tries >= 2 {
+                    break 'models;
+                }
+                tries += 1;
+                match crate::summary::chat_json_at(&endpoint, model, &system, &user, universal::RESULT_MAX_TOKENS).await {
+                    Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
+                    Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
+                        Ok(v) => {
+                            info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
+                            return (v.outcome, v.effects);
+                        }
+                        Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
+                    },
+                    Err(err) => {
+                        warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                        busy |= crate::summary::is_busy(&err);
+                        tries -= 1; // no answer to count
+                        continue 'models;
                     }
-                    Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
-                },
-                Err(err) => {
-                    warn!(errand = e.id.as_str(), model = model.as_str(), "errand result failed: {err:#}");
+                }
+                // The second try goes to the next model when there is one.
+                if endpoint.models.last().is_some_and(|m| m != model) {
                     continue 'models;
                 }
             }
-            // The second try goes to the next model when there is one.
-            if endpoint.models.last().is_some_and(|m| m != model) {
-                continue 'models;
-            }
+        }
+        if !busy || tries >= 2 {
+            break;
         }
     }
     unreadable()
@@ -10201,7 +10220,7 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         if given_limits {
             None
         } else {
-            Some(crate::preflight::universal_terms(&state.http, &terms_model, &keys, &task, &country, crate::preflight::MODEL_TIMEOUT).await)
+            Some(crate::preflight::universal_terms(&state.http, &terms_model, &keys, &task, &country, crate::preflight::TERMS_WAIT).await)
         }
     };
     let looks = async {

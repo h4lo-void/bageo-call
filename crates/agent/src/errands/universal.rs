@@ -1798,6 +1798,11 @@ fn unread_amount_limit(limit: &Limit) -> bool {
     matches!(&limit.kind, LimitRule::Text { rule } if rule == UNREAD_AMOUNT_RULE)
 }
 
+/// The owner named an amount the program could not read ([unread_terms]).
+pub fn price_unknown(b: &UniversalBrief) -> bool {
+    b.limits.iter().any(unread_amount_limit)
+}
+
 /// The owner's terms as the program took them from the model's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Terms {
@@ -1961,7 +1966,7 @@ fn money_rule(item: &Value, source: &str, country: &str) -> Option<LimitRule> {
     // A currency only the model read in the words ("45 加幣") that is not that
     // country's: none known, never taken for the local one.
     let read = iso_currency(&str_of(item.get("currency"), 10));
-    let local = country_currency(country).filter(|c| read.as_ref().is_none_or(|r| r == c));
+    let local = country_currency(country).filter(|c| read.as_ref().is_none_or(|r| r == c) || shared_word_for(source, c));
     let currency = currency_named(source).or(local).unwrap_or_default();
     let exp = minor_exponent(&currency);
     let scaled = value.checked_mul(10i128.pow(exp))?;
@@ -2220,6 +2225,38 @@ fn currency_named(source: &str) -> Option<String> {
         }
     }
     (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Words several currencies share, and the ones called that at home.
+const SHARED_WORDS: &[(&[&str], &[&str])] = &[
+    (&["元", "塊", "块", "圓", "圆"], &["TWD", "CNY", "HKD", "MOP"]),
+    (&["$", "dollar"], &["USD", "CAD", "AUD", "NZD", "SGD", "HKD", "TWD", "BZD", "FJD", "JMD", "TTD", "BBD", "BSD", "NAD"]),
+    (&["$", "peso"], &["MXN", "ARS", "CLP", "COP", "UYU", "DOP", "CUP"]),
+    (&["peso"], &["PHP"]),
+    (&["¥", "￥"], &["JPY", "CNY"]),
+    (&["درهم", "dirham"], &["AED", "MAD"]),
+    (&["ريال", "riyal", "rial"], &["SAR", "QAR", "OMR", "YER", "IRR"]),
+    (&["دينار", "dinar"], &["KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD", "RSD"]),
+    (&["جنيه", "pound"], &["EGP", "SDG", "GBP"]),
+    (&["rupee", "रुपये", "रुपए", "रु"], &["INR", "NPR", "PKR", "LKR", "MUR", "SCR"]),
+    (&["krone", "krona", "kronor"], &["NOK", "DKK", "SEK", "ISK"]),
+    (&["franc", "franken"], &["CHF"]),
+];
+
+/// `source` writes the amount with nothing but a word `local` is called by at
+/// home, right next to the number: "300 元", "$50"; not "45 加元", nor "45
+/// Canadian dollars".
+fn shared_word_for(source: &str, local: &str) -> bool {
+    let low = source.to_lowercase();
+    let numeral = |c: char| digit_value(c).is_some() || cjk_digit(c).is_some() || cjk_unit(c).is_some();
+    SHARED_WORDS.iter().filter(|(_, codes)| codes.contains(&local)).flat_map(|(words, _)| words.iter()).any(|w| {
+        low.match_indices(w).any(|(at, _)| {
+            let before = &low[..at];
+            let after = &low[at + w.len()..];
+            before.trim_end().chars().next_back().is_some_and(numeral)
+                || (after.trim_start().chars().next().is_some_and(numeral) && !before.chars().next_back().is_some_and(char::is_alphabetic))
+        })
+    })
 }
 
 /// The currency of a country (ISO 3166 alpha-2), read off the ISO 4217
@@ -3247,6 +3284,10 @@ mod tests {
         for (task, source, amount, currency, country, want) in [
             ("訂兩盒，最多 45 加幣", "最多 45 加幣", "45", "CAD", "US", ("", 4500)),
             ("Pide dos cajas, máximo 900 pesos mexicanos", "máximo 900 pesos mexicanos", "900", "MXN", "US", ("", 90000)),
+            ("訂兩盒，最多 45 加元", "最多 45 加元", "45", "CAD", "TW", ("", 4500)),
+            ("Order two boxes, at most 45 Canadian dollars", "at most 45 Canadian dollars", "45", "CAD", "US", ("", 4500)),
+            // A word the local currency goes by, whatever the model made of it.
+            ("訂兩盒，最多 300 元", "最多 300 元", "300", "CNY", "TW", ("TWD", 30000)),
             ("訂兩盒，最多 200 巴西雷亞爾", "最多 200 巴西雷亞爾", "200", "BRL", "BR", ("BRL", 20000)),
             ("訂兩盒，最多 1000 元", "最多 1000 元", "1000", "", "TW", ("TWD", 100000)),
             ("Order two boxes, at most $50", "at most $50", "50", "", "US", ("USD", 5000)),
