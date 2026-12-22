@@ -82,7 +82,7 @@ mod sec_tests;
 #[cfg(test)]
 mod chat_tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -465,332 +465,6 @@ fn looks_like_cancel(text: &str) -> bool {
     EXACT.contains(&t.as_str()) || (t.chars().count() <= 8 && LEAD.iter().any(|l| t.starts_with(l)))
 }
 
-/// A number of one or two digits typed alone: what a checklist card that asks
-/// "which time" or "how many" may be answered with.
-fn typed_number(text: &str) -> bool {
-    let t = text.trim();
-    let n = t.chars().count();
-    (1..=2).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || ('０'..='９').contains(&c))
-}
-
-fn json_strings(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
-}
-
-fn json_choices(v: Option<&Value>) -> Vec<crate::errands::checklist::Choice> {
-    let Some(rows) = v.and_then(Value::as_array) else { return Vec::new() };
-    rows.iter()
-        .filter_map(|row| {
-            let item = row.get("item").and_then(Value::as_str)?.to_string();
-            let candidates = json_strings(row.get("candidates"));
-            (!item.is_empty() && !candidates.is_empty()).then_some(crate::errands::checklist::Choice { item, candidates })
-        })
-        .collect()
-}
-
-fn body_has_answer(body: &Value, id: &str) -> bool {
-    body.get("answers").and_then(|a| a.get(id)).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
-}
-
-fn merge_filled(body: &mut Value, filled: &crate::errands::checklist::Filled) {
-    let answers = body.as_object_mut().unwrap().entry("answers").or_insert_with(|| json!({}));
-    let Some(map) = answers.as_object_mut() else { return };
-    // A value given only for this call is not a note. The chat stores one through
-    // [merge_popup], on the same answers map the console's popup uses.
-    let private = crate::errands::checklist::each_time_ids();
-    for (k, v) in filled.answers.iter().chain(filled.extra.iter()).filter(|(k, _)| !private.contains(k)) {
-        map.insert(k.clone(), json!(v));
-    }
-    if !filled.left_over.trim().is_empty() {
-        let prev = map.get("note").and_then(Value::as_str).unwrap_or("").trim();
-        let note = if prev.is_empty() { filled.left_over.clone() } else { format!("{prev}\n{}", filled.left_over) };
-        map.insert("note".into(), json!(note));
-    }
-}
-
-/// Popup answers onto the same `answers` map the console sends. [crate::errands::checklist::take_each_time]
-/// pulls them off that map onto the snapshot, so they are not the task, the note, or the script.
-fn merge_popup(body: &mut Value, taken: &BTreeMap<String, String>) {
-    if taken.is_empty() {
-        return;
-    }
-    let Some(map) = body.as_object_mut().and_then(|o| o.entry("answers").or_insert_with(|| json!({})).as_object_mut()) else {
-        return;
-    };
-    for (k, v) in taken {
-        map.insert(k.clone(), json!(v));
-    }
-}
-
-/// The owner's own card, one line per popup item just taken: the label and the words they typed.
-fn popup_echo(lang: locale::Lang, taken: &BTreeMap<String, String>) -> String {
-    let template = chat_phrase(lang, "ck_got");
-    if template.is_empty() {
-        return String::new();
-    }
-    let mut lines = Vec::new();
-    for (id, value) in taken {
-        let Some(label) = known_label(lang, id) else { continue };
-        lines.push(words::fmt(&template, &[&label, value]));
-    }
-    lines.join("\n")
-}
-
-/// `key` filled with the labels of `ids`. None when there is no label or no sentence.
-fn item_line(lang: locale::Lang, key: &str, ids: &[String]) -> Option<String> {
-    let labels: Vec<String> = ids.iter().filter_map(|id| known_label(lang, id)).collect();
-    let template = chat_phrase(lang, key);
-    (!labels.is_empty() && !template.is_empty()).then(|| words::fmt(&template, &[&join_labels(lang, &labels)]))
-}
-
-/// The number a card's errand calls: the one written, else the one its contact
-/// resolved to when the card was made (`ck_number`, dropped before the call).
-fn errand_number(body: &Value) -> String {
-    ["number", "ck_number"]
-        .iter()
-        .filter_map(|k| body.get(*k).and_then(Value::as_str))
-        .map(str::trim)
-        .find(|n| !n.is_empty())
-        .unwrap_or("")
-        .to_string()
-}
-
-/// The line saying the chat did not take an address, a birthday or an id
-/// number (`kinds`), and where to fill them in. None when nothing was dropped.
-fn private_line(lang: locale::Lang, kinds: &[String]) -> Option<String> {
-    let labels: Vec<String> = kinds.iter().filter_map(|id| known_label(lang, id)).collect();
-    let template = chat_phrase(lang, "ck_private_not_taken");
-    (!labels.is_empty() && !template.is_empty()).then(|| words::fmt(&template, &[&join_labels(lang, &labels)]))
-}
-
-/// `text` with one more line under it, when there is one.
-fn with_line(text: &str, line: Option<&str>) -> String {
-    match line {
-        Some(line) if text.trim().is_empty() => line.to_string(),
-        Some(line) => format!("{text}\n{line}"),
-        None => text.to_string(),
-    }
-}
-
-fn chat_phrase(lang: locale::Lang, key: &str) -> String {
-    let texts = crate::locales_store::texts(crate::locales_store::TextFile::Chat, lang);
-    texts.get(key).unwrap_or("").to_string()
-}
-
-fn errand_phrase(lang: locale::Lang, key: &str) -> Option<String> {
-    let texts = crate::locales_store::texts(crate::locales_store::TextFile::Errand, lang);
-    let line = texts.get(key)?;
-    if line.is_empty() || line == key { None } else { Some(line.to_string()) }
-}
-
-/// The name of an item in the owner's language, when there is one. An item
-/// without a name is never shown under its code.
-fn known_label(lang: locale::Lang, id: &str) -> Option<String> {
-    errand_phrase(lang, &format!("ek_item_{id}")).filter(|s| !hidden_marker(s))
-}
-
-fn item_label(lang: locale::Lang, id: &str) -> String {
-    known_label(lang, id).unwrap_or_else(|| id.to_string())
-}
-
-fn join_labels(lang: locale::Lang, labels: &[String]) -> String {
-    let sep = match lang {
-        locale::Lang::ZhTw | locale::Lang::ZhCn | locale::Lang::Ja => "、",
-        _ => ", ",
-    };
-    labels.join(sep)
-}
-
-/// `{"set": true}` is how the API hides an address, a birthday or an id number.
-/// It is not a value to show, store or echo.
-fn hidden_marker(text: &str) -> bool {
-    let t = text.trim();
-    if !t.starts_with('{') {
-        return false;
-    }
-    serde_json::from_str::<Value>(t).ok().is_some_and(|v| v.get("set").and_then(Value::as_bool) == Some(true) && v.get("text").is_none())
-}
-
-fn shown_piece(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() || hidden_marker(t) { None } else { Some(t.to_string()) }
-}
-
-fn filled_echo(filled: &crate::errands::checklist::Filled) -> String {
-    let mut parts: Vec<String> = filled.answers.values().chain(filled.extra.values()).filter_map(|v| shown_piece(v)).collect();
-    if let Some(left) = shown_piece(&filled.left_over) {
-        parts.push(left);
-    }
-    parts.join("\n")
-}
-
-/// The line a question is shown under: its own words, else the item's name.
-fn question_line(lang: locale::Lang, questions: &Value, id: &str) -> Option<String> {
-    let asked = questions.get(id).and_then(Value::as_str).and_then(shown_piece);
-    asked.or_else(|| known_label(lang, id))
-}
-
-fn again_block(lang: locale::Lang, ids: &[String], questions: &Value, choices: &[crate::errands::checklist::Choice], echo: &str) -> String {
-    let lines_of: Vec<(String, String)> = ids.iter().filter_map(|id| Some((id.clone(), question_line(lang, questions, id)?))).collect();
-    let mut lines = Vec::new();
-    if !echo.trim().is_empty() {
-        lines.push(echo.trim().to_string());
-    }
-    let head = chat_phrase(lang, "ck_card_again");
-    let labels: Vec<String> = ids.iter().filter_map(|id| known_label(lang, id)).collect();
-    if !head.is_empty() && !labels.is_empty() {
-        lines.push(words::fmt(&head, &[&join_labels(lang, &labels)]));
-    }
-    for (_, line) in &lines_of {
-        lines.push(format!("- {line}"));
-    }
-    for choice in choices {
-        if !ids.contains(&choice.item) {
-            continue;
-        }
-        for (i, cand) in choice.candidates.iter().enumerate().take(2) {
-            if let Some(shown) = shown_piece(cand) {
-                lines.push(format!("{}. {shown}", i + 1));
-            }
-        }
-    }
-    lines.join("\n")
-}
-
-struct Offer {
-    spec: String,
-    sure: bool,
-    text: String,
-    missing: Vec<String>,
-    questions: Value,
-    /// Missing items a typed number answers (how many people).
-    digits: Vec<String>,
-    choices: Value,
-    optional: Vec<String>,
-    /// Popup item ids (address, birthday, id number) this card may take.
-    popup: Vec<String>,
-    gaps: bool,
-}
-
-/// `{key, question}` rows from the spec-derived preflight fields.
-fn asked_pairs(rows: &[Value]) -> Vec<(String, String)> {
-    rows.iter()
-        .filter_map(|row| {
-            let key = row.get("key").and_then(Value::as_str)?.trim().to_string();
-            if key.is_empty() || hidden_marker(&key) {
-                return None;
-            }
-            let question = row.get("question").and_then(Value::as_str).unwrap_or("").trim().to_string();
-            Some((key, question))
-        })
-        .collect()
-}
-
-/// Whether the card may list `id` under "can also add": it has a name in the
-/// owner's language. Which details are offered is the checklist's own list
-/// (its `optional`): a choice made ahead with a question (a waiting list, a
-/// substitute) is on it, an alternative they offer or an extra fee is not, as
-/// it is decided on the call. The card only never shows one by its code.
-fn listable(lang: locale::Lang, id: &str) -> bool {
-    known_label(lang, id).is_some()
-}
-
-fn offer_of(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_rows: &[Value]) -> Offer {
-    offer_card(lang, view, missing_rows, optional_rows, true)
-}
-
-/// [offer_of] for a chat card (`takes_private`: the owner can reply with a popup
-/// item) or an MCP client's card (they still fill those in the console or the app).
-fn offer_card(lang: locale::Lang, view: &Value, missing_rows: &[Value], optional_rows: &[Value], takes_private: bool) -> Offer {
-    let spec = view.get("spec").and_then(Value::as_str).unwrap_or("").to_string();
-    let confirm = json_strings(view.get("confirm"));
-    // An address, a birthday or an id number. A chat can reply with one; an MCP client's card cannot.
-    let popup: Vec<String> = view
-        .get("popup")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.get("item").and_then(Value::as_str).map(str::to_string)).collect())
-        .unwrap_or_default();
-    let choices = view.get("time_choices").cloned().unwrap_or_else(|| json!([]));
-    let asked = asked_pairs(missing_rows);
-    let missing: Vec<String> = asked.iter().map(|(key, _)| key.clone()).collect();
-    let digits: Vec<String> =
-        missing_rows.iter().filter(|r| r.get("type").and_then(Value::as_str) == Some("party")).filter_map(|r| r.get("key").and_then(Value::as_str).map(str::to_string)).collect();
-    let questions: serde_json::Map<String, Value> = asked.iter().filter(|(_, q)| shown_piece(q).is_some()).map(|(k, q)| (k.clone(), json!(q))).collect();
-    let mut lines = Vec::new();
-    if let Some(label) = view.get("label").and_then(Value::as_str).and_then(shown_piece) {
-        lines.push(label);
-    }
-    if !confirm.is_empty() {
-        let head = chat_phrase(lang, "ck_card_confirm");
-        if !head.is_empty() {
-            lines.push(words::fmt(&head, &[&join_labels(lang, &confirm)]));
-        }
-    }
-    for (id, question) in &asked {
-        if let Some(line) = shown_piece(question).or_else(|| known_label(lang, id)) {
-            lines.push(format!("- {line}"));
-        }
-    }
-    if let Some(rows) = choices.as_array() {
-        for row in rows {
-            for (i, cand) in json_strings(row.get("candidates")).iter().enumerate().take(2) {
-                if let Some(shown) = shown_piece(cand) {
-                    lines.push(format!("{}. {shown}", i + 1));
-                }
-            }
-        }
-    }
-    let mut optional: Vec<String> = Vec::new();
-    for (id, _) in asked_pairs(optional_rows) {
-        if !missing.contains(&id) && !popup.contains(&id) && !optional.contains(&id) && listable(lang, &id) {
-            optional.push(id);
-        }
-    }
-    if !optional.is_empty() {
-        let labels: Vec<String> = optional.iter().filter_map(|id| known_label(lang, id)).collect();
-        let head = chat_phrase(lang, "ck_card_more");
-        if !head.is_empty() {
-            lines.push(words::fmt(&head, &[&join_labels(lang, &labels)]));
-        }
-    }
-    let private: Vec<String> = popup.iter().filter_map(|id| known_label(lang, id)).collect();
-    let head = chat_phrase(lang, if takes_private { "ck_card_optional" } else { "ck_mcp_private" });
-    if !head.is_empty() && !private.is_empty() {
-        lines.push(words::fmt(&head, &[&join_labels(lang, &private)]));
-    }
-    if let Some(warns) = view.get("warn").and_then(Value::as_array) {
-        for warn in warns {
-            if let Some(line) = warn.as_str().and_then(shown_piece) {
-                lines.push(line);
-            }
-        }
-    }
-    let gaps = !missing.is_empty() || choices.as_array().is_some_and(|a| !a.is_empty()) || !optional.is_empty();
-    let sure = view.get("sure").and_then(Value::as_bool) == Some(true);
-    Offer { spec, sure, text: lines.join("\n"), missing, questions: Value::Object(questions), digits, choices, optional, popup, gaps }
-}
-
-/// The line under a row of the errand list: what is still missing, for a call
-/// that has not ended. Nothing for a call that is over or has nothing missing.
-fn checklist_list_state(e: &Errand) -> Option<String> {
-    if e.is_final() {
-        return None;
-    }
-    let list = e.checklist.as_ref()?;
-    let lang = locale::notify_lang();
-    let open: Vec<String> = list
-        .items
-        .iter()
-        .filter(|i| i.need == crate::errands::checklist::Need::BeforeDial && i.share != crate::errands::checklist::Share::EachTime && i.owner.is_none())
-        .filter_map(|i| known_label(lang, &i.id))
-        .collect();
-    let template = chat_phrase(lang, "ck_list_open");
-    if open.is_empty() || template.is_empty() {
-        return None;
-    }
-    Some(words::fmt(&template, &[&join_labels(lang, &open)]))
-}
-
 /// The lines the notification adds to an errand's result (an order past the
 /// owner's limit, what the AI said past their leave, "do not call again"),
 /// for a chat reply; empty for a result with none of them. A fallback is
@@ -808,39 +482,8 @@ fn errand_result_notice(e: &Errand) -> String {
     words::errand_notice(locale::notify_lang(), outcome, r.over_limit_accepted, &exceeded, do_not_call)
 }
 
-fn errand_line_listed(e: &Errand) -> ErrandLine {
-    let mut line = Controller::errand_line(e);
-    if let Some(extra) = checklist_list_state(e) {
-        line.state = format!("{}\n{}", line.state, extra);
-    }
-    line
-}
-
 fn reply(o: &Outcome, w: &Words) -> Outbound {
-    if let Some(text) = checklist_fail_text(o) {
-        return Outbound { text, ..Default::default() };
-    }
     Outbound { text: words::render(o, w), ..Default::default() }
-}
-
-/// A checklist refusal the owner can read. The sentence, never the English code.
-pub fn owner_fail_line(code: &str) -> Option<String> {
-    let key = match code {
-        "bad_spec" => "ck_bad_spec",
-        "spec_mismatch" => "ck_spec_mismatch",
-        "need_reference" => "ck_need_reference",
-        "model_unreachable" => "ck_model_unreachable",
-        _ => return None,
-    };
-    let text = chat_phrase(locale::notify_lang(), key);
-    (!text.is_empty()).then_some(text)
-}
-
-/// A checklist refusal the chat room received. The owner sees the chat line,
-/// never the English code.
-fn checklist_fail_text(o: &Outcome) -> Option<String> {
-    let Outcome::Failed { code } = o else { return None };
-    owner_fail_line(code)
 }
 
 /// [nlu::read] with several Gemini keys (the main key, then the backup keys):
@@ -928,21 +571,6 @@ fn confirm_card(code: &str, summary: String, w: &Words) -> Outbound {
         ],
         edit: None,
     }
-}
-
-/// [confirm_card], for a card that asks which time or how many: a typed number
-/// answers it, so its last line does not also say 1 is yes and 2 is no. The
-/// buttons settle it.
-fn confirm_card_for(code: &str, summary: String, w: &Words, digits: bool) -> Outbound {
-    let mut card = confirm_card(code, summary.clone(), w);
-    if digits {
-        let how = chat_phrase(locale::notify_lang(), "ck_card_how");
-        if !how.is_empty() {
-            let shown: String = code.chars().take(confirm::CODE_SHOWN).collect();
-            card.text = format!("{summary}\n\n{}", words::fmt(&how, &[&shown]));
-        }
-    }
-    card
 }
 
 /// The code of the confirmation card `out` is (its yes button), for a client
@@ -1053,12 +681,6 @@ impl Controller {
         self.state.settings_store.snapshot()
     }
 
-    /// Where errand `id`'s result stands on its checklist, item codes and
-    /// states only ([crate::mcp]'s list adds it). None without one.
-    pub(crate) fn errand_checklist_brief(&self, id: &str) -> Option<serde_json::Value> {
-        errands::checklist_brief(&self.state.errands, id)
-    }
-
     /// Messages the agent starts (the AI's questions during a call).
     pub fn subscribe(&self) -> broadcast::Receiver<Push> {
         self.pushes.subscribe()
@@ -1141,10 +763,7 @@ impl Controller {
         }
         // A stateless API call is not a reply in the chat, and it is not a
         // typed yes or no to a card waiting under that call's own key.
-        // A number typed to a card that asks which time or how many answers that card.
-        // It is not yes or no, and the card is the one the reply names, not one left in the chat.
-        let picking = m.platform != "api" && typed_number(text) && self.confirms.digit_answers(chat, &m.sender_id, m.reply_to_bot);
-        if m.platform != "api" && !picking {
+        if m.platform != "api" {
             if let Some(yes) = yes_no(text) {
                 match self.confirms.typed(chat) {
                     confirm::TypedReply::Absent => {}
@@ -1168,9 +787,9 @@ impl Controller {
         // A reply to a card that asked questions is their answer: the call goes ahead with it.
         // A short "cancel" (不要打了／cancel) to that card drops it instead.
         // An MCP client's card is not one of these, and is not replaced by the new card.
-        if !text.starts_with('/') && (m.reply_to_bot || picking) {
+        if !text.starts_with('/') && (m.reply_to_bot) {
             let n = self.confirms.live_gapped(chat, &m.sender_id);
-            if looks_like_cancel(text) && !picking && self.confirms.has_gapped_errand(chat) {
+            if looks_like_cancel(text) && self.confirms.has_gapped_errand(chat) {
                 if n > 1 {
                     return Some(if chat_has_buttons(rt, chat) { use_button(w) } else { finish_first(w) });
                 }
@@ -1182,44 +801,29 @@ impl Controller {
                 return Some(if chat_has_buttons(rt, chat) { use_button(w) } else { finish_first(w) });
             }
             if let Some(Job::Errand { body }) = self.confirms.take_gapped_errand(chat, &m.sender_id) {
-                if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
-                    return Some(self.checklist_answered(rt, chat, &m.sender_id, body, text, w).await);
-                }
                 let mut body = body;
-                let (note, cut) = self.old_path_note(rt, &body, text);
-                let line = private_line(locale::notify_lang(), &cut);
-                if !cut.is_empty() && note.trim().is_empty() {
-                    return Some(self.old_card_again(chat, &m.sender_id, body, line.as_deref().unwrap_or(""), w));
-                }
+                let note = crate::preflight::redact_for_model(text);
                 body["answers"] = json!({ "note": note });
                 // A scheduled call never goes ahead on a reply: its card comes
                 // again with the answer in it, for the owner's yes.
                 if body.get("scheduled_at").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
-                    return Some(self.card_again(chat, &m.sender_id, body, &with_line(&note, line.as_deref()), w));
+                    return Some(self.card_again(chat, &m.sender_id, body, &note, w));
                 }
-                let out = reply(&self.execute(rt, chat, Job::Errand { body }).await, w);
-                return Some(Outbound { text: with_line(&out.text, line.as_deref()), ..out });
+                return Some(reply(&self.execute(rt, chat, Job::Errand { body }).await, w));
             }
             // None of the sender's own: the one MCP client's card in this chat
             // that asked questions takes the reply (the sender may give commands
             // here). It stays the MCP client's card: shown again with the
             // answer, settled only by its button.
             if n == 0 && self.confirms.live_gapped_mcp(chat) == 1 {
-                if looks_like_cancel(text) && !picking {
+                if looks_like_cancel(text) {
                     return Some(use_button(w));
                 }
                 if let Some(Job::Errand { body }) = self.confirms.take_gapped_mcp(chat) {
-                    if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
-                        return Some(self.checklist_answered(rt, chat, confirm::ANY_SENDER, body, text, w).await);
-                    }
                     let mut body = body;
-                    let (note, cut) = self.old_path_note(rt, &body, text);
-                    let line = private_line(locale::notify_lang(), &cut);
-                    if !cut.is_empty() && note.trim().is_empty() {
-                        return Some(self.old_card_again(chat, confirm::ANY_SENDER, body, line.as_deref().unwrap_or(""), w));
-                    }
+                    let note = crate::preflight::redact_for_model(text);
                     body["answers"] = json!({ "note": note });
-                    return Some(self.card_again(chat, confirm::ANY_SENDER, body, &with_line(&note, line.as_deref()), w));
+                    return Some(self.card_again(chat, confirm::ANY_SENDER, body, &note, w));
                 }
             }
         }
@@ -1294,9 +898,8 @@ impl Controller {
                 if !chat_has_buttons(rt, chat) && self.confirms.has_live_owner(chat) {
                     return finish_first(w);
                 }
-                let digits = confirm::digit_question(&job);
                 match self.confirms.ask(chat, sender, job) {
-                    Some(code) => confirm_card_for(&code, summary, w, digits),
+                    Some(code) => confirm_card(&code, summary, w),
                     None => reply(&Outcome::Failed { code: "confirm_full".into() }, w),
                 }
             }
@@ -1329,275 +932,6 @@ impl Controller {
         card
     }
 
-    /// The owner replied to a checklist card. Filled items go to their keys.
-    /// A note does not clear a required item: that item is asked once more,
-    /// then the call can go ahead with it still open. A number that answers
-    /// nothing on the card asks again: it is not a note and not a yes. An
-    /// address, a birthday or an id number the card's popup asks for is kept on
-    /// the answers map, the same path as the console popup: this call only, not
-    /// the task. The owner's card shows which item was taken, in their words.
-    /// A value that fails its check is asked again. Two or more popup items, and
-    /// words that do not read as one of them, are asked, not guessed. An MCP
-    /// client's card still does not keep these, and points to the console or the app.
-    async fn checklist_answered(&self, rt: &RuntimeSettings, chat: &str, sender: &str, mut body: Value, text: &str, w: &Words) -> Outbound {
-        let lang = locale::notify_lang();
-        let number = errand_number(&body);
-        let home = errands::home_region(rt);
-        let missing = json_strings(body.get("ck_missing"));
-        let already = json_strings(body.get("ck_again"));
-        let offered = |ids: Vec<String>| -> Vec<crate::errands::checklist::Offered> {
-            ids.into_iter().filter_map(|id| Some(crate::errands::checklist::Offered { label: known_label(lang, &id)?, id })).collect()
-        };
-        let optional = offered(json_strings(body.get("ck_optional")));
-        let choices = json_choices(body.get("ck_choices"));
-        let open: Vec<String> = missing.iter().filter(|id| !body_has_answer(&body, id)).cloned().collect();
-        let open_now = |body: &Value| -> Vec<String> {
-            let mut ids: Vec<String> = missing.iter().filter(|id| !body_has_answer(body, id)).cloned().collect();
-            for choice in &choices {
-                if !body_has_answer(body, &choice.item) && !ids.contains(&choice.item) {
-                    ids.push(choice.item.clone());
-                }
-            }
-            ids
-        };
-        if typed_number(text) && !confirm::number_answers(&body, text) {
-            let ids = open_now(&body);
-            return self.again_card(chat, sender, body, &ids, "", None, w);
-        }
-        let asked = offered(open.clone());
-        let popup_ids = json_strings(body.get("ck_popup"));
-        let mcp = sender == confirm::ANY_SENDER;
-        let bounds: Vec<String> = asked.iter().chain(&optional).map(|o| o.label.clone()).collect();
-        let bound_refs: Vec<&str> = bounds.iter().map(String::as_str).collect();
-        let (parse_text, labelled) = if !mcp && !popup_ids.is_empty() {
-            crate::errands::checklist::cut_labelled_private(text, &bound_refs, lang)
-        } else {
-            (text.to_string(), Vec::new())
-        };
-        let mut filled = crate::errands::checklist::parse_reply_for(&parse_text, &open, &choices, &asked, &optional, lang, &number, &home);
-        let mut taken: BTreeMap<String, String> = BTreeMap::new();
-        let mut bad: Vec<String> = Vec::new();
-        let mut dropped: Vec<String> = Vec::new();
-        let mut unclear = false;
-        if !mcp && !popup_ids.is_empty() {
-            for (kind, value) in labelled {
-                if !popup_ids.iter().any(|id| id == &kind) {
-                    if !dropped.iter().any(|d| d == &kind) {
-                        dropped.push(kind);
-                    }
-                    continue;
-                }
-                match crate::errands::checklist::check_popup(&kind, &value, lang, &number, &home) {
-                    Some(v) => {
-                        taken.insert(kind, v);
-                    }
-                    None => {
-                        if !bad.iter().any(|b| b == &kind) {
-                            bad.push(kind);
-                        }
-                    }
-                }
-            }
-            let left = filled.left_over.trim().to_string();
-            let open_popup: Vec<String> = popup_ids
-                .iter()
-                .filter(|id| !taken.contains_key(*id) && !body_has_answer(&body, id) && !bad.iter().any(|b| b == *id))
-                .cloned()
-                .collect();
-            if bad.is_empty() && !left.is_empty() && !open_popup.is_empty() {
-                match crate::errands::checklist::read_popup_text(&left, &popup_ids, &open_popup, lang, &number, &home) {
-                    crate::errands::checklist::PopupRead::Taken { id, value } => {
-                        taken.insert(id, value);
-                        filled.left_over.clear();
-                    }
-                    crate::errands::checklist::PopupRead::Bad { id } => {
-                        bad.push(id);
-                        filled.left_over.clear();
-                    }
-                    crate::errands::checklist::PopupRead::Unclear => {
-                        unclear = true;
-                        filled.left_over.clear();
-                    }
-                }
-            }
-        }
-        let private_kinds = if mcp || popup_ids.is_empty() { filled.private.clone() } else { dropped };
-        let private = private_line(lang, &private_kinds);
-        let ask_line = if !bad.is_empty() {
-            item_line(lang, "ck_refill", &bad)
-        } else if unclear {
-            item_line(lang, "ck_which", &popup_ids)
-        } else {
-            None
-        };
-        let hold = !bad.is_empty() || unclear;
-        let got = popup_echo(lang, &taken);
-        let echo = with_line(&filled_echo(&filled), (!got.is_empty()).then_some(got.as_str()));
-        let note = ask_line.as_deref().or(private.as_deref());
-        let nothing_else = filled.answers.is_empty() && filled.extra.is_empty() && filled.left_over.trim().is_empty() && taken.is_empty() && !hold;
-        if !private_kinds.is_empty() && nothing_else {
-            let ids = open_now(&body);
-            return self.again_card(chat, sender, body, &ids, "", private.as_deref(), w);
-        }
-        if hold && taken.is_empty() && filled.answers.is_empty() && filled.extra.is_empty() && filled.left_over.trim().is_empty() {
-            let ids = open_now(&body);
-            return self.again_card(chat, sender, body, &ids, "", note, w);
-        }
-        merge_popup(&mut body, &taken);
-        merge_filled(&mut body, &filled);
-        let still: Vec<String> = missing.iter().filter(|id| !body_has_answer(&body, id)).cloned().collect();
-        let mut ask_now: Vec<String> = still.into_iter().filter(|id| !already.contains(id)).collect();
-        for choice in &choices {
-            if !body_has_answer(&body, &choice.item) && !already.contains(&choice.item) && !ask_now.contains(&choice.item) {
-                ask_now.push(choice.item.clone());
-            }
-        }
-        if hold || !ask_now.is_empty() {
-            if !ask_now.is_empty() {
-                let mut asked_again = already;
-                for id in &ask_now {
-                    if !asked_again.contains(id) {
-                        asked_again.push(id.clone());
-                    }
-                }
-                body["ck_again"] = json!(asked_again);
-            }
-            body["preflight_gaps"] = json!(true);
-            return self.again_card(chat, sender, body, &ask_now, &echo, note, w);
-        }
-        let scheduled = body.get("scheduled_at").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
-        let shown = with_line(&echo, note);
-        if scheduled || sender == confirm::ANY_SENDER {
-            return self.card_again(chat, sender, body, &shown, w);
-        }
-        let out = reply(&self.execute(rt, chat, Job::Errand { body }).await, w);
-        let tail = (!shown.trim().is_empty()).then_some(shown.as_str());
-        Outbound { text: with_line(&out.text, tail), ..out }
-    }
-
-    /// A checklist card shown again: the task, what the reply filled (`echo`),
-    /// the questions `ids` still open, and a line (`note`) when one is due. It
-    /// waits for the owner again; an MCP client's card stays the client's.
-    #[allow(clippy::too_many_arguments)]
-    fn again_card(&self, chat: &str, sender: &str, body: Value, ids: &[String], echo: &str, note: Option<&str>, w: &Words) -> Outbound {
-        let lang = locale::notify_lang();
-        let ask = body.get(CARD_KEY).and_then(|c| c.get(0)).and_then(Value::as_str).unwrap_or("").to_string();
-        let questions = body.get("ck_questions").cloned().unwrap_or_else(|| json!({}));
-        let choices = json_choices(body.get("ck_choices"));
-        let block = with_line(&again_block(lang, ids, &questions, &choices, echo), note);
-        let summary = format!("{ask}\n\n{block}");
-        let job = Job::Errand { body };
-        let digits = confirm::digit_question(&job);
-        let Some(code) = self.confirms.ask(chat, sender, job) else {
-            return reply(&Outcome::Failed { code: "confirm_full".into() }, w);
-        };
-        let card = confirm_card_for(&code, summary, w, digits);
-        if sender == confirm::ANY_SENDER {
-            return Outbound { text: format!("MCP · {}", card.text), ..card };
-        }
-        card
-    }
-
-    /// A reply to a card on the old path: its words go to the note as they were.
-    /// With the checklist on, an address, a birthday or an id number is cut out
-    /// of them first, as on a checklist card; with it off nothing changes.
-    /// The note, and the kinds that were cut out of it.
-    fn old_path_note(&self, rt: &RuntimeSettings, body: &Value, text: &str) -> (String, Vec<String>) {
-        if crate::errands::checklist::open_codes(&rt.errand_checklist).is_empty() {
-            return (text.to_string(), Vec::new());
-        }
-        let lang = locale::notify_lang();
-        let filled = crate::errands::checklist::parse_reply_for(text, &[], &[], &[], &[], lang, &errand_number(body), &errands::home_region(rt));
-        if filled.private.is_empty() {
-            return (text.to_string(), Vec::new());
-        }
-        (filled.left_over, filled.private)
-    }
-
-    /// A reply to a card on the old path that held only an address, a birthday
-    /// or an id number: nothing is taken, and the card waits again with the
-    /// line pointing to the console.
-    fn old_card_again(&self, chat: &str, sender: &str, body: Value, line: &str, w: &Words) -> Outbound {
-        let part = |i: usize| body.get(CARD_KEY).and_then(|c| c.get(i)).and_then(Value::as_str).unwrap_or("").to_string();
-        let (ask, rest) = (part(0), part(1));
-        let Some(code) = self.confirms.ask(chat, sender, Job::Errand { body }) else {
-            return reply(&Outcome::Failed { code: "confirm_full".into() }, w);
-        };
-        let card = confirm_card(&code, format!("{ask}\n{line}{rest}"), w);
-        if sender == confirm::ANY_SENDER {
-            return Outbound { text: format!("MCP · {}", card.text), ..card };
-        }
-        card
-    }
-
-    /// The checklist object a preflight response would add, or nothing when the
-    /// flag is off or this task is not one of those specs. The body gains `spec`
-    /// and, when the card has something to answer, the `ck_*` fields. The old
-    /// card is left untouched when this returns [Ok(None)]. [Err] is
-    /// `model_unreachable`: the kind could not be read, so no card and no call.
-    async fn checklist_extra(
-        &self,
-        rt: &RuntimeSettings,
-        number: &str,
-        task: &str,
-        known: &crate::preflight::Known,
-        body: &mut Value,
-        takes_private: bool,
-    ) -> Result<Option<String>, &'static str> {
-        if crate::errands::checklist::open_codes(&rt.errand_checklist).is_empty() {
-            return Ok(None);
-        }
-        let lang = locale::notify_lang();
-        let keys = rt.gemini_keys();
-        let read = crate::errands::checklist::kind_alongside(
-            &self.state.http,
-            &self.gemini_base,
-            &keys,
-            task,
-            known,
-            lang,
-            &rt.errand_checklist,
-            crate::preflight::MODEL_TIMEOUT,
-        )
-        .await;
-        let guess = match read {
-            crate::errands::checklist::KindRead::Unreachable => return Err("model_unreachable"),
-            crate::errands::checklist::KindRead::Guess(guess) => guess,
-        };
-        let Some(id) = guess.spec else {
-            return Ok(None);
-        };
-        let home = errands::home_region(rt);
-        let clock = errands::CallClock::for_number(number, &home);
-        let owner = crate::errands::checklist::OwnerFacts { name: &rt.owner_name };
-        let Some(view) = crate::errands::checklist::card(guess, &rt.errand_checklist, known.region.as_deref(), task, &owner, &clock, number, &home, &rt.country_code, lang) else {
-            return Ok(None);
-        };
-        let (missing, optional) = crate::errands::checklist::asked(id, known.region.as_deref(), task, &owner, &clock, number, &home, lang).unwrap_or_default();
-        let offer = offer_card(lang, &view, &missing, &optional, takes_private);
-        // Only a read that was sure names the spec: a named spec can be refused
-        // (`need_reference`, `spec_mismatch`), a guess goes the old way when unsure.
-        if offer.sure {
-            body["spec"] = json!(offer.spec);
-        }
-        if offer.gaps || !offer.popup.is_empty() {
-            body["ck_on"] = json!(true);
-            body["ck_missing"] = json!(offer.missing);
-            body["ck_again"] = json!([]);
-            body["ck_choices"] = offer.choices;
-            body["ck_digits"] = json!(offer.digits);
-            body["ck_questions"] = offer.questions;
-            body["ck_optional"] = json!(offer.optional);
-            if !offer.popup.is_empty() {
-                body["ck_popup"] = json!(offer.popup);
-            }
-            // A contact's errand has no number in its body: the reply reads dates on this one's clock.
-            body["ck_number"] = json!(number);
-        }
-        Ok(Some(offer.text))
-    }
-
-    /// The owner's yes or no to the confirmation waiting in the chat.
     async fn settle(&self, rt: &RuntimeSettings, chat: &str, sender: &str, code: Option<&str>, yes: bool) -> Outcome {
         match self.confirms.take(chat, sender, code) {
             None => Outcome::Expired,
@@ -1912,7 +1246,7 @@ impl Controller {
     }
 
     fn errands(&self, chat: &str) -> Outcome {
-        let errands: Vec<ErrandLine> = self.state.errands.list().iter().take(LIST_MAX).map(errand_line_listed).collect();
+        let errands: Vec<ErrandLine> = self.state.errands.list().iter().take(LIST_MAX).map(Self::errand_line).collect();
         self.mem(chat, |m| m.errands = errands.iter().map(|e| e.id.clone()).collect());
         Outcome::Errands { errands }
     }
@@ -2112,20 +1446,6 @@ impl Controller {
                 let ask = words::ask_errand(w, &who, &number, &task);
                 let planned = if when.is_empty() { String::new() } else { format!("\n\n{}", self.plan_errand(&now, &number, &when, grab_min, &mut body)?.0) };
                 let known = errand_known(&now.rt, &number);
-                let extra = match self.checklist_extra(&now.rt, &number, &task, &known, &mut body, true).await {
-                    Ok(extra) => extra,
-                    Err(code) => return Err(error_outcome(code)),
-                };
-                if let Some(extra) = extra {
-                    // The card's own warning lines stand in for the old fixed note.
-                    let asked = if extra.is_empty() { String::new() } else { format!("\n\n{extra}") };
-                    if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
-                        body["preflight_gaps"] = json!(true);
-                        body[CARD_KEY] = json!([ask, planned.clone()]);
-                    }
-                    return Ok((Job::Errand { body }, format!("{ask}{planned}{asked}")));
-                }
-                // No checklist card: the universal errand, made ready as on the console (plan §5.2).
                 let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
                 let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
                 let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
@@ -2192,9 +1512,6 @@ impl Controller {
                 }
                 if let Some(o) = body.as_object_mut() {
                     o.remove(CARD_KEY);
-                    for key in ["ck_on", "ck_missing", "ck_again", "ck_choices", "ck_digits", "ck_questions", "ck_optional", "ck_number"] {
-                        o.remove(key);
-                    }
                 }
                 let now = errands::now_of(st).await;
                 match errands::create_with(&errands::env_of(st, &now), &body).await {
@@ -2412,10 +1729,7 @@ impl Controller {
         };
         // A scheduled call always waits for the owner's yes on its card, `direct` or not.
         if direct && planned.is_empty() {
-            // The universal errand unless the checklist setting reads the kind first (its own path).
-            if crate::errands::checklist::open_codes(&now.rt.errand_checklist).is_empty() {
-                errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
-            }
+            errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
             return match errands::create_with(&errands::env_of(&self.state, &now), &body).await {
                 Ok(e) => {
                     self.limits.note_errand(origin);
@@ -2443,41 +1757,25 @@ impl Controller {
         let ask = words::ask_errand(w, &who, &number, &task);
         let known = errand_known(&now.rt, &number);
         let planned_at = |planned: &str| if planned.is_empty() { String::new() } else { format!("\n\n{planned}") };
-        let extra = match self.checklist_extra(&now.rt, &number, &task, &known, &mut body, false).await {
-            Ok(extra) => extra,
-            Err(code) => return error_outcome(code),
-        };
-        let (asked, note) = if let Some(extra) = extra {
-            let asked = if extra.is_empty() { String::new() } else { format!("\n\n{extra}") };
-            if body.get("ck_on").and_then(Value::as_bool) == Some(true) {
-                body["preflight_gaps"] = json!(true);
-                body[CARD_KEY] = json!([ask, planned_at(&planned)]);
-            }
-            (asked, String::new())
-        } else {
-            // No checklist card: the universal errand, made ready as on the console (plan §5.2).
-            let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
-            let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
-            let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
-            let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
-            let note = confirm::with_actions(&note, &brief);
-            if !gaps.is_empty() {
-                body["preflight_gaps"] = json!(true);
-                body[CARD_KEY] = json!([ask, format!("{}{note}", planned_at(&planned))]);
-            }
-            (asked, note)
-        };
+        let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
+        let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
+        let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
+        let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
+        let note = confirm::with_actions(&note, &brief);
+        if !gaps.is_empty() {
+            body["preflight_gaps"] = json!(true);
+            body[CARD_KEY] = json!([ask, format!("{}{note}", planned_at(&planned))]);
+        }
         let with = |planned: &str| format!("{ask}{}{asked}{note}", planned_at(planned));
         let keys: Vec<String> = chats.iter().map(|(c, i)| access::chat_key(c, i)).collect();
         let job = Job::Errand { body };
-        let digits = confirm::digit_question(&job);
         let Some(code) = self.confirms.ask_many(&keys, confirm::ANY_SENDER, job) else {
             return Outcome::Failed { code: "confirm_full".to_string() };
         };
         // The owner's card names the line with its SIM's number; the MCP
         // client is told the phone only.
         let confirm = Outcome::Confirm { code: code.clone(), summary: with(&planned_told) };
-        let shown = confirm_card_for(&code, with(&planned), w, digits);
+        let shown = confirm_card(&code, with(&planned), w);
         let card = Outbound { text: format!("MCP · {}", shown.text), ..shown };
         for (channel_id, chat_id) in chats {
             let out = self.scrub(rt, card.clone());
@@ -3214,8 +2512,7 @@ mod tests_universal {
                 .settings_store
                 .apply_patch(&json!({
                     "telegram_bot_token": "123:TESTTOKEN", "telegram_chat_id": "42", "telegram_control": true,
-                    "call_notify": false, "country_code": "886", "errand_checklist": "",
-                    "gemini_api_key": "test-kind-key", "gemini_live_enabled": true,
+                    "call_notify": false, "country_code": "886", "gemini_api_key": "test-kind-key", "gemini_live_enabled": true,
                     "errand_booking_name": "Lee Wang", "errand_callback_number": "+1 555 0100",
                 }))
                 .unwrap();
@@ -3249,7 +2546,7 @@ mod tests_universal {
         let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
         rig.state.control.register_client(serial.into(), sink).await;
         rig.state.errands.sims.note(serial, 1, "tw");
-        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::empty_model_base());
         let chat_key = access::chat_key(ENV_TELEGRAM, "42");
         for task in [
             "Ask the falconry club whether a beginner may join on Saturday",
@@ -3266,7 +2563,7 @@ mod tests_universal {
             let Some(Job::Errand { body }) = c.confirms.take(&chat_key, "42", Some(&code)) else { panic!("{task}: {}", card.text) };
             let b: UniversalBrief = serde_json::from_value(body["brief"].clone()).unwrap_or_else(|e| panic!("{task}: {e} {body}"));
             assert_eq!((b.public_facts.booking_name.as_str(), b.public_facts.callback_number.as_str()), ("Lee Wang", "+1 555 0100"), "{task}");
-            assert!(body.get("spec").is_none() && body.get("ck_on").is_none(), "{task}: no kind, no card: {body}");
+            assert!(body.get("spec").is_none(), "{task}: no kind, no card: {body}");
             assert!(body.get("preflight_gaps").is_none(), "{task}: the contact set is not asked again: {}", card.text);
         }
         // The owner's yes makes the universal errand.
@@ -3274,7 +2571,7 @@ mod tests_universal {
         let code = confirm_code_of(&card).expect("a card");
         let _ = c.handle(&said(Body::Button(format!("k:{code}:y")))).await;
         let made = rig.state.errands.list().into_iter().find(|e| e.task.contains("beekeeper")).expect("the errand");
-        assert!(made.brief.is_some() && made.checklist.is_none(), "{made:?}");
+        assert!(made.brief.is_some(), "{made:?}");
         // MCP, straight to the call: the same preparation, no private value in the brief.
         let rt = rig.state.settings_store.snapshot();
         let o = c
@@ -3365,7 +2662,7 @@ mod tests_universal {
     #[tokio::test]
     async fn the_chat_list_carries_the_over_limit_authority_and_do_not_call_lines() {
         let rig = Rig::new();
-        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::echo_kind_base());
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &crate::preflight::empty_model_base());
         let placed = crate::errands::Outcome {
             outcome: "need_owner".into(),
             summary: "They placed it".into(),

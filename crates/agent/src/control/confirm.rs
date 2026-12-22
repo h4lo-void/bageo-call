@@ -171,31 +171,6 @@ impl Confirmations {
         self.open().get(chat).is_some_and(|cards| cards.values().any(|p| !is_mcp(p) && is_gapped(&p.job)))
     }
 
-    /// A typed digit goes to the card it is meant for instead of being a yes or
-    /// a no: the only live card in the chat, one that asked questions (this
-    /// sender's, or an MCP client's when the digit is a reply to the bot), with
-    /// a question a digit answers ([digit_question]). With two cards or more a
-    /// digit names none of them, replied or not: the buttons choose.
-    pub fn digit_answers(&self, chat: &str, sender: &str, replied: bool) -> bool {
-        let open = self.open();
-        let Some(cards) = open.get(chat) else { return false };
-        let live = cards.values().filter(|p| p.at.elapsed() <= self.ttl).count();
-        if live != 1 {
-            return false;
-        }
-        let own = collect_gapped(cards, sender, self.ttl).live;
-        if own.len() == 1 {
-            return digit_question(&own[0].1);
-        }
-        if replied && own.is_empty() {
-            let mut mcp = cards.values().filter(|p| is_mcp(p) && is_gapped(&p.job) && p.at.elapsed() <= self.ttl);
-            if let (Some(p), None) = (mcp.next(), mcp.next()) {
-                return digit_question(&p.job);
-            }
-        }
-        false
-    }
-
     /// How many of this sender's cards asked questions and can still be
     /// answered: not from an MCP client, and not expired.
     pub fn live_gapped(&self, chat: &str, sender: &str) -> usize {
@@ -314,53 +289,6 @@ pub fn with_actions(note: &str, brief: &crate::errands::universal::UniversalBrie
     } else {
         format!("\n\n{}", lines.join("\n"))
     }
-}
-
-/// A checklist card a typed number goes to: it lists two clock readings
-/// (`ck_choices`) or asks how many people (`ck_digits`), not yet answered. Its
-/// last line says to reply, not that 1 is yes and 2 is no. Whether the number
-/// is an answer there is [number_answers].
-pub fn digit_question(job: &Job) -> bool {
-    let Job::Errand { body } = job else { return false };
-    if body.get("ck_on").and_then(Value::as_bool) != Some(true) {
-        return false;
-    }
-    choice_open(body) || open_ids(body, "ck_digits").next().is_some()
-}
-
-/// A number typed to a checklist card answers it: 1 or 2 picks one of its two
-/// clock readings, and 1 to 99 is how many people when that is the one
-/// question left. Otherwise it answers nothing (the card asks again).
-pub fn number_answers(body: &Value, text: &str) -> bool {
-    let t = text.trim();
-    if !(1..=2).contains(&t.chars().count()) {
-        return false;
-    }
-    let digit = |c: char| match c {
-        '0'..='9' => Some(c as u32 - '0' as u32),
-        '０'..='９' => Some(c as u32 - '０' as u32),
-        _ => None,
-    };
-    let Some(n) = t.chars().try_fold(0u32, |n, c| digit(c).map(|d| n * 10 + d)) else { return false };
-    if choice_open(body) && (1..=2).contains(&n) {
-        return true;
-    }
-    let open: Vec<&str> = open_ids(body, "ck_missing").collect();
-    n >= 1 && open.len() == 1 && open_ids(body, "ck_digits").any(|id| id == open[0])
-}
-
-fn answered(body: &Value, id: &str) -> bool {
-    body.get("answers").and_then(|a| a.get(id)).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
-}
-
-fn open_ids<'a>(body: &'a Value, key: &str) -> impl Iterator<Item = &'a str> + 'a {
-    body.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(move |id| !answered(body, id))
-}
-
-fn choice_open(body: &Value) -> bool {
-    body.get("ck_choices")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(|r| r.get("item").and_then(Value::as_str).is_some_and(|id| !answered(body, id))))
 }
 
 fn is_gapped(job: &Job) -> bool {

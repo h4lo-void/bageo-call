@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "fr",
-  "locked": ["short_text_hold", "short_text_not_human", "errands_errand_prompt_with", "errands_check_assistant", "errands_client", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_client"],
   "texts": {
     "short_text_language": "Parle un français courant, celui du téléphone.",
     "short_text_hold": "Argent, virements, contrats, mots de passe, codes, données personnelles, rendez-vous, date ou y aller : n'accepte rien, esquive avec légèreté.",
@@ -34,12 +34,7 @@
       "{END}"
     ],
     "short_text_not_human": " et tu ne fais pas semblant d'être une personne",
-    "errands_errand_prompt_with": "Il n'y a plus de table à 19 h ; est-ce que 19 h 30 convient ?",
-    "errands_check_assistant": "Je pose la question à {owner}, un instant s'il vous plaît",
     "errands_client": "mon client",
-    "errands_readback": "C'est donc bien aujourd'hui à 16 h 30 ?",
-    "errands_intro_assistant": "Bonjour, j’appelle pour la personne que j’assiste",
-    "errands_intro_owner": "Bonjour, je suis {owner}",
     "appointments_read_back_example": "\"C'est bien {weekday} {day} {month} à {hour} h {minute}, c'est ça ?\"",
     "scenario_cue_mark": "[Note] ",
     "scenario_cue_delivery": "Colis : lieu/jour, ni proposer ni accepter ; à payer : combien, de qui ; merci : au revoir.",

@@ -16,7 +16,6 @@ android/magisk/** text eol=lf
 *.toml text eol=lf
 # Word lists of the data pack: built byte for byte, the build refuses CR.
 crates/agent/data/words/*.json text eol=lf
-crates/agent/data/errands/** text eol=lf
 # Third-party files kept byte for byte (their checksums are in the folder's README).
 crates/agent/static/vendor/** -text
 

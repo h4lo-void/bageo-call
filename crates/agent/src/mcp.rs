@@ -645,41 +645,11 @@ pub async fn call_tool(ctrl: &Controller, rt: &RuntimeSettings, name: &str, args
         Ok(a) => ctrl.perform(rt, MCP_CHAT, a).await,
         Err(code) => failed(code),
     };
-    if name == "list_errands" {
-        let mut data = ctrl.outcome_json(rt, &o);
-        with_checklists(|id| ctrl.errand_checklist_brief(id), &mut data);
-        return wrap(data, is_error(&o));
-    }
     result(ctrl, rt, &o)
 }
 
-/// Each errand of a list with a result on a checklist gets `checklist`
-/// (`brief`): every item code and where it stands, no value (plan §6.2).
-fn with_checklists(brief: impl Fn(&str) -> Option<Value>, data: &mut Value) {
-    let Some(list) = data.get_mut("errands").and_then(Value::as_array_mut) else { return };
-    for row in list {
-        let Some(id) = row.get("id").and_then(Value::as_str) else { continue };
-        if let Some(b) = brief(id) {
-            row["checklist"] = b;
-        }
-    }
-}
-
 fn result(ctrl: &Controller, rt: &RuntimeSettings, o: &Outcome) -> Value {
-    let mut data = ctrl.outcome_json(rt, o);
-    let phrase = match o {
-        Outcome::Failed { code } if code == "model_unreachable" => crate::control::owner_fail_line(code),
-        _ => None,
-    };
-    if let Some(text) = phrase {
-        if let Some(obj) = data.as_object_mut() {
-            obj.insert("message".to_string(), json!(text));
-        }
-        let mut wrapped = wrap(data, true);
-        wrapped["content"][0]["text"] = json!(text);
-        return wrapped;
-    }
-    wrap(data, is_error(o))
+    wrap(ctrl.outcome_json(rt, o), is_error(o))
 }
 
 fn wrap(data: Value, error: bool) -> Value {
@@ -692,40 +662,6 @@ fn wrap(data: Value, error: bool) -> Value {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod checklist_list_tests {
-    use super::*;
-
-    /// `list_errands` gives each errand with a checklist result its item
-    /// codes and where each stands, never a value; one without gets nothing.
-    #[test]
-    fn checklist_outcome_mcp_list_has_item_codes_and_states_only() {
-        let root = std::env::temp_dir().join(format!("bageo-mcp-ck-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&root).unwrap();
-        let lines = json!([
-            {"item": "time", "label": "日期時間", "value": "12月16日 19:00", "status": "confirmed", "state": "confirmed"},
-            {"item": "birth_date", "label": "生日", "value": "•••", "status": "heard", "state": "heard"},
-            {"item": "phone", "label": "電話", "status": "missing", "state": "asked"},
-        ]);
-        let file = json!({"errands": [
-            {"id": "e-ck", "status": "done", "number": "0223456789", "result": {"outcome": "need_owner", "summary": "", "checklist_lines": lines}},
-            {"id": "e-old", "status": "done", "number": "0223456780", "result": {"outcome": "done", "summary": "ok"}},
-        ]});
-        std::fs::write(root.join("errands.json"), file.to_string()).unwrap();
-        let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
-        let mut data = json!({"kind": "errands", "errands": [{"id": "e-ck", "state": "x"}, {"id": "e-old", "state": "y"}, {"id": "gone"}]});
-        with_checklists(|id| crate::errands::checklist_brief(&store, id), &mut data);
-        assert_eq!(
-            data["errands"][0]["checklist"],
-            json!([{"item": "time", "status": "confirmed"}, {"item": "birth_date", "status": "heard"}, {"item": "phone", "status": "missing"}])
-        );
-        assert!(data["errands"][1].get("checklist").is_none() && data["errands"][2].get("checklist").is_none());
-        let text = data.to_string();
-        assert!(!text.contains("19:00") && !text.contains("•••") && !text.contains("日期時間"), "{text}");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
 
 #[cfg(test)]
 mod inbound_confirm_tests {

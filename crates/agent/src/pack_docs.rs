@@ -369,22 +369,11 @@ mod tests {
                 }
                 for lang in &langs {
                     for identity in ["assistant", "owner"] {
-                        let script = crate::errands::Script {
-                            owner: "Alex",
-                            lang: *lang,
-                            owner_lang: Lang::En,
-                            identity,
-                            owner_admits_ai: false,
-                            name: "Shop",
-                            number: "+15551234567",
-                            task: "Book a table for two at seven tonight",
-                            note: "",
-                            answers: &[],
-                            earlier: None,
-                            local: &block,
-                            asks: &[],
-                        };
-                        put(format!("errand {iso} {} {identity}", lang.code()), &crate::errands::errand_prompt(&script));
+                        let task = "Book a table for two at seven tonight";
+                        let brief = crate::errands::universal::prepare(None, task, task, "Alex", "", "Alex");
+                        let clock = crate::errands::CallClock::for_number("+15551234567", iso);
+                        let script = crate::errands::universal_script(&brief, *lang, None, identity == "owner", false, "Alex", &clock);
+                        put(format!("errand {iso} {} {identity}", lang.code()), &script);
                     }
                 }
             }

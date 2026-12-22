@@ -501,17 +501,6 @@ impl MoneyLimit {
     }
 }
 
-/// What the review of a call on a checklist reads besides the checklist
-/// ([super::checklist::review]): the owner's words, limits, their answers
-/// and what they typed during the call.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReviewContext {
-    pub task: String,
-    pub limits: Vec<String>,
-    pub owner_instructions: Vec<String>,
-    pub answered: Vec<(String, String)>,
-}
-
 // ---------------------------------------------------------------- money
 
 /// ISO 4217 codes in use, sorted.

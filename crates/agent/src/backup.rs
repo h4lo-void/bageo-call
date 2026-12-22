@@ -2740,9 +2740,17 @@ fn extract(src: &Path, plain: bool, want: &[Wanted], stage: &Path) -> Result<(),
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut out = BufWriter::new(create_private(&to)?);
-        zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut out)?;
-        out.flush()?;
+        if w.rel == "errands.json" {
+            let mut raw = Vec::new();
+            zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut raw)?;
+            let saved = crate::errands::backup_copy(&raw)
+                .ok_or_else(|| Bad::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid errands in backup")))?;
+            create_private(&to)?.write_all(&saved)?;
+        } else {
+            let mut out = BufWriter::new(create_private(&to)?);
+            zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut out)?;
+            out.flush()?;
+        }
     }
     Ok(())
 }
@@ -3803,7 +3811,7 @@ mod tests {
         for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
             assert!(!has(&all, private), "{private} is in the backup");
         }
-        assert!(has(&all, "e-bkp") && has(&all, "Synth Wang") && has(&all, "clinic.book"), "the errand and its other details stay");
+        assert!(has(&all, "e-bkp") && !has(&all, "checklist"), "the errand stays in the backup");
 
         let mut z = ZipIn::open(File::open(&out).unwrap()).unwrap();
         let name = z.entries.keys().find(|n| n.ends_with("errands.json")).cloned().expect("errands.json in the backup");
@@ -3817,6 +3825,27 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&ra);
         let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    #[test]
+    fn an_old_errands_backup_is_sanitized_during_extraction() {
+        let root = temp_root("legacy-errands");
+        let raw = serde_json::to_vec(&errand_with_private_details()).unwrap();
+        let zip_name = "data/errands.json";
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(&raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("legacy.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, &raw)])).unwrap();
+        let incoming = inspect(&zip_path).unwrap();
+        assert_eq!(incoming.files.len(), 1);
+        let stage = root.join("stage");
+        extract(&zip_path, false, &incoming.files, &stage).unwrap();
+        let saved = std::fs::read_to_string(stage_path(&stage, "errands.json")).unwrap();
+        assert!(saved.contains("e-bkp"));
+        for value in ["checklist", "SYNTH-ID-9K2", "SYNTH-ADDR-9K2", "1990-01-02"] {
+            assert!(!saved.contains(value), "{value}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// PR #378 review P2 (#17): a private value repeated in another item's
@@ -3837,7 +3866,7 @@ mod tests {
         for private in ["SYNTH-ID-9K2", "1990-01-02", "SYNTH-ADDR-9K2"] {
             assert!(!kept.contains(private), "{private}: {kept}");
         }
-        assert!(kept.contains("two people") && kept.contains("Synth Wang"), "the other words stay: {kept}");
+        assert!(kept.contains("e-bkp") && !kept.contains("checklist"), "the errand stays: {kept}");
         assert!(crate::errands::backup_copy(b"{not json").is_none(), "a broken file is left out");
     }
 

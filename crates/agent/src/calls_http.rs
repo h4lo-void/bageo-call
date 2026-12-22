@@ -7822,28 +7822,12 @@ pub(crate) mod tests {
         (format!("http://127.0.0.1:{port}/v1"), seen)
     }
 
-    fn val_text(text: &str) -> crate::errands::checklist::Val {
-        crate::errands::checklist::Val { text: text.into(), norm: json!(text) }
-    }
-
-    /// clinic.book with the owner's private values, including a popup answer
-    /// kept only for this errand (address, card, code). Made-up values.
-    fn clinic_with_secrets() -> crate::errands::checklist::Checklist {
-        let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "clinic", action: "book" }).expect("clinic.book");
-        let c = crate::errands::checklist::Checklist::from_spec(&spec);
-        let mut v = serde_json::to_value(&c).unwrap();
-        let items = v["items"].as_array_mut().unwrap();
-        for (id, ty) in [("address", "address"), ("card", "text"), ("code", "text")] {
-            items.push(json!({"id": id, "role": "give", "need": "if_asked", "share": "each_time", "ty": ty, "state": "open"}));
+    fn clinic_with_secrets() -> crate::errands::universal::UniversalBrief {
+        crate::errands::universal::UniversalBrief {
+            private_refs: ["0900-123-987", "1987-03-04", "SYNTH-ID-9K2", "SYNTH-ADDR-7Q4 Lane 9", "4242-4242-4242-4242", "839261"]
+                .map(str::to_string).to_vec(),
+            ..Default::default()
         }
-        let mut c: crate::errands::checklist::Checklist = serde_json::from_value(v).unwrap();
-        c.item_mut("phone").unwrap().set_owner(val_text("0900-123-987"), "answers");
-        c.item_mut("birth_date").unwrap().set_owner(val_text("1987-03-04"), "answers");
-        c.item_mut("id_number").unwrap().set_owner(val_text("SYNTH-ID-9K2"), "answers");
-        c.item_mut("address").unwrap().set_owner(val_text("SYNTH-ADDR-7Q4 Lane 9"), "answers");
-        c.item_mut("card").unwrap().set_owner(val_text("4242-4242-4242-4242"), "answers");
-        c.item_mut("code").unwrap().set_owner(val_text("839261"), "answers");
-        c
     }
 
     /// The translate button (finished record and live) sends nothing of an
@@ -7898,7 +7882,7 @@ pub(crate) mod tests {
             task: "診所預約".into(),
             status: crate::errands::ON_CALL.into(),
             attempts: 1,
-            checklist: Some(clinic_with_secrets()),
+            brief: Some(clinic_with_secrets()),
             ..Default::default()
         });
 
@@ -7923,7 +7907,7 @@ pub(crate) mod tests {
             task: "診所預約".into(),
             status: crate::errands::ON_CALL.into(),
             attempts: 1,
-            checklist: Some(clinic_with_secrets()),
+            brief: Some(clinic_with_secrets()),
             ..Default::default()
         });
 
@@ -7994,7 +7978,7 @@ pub(crate) mod tests {
             task: "診所預約".into(),
             status: crate::errands::ON_CALL.into(),
             attempts: 1,
-            checklist: Some(clinic_with_secrets()),
+            brief: Some(clinic_with_secrets()),
             ..Default::default()
         });
         let masked = crate::errands::model_dialogue(&state.errands, Some("ck-sealed"), &sealed_call.id, &dialogue);
@@ -8019,7 +8003,7 @@ pub(crate) mod tests {
             task: "診所預約".into(),
             status: crate::errands::ON_CALL.into(),
             attempts: 1,
-            checklist: Some(clinic_with_secrets()),
+            brief: Some(clinic_with_secrets()),
             ..Default::default()
         });
         let masked = crate::errands::model_dialogue(&state.errands, Some("ck-gone"), &gone_call.id, &dialogue);
@@ -8096,10 +8080,6 @@ pub(crate) mod tests {
             call.push_event(crate::errands::ERRAND_EVENT);
             call.write_uplink(&vec![42u8; 3200]);
             let call = state.store.finalize(call, "ended").await;
-            let mut checklist = clinic_with_secrets();
-            if legacy {
-                checklist.seal();
-            }
             state.errands.insert(crate::errands::Errand {
                 id: errand.into(),
                 record_id: call.id.clone(),
@@ -8107,7 +8087,8 @@ pub(crate) mod tests {
                 task: "診所預約".into(),
                 status: if legacy { crate::errands::DONE.into() } else { crate::errands::ON_CALL.into() },
                 attempts: 1,
-                checklist: Some(checklist),
+                brief: Some(clinic_with_secrets()),
+                legacy_private_records: if legacy { vec![call.id.clone()] } else { vec![] },
                 ..Default::default()
             });
             let model_dialogue = if legacy {
@@ -8121,7 +8102,7 @@ pub(crate) mod tests {
                 // The call's end takes its masked copy then: none of the values in it.
                 let copy = crate::errands::model_dialogue(&state.errands, Some(errand), &call.id, dialogue);
                 for secret in ["SYNTH-ADDR-7Q4", "SYNTH-ID-9K2", "1987-03-04", "0900-123-987"] {
-                    if copy.is_empty() || copy.contains(secret) {
+                    if (!deleted && copy.is_empty()) || copy.contains(secret) {
                         copies_leaked.push(format!("{errand}: {secret}"));
                     }
                 }
@@ -8224,7 +8205,7 @@ pub(crate) mod tests {
             task: "診所預約".into(),
             status: crate::errands::ON_CALL.into(),
             attempts: 1,
-            checklist: Some(clinic_with_secrets()),
+            brief: Some(clinic_with_secrets()),
             ..Default::default()
         });
         let said = [
@@ -8283,7 +8264,7 @@ pub(crate) mod tests {
     }
 
     /// #390 fourth review P0-1: an errand cancelled and deleted while its
-    /// call is still on (only the phone number given, or no checklist), and
+    /// call is still on (with or without a private phone number), and
     /// the call the phone dials for an errand before its AI starts: the live
     /// translate sends nothing (409). A call that is not an errand still
     /// goes. On 685a2e2e each errand call answers 200 and its phone number
@@ -8319,15 +8300,13 @@ pub(crate) mod tests {
         };
         let mut answers = Vec::new();
         let mut keep = Vec::new();
-        for (errand, with_checklist) in [("ck-p01-phone", true), ("ck-p01-plain", false)] {
+        for (errand, with_private_phone) in [("ck-p01-phone", true), ("ck-p01-plain", false)] {
             let mut live = state.store.start("pixel-test-p01", "0223456781", 16000, "active").await.unwrap();
             // Its session took the errand's script.
             live.push_event(crate::errands::ERRAND_EVENT);
-            let checklist = with_checklist.then(|| {
-                let spec = crate::errands::checklist::spec(crate::errands::checklist::SpecId { place: "restaurant", action: "book" }).expect("restaurant.book");
-                let mut c = crate::errands::checklist::Checklist::from_spec(&spec);
-                c.item_mut("phone").unwrap().set_owner(val_text("0988-777-666"), "answers");
-                c
+            let brief = with_private_phone.then(|| crate::errands::universal::UniversalBrief {
+                private_refs: vec!["0988-777-666".into()],
+                ..Default::default()
             });
             state.errands.insert(crate::errands::Errand {
                 id: errand.into(),
@@ -8336,7 +8315,7 @@ pub(crate) mod tests {
                 task: "訂位".into(),
                 status: crate::errands::ON_CALL.into(),
                 attempts: 1,
-                checklist,
+                brief,
                 ..Default::default()
             });
             // The owner cancels it on the call, then deletes it: the call is still on.

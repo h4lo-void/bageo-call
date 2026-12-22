@@ -92,8 +92,11 @@ impl Rig {
             name: "Shop".into(),
             task: booking(lang).into(),
             identity: "assistant".into(),
-            place_type: "restaurant".into(),
-            answers: answers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            brief: Some(crate::preflight::universal_brief(
+                booking(lang), None,
+                &crate::settings_store::SimErrandContact { booking_name: OWNER.into(), ..Default::default() },
+                OWNER, &answers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            )),
             ..Default::default()
         };
         let script = build_script(&self.env(), &e, cc).await;
@@ -108,63 +111,25 @@ impl Drop for Rig {
     }
 }
 
-/// The line of `script` that names a detail of the owner's (`code`,
-/// [crate::place_habits::CODES]).
-fn detail_line<'a>(script: &'a str, code: &str) -> Option<&'a str> {
-    let words = crate::place_habits::code_words(code);
-    script.lines().find(|l| l.trim_start().starts_with("- ") && l.contains(words))
-}
-
-/// Problem 1 of the 2.7.1 calls: asked for the name the booking goes under,
-/// the AI asked the restaurant for it, and then for "Mr Liu's full name". The
-/// script names the owner's details as the owner's to give, with the name set;
-/// it carries no list of what the other side asks (the AI read it as its own
-/// list to ask), and no read-back rule that has the other side say the booking
-/// name or the phone number.
 #[tokio::test]
-async fn role_the_owners_name_is_given_never_asked_of_them() {
+async fn the_booking_name_and_given_details_are_public_facts() {
     let rig = Rig::new();
     for (cc, lang) in PLACES {
-        let (s, spoken) = rig.script(cc, lang, &[]).await;
+        let (script, spoken) = rig.script(cc, lang, &[("phone", "0900 000 000"), ("allergy", "sin gluten"), ("note", "window seat")]).await;
         assert!(spoken.code().starts_with(lang), "{cc}: speaks {}", spoken.code());
-        assert!(!s.contains("They usually ask about") && !s.contains("They may also ask about"), "{cc}: their questions listed as ours:\n{s}");
-        let name = detail_line(&s, "name").unwrap_or_else(|| panic!("{cc}: no line for the name it goes under:\n{s}"));
-        assert!(name.contains(OWNER), "{cc}: {name}");
-        assert!(!s.contains("phone number or the name a booking is under"), "{cc}: the read-back has them say the owner's details:\n{s}");
-    }
-}
-
-/// Problem 3: the restaurant asked for the owner's phone number, which the
-/// owner had not given, and the AI said it had none instead of asking the
-/// owner. The script marks it not given and sends it to ask_owner; ask_owner's
-/// own description covers such a detail too (it said "only for what is
-/// theirs to choose"). A number the owner gave is given, not asked.
-#[tokio::test]
-async fn role_a_detail_the_owner_did_not_give_goes_to_ask_owner() {
-    let rig = Rig::new();
-    for (cc, lang) in PLACES {
-        let (s, _) = rig.script(cc, lang, &[]).await;
-        let phone = detail_line(&s, "phone").unwrap_or_else(|| panic!("{cc}: no line for the phone number:\n{s}"));
-        assert!(phone.contains("not given"), "{cc}: {phone}");
-        let rule = s.lines().find(|l| l.contains("not given") && l.contains(ASK_OWNER) && !l.trim_start().starts_with("- "));
-        assert!(rule.is_some(), "{cc}: what to do with a detail not given:\n{s}");
-        let (given, _) = rig.script(cc, lang, &[("phone", "0900 000 000"), ("allergy", "sin gluten"), ("note", "window seat")]).await;
-        let phone = detail_line(&given, "phone").unwrap_or_else(|| panic!("{cc}: {given}"));
-        assert!(phone.contains("0900 000 000") && !phone.contains("not given"), "{cc}: {phone}");
-        // Whatever else the owner added goes on the list as given too.
-        assert!(given.contains("- allergies or foods to avoid: sin gluten") && given.contains("- note: window seat"), "{cc}: {given}");
+        for fact in [OWNER, "0900 000 000", "sin gluten", "window seat"] {
+            assert!(script.contains(fact), "{cc}: {fact}: {script}");
+        }
+        let (without, _) = rig.script(cc, lang, &[]).await;
+        assert!(!without.contains("0900 000 000"), "{cc}: {without}");
     }
     for as_owner in [false, true] {
-        let d = tool_declarations(false, as_owner).to_string();
-        assert!(d.contains("not given"), "ask_owner leaves out the details not given: {d}");
+        let tools = universal_tool_declarations(false, as_owner);
+        assert!(tools.to_string().contains("only they know"), "{tools}");
     }
 }
 
-// ---------------------------------------------------------------- the result
-
-/// A stand-in for the summary service: every request gets `reply` as the
-/// model's answer.
-async fn summary_stand_in(reply: String) -> String {
+pub(super) async fn summary_stand_in(reply: String) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -230,15 +195,15 @@ fn dialogue(lines: &[(&str, &str)]) -> String {
 /// (`confirmed`) and what was still to happen (`pending`).
 fn done_reply(summary: &str, confirmed: &str, pending: &[&str], follow_up: &str) -> Value {
     json!({
-        "outcome": "done",
+        "outcome": if pending.is_empty() { "done" } else { "partial" },
         "summary": summary,
         "details": summary,
-        "follow_up": follow_up,
+        "follow_up": if follow_up.is_empty() { pending.join(" ") } else { follow_up.to_string() },
         "options": [],
         "event": null,
         "unconfirmed": [],
         "pending": pending,
-        "confirmed": confirmed,
+        "confirmed": {"line": 3, "quote": confirmed},
     })
 }
 
@@ -355,38 +320,18 @@ async fn result_a_booking_still_waiting_on_a_call_back_is_not_done() {
         let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.held)]);
         let r = result_of(l.cc, l.lang, &said, done_reply(l.held, l.held, &[l.left], "")).await;
         assert_eq!(r.outcome, "partial", "{}: {r:?}", l.lang);
-        assert!(r.follow_up.contains(l.left), "{}: {r:?}", l.lang);
+        assert!(r.summary.contains(l.held) || r.original_text.contains(l.held), "{}: {r:?}", l.lang);
     }
 }
 
-/// An answer with no `confirmed` field at all (an older or terser summary
-/// model): a booking it calls done stays done, and only a step still left
-/// lowers it to partly done. A field that is there but empty still means the
-/// other side never said so.
+/// A settled result needs evidence from the other side.
 #[tokio::test]
-async fn result_without_the_confirmed_field_keeps_a_done_unless_a_step_is_left() {
+async fn a_done_result_without_confirmation_goes_to_the_owner() {
     for l in &LINES {
         let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.yes)]);
-        let mut reply = done_reply(l.yes, "", &[], "");
+        let mut reply = done_reply(l.yes, l.yes, &[], "");
         reply.as_object_mut().unwrap().remove("confirmed");
         let r = result_of(l.cc, l.lang, &said, reply).await;
-        assert_eq!(r.outcome, "done", "{}: no field: {r:?}", l.lang);
-        let mut reply = done_reply(l.held, "", &[l.left], "");
-        reply.as_object_mut().unwrap().remove("confirmed");
-        let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.held)]);
-        let r = result_of(l.cc, l.lang, &said, reply).await;
-        assert_eq!(r.outcome, "partial", "{}: no field, a step left: {r:?}", l.lang);
-        let said = dialogue(&[("them", "..."), ("ai", l.ask), ("them", l.yes)]);
-        let r = result_of(l.cc, l.lang, &said, done_reply(l.yes, "", &[], "")).await;
-        assert_eq!(r.outcome, "need_owner", "{}: an empty field: {r:?}", l.lang);
+        assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{}: {r:?}", l.lang);
     }
-}
-
-/// Their words in full-width figures (７時, ＯＫ) match the model's quote in
-/// ordinary ones, and the other way round.
-#[test]
-fn a_quote_matches_their_words_in_full_or_half_width() {
-    assert!(super::said_by_them("7時でOK", "はい、７時でＯＫです。"));
-    assert!(super::said_by_them("７：３０", "4人、7:30で大丈夫です"));
-    assert!(!super::said_by_them("8:30", "7:30で大丈夫です"));
 }

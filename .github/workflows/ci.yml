@@ -78,7 +78,6 @@ jobs:
             cp -R crates/agent/data/prompts "$RUNNER_TEMP/vpk-$d/prompts"
             cp -R crates/agent/data/opencc "$RUNNER_TEMP/vpk-$d/opencc"
             cp crates/agent/data/packs/bageo-pack.json.gz crates/agent/data/packs/bageo-locales.json.gz "$RUNNER_TEMP/vpk-$d/data/packs/"
-            cp -R crates/agent/data/errands "$RUNNER_TEMP/vpk-$d/data/errands"
             cp crates/agent/data/packs/bageo-scams.json.gz "$RUNNER_TEMP/vpk-$d/"
             printf '{"format":1,"version":2026120401,"built_at":"2026-12-04T00:00:00Z","source_commit":"0000000000000000000000000000000000000000","langs":{"ja":{"short_text_language":"x"}}}' | gzip -n > "$RUNNER_TEMP/vpk-$d/bageo-prompts.json.gz"
             (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --opencc opencc --data data --scams bageo-scams.json.gz --out bageo-core.vpk)
