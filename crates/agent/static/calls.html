@@ -1772,7 +1772,8 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <select id="f-appointment_mode" data-k="appointment_mode" data-t="text" style="max-width:20rem">
               <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_confirm"></option>
             </select>
-            <div class="help" data-i18n="f_appt_mode_h"></div></div>
+            <div class="help" data-i18n="f_appt_mode_h"></div>
+            <div class="help" id="apptCalOnly" data-i18n="f_appt_cal_only" hidden></div></div>
           <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <div class="bfld"><label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
             <select id="f-appointment_reply" data-k="appointment_reply" data-t="text" style="max-width:20rem">
@@ -6376,6 +6377,8 @@ function populate() {
   relabelSettings(true);
   langPartialSync();
   wlModeHelp();
+  // Only a restored phone backup brings this setting here, where it does nothing.
+  $("apptCalOnly").hidden = S.appointment_calendar !== true;
   updateDirty();
   rejectTextCount();
   refreshRejectWords();

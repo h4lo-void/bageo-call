@@ -288,6 +288,14 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .hr{height:0;margin-block:6px}
 .inline{display:flex;gap:10px;align-items:center}
 .inline input[type=number]{width:6.8rem;flex:0 0 auto}
+/* booking times: hours and minutes, days, from and to */
+.bk-dur{flex-wrap:wrap}
+.inline.bk-dur input[type=number]{width:5rem}
+.bk-days{display:flex;flex-wrap:wrap;column-gap:14px}
+.bk-days label{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer}
+input[type=time]{min-height:46px;padding:11px 14px;border:1px solid transparent;border-radius:12px;background-color:var(--fill);color:var(--text);font:inherit;font-size:16px}
+/* Beer hides time inputs outside its own fields */
+.bk-range input[type=time]{position:static;opacity:1;width:auto;flex:1 1 0;min-width:0;border-color:var(--outline);background-color:transparent}
 .with-btn{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
 .with-btn>input,.with-btn>textarea,.with-btn>.field{flex:1 1 9rem;min-width:0}
 .with-btn>.btn{flex:0 0 auto;min-height:56px}
@@ -1756,16 +1764,107 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <!-- Calendar and bookings (Beer CSS): switches, drop-downs -->
         <div class="beer">
           <div class="bcard">
-            <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld">
-              <label for="f-appointment_mode" data-i18n="f_appt_mode"></label>
+              <label for="f-appointment_mode" data-i18n="f_appt_call_mode"></label>
               <div class="field border suffix">
-                <select id="f-appointment_mode" data-k="appointment_mode" data-t="text">
-                  <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_confirm"></option>
+                <select id="f-appointment_mode" data-k="appointment_mode" data-t="apptmode">
+                  <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_note"></option><option value="calendar" data-i18n="appt_cal"></option>
                 </select>
                 <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
               </div>
-              <div class="help" data-i18n="f_appt_mode_h"></div>
+              <input type="hidden" id="f-appointment_calendar" data-k="appointment_calendar" data-t="apptcal" />
+              <input type="hidden" id="f-appointment_hours" data-k="appointment_hours" data-t="hours" />
+              <div class="help" id="apptNoteHelp" data-i18n="f_appt_note_h" hidden></div>
+            </div>
+            <div id="apptCalMain" hidden>
+              <div class="banner warn" id="apptCalNote" role="status" hidden>
+                <span class="grow" id="apptCalNoteText"></span>
+                <span class="banner-acts"><button type="button" class="link" id="apptCalAllow" data-i18n="m_btn_allow" hidden></button></span>
+              </div>
+              <div class="bfld">
+                <label for="f-appointment_accept" data-i18n="f_appt_accept"></label>
+                <div class="field border suffix">
+                  <select id="f-appointment_accept" data-k="appointment_accept" data-t="text">
+                    <option value="hold" data-i18n="appt_hold"></option><option value="direct" data-i18n="appt_direct"></option><option value="direct_contacts" data-i18n="appt_direct_contacts"></option>
+                  </select>
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                </div>
+                <div class="help" id="apptDirectHelp" data-i18n="f_appt_direct_h" hidden></div>
+              </div>
+              <div class="bfld">
+                <span class="lbl" id="lbl-appt-days" data-i18n="f_appt_days"></span>
+                <div class="bk-days" id="apptDays" role="group" aria-labelledby="lbl-appt-days"></div>
+                <div class="field-err" id="apptDaysErr" role="alert" hidden></div>
+              </div>
+              <div class="bfld">
+                <span class="lbl" id="lbl-appt-hours" data-i18n="f_appt_hours"></span>
+                <div class="inline bk-range" role="group" aria-labelledby="lbl-appt-hours">
+                  <input type="time" id="apptFrom1" data-i18n-aria="f_appt_from" /><span class="muted">–</span><input type="time" id="apptTo1" data-i18n-aria="f_appt_to" />
+                </div>
+                <div class="field-err" id="apptRange1Err" role="alert" hidden></div>
+              </div>
+              <div class="bfld">
+                <span class="lbl" id="lbl-appt-len" data-i18n="f_appt_len"></span>
+                <div class="inline bk-dur" id="f-appointment_minutes" data-k="appointment_minutes" data-t="dur" data-min="5" data-max="480" role="group" aria-labelledby="lbl-appt-len">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
+            </div>
+          </div>
+          <details class="fold more" id="apptMore">
+            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+            <div class="bcard">
+            <div id="apptCalMore" hidden>
+              <label class="bsw"><span><b data-i18n="f_appt_range2"></b></span><span class="switch icon"><input type="checkbox" id="apptRange2On" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptRange2Box" hidden>
+                <div class="inline bk-range" role="group" data-i18n-aria="f_appt_range2">
+                  <input type="time" id="apptFrom2" data-i18n-aria="f_appt_from" /><span class="muted">–</span><input type="time" id="apptTo2" data-i18n-aria="f_appt_to" />
+                </div>
+                <div class="field-err" id="apptRange2Err" role="alert" hidden></div>
+              </div>
+              <label class="bsw"><span><b data-i18n="f_appt_buffer"></b></span><span class="switch icon"><input type="checkbox" id="apptBufferOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptBufferBox" hidden>
+                <div class="inline bk-dur" id="f-appointment_buffer_minutes" data-k="appointment_buffer_minutes" data-t="dur" data-on="apptBufferOn" data-min="1" data-max="120" role="group" data-i18n-aria="f_appt_buffer">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
+              <label class="bsw"><span><b data-i18n="f_appt_notice"></b></span><span class="switch icon"><input type="checkbox" id="apptNoticeOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptNoticeBox" hidden>
+                <div class="inline bk-dur" id="f-appointment_min_notice_minutes" data-k="appointment_min_notice_minutes" data-t="dur" data-on="apptNoticeOn" data-start="120" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_notice">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
+              <div class="bfld" id="apptHoldField">
+                <span class="lbl" id="lbl-appt-hold" data-i18n="f_appt_hold"></span>
+                <div class="inline bk-dur" id="f-appointment_hold_minutes" data-k="appointment_hold_minutes" data-t="dur" data-min="30" data-max="10080" role="group" aria-labelledby="lbl-appt-hold">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
+              <div class="bfld"><label for="f-appointment_horizon_days" data-i18n="f_appt_horizon"></label>
+                <div class="inline"><input type="number" id="f-appointment_horizon_days" data-k="appointment_horizon_days" data-t="int" min="1" max="180" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_days"></span></div></div>
+              <div class="bfld">
+                <span class="lbl" data-i18n="f_appt_calendars"></span>
+                <div class="help" id="apptCalPhone" data-i18n="appt_cal_phone" hidden></div>
+                <div id="apptCalPick" hidden>
+                  <div id="apptCalWriteBox">
+                    <label for="apptCalWrite" data-i18n="f_appt_cal_write"></label>
+                    <div class="field border suffix">
+                      <select id="apptCalWrite"></select>
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                    </div>
+                  </div>
+                  <span class="help" id="lbl-appt-watch" data-i18n="f_appt_cal_watch"></span>
+                  <div class="opts" id="apptCalList" role="group" aria-labelledby="lbl-appt-watch"></div>
+                </div>
+              </div>
             </div>
             <div id="apptReplyBox">
               <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
@@ -1780,7 +1879,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
-          </div>
+            <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -3432,6 +3533,7 @@ function showTab(name, sub) {
     document.querySelectorAll("#setForm .spage").forEach((sp) => { sp.hidden = sp.dataset.sp !== settingsSub; });
     if (settingsSub === "data") { bkLoad(); pkLoad(); renderAppIcons(); }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
+    if (settingsSub === "phone") apptCalRefresh();
   }
 
   if (view === "contacts") loadContacts();
@@ -6931,6 +7033,7 @@ async function savePatch(patch, quietToast) {
 }
 
 function isNumberInputValid(el) {
+  if (el.dataset.t === "dur" || el.dataset.t === "hours") return !apptProblem(el);
   if (el.type !== "number") return true;
   if (el.value.trim() === "") return false;
   const v = Number(el.value), lo = Number(el.min), hi = Number(el.max);
@@ -6944,6 +7047,15 @@ function markNumberField(el) {
   return bad;
 }
 function showRangeError(el, focus) {
+  if (el.dataset.t === "dur" || el.dataset.t === "hours") {
+    const p = apptShowProblem(el);
+    if (!p) return;
+    toast(p.text, true);
+    if (!focus) return;
+    if ($("apptMore").contains(p.at)) $("apptMore").open = true;
+    try { p.at.scrollIntoView({ block: "center" }); p.at.focus({ preventScroll: true }); } catch (_) {}
+    return;
+  }
   const lab = el.id ? form.querySelector(`label[for="${el.id}"]`) : null;
   const label = (lab && lab.textContent.trim()) || "";
   toast(t("range_err", { label, lo: el.min, hi: el.max }), true);
@@ -6955,7 +7067,10 @@ const onShownSubpage = (el) => { const sp = el.closest(".spage"); return !settin
 function queueFieldAutoSave(el, immediate) {
   if (populating || !S || !el || !el.dataset.k || el.dataset.t === "secret") return;
   const k = el.dataset.k;
-  if (markNumberField(el)) { showRangeError(el, false); return; }
+  // Booking times say what is wrong under the field.
+  if (el.dataset.t === "dur" || el.dataset.t === "hours") {
+    if (apptShowProblem(el)) return;
+  } else if (markNumberField(el)) { showRangeError(el, false); return; }
   // A number to pass calls to is saved only when it is one (or cleared).
   if (k === "whitelist_forward_number") {
     showFwdError(false);
@@ -8649,6 +8764,219 @@ async function refreshRejectWords(retry = false) {
 }
 $("rejectWordsRetry").addEventListener("click", () => refreshRejectWords(true));
 
+// ---------------------------------------------------------------- Bookings: times and the phone calendar
+// The second range and the optional times have switches of their own; a time is typed as
+// hours and minutes and saved in minutes. A value that cannot be saved is left as typed.
+let apptHoursEdited = false;
+const apptBridge = () => (window.BageoAndroid && typeof window.BageoAndroid.getCalendarStateJson === "function" ? window.BageoAndroid : null);
+
+function apptDays() {
+  const box = $("apptDays");
+  const picked = new Set(Array.from(box.querySelectorAll("input:checked")).map((i) => i.value));
+  let first = 1;
+  try {
+    const l = new Intl.Locale(loc());
+    first = (l.getWeekInfo ? l.getWeekInfo() : l.weekInfo).firstDay || 1;
+  } catch (_) {}
+  const name = new Intl.DateTimeFormat(loc(), { weekday: "short", timeZone: "UTC" });
+  clear(box);
+  for (let i = 0; i < 7; i++) {
+    const d = ((first - 1 + i) % 7) + 1;
+    // 1 January 2024 was a Monday.
+    box.append(h("label", {}, h("input", { type: "checkbox", class: "ck", value: String(d), checked: picked.has(String(d)) }),
+      h("span", { text: name.format(new Date(Date.UTC(2024, 0, d))) })));
+  }
+}
+function apptRelabel() {
+  apptDays();
+  for (const el of form.querySelectorAll('[data-t="dur"],[data-t="hours"]')) {
+    if (el.getAttribute("aria-invalid")) apptShowProblem(el);
+  }
+  apptCalRefresh();
+}
+
+function apptFillHours(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  apptDays();
+  const days = String((list[0] && list[0].days) || "");
+  $("apptDays").querySelectorAll("input").forEach((i) => { i.checked = days.includes(i.value); });
+  for (const n of [1, 2]) {
+    const r = list[n - 1] || {};
+    $("apptFrom" + n).value = r.from || "";
+    $("apptTo" + n).value = r.to || "";
+  }
+  $("apptRange2On").checked = list.length > 1;
+  apptHoursEdited = false;
+  apptClearProblem($("f-appointment_hours"));
+}
+// End of day is written "00:00" in `to`.
+const apptRangeOk = (from, to) => !!from && !!to && (to === "00:00" || to > from);
+function apptHoursProblem() {
+  if (!$("apptDays").querySelector("input:checked")) return { box: $("apptDaysErr"), at: $("apptDays").querySelector("input"), text: t("appt_err_days") };
+  for (const n of $("apptRange2On").checked ? [1, 2] : [1]) {
+    const from = $("apptFrom" + n), to = $("apptTo" + n);
+    if (!apptRangeOk(from.value, to.value)) return { box: $(`apptRange${n}Err`), at: from.value ? to : from, text: t("appt_err_hours") };
+  }
+  return null;
+}
+function apptHoursValue() {
+  // Untouched rows stay as Bageo has them (the page shows only the first two).
+  if (!apptHoursEdited) return (S && S.appointment_hours) || null;
+  if (apptHoursProblem()) return null;
+  const days = Array.from($("apptDays").querySelectorAll("input:checked")).map((i) => i.value).sort().join("");
+  return ($("apptRange2On").checked ? [1, 2] : [1]).map((n) => ({ days, from: $("apptFrom" + n).value, to: $("apptTo" + n).value }));
+}
+
+const apptDurInputs = (el) => [el.querySelector(".bk-h"), el.querySelector(".bk-m")];
+function apptSetDur(el, minutes) {
+  const [hh, mm] = apptDurInputs(el);
+  hh.value = minutes > 0 ? String(Math.floor(minutes / 60)) : "";
+  mm.value = minutes > 0 ? String(minutes % 60) : "";
+}
+function apptFillDur(el, v) {
+  const n = Number(v) || 0;
+  if (el.dataset.on) $(el.dataset.on).checked = n > 0;
+  apptSetDur(el, n > 0 ? n : Number(el.dataset.start) || 0);
+  apptClearProblem(el);
+}
+// The minutes typed, or null when they are not a time in range.
+function apptTyped(el) {
+  const inputs = apptDurInputs(el);
+  if (inputs.every((i) => i.value === "") || inputs.some((i) => (i.validity && i.validity.badInput) || !/^\d*$/.test(i.value))) return null;
+  const n = Number(inputs[0].value) * 60 + Number(inputs[1].value);
+  return n >= Number(el.dataset.min) && n <= Number(el.dataset.max) ? n : null;
+}
+const apptDurValue = (el) => (el.dataset.on && !$(el.dataset.on).checked ? 0 : apptTyped(el));
+function apptDurText(minutes) {
+  const unit = (n, u) => new Intl.NumberFormat(loc(), { style: "unit", unit: u, unitDisplay: "long" }).format(n);
+  const hh = Math.floor(minutes / 60), mm = minutes % 60;
+  return [hh ? unit(hh, "hour") : "", mm || !hh ? unit(mm, "minute") : ""].filter(Boolean).join(" ");
+}
+
+// What keeps a booking time from being saved: { box (where it is said), at, text } or null.
+// Nothing while the calendar settings are not shown.
+function apptProblem(el) {
+  if ($("f-appointment_mode").value !== "calendar") return null;
+  if (el.dataset.t === "hours") return apptHoursEdited ? apptHoursProblem() : null;
+  if (apptDurValue(el) !== null) return null;
+  return {
+    box: el.parentElement.querySelector(".field-err"),
+    at: apptDurInputs(el)[0],
+    text: t("appt_range_dur", { min: apptDurText(Number(el.dataset.min)), max: apptDurText(Number(el.dataset.max)) }),
+  };
+}
+function apptClearProblem(el) {
+  el.removeAttribute("aria-invalid");
+  const boxes = el.dataset.t === "hours" ? [$("apptDaysErr"), $("apptRange1Err"), $("apptRange2Err")] : [el.parentElement.querySelector(".field-err")];
+  for (const box of boxes) box.hidden = true;
+  const inputs = el.dataset.t === "hours" ? ["apptFrom1", "apptTo1", "apptFrom2", "apptTo2"].map($) : apptDurInputs(el);
+  for (const i of inputs) i.removeAttribute("aria-invalid");
+}
+function apptShowProblem(el) {
+  apptClearProblem(el);
+  const p = apptProblem(el);
+  if (!p) return null;
+  el.setAttribute("aria-invalid", "true");
+  p.at.setAttribute("aria-invalid", "true");
+  p.box.textContent = p.text;
+  p.box.hidden = false;
+  return p;
+}
+
+function apptCalValue() {
+  const mode = $("f-appointment_mode").value;
+  return mode === "calendar" || (mode === "off" && !!S && S.appointment_mode === "off" && !!S.appointment_calendar);
+}
+const apptNative = (call) => {
+  try { return JSON.parse(call() || "null"); } catch (_) { return null; }
+};
+// Calendar names come from the phone: they only ever go in as text.
+function apptCalRefresh() {
+  const bridge = apptBridge();
+  const note = (key, allow) => {
+    $("apptCalNote").hidden = !key;
+    if (key) $("apptCalNoteText").textContent = t(key);
+    $("apptCalAllow").hidden = !allow;
+  };
+  $("apptCalPhone").hidden = !!bridge;
+  $("apptCalPick").hidden = true;
+  if (!bridge) { note("appt_cal_phone"); return; }
+  const state = apptNative(() => bridge.getCalendarStateJson()) || {};
+  if (!state.read) { note("appt_cal_need", true); return; }
+  const list = apptNative(() => bridge.getCalendarsJson());
+  if (!list || !list.ok || !Array.isArray(list.calendars)) { note("appt_cal_err"); return; }
+  const cals = list.calendars;
+  if (list.write_missing) { note("appt_cal_gone"); $("apptMore").open = true; }
+  else if (!cals.some((c) => c.watched)) note("appt_cal_none");
+  else if (!state.write || !list.write_id) note("appt_cal_readonly", !state.write);
+  else note("");
+
+  const label = (c) => (c.account ? `${c.name} (\u2068${c.account}\u2069)` : String(c.name || ""));
+  const writable = state.write ? cals.filter((c) => c.writable) : [];
+  const sel = clear($("apptCalWrite"));
+  if (!list.write_id) sel.append(h("option", { value: "", text: "–" }));
+  for (const c of writable) sel.append(h("option", { value: c.id, text: label(c) }));
+  sel.value = list.write_id || "";
+  $("apptCalWriteBox").hidden = !writable.length;
+  const host = clear($("apptCalList"));
+  for (const c of cals) {
+    host.append(h("label", { class: "opt" },
+      h("input", { type: "checkbox", class: "ck", value: c.id, checked: !!c.watched, disabled: !!c.write || !c.shown }),
+      h("span", {}, h("b", { dir: "auto", text: label(c) }))));
+  }
+  $("apptCalPick").hidden = !cals.length;
+}
+window.__onBageoCalendarPermission = () => apptCalRefresh();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && settingsSub === "phone") apptCalRefresh();
+});
+$("apptCalAllow").addEventListener("click", () => { const b = apptBridge(); if (b) b.requestCalendarPermission(); });
+$("apptCalWrite").addEventListener("change", () => {
+  const b = apptBridge();
+  if (!b) return;
+  if (!b.setWriteCalendar($("apptCalWrite").value)) toast(t("appt_cal_err"), true);
+  apptCalRefresh();
+});
+$("apptCalList").addEventListener("change", () => {
+  const b = apptBridge();
+  if (!b) return;
+  // The calendar written to is always looked at; a hidden one cannot be.
+  const off = Array.from($("apptCalList").querySelectorAll("input:not(:checked):not(:disabled)")).map((i) => i.value);
+  if (!b.setExcludedCalendars(JSON.stringify(off))) toast(t("appt_cal_err"), true);
+  apptCalRefresh();
+});
+// Runs before the form's own change handler, so both settings go in one save.
+$("f-appointment_mode").addEventListener("change", () => {
+  if (populating) return;
+  queueFieldAutoSave($("f-appointment_calendar"), false);
+  if ($("f-appointment_mode").value !== "calendar") return;
+  const b = apptBridge();
+  const state = b ? apptNative(() => b.getCalendarStateJson()) || {} : null;
+  if (state && !(state.read && state.write)) b.requestCalendarPermission();
+  apptCalRefresh();
+});
+function apptHoursChanged() {
+  apptHoursEdited = true;
+  syncDynamicSettingsUi();
+  queueFieldAutoSave($("f-appointment_hours"), true);
+}
+for (const id of ["apptDays", "apptFrom1", "apptTo1", "apptFrom2", "apptTo2"]) $(id).addEventListener("change", apptHoursChanged);
+// A range or a time just switched on with nothing to start from waits until it is filled in.
+$("apptRange2On").addEventListener("change", () => {
+  if ($("apptRange2On").checked && !$("apptFrom2").value && !$("apptTo2").value) {
+    apptHoursEdited = true;
+    return;
+  }
+  apptHoursChanged();
+});
+for (const el of form.querySelectorAll('[data-t="dur"][data-on]')) {
+  $(el.dataset.on).addEventListener("change", () => {
+    apptClearProblem(el);
+    syncDynamicSettingsUi();
+    if (!$(el.dataset.on).checked || apptTyped(el) !== null) queueFieldAutoSave(el, true);
+  });
+}
+
 // Populate & Wire Settings Form
 let promptDraft = { assistant: "", persona: "" };
 let promptStyleShown = "assistant";
@@ -8670,6 +8998,10 @@ function curValue(el) {
       return abCleanList(abChipVals(el).concat(inp && inp.value.trim() ? [inp.value] : []));
     }
     case "multi": return Array.from(el.querySelectorAll("input:checked")).map((i) => i.value);
+    case "apptmode": return el.value === "off" ? "off" : "confirm";
+    case "apptcal": return apptCalValue();
+    case "hours": return apptHoursValue();
+    case "dur": return apptDurValue(el);
     default: return el.value.trim() || defaultShown(el);
   }
 }
@@ -8865,6 +9197,16 @@ function syncDynamicSettingsUi() {
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
   // How the caller hears back only matters when bookings are on.
   $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
+  const apptMode = $("f-appointment_mode").value, apptCal = apptMode === "calendar";
+  const apptAccept = $("f-appointment_accept").value;
+  $("apptNoteHelp").hidden = apptMode !== "confirm";
+  $("apptCalMain").hidden = !apptCal;
+  $("apptCalMore").hidden = !apptCal;
+  $("apptDirectHelp").hidden = apptAccept === "hold";
+  $("apptHoldField").hidden = apptAccept === "direct";
+  $("apptRange2Box").hidden = !$("apptRange2On").checked;
+  $("apptBufferBox").hidden = !$("apptBufferOn").checked;
+  $("apptNoticeBox").hidden = !$("apptNoticeOn").checked;
   ambPvSync();
   // The longest chat only means something while "Keep them talking" is on.
   const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;
@@ -8872,7 +9214,7 @@ function syncDynamicSettingsUi() {
   $("f-persona_stall_max_min").closest(".bfld").style.opacity = stallOn ? "" : ".5";
   // Texting off: only the AI call-back is left, so the choice between text and call goes away.
   const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
-  $("apptReplyField").hidden = !apptSms;
+  $("apptReplyField").hidden = !apptSms || (apptCal && apptAccept === "direct");
   $("apptReplyHelp").hidden = $("f-appointment_reply").value !== "auto";
   renderImportant();
   tsRender(false);
@@ -8915,7 +9257,7 @@ function renderSetMenuSummaries() {
   const nsum = typeof window.__nsetSummary === "function" ? window.__nsetSummary() : "";
   $("subNotify").textContent = nsum || (S.call_notify === false ? t("off") : names.join(t("list_sep")));
 
-  $("subPhone").textContent = t(S.appointment_mode === "confirm" ? "appt_confirm" : "appt_off");
+  $("subPhone").textContent = t(S.appointment_mode !== "confirm" ? "appt_off" : S.appointment_calendar ? "appt_cal" : "appt_note");
 
   const tm = document.documentElement.dataset.themeMode || "auto";
   const tmLabel = t(tm === "dark" ? "theme_dark" : tm === "light" ? "theme_light" : "m_theme_auto");
@@ -8948,6 +9290,10 @@ function populate() {
           el.querySelectorAll("input").forEach((i) => { i.checked = vals.includes(i.value); });
           break;
         }
+        case "apptmode": el.value = v !== "confirm" ? "off" : S.appointment_calendar ? "calendar" : "confirm"; break;
+        case "apptcal": break;
+        case "hours": apptFillHours(v); break;
+        case "dur": apptFillDur(el, v); break;
         default: el.value = v == null || (defaultShown(el) && String(v).trim() === defaultShown(el)) ? "" : String(v);
       }
     }
@@ -8967,6 +9313,7 @@ function populate() {
     renderHomeCountry();
     renderAboutHints();
     syncDynamicSettingsUi();
+    apptCalRefresh();
     renderSetup();
     renderHero();
     renderErrandForm();
@@ -8992,6 +9339,7 @@ function relabelSettings() {
   pkRender();
   lpRender();
   renderRejectWords();
+  apptRelabel();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
   renderSetup();

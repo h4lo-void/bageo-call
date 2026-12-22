@@ -9466,5 +9466,173 @@
     "where": "Result reason, never the raw code. English: Backup followed",
     "who": "the owner",
     "placeholders": []
+  },
+  "f_appt_call_mode": {
+    "where": "a label or sentence in the console. English: Booking calls",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_note": {
+    "where": "a label or sentence in the console. English: Take a note and ask me",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal": {
+    "where": "a label or sentence in the console. English: Check phone calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_note_h": {
+    "where": "a label or sentence in the console. English: Decide under “To do” on the Calls page or in the notification.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_accept": {
+    "where": "a label or sentence in the console. English: When free",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_hold": {
+    "where": "a label or sentence in the console. English: Hold until I accept",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_direct": {
+    "where": "a label or sentence in the console. English: Book right away",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_direct_contacts": {
+    "where": "a label or sentence in the console. English: Book contacts right away",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_direct_h": {
+    "where": "a label or sentence in the console. English: Adds it to your calendar and tells you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_days": {
+    "where": "a label or sentence in the console. English: Days",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_hours": {
+    "where": "a label or sentence in the console. English: Hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_from": {
+    "where": "a label or sentence in the console. English: From",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_to": {
+    "where": "a label or sentence in the console. English: To",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_len": {
+    "where": "a label or sentence in the console. English: Length",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_range2": {
+    "where": "a label or sentence in the console. English: Second time range",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_buffer": {
+    "where": "a label or sentence in the console. English: Gap between",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_notice": {
+    "where": "a label or sentence in the console. English: Earliest notice",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_hold": {
+    "where": "a label or sentence in the console. English: Hold for",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_horizon": {
+    "where": "a label or sentence in the console. English: Book up to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_calendars": {
+    "where": "a label or sentence in the console. English: Calendars",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_write": {
+    "where": "a label or sentence in the console. English: Add bookings to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_watch": {
+    "where": "a label or sentence in the console. English: Check these",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "unit_hours": {
+    "where": "a label or sentence in the console. English: hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_range_dur": {
+    "where": "a label or sentence in the console. English: Enter {min} to {max}",
+    "who": "the owner",
+    "placeholders": [
+      "{min}",
+      "{max}"
+    ]
+  },
+  "appt_err_days": {
+    "where": "a label or sentence in the console. English: Pick at least one day",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_err_hours": {
+    "where": "a label or sentence in the console. English: End must be after start",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_need": {
+    "where": "a label or sentence in the console. English: Allow calendar access to check times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_readonly": {
+    "where": "a label or sentence in the console. English: Read only: bookings are not added",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_none": {
+    "where": "a label or sentence in the console. English: No calendar to check. Show one in your calendar app",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_gone": {
+    "where": "a label or sentence in the console. English: The chosen calendar is gone. Pick another",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_err": {
+    "where": "a label or sentence in the console. English: Couldn't read the calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_phone": {
+    "where": "a label or sentence in the console. English: Set this on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_only": {
+    "where": "a label or sentence in the console. English: Calendar checking works only in the standalone phone app",
+    "who": "the owner",
+    "placeholders": []
   }
 }
