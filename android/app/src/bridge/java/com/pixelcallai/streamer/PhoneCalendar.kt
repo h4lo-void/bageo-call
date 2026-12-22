@@ -9,7 +9,9 @@ import org.json.JSONObject
 /** No-op stub for the `bridge` flavor: no calendar there, and no capability reported. */
 @Suppress("UNUSED_PARAMETER")
 object PhoneCalendar {
-    fun capability(ctx: Context): String? = null
+    fun report(ctx: Context): String? = null
+
+    fun refresh(ctx: Context, changed: () -> Unit) {}
 
     fun handle(ctx: Context, obj: JSONObject, reply: (JSONObject) -> Unit) {}
 
