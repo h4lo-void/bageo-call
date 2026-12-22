@@ -86,6 +86,7 @@ mod pack_update;
 mod packs_store;
 mod locales_store;
 mod pair_v2;
+mod phone_calendar;
 mod phone_link;
 mod emergency_pause;
 mod phone_region;
@@ -3452,6 +3453,10 @@ async fn handle_control_idle_ws(
                     "send_sms_delivered" => {
                         state.control.handle_sms_delivered(&parsed).await;
                     }
+                    // Answer to `calendar_request` (the phone's own calendar).
+                    "calendar_result" => {
+                        state.control.handle_calendar_result(&serial, &parsed).await;
+                    }
                     // Incoming SMS pushed natively by the phone app (standalone or connected).
                     "incoming_sms" => {
                         let ack = embedded::handle_incoming_sms(&state, &serial, &parsed).await;
@@ -3491,6 +3496,7 @@ async fn handle_control_idle_ws(
                             }
                         }
                         sync_normal_mode(&state, &serial).await;
+                        state.control.set_calendar(&serial, phone_calendar::Capability::from_msg(&parsed)).await;
                         errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
                     }
                     // Answer to a web console mode switch (`set_mode`).
@@ -4085,6 +4091,11 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                             parsed.get("supports_sms").and_then(Value::as_bool)
                                                 == Some(true),
                                         )
+                                        .await;
+                                    // Newer apps read and write the phone's calendar.
+                                    state
+                                        .control
+                                        .set_calendar(&serial, phone_calendar::Capability::from_msg(&parsed))
                                         .await;
                                     // Newer apps can refuse a ringing call (blocked numbers).
                                     state

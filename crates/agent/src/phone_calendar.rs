@@ -1,0 +1,632 @@
+//! The phone's own calendar over its control connection: `calendar_request`
+//! out, `calendar_result` back. This is the protocol (types, requests, reply
+//! parsing) and [`CalendarPort`]; [`crate::callback::ControlRegistry`] carries
+//! it, only to phones whose hello or status says `calendar`.
+//!
+//! Times are the phone's local time, `YYYY-MM-DDTHH:MM`; event ids `dev:<number>`.
+//! A reply that does not read as its op's answer is refused whole: a calendar
+//! that could not be read must never look like a free one.
+
+use std::future::Future;
+use std::time::Duration;
+
+use chrono::NaiveDateTime;
+use serde_json::{json, Value};
+
+/// How long `busy` and `status` wait for the phone.
+pub const QUERY_WAIT: Duration = Duration::from_secs(3);
+/// How long `book`, `move` and `cancel` wait for the phone.
+pub const WRITE_WAIT: Duration = Duration::from_secs(5);
+/// A `busy` answer from a phone whose clock is further off than this is not used.
+const CLOCK_SKEW_MAX_MINUTES: i64 = 10;
+/// Merged busy spans one answer may hold.
+const BUSY_MAX: usize = 2000;
+/// Events one `status` request may ask about.
+pub const STATUS_MAX: usize = 100;
+const STAMP: &str = "%Y-%m-%dT%H:%M";
+
+/// What the phone's app may do with its calendar (`calendar` in hello and status).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    ReadWrite,
+    ReadOnly,
+    /// The app knows the requests but has no permission.
+    NoAccess,
+}
+
+impl Capability {
+    /// None = the message does not say (or says something unknown): not supported.
+    pub fn from_msg(msg: &Value) -> Option<Self> {
+        match msg.get("calendar")?.as_str()? {
+            "rw" => Some(Self::ReadWrite),
+            "r" => Some(Self::ReadOnly),
+            "none" => Some(Self::NoAccess),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarError {
+    NoPermission,
+    ReadOnly,
+    NoCalendar,
+    Locked,
+    ProviderError,
+    Taken,
+    Gone,
+    Changed,
+    BadTime,
+    Unverified,
+    BadRequest,
+    /// No control connection from that phone (or it dropped before answering).
+    Offline,
+    /// The app did not say `calendar`, or its connection skipped the link check.
+    Unsupported,
+    /// No answer in time; a write may still happen ([`LateWrite`]).
+    Timeout,
+}
+
+impl CalendarError {
+    /// A phone's `error` code; one not known reads as `provider_error`.
+    fn from_phone(code: &str) -> Self {
+        match code {
+            "no_permission" => Self::NoPermission,
+            "read_only" => Self::ReadOnly,
+            "no_calendar" => Self::NoCalendar,
+            "locked" => Self::Locked,
+            "taken" => Self::Taken,
+            "gone" => Self::Gone,
+            "changed" => Self::Changed,
+            "bad_time" => Self::BadTime,
+            "unverified" => Self::Unverified,
+            "bad_request" => Self::BadRequest,
+            _ => Self::ProviderError,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoPermission => "no_permission",
+            Self::ReadOnly => "read_only",
+            Self::NoCalendar => "no_calendar",
+            Self::Locked => "locked",
+            Self::ProviderError => "provider_error",
+            Self::Taken => "taken",
+            Self::Gone => "gone",
+            Self::Changed => "changed",
+            Self::BadTime => "bad_time",
+            Self::Unverified => "unverified",
+            Self::BadRequest => "bad_request",
+            Self::Offline => "offline",
+            Self::Unsupported => "unsupported",
+            Self::Timeout => "timeout",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Busy {
+    pub busy: Vec<Span>,
+    pub now: NaiveDateTime,
+    pub zone: String,
+}
+
+/// A `book` or `move` the phone wrote and read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub event_id: String,
+    pub now: NaiveDateTime,
+    pub zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookRequest {
+    pub tag: String,
+    pub span: Span,
+    /// Minutes kept free before and after.
+    pub buffer: u32,
+    pub force: bool,
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveRequest {
+    pub tag: String,
+    pub event_id: String,
+    pub old: Span,
+    pub new: Span,
+    pub buffer: u32,
+    pub force: bool,
+}
+
+/// One event of ours, as we last wrote it: what `cancel` removes and `status` asks about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRef {
+    pub tag: String,
+    pub event_id: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventState {
+    Same,
+    /// Now at this time.
+    Moved(Span),
+    Deleted,
+    /// Unreadable or not marked as ours: never to be taken as deleted.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventStatus {
+    pub tag: String,
+    pub event_id: String,
+    pub state: EventState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Busy,
+    Book,
+    Move,
+    Cancel,
+    Status,
+}
+
+impl Op {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::Book => "book",
+            Self::Move => "move",
+            Self::Cancel => "cancel",
+            Self::Status => "status",
+        }
+    }
+
+    pub fn wait(self) -> Duration {
+        match self {
+            Self::Busy | Self::Status => QUERY_WAIT,
+            Self::Book | Self::Move | Self::Cancel => WRITE_WAIT,
+        }
+    }
+}
+
+/// A `book`, `move` or `cancel` answer nobody was waiting for any more (after
+/// the wait ended or the connection dropped): see
+/// [`crate::callback::ControlRegistry::next_late_calendar_write`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LateWrite {
+    pub serial: String,
+    pub op: Op,
+    pub tag: String,
+    /// The event written (`book`, `move`) or named in the request.
+    pub event_id: Option<String>,
+    /// The time the request was for.
+    pub span: Span,
+    pub result: Result<(), CalendarError>,
+}
+
+pub trait CalendarPort {
+    fn busy(
+        &self,
+        serial: &str,
+        range: Span,
+        exclude: Option<&str>,
+    ) -> impl Future<Output = Result<Busy, CalendarError>> + Send;
+    fn book(&self, serial: &str, req: &BookRequest) -> impl Future<Output = Result<Written, CalendarError>> + Send;
+    fn move_event(&self, serial: &str, req: &MoveRequest) -> impl Future<Output = Result<Written, CalendarError>> + Send;
+    fn cancel(&self, serial: &str, event: &EventRef) -> impl Future<Output = Result<(), CalendarError>> + Send;
+    /// One answer for each of `events`, in their order.
+    fn status(
+        &self,
+        serial: &str,
+        events: &[EventRef],
+    ) -> impl Future<Output = Result<Vec<EventStatus>, CalendarError>> + Send;
+}
+
+fn stamp(t: NaiveDateTime) -> String {
+    t.format(STAMP).to_string()
+}
+
+fn event_id_ok(id: &str) -> bool {
+    id.strip_prefix("dev:")
+        .is_some_and(|n| (1..=19).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn span_ok(s: Span) -> bool {
+    s.end > s.start
+}
+
+fn event_ok(e: &EventRef) -> bool {
+    !e.tag.is_empty() && event_id_ok(&e.event_id) && span_ok(e.span)
+}
+
+fn request(op: Op, mut body: Value) -> Value {
+    body["type"] = json!("calendar_request");
+    body["op"] = json!(op.as_str());
+    body
+}
+
+/// The requests, without their `id`; `bad_request` for one that must not be sent.
+pub fn busy_request(range: Span, exclude: Option<&str>) -> Result<Value, CalendarError> {
+    if !span_ok(range) || exclude.is_some_and(|id| !event_id_ok(id)) {
+        return Err(CalendarError::BadRequest);
+    }
+    let mut body = json!({ "from": stamp(range.start), "to": stamp(range.end) });
+    if let Some(id) = exclude {
+        body["exclude"] = json!(id);
+    }
+    Ok(request(Op::Busy, body))
+}
+
+pub fn book_request(r: &BookRequest) -> Result<Value, CalendarError> {
+    if r.tag.is_empty() || !span_ok(r.span) {
+        return Err(CalendarError::BadRequest);
+    }
+    Ok(request(
+        Op::Book,
+        json!({
+            "tag": r.tag, "start": stamp(r.span.start), "end": stamp(r.span.end),
+            "buffer": r.buffer, "force": r.force, "title": r.title, "description": r.description,
+        }),
+    ))
+}
+
+pub fn move_request(r: &MoveRequest) -> Result<Value, CalendarError> {
+    if r.tag.is_empty() || !event_id_ok(&r.event_id) || !span_ok(r.old) || !span_ok(r.new) {
+        return Err(CalendarError::BadRequest);
+    }
+    Ok(request(
+        Op::Move,
+        json!({
+            "tag": r.tag, "event_id": r.event_id,
+            "old_start": stamp(r.old.start), "old_end": stamp(r.old.end),
+            "start": stamp(r.new.start), "end": stamp(r.new.end),
+            "buffer": r.buffer, "force": r.force,
+        }),
+    ))
+}
+
+pub fn cancel_request(e: &EventRef) -> Result<Value, CalendarError> {
+    if !event_ok(e) {
+        return Err(CalendarError::BadRequest);
+    }
+    Ok(request(
+        Op::Cancel,
+        json!({ "tag": e.tag, "event_id": e.event_id, "start": stamp(e.span.start), "end": stamp(e.span.end) }),
+    ))
+}
+
+pub fn status_request(events: &[EventRef]) -> Result<Value, CalendarError> {
+    if events.is_empty() || events.len() > STATUS_MAX || !events.iter().all(event_ok) {
+        return Err(CalendarError::BadRequest);
+    }
+    let items: Vec<Value> = events
+        .iter()
+        .map(|e| json!({ "tag": e.tag, "event_id": e.event_id, "start": stamp(e.span.start), "end": stamp(e.span.end) }))
+        .collect();
+    Ok(request(Op::Status, json!({ "items": items })))
+}
+
+/// What an `ok` answer carried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Busy(Busy),
+    Written(Written),
+    Cancelled,
+    Status(Vec<EventStatus>),
+}
+
+/// The answer lacks a field, has a bad time or holds too much.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Malformed;
+
+fn time(v: Option<&Value>) -> Option<NaiveDateTime> {
+    let s = v?.as_str()?;
+    let t = NaiveDateTime::parse_from_str(s, STAMP).ok()?;
+    (stamp(t) == s).then_some(t)
+}
+
+fn span(start: Option<&Value>, end: Option<&Value>) -> Option<Span> {
+    let s = Span { start: time(start)?, end: time(end)? };
+    span_ok(s).then_some(s)
+}
+
+fn now_and_zone(msg: &Value) -> Option<(NaiveDateTime, String)> {
+    let zone = msg.get("zone")?.as_str()?;
+    if zone.is_empty() || zone.len() > 64 {
+        return None;
+    }
+    Some((time(msg.get("now"))?, zone.to_string()))
+}
+
+fn ok_reply(op: Op, msg: &Value) -> Option<Reply> {
+    Some(match op {
+        Op::Busy => {
+            let list = msg.get("busy")?.as_array()?;
+            if list.len() > BUSY_MAX {
+                return None;
+            }
+            let busy = list
+                .iter()
+                .map(|pair| match pair.as_array()?.as_slice() {
+                    [start, end] => span(Some(start), Some(end)),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let (now, zone) = now_and_zone(msg)?;
+            Reply::Busy(Busy { busy, now, zone })
+        }
+        Op::Book | Op::Move => {
+            let event_id = msg.get("event_id")?.as_str().filter(|id| event_id_ok(id))?.to_string();
+            let (now, zone) = now_and_zone(msg)?;
+            Reply::Written(Written { event_id, now, zone })
+        }
+        Op::Cancel => Reply::Cancelled,
+        Op::Status => {
+            let list = msg.get("items")?.as_array()?;
+            if list.len() > STATUS_MAX {
+                return None;
+            }
+            let items = list
+                .iter()
+                .map(|item| {
+                    let state = match item.get("state")?.as_str()? {
+                        "same" => {
+                            span(item.get("start"), item.get("end"))?;
+                            EventState::Same
+                        }
+                        "moved" => EventState::Moved(span(item.get("start"), item.get("end"))?),
+                        "deleted" => EventState::Deleted,
+                        "unknown" => EventState::Unknown,
+                        _ => return None,
+                    };
+                    Some(EventStatus {
+                        tag: item.get("tag")?.as_str()?.to_string(),
+                        event_id: item.get("event_id")?.as_str()?.to_string(),
+                        state,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Reply::Status(items)
+        }
+    })
+}
+
+/// A `calendar_result` to a request of `op`.
+pub fn parse_reply(op: Op, msg: &Value) -> Result<Result<Reply, CalendarError>, Malformed> {
+    match msg.get("ok").and_then(Value::as_bool) {
+        Some(true) => ok_reply(op, msg).map(Ok).ok_or(Malformed),
+        Some(false) => {
+            let code = msg.get("error").and_then(Value::as_str).ok_or(Malformed)?;
+            Ok(Err(CalendarError::from_phone(code)))
+        }
+        None => Err(Malformed),
+    }
+}
+
+/// `busy` as long as the phone's clock agrees with ours (`local_now`): a
+/// phone set to another time zone would read as free at the wrong hours.
+pub fn check_clock(busy: Busy, local_now: NaiveDateTime) -> Result<Busy, CalendarError> {
+    let off = busy.now.signed_duration_since(local_now).abs();
+    if off > chrono::Duration::minutes(CLOCK_SKEW_MAX_MINUTES) {
+        return Err(CalendarError::ProviderError);
+    }
+    Ok(busy)
+}
+
+/// The answers for `events`, in their order; refused unless each has exactly one.
+pub fn match_status(events: &[EventRef], answers: Vec<EventStatus>) -> Result<Vec<EventStatus>, CalendarError> {
+    if answers.len() != events.len() {
+        return Err(CalendarError::ProviderError);
+    }
+    events
+        .iter()
+        .map(|e| {
+            answers
+                .iter()
+                .find(|a| a.tag == e.tag && a.event_id == e.event_id)
+                .cloned()
+                .ok_or(CalendarError::ProviderError)
+        })
+        .collect()
+}
+
+/// A phone with a calendar for tests: registered in a [`crate::callback::ControlRegistry`]
+/// over a real control connection.
+#[cfg(test)]
+pub(crate) mod fake_phone {
+    use chrono::NaiveDateTime;
+    use serde_json::{json, Value};
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    use super::{stamp, BookRequest, EventRef, Span, STAMP};
+
+    use crate::callback::test_socket::{next_json, phone_socket};
+    use crate::callback::{ControlRegistry, WsSink};
+
+    pub(crate) fn t(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, STAMP).unwrap()
+    }
+
+    pub(crate) fn sp(a: &str, b: &str) -> Span {
+        Span { start: t(a), end: t(b) }
+    }
+
+    pub(crate) fn day() -> Span {
+        sp("2030-01-08T00:00", "2030-01-09T00:00")
+    }
+
+    pub(crate) fn event() -> EventRef {
+        EventRef { tag: "tag-1".into(), event_id: "dev:41".into(), span: sp("2030-01-08T10:00", "2030-01-08T11:00") }
+    }
+
+    pub(crate) fn book() -> BookRequest {
+        BookRequest {
+            tag: "tag-1".into(),
+            span: sp("2030-01-08T10:00", "2030-01-08T11:00"),
+            buffer: 15,
+            force: false,
+            title: "Test".into(),
+            description: "Example".into(),
+        }
+    }
+
+    pub(crate) fn now_stamp() -> String {
+        stamp(chrono::Local::now().naive_local())
+    }
+
+    pub(crate) fn written() -> Value {
+        json!({ "ok": true, "event_id": "dev:41", "now": now_stamp(), "zone": "Etc/UTC" })
+    }
+
+    pub(crate) fn busy_reply() -> Value {
+        json!({ "ok": true, "busy": [["2030-01-08T13:00", "2030-01-08T14:00"]], "now": now_stamp(), "zone": "Etc/UTC" })
+    }
+
+    pub(crate) struct FakePhone {
+        pub(crate) serial: String,
+        pub(crate) sink: WsSink,
+        reg: ControlRegistry,
+        requests: mpsc::UnboundedReceiver<Value>,
+        reader: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for FakePhone {
+        fn drop(&mut self) {
+            self.reader.abort();
+        }
+    }
+
+    impl FakePhone {
+        /// `calendar`: the hello's value (`rw`, `r`, `none`), None for an older app.
+        /// `answer` sees each request; what it returns goes back under the
+        /// request's `id`. None leaves it to the test ([`Self::reply`]).
+        pub(crate) async fn connect(
+            reg: &ControlRegistry,
+            serial: &str,
+            calendar: Option<&str>,
+            mut answer: impl FnMut(&Value) -> Option<Value> + Send + 'static,
+        ) -> Self {
+            let (sink, mut end) = phone_socket().await;
+            reg.register_client(serial.to_string(), sink.clone()).await;
+            let hello = json!({ "calendar": calendar });
+            reg.set_calendar(serial, super::Capability::from_msg(&hello)).await;
+            let (tx, requests) = mpsc::unbounded_channel();
+            let (reg_in, from) = (reg.clone(), serial.to_string());
+            let reader = tokio::spawn(async move {
+                while let Some(req) = next_json(&mut end, Duration::from_secs(120)).await {
+                    let reply = answer(&req);
+                    let id = req["id"].clone();
+                    let _ = tx.send(req);
+                    if let Some(mut reply) = reply {
+                        reply["type"] = json!("calendar_result");
+                        reply["id"] = id;
+                        reg_in.handle_calendar_result(&from, &reply).await;
+                    }
+                }
+            });
+            Self { serial: serial.to_string(), sink, reg: reg.clone(), requests, reader }
+        }
+
+        /// The next request the phone got, or None when none comes within `wait`.
+        pub(crate) async fn next_request(&mut self, wait: Duration) -> Option<Value> {
+            tokio::time::timeout(wait, self.requests.recv()).await.ok().flatten()
+        }
+
+        /// Answer `request` with `body`, as from this phone.
+        pub(crate) async fn reply(&self, request: &Value, mut body: Value) -> bool {
+            body["type"] = json!("calendar_result");
+            body["id"] = request["id"].clone();
+            self.reg.handle_calendar_result(&self.serial, &body).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake_phone::*;
+    use super::*;
+
+    #[test]
+    fn requests_follow_the_protocol() {
+        let v = busy_request(day(), Some("dev:41")).unwrap();
+        assert_eq!(
+            v,
+            json!({"type": "calendar_request", "op": "busy", "from": "2030-01-08T00:00", "to": "2030-01-09T00:00", "exclude": "dev:41"})
+        );
+        assert!(busy_request(day(), None).unwrap().get("exclude").is_none());
+        let v = move_request(&MoveRequest {
+            tag: "tag-1".into(),
+            event_id: "dev:41".into(),
+            old: event().span,
+            new: sp("2030-01-08T12:00", "2030-01-08T13:00"),
+            buffer: 0,
+            force: true,
+        })
+        .unwrap();
+        assert_eq!((v["old_start"].as_str(), v["start"].as_str()), (Some("2030-01-08T10:00"), Some("2030-01-08T12:00")));
+        assert_eq!(status_request(&[event()]).unwrap()["items"][0]["end"], "2030-01-08T11:00");
+        assert_eq!(status_request(&[]), Err(CalendarError::BadRequest));
+        let old = EventRef { event_id: "google-id".into(), ..event() };
+        assert_eq!(cancel_request(&old), Err(CalendarError::BadRequest));
+        let back = BookRequest { span: sp("2030-01-08T11:00", "2030-01-08T11:00"), ..book() };
+        assert_eq!(book_request(&back), Err(CalendarError::BadRequest));
+    }
+
+    #[test]
+    fn bad_replies_are_refused_never_read_as_free() {
+        let base = busy_reply();
+        assert!(parse_reply(Op::Busy, &base).is_ok());
+        for bad in [
+            json!(null),
+            json!([["2030-01-08T13:00"]]),
+            json!([["2030-01-08T13:00", "2030-01-08T13:00"]]),
+            json!([["2030-01-08T14:00", "2030-01-08T13:00"]]),
+            json!([["2030-01-08 13:00", "2030-01-08T14:00"]]),
+            json!([["2030-1-8T13:00", "2030-01-08T14:00"]]),
+            Value::Array(vec![json!(["2030-01-08T13:00", "2030-01-08T14:00"]); BUSY_MAX + 1]),
+        ] {
+            let mut msg = base.clone();
+            msg["busy"] = bad;
+            assert_eq!(parse_reply(Op::Busy, &msg), Err(Malformed));
+        }
+        for field in ["ok", "busy", "now", "zone"] {
+            let mut msg = base.clone();
+            msg.as_object_mut().unwrap().remove(field);
+            assert_eq!(parse_reply(Op::Busy, &msg), Err(Malformed), "{field}");
+        }
+        let mut msg = written();
+        msg["event_id"] = json!("41");
+        assert_eq!(parse_reply(Op::Book, &msg), Err(Malformed));
+        let item = json!({"ok": true, "items": [{"tag": "tag-1", "event_id": "dev:41", "state": "moved"}]});
+        assert_eq!(parse_reply(Op::Status, &item), Err(Malformed));
+        assert_eq!(
+            parse_reply(Op::Book, &json!({"ok": false, "error": "taken"})),
+            Ok(Err(CalendarError::Taken))
+        );
+        assert_eq!(
+            parse_reply(Op::Book, &json!({"ok": false, "error": "timeout"})),
+            Ok(Err(CalendarError::ProviderError))
+        );
+    }
+
+    #[test]
+    fn a_clock_too_far_off_reads_as_unreadable() {
+        let busy = Busy { busy: vec![], now: t("2030-01-07T09:10"), zone: "Etc/UTC".into() };
+        assert!(check_clock(busy.clone(), t("2030-01-07T09:00")).is_ok());
+        assert!(check_clock(busy.clone(), t("2030-01-07T09:20")).is_ok());
+        assert_eq!(check_clock(busy.clone(), t("2030-01-07T08:59")), Err(CalendarError::ProviderError));
+        assert_eq!(check_clock(busy, t("2030-01-07T09:21")), Err(CalendarError::ProviderError));
+    }
+}
