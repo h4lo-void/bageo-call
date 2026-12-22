@@ -158,6 +158,8 @@ class CallAudioService : Service() {
     private val pendingControlJson = java.util.concurrent.ConcurrentLinkedQueue<org.json.JSONObject>()
     /** Last call state (ringing/active vs idle) reported to the agent in `status`. */
     @Volatile private var reportedInCall: Boolean? = null
+    /** The `calendar` capability last sent to the agent. */
+    @Volatile private var reportedCalendar: String? = null
     /** Result of a switch the agent asked for, found at start-up because the app was
      * stopped while the root script ran; sent as `set_mode_result` once connected.
      */
@@ -2237,6 +2239,7 @@ class CallAudioService : Service() {
                 hello.put("phone_mode", Prefs.phoneMode(this))
                 hello.put("in_call", busy)
                 hello.put("audio_fit", UplinkTuneStore.fit(this).id)
+                putCalendar(hello)
                 // The agent sends console_url and agent_version again after this hello.
                 Prefs.setConsoleUrl(this, null)
                 Prefs.setAgentVersion(this, null)
@@ -2249,6 +2252,7 @@ class CallAudioService : Service() {
                 flushPendingControl()
                 // Text message results the agent may have missed while disconnected.
                 smsSender?.replay()
+                PhoneCalendar.replay { msg -> controlClient?.sendJson(msg) }
             },
             linkKey = { Prefs.linkKey(this) },
         )
@@ -2399,6 +2403,12 @@ class CallAudioService : Service() {
             "uplink_fit" -> handleUplinkFit(obj)
             "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
             "send_sms" -> smsSender?.handle(obj)
+            // Not queued when the connection is down: replay() covers what has to arrive.
+            "calendar_request" -> PhoneCalendar.handle(this, obj) { msg ->
+                controlClient?.sendJson(msg)
+                // The request may have found a permission or the calendar gone.
+                mainHandler.post { sendStatusIfCalendarChanged() }
+            }
             "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
             "call_verdict" -> {
                 val id = obj.optString("call_id")
@@ -2622,12 +2632,26 @@ class CallAudioService : Service() {
             .put("mode", Prefs.phoneMode(this))
             .put("in_call", inCall)
         if (BuildConfig.STANDALONE) EmergencyPause.endsAt(this)?.let { status.put("emergency_pause_until", it) }
+        putCalendar(status)
         try {
             SimList.read(this)?.let { status.put("sims", it) }
         } catch (e: Exception) {
             Log.w(TAG, "status sims failed: ${e.message}")
         }
         controlClient?.sendJson(status)
+    }
+
+    /** `calendar`: what the phone's calendar allows; left out in the linked app. */
+    private fun putCalendar(message: org.json.JSONObject) {
+        PhoneCalendar.capability(this)?.let {
+            reportedCalendar = it
+            message.put("calendar", it)
+        }
+    }
+
+    private fun sendStatusIfCalendarChanged() {
+        val now = PhoneCalendar.capability(this) ?: return
+        if (now != reportedCalendar) sendStatus()
     }
 
     /**
@@ -4590,6 +4614,12 @@ class CallAudioService : Service() {
         internal fun answeredOutsideBageo(answerScheduled: Boolean, issuedFor: Long?, activeInstance: Long): Boolean =
             answerScheduled &&
                 (issuedFor == null || (issuedFor != NO_CALL_INSTANCE && activeInstance != NO_CALL_INSTANCE && activeInstance != issuedFor))
+
+        /** A calendar permission or the calendar to write into may have changed. */
+        fun onCalendarAccessChanged() {
+            val svc = instance ?: return
+            svc.mainHandler.post { svc.sendStatusIfCalendarChanged() }
+        }
 
         /**
          * The emergency call pause began or was ended early ([EmergencyPause]): the agent

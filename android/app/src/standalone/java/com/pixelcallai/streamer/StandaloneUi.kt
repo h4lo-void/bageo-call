@@ -17,6 +17,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -26,6 +27,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import android.provider.CalendarContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
@@ -100,6 +102,17 @@ class StandaloneUi(private val activity: Activity) {
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
     private var contactsRationaleBefore = false
     private var contactsRequestedAt = 0L
+    private var calendarRationaleBefore: Map<String, Boolean> = emptyMap()
+    private var calendarRequestedAt = 0L
+    /** The page is showing something from the calendar and wants to hear of changes. */
+    private var calendarWatched = false
+    private var calendarObserver: ContentObserver? = null
+    /** A burst of changes (a sync) reaches the page once. */
+    private val calendarChanged = Runnable {
+        if (consoleLoaded && ::webView.isInitialized && !activity.isDestroyed) {
+            webView.evaluateJavascript("if(window.__onBageoCalendarChanged)window.__onBageoCalendarChanged();", null)
+        }
+    }
     private var backCallback: Any? = null
     private var lastStartAttempt = 0L
 
@@ -222,6 +235,11 @@ class StandaloneUi(private val activity: Activity) {
             webView.onResume()
             webView.resumeTimers()
         }
+        if (calendarWatched) {
+            observeCalendar()
+            // It may have changed while the app was away.
+            onCalendarChange()
+        }
     }
 
     fun onStop() {
@@ -230,6 +248,7 @@ class StandaloneUi(private val activity: Activity) {
         LocalAudioGuard(activity).setConsolePreviewAllowed(false)
         CallAudioService.onConsoleHidden(activity)
         liveBridge?.onHostStop()
+        unobserveCalendar()
         if (::webView.isInitialized) {
             webView.onPause()
             webView.pauseTimers()
@@ -237,6 +256,8 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     fun onResume() {
+        // A permission given in the phone's settings has no callback.
+        CallAudioService.onCalendarAccessChanged()
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
         PhoneModeManager.addResultListener(resultListener)
@@ -273,6 +294,7 @@ class StandaloneUi(private val activity: Activity) {
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(backPollRunnable)
         httpExecutor.shutdown()
+        unobserveCalendar()
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
         if (::webView.isInitialized) {
@@ -476,6 +498,10 @@ class StandaloneUi(private val activity: Activity) {
                 pushContactsSyncResult(PhoneContactsSync.SyncResult(ok = false, error = "no_permission"))
             }
             pushNativeState()
+            return
+        }
+        if (requestCode == REQ_CALENDAR) {
+            onCalendarPermissionResult(permissions)
             return
         }
         if (pendingAutoAiAfterPerms) {
@@ -986,7 +1012,122 @@ class StandaloneUi(private val activity: Activity) {
         )
     }
 
+    private fun requestCalendarPermissions() {
+        val perms = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        if (perms.all { isGranted(it) }) {
+            pushCalendarPermission()
+            return
+        }
+        calendarRationaleBefore = perms.associateWith { activity.shouldShowRequestPermissionRationale(it) }
+        calendarRequestedAt = SystemClock.elapsedRealtime()
+        ActivityCompat.requestPermissions(activity, perms, REQ_CALENDAR)
+    }
+
+    private fun onCalendarPermissionResult(permissions: Array<out String>) {
+        // Turned down for good: only the app's page in the phone's settings can allow it now.
+        val answeredInstantly = SystemClock.elapsedRealtime() - calendarRequestedAt < INSTANT_DENIAL_MS
+        val forGood = permissions.any {
+            !isGranted(it) && !activity.shouldShowRequestPermissionRationale(it) &&
+                (calendarRationaleBefore[it] == true || answeredInstantly)
+        }
+        if (forGood) {
+            Toast.makeText(activity, R.string.msg_perm_settings, Toast.LENGTH_LONG).show()
+            launch(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${activity.packageName}"),
+                ),
+            )
+        }
+        pushCalendarPermission()
+        CallAudioService.onCalendarAccessChanged()
+        if (calendarWatched) {
+            unobserveCalendar()
+            observeCalendar()
+            onCalendarChange()
+        }
+    }
+
+    private fun calendarAccessJson(): JSONObject = JSONObject()
+        .put("read", PhoneCalendar.canRead(activity))
+        .put("write", PhoneCalendar.canWrite(activity))
+
+    private fun pushCalendarPermission() {
+        if (!consoleLoaded || !::webView.isInitialized || activity.isDestroyed) return
+        val json = calendarAccessJson().toString()
+        webView.evaluateJavascript(
+            "if(window.__onBageoCalendarPermission)window.__onBageoCalendarPermission($json);",
+            null,
+        )
+    }
+
+    private fun onCalendarChange() {
+        handler.removeCallbacks(calendarChanged)
+        handler.postDelayed(calendarChanged, CALENDAR_CHANGE_MS)
+    }
+
+    private fun observeCalendar() {
+        if (calendarObserver != null || !PhoneCalendar.canRead(activity)) return
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) = onCalendarChange()
+        }
+        try {
+            activity.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+            calendarObserver = observer
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot watch the calendar: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun unobserveCalendar() {
+        handler.removeCallbacks(calendarChanged)
+        calendarObserver?.let { activity.contentResolver.unregisterContentObserver(it) }
+        calendarObserver = null
+    }
+
     private inner class MobileAppJsBridge {
+        /** The answer comes back as `window.__onBageoCalendarPermission({read, write})`. */
+        @JavascriptInterface
+        fun requestCalendarPermission() {
+            activity.runOnUiThread {
+                performHaptic("tap")
+                requestCalendarPermissions()
+            }
+        }
+
+        /** `{read, write, capability}`; `capability` is what the agent is told. */
+        @JavascriptInterface
+        fun getCalendarStateJson(): String =
+            calendarAccessJson().put("capability", PhoneCalendar.capability(activity)).toString()
+
+        /** See [PhoneCalendar.calendarsJson]. */
+        @JavascriptInterface
+        fun getCalendarsJson(): String = PhoneCalendar.calendarsJson(activity).toString()
+
+        @JavascriptInterface
+        fun setWriteCalendar(id: String): Boolean {
+            val ok = PhoneCalendar.setWriteCalendar(activity, id)
+            if (ok) CallAudioService.onCalendarAccessChanged()
+            return ok
+        }
+
+        /** `json`: an array of calendar ids. */
+        @JavascriptInterface
+        fun setExcludedCalendars(json: String): Boolean = PhoneCalendar.setExcludedCalendars(activity, json)
+
+        /** `ok`, `bad_request` or `no_app`. */
+        @JavascriptInterface
+        fun openCalendarEvent(eventId: String): String = PhoneCalendar.openEvent(activity, eventId)
+
+        /** While on, changes arrive as `window.__onBageoCalendarChanged()`. */
+        @JavascriptInterface
+        fun watchCalendar(on: Boolean) {
+            activity.runOnUiThread {
+                calendarWatched = on
+                if (on) observeCalendar() else unobserveCalendar()
+            }
+        }
+
         @JavascriptInterface
         fun getNativeStateJson(): String = buildNativeStateJson().toString()
 
@@ -2094,6 +2235,8 @@ class StandaloneUi(private val activity: Activity) {
 
         private const val REQ_GRANT_ALL = 101
         private const val REQ_CONTACTS = 102
+        private const val REQ_CALENDAR = 103
+        private const val CALENDAR_CHANGE_MS = 800L
         private const val REQ_SCREENING_ROLE = 7102
         private const val REQ_FILE_CHOOSER = 7103
         private const val REQ_CREATE_DOC = 7104

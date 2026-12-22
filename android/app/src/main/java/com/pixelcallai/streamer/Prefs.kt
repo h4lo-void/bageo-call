@@ -604,5 +604,24 @@ object Prefs {
         sp(ctx).edit().putLong(KEY_STANDALONE_DND_AI_AT, nowMs).apply()
     }
 
+    /** The phone calendar Bageo writes into; null = none picked. Ids only mean something on this phone. */
+    fun calendarWrite(ctx: Context): Long? =
+        sp(ctx).getLong(KEY_CALENDAR_WRITE, NO_CALENDAR).takeIf { it != NO_CALENDAR }
+
+    fun setCalendarWrite(ctx: Context, id: Long?) {
+        sp(ctx).edit().putLong(KEY_CALENDAR_WRITE, id ?: NO_CALENDAR).apply()
+    }
+
+    /** Phone calendars Bageo does not look at. */
+    fun calendarExcluded(ctx: Context): Set<Long> =
+        sp(ctx).getStringSet(KEY_CALENDAR_EXCLUDED, null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun setCalendarExcluded(ctx: Context, ids: Set<Long>) {
+        sp(ctx).edit().putStringSet(KEY_CALENDAR_EXCLUDED, ids.map { it.toString() }.toSet()).apply()
+    }
+
+    private const val KEY_CALENDAR_WRITE = "CALENDAR_WRITE_ID"
+    private const val KEY_CALENDAR_EXCLUDED = "CALENDAR_EXCLUDED_IDS"
+    private const val NO_CALENDAR = -1L
     private const val NO_SUB_ID = -1
 }
