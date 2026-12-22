@@ -501,7 +501,7 @@ async fn an_api_brief_is_read_and_the_owners_card_is_kept() {
     assert_eq!(b.allowed_actions, vec!["order 3 boxes of donuts".to_string()]);
 
     // The console: the preflight shows the card, the owner changes it, the create keeps it.
-    for (words, cleared) in [(task, true), (plain, true), (task, false)] {
+    for (words, cleared) in [(task, true), (plain, true), (task, false), (plain, false)] {
         let (status, v) = preflight_reply(&base, json!({"task": words, "number": number, "lang": "en"})).await;
         assert_eq!(status, 200, "{v}");
         let mut card: UniversalBrief = serde_json::from_value(v["brief"].clone()).unwrap();
@@ -512,15 +512,21 @@ async fn an_api_brief_is_read_and_the_owners_card_is_kept() {
         }
         if cleared {
             card.allowed_actions.clear();
+            card.public_task = format!("{} (as the owner put it)", card.public_task);
+        } else {
+            card.public_task.clear();
         }
-        card.public_task = format!("{} (as the owner put it)", card.public_task);
         let body = json!({"number": number, "task": words, "brief": card});
         let rig = Rig::new();
         let e = crate::preflight::with_model_base(&base, async { create_with(&rig.env("us"), &body).await }).await.unwrap_or_else(|r| panic!("{}", r.code));
         let b = e.brief.unwrap();
         assert_eq!(b.limits.len(), card.limits.len(), "{words}");
         assert_eq!(b.allowed_actions, card.allowed_actions, "{words}: the owner's card stands");
-        assert!(b.public_task.ends_with("(as the owner put it)"), "{words}: {}", b.public_task);
+        if cleared {
+            assert!(b.public_task.ends_with("(as the owner put it)"), "{words}: {}", b.public_task);
+        } else {
+            assert!(b.outbound_context().task.is_empty(), "{words}: {b:?}");
+        }
     }
 }
 

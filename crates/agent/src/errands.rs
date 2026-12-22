@@ -8872,9 +8872,15 @@ fn request_brief(body: &Value) -> Result<Option<universal::UniversalBrief>, Refu
 async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str, number: &str, sim: &str, answers: &BTreeMap<String, String>) -> universal::UniversalBrief {
     let contact = env.rt.errand_contact_for(sim);
     let given_limits = !base.limits.is_empty();
-    let public_given = !base.public_task.trim().is_empty();
+    let clear_public_task = base.public_task.trim().is_empty();
     let card_task = base.task.clone();
     let mut b = crate::preflight::universal_brief(task, Some(base), &contact, &env.rt.owner_name, answers);
+    let reviewed = !card_task.is_empty() && b.task == card_task;
+    if reviewed && clear_public_task {
+        b.public_task.clear();
+        b.public_task_call_lang.clear();
+    }
+    let public_given = reviewed || !clear_public_task;
     // The owner's terms, read before the dial on every way an errand is made
     // (the console, the phone's page, a chat's card, MCP and the API): the
     // card's read again when the owner saw one, else one read now.
@@ -8882,7 +8888,6 @@ async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str,
         let country = terms_country(sim, number, &home_region(env.rt));
         let terms =
             crate::preflight::universal_terms(env.http, &crate::preflight::model_base(), &env.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
-        let reviewed = !card_task.is_empty() && b.task == card_task;
         universal::apply_terms(&mut b, &terms, reviewed, public_given);
     }
     let (speaks, _) = script_plan(number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
