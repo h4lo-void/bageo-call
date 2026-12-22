@@ -5684,12 +5684,12 @@ mod calendar_tests {
         match lang {
             Lang::ZhTw => (&["查不了", "晚點看一下", "見面約時間、包裹", "約時間、付錢照上面"], &["錢", "驗證碼", "密碼", "個資", "包裹", "刷卡", "人在哪", "假裝"]),
             Lang::ZhCn => (&["查不了", "晚点看一下", "见面约时间、包裹", "约时间、付钱照上面"], &["钱", "验证码", "密码", "包裹", "刷卡", "人在哪", "假装"]),
-            Lang::Ja => (&["何も調べられず", "会う約束や日時、行く"], &["認証コード", "お金"]),
-            Lang::Ko => (&["아무것도 조회할 수 없", "만남이나 날짜, 가겠다는"], &["인증번호", "송금"]),
-            Lang::Es => (&["No puedes consultar", "verse, fecha o ir"], &["códigos", "Dinero"]),
-            Lang::Fr => (&["Tu ne peux rien vérifier", "rendez-vous, date ou y aller"], &["codes", "Argent"]),
-            Lang::De => (&["Du kannst nichts nachsehen", "Treffen, Termine oder hinzugehen"], &["Codes", "Geld"]),
-            Lang::Pt => (&["Você não consulta", "Você não consegue consultar", "encontros, horários ou ir"], &["códigos", "Dinheiro"]),
+            Lang::Ja => (&["何も調べられず", "会う約束や日時、行く"], &["認証コード", "お金", "個人情報"]),
+            Lang::Ko => (&["아무것도 조회할 수 없", "만남이나 날짜, 가겠다는"], &["인증번호", "송금", "개인정보", "돈"]),
+            Lang::Es => (&["No puedes consultar", "verse, fecha o ir"], &["códigos", "Dinero", "datos personales"]),
+            Lang::Fr => (&["Tu ne peux rien vérifier", "rendez-vous, date ou y aller"], &["codes", "Argent", "données personnelles"]),
+            Lang::De => (&["Du kannst nichts nachsehen", "Treffen, Termine oder hinzugehen"], &["Codes", "Geld", "persönliche Daten"]),
+            Lang::Pt => (&["Você não consulta", "Você não consegue consultar", "encontros, horários ou ir"], &["códigos", "Dinheiro", "dados pessoais"]),
             _ => (EN, EN_KEPT),
         }
     }
