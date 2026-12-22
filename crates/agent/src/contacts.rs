@@ -97,8 +97,6 @@ const PROMPT_NAME_MAX_CHARS: usize = 40;
 /// A contact's note in the prompt: short, since it is the owner's own reminder
 /// ("sister", "dentist"), not a place for text.
 const PROMPT_NOTE_MAX_CHARS: usize = 60;
-/// Gemini's lowest-cost model reads the files that are not read here.
-pub const AI_MODEL: &str = "gemini-flash-lite-latest";
 const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com";
 /// Most text sent to Gemini (a contact list is far shorter).
 const AI_TEXT_MAX_CHARS: usize = 200_000;
@@ -3448,7 +3446,8 @@ async fn read_file_with(
         Local::Ai(format, input) => (format, input),
     };
     let input = &input;
-    let drafts = crate::gemini_live::key_ring::with_keys(api_keys, "contacts import", |key| async move { ai_extract_at(http, base, &key, input).await })
+    let models = &crate::model_plan::WHILE_WAITING;
+    let drafts = crate::model_plan::run(base, api_keys, models, "contacts import", None, |key, model| async move { ai_extract_at(http, base, &key, &model, input).await })
         .await
         .map_err(ImportError::Ai)?;
     let reg = region.map(str::to_string);
@@ -3559,8 +3558,8 @@ fn parse_ai_answer(body: &str) -> Result<Vec<Draft>> {
     }
 }
 
-async fn ai_extract_at(http: &reqwest::Client, base: &str, key: &str, input: &AiInput) -> Result<Vec<Draft>> {
-    let url = format!("{}/v1beta/models/{AI_MODEL}:generateContent", base.trim_end_matches('/'));
+async fn ai_extract_at(http: &reqwest::Client, base: &str, key: &str, model: &str, input: &AiInput) -> Result<Vec<Draft>> {
+    let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
     let mut strict = true;
     loop {
         let resp = http
@@ -3578,7 +3577,8 @@ async fn ai_extract_at(http: &reqwest::Client, base: &str, key: &str, input: &Ai
             continue;
         }
         if !status.is_success() {
-            bail!("Gemini answered status {status}: {}", clip_chars(&text.replace('\n', " "), 200));
+            let shown = format!("Gemini answered status {status}: {}", clip_chars(&text.replace('\n', " "), 200));
+            return Err(crate::model_plan::Answered { status: status.as_u16(), body: text, shown }.into());
         }
         return parse_ai_answer(&text);
     }
@@ -5037,7 +5037,7 @@ mod tests {
     }
 
     /// A picture of contacts: the main key at its limit, the backup key reads it
-    /// at once. Another failure (the service down) does not try the backup.
+    /// at once. A service that is down is asked for its next model, not the backup.
     #[tokio::test]
     async fn a_contacts_file_goes_on_with_a_backup_key_when_the_main_key_is_at_its_limit() {
         let http = reqwest::Client::new();
@@ -5057,7 +5057,7 @@ mod tests {
                 assert_eq!(asked, [keys[0].to_lowercase(), keys[1].to_lowercase()]);
             } else {
                 assert!(matches!(read, Err(ImportError::Ai(_))), "{refused:?}");
-                assert_eq!(asked, [keys[0].to_lowercase()], "{refused:?}: not the key's, no other key");
+                assert_eq!(asked, vec![keys[0].to_lowercase(); crate::model_plan::WHILE_WAITING.len()], "{refused:?}: each model, no other key");
             }
         }
     }

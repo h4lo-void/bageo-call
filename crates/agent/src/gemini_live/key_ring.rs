@@ -4,9 +4,9 @@
 //! The Gemini keys a call may use (the main key, then the backup keys) and
 //! which of them are resting after a reached limit or a failure. A key that
 //! fails is set aside for a while and the call goes on at once on the next
-//! one; the resting times are shared by every call of this Bageo, and by
-//! every other request to Gemini ([`with_keys`]: summaries, translations,
-//! the pre-dial check, voice samples, contact files, chat commands).
+//! one; the resting times are shared by every call of this Bageo. The other
+//! requests to Gemini rest a key per model ([`crate::model_plan`]) and only
+//! share a refused key with the calls.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -55,12 +55,6 @@ impl KeyTrouble {
             .then_some(KeyTrouble::Line)
     }
 
-    /// The trouble the error of a request (not a Live connection) tells: only
-    /// the key's limit or a refused key. A failed line, a model that is gone or
-    /// a request the service did not take would fail the same on another key.
-    pub(crate) fn of_reply(why: &str) -> Option<Self> {
-        Self::of(why).filter(|t| *t != KeyTrouble::Line)
-    }
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -90,8 +84,9 @@ pub(crate) struct Tried {
     lines: u32,
 }
 
-/// Until when each key rests, by a hash of the key (the key is not kept here).
-type RestTable = Arc<Mutex<HashMap<u64, Instant>>>;
+/// Until when each key rests, and whether it was refused, by a hash of the key
+/// (the key is not kept here).
+type RestTable = Arc<Mutex<HashMap<u64, (Instant, bool)>>>;
 
 fn shared_table() -> RestTable {
     static TABLE: OnceLock<RestTable> = OnceLock::new();
@@ -159,14 +154,20 @@ impl KeyRing {
 
     pub(crate) fn resting(&self, i: usize, now: Instant) -> bool {
         let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.get(&fingerprint(&self.keys[i])).is_some_and(|until| now < *until)
+        table.get(&fingerprint(&self.keys[i])).is_some_and(|(until, _)| now < *until)
+    }
+
+    /// Key `i` rests because the service refused it (not because of a limit).
+    pub(crate) fn refused(&self, i: usize, now: Instant) -> bool {
+        let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.get(&fingerprint(&self.keys[i])).is_some_and(|(until, refused)| *refused && now < *until)
     }
 
     /// The first key in order (the main key first) that is not resting.
     pub(crate) fn first_ready(&self, now: Instant) -> Option<usize> {
         let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
         (0..self.keys.len()).find(|&i| {
-            !table.get(&fingerprint(&self.keys[i])).is_some_and(|until| now < *until)
+            !table.get(&fingerprint(&self.keys[i])).is_some_and(|(until, _)| now < *until)
         })
     }
 
@@ -193,11 +194,12 @@ impl KeyRing {
     pub(crate) fn rest(&self, i: usize, trouble: KeyTrouble, now: Instant) {
         let until = now + trouble.rest();
         let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.retain(|_, t| now < *t);
-        let slot = table.entry(fingerprint(&self.keys[i])).or_insert(until);
-        if *slot < until {
-            *slot = until;
+        table.retain(|_, (t, _)| now < *t);
+        let slot = table.entry(fingerprint(&self.keys[i])).or_insert((until, false));
+        if slot.0 < until {
+            slot.0 = until;
         }
+        slot.1 |= trouble == KeyTrouble::Key;
     }
 
     /// Key `at` failed with `why`: when the failure is the key's limit or a
@@ -232,7 +234,7 @@ impl KeyRing {
         let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
         let next = (0..self.keys.len()).find(|i| {
             !tried.keys.contains(i)
-                && !table.get(&fingerprint(&self.keys[*i])).is_some_and(|until| now < *until)
+                && !table.get(&fingerprint(&self.keys[*i])).is_some_and(|(until, _)| now < *until)
         })?;
         Some((next, trouble))
     }
@@ -240,42 +242,6 @@ impl KeyRing {
     /// `n/len` for the log (never the key).
     pub(crate) fn label(&self, i: usize) -> String {
         format!("{}/{}", i + 1, self.keys.len())
-    }
-}
-
-/// `ask` with the first key of `keys` (the main key first, then the backup
-/// keys) that is not resting. When that key's limit is reached or the key is
-/// refused ([`KeyTrouble::of_reply`]), it rests and `ask` goes on at once with
-/// the next key that is neither tried nor resting. Any other error, or no key
-/// left: that error, as with one key. With every key resting the main key is
-/// asked, as without backup keys; with no key at all, `ask` gets an empty one.
-/// `what` names the request in the log (the keys never show, only `n/len`).
-pub(crate) async fn with_keys<T, F, Fut>(keys: &[String], what: &str, mut ask: F) -> anyhow::Result<T>
-where
-    F: FnMut(String) -> Fut,
-    Fut: std::future::Future<Output = anyhow::Result<T>>,
-{
-    let mut ring = KeyRing::new(keys);
-    if ring.is_empty() {
-        return ask(String::new()).await;
-    }
-    let mut tried = Tried::default();
-    let mut at = ring.start_at(Instant::now());
-    loop {
-        match ask(ring.key(at).to_string()).await {
-            Ok(v) => {
-                ring.settle(at);
-                return Ok(v);
-            }
-            Err(e) => {
-                let next = KeyTrouble::of_reply(&format!("{e:#}")).and_then(|t| ring.fail_over_for(at, t, &mut tried, Instant::now()));
-                let Some((next, trouble)) = next else {
-                    return Err(e);
-                };
-                tracing::warn!("{what}: gemini key {} {}, on to key {}", ring.label(at), trouble.as_str(), ring.label(next));
-                at = next;
-            }
-        }
     }
 }
 
@@ -399,92 +365,6 @@ mod tests {
         one.fail_over(0, QUOTA, &mut Tried::default(), now);
         let next_call = KeyRing::with_table(&keys, table);
         assert_eq!(next_call.start_at(now), 1);
-    }
-
-    /// Keys of their own: [`with_keys`] rests them in the table every call shares.
-    fn own_keys(tag: &str) -> Vec<String> {
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        ["a", "b", "c"].iter().map(|k| format!("test-{tag}-{k}-{id}")).collect()
-    }
-
-    /// Asks with `keys`, failing with `fails(key)` when that says so; the keys asked, in order.
-    async fn ask_with(keys: &[String], fails: impl Fn(&str) -> Option<&'static str>) -> (anyhow::Result<String>, Vec<String>) {
-        let asked = Mutex::new(Vec::new());
-        let r = with_keys(keys, "test", |k| {
-            asked.lock().unwrap().push(k.clone());
-            let why = fails(&k);
-            async move {
-                match why {
-                    Some(why) => Err(anyhow::anyhow!("{why}")),
-                    None => Ok(k),
-                }
-            }
-        })
-        .await;
-        (r, asked.into_inner().unwrap())
-    }
-
-    #[tokio::test]
-    async fn a_request_goes_on_at_once_with_a_backup_key_when_the_main_key_is_at_its_limit() {
-        let keys = own_keys("limit");
-        let main = keys[0].clone();
-        let limit = |k: &str| (k == main).then_some("summary model=m status 429 Too Many Requests: {\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}");
-        let (r, asked) = ask_with(&keys, limit).await;
-        assert_eq!(r.unwrap(), keys[1]);
-        assert_eq!(asked, [keys[0].clone(), keys[1].clone()]);
-        // The main key rests for every request now: the next one starts on the backup.
-        let (r, asked) = ask_with(&keys, |_| None).await;
-        assert_eq!((r.unwrap(), asked.len()), (keys[1].clone(), 1));
-        assert!(KeyRing::new(&keys).resting(0, Instant::now()), "the rest is the one Live calls see too");
-    }
-
-    #[tokio::test]
-    async fn a_refused_key_goes_to_the_next_and_a_main_key_left_empty_starts_on_the_backup() {
-        let keys = own_keys("refused");
-        for why in [
-            "Gemini answered status 400 Bad Request: {\"error\":{\"message\":\"API key not valid. Please pass a valid API key.\"}}",
-            "summary model=m status 401 Unauthorized: {}",
-            "summary model=m status 403 Forbidden: {\"error\":{\"status\":\"PERMISSION_DENIED\"}}",
-        ] {
-            let keys = own_keys("refused-each");
-            let first = keys[0].clone();
-            let (r, _) = ask_with(&keys, |k| (k == first).then_some(why)).await;
-            assert_eq!(r.unwrap(), keys[1], "{why}");
-        }
-        // No main key, only backups: the first backup is asked.
-        let backups = vec![String::new(), keys[1].clone(), keys[2].clone()];
-        let (r, asked) = ask_with(&backups, |_| None).await;
-        assert_eq!((r.unwrap(), asked), (keys[1].clone(), vec![keys[1].clone()]));
-    }
-
-    #[tokio::test]
-    async fn a_failure_that_is_not_the_keys_stays_on_the_key() {
-        for why in [
-            "summary model=m status 400 Bad Request: {\"error\":{\"message\":\"Invalid JSON payload received.\"}}",
-            "summary model=gemini-x status 404 Not Found: models/gemini-x is not found for API version v1beta",
-            "summary chat request: operation timed out",
-            "summary model=m status 503 Service Unavailable: overloaded",
-        ] {
-            let keys = own_keys("other");
-            let (r, asked) = ask_with(&keys, |_| Some(why)).await;
-            assert_eq!(format!("{:#}", r.unwrap_err()), why);
-            assert_eq!(asked, [keys[0].clone()], "{why}: no other key tried");
-            assert_eq!(KeyRing::new(&keys).first_ready(Instant::now()), Some(0), "{why}: no key rests");
-        }
-    }
-
-    #[tokio::test]
-    async fn with_every_key_at_its_limit_a_request_fails_as_with_one_key_and_then_tries_the_main_key() {
-        let keys = own_keys("all");
-        let quota = |_: &str| Some("summary model=m status 429 Too Many Requests: quota");
-        let (r, asked) = ask_with(&keys, quota).await;
-        assert!(format!("{:#}", r.unwrap_err()).contains("429"));
-        assert_eq!(asked, keys, "each key once");
-        let (r, asked) = ask_with(&keys, |_| None).await;
-        assert_eq!((r.unwrap(), asked.len()), (keys[0].clone(), 1), "all resting: the main key, as before");
-        // No key at all: asked once with none.
-        let (r, asked) = ask_with(&[], |_| None).await;
-        assert_eq!((r.unwrap(), asked), (String::new(), vec![String::new()]));
     }
 
     #[test]
