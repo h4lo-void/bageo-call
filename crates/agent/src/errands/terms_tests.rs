@@ -380,7 +380,7 @@ async fn only_asking_no_limit_and_a_quantity_are_no_money_limit() {
     let flyers = "Order at most 50 flyers from the print shop";
     let any = "Pide una cita para cortar el pelo el viernes, sin límite de precio";
     let base = terms_model(vec![
-        (ask.into(), answer(vec![], &[("訂花", "訂花")], ask)),
+        (ask.into(), answer(vec![], &[("訂花", "不用訂")], ask)),
         (no_cap.into(), answer(vec![], &[("訂一束玫瑰花", "幫我訂一束玫瑰花")], "幫我訂一束玫瑰花")),
         (flyers.into(), answer(vec![json!({"kind": "quantity", "source": "at most 50 flyers", "max": 50, "unit": "flyers"})], &[("order flyers", "Order at most 50 flyers")], flyers)),
         (any.into(), answer(vec![], &[("pedir una cita", "Pide una cita")], "Pide una cita para cortar el pelo el viernes")),
@@ -565,7 +565,6 @@ async fn preflight_reply(base: &str, body: Value) -> (u16, Value) {
     let _ = std::fs::remove_dir_all(&root);
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
-
 
 #[tokio::test]
 async fn omitted_budget_and_alternate_time_on_the_create_path() {

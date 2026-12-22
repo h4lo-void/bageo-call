@@ -2657,7 +2657,13 @@ async fn ask_terms(http: &Client, base: &str, key: &str, masked: &str) -> anyhow
     let status = resp.status();
     let text = resp.text().await.map_err(|e| anyhow::anyhow!("terms answer: {}", e.without_url()))?;
     if !status.is_success() {
-        anyhow::bail!("terms model status {}", status.as_u16());
+        // Keep the existing key rotation signals without logging the model body.
+        let reason = match crate::voice_preview::ai_fail_kind(&text) {
+            crate::voice_preview::AiFailKind::Quota => "quota",
+            crate::voice_preview::AiFailKind::Key => "api_key_invalid",
+            crate::voice_preview::AiFailKind::Other => "",
+        };
+        anyhow::bail!("terms model status {} {reason}", status.as_u16());
     }
     let v: Value = serde_json::from_str(text.trim()).map_err(|_| anyhow::anyhow!("terms answer is not JSON"))?;
     Ok(v.pointer("/candidates/0/content/parts")

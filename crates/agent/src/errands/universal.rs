@@ -1572,16 +1572,16 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
 
     // The owner's words: in their language, the amount written once by the program.
     let mut original_text = String::new();
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary.replace("{amount}", ""), "")) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "")) {
         original_text = summary.clone();
         summary = (ctx.label)(outcome.as_str());
     }
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details.replace("{amount}", ""), "")) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details, "")) {
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
-    summary = fix_amount_marks(&summary.replace("{amount}", &money_text), &money_text);
-    details = fix_amount_marks(&details.replace("{amount}", &money_text), &money_text);
+    summary = fix_amount_marks(&summary, &money_text);
+    details = fix_amount_marks(&details, &money_text);
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
         summary = format!("{} ({money_text})", summary.trim_end());
     }
@@ -1631,7 +1631,7 @@ fn fix_amount_marks(text: &str, money_text: &str) -> String {
                 if mark {
                     out.push_str(money_text);
                     changed = true;
-                    i = j + 1;
+                    i = amount_mark_end(&c, j + 1);
                     continue;
                 }
             }
@@ -1644,6 +1644,33 @@ fn fix_amount_marks(text: &str, money_text: &str) -> String {
     }
     // A mark taken out leaves no double space behind.
     out.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
+}
+
+fn amount_mark_end(text: &[char], after: usize) -> usize {
+    let mut start = after;
+    while text.get(start).is_some_and(|c| c.is_whitespace() && !matches!(c, '\n' | '\r')) {
+        start += 1;
+    }
+    let rest: String = text[start..].iter().take(20).collect();
+    let ascii_word = rest.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+    if iso_currency(ascii_word).is_some() {
+        return start + ascii_word.len();
+    }
+    // Some model replies put the currency after the mark instead of inside it.
+    let lower = rest.to_lowercase();
+    CURRENCY_NAMES
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(["印度盧比", "印度卢比", "元"])
+        .filter(|name| {
+            let key = name.to_lowercase();
+            lower.strip_prefix(&key).is_some_and(|rest| {
+                !name.ends_with(|c: char| c.is_ascii_alphabetic()) || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+            })
+        })
+        .map(|name| start + name.chars().count())
+        .max()
+        .unwrap_or(after)
 }
 
 /// No result could be read, one retry included: the owner's to read in the
@@ -1849,7 +1876,8 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Terms {
     t.limits.truncate(LIST_MAX);
     unread_amounts(&mut t, &masked, &refused);
     let check = UniversalBrief { limits: t.limits.clone(), ..Default::default() };
-    for a in v.get("actions").and_then(Value::as_array).into_iter().flatten() {
+    let only_ask = explicitly_only_asks(&masked);
+    for a in v.get("actions").and_then(Value::as_array).into_iter().flatten().filter(|_| !only_ask) {
         let action = str_of(a.get("action"), ITEM_MAX);
         let source = str_of(a.get("source"), ITEM_MAX);
         if action.is_empty() || !grounded(&source) || !money_mentions(&action).is_empty() || check.leaks(&action) {
@@ -1866,6 +1894,18 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Terms {
         t.public_task = public;
     }
     t
+}
+
+/// Explicit restrictions can veto a model's action even when its quoted
+/// words appear in the task. Other phrasing is handled by the terms read.
+fn explicitly_only_asks(task: &str) -> bool {
+    let task = task.to_lowercase();
+    [
+        "只要問", "只要问", "只詢問", "只询问", "只要轉達", "只要转达",
+        "only ask whether", "only ask if", "just ask whether", "just ask if", "only relay",
+        "聞くだけ", "確認するだけ", "물어보기만", "전달만", "solo pregunta si", "solo transmite",
+        "demande seulement si", "frag nur, ob", "pergunte apenas se", "فقط اسأل إن", "แค่ถามว่า", "सिर्फ़ पूछो कि",
+    ].iter().any(|prefix| task.starts_with(prefix))
 }
 
 /// The owner's terms put into a brief made from their words ([prepare]).
@@ -3195,6 +3235,9 @@ mod tests {
         assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("店家報價 要你決定", "含稅"), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店名 {Sunny} 要你決定", "accepted": false}));
         assert_eq!(r.outcome.summary, "店名 {Sunny} 要你決定");
+        assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00"), "報價 USD 60.00 超出預算");
+        assert_eq!(fix_amount_marks("{240000} 印度盧比", "INR 2400.00"), "INR 2400.00");
+        assert_eq!(fix_amount_marks("{100000} 元", ""), "");
     }
 
     /// §4.4's three cases: under the limit and not placed is not done; over
