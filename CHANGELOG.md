@@ -1,8 +1,43 @@
-# Unreleased
+# Bageo v2.7.5
 
-- **One way to place an AI errand.** The old checklist way is removed. Older records can still be opened.
-- **代打只留一種做法。** 舊的清單式做法已移除，舊紀錄仍可查看。
-- **代打只留一种做法。** 旧的清单式做法已移除，旧记录仍可查看。
+## AI errands · AI 代打 · AI 代打
+
+- **Bageo reads your conditions before it dials.** A budget, how many, the times you accept and what the AI may agree to are read from what you wrote. The AI does not tell the other side your limit and brings a price over it back to you. If they take the order over it anyway, the result says so. If a price limit cannot be read, the AI agrees to no price and brings it back to you.
+- **撥號前先讀懂你的條件。** 你寫的預算、數量、可接受的時段，還有 AI 可以替你答應什麼，都會先讀出來。AI 不會把你的上限告訴對方，超過上限的價錢會回來問你；對方要是仍然當成交，結果會標出來。讀不懂價錢上限時，AI 不答應任何價錢，會回來問你。
+- **拨号前先读懂你的条件。** 你写的预算、数量、可接受的时段，还有 AI 可以替你答应什么，都会先读出来。AI 不会把你的上限告诉对方，超过上限的价钱会回来问你；对方要是仍然当成交，结果会标出来。读不懂价钱上限时，AI 不答应任何价钱，会回来问你。
+- **A card to check before the call, and a clearer result after it.** Before dialing you see what to do, what the AI may decide and what it will ask you, and you can change it. Afterwards you see the reason, what the AI said for you, what is still open and what comes next.
+- **撥出前有確認卡，掛斷後結果更清楚。** 撥號前看得到要做的事、AI 可以自己決定的和會問你的，也可以改。打完會列出原因、AI 替你說了什麼、還有什麼沒回答，以及下一步。
+- **拨出前有确认卡，挂断后结果更清楚。** 拨号前看得到要做的事、AI 可以自己决定的和会问你的，也可以改。打完会列出原因、AI 替你说了什么、还有什么没回答，以及下一步。
+- **A booking name and callback number for each SIM.** Set the name and number a shop may be given, one for all or one per SIM.
+- **每張 SIM 可設訂位姓名和回電號碼。** 設定可以告訴店家的姓名和電話，全部共用或每張 SIM 各自設定。
+- **每张 SIM 可设订位姓名和回电号码。** 设置可以告诉店家的姓名和电话，全部共用或每张 SIM 各自设置。
+- **Voicemail and recordings.** When a recording answers, the AI hangs up without leaving anything unless you asked it to leave a message.
+- **語音信箱和錄音。** 接起來的是錄音時，AI 不留言就掛斷，除非你有交代要留言。
+- **语音信箱和录音。** 接起来的是录音时，AI 不留言就挂断，除非你有交代要留言。
+- **Private details stay out of sight.** An address, a birthday, an ID number and the like are masked before a summary, a chat reply or a notice, and the transcript of an errand no longer goes to the cloud translation service.
+- **私人資料不外露。** 地址、生日、證件號碼等會先遮起來，才進摘要、聊天回覆或通知；代打的逐字稿也不再送到雲端翻譯。
+- **私人资料不外露。** 地址、生日、证件号码等会先遮起来，才进摘要、聊天回复或通知；代打的逐字稿也不再送到云端翻译。
+- **One way to place an errand.** The console, the phone, chat, MCP and the API all work the same way. Older errands and their results stay, and one still waiting is dialed the new way.
+- **代打只有一種做法。** 控制台、手機、聊天室、MCP 和 API 都一樣。以前的代打和結果都會留著，還在等的會用新的做法撥出。
+- **代打只有一种做法。** 控制台、手机、聊天室、MCP 和 API 都一样。以前的代打和结果都会留着，还在等的会用新的做法拨出。
+
+## Linux
+
+- **Update with one press.** The Linux download now updates itself from the console, as on Windows and macOS. Update to this version by hand once; from the next one it is one press.
+- **一鍵更新。** Linux 版可以像 Windows 和 macOS 一樣，從控制台自己更新。這一版要先手動更新一次，下一版起就能一鍵更新。
+- **一键更新。** Linux 版可以像 Windows 和 macOS 一样，从控制台自己更新。这一版要先手动更新一次，下一版起就能一键更新。
+- **An ARM64 download and a background service.** There is a separate file for ARM64, and `./start.sh --install-service` keeps Bageo running in the background.
+- **ARM64 下載檔與背景服務。** 新增 ARM64 專用檔；執行 `./start.sh --install-service`，Bageo 就會在背景持續運作。
+- **ARM64 下载文件与后台服务。** 新增 ARM64 专用文件；运行 `./start.sh --install-service`，Bageo 就会在后台持续运行。
+
+## Phone · 手機 · 手机
+
+- **Notification settings in one place.** The phone-only edition gathers them under Settings, Notifications, says what is blocking a notice, and lets you try each one.
+- **通知設定集中在一處。** 手機獨立版把通知都放進「設定」的「通知」，會告訴你是什麼擋住了通知，每一種都能試。
+- **通知设置集中在一处。** 手机独立版把通知都放进“设置”的“通知”，会告诉你是什么挡住了通知，每一种都能试。
+- **Module updates show in Magisk and KernelSU.** From this version on, the manager can tell you when a newer phone module is out. The phone app shows updates only inside the app, not in the status bar.
+- **Magisk 和 KernelSU 看得到模組更新。** 從這一版起，有新的手機模組時管理器會顯示。手機 App 的更新提示只在 App 裡，不再出現在狀態列。
+- **Magisk 和 KernelSU 看得到模块更新。** 从这一版起，有新的手机模块时管理器会显示。手机 App 的更新提示只在 App 里，不再出现在状态栏。
 
 # Bageo v2.7.4
 

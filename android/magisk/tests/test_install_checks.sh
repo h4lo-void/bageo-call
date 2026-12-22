@@ -138,8 +138,8 @@ if [ -n "$rewritten" ]; then
   need "$rewritten" "name=Bageo AI Call Agent"
   need "$rewritten" "updateJson=https://github.com/h4lo-void/bageo-call/releases/latest/download/bageo-phone-standalone-update.json"
   need "$rewritten" "description=Runs Bageo on this phone, with no computer. The computer edition is Bageo Uplink. Before you remove this, switch to a normal phone in the app."
-  need "$rewritten" "version=v2.7.4"
-  need "$rewritten" "versionCode=49"
+  need "$rewritten" "version=v2.7.5"
+  need "$rewritten" "versionCode=50"
   if ! grep -F -x "updateJson=https://github.com/h4lo-void/bageo-call/releases/latest/download/bageo-phone-module-update.json" "$PROP" >/dev/null; then
     echo "FAIL source module.prop lost the computer-edition updateJson"
     fails=$((fails + 1))
