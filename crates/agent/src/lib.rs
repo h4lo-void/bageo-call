@@ -36,6 +36,7 @@ mod appointments;
 mod audio_fit;
 mod backup;
 mod backup_crypt;
+mod booking;
 mod calendar;
 mod call_snap;
 mod callback;
