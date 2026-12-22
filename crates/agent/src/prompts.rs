@@ -5586,7 +5586,7 @@ mod calendar_off_tests {
 
     /// The digest of [rendered] at the commit before the calendar versions of
     /// the prompts (ae5df2d5).
-    const BEFORE: &str = "BASELINE";
+    const BEFORE: &str = "587cb84751128f79d2a6dd4c3e66d7e60970db8e80e43d0db5022b89a1912009";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.
