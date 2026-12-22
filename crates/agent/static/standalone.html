@@ -1784,7 +1784,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
       </div>
 
-      <!-- Subpage: notifications. Top to bottom: what blocks them, each moment with its own switch, the phone's sound and status bar, the rest -->
+      <!-- Subpage: notifications. Top to bottom: what blocks them, each moment with its own switch, the status bar icon, the rest -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <!-- batch4:notify -->
         <div class="beer">
@@ -1812,9 +1812,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
 
         <div class="beer">
-          <h3 class="gl" data-i18n="m_nset_g_sound"></h3>
           <div class="bcard">
-            <label class="bsw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDailySound" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw" id="nsetPersistWrap" hidden><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw" id="mpSummaryRow" hidden><span><b data-i18n="m_summary_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpSummaryNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           </div>
@@ -1949,10 +1947,13 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         </div>
 
         <div class="bcard">
-          <label class="bsw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDndAuto" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          <div id="mpDndExtra" hidden>
-            <label class="bsw"><span><b data-i18n="m_dnd_any"></b></span><span class="switch icon"><input type="checkbox" id="mpDndAny" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-            <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
+          <label class="bsw"><span><b data-i18n="m_ai_silence"></b><small data-i18n="m_ai_silence_h"></small></span><span class="switch icon"><input type="checkbox" id="mpAiSilence" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <div id="mpDndAutoBox">
+            <label class="bsw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDndAuto" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <div id="mpDndExtra" hidden>
+              <label class="bsw"><span><b data-i18n="m_dnd_any"></b></span><span class="switch icon"><input type="checkbox" id="mpDndAny" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
+            </div>
           </div>
         </div>
 
@@ -2430,7 +2431,7 @@ let native = {
   serial: "",
   sims: [],
   checks: { module_ok: true, perms_ok: true, dialer_ok: true, screening_ok: true, dnd_ok: true, battery_ok: true, contacts_perm: false, uplink_ok: true },
-  prefs: { daily_sound: false, persistent_notif: false, summary_notif: true, dnd_auto: false, dnd_any: true, whitelist_action: "urgent_prompt" },
+  prefs: { daily_sound: true, persistent_notif: false, summary_notif: true, dnd_auto: false, dnd_any: true, whitelist_action: "urgent_prompt" },
 };
 
 function readInitialNativeState() {
@@ -2460,7 +2461,7 @@ new MutationObserver(queueCanBack).observe(document.documentElement, { subtree: 
 function notifBlocked() {
   return !!(native && native.checks && native.checks.notif_ok === false);
 }
-const NOTIF_PREFS = ["daily_sound", "summary_notif", "persistent_notif"];
+const NOTIF_PREFS = ["summary_notif", "persistent_notif"];
 function openNotifSettings() {
   haptic("tap");
   try {
@@ -2476,7 +2477,7 @@ function applyNotifOff() {
   // The bookings page has nothing to do with notifications: its old banner stays out of sight.
   const banner2 = $("nsetOffBanner2");
   if (banner2) banner2.hidden = true;
-  const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetLiveTr",
+  const ids = ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
   document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main").forEach((b) => { b.disabled = off; });
@@ -3294,7 +3295,7 @@ function onScroll() {
   if (sub) {
     const r = pt.getBoundingClientRect();
     const barBottom = bar.getBoundingClientRect().bottom;
-    under = r.height > 0 ? Math.max(0, Math.min(1, (barBottom - r.top + 8) / r.height)) : 0;
+    under = r.height > 0 ? Math.max(0, Math.min(1, (barBottom - r.top + 4) / r.height)) : 0;
   }
   bar.classList.toggle("solid", sub ? under >= 1 : y > 4);
   bar.classList.toggle("titled", sub && under >= 0.34);
@@ -3320,14 +3321,13 @@ function renderHeader() {
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
-  const homeTitled = view === "settings" && !sub;
-  if (homeTitled) title = t("tab_settings");
+  if (!sub) title = t("tab_" + view);
   // A number reads left to right in every language.
   for (const el of [$("appTitle"), $("pageTitle")]) {
     if (isNumber) clear(el).append(h("bdi", { dir: "ltr", text: title }));
     else el.textContent = title;
   }
-  $("pageTitle").hidden = !sub && !homeTitled;
+  $("pageTitle").hidden = false;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
   $("hdrSearch").hidden = sub || view !== "calls";
@@ -9131,7 +9131,8 @@ $("wlTermsCancel").addEventListener("click", () => $("wlTermsDlg").close("cancel
 
 function renderMobilePrefs() {
   const p = native.prefs || {};
-  $("mpDailySound").checked = !!p.daily_sound;
+  $("mpAiSilence").checked = p.daily_sound === false;
+  $("mpDndAutoBox").hidden = p.daily_sound === false;
   $("mpSummaryNotif").checked = p.summary_notif !== false;
   $("mpPersistNotif").checked = !!p.persistent_notif;
   $("mpDndAuto").checked = !!p.dnd_auto;
@@ -9217,8 +9218,11 @@ function setMobilePref(k, v) {
     flashSavedBadge();
   }
 }
-$("mpDailySound").addEventListener("change", (e) => {
-  setMobilePref("daily_sound", e.target.checked);
+// The phone keeps this the other way round: "daily_sound" is on while the phone is not silenced.
+// Silenced, Do Not Disturb is Bageo's own, so it cannot switch AI answering as well.
+$("mpAiSilence").addEventListener("change", (e) => {
+  $("mpDndAutoBox").hidden = e.target.checked;
+  setMobilePref("daily_sound", !e.target.checked);
   setTimeout(() => { if (typeof window.__nsetReload === "function") window.__nsetReload(); }, 300);
 });
 $("mpSummaryNotif").addEventListener("change", (e) => setMobilePref("summary_notif", e.target.checked));
@@ -10490,9 +10494,9 @@ $("exLangDlg").addEventListener("close", lpRender);
   // The screen below is the one going back lands on: a settings page opened from the calls home
   // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: "" };
+    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: t("tab_calls") };
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
-    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: "" };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: t("tab_calls") };
     return null;
   }
   function targets() {
@@ -11622,10 +11626,11 @@ window.__bageoHandleBack = function () {
     if (nset.ai_mode && nset.daily_sound === false && act.some(([, e]) => e.sound === true)) {
       return {
         title: t("m_nset_diag_daily_t"),
-        desc: t("m_nset_diag_daily_d", { name: t("m_daily_sound") }),
+        desc: t("m_nset_diag_silence_d", { name: t("m_ai_silence") }),
         btn: t("m_nset_btn_sound_on"),
         go: () => {
-          $("mpDailySound").checked = true;
+          $("mpAiSilence").checked = false;
+          $("mpDndAutoBox").hidden = false;
           if (native.prefs) native.prefs.daily_sound = true;
           setMobilePref("daily_sound", true);
           setTimeout(nsetLoad, 300);

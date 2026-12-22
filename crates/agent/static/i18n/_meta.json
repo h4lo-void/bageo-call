@@ -4622,13 +4622,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_daily_sound": {
-    "where": "a label or sentence in the console. English: Keep phone notification sounds during AI calls",
+  "m_ai_silence": {
+    "where": "a switch in Advanced on the phone: Do Not Disturb is on and the phone is silent while AI answering is on. English: Do Not Disturb while AI answers",
     "who": "the owner",
     "placeholders": []
   },
-  "m_daily_sound_h": {
-    "where": "a label or sentence in the console. English: Off: the whole phone stays silent while AI answers.",
+  "m_ai_silence_h": {
+    "where": "one line under that switch: what happens when it is on. English: The whole phone goes silent, notifications too.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9060,11 +9060,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_g_sound": {
-    "where": "heading of the card with the phone sound and status bar switches. English: Sound & status bar",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_nset_st_chip": {
     "where": "grey line of a notification row: the live call capsule at the top of the screen (Android 16). English: Top live capsule",
     "who": "the owner",
@@ -9107,8 +9102,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_nset_diag_daily_d": {
-    "where": "warning banner text; {name} is the label of the switch Keep phone notification sounds during AI calls. English: “{name}” is currently off.",
+  "m_nset_diag_silence_d": {
+    "where": "warning banner text; {name} is the label of the switch Do Not Disturb while AI answers. English: “{name}” is currently on.",
     "who": "the owner",
     "placeholders": [
       "{name}"
