@@ -24,6 +24,7 @@ use crate::country_profile::Region;
 use crate::gemini_live as gl;
 use crate::gemini_live::StallPrompt;
 use crate::locale::{self, Lang};
+use crate::prompt_book::Text;
 
 /// The prompts of one language.
 pub struct Pack {
@@ -212,6 +213,45 @@ crate::prompt_book::prompt_texts! {
     ZH_HISTORY_NOTE = "zh-TW/history_note";
     ZH_HISTORY_NOTE_STALL = "zh-TW/history_note_stall";
     ZH_READ_LINE = "zh-TW/read_line";
+    // The versions of a call that looks at the owner's calendar ([pack_with]):
+    // each differs from its original only where that one says the AI cannot
+    // look or must not agree to a time.
+    ZH_PERSONA_CAL = "zh-TW/live_default_persona_prompt_cal";
+    ZH_HOLD_OFF_CAL = "zh-TW/live_persona_hold_off_default_cal";
+    ZH_READBACK_CAL = "zh-TW/live_persona_readback_note_cal";
+    ZH_ASSISTANT_DEFAULT_CAL = "zh-TW/assistant_default_cal";
+    ZH_PERSONA_GUARD_CAL = "zh-TW/live_persona_guard_cal";
+    ZH_GUARD_ASSISTANT_CAL = "zh-TW/guard_assistant_cal";
+    ZH_KNOWLEDGE_BLOCK_CAL = "zh-TW/knowledge_block_cal";
+    ZH_AUTO_LANGUAGE_NOTE_CAL = "zh-TW/auto_language_note_cal";
+    ZH_NO_WAIT_NOTE_CAL = "zh-TW/prompts_no_wait_note_cal";
+    ZH_CALENDAR_TIME_RULE = "zh-TW/calendar_time_rule";
+    EN_GUARD_PERSONA_CAL = "en/guard_persona_cal";
+    EN_GUARD_ASSISTANT_CAL = "en/guard_assistant_cal";
+    EN_KNOWLEDGE_BLOCK_CAL = "en/knowledge_block_cal";
+    EN_NO_WAIT_NOTE_CAL = "en/prompts_no_wait_note_cal";
+    EN_CALENDAR_TIME_RULE = "en/calendar_time_rule";
+    EN_SHORT_TEXT_HOLD_CAL = "en/short_text_hold_cal";
+    EN_SHORT_TEXT_PERSONA_CAL = "en/short_text_persona_cal";
+    EN_SHORT_TEXT_ASSISTANT_CAL = "en/short_text_assistant_cal";
+    JA_SHORT_TEXT_HOLD_CAL = "ja/short_text_hold_cal";
+    JA_SHORT_TEXT_PERSONA_CAL = "ja/short_text_persona_cal";
+    JA_SHORT_TEXT_ASSISTANT_CAL = "ja/short_text_assistant_cal";
+    KO_SHORT_TEXT_HOLD_CAL = "ko/short_text_hold_cal";
+    KO_SHORT_TEXT_PERSONA_CAL = "ko/short_text_persona_cal";
+    KO_SHORT_TEXT_ASSISTANT_CAL = "ko/short_text_assistant_cal";
+    ES_SHORT_TEXT_HOLD_CAL = "es/short_text_hold_cal";
+    ES_SHORT_TEXT_PERSONA_CAL = "es/short_text_persona_cal";
+    ES_SHORT_TEXT_ASSISTANT_CAL = "es/short_text_assistant_cal";
+    FR_SHORT_TEXT_HOLD_CAL = "fr/short_text_hold_cal";
+    FR_SHORT_TEXT_PERSONA_CAL = "fr/short_text_persona_cal";
+    FR_SHORT_TEXT_ASSISTANT_CAL = "fr/short_text_assistant_cal";
+    DE_SHORT_TEXT_HOLD_CAL = "de/short_text_hold_cal";
+    DE_SHORT_TEXT_PERSONA_CAL = "de/short_text_persona_cal";
+    DE_SHORT_TEXT_ASSISTANT_CAL = "de/short_text_assistant_cal";
+    PT_SHORT_TEXT_HOLD_CAL = "pt/short_text_hold_cal";
+    PT_SHORT_TEXT_PERSONA_CAL = "pt/short_text_persona_cal";
+    PT_SHORT_TEXT_ASSISTANT_CAL = "pt/short_text_assistant_cal";
     ZH_PREVIEW_SYSTEM = "zh-TW/preview_system";
     ZH_ANNOUNCE_SYSTEM = "zh-TW/announce_system";
     ZH_STATUS_BLOCK = "zh-TW/status_block";
@@ -426,7 +466,11 @@ fn to_cn(text: &str) -> String {
     crate::zh_convert::to_cn(&t)
 }
 
-fn zh_tw_pack() -> Pack {
+fn zh_tw_pack(calendar: bool) -> Pack {
+    let pick = |plain: &'static Text, cal: &'static Text| if calendar { cal } else { plain };
+    let persona_guard = pick(&gl::PERSONA_GUARD, &ZH_PERSONA_GUARD_CAL);
+    let assistant_guard = pick(&ZH_GUARD_ASSISTANT, &ZH_GUARD_ASSISTANT_CAL);
+    let hold_off = pick(&gl::PERSONA_HOLD_OFF_DEFAULT, &ZH_HOLD_OFF_CAL);
     let in_caller_language = |kick: &str| format!("{kick}{ZH_IN_CALLER_LANGUAGE}");
     let legacy_assistant_default = format!(
         "{ZH_ASSISTANT_DEFAULT_HEAD}{}{ZH_ASSISTANT_DEFAULT_MID}{}\n\n{}",
@@ -434,14 +478,23 @@ fn zh_tw_pack() -> Pack {
         gl::PERSONA_SALES_REJECT_LINE.get(),
         gl::PERSONA_END_BLOCK.get(),
     );
-    let assistant_default = ZH_ASSISTANT_DEFAULT.get()
+    let assistant_default = pick(&ZH_ASSISTANT_DEFAULT, &ZH_ASSISTANT_DEFAULT_CAL).get()
         .replace("{SALES}", &gl::PERSONA_SALES_REJECT_DEFAULT.get())
         .replace("{END}", &gl::PERSONA_END_DEFAULT.get());
     Pack {
-        persona_default: gl::default_persona_prompt().to_string(),
+        persona_default: if calendar {
+            ZH_PERSONA_CAL.fill(&[
+                ("language_line", &gl::PERSONA_LANGUAGE_LINE),
+                ("hold_off", &ZH_HOLD_OFF_CAL),
+                ("sales_reject", &gl::PERSONA_SALES_REJECT_DEFAULT),
+                ("end", &gl::PERSONA_END_DEFAULT),
+            ])
+        } else {
+            gl::default_persona_prompt().to_string()
+        },
         assistant_default,
         sales_reject_default: gl::PERSONA_SALES_REJECT_DEFAULT.get().to_string(),
-        hold_off_default: gl::PERSONA_HOLD_OFF_DEFAULT.get().to_string(),
+        hold_off_default: hold_off.get().to_string(),
         end_default: gl::PERSONA_END_DEFAULT.get().to_string(),
         legacy_persona_default: gl::legacy_persona_prompt().to_string(),
         legacy_assistant_default,
@@ -458,23 +511,24 @@ fn zh_tw_pack() -> Pack {
         stall_block: gl::PERSONA_STALL_BLOCK.get().to_string(),
         carrier_note: gl::PERSONA_CARRIER_NOTE.get().to_string(),
         hello_loop_note: gl::PERSONA_HELLO_LOOP_NOTE.get().to_string(),
-        readback_note: gl::PERSONA_READBACK_NOTE.get().to_string(),
+        readback_note: pick(&gl::PERSONA_READBACK_NOTE, &ZH_READBACK_CAL).get().to_string(),
         end_call_note: ZH_END_CALL_NOTE.get().to_string(),
-        guard_persona: gl::PERSONA_GUARD.fill(&[("ai_identity", &"")]),
-        guard_assistant: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_ASSISTANT)]),
-        guard_persona_stall: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
-        guard_assistant_stall: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_ASSISTANT)]),
-        guard_persona_admits: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_OWNER)]),
-        guard_persona_stall_admits: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_OWNER)]),
+        guard_persona: persona_guard.fill(&[("ai_identity", &"")]),
+        guard_assistant: assistant_guard.fill(&[("ai_identity", &ZH_AI_IDENTITY_ASSISTANT)]),
+        guard_persona_stall: persona_guard.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
+        guard_assistant_stall: assistant_guard.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_ASSISTANT)]),
+        guard_persona_admits: persona_guard.fill(&[("ai_identity", &ZH_AI_IDENTITY_OWNER)]),
+        guard_persona_stall_admits: persona_guard.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_OWNER)]),
         assistant_not_human: ZH_ASSISTANT_NOT_HUMAN.get().to_string(),
         aliases_persona: ZH_ALIASES_PERSONA.get().to_string(),
         aliases_assistant: ZH_ALIASES_ASSISTANT.get().to_string(),
         injection_guard: ZH_INJECTION_GUARD.get().to_string(),
         off_topic_guard: ZH_OFF_TOPIC_GUARD.get().to_string(),
         status_block: ZH_STATUS_BLOCK.get().to_string(),
-        knowledge_block: ZH_KNOWLEDGE_BLOCK.get().to_string(),
+        knowledge_block: pick(&ZH_KNOWLEDGE_BLOCK, &ZH_KNOWLEDGE_BLOCK_CAL).get().to_string(),
         // The note is locked; its dialect sentence is not, as a call elsewhere swaps it.
-        auto_language_note: ZH_AUTO_LANGUAGE_NOTE.fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.get())]),
+        auto_language_note: pick(&ZH_AUTO_LANGUAGE_NOTE, &ZH_AUTO_LANGUAGE_NOTE_CAL)
+            .fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.get())]),
         kick_open_persona: ZH_KICK_OPEN_PERSONA.get().to_string(),
         kick_open_assistant: ZH_KICK_OPEN_ASSISTANT.get().to_string(),
         kick_open_persona_in: ZH_KICK_OPEN_PERSONA_IN.get().to_string(),
@@ -505,8 +559,8 @@ fn zh_tw_pack() -> Pack {
     }
 }
 
-fn zh_cn_pack() -> Pack {
-    let p = zh_tw_pack();
+fn zh_cn_pack(calendar: bool) -> Pack {
+    let p = zh_tw_pack(calendar);
     Pack {
         persona_default: to_cn(&p.persona_default),
         assistant_default: to_cn(&p.assistant_default),
@@ -689,9 +743,33 @@ fn short_text(lang: Lang) -> ShortText {
 }
 
 
-fn generic_pack(lang: Lang) -> Pack {
+/// The `short_text_hold`, `_persona` and `_assistant` of [pack_with]'s calendar prompts.
+fn short_text_calendar(lang: Lang) -> (&'static Text, &'static Text, &'static Text) {
+    match lang {
+        Lang::Ja => (&JA_SHORT_TEXT_HOLD_CAL, &JA_SHORT_TEXT_PERSONA_CAL, &JA_SHORT_TEXT_ASSISTANT_CAL),
+        Lang::Ko => (&KO_SHORT_TEXT_HOLD_CAL, &KO_SHORT_TEXT_PERSONA_CAL, &KO_SHORT_TEXT_ASSISTANT_CAL),
+        Lang::Es => (&ES_SHORT_TEXT_HOLD_CAL, &ES_SHORT_TEXT_PERSONA_CAL, &ES_SHORT_TEXT_ASSISTANT_CAL),
+        Lang::Fr => (&FR_SHORT_TEXT_HOLD_CAL, &FR_SHORT_TEXT_PERSONA_CAL, &FR_SHORT_TEXT_ASSISTANT_CAL),
+        Lang::De => (&DE_SHORT_TEXT_HOLD_CAL, &DE_SHORT_TEXT_PERSONA_CAL, &DE_SHORT_TEXT_ASSISTANT_CAL),
+        Lang::Pt => (&PT_SHORT_TEXT_HOLD_CAL, &PT_SHORT_TEXT_PERSONA_CAL, &PT_SHORT_TEXT_ASSISTANT_CAL),
+        // The Chinese prompts are written in `zh_tw_pack`.
+        Lang::En | Lang::Ext(_) | Lang::ZhTw | Lang::ZhCn => {
+            (&EN_SHORT_TEXT_HOLD_CAL, &EN_SHORT_TEXT_PERSONA_CAL, &EN_SHORT_TEXT_ASSISTANT_CAL)
+        }
+    }
+}
+
+fn generic_pack(lang: Lang, calendar: bool) -> Pack {
     let ph = locale::phrases(lang);
-    let st = short_text(lang);
+    let mut st = short_text(lang);
+    if calendar {
+        let (hold, persona, assistant) = short_text_calendar(lang);
+        st.hold = hold.get();
+        st.persona = persona.get();
+        st.assistant = assistant.get();
+    }
+    let guard_persona = if calendar { &EN_GUARD_PERSONA_CAL } else { &EN_GUARD_PERSONA };
+    let guard_assistant = if calendar { &EN_GUARD_ASSISTANT_CAL } else { &EN_GUARD_ASSISTANT };
     // Another language's prompts are the English ones that name it.
     let language = match lang {
         Lang::Ext(_) => EN_EXT_LANGUAGE_LINE.fill(&[("language", &ph.name_en)]),
@@ -750,19 +828,19 @@ fn generic_pack(lang: Lang) -> Pack {
         readback_note: fill(&EN_READBACK_NOTE.get()),
         end_call_note: fill(&EN_END_CALL_NOTE.get()),
         // The persona's slot sits right before the next sentence: a line put in it ends with a space.
-        guard_persona: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &"")])),
-        guard_assistant: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_ASSISTANT)])),
-        guard_persona_stall: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL} "))])),
-        guard_assistant_stall: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL_ASSISTANT)])),
-        guard_persona_admits: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_OWNER} "))])),
-        guard_persona_stall_admits: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL_OWNER} "))])),
+        guard_persona: fill(&guard_persona.fill(&[("ai_identity", &"")])),
+        guard_assistant: fill(&guard_assistant.fill(&[("ai_identity", &EN_AI_IDENTITY_ASSISTANT)])),
+        guard_persona_stall: fill(&guard_persona.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL} "))])),
+        guard_assistant_stall: fill(&guard_assistant.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL_ASSISTANT)])),
+        guard_persona_admits: fill(&guard_persona.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_OWNER} "))])),
+        guard_persona_stall_admits: fill(&guard_persona.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL_OWNER} "))])),
         assistant_not_human: st.not_human.to_string(),
         aliases_persona: fill(&EN_ALIASES_PERSONA.get()),
         aliases_assistant: fill(&EN_ALIASES_ASSISTANT.get()),
         injection_guard: fill(&EN_INJECTION_GUARD.get()),
         off_topic_guard: fill(&EN_OFF_TOPIC_GUARD.get()),
         status_block: fill(&EN_STATUS_BLOCK.get()),
-        knowledge_block: fill(&EN_KNOWLEDGE_BLOCK.get()),
+        knowledge_block: fill(&if calendar { &EN_KNOWLEDGE_BLOCK_CAL } else { &EN_KNOWLEDGE_BLOCK }.get()),
         auto_language_note: fill(&EN_AUTO_LANGUAGE_NOTE.get()),
         kick_open_persona: sys(&EN_KICK_OPEN_PERSONA.get()),
         kick_open_assistant: sys(&EN_KICK_OPEN_ASSISTANT.get()),
@@ -806,12 +884,19 @@ fn generic_pack(lang: Lang) -> Pack {
 /// The call prompts of each language made from one snapshot of the call data
 /// ([crate::call_snap::CallSnap::packs]), the first time they are asked for.
 #[derive(Default)]
-pub(crate) struct PackCache(std::sync::Mutex<HashMap<Lang, Arc<Pack>>>);
+pub(crate) struct PackCache(std::sync::Mutex<HashMap<(Lang, bool), Arc<Pack>>>);
 
 /// The call prompts of `lang`, made from the texts and wording of the data the
 /// code runs on ([crate::call_snap::current]: the call's own snapshot inside a
 /// call), once per snapshot: downloaded texts are used from the next call on.
 pub fn pack(lang: Lang) -> Arc<Pack> {
+    pack_with(lang, false)
+}
+
+/// [pack], or with `calendar` the prompts of a call that looks at the owner's
+/// calendar: whether a time is free and whether it is set come from the
+/// appointment functions. Every other line the AI holds stays.
+pub fn pack_with(lang: Lang, calendar: bool) -> Arc<Pack> {
     // Another language with call speech in the translations gets English
     // prompts that name it. Any other language uses English's (`Lang::base`),
     // so a code without its own pack never panics here.
@@ -820,18 +905,18 @@ pub fn pack(lang: Lang) -> Arc<Pack> {
         other => other.base(),
     };
     let snap = crate::call_snap::current();
-    if let Some(p) = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).get(&lang) {
+    if let Some(p) = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).get(&(lang, calendar)) {
         return p.clone();
     }
     // Made without the cache held: making one reads other packs.
     let made = crate::call_snap::sync_scope(snap.clone(), || {
         Arc::new(match lang {
-            Lang::ZhTw => zh_tw_pack(),
-            Lang::ZhCn => zh_cn_pack(),
-            other => generic_pack(other),
+            Lang::ZhTw => zh_tw_pack(calendar),
+            Lang::ZhCn => zh_cn_pack(calendar),
+            other => generic_pack(other, calendar),
         })
     });
-    let kept = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).entry(lang).or_insert(made).clone();
+    let kept = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).entry((lang, calendar)).or_insert(made).clone();
     kept
 }
 
@@ -1227,9 +1312,11 @@ pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>, cantonese: bool
 /// written for has it ([away_text]: the home place's sentences swapped).
 pub fn has_caller_language_note(prompt: &str) -> bool {
     locale::ALL.iter().any(|l| {
-        let p = pack(*l);
-        let note = p.auto_language_note.trim();
-        !note.is_empty() && (prompt.contains(note) || prompt.contains(away_text(note, *l).trim()))
+        [false, true].into_iter().any(|calendar| {
+            let p = pack_with(*l, calendar);
+            let note = p.auto_language_note.trim();
+            !note.is_empty() && (prompt.contains(note) || prompt.contains(away_text(note, *l).trim()))
+        })
     })
 }
 
@@ -1252,11 +1339,29 @@ pub fn language_drift_note(pack_lang: Lang, call: Lang, cantonese: bool, region:
 /// (`crate::end_call::asks_to_wait`): it can do neither on a call. A direction
 /// only; it asks for no reply.
 pub fn no_wait_note(pack_lang: Lang) -> String {
+    no_wait_note_with(pack_lang, false)
+}
+
+/// [no_wait_note]; `calendar`: the call looks at the owner's calendar.
+pub fn no_wait_note_with(pack_lang: Lang, calendar: bool) -> String {
     if zh_ins(pack_lang) {
-        zh_text(pack_lang, ZH_NO_WAIT_NOTE.get().to_string())
+        let note = if calendar { &ZH_NO_WAIT_NOTE_CAL } else { &ZH_NO_WAIT_NOTE };
+        zh_text(pack_lang, note.get().to_string())
     } else {
-        EN_NO_WAIT_NOTE.get().to_string()
+        if calendar { &EN_NO_WAIT_NOTE_CAL } else { &EN_NO_WAIT_NOTE }.get().to_string()
     }
+}
+
+/// The locked rule of a calendar call for the appointment part of the prompt:
+/// an owner's own persona prompt replaces the built-in one and its calendar
+/// lines with it.
+pub fn calendar_time_rule(lang: Lang, owner: &str) -> String {
+    let rule = if zh_ins(lang) {
+        zh_text(lang, ZH_CALENDAR_TIME_RULE.get().to_string())
+    } else {
+        EN_CALENDAR_TIME_RULE.get().to_string()
+    };
+    rule.replace("{owner}", &owner_label(lang, owner))
 }
 
 /// What a call's system prompt is built from.
@@ -1470,12 +1575,17 @@ pub fn split_knowledge(text: &str) -> (String, String) {
 
 /// Format a `knowledge_block` in `lang` for `owner` from cleaned `kb`; empty when `kb` is blank.
 pub fn knowledge_block_for(lang: Lang, owner: &str, kb: &str) -> String {
+    knowledge_block_for_with(lang, owner, kb, false)
+}
+
+/// [knowledge_block_for]; `calendar`: the call looks at the owner's calendar.
+pub fn knowledge_block_for_with(lang: Lang, owner: &str, kb: &str, calendar: bool) -> String {
     let kb = sanitize_knowledge(kb);
     if kb.is_empty() {
         return String::new();
     }
     let owner = owner_label(lang, owner);
-    pack(lang)
+    pack_with(lang, calendar)
         .knowledge_block
         .replace("{kb}", &kb)
         .replace("{owner}", &owner)
@@ -1836,7 +1946,13 @@ fn legacy_templates() -> &'static [(Lang, bool, String)] {
 
 /// System prompt of one call.
 pub fn build(ctx: &Ctx) -> String {
-    let (persona, rest) = build_parts(ctx);
+    build_with(ctx, false)
+}
+
+/// [build]; `calendar`: this call looks at the owner's calendar ([pack_with]).
+/// Not on a call judged sales / scam ([StallPrompt::Full]): it books nothing.
+pub fn build_with(ctx: &Ctx, calendar: bool) -> String {
+    let (persona, rest) = build_parts_with(ctx, calendar);
     format!("{persona}{rest}")
 }
 
@@ -1845,7 +1961,12 @@ pub fn build(ctx: &Ctx) -> String {
 /// rest — the fixed rules and the owner's notes, held to [CALL_PROMPT_BUDGET]
 /// with the call's region part ([scope_to_region]).
 pub fn build_parts(ctx: &Ctx) -> (String, String) {
-    let p = pack(ctx.lang);
+    build_parts_with(ctx, false)
+}
+
+/// [build_parts]; `calendar`: see [build_with].
+pub fn build_parts_with(ctx: &Ctx, calendar: bool) -> (String, String) {
+    let p = pack_with(ctx.lang, calendar && ctx.stall != StallPrompt::Full);
     let base = if ctx.custom.trim().is_empty() || is_unedited_default(ctx.custom, ctx.assistant, ctx.owner) {
         if ctx.assistant {
             p.assistant_default.clone()
@@ -2164,7 +2285,7 @@ pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
     }
     // The built-in Chinese persona's short "follow the caller's language" line
     // says once more what the full note says: with the note there, it goes.
-    let follow_note = out.contains(p.auto_language_note.trim());
+    let follow_note = out.contains(p.auto_language_note.trim()) || out.contains(pack_with(lang, true).auto_language_note.trim());
     if lang.is_zh() && follow_note {
         out = out.replacen(zh_text(lang, ZH_FOLLOW_LANGUAGE.get().to_string()).as_str(), "", 1);
     }
@@ -5455,5 +5576,227 @@ mod lang_matrix {
             true,
         );
         assert!(urgent_ja.contains("speaking Japanese") && !urgent_ja.contains(yue_en), "{urgent_ja}");
+    }
+}
+
+#[cfg(test)]
+mod calendar_off_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// The digest of [rendered] at the commit before the calendar versions of
+    /// the prompts (ae5df2d5).
+    const BEFORE: &str = "BASELINE";
+
+    /// Every call prompt and note a call without the calendar reads, in the
+    /// nine setting languages and five others.
+    fn rendered() -> String {
+        let ext = ["th", "vi", "it", "id", "ar"].map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap()));
+        let aliases = vec!["Al".to_string()];
+        let about = About::default();
+        let mut out = String::new();
+        for lang in crate::locale::ALL.into_iter().chain(ext) {
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    for owner_admits_ai in [false, true] {
+                        for custom in ["", "My own prompt."] {
+                            let ctx = Ctx {
+                                lang,
+                                assistant,
+                                owner_admits_ai,
+                                owner: "Alex",
+                                aliases: &aliases,
+                                custom,
+                                status: "busy",
+                                stall,
+                                knowledge: "The door is blue.",
+                                about: Some(&about),
+                                carrier_note: true,
+                                auto_language: true,
+                            };
+                            let built = build(&ctx);
+                            for country in ["tw", "us", "jp"] {
+                                let scope = Scope { region: Region::of_code(country), carrier_note: true, ..Default::default() };
+                                out.push_str(&scope_to_region(&built, lang, scope));
+                            }
+                            out.push_str(&built);
+                        }
+                    }
+                }
+                out.push_str(&default_prompt(lang, assistant, "Alex"));
+            }
+            out.push_str(&knowledge_block_for(lang, "Alex", "The door is blue."));
+            out.push_str(&no_wait_note(lang));
+            for s in crate::scenario::Scenario::ALL {
+                for booking in [false, true] {
+                    out.push_str(&crate::scenario::cue(s, lang, None, booking).unwrap_or_default());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn prompts_without_the_calendar_are_byte_for_byte_as_before() {
+        let digest: String = Sha256::digest(rendered().as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(digest, BEFORE);
+    }
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+    use crate::scenario::{cue, cue_with, Router, Scenario, MAX_CUE_CHARS};
+
+    fn ctx(lang: Lang, assistant: bool, stall: StallPrompt) -> Ctx<'static> {
+        Ctx {
+            lang,
+            assistant,
+            owner_admits_ai: false,
+            owner: "Alex",
+            aliases: &[],
+            custom: "",
+            status: "",
+            stall,
+            knowledge: "The door is blue.",
+            about: None,
+            carrier_note: false,
+            auto_language: true,
+        }
+    }
+
+    fn langs() -> Vec<Lang> {
+        let ext = ["th", "vi", "it", "ar"].map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap()));
+        crate::locale::ALL.into_iter().chain(ext).collect()
+    }
+
+    /// (what told the AI it cannot look or must not agree to a time, lines
+    /// that stay) in the instruction language of `lang`.
+    fn marks(lang: Lang) -> (&'static [&'static str], &'static [&'static str]) {
+        const EN: &[&str] = &[
+            "cannot look anything up",
+            "do not know {owner}'s schedule",
+            "do not know Alex's schedule",
+            "meeting, a time, or going there",
+            "Never commit to anything for Alex.",
+        ];
+        const EN_KEPT: &[&str] = &["verification code", "passwords", "parcel", "Money"];
+        match lang {
+            Lang::ZhTw => (&["查不了", "晚點看一下", "見面約時間、包裹", "約時間、付錢照上面"], &["錢、轉帳", "驗證碼", "包裹放哪"]),
+            Lang::ZhCn => (&["查不了", "晚点看一下", "见面约时间、包裹", "约时间、付钱照上面"], &["钱、转账", "验证码", "包裹放哪"]),
+            Lang::Ja => (&["何も調べられず", "会う約束や日時、行く"], &["認証コード", "お金"]),
+            Lang::Ko => (&["아무것도 조회할 수 없", "만남이나 날짜, 가겠다는"], &["인증번호", "송금"]),
+            Lang::Es => (&["No puedes consultar", "verse, fecha o ir"], &["códigos", "Dinero"]),
+            Lang::Fr => (&["Tu ne peux rien vérifier", "rendez-vous, date ou y aller"], &["codes", "Argent"]),
+            Lang::De => (&["Du kannst nichts nachsehen", "Treffen, Termine oder hinzugehen"], &["Codes", "Geld"]),
+            Lang::Pt => (&["Você não consulta", "Você não consegue consultar", "encontros, horários ou ir"], &["códigos", "Dinheiro"]),
+            _ => (EN, EN_KEPT),
+        }
+    }
+
+    #[test]
+    fn a_calendar_call_drops_the_conflicting_lines_and_keeps_the_hard_ones() {
+        for lang in langs() {
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+                    let c = ctx(lang, assistant, stall);
+                    let (gone, kept) = marks(lang);
+                    let on = build_with(&c, true);
+                    assert_ne!(on, build(&c), "{lang:?}");
+                    for g in gone {
+                        assert!(!on.contains(g), "{lang:?} assistant={assistant}: {g}\n{on}");
+                    }
+                    for k in kept {
+                        assert!(on.contains(k), "{lang:?} assistant={assistant}: {k}\n{on}");
+                    }
+                    let p = pack_with(lang, true);
+                    assert!(on.ends_with(&p.guard_with(assistant, false, stall).replace("{owner}", &owner_label(lang, "Alex"))), "{lang:?}");
+                    assert!(on.contains(p.auto_language_note.trim()) && has_caller_language_note(&on), "{lang:?}");
+                    assert!(!on.contains('{'), "{lang:?}: {on}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_calendar_prompt_differs_from_its_own_where_it_should() {
+        for lang in crate::locale::ALL {
+            let (off, on) = (pack(lang), pack_with(lang, true));
+            for (a, b) in [
+                (&off.persona_default, &on.persona_default),
+                (&off.assistant_default, &on.assistant_default),
+                (&off.hold_off_default, &on.hold_off_default),
+                (&off.guard_persona, &on.guard_persona),
+                (&off.guard_assistant, &on.guard_assistant),
+                (&off.knowledge_block, &on.knowledge_block),
+            ] {
+                assert_ne!(a, b, "{lang:?}");
+            }
+            assert!(on.assistant_default.contains(&on.assistant_not_human), "{lang:?}");
+            assert_ne!(no_wait_note(lang), no_wait_note_with(lang, true), "{lang:?}");
+            let rule = calendar_time_rule(lang, "Alex");
+            assert!(rule.contains("Alex") && !rule.contains('{'), "{lang:?}: {rule}");
+        }
+    }
+
+    #[test]
+    fn a_stalled_call_never_gets_the_calendar_lines() {
+        for lang in langs() {
+            for assistant in [false, true] {
+                let c = ctx(lang, assistant, StallPrompt::Full);
+                assert_eq!(build_with(&c, true), build(&c), "{lang:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_calendar_prompt_stays_within_the_budget() {
+        for lang in langs() {
+            for assistant in [false, true] {
+                let (_, rest) = build_parts_with(&Ctx { knowledge: "", ..ctx(lang, assistant, StallPrompt::ListenFirst) }, true);
+                assert!(rest.chars().count() <= CALL_PROMPT_BUDGET, "{lang:?}: {}", rest.chars().count());
+            }
+        }
+    }
+
+    #[test]
+    fn the_calendar_lines_that_hold_the_line_are_locked() {
+        for name in [
+            "zh-TW/live_persona_hold_off_default_cal",
+            "zh-TW/live_persona_guard_cal",
+            "zh-TW/guard_assistant_cal",
+            "zh-TW/knowledge_block_cal",
+            "zh-TW/auto_language_note_cal",
+            "zh-TW/calendar_time_rule",
+            "en/short_text_hold_cal",
+            "en/guard_persona_cal",
+            "en/guard_assistant_cal",
+            "en/knowledge_block_cal",
+            "en/calendar_time_rule",
+            "ja/short_text_hold_cal",
+            "ko/short_text_hold_cal",
+            "es/short_text_hold_cal",
+            "fr/short_text_hold_cal",
+            "de/short_text_hold_cal",
+            "pt/short_text_hold_cal",
+        ] {
+            assert!(crate::prompt_book::locked_for_test(crate::core_pack::builtin(), name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_scheduling_cue_of_a_calendar_call_looks_first() {
+        for lang in langs() {
+            for s in Scenario::ALL {
+                assert_eq!(cue_with(s, lang, None, false, true), cue(s, lang, None, false), "{lang:?} {s:?}");
+                let (off, on) = (cue(s, lang, None, true), cue_with(s, lang, None, true, true));
+                assert_eq!(off == on, s != Scenario::ScheduleInvite, "{lang:?} {s:?}");
+                assert!(on.map_or(0, |c| c.chars().count()) <= MAX_CUE_CHARS, "{lang:?} {s:?}");
+            }
+        }
+        let mut r = Router::new(Lang::ZhTw, None, true).with_calendar(true);
+        r.on_local(Scenario::ScheduleInvite, false);
+        let (_, text) = r.take_pending(false, None, false).unwrap();
+        assert_eq!(Some(text), cue_with(Scenario::ScheduleInvite, Lang::ZhTw, None, true, true));
     }
 }
