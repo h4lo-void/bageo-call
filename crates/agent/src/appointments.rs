@@ -18185,6 +18185,8 @@ pub(crate) mod calendar_calls {
     use std::sync::Mutex as StdMutex;
 
     mod agree;
+    // Each case sets its time zone with TZ, which Windows does not read.
+    #[cfg(not(windows))]
     mod dates;
     mod everyday;
     mod loose_ends;
