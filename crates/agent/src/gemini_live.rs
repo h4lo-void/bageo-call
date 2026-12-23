@@ -861,7 +861,7 @@ pub(crate) use stall::{
 };
 #[cfg(test)]
 pub(crate) use stall::dialogue_is_sales;
-use scam_ask::{asking_part, hard_alone, office_names_one, said_hard, soft_asks, times_named};
+use scam_ask::{asking_part, code_word, everyday_word, hard_alone, office_names_one, own_code, said_hard, soft_asks, times_named, OwnCode};
 use stall::{
     everyday_for_keywords, hits_point_to_sales, ordinary_call, sales_look_open, scenario_look_due, score_engages, stall_engages,
     stall_score_add,
@@ -2570,6 +2570,20 @@ fn caller_asks(transcript: &Option<Arc<std::sync::Mutex<String>>>, window: &str)
     CallerAsks { soft: soft_asks(&side), named: times_named(&side) }
 }
 
+/// The caller's own code did not come ([`own_code`]) and nothing else about the
+/// call asks for a look: no other scam word (`hits`), no ask, no office.
+fn only_own_code(transcript: &Option<Arc<std::sync::Mutex<String>>>, window: &str, score: u32, hits: &[String]) -> OwnCode {
+    if score_engages(score, hits) || hits.iter().any(|h| !code_word(h) && (everyday_word(h) || crate::scam_db::is_hard(h))) {
+        return OwnCode::default();
+    }
+    let side = if transcript.is_some() { caller_side(transcript) } else { window.to_string() };
+    let own = own_code(&side);
+    if !own.missing || said_hard(&side) || soft_asks(&side) > 0 || office_names_one(&side) {
+        return OwnCode::default();
+    }
+    own
+}
+
 /// The model's words so far end on a farewell (「…好，掰掰。」「再見喔」) — the
 /// moment its streaming transcript shows one. Stricter than
 /// [`turn_ends_with_closing`]: no 「先這樣」, which also opens a sentence. Thanks
@@ -2852,7 +2866,9 @@ fn persona_resume_in(lang: crate::locale::Lang) -> String {
 ///   ([`soft_asks`]): looked at at once, whatever was looked at before
 ///   ([`StallReview::should_ask_for_ask`]). Only a sure "normal" lets it be: no
 ///   answer or an unsure one stalls the caller.
-/// - A caller who asked for one outright and was let go: naming one again asks for
+/// - The caller's own code that did not come backs no "scam" ([`only_own_code`]);
+///   asked to have it sent again too, and nothing else said, it is not looked at.
+/// - A caller who asked for one, was stalled and let go: naming one again asks for
 ///   a look too, and asking outright stalls them at once.
 const STALL_REVIEW_MAX: u32 = 3;
 const STALL_REVIEW_STEP: u32 = 2;
@@ -2895,6 +2911,9 @@ enum LookOrigin {
     Keywords,
     Blind,
     Confirm,
+    /// The caller asked for a thing only scammers ask for, politely, or named it
+    /// again: counted against no cap.
+    Ask,
 }
 
 /// Why the call was judged sales / scam (recorded with it).
@@ -2928,12 +2947,14 @@ struct StallFacts {
     hard_hit: bool,
     /// A polite ask no look has let be yet ([`soft_asks`]).
     soft_ask: bool,
-    /// The caller asked outright, was let go, and named one of the things again.
+    /// The caller asked for one of the things, was let go, and named one again.
     named_again: bool,
     /// One of the two came after what the look read.
     ask_unseen: bool,
     /// The keywords crossed the line only for an everyday word (the ATM, a code).
     everyday_only: bool,
+    /// Their own code did not come, they want it sent again, and that is all.
+    resend_only: bool,
     /// A saved contact or a number the owner marked safe.
     protected: bool,
     /// The owner marked the number scam / sales (not an earlier automatic verdict).
@@ -3041,9 +3062,10 @@ struct StallReview {
     /// The transcript's length when the caller was last let go: words only
     /// scammers say count from there on.
     released_at: usize,
-    /// The caller asked outright for what only scammers ask for, at some point
-    /// of the call: once let go, naming such a thing gets them looked at again.
-    asked_outright: bool,
+    /// The caller asked for what only scammers ask for, outright at some point of
+    /// the call or politely and was stalled: once let go, naming such a thing gets
+    /// them looked at again.
+    asked_for_it: bool,
     /// Their asks up to the last sure "normal" or release: only more count.
     asks_let_be: CallerAsks,
     /// Their asks in what the last look read.
@@ -3100,10 +3122,10 @@ impl StallReview {
         true
     }
 
-    /// `asks` holds more than `seen`: a polite ask, or (asked outright and let
-    /// go before) one of the things named again.
+    /// `asks` holds more than `seen`: a polite ask, or (asked for one and let go
+    /// before) one of the things named again.
     fn more_asked(&self, asks: CallerAsks, seen: CallerAsks) -> (bool, bool) {
-        (asks.soft > seen.soft, self.asked_outright && self.released_at > 0 && asks.named > seen.named)
+        (asks.soft > seen.soft, self.asked_for_it && self.released_at > 0 && asks.named > seen.named)
     }
 
     /// [`Self::more_asked`] since a look last let the caller be, for [`StallFacts`]:
@@ -3124,7 +3146,7 @@ impl StallReview {
             return false;
         }
         self.after_turn = None;
-        self.start(LookOrigin::Keywords);
+        self.start(LookOrigin::Ask);
         true
     }
 
@@ -3135,6 +3157,7 @@ impl StallReview {
         match origin {
             LookOrigin::Keywords => self.kw_spent += 1,
             LookOrigin::Blind => self.blind += 1,
+            LookOrigin::Ask => {}
             LookOrigin::Confirm => {
                 self.confirm_asked = true;
             }
@@ -3150,7 +3173,7 @@ impl StallReview {
     /// Why the look under way was asked, for the request.
     fn purpose(&self) -> crate::stall_review::Purpose {
         match self.origin {
-            LookOrigin::Keywords => crate::stall_review::Purpose::Keywords,
+            LookOrigin::Keywords | LookOrigin::Ask => crate::stall_review::Purpose::Keywords,
             LookOrigin::Blind => crate::stall_review::Purpose::Content,
             LookOrigin::Confirm => crate::stall_review::Purpose::Confirm,
         }
@@ -3226,6 +3249,7 @@ impl StallReview {
     /// `asks` in it: only what they say from now on can stall them again.
     fn note_released(&mut self, score: u32, at: usize, asks: CallerAsks) {
         self.released_at = at;
+        self.asked_for_it |= asks.soft > self.asks_let_be.soft;
         self.asks_let_be = asks;
         self.asks_read = asks;
         self.early = 0;
@@ -3329,7 +3353,15 @@ impl StallReview {
     fn decide(&mut self, review: &crate::stall_review::Review, asked_at: u32, now: u32, facts: StallFacts) -> StallVerdictStep {
         use crate::stall_review::{Confidence, Verdict};
         self.pending = false;
-        let origin = self.origin;
+        let mut origin = self.origin;
+        // Whatever it was asked for, it is now about the ask: it goes on past the
+        // caps of the others and is not one of theirs.
+        if (facts.soft_ask || facts.named_again) && matches!(origin, LookOrigin::Keywords | LookOrigin::Blind) {
+            if origin == LookOrigin::Keywords {
+                self.kw_spent = self.kw_spent.saturating_sub(1);
+            }
+            origin = LookOrigin::Ask;
+        }
         let more = std::mem::take(&mut self.turn_ended) || now > asked_at || facts.ask_unseen;
         let not_spent = |s: &mut Self| {
             if origin == LookOrigin::Keywords {
@@ -3363,6 +3395,15 @@ impl StallReview {
             }
             self.confirm_again = false;
             return StallVerdictStep::Release;
+        }
+        if facts.resend_only && review.verdict != Verdict::IvrRecording {
+            // The look was asked before they said so. The model takes "my code did
+            // not come, send it again" for a scam.
+            self.after_turn = None;
+            self.unbacked_scam = false;
+            self.lows = 0;
+            self.normal_at = Some(asked_at);
+            return StallVerdictStep::Carry;
         }
         let facts = facts.for_answer(review);
         if review.verdict == Verdict::Unavailable {
@@ -3480,7 +3521,7 @@ impl StallReview {
                 }
                 if facts.ask_unseen {
                     // Ordinary so far, but the look did not read their ask.
-                    self.start(LookOrigin::Keywords);
+                    self.start(LookOrigin::Ask);
                     return StallVerdictStep::AskAgain;
                 }
                 StallVerdictStep::Carry
@@ -3496,7 +3537,7 @@ impl StallReview {
                 if self.early >= STALL_REVIEW_EARLY_MAX {
                     // Still only who they are: a keyword-flagged call is a scam, as
                     // without the review; an unflagged or everyday one is let be.
-                    let keywords = origin == LookOrigin::Keywords || facts.flagged;
+                    let keywords = matches!(origin, LookOrigin::Keywords | LookOrigin::Ask) || facts.flagged;
                     if keywords && facts.ordinary.is_none() && !facts.everyday_only {
                         return StallVerdictStep::Engage;
                     }
@@ -3579,6 +3620,7 @@ fn judgement_of(review: &crate::stall_review::Review, hits: &[String], why: Enga
         confidence: confidence.to_string(),
         source: why.as_str().to_string(),
         released: false,
+        not_cleared: false,
     }
 }
 
@@ -7052,6 +7094,8 @@ pub async fn run_session(
     let mut caller_hard_heard = false;
     // An everyday word on the scam list or an ask came up: their asks are counted from then on.
     let mut caller_named = false;
+    // A turn of theirs ended after they said their own code did not come.
+    let mut own_code_missing = false;
     let mut stall_score: u32 = 0;
     let mut stall_on = false;
     // The caller's words that got them stalled, for every later look at the call.
@@ -7413,6 +7457,7 @@ pub async fn run_session(
             confidence: "high".into(),
             source: "stall_list".into(),
             released: false,
+            not_cleared: false,
         });
     let mut stall_release_now = false;
     let mut urgent_transfer_fired = false;
@@ -7571,7 +7616,12 @@ pub async fn run_session(
 
         // The second look says sales / scam: the AI starts stalling (stalling off:
         // the call is only marked so, and the AI goes on as it was).
-        judged_then_recording |= stall_engage_now.is_some() && !own_matter && (ivr_since.is_some() || ivr_enter.is_some());
+        if let Some(judged) = stall_engage_now.as_ref().filter(|_| !own_matter && (ivr_since.is_some() || ivr_enter.is_some())) {
+            judged_then_recording = true;
+            if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
+                j.get_or_insert_with(|| crate::calls::ScamJudgement { released: true, not_cleared: true, ..judged.clone() });
+            }
+        }
         if let Some(judged) = stall_engage_now
             .take()
             .filter(|_| {
@@ -7707,10 +7757,11 @@ pub async fn run_session(
                 in_tx_window.clear();
                 let said = transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| g.len())).unwrap_or(0);
                 stall_review.note_released(stall_score, said, caller_asks(&transcript_out, &in_tx_window));
-                // Asked outright for a code, the ATM…: they may talk on, but what
-                // they agreed to does not stand and this call takes no more
-                // appointments, however ordinary the rest sounds.
-                let no_more_appointments = stall_review.asked_outright && appt.is_some();
+                // Asked for a code, the ATM…: they may talk on, but what they agreed
+                // to does not stand and this call takes no more appointments, however
+                // ordinary the rest sounds.
+                let asked_for_it = stall_review.asked_for_it;
+                let no_more_appointments = asked_for_it && appt.is_some();
                 if let Some(a) = &appt {
                     if no_more_appointments {
                         a.book.discard();
@@ -7726,6 +7777,7 @@ pub async fn run_session(
                 if let Ok(mut j) = c.judgement.lock() {
                     if let Some(j) = j.as_mut() {
                         j.released = true;
+                        j.not_cleared = asked_for_it;
                     }
                 }
                 crate::live_feed::released(serial);
@@ -7783,6 +7835,7 @@ pub async fn run_session(
                         if let Ok(mut j) = c.judgement.lock() {
                             if let Some(j) = j.as_mut() {
                                 j.released = true;
+                                j.not_cleared = true;
                             }
                         }
                         info!(
@@ -10473,7 +10526,7 @@ pub async fn run_session(
                                     }
                                     let hard_now = said_hard(&in_tx_window);
                                     caller_hard_heard |= hard_now;
-                                    stall_review.asked_outright |= hard_now;
+                                    stall_review.asked_for_it |= hard_now;
                                     let soft_now = soft_asks(&in_tx_window) > 0;
                                     if hard_now || soft_now || crate::scam_db::has_hard_hit(&in_tx_window) {
                                         if own_matter {
@@ -10508,12 +10561,15 @@ pub async fn run_session(
                                         stall_score += stall_score_add(&in_tx_window, &mut stall_hits);
                                         let hard = caller_hard_heard || stall_hits.iter().any(|h| hard_alone(h));
                                         // A polite ask, or a thing named again by a caller let go
-                                        // after asking outright: needs a look of its own.
+                                        // after asking for one: needs a look of its own.
                                         caller_named |= soft_now || times_named(&in_tx_window) > 0;
                                         let asks = if caller_named { caller_asks(&transcript_out, &in_tx_window) } else { CallerAsks::default() };
                                         let (soft, named_again, _) = stall_review.standing_asks(asks);
                                         let asked = soft || named_again;
-                                        let flagged = hard || asked || stall_engages(stall_score, &stall_hits);
+                                        let flagged = hard
+                                            || asked
+                                            || (stall_engages(stall_score, &stall_hits)
+                                                && !only_own_code(&transcript_out, &in_tx_window, stall_score, &stall_hits).resend);
                                         let protected = review_ctx().protected();
                                         // An everyday call the keywords alone would stall (or that was
                                         // let be only for being one): is it still one? Only an everyday
@@ -11022,7 +11078,15 @@ pub async fn run_session(
                                             // Not a caller's turn: nothing to look at.
                                         } else if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) {
                                             stall_review.note_caller_turn_end();
-                                            if stall_review.should_ask_after_turn() {
+                                            let own = only_own_code(&transcript_out, &in_tx_window, stall_score, &stall_hits);
+                                            let resend_only = own.resend;
+                                            if resend_only {
+                                                stall_review.after_turn = None;
+                                            }
+                                            // The turn that said so was looked at: the next look
+                                            // waits for one after it.
+                                            let wait = own.missing && !std::mem::replace(&mut own_code_missing, own.missing);
+                                            if !wait && stall_review.should_ask_after_turn() {
                                                 stall_review.asks_read = caller_asks(&transcript_out, &in_tx_window);
                                                 spawn_stall_review(
                                                     &review_tx,
@@ -11043,7 +11107,9 @@ pub async fn run_session(
                                             } else if blind_looks {
                                                 let (turns, units) = caller_said();
                                                 let ctx = review_ctx();
-                                                if !trusted_caller() && stall_review.should_ask_blind(units, turns, ctx.flagged_before) {
+                                                // Once they talk of more than that, it is looked at like any call.
+                                                let enough = !resend_only || units >= 2 * BLIND_FIRST_UNITS;
+                                                if enough && !trusted_caller() && stall_review.should_ask_blind(units, turns, ctx.flagged_before) {
                                                     stall_review.asks_read = caller_asks(&transcript_out, &in_tx_window);
                                                     spawn_stall_review(
                                                         &review_tx,
@@ -11917,14 +11983,17 @@ pub async fn run_session(
                 let asks = caller_asks(&transcript_out, &in_tx_window);
                 let (soft_ask, named_again, ask_unseen) = stall_review.standing_asks(asks);
                 let asked = soft_ask || named_again;
-                let flagged = asked || stall_engages(stall_score, &stall_hits);
+                let own = if hard_hit || asked { OwnCode::default() } else { only_own_code(&transcript_out, &in_tx_window, stall_score, &stall_hits) };
+                let crossed = asked || stall_engages(stall_score, &stall_hits);
+                let flagged = crossed && !own.missing;
                 let facts = StallFacts {
                     flagged,
                     hard_hit,
                     soft_ask,
                     named_again,
                     ask_unseen,
-                    everyday_only: flagged && !hard_hit && !asked && !score_engages(stall_score, &stall_hits),
+                    everyday_only: crossed && !hard_hit && !asked && !score_engages(stall_score, &stall_hits),
+                    resend_only: own.resend,
                     protected: ctx.protected(),
                     owner_flagged: ctx.owner_flagged,
                     ordinary: ordinary_call(scenario_router.known(), &caller_side(&transcript_out), hard_hit, ctx.owner_flagged),

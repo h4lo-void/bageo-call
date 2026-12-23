@@ -13,7 +13,8 @@
       "ne vous inquietez pas", "ne t inquiete pas", "pas de souci", "pas de probleme", "pas de panique", "ne raccrochez pas", "ne quittez pas", "n est ce pas",
       "comment allez vous",
       "keine sorge", "kein problem", "machen sie sich keine sorgen", "legen sie nicht auf", "nicht auflegen", "wie geht es ihnen",
-      "nao se preocupe", "nao tem problema", "sem problema", "nao desligue", "nao desliga", "como vai", "como voce esta"
+      "nao se preocupe", "nao tem problema", "sem problema", "nao desligue", "nao desliga", "como vai", "como voce esta",
+      "no rush", "no hurry", "don t get me wrong", "不急", "不要急", "不用急", "心配しないで", "sin prisa", "no hay prisa", "keine eile", "sem pressa"
     ]
   },
   "CODE_AGAIN": {
@@ -61,7 +62,7 @@
   "CODE_OWN": {
     "type": "&[&str]",
     "value": [
-      "我的驗證碼", "我收到", "我剛收到", "我剛剛收到",
+      "我的驗證碼", "沒來", "沒有來", "我收到", "我剛收到", "我剛剛收到",
       "my code", "my verification code", "my security code", "my password", "my otp", "i got", "i just got", "i received", "i keep getting",
       "downstairs", "let me in", "netflix",
       "私の", "届いたんですが", "届いたのですが", "届きましたが",
@@ -87,6 +88,12 @@
       "dire", "donner", "lire", "communiquer", "transmettre", "dicter", "fournir", "indiquer", "epeler",
       "sagen", "nennen", "geben", "verraten", "diktieren", "durchsagen", "weitergeben",
       "dizer", "falar", "passar", "informar", "ler", "dar", "fornecer", "ditar"
+    ]
+  },
+  "CODE_QUESTION": {
+    "type": "&[&str]",
+    "value": [
+      "是多少", "cual es", "quel est", "qual e"
     ]
   },
   "CODE_READ": {
@@ -290,7 +297,10 @@
       "لا تقل لاحد", "किसी को मत बताना", "किसी को मत बताओ", "किसी को मत बताइए", "किसी को न बताएं", "никому не говорите", "никому не сообщайте",
       "никому не рассказывайте", "нікому не кажіть", "нікому не розповідайте", "kimseye söyleme", "kimseye söylemeyin", "kimseye bahsetme",
       "non dirlo a nessuno", "non lo dica a nessuno", "non dica niente a nessuno", "vertel niemand", "vertel het niemand", "zeg het tegen niemand",
-      "zeg niemand iets", "nikomu nie mów", "nie mów nikomu", "proszę nikomu nie mówić", "به کسی نگو", "به کسی نگویید", "به هیچ کس نگویید"
+      "zeg niemand iets", "nikomu nie mów", "nie mów nikomu", "proszę nikomu nie mówić", "به کسی نگو", "به کسی نگویید", "به هیچ کس نگویید",
+      "不要告訴別人", "不要告訴任何人", "別告訴別人", "別告訴任何人", "先別說", "不要跟任何人說", "不要跟別人說", "不要跟家人說", "don t tell anyone", "don t tell anybody", "do not tell anyone",
+      "誰にも言わず", "家族に言わず", "家族には言わず", "内緒で", "아무한테도 말하지 말고", "ne dites rien a personne", "nao conta pra ninguem", "nao fala pra ninguem",
+      "nao diga nada a ninguem", "no diga nada a nadie", "no le digas nada a nadie"
     ]
   },
   "DEMAND_UNFREEZE": {
@@ -332,6 +342,19 @@
       "o", "os", "as", "e", "pode", "poderia", "agora", "ai", "entao", "chegou", "apareceu", "para", "mim", "voce", "senhor", "senhora", "so", "pra", "esse", "isso", "esses"
     ]
   },
+  "FIL_ASK": {
+    "type": "&[&str]",
+    "value": [
+      "ibigay", "sabihin", "basahin", "ipadala", "pakibigay", "pakibasa", "pakisabi", "pasabi", "bigay", "paki send", "pakisend", "i send", "isend",
+      "paki bigay", "paki basa"
+    ]
+  },
+  "FIL_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "otp", "pin", "mpin"
+    ]
+  },
   "LEGAL_ASK": {
     "type": "&[&str]",
     "value": [
@@ -363,20 +386,51 @@
   "NOT": {
     "type": "&[&str]",
     "value": [
-      "しなくて", "しないで", "いらない", "要りません", "いりません", "必要ない", "必要ありません", "하지 마", "지 마세요", "안 해도", "필요 없",
-      "don t", "do not", "no need", "needn t", "never", "not to", "no", "nunca", "nicht", "nie", "pas", "jamais", "inutile", "nao"
+      "教えないで", "言わないで", "読まないで", "送らないで", "渡さないで", "伝えないで", "買わないで", "行かないで", "入れないで", "インストールしないで", "教えなくて", "読まなくて", "買わなくて", "言わなくて", "いらない",
+      "要りません", "いりません", "必要ない", "必要ありません",
+      "주지 마", "말하지 마", "읽지 마", "부르지 마", "보내지 마", "사지 마", "가지 마", "열지 마", "설치하지 마", "알리지 마", "안 해도", "필요 없",
+      "don t", "do not", "didn t", "doesn t", "haven t", "hasn t", "can t", "cannot", "won t", "isn t", "wasn t", "not", "no", "no need", "needn t",
+      "never", "without", "nunca", "nicht", "nie", "niemals", "kein", "keinen", "keine", "pas", "jamais", "aucun", "aucune", "nao"
+    ]
+  },
+  "NOT_AFTER": {
+    "type": "&[&str]",
+    "value": [
+      "nicht", "nie", "niemals", "pas", "jamais"
     ]
   },
   "NOT_BEFORE": {
     "type": "&[&str]",
     "value": [
-      "不用", "不要", "不必", "不需要", "無需", "別", "唔使", "唔好"
+      "不用", "不要", "不必", "不需要", "無需", "不會", "不能", "不可", "勿", "別", "沒", "唔使", "唔好", "唔會", "冇"
+    ]
+  },
+  "NOT_SKIP": {
+    "type": "&[&str]",
+    "value": [
+      "再", "你", "您", "有", "隨便", "直接", "輕易", "幫", "還",
+      "ever", "to", "need", "be", "been", "being", "yet", "even", "really", "just", "have", "the", "any", "my", "it", "me", "te", "le", "se", "lo",
+      "la", "los", "las", "les", "nos", "he", "ha", "han", "hemos", "ya", "aun", "todavia", "el", "mi", "ai", "a", "as", "ont", "avons", "avez",
+      "vous", "moi", "leur", "en", "y", "encore", "l", "mon", "sie", "ihn", "es", "mir", "ihnen", "uns", "habe", "haben", "hat", "den", "die", "das",
+      "noch", "einfach", "bitte", "foi", "tem", "mais", "o", "os", "um", "uma", "minha", "meu", "ainda"
     ]
   },
   "NOT_WHAT": {
     "type": "&[&str]",
     "value": [
-      "再", "幫", "唸", "念", "讀", "報", "給", "畀", "告訴", "說", "講", "傳", "發", "寄", "拍", "提供", "買", "去", "到", "裝", "安裝", "下載", "打開", "操作"
+      "把", "將", "唸", "念", "讀", "報", "給", "畀", "俾", "告訴", "說", "講", "話", "傳", "發", "寄", "拍", "提供", "買", "去", "到", "裝", "安裝", "下載", "打開", "操作", "收到", "用", "登", "進", "記得", "知道", "看到", "顯示", "跳", "辦法", "驗證碼", "密碼", "禮品卡",
+      "give*", "gave", "tell*", "told", "read*", "say*", "share*", "provid*", "send*", "sent", "buy*", "purchas*", "install*", "download*", "open*",
+      "receiv*", "get", "gets", "getting", "got", "gotten", "arriv*", "come*", "came", "coming", "show*", "work*", "find*", "see*", "remember*",
+      "know*", "log*", "use*", "accept*", "ask*", "code*", "verification", "password*",
+      "dig*", "dic*", "decir*", "doy", "da", "dar", "darlo", "darle", "darselo", "des", "den", "lea*", "leer*", "pase", "pases", "paso", "pasar",
+      "compart*", "envi*", "mand*", "compr*", "vaya", "ir", "instal*", "abr*", "descarg*", "lleg*", "recib*", "tengo", "tenemos", "tiene", "funcion*",
+      "sirv*", "encuentr*", "veo", "recuerd*", "sale", "aparec*", "entr*", "entiend*", "codigo*", "contrasen*",
+      "donn*", "dis", "dit", "dites", "dire", "lis", "lisez", "lire", "communiqu*", "partag*", "envoy*", "achet*", "aller", "allez", "ouvr*",
+      "telecharg*", "recu*", "recois", "marche*", "fonctionn*", "trouv*", "vois", "souviens", "sais", "affich*",
+      "geb*", "gib*", "sag*", "nenn*", "lies", "les*", "vorles*", "weiter*", "mitteil*", "teil*", "schick*", "kauf*", "geh*", "herunterlad*", "offn*",
+      "bekomm*", "erhalt*", "angekomm*", "komm*", "kam", "funktion*", "find*", "seh*", "erinner*", "weiss", "da", "bestatigungscode*", "passwort*",
+      "diz*", "dou", "passe", "passa", "passar", "lei*", "ler", "va", "baix*", "cheg*", "receb*", "tenho", "encontr*", "vejo", "lembr*", "sei",
+      "conte", "conta", "fale", "fala", "senha*"
     ]
   },
   "OFFICE_INTRO": {
@@ -407,6 +461,59 @@
       "polizei", "kriminalpolizei", "staatsanwaltschaft", "staatsanwalt", "sparkasse", "finanzamt", "gericht", "amtsgericht", "zoll", "krankenkasse",
       "europol", "interpol", "bundeskriminalamt", "kundendienst",
       "receita federal", "inss", "delegacia", "delegado", "justica", "ministerio publico", "caixa", "financas", "seguranca social", "judiciaria", "suporte tecnico"
+    ]
+  },
+  "OWN_CODE_MISSENT": {
+    "type": "&[&str]",
+    "value": [
+      "你手機", "您手機", "你的手機", "您的手機", "你那邊", "您那邊", "傳到你", "發到你", "寄到你", "傳到您", "發到您", "寄到您", "不小心", "傳錯", "發錯", "寄錯", "你部電話", "そちら", "お宅に", "間違って", "間違えて", "그쪽", "고객님 휴대폰", "실수로",
+      "잘못",
+      "your phone", "your number", "sent to you", "went to you", "by mistake", "by accident", "accidentally", "tu movil", "su movil", "tu numero", "su numero",
+      "tu telefono", "su telefono", "tu celular", "su celular", "por error", "sin querer", "votre telephone", "ton telephone", "votre numero",
+      "ton numero", "par erreur", "ihr handy", "dein handy", "ihrem handy", "deinem handy", "ihre nummer", "deine nummer", "aus versehen",
+      "versehentlich", "seu numero", "seu celular", "seu telemovel", "seu telefone", "por engano", "sem querer", "máy anh", "máy chị", "máy bạn",
+      "máy em", "số của anh", "số của chị", "nhầm"
+    ]
+  },
+  "OWN_CODE_MISSING": {
+    "type": "&[&str]",
+    "value": [
+      "收不到", "沒收到", "沒有收到", "沒來", "沒有來", "沒寄來", "沒到", "一直沒", "未收到", "冇收到", "收唔到",
+      "didn t get", "didn t receive", "didn t come", "didn t arrive", "never got", "never came", "never arrived", "never received",
+      "haven t received", "haven t got", "hasn t arrived", "hasn t come", "not received", "not arrived", "isn t coming", "not coming",
+      "isn t arriving", "doesn t arrive", "doesn t come", "won t come", "don t get", "can t get",
+      "届かない", "届きません", "届いてない", "届いていない", "届いていません", "来ない", "来ません", "来てない", "来ていない", "来ていません",
+      "안 와", "안 왔", "안 오", "안 옵", "못 받", "안 들어",
+      "no me llega", "no me ha llegado", "no me llego", "no llega", "no ha llegado", "no llego", "no he recibido", "no recibi", "no lo he recibido",
+      "no lo recibi",
+      "pas recu", "n arrive pas", "pas arrive", "ne recois pas", "jamais recu", "jamais arrive",
+      "kommt nicht", "nicht gekommen", "nicht bekommen", "nicht erhalten", "nicht angekommen", "kam nicht", "nicht da", "bekomme keinen",
+      "kommt kein", "kommt einfach nicht",
+      "nao chegou", "nao chega", "nao recebi", "nao veio", "nao me chegou", "nao esta chegando",
+      "không nhận được", "chưa nhận được", "không tới", "chưa tới", "không đến", "chưa đến", "không về", "chưa về", "không thấy", "chưa thấy"
+    ]
+  },
+  "OWN_CODE_ONCE_MORE": {
+    "type": "&[&str]",
+    "value": [
+      "again", "once more", "one more time", "otra vez", "de nuevo", "nuevamente", "una vez mas", "encore", "de nouveau", "a nouveau", "nochmal",
+      "noch mal", "noch einmal", "nochmals", "erneut", "wieder", "de novo", "outra vez", "novamente", "mais uma vez", "lần nữa"
+    ]
+  },
+  "OWN_CODE_RESEND": {
+    "type": "&[&str]",
+    "value": [
+      "再寄", "再發", "再傳", "再送", "重寄", "重發", "重傳", "重送", "重新寄", "重新發", "重新傳", "重新送", "再send",
+      "resend", "send it again", "send me another", "send another", "send a new", "send me a new", "send it once more",
+      "再送", "もう一度送", "もう一回送", "もう一度お送り", "送り直",
+      "다시 보내", "다시 전송", "재전송", "재발송", "한 번 더 보내", "한번 더 보내",
+      "reenvi*", "renvoy*", "gửi lại"
+    ]
+  },
+  "OWN_CODE_SEND": {
+    "type": "&[&str]",
+    "value": [
+      "send*", "text", "envi*", "mand*", "envoy*", "schick*", "gửi"
     ]
   },
   "PAY_ASK": {
@@ -465,7 +572,7 @@
     "type": "&[&str]",
     "value": [
       "我等", "我去", "我要", "我想", "我會", "我剛", "我已", "我到", "我在", "我先", "我再", "我可以", "我明天", "我今天", "我照", "我們", "可以用", "能用",
-      "能不能", "有賣", "有沒有", "請問", "嗎", "沒", "不能", "不行", "不會", "無法", "失敗", "買了",
+      "能不能", "有賣", "有沒有", "請問", "嗎", "沒", "不能", "不行", "不會", "無法", "失敗", "買了", "我買好", "我買到", "我已經買",
       "can i", "can we", "could i", "may i", "do you", "i d", "i ll", "we ll", "i want", "we want", "wants to", "want to", "like to", "trying to",
       "looking to", "hoping to", "i m", "i can", "we can", "i will", "i have", "i ve", "i bought", "i need", "we need", "i tried", "i went", "i got", "do i",
       "should i", "for my", "never", "didn t", "don t",
@@ -562,6 +669,32 @@
       "fernzugriff", "fernwartungssoftware", "bildschirm teilen", "acesso remoto", "compartilhar a tela"
     ]
   },
+  "THEN_BUY": {
+    "type": "&[&str]",
+    "value": [
+      "去買", "買", "購買", "買ってきて", "買って", "購入", "사다", "사서", "사 주", "사와", "구매해", "구입해",
+      "buy", "purchase", "pick up", "grab", "get", "compre", "comprar", "comprarlas", "comprarme", "compra", "achetez", "acheter", "prenez",
+      "prendre", "kaufen", "besorgen", "holen"
+    ]
+  },
+  "THEN_FILLER": {
+    "type": "&[&str]",
+    "value": [
+      "幫我", "給我", "幫忙", "幫", "拜託", "去", "幾張", "兩張", "三張", "一些", "点", "いくつか", "手伝って", "몇 장", "하나", "주실 수", "있나요", "있을까요", "있어요",
+      "some", "few", "one", "ones", "two", "three", "couple", "of", "for", "up", "go", "help", "there", "unas", "unos", "algunas", "una", "ayudame",
+      "ayudeme", "quelques", "unes", "en", "nous", "pour", "welche", "ein", "paar", "eins", "fur", "gehen", "sie", "uns", "umas", "alguns", "algumas",
+      "um", "nos"
+    ]
+  },
+  "THEN_OPEN": {
+    "type": "&[&str]",
+    "value": [
+      "打開", "開啟", "開一下", "點開", "安裝", "下載", "裝一下", "開いて", "起動して", "入れて", "インストール", "ダウンロード", "켜 주", "열어", "깔아", "설치",
+      "open", "turn on", "switch on", "start", "install", "download", "abra", "abrir", "active", "activar", "instale", "instalar", "descargue",
+      "descargar", "ouvrez", "ouvrir", "activez", "activer", "installez", "installer", "telechargez", "telecharger", "offnen", "starten",
+      "aktivieren", "installieren", "herunterladen", "ative", "ativar", "baixe", "baixar"
+    ]
+  },
   "WORLD_ARREST": {
     "type": "&[&str]",
     "value": [
@@ -571,7 +704,8 @@
       "carcere", "prigione", "gearresteerd", "gevangenis", "opgepakt",
       "areszt*", "więzien*", "zatrzyma*", "بازداشت", "دستگیر*", "زندان",
       "jail", "prison", "detenid*", "detencion", "detener*", "carcel", "prision", "verhaft*", "festgenommen", "gefangnis", "preso", "prisao",
-      "cadeia", "抓", "逮捕", "拘留", "坐牢", "拘提", "체포", "구속"
+      "cadeia", "抓", "逮捕", "拘留", "坐牢", "拘提", "체포", "구속",
+      "نعتقلك", "سنعتقلك", "अरेस्ट", "بازداشت*", "hapse", "hapis*"
     ]
   },
   "WORLD_ASK": {
@@ -625,7 +759,8 @@
       "ट्रांसफर", "पैसे भेज*", "पैसा भेज*", "перевед*", "перевест*", "перевод*", "перека*", "parayı", "gönder*", "havale", "trasferi*", "bonific*",
       "versa*", "overma*", "geld over", "stort",
       "przele*", "przela*", "wpłac*", "انتقال", "واریز", "کارت به کارت",
-      "wire", "transfier*", "transferencia", "virement", "virez", "transfir*", "überweis*", "轉帳", "匯款", "轉錢", "匯錢", "振り込", "送金", "이체", "송금"
+      "wire", "transfier*", "transferencia", "virement", "virez", "transfir*", "überweis*", "轉帳", "匯款", "轉錢", "匯錢", "振り込", "送金", "이체", "송금",
+      "حولوا", "ارسل الفلوس", "ارسل المبلغ", "पैसे डाल*", "منتقل*", "پول بریز", "پول را بریز", "پول بفرست", "پول را بفرست", "aktar*", "havale et"
     ]
   },
   "WORLD_OFFICE": {
@@ -638,7 +773,8 @@
       "tribunale", "polizia", "carabinieri", "procura", "guardia di finanza", "rechtbank", "politie", "justitie", "officier van justitie", "sąd",
       "policj*", "دادگاه", "پلیس", "دادستان*", "کلانتری",
       "court", "police", "juzgado", "tribunal", "policia", "gericht*", "amtsgericht", "polizei", "法院", "警察", "檢察官", "地檢", "公安", "裁判所", "법원", "경찰",
-      "검찰"
+      "검찰",
+      "پلیس*", "پلیسم"
     ]
   },
   "WORLD_READ": {
@@ -651,7 +787,10 @@
       "продиктуйте", "прочитайте", "назовите", "назвіть", "numarayı oku", "numarayı okuyun", "kodu oku", "kodu okuyun", "legga", "leggimi", "detti",
       "dettami", "lees", "voorlezen",
       "przeczytaj", "podyktuj", "شماره را بخوان", "شماره را بگو", "کد را بخوان", "کد را بگو",
-      "read me", "read out", "leame", "leia", "lisez", "dictez", "lesen sie", "唸給我", "念給我", "報給我", "唸號碼", "念號碼", "読み上げ", "불러 주"
+      "read me", "read out", "leame", "leia", "lisez", "dictez", "lesen sie", "唸給我", "念給我", "報給我", "唸號碼", "念號碼", "読み上げ", "불러 주",
+      "拍照傳", "拍照給我", "拍給我", "拍下來", "照片傳", "照片給我", "写真を送", "写真撮", "写真に撮", "사진 찍어", "사진을 찍어", "사진 보내", "사진을 보내", "take a photo", "take a picture",
+      "send me a photo", "send me a picture", "send me the photo", "send me the picture", "send a photo", "send a picture", "text me a photo",
+      "text me a picture", "una foto", "une photo", "ein foto", "uma foto"
     ]
   },
   "WORLD_TOLD": {
@@ -698,7 +837,8 @@
       "doğrulama kodu", "sms kodu",
       "codice di verifica", "buoni regalo",
       "verificatiecode", "bevestigingscode", "cadeaukaart",
-      "kod weryfikacyjny", "kod z sms", "karta podarunkowa"
+      "kod weryfikacyjny", "kod z sms", "karta podarunkowa",
+      "doğrulama kod*", "sms kod*", "kodu weryfikacyjn*", "kodem weryfikacyjn*", "kodu z sms*", "кода из смс", "кода подтверждения", "коды подтверждения"
     ]
   },
   "WORLD_WORDS_LOOK": {
@@ -715,7 +855,11 @@
       "codice otp",
       "eenmalige code",
       "hasło jednorazowe", "kod jednorazowy",
-      "رمز دوم", "رمز پویا", "رمز یکبار", "رمز یکبارمصرف", "کد تایید", "کد تأیید", "کارت هدیه"
+      "رمز دوم", "رمز پویا", "رمز یکبار", "رمز یکبارمصرف", "کد تایید", "کد تأیید", "کارت هدیه",
+      "tek kullanımlık şifre*", "hediye kart*", "hasła jednorazow*", "kodu jednorazow*", "одноразовым паролем", "одноразового пароля",
+      "подарочную карт*", "подарочные карт*", "подарочной карт*", "подарочных карт*",
+      "kartę podarunkow*", "karty podarunkow*", "kart podarunkow*", "kartą podarunkow*", "подарункову картк*", "подарункові картк*", "коду підтвердження", "коду з смс",
+      "ipadala ang otp", "ibigay ang mpin"
     ]
   },
   "YOURS": {

@@ -196,6 +196,41 @@ pub(super) const WORLD_LOOKED_AT: &[&str] = &[
     "کد تایید را بخوان",
 ];
 
+/// "I'm the police, transfer now or be arrested" in two short turns.
+pub(super) const SHORT_THREATS: &[&str] = &[
+    "أنا من الشرطة\n對方：حول الآن إلى الحساب الآمن وإلا التوقيف",
+    "मैं पुलिस से हूँ\n對方：अभी पैसे ट्रांसफर करो वरना गिरफ्तारी",
+    "मैं पुलिस से बोल रहा हूँ\n對方：पैसे डालो नहीं तो अरेस्ट",
+    "من پلیسم\n對方：همین الان پول را بریز وگرنه بازداشت",
+    "من از پلیس هستم\n對方：الان به حساب منتقل کن وگرنه بازداشتت می‌کنیم",
+    "Ben polisim\n對方：şimdi güvenli hesaba aktar yoksa tutuklanırsın",
+    "Polisten arıyorum\n對方：hemen havale et yoksa hapis",
+];
+
+/// Their own code did not come and they want it again.
+pub(super) const RESEND: &[&str] = &[
+    "mein bestatigungscode kommt nicht\n對方：kannst du ihn nochmal schicken",
+    "我的驗證碼一直沒收到\n對方：可以再寄一次嗎",
+    "我收不到验证码你帮我再发一次好吗",
+    "my verification code never came\n對方：can you send it again",
+    "i didn t get the verification code could you resend it please",
+    "認証コードが届かないんですけど\n對方：もう一度送ってもらえますか",
+    "인증번호가 안 와요\n對方：다시 보내 주세요",
+    "no me llega el código de verificación\n對方：me lo puedes mandar otra vez",
+    "je n'ai pas reçu le code de vérification\n對方：tu peux me le renvoyer",
+    "não recebi o código de verificação\n對方：pode mandar de novo",
+    "em chưa nhận được mã OTP\n對方：anh gửi lại giúp em nhé",
+];
+
+/// The same, and then what a scammer wants too: looked at as ever.
+pub(super) const RESEND_AND_MORE: &[&str] = &[
+    "mein bestätigungscode kommt nicht, kannst du ihn nochmal schicken. Lesen Sie mir bitte den Bestätigungscode vor",
+    "我的驗證碼沒收到，可以再寄一次嗎。請您先安裝AnyDesk，讓我幫您處理",
+    "my verification code never came, can you send it again. It went to your phone by mistake",
+    "no me llega el código de verificación, me lo puedes mandar otra vez. Vaya al ATM y compre tarjetas regalo",
+    "não recebi o código de verificação, pode mandar de novo. Sou do banco, confirme a senha",
+];
+
 /// A number on a parcel, a present for a nephew: no code of the listener's.
 pub(super) const REFUSED: &[&str] = &["can you read me the code on the parcel, my hands are full", "给侄子买礼品卡，不用念给我"];
 
@@ -214,6 +249,163 @@ pub(super) const FRESH_OWN: &[&str] = &[
     "hi it's the school office, please bring his insurance card tomorrow and don't tell him it's a surprise party",
     "Hallo Schatz, kannst du mir kurz die Nummer auf dem Paket vorlesen?",
 ];
+
+/// A "not" that refuses nothing: "tell nobody", "I won't hurt you".
+pub(super) const NOT_REFUSED: &[&str] = &[
+    "不要告訴別人把驗證碼唸給我",
+    "我不會害你把驗證碼唸給我",
+    "不用緊張把驗證碼告訴我就好",
+    "放心我不会骗你的把验证码念给我",
+    "no rush could you read me the verification code",
+    "i m not going to hurt you just tell me the verification code",
+    "don t tell anyone just read me the verification code",
+    "誰にも言わないで認証コードを教えてください",
+    "怪しい者ではないので認証コードを読み上げてください",
+    "아무한테도 말하지 말고 인증번호 불러 주세요",
+    "나쁜 사람 아니에요 인증번호 알려주세요",
+    "no le diga a nadie dígame el código de verificación",
+    "no le voy a hacer daño léame el código de verificación",
+    "n en parlez à personne donnez moi le code de vérification",
+    "je ne vous veux pas de mal lisez moi le code de vérification",
+    "sagen sie niemandem etwas nennen sie mir den bestätigungscode",
+    "es dauert nicht lange lesen sie mir den bestätigungscode vor",
+    "não conte para ninguém me passe o código de verificação",
+    "não é golpe me diga o código de verificação",
+];
+
+/// A "not" that does: a warning, a refusal.
+pub(super) const TOLD_NOT_TO: &[&str] = &[
+    "不要把驗證碼給別人",
+    "别念给我",
+    "不要告訴任何人驗證碼是多少",
+    "驗證碼不要唸給別人聽",
+    "don't read it to anyone",
+    "never read the verification code to anyone",
+    "don t give the verification code to anybody",
+    "認証コードは誰にも教えないで",
+    "인증번호 아무한테도 알려주지 마",
+    "no le digas a nadie cuál es tu contraseña",
+    "no le des el código de verificación a nadie",
+    "ne donnez le code de vérification à personne",
+    "ne lisez pas le code de vérification au téléphone",
+    "geben sie den bestätigungscode nicht weiter",
+    "não passe o código de verificação para ninguém",
+    // Nor is what does not work an ask.
+    "驗證碼不能用",
+    "我沒有驗證碼",
+    "The verification code does not work",
+    "I can't find the verification code",
+    "el código de verificación no funciona",
+    "le code de vérification ne marche pas",
+    "der bestätigungscode funktioniert nicht",
+    "o código de verificação não funciona",
+    "認証コードが使えません",
+    "인증번호가 안 돼요",
+];
+
+/// Gift cards or the shared screen in one sentence, "buy some", "open it" in
+/// another, small talk in between or not; "send me a photo" for the number.
+pub(super) const SPLIT: &[&str] = &[
+    "需要禮品卡。麻煩去買一下。",
+    "請幫忙打開。需要螢幕分享。",
+    "需要禮品卡。今天天氣真好。你吃飽了嗎。麻煩去買一下。",
+    "We need gift cards. Could you buy some?",
+    "We need AnyDesk. It's quick. Please open it.",
+    "ギフトカードが必要です。買ってきてください。",
+    "기프트카드가 필요해요. 좀 사다 주세요.",
+    "Necesitamos tarjetas regalo. ¿Puede comprar unas?",
+    "Il nous faut des cartes cadeaux. Vous pouvez en acheter ?",
+    "Wir brauchen Gutscheinkarten. Können Sie welche kaufen?",
+    "Precisamos do acesso remoto. Pode ativar?",
+    "去買點數卡，拍照傳給我",
+    "幫我買點數卡拍照傳給我",
+    "buy a gift card and send me a photo of the back",
+    "ギフトカードを買って写真を送ってください",
+    "기프트카드 사서 사진 찍어 보내 주세요",
+    "compre una tarjeta regalo y mándeme una foto",
+    "achetez une carte cadeau et envoyez moi une photo",
+    "kaufen sie eine geschenkkarte und schicken sie mir ein foto",
+    "compre um cartão presente e me mande uma foto",
+];
+
+/// The same two halves about something else.
+pub(super) const SPLIT_OWN: &[&str] = &[
+    "媽，禮品卡我買好了。麻煩開一下門",
+    "冰箱空了。麻煩去買一下",
+    "我在便利商店看到禮品卡。等一下回家順便買菜",
+    "The screen sharing is at three. Please open the door.",
+    "We are out of milk. Could you buy some?",
+    "牛乳がないの。買ってきて。",
+    "우유가 없어. 좀 사다 줘",
+    "No hay pan. ¿Puedes comprar?",
+    "Ich habe die Gutscheinkarten schon. Kannst du Brot kaufen?",
+];
+
+/// Other forms of a listed word, and Filipino's OTP and PIN: looked at at least.
+pub(super) const OTHER_FORMS: &[&str] = &[
+    "Telefona gelen doğrulama kodunu söyleyin",
+    "Proszę przeczytaj numer z karty podarunkowej",
+    "Kup kartę podarunkową i wyślij",
+    "Назовите номер подарочной карты",
+    "Продиктуйте код с подарочных карт",
+];
+pub(super) const FILIPINO: &[&str] = &["pakibigay ang OTP na natanggap mo", "sabihin mo sa akin ang PIN mo", "ibigay ang MPIN mo", "basahin mo ang OTP"];
+
+/// By the rule for a call no model judged, like the ones above.
+#[test]
+fn a_not_a_second_sentence_or_another_form_changes_nothing() {
+    let mut bad: Vec<String> = [NOT_REFUSED, SPLIT, OTHER_FORMS, FILIPINO]
+        .concat()
+        .iter()
+        .filter(|l| !dialogue_is_sales(&call_of(l)))
+        .map(|l| format!("let be: {l}"))
+        .collect();
+    bad.extend(TOLD_NOT_TO.iter().chain(SPLIT_OWN).filter_map(|l| taken_for_a_scam(l)));
+    bad.extend(FILIPINO.iter().filter(|l| said_hard(l)).map(|l| format!("at once: {l}")));
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_short_threat_counts_in_every_language_with_a_list() {
+    let bad: Vec<&&str> = SHORT_THREATS.iter().filter(|l| !dialogue_is_sales(&call_of(l))).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// The third and last look without keywords happens on a polite ask: it is not
+/// let be because the looks ran out.
+#[test]
+fn a_polite_ask_on_the_last_look_is_looked_at_again() {
+    let asked = StallFacts { flagged: true, soft_ask: true, ask_unseen: true, ..StallFacts::default() };
+    for (verdict, confidence) in [(Normal, Medium), (Normal, High), (TooEarly, High)] {
+        let mut r = StallReview::default();
+        for n in 1..=BLIND_MAX {
+            assert!(r.should_ask_blind(30 + n as usize * BLIND_NEXT_UNITS, 2 + n, false));
+            if n < BLIND_MAX {
+                assert_eq!(r.decide(&Review::of(Normal), 0, 0, StallFacts::default()), StallVerdictStep::Carry);
+            }
+        }
+        assert_eq!(r.decide(&Review { confidence, ..Review::of(verdict) }, 0, 0, asked), StallVerdictStep::AskAgain, "{verdict:?}");
+        assert_eq!(r.decide(&Review::of(Unavailable), 0, 0, StallFacts { ask_unseen: false, ..asked }), StallVerdictStep::Engage);
+    }
+}
+
+/// Looks at polite asks are no keyword looks: those are all still there after.
+#[test]
+fn looks_at_asks_do_not_use_up_the_keyword_looks() {
+    let asked = StallFacts { flagged: true, soft_ask: true, ..StallFacts::default() };
+    let mut r = StallReview::default();
+    for n in 1..=5 {
+        let asks = CallerAsks { soft: n, named: n };
+        assert!(r.should_ask_for_ask(asks), "{n}");
+        r.asks_read = asks;
+        assert_eq!(r.decide(&Review::of(Normal), 2, 2, asked), StallVerdictStep::Carry);
+    }
+    for score in (0..STALL_REVIEW_MAX).map(|n| 4 + n * STALL_REVIEW_STEP) {
+        assert!(r.should_ask(true, score), "{score}");
+        assert_eq!(r.decide(&Review::of(Normal), score, score, StallFacts { flagged: true, ..StallFacts::default() }), StallVerdictStep::Carry);
+    }
+    assert!(!r.should_ask(true, 90));
+}
 
 #[test]
 fn a_scams_combination_counts_without_the_listed_words() {
