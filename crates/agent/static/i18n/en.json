@@ -1837,6 +1837,7 @@
     "er_brief_may": "AI may decide",
     "er_brief_ask": "Ask you",
     "er_brief_ask_only": "Ask only",
+    "er_brief_asks_first": "The AI asks you first and won't agree to anything on its own.",
     "f_appt_call_mode": "Booking calls",
     "appt_note": "Take a note and ask me",
     "appt_cal": "Check phone calendar",

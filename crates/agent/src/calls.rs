@@ -137,12 +137,23 @@ pub struct ScamJudgement {
     /// A later look found an ordinary call and the AI went back to normal.
     #[serde(default)]
     pub released: bool,
+    /// Let go, but not to be trusted: they had asked for a code, money or remote
+    /// control, or no look let them go (the call was taken for a recording).
+    /// Nothing they agreed to stands, and nothing is suggested to the owner from
+    /// the call. A record from before it was kept: false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_cleared: bool,
 }
 
 impl ScamJudgement {
     /// The call still counts as sales / scam (not let go again).
     pub fn stands(&self) -> bool {
         !self.released
+    }
+
+    /// Let go again, though what they asked for stays ([`Self::not_cleared`]).
+    pub fn let_go_not_cleared(&self) -> bool {
+        self.released && self.not_cleared
     }
 }
 
@@ -2455,6 +2466,8 @@ impl CallStore {
     /// recorded and the words so far go to disk. The next start closes it.
     pub async fn keep_for_restart(&self, mut call: ActiveCall) {
         let mut rec = call.to_record(None, None, 0);
+        // A time still waiting for their yes is not one the caller agreed to.
+        rec.appointment = rec.appointment.and_then(|a| a.agreed_only());
         // Dropping the call removes its spool folder: take it first.
         if let Some(spool) = call.spool.take() {
             for t in [&mut call.remote_mix, &mut call.tts_mix, &mut call.bed_mix] {

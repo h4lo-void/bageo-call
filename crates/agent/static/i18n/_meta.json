@@ -9522,6 +9522,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "er_brief_asks_first": {
+    "where": "One line on the dial-before card when the owner wrote that the AI may decide or order by itself: it asks them first all the same. The chat card and MCP say the same sentence. English: The AI asks you first and won't agree to anything on its own.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "er_brief_title": {
     "where": "Title of the editable summary shown before a universal errand is dialed. English: Check before calling",
     "who": "the owner",

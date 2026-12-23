@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "スマホが別の SIM で発信したため（SIM を入れ替えた可能性）、すぐに切りました。このスマホに一度電話をかけて SIM を覚え直させてから、もう一度お試しください",
     "er_reason_number_busy": "同じ番号への前の通話が長引き、25 分以上待っても発信できませんでした",
     "er_reason_no_ai": "発信していません：「AI が電話に出る」がオフか、Gemini API キーがありません。設定で直してからお試しください",
+    "er_reason_model_unreachable": "今は AI モデルにつながらないので、少し待ってからもう一度試してください。",
     "er_reason_sim_unknown": "どの SIM でかけるかわかりません",
     "er_reason_no_sim_for_country": "この国にかけられる SIM がありません",
     "er_live_dialing": "発信中",

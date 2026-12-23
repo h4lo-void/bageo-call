@@ -1837,6 +1837,7 @@
     "er_brief_may": "AI 可以自己決定",
     "er_brief_ask": "需要問你",
     "er_brief_ask_only": "只詢問",
+    "er_brief_asks_first": "AI 會先問你，不會自己答應。",
     "f_appt_call_mode": "來電預約時間",
     "appt_note": "先記下來問我",
     "appt_cal": "查手機行事曆",

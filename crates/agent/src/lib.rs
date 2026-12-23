@@ -9547,6 +9547,12 @@ fn standing_scam(judged: Option<&calls::ScamJudgement>, trusted: bool) -> Option
     judged.filter(|j| j.stands() && !trusted).cloned()
 }
 
+/// The judgement of a caller who was let go but not cleared
+/// ([`calls::ScamJudgement::not_cleared`]); none for a trusted one.
+fn uncleared_scam(judged: Option<&calls::ScamJudgement>, trusted: bool) -> Option<calls::ScamJudgement> {
+    judged.filter(|j| j.let_go_not_cleared() && !trusted).cloned()
+}
+
 /// [`summary_end_hint`] for the call's record: a trusted caller's call never
 /// reads as stalled or judged sales / scam, whatever the events say.
 fn trusted_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>, trusted: bool) -> String {
@@ -9572,6 +9578,10 @@ struct ScamAtEnd {
     owner_flagged: bool,
     /// Judged sales / scam during the call (stalling on or off), not let go again.
     scam: Option<calls::ScamJudgement>,
+    /// Let go again, but not cleared: they had asked for a code or money. Not
+    /// marked as a scam call; the owner reads what they asked for, and nothing
+    /// is suggested from the call.
+    uncleared: Option<calls::ScamJudgement>,
     end_hint: String,
     /// The judgement is to be remembered for the number ([`remembers_scam_number`]).
     remembers: bool,
@@ -9599,10 +9609,11 @@ fn scam_at_end(
         // The contacts as they are now: the owner may have added the number during the call.
         let in_contacts = contacts::lookup(caller, sim).is_some();
         let scam = standing_scam(judged, trusted);
-        let end_hint = trusted_end_hint(events, scam.as_ref(), trusted);
+        let uncleared = uncleared_scam(judged, trusted);
+        let end_hint = trusted_end_hint(events, scam.as_ref().or(uncleared.as_ref()), trusted);
         let remembers = scam.as_ref().is_some_and(|j| remembers_scam_number_at_end(j, transcript, in_contacts));
         let number_key = if remembers { scam_db::number_key(caller, sim) } else { None };
-        ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key }
+        ScamAtEnd { trusted, owner_flagged, scam, uncleared, end_hint, remembers, in_contacts, number_key }
     })
 }
 
@@ -9688,9 +9699,10 @@ fn ai_talk_tg_summary_now(
     let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
     // Where each line starts in the recording, noted while the call went on.
     let said = said_at::take(&live_transcript);
-    let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key } =
+    let ScamAtEnd { trusted, owner_flagged, scam, uncleared, end_hint, remembers, in_contacts, number_key } =
         scam_at_end(&snap, &caller, sim.as_deref(), &record.events, record.scam.as_ref(), &transcript_at_end);
     let judged = scam.is_some();
+    let uncleared = uncleared.filter(|_| !ai_callback && !errand_call);
     // Remembered for the number's next calls (hidden numbers are not): the owner's
     // own marks stand over this. Not when the look alone said so.
     match scam.as_ref() {
@@ -9723,6 +9735,8 @@ fn ai_talk_tg_summary_now(
     tokio::spawn(call_snap::scope(snap, async move {
         let rt = settings_store.snapshot();
         let eff = rt.effective(&settings);
+        // Judged sales / scam: stalled, marked, or let go without being cleared.
+        let scam_call = stalled || judged || uncleared.is_some();
         // The appointment the caller agreed to. A proposal may still be writing
         // to the calendar: wait for it. Never one from a sales / scam call or a
         // call the AI did not answer — what such a call put in the calendar
@@ -9731,7 +9745,7 @@ fn ai_talk_tg_summary_now(
             Some(book) => {
                 book.settled(appointments::TOOL_WAIT).await;
                 // They said yes and were gone before the AI could set it.
-                if !(stalled || judged || ai_failed || ai_silent) {
+                if !(scam_call || ai_failed || ai_silent) {
                     book.keep_left_open(&caller_words(&live_transcript)).await;
                 }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
@@ -9741,7 +9755,7 @@ fn ai_talk_tg_summary_now(
             None => (recorded_appointment, Vec::new()),
         };
         let mut appointment = match agreed {
-            Some(a) if stalled || judged || ai_failed => {
+            Some(a) if scam_call || ai_failed => {
                 task_store.desk().stand_down(&a);
                 voided.extend(appointments::all_events(&a));
                 None
@@ -9759,7 +9773,7 @@ fn ai_talk_tg_summary_now(
         // How the times of a call that looked at the calendar really stand: the
         // summary goes by these, not by what was said of them.
         let mut booking_results = match &appointment_book {
-            Some(book) if !(stalled || judged || ai_failed) => book.results(&void_failed),
+            Some(book) if !(scam_call || ai_failed) => book.results(&void_failed),
             _ => Vec::new(),
         };
         // The appointments this number had before the call, and what the caller
@@ -9767,17 +9781,17 @@ fn ai_talk_tg_summary_now(
         let console = settings_store::effective_console_url(&eff);
         let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
         let mut prior = match &appointment_book {
-            Some(book) => owner.settle_changes(book, &caller, &serial, sim.as_deref(), stalled || judged).await,
+            Some(book) => owner.settle_changes(book, &caller, &serial, sim.as_deref(), scam_call).await,
             None => appointments::PriorOutcome::default(),
         };
         let looked_up = !booking_results.is_empty();
         booking_results.append(&mut prior.results);
         // Nothing was set on the call itself: the summary is asked what the caller wanted.
         let wish_check = match &appointment_book {
-            Some(book) if !(stalled || judged || ai_failed || ai_silent) => book.check_wish(&caller_words(&live_transcript)).await,
+            Some(book) if !(scam_call || ai_failed || ai_silent) => book.check_wish(&caller_words(&live_transcript)).await,
             _ => None,
         };
-        let told = appointment_book.as_ref().filter(|_| !(stalled || judged || ai_failed || ai_silent)).and_then(|b| b.told());
+        let told = appointment_book.as_ref().filter(|_| !(scam_call || ai_failed || ai_silent)).and_then(|b| b.told());
         // The web record (summary + full dialogue) is kept even with notifications off.
         // An interrupted call has its own notice; the summary is only kept.
         let notify_on = notify_configured(&eff) && !call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
@@ -9857,7 +9871,7 @@ fn ai_talk_tg_summary_now(
         // A number (or e-mail) the caller said to reach them on, from their own
         // words only (the AI may repeat or make one up): kept on the record and
         // on the call's task. Not from a sales / scam call or one the AI missed.
-        let spoken_contact = if stalled || ai_failed || ai_callback {
+        let spoken_contact = if stalled || uncleared.is_some() || ai_failed || ai_callback {
             None
         } else {
             let region = call_record
@@ -9943,8 +9957,11 @@ fn ai_talk_tg_summary_now(
                     transcript.chars().count()
                 );
                 source = "llm_summary";
-                let s = summary::summarize_full(&http, &eff, &caller, &summary_input, trusted, !stalled).await;
-                if !stalled {
+                // Not written again later for a caller let go but not cleared either:
+                // what they asked for goes on top of it below.
+                let later = !stalled && uncleared.is_none();
+                let s = summary::summarize_full(&http, &eff, &caller, &summary_input, trusted, later).await;
+                if later {
                     quota_back = s.quota_back;
                 }
                 wish = s.wish;
@@ -9987,6 +10004,9 @@ fn ai_talk_tg_summary_now(
                 body = stall_fallback_summary(&live_full, secs, scam.as_ref());
             }
         }
+        if let Some(j) = &uncleared {
+            body = summary_with_what_they_asked(&body, &live_full, j);
+        }
         if ai_failed {
             ensure_summary_says_ai_failed(&mut body, locale::notify_lang());
         }
@@ -10023,7 +10043,7 @@ fn ai_talk_tg_summary_now(
                     && gemini_live::dialogue_is_sales_for(&live_full, owner_flagged)));
         let late_sales = says_sales && appointment.is_some();
         // What a call judged during the call had in the calendar is said too.
-        let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, stalled || judged || ai_failed);
+        let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, scam_call || ai_failed);
         // As the summary was told it stood.
         let told_to_summary = appointment.clone();
         if late_sales {
@@ -10096,6 +10116,7 @@ fn ai_talk_tg_summary_now(
             && note_source == "model"
             && !stalled
             && !judged
+            && uncleared.is_none()
             && !late_sales
             && !ai_failed
         {
@@ -10148,7 +10169,7 @@ fn ai_talk_tg_summary_now(
             call_record.sim_country.clone(),
             phone_region::last_sim(&canonical_device_serial(&serial)),
         );
-        let notice_scam = judged || stalled;
+        let notice_scam = judged || stalled || uncleared.is_some();
         match calls.save_notes(&call_id, &notes).await {
             Ok(()) => {
                 info!(
@@ -10597,9 +10618,15 @@ mod late_summary_notice_tests {
 
     /// A call that ended after `said`, summed up: its notes.
     async fn summed_up(state: &AppState, s: &appointments::ApptSession, said: &str, events: &[&str]) -> (String, calls::CallNotes) {
+        summed_up_judged(state, s, said, events, None).await
+    }
+
+    /// [`summed_up`] of a call with the sales / scam judgement `scam`.
+    async fn summed_up_judged(state: &AppState, s: &appointments::ApptSession, said: &str, events: &[&str], scam: Option<calls::ScamJudgement>) -> (String, calls::CallNotes) {
         let call = state.calls.start(crate::appointments::calendar_calls::PHONE, "0912000001", 16_000, "active").await.unwrap();
         let mut record = state.calls.finalize(call, "ended").await;
         record.tts_bytes = 1;
+        record.scam = scam;
         record.events.extend(events.iter().map(|e| e.to_string()));
         let said = Arc::new(std::sync::Mutex::new(said.to_string()));
         ai_talk_tg_summary_now(state, &record, said, Some(s.book.clone()), call_snap::for_this_call());
@@ -10641,6 +10668,74 @@ mod late_summary_notice_tests {
             let sent = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
             assert_eq!(sent.contains("not checked for sales or scams"), shop, "{sent}");
             assert!(!notes.end_hint.contains("sales or scams"), "{}", notes.end_hint);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// Judged sales / scam, stalled to the end or let go without being cleared:
+    /// whether the time was only looked up, kept for the owner or written into
+    /// the calendar, nothing of it is left.
+    #[tokio::test]
+    async fn a_judged_scam_call_leaves_no_time_in_any_booking_mode() {
+        use crate::appointments::calendar_calls::{agree_with, on, told_free_and_answered, world};
+        let let_go = calls::ScamJudgement { kind: "scam".into(), source: "hard_words".into(), released: true, not_cleared: true, ..Default::default() };
+        for (mode, agreed) in [("hold", false), ("hold", true), ("direct", true)] {
+            for (events, scam) in [(vec!["persona_stall_spam"], None), (vec!["persona_stall_spam", "persona_stall_released"], Some(let_go.clone()))] {
+                let case = format!("{mode} agreed={agreed} {events:?}");
+                let w = world("rw").await;
+                let answer = format!("{WRITTEN}\n{}", check_line("yes", &on(2, 10)));
+                let (url, asked) = summary_service(vec![Some(answer.clone()), Some(answer)]).await;
+                let (state, root) = state_with(&w, &url);
+                state.settings_store.apply_patch(&json!({ "calendar_suggest": true })).unwrap();
+                let s = w.call(mode).await;
+                if agreed {
+                    agree_with(&s, &on(2, 10), json!({})).await;
+                } else {
+                    told_free_and_answered(&s, &on(2, 10)).await;
+                }
+                assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(mode == "direct"), "{case}");
+                let (_, notes) = summed_up_judged(&state, &s, ONESHOT, &events, scam).await;
+                assert!(notes.appointment.is_none() && notes.calendar.is_none(), "{case}: {notes:?}");
+                assert!(w.store.list(0).await.is_empty(), "{case}");
+                assert!(w.kept().is_empty(), "{case}");
+                assert!(w.cal.lock().unwrap().events.is_empty(), "{case}");
+                assert_eq!(asked.lock().unwrap().len(), 1, "{case}: no calendar suggestion is asked for");
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+
+    /// The program stops in the middle of a booking: at the next start the time
+    /// the caller had said yes to is the owner's to see, and the one still
+    /// waiting for their yes is not.
+    #[tokio::test]
+    async fn a_booking_cut_off_by_a_stop_keeps_only_what_was_agreed() {
+        use crate::appointments::calendar_calls::{agree_with, on, propose, world, PHONE};
+        for mode in ["hold", "direct"] {
+            let w = world("rw").await;
+            let (url, _) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+            let (mut state, root) = state_with(&w, &url);
+            state.calls = CallStore::new(root.join("calls"), true, false);
+            let s = w.call(mode).await;
+            agree_with(&s, &on(2, 10), json!({})).await;
+            assert_eq!(propose(&s, &on(3, 11), json!({})).await["ask_first"], true);
+            let slot: ActiveCallSlot = Default::default();
+            assert_eq!(ensure_active_call(&state, &slot, PHONE, "0912000001", 16_000, "active").await, EnsureCall::Started);
+            slot.lock().await.as_mut().unwrap().set_appointments(s.book.clone());
+            live_text::started(PHONE, &Arc::new(std::sync::Mutex::new(ONESHOT.to_string())));
+            keep_calls_for_restart(&state).await;
+            state.calls = CallStore::new(root.join("calls"), true, false);
+            recover_interrupted_calls(&state);
+            for _ in 0..200 {
+                if !w.store.list(0).await.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let times: Vec<_> = w.store.list(0).await.into_iter().filter_map(|t| t.appointment).map(|a| (a.start, a.more.len(), a.time_unconfirmed)).collect();
+            assert_eq!(times, [(on(2, 10), 0, false)], "{mode}");
+            assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(mode == "direct"), "{mode}");
             let _ = std::fs::remove_dir_all(root);
         }
     }
@@ -11471,6 +11566,43 @@ fn stall_fallback_summary(dialogue: &str, secs: f64, scam: Option<&calls::ScamJu
     )
 }
 
+/// The summary of a caller who was let go but not cleared: its matter opens with
+/// the kind of call it was judged and the words they used (「疑似詐騙：…（提到：
+/// 驗證碼）」), and there is nothing to do but read the transcript.
+fn summary_with_what_they_asked(body: &str, dialogue: &str, scam: &calls::ScamJudgement) -> String {
+    let caller: String = dialogue.lines().filter_map(|l| l.trim().strip_prefix("對方：")).collect::<Vec<_>>().join("\n");
+    let lang = locale::notify_lang();
+    let p = locale::words(lang);
+    let sep = p.sep.as_str();
+    let named = gemini_live::stall_keyword_hits(&caller).into_iter().take(4).collect::<Vec<_>>().join(&p.list_sep);
+    let asked = if named.is_empty() { p.s_stall_topic.to_string() } else { locale::fill(&p.s_stall_topic_kw, &named) };
+    let asked = match scam_topic(scam) {
+        Some(kind) if asked.contains(p.s_stall_topic.as_str()) => asked.replacen(p.s_stall_topic.as_str(), &kind, 1),
+        _ => asked,
+    };
+    let todo = if dialogue_clip::owner_should_check(dialogue) { &p.s_see_transcript } else { &p.s_nothing };
+    let value = |l: &str, label: &str| {
+        l.trim().strip_prefix(label).map(|v| v.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').to_string())
+    };
+    let mut told = false;
+    let mut lines: Vec<String> = Vec::new();
+    for l in body.lines() {
+        if let Some(matter) = value(l, &p.s_matter).filter(|_| !told) {
+            told = true;
+            let joint = if matter.is_empty() { "" } else if lang.is_zh() { "；" } else { "; " };
+            lines.push(format!("{}{sep}{asked}{joint}{matter}", p.s_matter));
+        } else if value(l, &p.s_todo).is_some() {
+            lines.push(format!("{}{sep}{todo}", p.s_todo));
+        } else {
+            lines.push(l.to_string());
+        }
+    }
+    if !told {
+        lines.insert(0, format!("{}{sep}{asked}", p.s_matter));
+    }
+    lines.join("\n")
+}
+
 /// Long dialogues: the opening, the ending and, from the whole call, the turns
 /// with dates, amounts, numbers, requests and promises ([`dialogue_clip`]).
 fn clip_dialogue_for_summary(dialogue: &str) -> String {
@@ -11546,7 +11678,7 @@ fn summary_end_hint_body(events: &[String], scam: Option<&calls::ScamJudgement>)
         w.h_urgent_failed.clone()
     } else if has("whitelist_urgent_transfer") {
         w.h_urgent_transfer.clone()
-    } else if has("persona_stall_released") {
+    } else if has("persona_stall_released") && !scam.is_some_and(|j| j.let_go_not_cleared()) {
         w.h_stall_released.clone()
     } else if has("persona_stall_spam") {
         match topic {
@@ -13720,6 +13852,119 @@ mod call_reattach_tests {
     }
 }
 
+/// What the owner gets from a finished call.
+#[cfg(test)]
+mod after_call_tests {
+    use super::*;
+
+    /// A summary service that writes the same summary for every request; what it
+    /// was asked.
+    async fn service(summary: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let app = Router::new().fallback(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(body);
+                axum::Json(json!({"choices": [{"message": {"role": "assistant", "content": summary}}]}))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (base, asked)
+    }
+
+    /// The notes of a call that agreed to an appointment and was judged `scam`,
+    /// how many requests went to the summary service and the to-dos made.
+    async fn after(scam: Option<calls::ScamJudgement>, events: &[&str]) -> (calls::CallNotes, usize, usize) {
+        let (state, root) = crate::health_access_tests::make_test_app_state("after-call");
+        let (base, asked) = service("來電者：王先生\n事情：約週五晚上七點吃飯\nAI 回覆：好\n要處理：回電確認時間").await;
+        state
+            .settings_store
+            .apply_patch(&json!({"summary_provider": "custom", "summary_api_base": base, "summary_model": "test", "calendar_suggest": true}))
+            .unwrap();
+        let call = state.calls.start("pixel-after", "0911222333", 16000, "active").await.unwrap();
+        let mut record = state.calls.finalize(call, "ended").await;
+        record.tts_bytes = 32_000;
+        record.duration_ms = 60_000;
+        record.events.extend(events.iter().map(|e| e.to_string()));
+        record.scam = scam;
+        let book = appointments::CallAppointments::new();
+        let at = (chrono::Local::now() + chrono::Duration::days(3)).format("%Y-%m-%dT19:00:00").to_string();
+        if !events.contains(&"no_appointment") {
+            assert!(book.record(appointments::Appointment { start: at.clone(), end: at, title: "Dinner".into(), status: appointments::PENDING.into(), ..Default::default() }));
+        }
+        let said = "對方：請把手機收到的驗證碼唸給我\n接聽：蛤？\n對方：那我們約週五晚上七點吃飯，打 0912345678 給我\n接聽：好";
+        ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(said.to_string())), Some(book), call_snap::for_this_call());
+        let mut notes = None;
+        for _ in 0..200 {
+            notes = state.calls.load_notes(&record.id).await;
+            if notes.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // The calendar suggestion and the to-dos come after the notes.
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let made = state.task_store.list(10).await.len();
+        let requests = asked.lock().unwrap().len();
+        let _ = std::fs::remove_dir_all(&root);
+        (notes.expect("the call has notes"), requests, made)
+    }
+
+    fn let_go(not_cleared: bool) -> Option<calls::ScamJudgement> {
+        Some(calls::ScamJudgement { kind: "scam".into(), source: "hard_words".into(), released: true, not_cleared, ..Default::default() })
+    }
+
+    /// They asked for a code and were let go, or were taken for a recording: no
+    /// calendar suggestion, no to-do, no appointment, and the owner reads what
+    /// they asked for.
+    #[tokio::test]
+    async fn a_caller_let_go_but_not_cleared_leaves_the_owner_nothing_to_act_on() {
+        for events in [vec!["persona_stall_spam", "persona_stall_released"], vec!["persona_stall_spam", "persona_stall_released", "no_appointment"]] {
+            let (notes, requests, made) = after(let_go(true), &events).await;
+            assert_eq!(requests, 1, "only the summary was asked for: {events:?}");
+            assert_eq!(made, 0, "no to-do: {events:?}");
+            assert!(notes.appointment.is_none() && notes.calendar.is_none(), "{notes:?}");
+            assert!(notes.summary.contains("詐騙") && notes.summary.contains("驗證碼"), "{}", notes.summary);
+            assert!(notes.summary.contains("吃飯") && !notes.summary.contains("回電確認時間"), "{}", notes.summary);
+            assert!(!notes.end_hint.contains("正常電話"), "{}", notes.end_hint);
+        }
+    }
+
+    /// Judged wrongly and let go: everything as on any call.
+    #[tokio::test]
+    async fn a_caller_judged_wrongly_and_let_go_is_an_ordinary_call() {
+        let events = ["persona_stall_spam", "persona_stall_released"];
+        let (notes, _, made) = after(let_go(false), &events).await;
+        assert!(notes.appointment.is_some() && made == 1, "{notes:?}");
+        assert!(notes.summary.contains("回電確認時間") && !notes.summary.contains("詐騙"), "{}", notes.summary);
+        let (_, requests, _) = after(let_go(false), &[events[0], events[1], "no_appointment"]).await;
+        assert_eq!(requests, 2, "the calendar suggestion is asked for");
+    }
+
+    /// A record from before the field was kept reads as let go and cleared; one
+    /// with nothing to say does not write it.
+    #[test]
+    fn an_old_judgement_still_reads() {
+        let old: calls::ScamJudgement = serde_json::from_value(json!({"kind": "scam", "source": "review", "released": true})).unwrap();
+        assert!(old.released && !old.not_cleared && !old.let_go_not_cleared());
+        assert!(!serde_json::to_string(&old).unwrap().contains("not_cleared"));
+        let new = serde_json::to_string(&let_go(true)).unwrap();
+        assert!(serde_json::from_str::<calls::ScamJudgement>(&new).unwrap().let_go_not_cleared());
+    }
+
+    #[test]
+    fn a_trusted_caller_is_never_left_uncleared() {
+        assert!(uncleared_scam(let_go(true).as_ref(), false).is_some());
+        assert!(uncleared_scam(let_go(true).as_ref(), true).is_none());
+        assert!(uncleared_scam(let_go(false).as_ref(), false).is_none());
+    }
+}
+
 #[cfg(test)]
 mod summary_fallback_tests {
     use super::*;
@@ -13746,6 +13991,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "review".into(),
             released: false,
+            not_cleared: false,
         };
         let s = stall_fallback_summary("對方：這裡是地檢署，你的帳戶涉及洗錢", 90.0, Some(&judged));
         assert!(s.starts_with("事情：疑似詐騙：假冒檢警要求監管帳戶"), "{s}");
@@ -13775,6 +14021,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "review".into(),
             released: false,
+            not_cleared: false,
         };
         let said = |line: &str| format!("接聽：喂？\n對方：{line}\n接聽：好。");
         let reminders = [
@@ -13822,6 +14069,7 @@ mod summary_fallback_tests {
                 confidence: "high".into(),
                 source: source.into(),
                 released: false,
+                not_cleared: false,
             };
             assert!(remembers_scam_number_at_end(&j, said, false), "{source}: not in contacts: remembered as before");
             assert!(!remembers_scam_number_at_end(&j, said, true), "{source}: in the contacts: not remembered");
@@ -13837,6 +14085,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "keywords".into(),
             released: false,
+            not_cleared: false,
         };
         for events in [
             vec!["persona_stall_spam"],
@@ -13862,6 +14111,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "hard_words".into(),
             released: false,
+            not_cleared: false,
         };
         assert!(standing_scam(Some(&judged), false).is_some());
         assert!(standing_scam(Some(&judged), true).is_none());

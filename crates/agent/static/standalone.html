@@ -1347,7 +1347,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <div class="er-brief" id="erBrief" hidden>
           <div class="bfld"><label for="erBriefTask" data-i18n="er_brief_task"></label>
             <textarea id="erBriefTask" rows="3" maxlength="1000" dir="auto"></textarea></div>
-          <div class="bfld"><label for="erBriefMay" data-i18n="er_brief_may"></label>
+          <div class="bfld" id="erBriefMayRow" hidden><label for="erBriefMay" data-i18n="er_brief_may"></label>
             <textarea id="erBriefMay" rows="3" maxlength="2000" dir="auto"></textarea></div>
           <p class="er-brief-ask" id="erBriefOnly" hidden></p>
           <div class="bfld"><label for="erBriefAsk" data-i18n="er_brief_ask"></label>
@@ -7359,7 +7359,7 @@ function erBriefLines(id) {
 function erBriefPayload() {
   const src = erPre && erPre.brief ? JSON.parse(JSON.stringify(erPre.brief)) : {};
   if ($("erBriefTask")) src.public_task = $("erBriefTask").value.trim();
-  if ($("erBriefMay")) src.allowed_actions = erBriefLines("erBriefMay");
+  if (erPre && erPre.mayDecide) src.allowed_actions = erBriefLines("erBriefMay");
   if ($("erBriefAsk")) src.unresolved = erBriefLines("erBriefAsk");
   return src;
 }
@@ -7374,9 +7374,11 @@ function erBriefShow(fill) {
     $("erBriefMay").value = (Array.isArray(erPre.brief.allowed_actions) ? erPre.brief.allowed_actions : []).join("\n");
     $("erBriefAsk").value = (Array.isArray(erPre.brief.unresolved) ? erPre.brief.unresolved : []).join("\n");
   }
-  const only = !$("erBriefMay").value.trim();
+  // The box for what the AI may decide shows only while Bageo lets it decide anything.
+  $("erBriefMayRow").hidden = !erPre.mayDecide;
+  const only = !erPre.mayDecide || !$("erBriefMay").value.trim();
   $("erBriefOnly").hidden = !only;
-  $("erBriefOnly").textContent = t("er_brief_ask_only");
+  $("erBriefOnly").textContent = t(!erPre.mayDecide && erPre.brief.asks_first ? "er_brief_asks_first" : "er_brief_ask_only");
 }
 function erApplyPre(body, pre, op, fromStart) {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
@@ -7385,7 +7387,7 @@ function erApplyPre(body, pre, op, fromStart) {
     // The brief and what is still missing for it (a callback number), asked once on the same card.
     erSending(false);
     erPre = {
-      body, brief: pre.brief, sig: op.sig, trigger: $("erGo"),
+      body, brief: pre.brief, mayDecide: pre.ai_may_decide === true, sig: op.sig, trigger: $("erGo"),
       missing, optional: Array.isArray(pre.optional) ? pre.optional : [], remind: false,
       note: typeof pre.note === "string" ? pre.note : "", briefShown: false,
     };
@@ -7531,7 +7533,9 @@ async function erCreate(body, op) {
     erPreHide(false);
     erResetForm();
     const st = d.errand && d.errand.status;
-    toast(t(st === "failed" ? "er_st_failed" : st === "scheduled" ? "er_scheduled_ok" : st === "queued" ? "er_queued" : "er_started"));
+    // No card came up to say it (the check was too slow): said now.
+    const asks = !body.brief && d.errand && d.errand.brief && d.errand.brief.asks_first;
+    toast(t(st === "failed" ? "er_st_failed" : st === "scheduled" ? "er_scheduled_ok" : st === "queued" ? "er_queued" : "er_started") + (asks ? " " + t("er_brief_asks_first") : ""), false, asks ? 6000 : 0);
     if (d.errand) { erPut(d.errand); renderErrands(); }
     loadErrands();
     return;

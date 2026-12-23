@@ -1065,6 +1065,18 @@ use crate::core_pack::words::locale::HOLD_RUNS;
 use crate::core_pack::words::locale::HOLD_WORDS;
 
 pub fn asks_to_hold(text: &str) -> bool {
+    // "Don't hang up" is a hold even if the same line also says they will call back.
+    if explicit_stay_on(text) {
+        return true;
+    }
+    // 「你等一下」「等我一下」 asks us to stay, even if they also shut a door.
+    if asks_us_to_wait(text) && !says_they_will_hang_up(text) {
+        return true;
+    }
+    // "I'll call you in a moment" / "I'm about to leave" is not "please wait".
+    if hold_is_callback_or_leaving(text) {
+        return false;
+    }
     if zh_asks_to_hold(text) {
         return true;
     }
@@ -1073,7 +1085,14 @@ pub fn asks_to_hold(text: &str) -> bool {
         return true;
     }
     let ws = word_list(text);
-    HOLD_WORDS.iter().any(|m| has_phrase(&ws, m))
+    if HOLD_WORDS.iter().any(|m| has_phrase(&ws, m)) {
+        return true;
+    }
+    if extra_hold_words(&ws) || extra_hold_runs(&runs) {
+        return true;
+    }
+    // The AI's hold lines and the caller's are the same list.
+    shared_hold_cues(text)
 }
 
 /// Chinese asking us to hold on. 「等一下」 is also "later" (「我等一下要出門」「那我等
@@ -1095,6 +1114,217 @@ fn zh_asks_to_hold(text: &str) -> bool {
                 && before.map_or(true, |c| !c.is_alphanumeric() || "好嗯欸喂啊那".contains(c))
         })
     })
+}
+
+/// Latin letters without accents, so "a plus" is the same goodbye as "à plus".
+fn fold_latin_accents(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let base = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+            'ç' | 'ć' | 'č' => "c",
+            'ď' | 'đ' => "d",
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+            'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ĭ' | 'į' => "i",
+            'ñ' | 'ń' | 'ň' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ŏ' | 'ő' => "o",
+            'ř' => "r",
+            'ś' | 'ş' | 'š' => "s",
+            'ť' | 'ţ' => "t",
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+            'ý' | 'ÿ' => "y",
+            'ź' | 'ż' | 'ž' => "z",
+            'ß' => "ss",
+            other => {
+                out.push(other);
+                continue;
+            }
+        };
+        out.push_str(base);
+    }
+    out
+}
+
+/// Folded like the urgent-call hold cues: no spaces, no accents, simplified Chinese.
+fn hold_fold(text: &str) -> String {
+    let owned;
+    let text = if text.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '掛' || c == '卦') {
+        owned = crate::zh_convert::to_cn(text);
+        owned.as_str()
+    } else {
+        text
+    };
+    fold_latin_accents(&lowercase(text)).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+fn shared_hold_cues(text: &str) -> bool {
+    use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
+    let said = hold_fold(text);
+    if said.is_empty() {
+        return false;
+    }
+    HOLD_CUES_STRONG.iter().chain(HOLD_CUES_WEAK.iter()).any(|c| {
+        let cue = hold_fold(c);
+        !cue.is_empty() && said.contains(cue.as_str())
+    })
+}
+
+fn explicit_stay_on(text: &str) -> bool {
+    use crate::core_pack::words::urgent_call::HOLD_CUES_STRONG;
+    let said = hold_fold(text);
+    HOLD_CUES_STRONG.iter().any(|c| {
+        let cue = hold_fold(c);
+        !cue.is_empty() && said.contains(cue.as_str())
+    }) || {
+        let runs = squeeze(text);
+        ["唔好收線", "不要掛", "别挂", "別掛"].iter().any(|m| runs.contains(squeeze(m).as_str()))
+    }
+}
+
+/// The speaker will call back, or is about to leave: a "one moment" in that line
+/// is when they will do it, not a request to keep the line open.
+fn asks_us_to_wait(text: &str) -> bool {
+    let t: String = crate::zh_tw::norm(text).chars().filter(|c| !c.is_whitespace()).collect();
+    t.contains("等我") || t.contains("你等一下") || t.contains("您等一下")
+}
+
+fn says_they_will_hang_up(text: &str) -> bool {
+    let t: String = crate::zh_tw::norm(text).chars().filter(|c| !c.is_whitespace()).collect();
+    t.contains("掛電話") || t.contains("挂电话") || t.contains("我先掛") || t.contains("我先挂") || t.contains("我掛了") || t.contains("我挂了")
+}
+
+fn hold_is_callback_or_leaving(text: &str) -> bool {
+    // 「等我一下，我再打開電腦」 is a hold: 再打開 is not 再打給你.
+    if asks_us_to_wait(text) && !says_they_will_hang_up(text) {
+        return false;
+    }
+    let folded = hold_fold(text);
+    const MARKS: &[&str] = &[
+        "te llamo", "te llame", "i will call", "i'll call", "ill call", "call you back",
+        "再打給", "再打给", "再打電話", "再打电话", "かけ直", "折り返", "je rappelle", "je vous rappelle", "ich rufe",
+        "volto a ligar", "ligo depois", "出かける", "出門", "要出门", "要出門",
+        "me voy", "je pars", "vou sair", "going out",
+    ];
+    MARKS.iter().any(|m| folded.contains(hold_fold(m).as_str()))
+}
+
+/// "Wait a second" wordings the nine-language lists missed. Each is a whole
+/// phrase, long enough not to be another language's ordinary word.
+const HOLD_EXTRA_WORDS: &[&str] = &[
+    "give me a second",
+    "give me a sec",
+    "wait ah",
+    "un segundo",
+    "une seconde",
+    "attendez",
+    "attends",
+    "eine sekunde",
+    "warten sie",
+    "segura ai",
+    "sandali lang",
+    "teka lang",
+    "подождите",
+    "одну секунду",
+    "aspetta",
+    "momentje",
+    "chwileczkę",
+    "chwileczke",
+    "poczekaj",
+];
+const HOLD_EXTRA_RUNS: &[&str] = &["等陣", "唔好收線", "لحظة", "استنى", "استنّى"];
+
+fn extra_hold_words(ws: &[String]) -> bool {
+    HOLD_EXTRA_WORDS.iter().any(|m| {
+        if !has_phrase(ws, m) {
+            return false;
+        }
+        let p = word_list(m);
+        // "une seconde fois" is "a second time", not "one second".
+        if *m == "une seconde" && ws.windows(p.len() + 1).any(|w| w[..p.len()] == p[..] && w[p.len()] == "fois") {
+            return false;
+        }
+        if *m == "un segundo" && ws.windows(p.len() + 1).any(|w| w[..p.len()] == p[..] && w[p.len()] == "piso") {
+            return false;
+        }
+        // "n'attendez pas" / "no attendez" is not a request to wait.
+        let at = ws.windows(p.len()).position(|w| w == p.as_slice());
+        at.is_some_and(|i| i == 0 || !NEGATIONS.contains(&ws[i - 1].as_str()))
+    })
+}
+
+fn extra_hold_runs(runs: &str) -> bool {
+    HOLD_EXTRA_RUNS.iter().any(|m| runs.contains(squeeze(m).as_str()))
+}
+
+/// "cheers" / a lone "ta" after a request is thanks, not a goodbye. "ta ta" is.
+fn thanks_goodbye_after_request(text: &str) -> bool {
+    let ws = word_list(text);
+    let Some((last, before)) = ws.split_last() else {
+        return false;
+    };
+    if last != "cheers" && last != "ta" {
+        return false;
+    }
+    if last == "ta" && before.last().is_some_and(|w| w == "ta") {
+        return false;
+    }
+    let padded = format!(" {} ", before.join(" "));
+    ["can you", "could you", "would you", "will you"].iter().any(|r| padded.contains(&format!(" {r} ")))
+}
+
+/// A Japanese goodbye with another topic after it is not the end of the call.
+fn farewell_then_new_topic(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    for bye in ["失礼します", "失礼いたします", "失礼致します"] {
+        if let Some(i) = compact.rfind(bye) {
+            let after = &compact[i + bye.len()..];
+            if ["もう一つ", "もうひとつ", "もう一件", "確認", "質問", "お願い"].iter().any(|m| after.contains(m)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Hang-up verbs said as the end of the call, not "don't hang up".
+fn hangup_verb(text: &str) -> bool {
+    // A question or the past is not the caller hanging up now.
+    if text.trim_end().ends_with(['?', '？']) {
+        return false;
+    }
+    let ws = word_list(&fold_latin_accents(text));
+    let padded = format!(" {} ", ws.join(" "));
+    if padded.contains(" can you ")
+        || padded.contains(" could you ")
+        || padded.contains(" should i ")
+        || padded.contains(" would you ")
+        || padded.contains(" why ")
+        || padded.contains(" did ")
+        || ws.iter().any(|w| w == "hung" || w == "disconnected")
+    {
+        return false;
+    }
+    let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    if compact.contains("切っていい")
+        && !compact.contains("切らない")
+        && !compact.contains("ですか")
+        && !compact.contains("ますか")
+    {
+        return true;
+    }
+    let neg = |i: usize| i > 0 && ["don't", "dont", "not", "never", "no", "nicht", "non"].contains(&ws[i - 1].as_str());
+    if let Some(i) = ws.iter().rposition(|w| w == "disconnect" || w == "disconnects") {
+        if ws.len() - i - 1 <= 2 && !neg(i) {
+            return true;
+        }
+    }
+    for i in 0..ws.len().saturating_sub(1) {
+        if ws[i] == "hang" && ws[i + 1] == "up" && ws.len() - (i + 2) <= 2 && !neg(i) {
+            return true;
+        }
+    }
+    let joined = ws.join(" ");
+    joined.ends_with("ich leg auf") || joined.ends_with("ich lege auf")
 }
 
 // Goodbyes in languages the AI has no phrase set for but answers a caller in:
@@ -1382,8 +1612,30 @@ fn falou_closing(ws: &[String], after_mark: &[bool]) -> bool {
 /// Indonesian. `slack` = words that may follow it ("bye now", "goodbye then").
 /// Thanks after it do not count ([`strip_trailing_thanks`]): "Bye, thank you so much".
 pub fn ends_with_farewell(text: &str, slack: usize) -> bool {
-    let farewell = |t: &str| ends_on(t, |p| p.farewells, slack, slack * 2) || extra_farewell(t, slack);
+    if thanks_goodbye_after_request(text) || farewell_then_new_topic(text) {
+        return false;
+    }
+    let farewell = |t: &str| {
+        ends_on(t, |p| p.farewells, slack, slack * 2)
+            || folded_word_farewell(t, slack)
+            || hangup_verb(t)
+            || extra_farewell(t, slack)
+    };
     farewell(text) || farewell(strip_trailing_thanks(text))
+}
+
+/// Unaccented speech-to-text ("a plus") against the accented goodbye ("à plus").
+fn folded_word_farewell(text: &str, slack: usize) -> bool {
+    let (ws, after_mark) = words_after_marks(text);
+    let folded: Vec<String> = ws.iter().map(|w| fold_latin_accents(w)).collect();
+    // Only phrases that actually have an accent. Folding every goodbye would
+    // turn Vietnamese "chào" into Spanish "chao".
+    WORD_LANGS.iter().any(|l| {
+        phrases(*l).farewells.iter().any(|m| {
+            let fm = fold_latin_accents(m);
+            fm != *m && phrase_near_end(&folded, &after_mark, &fm, slack)
+        })
+    })
 }
 
 /// The caller's words end the call: a goodbye or "that's all" at the end, and

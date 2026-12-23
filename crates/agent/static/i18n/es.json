@@ -1837,6 +1837,7 @@
     "er_brief_may": "La IA puede decidir",
     "er_brief_ask": "Hay que preguntarte",
     "er_brief_ask_only": "Solo preguntar",
+    "er_brief_asks_first": "La IA te pregunta antes y no acepta nada por su cuenta.",
     "f_appt_call_mode": "Reservas por llamada",
     "appt_note": "Anotar y preguntarme",
     "appt_cal": "Mirar el calendario del móvil",

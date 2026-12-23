@@ -215,7 +215,7 @@ fn two_sure_normals_in_a_row_let_a_caller_go() {
     assert!(r.should_ask_confirm(60, false), "asked again after their next turn");
     assert_eq!(r.decide(&answer(Normal, High), 0, 0, hard), StallVerdictStep::Release);
     // Let go: the words from before do not bring a new look.
-    r.note_released(4, 100);
+    r.note_released(4, 100, CallerAsks::default());
     assert_eq!(r.released_at, 100);
     assert!(!r.should_ask(true, 4) && r.should_ask(true, 4 + STALL_REVIEW_STEP));
     // The first answer is no sure "normal": two more are needed, and there is time for them.
@@ -233,6 +233,149 @@ fn two_sure_normals_in_a_row_let_a_caller_go() {
     assert!(r.should_ask_confirm(60, false));
     assert_eq!(r.decide(&answer(ScamOrSales, Low), 0, 0, hard), StallVerdictStep::Carry);
     assert!(!r.should_ask_confirm(120, true));
+}
+
+/// The polite tier itself: never at once, and never an everyday line.
+#[test]
+fn polite_asks_are_counted_and_everyday_lines_are_not() {
+    use super::scam_guard_tests::{COMBINED, FILIPINO, NOT_REFUSED, OTHER_FORMS, OWN, POLITE, REFUSED, SPLIT, SPLIT_OWN, TOLD_NOT_TO, WORLD, WORLD_AT_ONCE, WORLD_LOOKED_AT, WORLD_OWN};
+    let mut bad: Vec<String> = POLITE.iter().chain(COMBINED).chain(WORLD).chain(WORLD_LOOKED_AT).filter(|l| soft_asks(l) == 0).map(|l| format!("not an ask: {l}")).collect();
+    bad.extend(POLITE.iter().chain(WORLD).chain(WORLD_LOOKED_AT).filter(|l| said_hard(l)).map(|l| format!("at once: {l}")));
+    bad.extend(WORLD_AT_ONCE.iter().filter(|l| !said_hard(l)).map(|l| format!("not at once: {l}")));
+    bad.extend(EVERYDAY.iter().chain(OWN).chain(REFUSED).chain(WORLD_OWN).filter(|l| soft_asks(l) > 0 || said_hard(l)).map(|l| format!("taken for an ask: {l}")));
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    let mut bad: Vec<String> = [NOT_REFUSED, SPLIT, OTHER_FORMS, FILIPINO].concat().iter().filter(|l| soft_asks(l) == 0 && !said_hard(l)).map(|l| format!("not an ask: {l}")).collect();
+    bad.extend([TOLD_NOT_TO, SPLIT_OWN].concat().iter().filter(|l| soft_asks(l) > 0 || said_hard(l)).map(|l| format!("taken for an ask: {l}")));
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(said_hard("不要告訴別人把驗證碼唸給我"), "asked outright, at once");
+    // The count grows with a new ask only.
+    let once = "可以告訴我您的驗證碼嗎";
+    assert_eq!(soft_asks(once), soft_asks(&format!("{once}\n謝謝你")));
+    assert!(soft_asks(&format!("{once}\n那可以唸給我嗎")) > soft_asks(once));
+}
+
+/// A polite ask: only a sure "normal" lets it be, and not when the ask came
+/// after what the look read.
+#[test]
+fn only_a_sure_normal_lets_a_polite_ask_be() {
+    let asked = StallFacts { flagged: true, soft_ask: true, ..StallFacts::default() };
+    let ask = CallerAsks { soft: 1, named: 1 };
+    let looked = || {
+        let mut r = StallReview::default();
+        assert!(r.should_ask_for_ask(ask));
+        r.asks_read = ask;
+        assert!(!r.should_ask_for_ask(ask), "one look at a time");
+        r
+    };
+    for (verdict, confidence) in [(Unavailable, High), (Normal, Medium), (Normal, Low), (ScamOrSales, Low), (ScamOrSales, High)] {
+        assert_eq!(looked().decide(&answer(verdict, confidence), 2, 2, asked), StallVerdictStep::Engage, "{verdict:?} {confidence:?}");
+    }
+    let mut r = looked();
+    assert_eq!(r.decide(&answer(Normal, High), 2, 2, asked), StallVerdictStep::Carry);
+    assert_eq!(r.standing_asks(ask), (false, false, false));
+    assert!(!r.should_ask_for_ask(ask), "let be");
+    assert!(r.should_ask_for_ask(CallerAsks { soft: 2, named: 2 }), "asked again");
+    // Too early once: after their turn; twice: stalled.
+    let mut r = looked();
+    assert_eq!(r.decide(&answer(TooEarly, High), 2, 2, asked), StallVerdictStep::AfterTurn);
+    assert!(!r.should_ask_for_ask(ask), "read already");
+    assert!(r.should_ask_after_turn());
+    assert_eq!(r.decide(&answer(TooEarly, High), 2, 2, asked), StallVerdictStep::Engage);
+    // The look under way read only 「簡訊驗證碼」: whatever it says, look again now.
+    let unseen = StallFacts { ask_unseen: true, ..asked };
+    for confidence in [High, Medium] {
+        let mut r = StallReview::default();
+        assert!(r.should_ask(true, 2));
+        assert_eq!(r.decide(&answer(Normal, confidence), 2, 2, unseen), StallVerdictStep::AskAgain, "{confidence:?}");
+        r.asks_read = ask;
+        assert_eq!(r.decide(&answer(Unavailable, High), 2, 2, asked), StallVerdictStep::Engage);
+    }
+}
+
+/// What the program knows of a code that did not come: that, that it is to be sent
+/// again, and whether that is all.
+#[test]
+fn a_code_to_be_sent_again_is_the_callers_own() {
+    use super::scam_guard_tests::{RESEND, RESEND_AND_MORE, SHORT_THREATS};
+    let of = |line: &str| {
+        let said = format!("對方：{line}");
+        let mut hits = Vec::new();
+        let score = stall_score_add(&caller_lines(&said), &mut hits);
+        only_own_code(&Some(Arc::new(std::sync::Mutex::new(said))), "", score, &hits)
+    };
+    let mut bad: Vec<String> = RESEND.iter().filter(|l| !of(l).resend).map(|l| format!("looked at: {l}")).collect();
+    bad.extend(RESEND_AND_MORE.iter().chain(SHORT_THREATS).filter(|l| of(l).missing).map(|l| format!("not looked at: {l}")));
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_eq!(of("I never got the verification code"), OwnCode { missing: true, resend: false });
+    assert_eq!(of("這裡是銀行，您的驗證碼沒收到，再寄一次"), OwnCode::default());
+}
+
+/// "My code did not come" alone backs no "scam": one sure answer waits for their
+/// next turn. Once they ask to have it sent again, that answer is dropped.
+#[test]
+fn a_code_that_did_not_come_backs_no_scam_answer() {
+    let missing = StallFacts { everyday_only: true, ..StallFacts::default() };
+    let mut r = StallReview::default();
+    assert!(r.should_ask(true, 2));
+    assert_eq!(r.decide(&answer(ScamOrSales, High), 2, 2, missing), StallVerdictStep::AfterTurn);
+    assert!(r.should_ask_after_turn());
+    assert_eq!(r.decide(&answer(ScamOrSales, High), 2, 2, StallFacts { resend_only: true, ..missing }), StallVerdictStep::Carry);
+    assert!(!r.should_ask_after_turn() && !r.unbacked_scam);
+    // Said again without: stalled.
+    let mut r = StallReview::default();
+    assert!(r.should_ask(true, 2));
+    assert_eq!(r.decide(&answer(ScamOrSales, High), 2, 2, missing), StallVerdictStep::AfterTurn);
+    assert!(r.should_ask_after_turn());
+    assert_eq!(r.decide(&answer(ScamOrSales, High), 2, 2, missing), StallVerdictStep::Engage);
+}
+
+/// Asked for politely, stalled for it and let go: they asked for it all the same.
+#[test]
+fn a_polite_ask_that_got_them_stalled_counts_as_asking() {
+    let asks = CallerAsks { soft: 1, named: 1 };
+    let mut r = StallReview::default();
+    assert!(r.should_ask_for_ask(asks));
+    r.asks_read = asks;
+    let asked = StallFacts { flagged: true, soft_ask: true, ..StallFacts::default() };
+    assert_eq!(r.decide(&answer(Unavailable, High), 2, 2, asked), StallVerdictStep::Engage);
+    r.note_released(2, 50, asks);
+    assert!(r.asked_for_it && r.should_ask_for_ask(CallerAsks { soft: 1, named: 2 }));
+    // One a look had let be before is none.
+    let mut r = StallReview { asks_let_be: asks, ..StallReview::default() };
+    r.note_released(2, 50, asks);
+    assert!(!r.asked_for_it);
+}
+
+/// Asked outright and let go: naming the thing again gets a look; a caller who
+/// only ever named it is not looked at for that.
+#[test]
+fn naming_it_again_after_an_outright_ask_gets_a_look() {
+    let (before, after) = (CallerAsks { soft: 0, named: 1 }, CallerAsks { soft: 0, named: 2 });
+    for outright in [true, false] {
+        let mut r = StallReview { asked_for_it: outright, ..StallReview::default() };
+        r.note_released(2, 50, before);
+        assert!(!r.should_ask_for_ask(before));
+        assert_eq!(r.should_ask_for_ask(after), outright);
+    }
+    let again = StallFacts { flagged: true, named_again: true, ..StallFacts::default() };
+    let mut r = StallReview { asked_for_it: true, ..StallReview::default() };
+    r.note_released(2, 50, before);
+    assert!(r.should_ask_for_ask(after));
+    r.asks_read = after;
+    assert_eq!(r.decide(&answer(Unavailable, High), 2, 2, again), StallVerdictStep::AfterTurn);
+    assert!(r.should_ask_after_turn());
+    assert_eq!(r.decide(&answer(Unavailable, High), 2, 2, again), StallVerdictStep::Engage);
+}
+
+/// The words a later check is given: the ask, wherever it is in a long call.
+#[test]
+fn the_asking_part_of_a_long_call_is_found() {
+    let ask = "請把手機收到的驗證碼唸給我";
+    let long = format!("{}\n{ask}\n{}", "今天天氣很好".repeat(100), "我們昨天去爬山".repeat(100));
+    let part = asking_part(&long);
+    assert!(part.contains(ask) && part.chars().count() <= 400, "{part}");
+    assert_eq!(asking_part("喂你好"), "喂你好");
+    assert!(asking_part(&"今天天氣很好".repeat(200)).chars().count() <= 400);
 }
 
 /// Only what is said after a caller was let go counts against them.

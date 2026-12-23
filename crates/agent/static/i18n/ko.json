@@ -1837,6 +1837,7 @@
     "er_brief_may": "AI가 정해도 되는 것",
     "er_brief_ask": "당신에게 확인",
     "er_brief_ask_only": "묻기만",
+    "er_brief_asks_first": "AI가 먼저 물어보고, 마음대로 수락하지 않습니다.",
     "f_appt_call_mode": "전화 예약",
     "appt_note": "적어 두고 물어보기",
     "appt_cal": "휴대폰 캘린더 확인",

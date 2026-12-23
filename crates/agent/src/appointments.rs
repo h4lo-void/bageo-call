@@ -1876,6 +1876,15 @@ impl Appointment {
         }
     }
 
+    /// What of a call's appointments the caller had said yes to: a call cut off
+    /// in the middle keeps no other.
+    pub fn agreed_only(&self) -> Option<Appointment> {
+        let mut agreed = self.each().into_iter().filter(|a| !a.time_unconfirmed);
+        let mut first = agreed.next()?;
+        first.more = agreed.collect();
+        Some(first)
+    }
+
     /// This appointment and the others of the same call ([`Appointment::more`]),
     /// each one on its own.
     pub fn each(&self) -> Vec<Appointment> {
@@ -18412,7 +18421,7 @@ pub(crate) mod calendar_calls {
         s.run_tool(&call_of(CHECK, args)).await
     }
 
-    async fn propose(s: &ApptSession, start: &str, more: Value) -> Value {
+    pub(crate) async fn propose(s: &ApptSession, start: &str, more: Value) -> Value {
         let mut args = json!({ "start": start, "title": "Haircut", "confirmed_by_caller": false });
         for (k, v) in more.as_object().unwrap() {
             args[k] = v.clone();

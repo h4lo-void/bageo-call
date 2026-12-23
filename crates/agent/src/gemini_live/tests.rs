@@ -52,14 +52,16 @@
     }
 
     /// While the owner's answer is out: once the AI has told them it is asking,
-    /// a turn that says so again or runs on is cut, once; not before it told
-    /// them, not a word or two, and not its goodbye when they cannot wait.
+    /// a turn that runs on is cut, once; not before it told them, not a line
+    /// that it is still waiting, a word or two, or its goodbye when they
+    /// cannot wait.
     #[test]
-    fn a_waiting_turn_that_says_it_again_is_cut_once() {
-        assert!(waiting_turn_cut_due(true, false, "아직 확인 중이에요. 잠시만요"));
-        assert!(waiting_turn_cut_due(true, false, "알레르기는 특별히 없다고 하셨고 창가 자리로 부탁드립니다"));
-        assert!(!waiting_turn_cut_due(false, false, "林先生に確認しますので、少々お待ちください"), "the turn that tells them");
-        assert!(!waiting_turn_cut_due(true, true, "還在確認中，請稍等"), "this turn was cut already");
+    fn a_waiting_turn_that_runs_on_is_cut_once() {
+        let on = "알레르기는 특별히 없다고 하셨고 창가 자리로 부탁드립니다";
+        assert!(waiting_turn_cut_due(true, false, on));
+        assert!(!waiting_turn_cut_due(false, false, on), "the turn that tells them");
+        assert!(!waiting_turn_cut_due(true, true, on), "this turn was cut already");
+        assert!(!waiting_turn_cut_due(true, false, "아직 확인 중이에요. 잠시만요"), "still open: heard whole");
         assert!(!waiting_turn_cut_due(true, false, "好的"));
         assert!(!waiting_turn_cut_due(true, false, "Okay, sure."));
         assert!(!waiting_turn_cut_due(true, false, "No problem, Mr. Lin will get back to you about it later today. Thank you, goodbye."));

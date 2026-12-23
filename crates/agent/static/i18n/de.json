@@ -1837,6 +1837,7 @@
     "er_brief_may": "KI darf entscheiden",
     "er_brief_ask": "Dich fragen",
     "er_brief_ask_only": "Nur fragen",
+    "er_brief_asks_first": "Die KI fragt dich zuerst und sagt nichts eigenmächtig zu.",
     "f_appt_call_mode": "Terminbuchung am Telefon",
     "appt_note": "Notieren und mich fragen",
     "appt_cal": "Handykalender prüfen",

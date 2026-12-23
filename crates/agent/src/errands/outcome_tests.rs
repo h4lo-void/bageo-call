@@ -338,6 +338,105 @@ async fn universal_errand_owner_reply_for_an_older_offer_is_not_a_yes() {
     assert!(!said["answer"].as_str().unwrap_or("50").contains("50"), "the limit cut: {said}");
 }
 
+/// The owner said yes to 900; the shop put bags on top and noted down 980.
+/// The result says what was answered, what they want to add, the price now
+/// and that it is open, never that it is placed at 980, in the model's words
+/// or not; a result nobody confirmed says so before its summary.
+#[tokio::test]
+async fn details_the_result_is_what_the_owner_agreed_to() {
+    let brief = || universal::UniversalBrief { revision: 1, task: "幫我訂 2 盒綜合餅乾禮盒".into(), public_task: "幫我訂 2 盒綜合餅乾禮盒".into(), ..Default::default() };
+    let call = "對方：兩盒總共是900元，這樣可以嗎？\n接聽：好的，那我們要訂兩盒，總共900元。\n對方：那我幫您加上提袋30元，還有保冷袋50元，總共是980元。明天見。";
+    let quotes = json!([{"line": 1, "quote": "兩盒總共是900元", "total_minor": 90000, "currency": "TWD", "includes_all_fees": true},
+                        {"line": 3, "quote": "總共是980元", "total_minor": 98000, "currency": "TWD", "includes_all_fees": true}]);
+    let booked = json!([{"line": 2, "quote": "那我們要訂兩盒，總共900元", "text": "預訂兩盒，金額 {90000}", "kind": "booking", "action": "", "owner_yes": "接受兩盒九百元優惠"}]);
+    let bags = json!([{"line": 3, "quote": "提袋30元，還有保冷袋50元", "what": "提袋 30 元、保冷袋 50 元"}]);
+    for (added, confirmed) in [(bags.clone(), Value::Null), (json!([]), json!({"line": 3, "quote": "總共是980元"})), (bags, json!({"line": 3, "quote": "明天見"}))] {
+        let listed = !added.as_array().unwrap().is_empty();
+        let reply = json!({"outcome": "done", "summary": "已成功預訂 2 盒，金額 {amount}", "details": "", "confirmed": confirmed, "accepted": true, "quotes": quotes, "commitments": booked, "added": added});
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let base = stand_in(Replies { summary: reply, review: String::new(), review_after: Duration::ZERO, review_finish: "stop" }, seen).await;
+        let mut rig = Rig::new();
+        rig.eff.summary_api_base = base;
+        rig.eff.summary_api_key = "stand-in".into();
+        rig.eff.summary_model = "stand-in-model".into();
+        let asked = Question { id: "q1".into(), text: "兩盒總共九百元，請問是否接受？".into(), answer: Some("接受兩盒九百元優惠".into()), answered_by: Some("owner".into()), ..Default::default() };
+        rig.store.insert(Errand { id: "ue-980".into(), number: crate::phone_region::routing_example("tw"), task: brief().task, identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief()), questions: vec![asked], ..Default::default() });
+        let env = rig.env();
+        after_call(&env.cb(), &rig.store, "ue-980", "rec-980", call, "", true).await;
+        let r = rig.store.get("ue-980").and_then(|e| e.result).expect("a result");
+        assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "owner_unanswered"), "{r:?}");
+        assert!(r.summary.contains("TWD 900.00") && r.summary.contains("TWD 980.00") && !r.summary.contains("已成功"), "{}", r.summary);
+        assert_eq!(r.summary.contains("保冷袋 50 元"), listed, "{}", r.summary);
+        assert!(r.event.is_none() && r.said_commitments[0].text == "預訂兩盒，金額 TWD 900.00", "{r:?}");
+    }
+    let reply = json!({"outcome": "done", "summary": "已成功預訂 2 盒", "confirmed": null, "accepted": false});
+    let (r, _, _) = ended_universal(brief(), reply, call).await;
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{r:?}");
+    assert!(r.summary.ends_with("已成功預訂 2 盒") && r.summary != "已成功預訂 2 盒", "{}", r.summary);
+}
+
+/// The AI took the shop's offer and the owner had said yes to nothing: never
+/// a success, whatever the model makes of it. In eleven languages the owner
+/// reads what was taken, at what price, and whether to keep it.
+#[test]
+fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
+    let call = "對方：兩盒總共900元。那要現在幫你下單嗎？\n接聽：我需要確認總金額是新台幣900元對嗎？\n對方：對，就是900。到底要不要幫你留？\n接聽：麻煩您幫王先生保留兩盒，明天下午三點自取。\n對方：好，那就幫您登記囉。";
+    let label = |o: &str| format!("<{o}>");
+    let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
+    let read = |b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value| {
+        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop" };
+        universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
+    };
+    let quote = |currency: &str| json!([{"line": 1, "quote": "兩盒總共900元", "total_minor": 90000, "currency": currency, "includes_all_fees": false}]);
+    let took = |text: &str| json!([{"line": 4, "quote": "麻煩您幫王先生保留兩盒", "text": text, "kind": "booking", "action": "", "owner_yes": ""}]);
+    let noted = json!({"line": 5, "quote": "幫您登記囉"});
+    for (lang, task, text, asks) in [
+        ("zh-TW", "幫我訂 2 盒綜合餅乾禮盒", "保留兩盒綜合餅乾禮盒", "取消"),
+        ("zh-CN", "帮我订 2 盒饼干礼盒", "保留两盒饼干礼盒", "取消"),
+        ("en", "Order two boxes of cookies", "hold two boxes of cookies", "without your yes"),
+        ("ja", "クッキーを2箱注文して", "クッキー2箱の取り置き", "取り消し"),
+        ("ko", "쿠키 두 상자 주문해 줘", "쿠키 두 상자 예약", "취소"),
+        ("es", "Encarga dos cajas de galletas", "reservar dos cajas de galletas", "cancelar"),
+        ("fr", "Commande deux boîtes de biscuits", "réserver deux boîtes de biscuits", "annuler"),
+        ("de", "Bestell zwei Dosen Kekse", "zwei Dosen Kekse zurücklegen", "absagen"),
+        ("pt", "Peça duas caixas de biscoitos", "reservar duas caixas de biscoitos", "cancelar"),
+        ("vi", "Đặt hai hộp bánh quy", "giữ hai hộp bánh quy", "cancel"),
+        ("ar", "اطلب علبتين من البسكويت", "حجز علبتين من البسكويت", "لإلغائه"),
+    ] {
+        let b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), ..Default::default() };
+        for (way, accepted, outcome, confirmed, taken, what) in [
+            ("done", true, "done", noted.clone(), took(text), text),
+            ("nothing listed", true, "done", noted.clone(), json!([]), task),
+            ("words only", false, "need_owner", Value::Null, took(text), text),
+        ] {
+            let r = read(&b, lang, &[], call, json!({"outcome": outcome, "summary": "SUCCESS {amount}", "confirmed": confirmed, "accepted": accepted, "quotes": quote("TWD"), "commitments": taken}));
+            let o = &r.outcome;
+            assert_eq!((o.outcome.as_str(), o.reason_code.as_str()), ("need_owner", "owner_unanswered"), "{lang} {way}: {o:?}");
+            for want in [what, "TWD 900.00", asks] {
+                assert!(o.summary.contains(want), "{lang} {way}: {want}: {}", o.summary);
+            }
+            assert!(!o.summary.contains("SUCCESS") && o.event.is_none() && !r.effects.redial_ok, "{lang} {way}: {o:?}");
+        }
+    }
+    let b = universal::UniversalBrief { revision: 1, task: "幫我訂 2 盒".into(), ..Default::default() };
+    let deal = |currency: &str, taken: Value| json!({"outcome": "done", "summary": "已成功預訂", "confirmed": noted, "accepted": true, "quotes": quote(currency), "commitments": taken});
+    let r = read(&b, "zh-TW", &["不同意：兩盒".to_string()], call, deal("", took("保留兩盒")));
+    assert!(r.outcome.outcome == "need_owner" && r.outcome.summary.contains("兩盒總共900元"), "their no, and a price with no currency: {:?}", r.outcome);
+    // The owner's yes, words that only say what the call is for, and an errand that only asked are none of it.
+    let mut yes = b.clone();
+    yes.commit_guard.owner_approved = true;
+    assert_eq!(read(&yes, "zh-TW", &[], call, deal("TWD", took("保留兩盒"))).outcome.outcome, "done");
+    let mut own = took("保留兩盒");
+    own[0]["owner_yes"] = json!("可以就訂");
+    assert_eq!(read(&b, "zh-TW", &["可以就訂".to_string()], call, deal("TWD", own)).outcome.outcome, "done");
+    let opening = "接聽：您好，我想預訂兩盒。\n對方：總共900元。\n接聽：我會轉達。";
+    let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "need_owner", "summary": "店家報價，等你決定", "quotes": [{"line": 2, "quote": "總共900元", "total_minor": 90000, "currency": "TWD"}],
+        "commitments": [{"line": 1, "quote": "我想預訂兩盒", "text": "預訂兩盒", "kind": "order", "owner_yes": ""}]}));
+    assert_eq!(r.outcome.summary, "店家報價，等你決定");
+    let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "done", "summary": "兩盒 900 元", "confirmed": {"line": 2, "quote": "總共900元"}, "accepted": false, "quotes": [{"line": 2, "quote": "總共900元", "total_minor": 90000, "currency": "TWD"}]}));
+    assert_eq!((r.outcome.outcome.as_str(), r.outcome.summary.as_str()), ("done", "兩盒 900 元"));
+}
+
 /// Records saved before keep reading, and a result without the new fields is
 /// saved as it was; `fallback` reads, never as done; a new record round-trips.
 #[test]

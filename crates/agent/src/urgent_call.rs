@@ -428,7 +428,7 @@ pub fn abort_payload(id: &str) -> Value {
 /// spaces, punctuation or accents, one width, one case, simplified Chinese), so a
 /// transcript like "neraccroche pas" still reads as "ne raccroche pas".
 pub fn is_hold_line(ai_said: &str) -> bool {
-    hold_cues(false, ai_said)
+    hold_cues(false, ai_said) || crate::locale::asks_to_hold(ai_said)
 }
 
 /// [is_hold_line] with only the wordings that ask the caller not to hang up or to
@@ -1957,6 +1957,7 @@ mod tests {
             confidence: "high".into(),
             source: "test".into(),
             released,
+            not_cleared: false,
         };
         assert!(!urgent_blocked_by_scam(false, None));
         assert!(urgent_blocked_by_scam(true, None), "stalling started");

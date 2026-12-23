@@ -1837,6 +1837,7 @@
     "er_brief_may": "L'IA peut décider",
     "er_brief_ask": "À vous demander",
     "er_brief_ask_only": "Demander seulement",
+    "er_brief_asks_first": "L'IA vous demande d'abord et n'accepte rien de sa propre initiative.",
     "f_appt_call_mode": "Réservations par appel",
     "appt_note": "Noter et me demander",
     "appt_cal": "Consulter l'agenda du téléphone",

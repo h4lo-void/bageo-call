@@ -1837,6 +1837,7 @@
     "er_brief_may": "AIが決めてよいこと",
     "er_brief_ask": "あなたに確認",
     "er_brief_ask_only": "聞くだけ",
+    "er_brief_asks_first": "AI は先にあなたに確認し、勝手に承諾しません。",
     "f_appt_call_mode": "電話での予約",
     "appt_note": "メモして私に確認",
     "appt_cal": "スマホのカレンダーを確認",

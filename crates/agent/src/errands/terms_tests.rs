@@ -72,7 +72,7 @@ impl Drop for Rig {
 }
 
 /// A stand-in generateContent: a request whose words hold one of the
-/// `answers`' keys gets that answer as the model's text; any other gets `{}`.
+/// `answers`' keys gets that answer as the model's text; any other an empty reading.
 pub(crate) async fn terms_model(answers: Vec<(String, Value)>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -106,7 +106,7 @@ pub(crate) async fn terms_model(answers: Vec<(String, Value)>) -> String {
                 }
                 let raw = String::from_utf8_lossy(&buf[header_at.unwrap_or(0)..]).into_owned();
                 let text = serde_json::from_str::<Value>(&raw).ok().and_then(|v| v["contents"][0]["parts"][0]["text"].as_str().map(str::to_string)).unwrap_or_default();
-                let answer = answers.iter().find(|(k, _)| text.contains(k.as_str())).map(|(_, a)| a.to_string()).unwrap_or_else(|| "{}".into());
+                let answer = answers.iter().find(|(k, _)| text.contains(k.as_str())).map(|(_, a)| a.to_string()).unwrap_or_else(|| json!({"limits": [], "actions": [], "public_task": ""}).to_string());
                 let payload = json!({"candidates": [{"content": {"parts": [{"text": answer}]}}]}).to_string();
                 let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
                 let _ = sock.write_all(resp.as_bytes()).await;
@@ -344,6 +344,7 @@ fn cases() -> Vec<Case> {
 /// lets 50 through and "under 50" stops it; a per-item limit counts per item.
 #[tokio::test]
 async fn the_owners_limit_from_their_words_reaches_the_check_and_not_the_call() {
+    let _on = universal::testing::may_decide();
     let list = cases();
     let base = terms_model(list.iter().map(|c| (c.task.to_string(), c.answer.clone())).collect()).await;
     for c in &list {
@@ -371,10 +372,11 @@ async fn the_owners_limit_from_their_words_reaches_the_check_and_not_the_call() 
 
 /// "Only ask", "no limit", "at most 50 flyers": no money limit is made up,
 /// an errand that only asks lets the AI decide nothing (an action the model
-/// names from words the owner never said is dropped), and how many is said
-/// on the call.
+/// names from words the owner never said is dropped), and a most of how many
+/// stays off the call.
 #[tokio::test]
 async fn only_asking_no_limit_and_a_quantity_are_no_money_limit() {
+    let _on = universal::testing::may_decide();
     let ask = "只要問一下這家花店明天有沒有營業，不用訂";
     let no_cap = "幫我訂一束玫瑰花，價錢沒有上限";
     let flyers = "Order at most 50 flyers from the print shop";
@@ -402,7 +404,8 @@ async fn only_asking_no_limit_and_a_quantity_are_no_money_limit() {
     let b = made(&rig, &base, "us", flyers).await;
     assert!(!b.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. })), "{:?}", b.limits);
     assert!(b.limits.iter().any(|l| matches!(l.kind, LimitRule::Quantity { max: Some(50), .. })), "{:?}", b.limits);
-    assert!(b.outbound_context().task.contains("50 flyers"), "how many is said: {}", b.outbound_context().task);
+    let said = b.outbound_context().task;
+    assert!(said.contains("flyers") && !said.contains("50"), "a most is the owner's own: {said}");
 
     let b = made(&rig, &base, "es", any).await;
     assert!(b.limits.is_empty() && b.allowed_actions == vec!["pedir una cita".to_string()], "{b:?}");
@@ -491,6 +494,7 @@ pub(crate) async fn busy_then(busy: usize, payload: Value) -> String {
 /// An overloaded model (503) is asked again before the terms are given up on.
 #[tokio::test]
 async fn a_busy_model_is_asked_again_for_the_terms() {
+    let _on = universal::testing::may_decide();
     let task = "Reserva dos cajas de pasteles, máximo 40 euros en total";
     let read = answer(vec![money("máximo 40 euros en total", "40", "EUR", "total", false)], &[("reservar dos cajas", "Reserva dos cajas")], "Reserva dos cajas de pasteles");
     let base = busy_then(1, json!({"candidates": [{"content": {"parts": [{"text": read.to_string()}]}}]})).await;
@@ -500,27 +504,22 @@ async fn a_busy_model_is_asked_again_for_the_terms() {
 }
 
 /// No answer, an error, an answer that is no JSON, or one too late: never
-/// "no limit". Words with an amount: it is kept from the call and any price
-/// is the owner's; words with none go as they are.
+/// "no limit". No errand is made, whether the words show an amount or not
+/// (one written out in words is not seen without the read).
 #[tokio::test]
 async fn no_reading_is_never_no_limit() {
     for mode in ["500", "garbage", "drop", "hang"] {
         let base = crate::preflight::failing_model(mode).await;
         let rig = Rig::new();
-        let task = "請幫我訂兩盒鳳梨酥禮盒，總價最多 50 美元";
-        let b = made(&rig, &base, "tw", task).await;
-        let o = b.outbound_context();
-        assert!(!o.task.contains("50") && o.task.contains("鳳梨酥"), "{mode}: {}", o.task);
-        assert!(o.allowed_actions.is_empty() && !b.limits.is_empty(), "{mode}: {b:?}");
-        let v = universal::evaluate_proposal(&b, &offer(&b, "訂兩盒鳳梨酥禮盒", Some(4000), None, "USD"));
-        assert!(why(&v).is_some(), "{mode}: {v:?}");
-        assert!(universal::price_unknown(&b), "{mode}: the call is told no price is all right");
-        if mode == "500" {
-            for words in ["Book a table for two at 7pm tomorrow", "Frag den Imker, ob er am Samstag Honig verkauft"] {
-                let b = made(&rig, &base, "us", words).await;
-                assert!(b.limits.is_empty() && b.outbound_context().task == words, "{words}: {b:?}");
+        for (sim, task) in [("tw", "請幫我訂兩盒鳳梨酥禮盒，總價最多 50 美元"), ("us", "Book a table for two at 7pm tomorrow"), ("de", "Frag den Imker, ob er am Samstag Honig verkauft")] {
+            if mode == "hang" && sim != "tw" {
+                continue;
             }
+            let body = json!({"number": number_for(sim), "task": task, "abroad_ok": true});
+            let r = crate::preflight::with_model_base(&base, async { create_with(&rig.env(sim), &body).await }).await;
+            assert_eq!(r.map(|e| e.id).map_err(|r| r.code), Err("model_unreachable"), "{mode}: {task}");
         }
+        assert!(rig.store.list().is_empty(), "{mode}: nothing made, nothing dialed");
     }
 }
 
@@ -529,6 +528,7 @@ async fn no_reading_is_never_no_limit() {
 /// action taken out stays out) and the card's limits, read no second time.
 #[tokio::test]
 async fn an_api_brief_is_read_and_the_owners_card_is_kept() {
+    let _on = universal::testing::may_decide();
     let task = "Order 3 boxes of donuts for pickup, under $50 total";
     let plain = "Ask the bakery to set aside three croissants for tomorrow morning";
     let base = terms_model(vec![
@@ -620,6 +620,7 @@ async fn preflight_reply(base: &str, body: Value) -> (u16, Value) {
 
 #[tokio::test]
 async fn omitted_budget_and_alternate_time_on_the_create_path() {
+    let _on = universal::testing::may_decide();
     let budget = "Order a cake, maximum USD 50";
     let booking = "如果晚上7點沒有，6點半到8點都可以，幫我訂兩位";
     let cancel = "取消明天晚上7點的四人訂位";
