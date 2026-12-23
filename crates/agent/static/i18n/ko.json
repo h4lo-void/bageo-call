@@ -1659,6 +1659,8 @@
     "m_nset_silent": "무음",
     "m_ai_warn_desc": "켜져 있지만 아직 받을 수 없어요.",
     "m_nset_off": "휴대폰에서 Bageo 알림이 꺼져 있어 아래 설정이 적용되지 않습니다.",
+    "m_nset_all": "모든 휴대폰 알림",
+    "m_nset_all_off": "전화는 울립니다. AI 질문을 포함해 다른 알림은 없습니다.",
     "m_nset_blocked": "적용되지 않음",
     "bk_exp_has": "파일에 포함되는 내용: {list}.",
     "bk_exp_plain": "비밀번호가 없으면 이 파일을 가진 사람은 누구나 내용을 읽을 수 있어요.",

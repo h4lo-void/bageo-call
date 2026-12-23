@@ -1659,6 +1659,8 @@
     "m_nset_silent": "Silent",
     "m_ai_warn_desc": "On, but it can't answer yet.",
     "m_nset_off": "Bageo notifications are off on this phone, so settings below won't work.",
+    "m_nset_all": "All phone notifications",
+    "m_nset_all_off": "Calls still ring. Nothing else notifies you, not even AI questions.",
     "m_nset_blocked": "Not in effect",
     "bk_exp_has": "The file will contain: {list}.",
     "bk_exp_plain": "Without a password, anyone with this file can read it.",

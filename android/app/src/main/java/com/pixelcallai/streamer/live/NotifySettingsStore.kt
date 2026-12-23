@@ -44,7 +44,8 @@ internal class PrefsNotifyKv(private val sp: SharedPreferences) : NotifyKv {
 /**
  * Notify settings (plan 3.7). Device-protected storage `bageo_notify`, so the ring and
  * lock-screen notifications can read it before the first unlock.
- * Keys: `n.<event>.on|style|sound|vibrate|lock`, `n.live.translate`, `n.ring_preview.on`,
+ * Keys: `n.all.on` (every phone notification; chat forwarding is not part of it),
+ * `n.<event>.on|style|sound|vibrate|lock`, `n.live.translate`, `n.ring_preview.on`,
  * `n.float.x|y`. Defaults come from [NotifyDefaults] (section 12 applied). Keys an
  * older version stored that are not listed here are never read.
  */
@@ -73,8 +74,18 @@ object NotifySettingsStore {
             events = NotifyEvent.entries.associateWith { event(kv, it) },
             liveTranslate = pick(kv.get("n.live.translate"), SWITCH, d.liveTranslate),
             ringPreviewOn = bool(kv.get("n.ring_preview.on"), d.ringPreviewOn),
+            allOn = allOn(kv),
         )
     }
+
+    fun allOn(kv: NotifyKv): Boolean = bool(kv.get("n.all.on"), true)
+
+    /** These two ask the owner to take a call: the phone still rings for them when all notifications are off. */
+    fun stillRings(e: NotifyEvent): Boolean = e == NotifyEvent.IMPORTANT_CALL || e == NotifyEvent.URGENT
+
+    /** What an event does now: its own settings, switched off while all phone notifications are off. */
+    fun effective(kv: NotifyKv, e: NotifyEvent): EventSetting =
+        event(kv, e).let { if (stillRings(e) || allOn(kv)) it else it.copy(on = false) }
 
     fun event(kv: NotifyKv, e: NotifyEvent): EventSetting {
         val d = NotifyDefaults.settings().events.getValue(e)
@@ -98,7 +109,7 @@ object NotifySettingsStore {
     fun dropOldRingPreviewSecs(kv: NotifyKv) = kv.remove(KEY_OLD_RING_SECS)
 
     /**
-     * One write from the settings page. `group` is an event key (`summary`) or `live`,
+     * One write from the settings page. `group` is an event key (`summary`) or `all`, `live`,
      * `ring_preview`, `float`. Returns false when the group, field or value is not accepted.
      */
     fun set(kv: NotifyKv, group: String, field: String, value: String): Boolean {
@@ -114,6 +125,7 @@ object NotifySettingsStore {
             }
         }
         return when (group to field) {
+            "all" to "on" -> parseBool(v)?.let { kv.put("n.all.on", it.toString()) } != null
             "live" to "translate" -> if (v in SWITCH) { kv.put("n.live.translate", v); true } else false
             "ring_preview" to "on" -> parseBool(v)?.let { kv.put("n.ring_preview.on", it.toString()) } != null
             "float" to "x", "float" to "y" -> v.toDoubleOrNull()?.takeIf { !it.isNaN() && !it.isInfinite() }?.let {

@@ -8684,6 +8684,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "m_nset_all": {
+    "where": "the master switch at the top of the phone's notification settings (like Android's \"All notifications\" switch). English: All phone notifications",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_all_off": {
+    "where": "the short line under that switch while it is off; priority and urgent calls still ring, chat forwarding is not affected. Keep it as short as possible. English: Calls still ring. Nothing else notifies you, not even AI questions.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_setup_left": {
     "where": "a label or sentence in the console. English: Steps left: {n}",
     "who": "the owner",

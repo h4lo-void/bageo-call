@@ -164,7 +164,7 @@ object FloatSurface : LiveSurface {
         val show = FloatRules.decide(
             FloatRules.Inputs(
                 phase = s.phase,
-                aiLiveOn = ai?.on == true,
+                aiLiveOn = ai?.on == true && NotifyPolicy.allOn(ctx),
                 style = ai?.style.orEmpty(),
                 canDraw = Settings.canDrawOverlays(ctx),
                 locked = locked(ctx),

@@ -815,6 +815,7 @@ object OwnerRing {
     }
 
     private fun showMissed(ctx: Context, number: String, aiMissed: Boolean) {
+        if (!NotifyPolicy.allOn(ctx)) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val channelId = if (aiMissed) AI_MISSED_CHANNEL_ID else MISSED_CHANNEL_ID
         NotifyPolicy.legacyChannel(

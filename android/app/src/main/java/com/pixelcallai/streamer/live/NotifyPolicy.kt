@@ -537,17 +537,27 @@ object NotifyPolicy {
         return NotifySettingsStore.load(migratedKv(ctx))
     }
 
-    fun isOn(ctx: Context, e: NotifyEvent): Boolean {
+    /** "All phone notifications"; every Bageo notice outside the events checks it. */
+    fun allOn(ctx: Context): Boolean {
         if (!BuildConfig.STANDALONE) return true
-        return NotifySettingsStore.event(migratedKv(ctx), e).on
+        return NotifySettingsStore.allOn(NotifySettingsStore.kv(ctx))
     }
 
-    /** True when the event is switched on in Bageo and neither app notifications nor its system channel are blocked. */
-    fun isDeliverable(ctx: Context, e: NotifyEvent): Boolean {
+    fun isOn(ctx: Context, e: NotifyEvent): Boolean {
+        if (!BuildConfig.STANDALONE) return true
+        return NotifySettingsStore.effective(migratedKv(ctx), e).on
+    }
+
+    /**
+     * True when the event is switched on in Bageo and neither app notifications nor its system channel are blocked.
+     * [ignoreAll]: by the event's own switch alone (the notice of a call in progress stays, quiet).
+     */
+    fun isDeliverable(ctx: Context, e: NotifyEvent, ignoreAll: Boolean = false): Boolean {
         if (!BuildConfig.STANDALONE) return true
         if (!areAppNotificationsEnabled(ctx)) return false
-        val s = NotifySettingsStore.event(migratedKv(ctx), e)
-        if (!s.on) return false
+        val kv = migratedKv(ctx)
+        val s = NotifySettingsStore.event(kv, e)
+        if (!(if (ignoreAll) s else NotifySettingsStore.effective(kv, e)).on) return false
         return !channelDiag(ctx, e, s).blocked
     }
 
@@ -560,7 +570,7 @@ object NotifyPolicy {
     /** What the first post of an AI call's notice does (see [NotifyRules.liveAlert]). */
     fun liveAlert(ctx: Context, firstPublish: Boolean, screenShowing: Boolean, ownerOnCall: Boolean): LiveAlert {
         if (!BuildConfig.STANDALONE) return LiveAlert.NONE
-        val s = NotifySettingsStore.event(migratedKv(ctx), NotifyEvent.AI_LIVE)
+        val s = NotifySettingsStore.effective(migratedKv(ctx), NotifyEvent.AI_LIVE)
         val notifEnabled = areAppNotificationsEnabled(ctx)
         val diag = channelDiag(ctx, NotifyEvent.AI_LIVE, s)
         val canFull = canUseFullScreen(ctx)
@@ -595,7 +605,7 @@ object NotifyPolicy {
     fun ownerAlert(ctx: Context, urgent: Boolean): NotifyRules.OwnerAlertPlan {
         val e = if (urgent) NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
         if (!BuildConfig.STANDALONE) return NotifyRules.ownerAlert(urgent, NotifyDefaults.settings().events.getValue(e), false)
-        val s = NotifySettingsStore.event(migratedKv(ctx), e)
+        val s = NotifySettingsStore.effective(migratedKv(ctx), e)
         val notifEnabled = try {
             NotificationManagerCompat.from(ctx).areNotificationsEnabled()
         } catch (_: Exception) {

@@ -60,6 +60,8 @@ data class NotifySettings(
     val events: Map<NotifyEvent, EventSetting>,
     val liveTranslate: String,
     val ringPreviewOn: Boolean,
+    /** "All phone notifications": off silences every event, whose own settings stay as they are. */
+    val allOn: Boolean = true,
 )
 
 data class LiveLine(

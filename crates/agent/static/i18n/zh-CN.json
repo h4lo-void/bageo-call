@@ -1659,6 +1659,8 @@
     "m_nset_silent": "静音",
     "m_ai_warn_desc": "已开启，但还不能接听。",
     "m_nset_off": "手机已关闭 Bageo 通知，以下设置不会生效。",
+    "m_nset_all": "所有手机通知",
+    "m_nset_all_off": "电话照样会响，其他都不通知，AI 有事问你也不会。",
     "m_nset_blocked": "不会生效",
     "bk_exp_has": "文件将包含：{list}。",
     "bk_exp_plain": "没加密的话，拿到这个文件的人都能读取内容。",
