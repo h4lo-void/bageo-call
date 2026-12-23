@@ -266,7 +266,7 @@ mod tests {
     struct Case {
         w: World,
         rt: RuntimeSettings,
-        calls: CallStore,
+        calls: std::sync::Arc<CallStore>,
         root: std::path::PathBuf,
     }
 
