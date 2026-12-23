@@ -2548,7 +2548,7 @@ impl CallStore {
                 Ok((ok, plan, tts_bytes, echo_free)) if !ok.is_empty() => {
                     let snap = {
                         let mut idx = self.index.lock().await;
-                        idx.calls.iter_mut().find(|c| c.id == id).and_then(|slot| {
+                        if let Some(slot) = idx.calls.iter_mut().find(|c| c.id == id) {
                             let pick = |k: &str| ok.iter().find(|(kind, _)| *kind == k).map(|(_, r)| r.clone());
                             slot.audio_path = pick("mix");
                             slot.tts_audio_path = pick("tts");
@@ -2562,7 +2562,9 @@ impl CallStore {
                             slot.tts_bytes = tts_bytes as u64;
                             slot.echo_free = echo_free;
                             self.snapshot_index(&idx)
-                        })
+                        } else {
+                            None
+                        }
                     };
                     if snap.is_none() {
                         // Deleted while it was sealed.
