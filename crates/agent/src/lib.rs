@@ -1567,6 +1567,20 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // Calendar writes the phone answered after the call had stopped waiting:
+    // noted on the appointment they were for (the only reader of these).
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                let late = state.control.next_late_calendar_write().await;
+                let state = state.clone();
+                tokio::spawn(async move {
+                    appointments::on_late_write(&state.task_store, &state.calls, state.control.as_ref(), late).await;
+                });
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
@@ -9468,18 +9482,19 @@ fn ai_talk_tg_summary_now(
                 book.settled(appointments::TOOL_WAIT).await;
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
                 book.seal_unconfirmed();
-                (book.outcome(), book.voided())
+                book.close()
             }
             None => (recorded_appointment, Vec::new()),
         };
         let mut appointment = match agreed {
             Some(a) if stalled || judged || ai_failed => {
+                task_store.desk().stand_down(&a);
                 voided.extend(appointments::all_events(&a));
                 None
             }
             other => other,
         };
-        let mut void_failed = appointments::delete_voided(&voided);
+        let mut void_failed = appointments::void_events(control.as_ref(), &serial, &voided).await;
         if !voided.is_empty() {
             info!(
                 "voided appointment events serial={serial} call_id={call_id} count={} not_deleted={}",
@@ -9717,20 +9732,22 @@ fn ai_talk_tg_summary_now(
                 || (note_source != "model"
                     && !appointment_book.as_ref().is_some_and(|b| b.was_reviewed_normal())
                     && gemini_live::dialogue_is_sales_for(&live_full, owner_flagged)));
-        let mut sales_voided: Vec<appointments::Earlier> = Vec::new();
+        // What a call judged during the call had in the calendar is said too.
+        let mut sales_voided: Vec<appointments::Earlier> = voided
+            .into_iter()
+            .filter(|e| (stalled || judged) && appointments::on_phone(&e.event_id) && void_failed.iter().all(|f| f.event_id != e.event_id))
+            .collect();
         if late_sales {
             if let Some(a) = appointment.take() {
+                task_store.desk().stand_down(&a);
                 let events = appointments::all_events(&a);
-                let failed = appointments::delete_voided(&events);
+                let failed = appointments::void_events(control.as_ref(), &serial, &events).await;
                 info!(
                     "appointment voided after the call (sales / scam) serial={serial} call_id={call_id} events={} not_deleted={}",
                     events.len(),
                     failed.len()
                 );
-                sales_voided = events
-                    .into_iter()
-                    .filter(|e| !e.event_id.is_empty() && !failed.contains(e))
-                    .collect();
+                sales_voided.extend(events.into_iter().filter(|e| !e.event_id.is_empty() && !failed.contains(e)));
                 void_failed.extend(failed);
             }
         }
@@ -11983,6 +12000,42 @@ mod ring_prewarm_tests {
         reg.insert("pixel-1", pw);
         assert!(reg.take("pixel-1", "0912345678", 16_000, &named(Some("a"))).is_some());
         assert!(!cancel.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn pickup_drops_a_session_set_up_for_another_way_with_the_calendar() {
+        use appointments::Accept;
+        use phone_calendar::Capability;
+        let mut rt = tw_settings();
+        rt.appointment_mode = "confirm".into();
+        rt.appointment_calendar = true;
+        rt.appointment_accept = "direct".into();
+        let plan = |rt: &RuntimeSettings, phone| {
+            let mut plan = caller_plan(rt, "0912345678", Some("tw"));
+            plan.calendar = appointments::calendar_accept(rt, phone);
+            plan
+        };
+        let rang = plan(&rt, Some(Capability::ReadWrite));
+        assert_eq!(rang.calendar, Some(Accept::Direct));
+        let mut off = rt.clone();
+        off.appointment_calendar = false;
+        let mut hold = rt.clone();
+        hold.appointment_accept = "hold".into();
+        let reg = RingPrewarmRegistry::default();
+        for (picked, adopted) in [
+            (plan(&rt, Some(Capability::ReadWrite)), true),
+            (plan(&off, Some(Capability::ReadWrite)), false),
+            (plan(&hold, Some(Capability::ReadWrite)), false),
+            (plan(&rt, Some(Capability::ReadOnly)), false),
+            (plan(&rt, Some(Capability::NoAccess)), false),
+            (plan(&rt, None), false),
+        ] {
+            let (mut pw, cancel) = entry("0912345678", live());
+            pw.plan = rang.clone();
+            reg.insert("pixel-1", pw);
+            assert_eq!(reg.take("pixel-1", "0912345678", 16_000, &picked).is_some(), adopted, "{:?}", picked.calendar);
+            assert_eq!(cancel.load(Ordering::Relaxed), !adopted);
+        }
     }
 
     #[tokio::test]

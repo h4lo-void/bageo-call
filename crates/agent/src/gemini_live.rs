@@ -7099,6 +7099,15 @@ pub async fn run_session(
     // The question of each errand ask_owner call, by call.
     let mut ask_questions: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    // Appointments: set once the model drops a call (what it has not written to
+    // the calendar by then is not written), and what was done by calls whose
+    // answer the model never got: told in the first pause.
+    let mut tool_dropped: std::collections::HashMap<String, Arc<AtomicBool>> = std::collections::HashMap::new();
+    let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
+    let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
+    // Bookings the model knows of: their start, and the audio delivered when it
+    // was told (the caller hears of one in what plays after that).
+    let mut appt_told: Vec<(String, u64)> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
     let mut tool_answer_at: Option<tokio::time::Instant> = None;
@@ -8938,6 +8947,45 @@ pub async fn run_session(
                 }
             }
         }
+        if let Some(a) = appt.as_ref().filter(|_| !appt_told.is_empty()) {
+            note_appt_told(a, &mut appt_told, &delivered_bytes, &play_head, phone_sr);
+        }
+        // An appointment was set, kept or taken off while the caller spoke over
+        // the call's answer: the AI hears of it in the first pause, as it does
+        // of an owner's late answer, and tells the caller.
+        if !stall_on
+            && !model_turn_pending
+            && crate::owner_note::may_send(owner_pause)
+            && appt_late_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            if let Some(late) = appt_late.front() {
+                let payload = in_spoken_language(crate::prompts::client_turn(&late.text), Some(call_language.spoken()));
+                match send_text_before_deadline(
+                    &mut sink,
+                    payload,
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini appointment late answer send",
+                )
+                .await
+                {
+                    Ok(()) => {
+                        appt_late_retry_at = None;
+                        if let Some(start) = appt_late.pop_front().and_then(|l| l.booked) {
+                            appt_told.push((start, delivered_bytes.load(Ordering::Relaxed) + play_head.queued()));
+                        }
+                        model_turn_pending = true;
+                        reply_clock.disarm();
+                        repeat_guard.clear();
+                        last_activity_at = tokio::time::Instant::now();
+                        info!("Gemini Live appointment answer sent as a note serial={serial}");
+                    }
+                    Err(e) => {
+                        appt_late_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                        warn!("Gemini Live appointment late answer send failed serial={serial}: {e:#}");
+                    }
+                }
+            }
+        }
         // An errand put through to a queue after the other side had talked
         // with the AI: the person who comes on gets the matter again, not the
         // opening (ERRAND_QUEUE_RESTATE_NOTE). Context only, between the AI's turns.
@@ -9476,9 +9524,11 @@ pub async fn run_session(
                                         }
                                         let tx = tool_tx.clone();
                                         let gen = live_gen;
+                                        let dropped = Arc::new(AtomicBool::new(false));
+                                        tool_dropped.insert(key.clone(), dropped.clone());
                                         tool_tasks.retain(|h| !h.is_finished());
                                         tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
-                                            let response = a.run_tool(&call).await;
+                                            let response = a.run_tool_unless(&call, &dropped).await;
                                             #[cfg(test)]
                                             replay_tests::hold_tool_answer().await;
                                             let _ = tx.send(ToolEvent::Done(ToolDone {
@@ -9495,6 +9545,9 @@ pub async fn run_session(
                                     }
                                 }
                                 for id in crate::appointments::parse_tool_cancellation(&v) {
+                                    if let Some(dropped) = tool_dropped.get(&id) {
+                                        dropped.store(true, Ordering::SeqCst);
+                                    }
                                     let dropped_open = tool_open.remove(&id) || tool_bg.remove(&id);
                                     if dropped_open {
                                         info!(
@@ -11356,6 +11409,7 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                tool_dropped.remove(&done.key);
                 // A question that never reached the owner is settled now (its answer
                 // tells the model what to do instead). One that did is not in the gate.
                 // An offer's question is the owner's question too (check_proposal).
@@ -11428,6 +11482,7 @@ pub async fn run_session(
                         "Gemini Live function answer dropped serial={serial} name={} id={} (cancelled or older session)",
                         done.name, done.key
                     );
+                    appt_late.extend(appt.as_ref().and_then(|a| a.late_answer(&done.response)));
                     continue;
                 }
                 let now = tokio::time::Instant::now();
@@ -11457,6 +11512,9 @@ pub async fn run_session(
                     Ok(()) => {
                         if asked {
                             ask_answer_in = Some(tokio::time::Instant::now());
+                        }
+                        if let Some(start) = crate::appointments::booked_start(&done.response).filter(|_| done.calendar) {
+                            appt_told.push((start, delivered_bytes.load(Ordering::Relaxed) + play_head.queued()));
                         }
                         info!(
                             "Gemini Live toolResponse serial={serial} name={} id={} blocking={} response={}",
@@ -12205,6 +12263,9 @@ pub async fn run_session(
             in_tx_window: &in_tx_window,
             errand: errand.as_ref(),
             tool_tasks,
+            appt: appt.as_ref(),
+            appt_told: &mut appt_told,
+            delivered_bytes: &delivered_bytes,
             reply_clock: &reply_clock,
             audio_chunks_out,
             audio_chunks_in,
@@ -13100,6 +13161,9 @@ struct SessionFinish<'a> {
     in_tx_window: &'a str,
     errand: Option<&'a Arc<crate::errands::CallHooks>>,
     tool_tasks: Vec<tokio::task::JoinHandle<()>>,
+    appt: Option<&'a crate::appointments::ApptSession>,
+    appt_told: &'a mut Vec<(String, u64)>,
+    delivered_bytes: &'a AtomicU64,
     reply_clock: &'a crate::reply_latency::ReplyClock,
     audio_chunks_out: u64,
     audio_chunks_in: u64,
@@ -13118,6 +13182,30 @@ struct SessionFinish<'a> {
     usage_prompt_tokens: u64,
     usage_response_tokens: u64,
     session_start: tokio::time::Instant,
+}
+
+/// This much of the AI's voice after it was told of a booking: the caller heard it.
+const APPT_TOLD_SECS: u64 = 1;
+
+/// The bookings of `told` the caller has heard of by now are marked so; the
+/// others stay on the list (the owner is told of those the call ends with).
+fn note_appt_told(
+    appt: &crate::appointments::ApptSession,
+    told: &mut Vec<(String, u64)>,
+    delivered: &AtomicU64,
+    play_head: &DownlinkPlayHead,
+    phone_sr: u32,
+) {
+    let second = u64::from(phone_sr.max(8_000)) * 2;
+    let on_phone = play_head.speech_left(phone_sr).as_millis() as u64 * second / 1000;
+    let heard = delivered.load(Ordering::Relaxed).saturating_sub(on_phone);
+    told.retain(|(start, from)| {
+        let done = heard >= from + second * APPT_TOLD_SECS;
+        if done {
+            appt.book.mark_told(start);
+        }
+        !done
+    });
 }
 
 async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<SessionEndReason> {
@@ -13166,6 +13254,9 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         }
     }
     let end_reason = exit.reason;
+    if let Some(a) = ctx.appt {
+        note_appt_told(a, ctx.appt_told, ctx.delivered_bytes, ctx.play_head, ctx.phone_sr);
+    }
     // The call is gone while the AI still spoke: the rest of its reply was never
     // heard. Done before anything else, so the record reads it cut.
     if end_reason == SessionEndReason::Cancelled {

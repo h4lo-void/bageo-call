@@ -7310,3 +7310,167 @@ fn universal_errand_tools_declare_check_proposal() {
     assert!(fns[0]["description"].as_str().is_some_and(|d| d.contains("only they know")), "{}", fns[0]);
     assert_eq!(fns[1]["behavior"], "BLOCKING");
 }
+
+// ------------------------------------------------------------ the phone's calendar
+
+/// Up to the caller's yes: the opening, their turn, a time proposed and asked back.
+fn asked_back(start: &str) -> Vec<Step> {
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(tool_call("p1", crate::appointments::PROPOSE, json!({ "start": start, "title": "Haircut", "confirmed_by_caller": false }))));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s
+}
+
+fn said_yes(start: &str) -> Step {
+    Step::Send(tool_call("p2", crate::appointments::PROPOSE, json!({ "start": start, "title": "Haircut", "confirmed_by_caller": true })))
+}
+
+async fn calendar_call(w: &crate::appointments::calendar_calls::World) -> (Call, Arc<crate::appointments::CallAppointments>) {
+    let session = w.call("direct").await;
+    let book = session.book.clone();
+    let call = Call::start(Opts { persona: true, appointments: Some(session), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    (call, book)
+}
+
+/// Both functions are waited for, and the prompt says where the answers come from.
+#[tokio::test]
+async fn replay_calendar_functions_are_waited_for() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let w = crate::appointments::calendar_calls::world("rw").await;
+    let setup = setup_for(Opts { persona: true, appointments: Some(w.call("hold").await), ..Opts::default() }).await;
+    assert_eq!(
+        declared(&setup),
+        kinds(&["check_availability:BLOCKING", "propose_appointment:BLOCKING", "end_call:NON_BLOCKING"])
+    );
+    let prompt = sent_prompt(&setup);
+    assert!(prompt.starts_with(SYS) && prompt.contains("unless an answer says \"booked\""), "{prompt}");
+}
+
+/// Booked: the model is to say so even if it spoke before calling, and the
+/// record tells whether the caller got to hear it.
+#[tokio::test]
+async fn replay_calendar_booked_is_said_or_marked_unheard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for told in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = asked_back(&start);
+        s.push(Step::Send(model_audio(200)));
+        s.push(said_yes(&start));
+        s.push(Step::Await("toolResponse", 2));
+        if told {
+            s.push(Step::Send(model_audio(1_500)));
+            s.push(Step::Send(turn_complete()));
+        }
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "both proposals are answered");
+        if told {
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 2_400 * 32).await, "the reply plays");
+        }
+        let (r, force) = call.hang_up().await;
+        report("calendar_booked", &fake, &r, force);
+        let answers = fake.of(0, "toolResponse");
+        let f = &answers[1]["toolResponse"]["functionResponses"][0];
+        assert_eq!(f["response"]["status"], "booked", "{f}");
+        assert!(f.get("scheduling").is_none(), "{f}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), 1);
+        assert_eq!(book.outcome().unwrap().unheard, !told, "told={told}");
+    }
+}
+
+/// The caller speaks up before anything is written: nothing is.
+#[tokio::test]
+async fn replay_calendar_dropped_before_the_write_writes_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let w = crate::appointments::calendar_calls::world("rw").await;
+    let (go, on_go) = tokio::sync::oneshot::channel();
+    let (cut, on_cut) = tokio::sync::oneshot::channel();
+    let (done, on_done) = tokio::sync::oneshot::channel();
+    let mut s = asked_back(&start);
+    s.extend([Step::AwaitSignal(on_go), said_yes(&start), Step::AwaitSignal(on_cut), Step::Send(tool_cancel("p2")), Step::Sync(done)]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, book) = calendar_call(&w).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let looks = w.cal.lock().unwrap().asked("busy");
+    w.cal.lock().unwrap().fail.insert("busy", "silent");
+    go.send(()).unwrap();
+    assert!(wait_until(|| w.cal.lock().unwrap().asked("busy") > looks).await, "the calendar is read again before writing");
+    cut.send(()).unwrap();
+    on_done.await.unwrap();
+    let req = w.cal.lock().unwrap().seen.last().unwrap().clone();
+    let body = w.cal.lock().unwrap().act("busy", &req).unwrap();
+    assert!(w.phone.reply(&req, body).await);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (r, force) = call.hang_up().await;
+    report("calendar_dropped_before", &fake, &r, force);
+    assert_eq!(w.cal.lock().unwrap().asked("book"), 0);
+    assert_eq!(fake.count(0, "toolResponse"), 1, "a dropped call gets no answer");
+    // The time still reaches the owner, as one the caller never settled.
+    book.seal_unconfirmed();
+    let a = book.outcome().unwrap();
+    assert!(a.time_unconfirmed && a.hold_until.is_empty() && a.start == start, "{a:?}");
+}
+
+/// The caller speaks up right after the write: it stands, and the AI is told in
+/// the next pause so it can say so.
+#[tokio::test]
+async fn replay_calendar_dropped_after_the_write_is_told_in_a_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let note = |fake: &Fake| fake.of(0, "clientContent").into_iter().find(|v| cc_text(v).contains("its answer did not reach you"));
+    for told in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let (go, on_go) = tokio::sync::oneshot::channel();
+        let (cut, on_cut) = tokio::sync::oneshot::channel();
+        let (done, on_done) = tokio::sync::oneshot::channel();
+        let (say, on_say) = tokio::sync::oneshot::channel();
+        let mut s = asked_back(&start);
+        s.extend([
+            Step::AwaitSignal(on_go),
+            said_yes(&start),
+            Step::AwaitSignal(on_cut),
+            Step::Send(tool_cancel("p2")),
+            Step::Sync(done),
+            Step::Send(model_audio(400)),
+            Step::Send(turn_complete()),
+            Step::AwaitSignal(on_say),
+            Step::Send(model_audio(1_500)),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        hold_tools();
+        go.send(()).unwrap();
+        assert!(wait_until(|| w.cal.lock().unwrap().events.len() == 1).await, "written");
+        cut.send(()).unwrap();
+        on_done.await.unwrap();
+        release_tools();
+        assert!(wait_until(|| note(&fake).is_some()).await, "the AI is told");
+        let said = note(&fake).unwrap();
+        assert_eq!(said["clientContent"]["turnComplete"], true, "it is to say so now: {said}");
+        assert!(cc_text(&said).contains(&start) && cc_text(&said).contains("It is booked"), "{said}");
+        if told {
+            let before = call.downlink.load(Ordering::Relaxed);
+            say.send(()).unwrap();
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= before + 1_400 * 32).await);
+        }
+        let (r, force) = call.hang_up().await;
+        report("calendar_dropped_after", &fake, &r, force);
+        let written = { let cal = w.cal.lock().unwrap(); (cal.asked("book"), cal.events.len()) };
+        assert_eq!(written, (1, 1), "kept, and not written twice");
+        assert_eq!(fake.count(0, "toolResponse"), 1);
+        assert_eq!(book.outcome().unwrap().unheard, !told, "told={told}");
+    }
+}
