@@ -56,7 +56,7 @@ Claude Code：`claude mcp add --transport http bageo http://192.168.1.20:8787/mc
 | `set_phone_mode` | 把 `phone`（`get_status` 的名字或序號；只有一支手機時可空）切成 `ai` 或 `normal` | `mcp_actions` 為 `confirm` 或 `direct` |
 | `set_contact_list` | 把 `number` 放進 `kind`（`whitelist`、`blacklist`、`stall`），或移出（`unblock`）。`name` 是可選的名稱 | `mcp_actions` 為 `confirm` 或 `direct` |
 
-`request_call` 在 `confirm` 時先回要你按「執行」。按了之後用 `list_errands` 看。確認只等 2 分鐘。帶了 `at` 的，一律先等你按「執行」。
+`request_call` 在 `confirm` 時先回要你按「執行」。按了之後用 `list_errands` 看。確認只等 2 分鐘。帶了 `at` 的，一律先等你按「執行」。AI 不會自己答應任何事，`direct` 也一樣：`task` 裡讓它自己決定時，回覆會寫明它會先問你。
 
 `decide_task`、`answer_ai_question`、`set_phone_mode`、`set_contact_list` 在 `mcp_actions` 為 `confirm` 時一樣：結果是 `kind=confirm`，你按「執行」之前什麼都不會改。`direct` 則立刻做。這四個合計每小時最多 30 次。送到聊天室的每次都算，不管你有沒有同意。
 

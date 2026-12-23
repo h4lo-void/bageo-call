@@ -244,7 +244,13 @@ pub enum Outcome {
     Call { call: CallDetail },
     Tasks { tasks: Vec<TaskLine> },
     Decided { task: String, text: String },
-    ErrandStarted { errand: ErrandLine },
+    /// `note`: what its card would have said of what the AI may do, for a call
+    /// that went out with no card.
+    ErrandStarted {
+        errand: ErrandLine,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
     Errands { errands: Vec<ErrandLine> },
     ErrandStopped { errand: ErrandLine },
     Said,
@@ -1446,7 +1452,7 @@ impl Controller {
                 let ask = words::ask_errand(w, &who, &number, &task);
                 let planned = if when.is_empty() { String::new() } else { format!("\n\n{}", self.plan_errand(&now, &number, &when, grab_min, &mut body)?.0) };
                 let known = errand_known(&now.rt, &number);
-                let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
+                let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await.map_err(error_outcome)?;
                 let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
                 let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
                 // What such places there are like, before the owner confirms,
@@ -1519,7 +1525,7 @@ impl Controller {
                         self.limits.note_errand(chat);
                         self.mem(chat, |m| m.errands = vec![e.id.clone()]);
                         info!(errand = e.id.as_str(), chat, "errand created from a chat");
-                        Outcome::ErrandStarted { errand: Self::errand_line(&e) }
+                        Outcome::ErrandStarted { errand: Self::errand_line(&e), note: String::new() }
                     }
                     Err(r) => refusal_outcome(r),
                 }
@@ -1729,13 +1735,17 @@ impl Controller {
         };
         // A scheduled call always waits for the owner's yes on its card, `direct` or not.
         if direct && planned.is_empty() {
-            errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
+            let brief = match errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await {
+                Ok(b) => b,
+                Err(code) => return error_outcome(code),
+            };
             return match errands::create_with(&errands::env_of(&self.state, &now), &body).await {
                 Ok(e) => {
                     self.limits.note_errand(origin);
                     self.mem(origin, |m| m.errands = vec![e.id.clone()]);
                     info!(errand = e.id.as_str(), "errand created from MCP");
-                    Outcome::ErrandStarted { errand: Self::errand_line(&e) }
+                    let note = confirm::with_actions("", &brief).trim().to_string();
+                    Outcome::ErrandStarted { errand: Self::errand_line(&e), note }
                 }
                 Err(r) => refusal_outcome(r),
             };
@@ -1757,7 +1767,10 @@ impl Controller {
         let ask = words::ask_errand(w, &who, &number, &task);
         let known = errand_known(&now.rt, &number);
         let planned_at = |planned: &str| if planned.is_empty() { String::new() } else { format!("\n\n{planned}") };
-        let brief = errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await;
+        let brief = match errands::universal_body(&now, &self.state.http, &self.gemini_base, &number, &task, &mut body).await {
+            Ok(b) => b,
+            Err(code) => return error_outcome(code),
+        };
         let gaps = crate::preflight::with_universal_gaps(&crate::preflight::chat_gaps(&task, &known), &task, &brief);
         let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
         let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
@@ -2587,6 +2600,7 @@ mod tests_universal {
     /// bare yes); one that only asks keeps the card as it was.
     #[test]
     fn the_card_names_what_the_ai_may_do() {
+        let _on = crate::errands::universal::testing::may_decide();
         let only = UniversalBrief::default();
         assert_eq!(confirm::with_actions("", &only), "");
         assert_eq!(confirm::with_actions("note", &only), "\n\nnote");
@@ -2606,6 +2620,7 @@ mod tests_universal {
     /// the call. Made-up values.
     #[tokio::test]
     async fn the_chat_card_and_mcp_read_the_owners_terms() {
+        let _on = crate::errands::universal::testing::may_decide();
         use crate::errands::universal::{evaluate_proposal, LimitRule, Proposal, ProposalVerdict};
         let rig = Rig::new();
         let serial = "pixel-universal-terms";
@@ -2654,6 +2669,84 @@ mod tests_universal {
         assert!(matches!(o, Outcome::ErrandStarted { .. }), "{o:?}");
         let made = rig.state.errands.list().into_iter().find(|e| e.task == mcp_task).expect("the MCP errand");
         check(&made.brief.expect("a brief"), "pedir dos pasteles");
+    }
+
+    /// The owner's words let the AI decide: from a chat, from MCP with a card
+    /// and from MCP straight to the call, the errand keeps no leave, the
+    /// price written out in words goes nowhere near the call, and the card or
+    /// the reply says the AI asks first. The model down: no card, no errand.
+    #[tokio::test]
+    async fn ask_only_chat_and_mcp_say_the_ai_asks_first() {
+        let rig = Rig::new();
+        let serial = "pixel-ask-only-chat";
+        let (sink, _phone) = crate::callback::test_socket::phone_socket().await;
+        rig.state.control.register_client(serial.into(), sink).await;
+        rig.state.errands.sims.note(serial, 1, "tw");
+        let task = |n: u32| format!("Encarga {n} tartas, sesenta euros como mucho, puedes decidir tú");
+        let base = crate::errands::terms_tests::terms_model(
+            (2..6)
+                .map(|n| {
+                    let read = json!({"limits": [{"kind": "money", "source": "sesenta euros como mucho", "amount": "60", "currency": "EUR", "scope": "total", "strict": false}],
+                        "actions": [{"action": "encargar tartas", "source": format!("Encarga {n} tartas")}], "leave": ["puedes decidir tú"], "public_task": task(n)});
+                    (task(n), read)
+                })
+                .collect(),
+        )
+        .await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &base);
+        let first: Vec<String> = crate::locale::ALL
+            .iter()
+            .map(|l| {
+                let path = format!("{}/static/i18n/{}.json", env!("CARGO_MANIFEST_DIR"), l.code());
+                let file: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+                file["strings"]["er_brief_asks_first"].as_str().unwrap_or("(no text)").to_string()
+            })
+            .collect();
+        let says = |text: &str| first.iter().any(|f| text.contains(f.as_str()));
+        let kept = |n: u32| {
+            let e = rig.state.errands.list().into_iter().find(|e| e.task == task(n)).unwrap_or_else(|| panic!("no errand {n}"));
+            let b = e.brief.expect("a brief");
+            let saved = serde_json::to_value(&b).unwrap();
+            assert!(saved.get("allowed_actions").is_none() && b.authority.may.is_empty(), "{n}: {saved}");
+            let o = b.outbound_context();
+            assert!(o.allowed_actions.is_empty() && o.task.contains("tartas") && !o.task.contains("sesenta") && !o.task.contains("decidir"), "{n}: {o:?}");
+        };
+        // A chat's card, then the owner's yes.
+        let card = c.handle(&said(Body::Text(format!("/errand 0223459881 {}", task(2))))).await.expect("a card");
+        assert!(says(&card.text), "the chat's card: {}", card.text);
+        let code = confirm_code_of(&card).expect("a card");
+        let _ = c.handle(&said(Body::Button(format!("k:{code}:y")))).await;
+        kept(2);
+        // MCP, waiting for the owner's yes; and for a set time.
+        let rt = rig.state.settings_store.snapshot();
+        let mut pushes = c.pushes.subscribe();
+        let at = (chrono::Local::now() + chrono::Duration::days(2)).format("%Y-%m-%dT10:00").to_string();
+        for (n, when) in [(3, ""), (4, at.as_str())] {
+            let o = c.request_errand(&rt, crate::mcp::MCP_CHAT, &format!("022345988{n}"), &task(n), when, None, false, 10).await;
+            let Outcome::Confirm { code, summary } = o else { panic!("{n}: {o:?}") };
+            assert!(says(&summary), "{n}: what the client is told: {summary}");
+            let pushed = pushes.recv().await.expect("the owner's card");
+            assert!(says(&pushed.out.text), "{n}: the owner's card: {}", pushed.out.text);
+            let _ = c.handle(&said(Body::Button(format!("k:{code}:y")))).await;
+            kept(n);
+        }
+        // MCP, straight to the call.
+        let o = c.request_errand(&rt, crate::mcp::MCP_CHAT, "0223459885", &task(5), "", None, true, 10).await;
+        let told = c.outcome_json(&rt, &o);
+        assert!(told["kind"] == "errand_started" && says(&told.to_string()), "{told}");
+        kept(5);
+        // The model down.
+        let down = crate::preflight::failing_model("500").await;
+        let c = Controller::with(rig.state.clone(), CONFIRM_TTL, &down);
+        let _pushes = c.pushes.subscribe();
+        let before = rig.state.errands.list().len();
+        let card = c.handle(&said(Body::Text("/errand 0223459889 Order a cake, seventy dollars at most".into()))).await.expect("a reply");
+        assert!(confirm_code_of(&card).is_none() && !card.text.contains("model_unreachable"), "{}", card.text);
+        for direct in [false, true] {
+            let o = c.request_errand(&rt, crate::mcp::MCP_CHAT, "0223459889", "Order a cake, seventy dollars at most", "", None, direct, 10).await;
+            assert_eq!(o, Outcome::Failed { code: "model_unreachable".into() });
+        }
+        assert_eq!(rig.state.errands.list().len(), before, "no errand made");
     }
 
     /// The chat's errand list says what the notification and the page say of

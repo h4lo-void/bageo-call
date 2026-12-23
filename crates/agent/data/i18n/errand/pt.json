@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "O celular ligou de outro chip (talvez trocado); a ligação foi encerrada na hora. Ligue uma vez para esse celular para ele reconhecer os chips de novo e tente outra vez",
     "er_reason_number_busy": "A ligação anterior para este número demorou demais; mais de 25 minutos esperando sem ligar",
     "er_reason_no_ai": "Não ligou: “A IA atende as chamadas” está desligado ou falta a chave de API do Gemini; ajuste em Configurações e tente de novo",
+    "er_reason_model_unreachable": "Não dá para falar com o modelo de IA agora. Tente de novo daqui a pouco.",
     "er_reason_sim_unknown": "Não se sabe qual chip usar para ligar",
     "er_reason_no_sim_for_country": "Nenhum chip pode ligar para este país",
     "er_live_dialing": "Ligando",

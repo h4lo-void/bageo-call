@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "The phone dialed from another SIM (maybe it was swapped); the call was hung up at once. Call that phone once so its SIMs are learned again, then try again",
     "er_reason_number_busy": "The earlier call to this number went on too long; waited over 25 minutes without dialing",
     "er_reason_no_ai": "Not dialed: “AI answers calls” is off or there is no Gemini API key; set it in Settings and try again",
+    "er_reason_model_unreachable": "The AI model can't be reached right now. Try again in a moment.",
     "er_reason_sim_unknown": "Don't know which SIM to dial with",
     "er_reason_no_sim_for_country": "No SIM that can call this country",
     "er_live_dialing": "Dialing",

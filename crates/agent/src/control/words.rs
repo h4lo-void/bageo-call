@@ -279,6 +279,7 @@ pub fn error_text(w: &Words, code: &str) -> String {
         "busy" => w.e_busy.to_string(),
         "question_closed" => w.closed.to_string(),
         "already_decided" => w.e_decided.to_string(),
+        crate::errands::MODEL_UNREACHABLE => crate::errands::model_unreachable_text(crate::locale::notify_lang()),
         other => match crate::errand_plan::error_text(crate::locale::notify_lang(), other) {
             // The errand holding the line comes with LineHeld; without it, a dash.
             Some(text) => fill_held(&text, "—", "—"),
@@ -356,7 +357,10 @@ pub fn render(o: &Outcome, w: &Words) -> String {
             s
         }
         Outcome::Decided { text, .. } => text.clone(),
-        Outcome::ErrandStarted { errand } => fmt(w.started, &[&person(w, &errand.who, &errand.number), &errand.state]),
+        Outcome::ErrandStarted { errand, note } => {
+            let started = fmt(w.started, &[&person(w, &errand.who, &errand.number), &errand.state]);
+            if note.is_empty() { started } else { format!("{started}\n{note}") }
+        }
         Outcome::Errands { errands } => {
             if errands.is_empty() {
                 return w.no_errands.to_string();
