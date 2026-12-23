@@ -148,6 +148,7 @@ object PhoneCalendar {
                     title = o.optString("title"),
                     description = o.optString("description"),
                     reminderMinutes = o.optInt("reminder_minutes", 0),
+                    zone = o.optString("zone"),
                 )
                 "move" -> CalRequest.Move(
                     id,
@@ -159,6 +160,8 @@ object PhoneCalendar {
                     end = o.getString("end"),
                     buffer = o.optInt("buffer", 0),
                     force = o.optBoolean("force", false),
+                    zone = o.optString("zone"),
+                    newZone = o.optString("new_zone"),
                 )
                 "cancel" -> CalRequest.Cancel(
                     id,
@@ -166,6 +169,7 @@ object PhoneCalendar {
                     eventId = o.getString("event_id"),
                     start = o.getString("start"),
                     end = o.getString("end"),
+                    zone = o.optString("zone"),
                 )
                 "describe" -> CalRequest.Describe(
                     id,
@@ -184,6 +188,7 @@ object PhoneCalendar {
                                 item.optString("event_id"),
                                 item.optString("start"),
                                 item.optString("end"),
+                                item.optString("zone"),
                             )
                         },
                     )
@@ -204,6 +209,7 @@ object PhoneCalendar {
         r.eventId?.let { o.put("event_id", it) }
         r.now?.let { o.put("now", it) }
         r.zone?.let { o.put("zone", it) }
+        r.utcOffset?.let { o.put("utc_offset", it) }
         r.items?.let { items ->
             o.put(
                 "items",
@@ -215,7 +221,9 @@ object PhoneCalendar {
                                 .put("event_id", it.eventId)
                                 .put("state", it.state)
                                 .put("start", it.start)
-                                .put("end", it.end),
+                                .put("end", it.end)
+                                .put("zone", it.zone)
+                                .putOpt("utc_offset", it.utcOffset),
                         )
                     }
                 },
@@ -441,6 +449,7 @@ object PhoneCalendar {
                 Events.ALL_DAY,
                 Events.RRULE,
                 Events.CALENDAR_ID,
+                Events.EVENT_TIMEZONE,
             ),
             selection,
             args,
@@ -456,6 +465,7 @@ object PhoneCalendar {
                 allDay = it.getInt(6) == 1,
                 recurring = !it.getString(7).isNullOrEmpty(),
                 calendarId = it.getLong(8),
+                zone = it.getString(9).orEmpty(),
             )
         }
 

@@ -3,7 +3,8 @@
 
 //! Time off: days callers cannot book, set on the bookings page and kept in
 //! `config/booking_closures.json`. The appointments to cancel for one are kept
-//! with it until each is done, so a restart goes on where it stopped.
+//! with it until each is done, so a restart goes on where it stopped. What runs
+//! later than the owner's press tells no caller at night.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::appointments::{Owner, Reply, DECLINED, PENDING};
-use crate::booking::Span;
+use crate::booking::{at_night, Span};
 use crate::tasks::TaskRecord;
 
 pub const FILE_NAME: &str = "booking_closures.json";
@@ -28,6 +29,9 @@ pub const MAX_DAYS_AHEAD: i64 = 400;
 static WRITE: Mutex<()> = Mutex::new(());
 /// One cancelling at a time, so nothing is cancelled or told twice.
 static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Periods just added with appointments to cancel: the run that takes one is
+/// the owner's press itself. Not kept over a restart.
+static FRESH: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The days `from` to `to`, both included, as `YYYY-MM-DD`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +48,10 @@ pub struct Closure {
 struct Kept {
     #[serde(default)]
     closures: Vec<Closure>,
+    /// Tasks cancelled at night, their callers still to be told. Kept apart from
+    /// the periods: ending one leaves what was cancelled to be told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tell: Vec<String>,
 }
 
 /// Why a period was not added.
@@ -71,26 +79,26 @@ fn day(s: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().filter(|d| d.format("%Y-%m-%d").to_string() == s)
 }
 
-/// The periods not over by `today`. No file, or one that does not read: none.
-pub fn list(path: &Path, today: NaiveDate) -> Vec<Closure> {
+fn read(path: &Path) -> Kept {
     let text = match std::fs::read(path) {
         Ok(text) => text,
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
                 warn!("time off not read: {e}");
             }
-            return Vec::new();
+            return Kept::default();
         }
     };
-    let kept: Kept = match serde_json::from_slice(&text) {
-        Ok(kept) => kept,
-        Err(e) => {
-            warn!("time off file does not read, no time off is kept: {e}");
-            return Vec::new();
-        }
-    };
+    serde_json::from_slice(&text).unwrap_or_else(|e| {
+        warn!("time off file does not read, no time off is kept: {e}");
+        Kept::default()
+    })
+}
+
+/// The periods not over by `today`. No file, or one that does not read: none.
+pub fn list(path: &Path, today: NaiveDate) -> Vec<Closure> {
     let good = |c: &Closure| day(&c.from).zip(day(&c.to)).is_some_and(|(from, to)| from <= to && to >= today);
-    kept.closures.into_iter().filter(good).collect()
+    read(path).closures.into_iter().filter(good).collect()
 }
 
 /// What callers cannot book.
@@ -106,9 +114,9 @@ pub fn spans(path: &Path, today: NaiveDate) -> Vec<Span> {
 
 fn change<T>(path: &Path, today: NaiveDate, f: impl FnOnce(&mut Vec<Closure>) -> T) -> io::Result<T> {
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut closures = list(path, today);
-    let out = f(&mut closures);
-    let body = serde_json::to_vec_pretty(&Kept { closures })?;
+    let mut kept = Kept { closures: list(path, today), tell: read(path).tell };
+    let out = f(&mut kept);
+    let body = serde_json::to_vec_pretty(&kept)?;
     crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body)?;
     Ok(out)
 }
@@ -124,22 +132,35 @@ pub fn add(path: &Path, from: &str, to: &str, cancel: Vec<String>, today: NaiveD
     if list(path, today).len() >= MAX_PERIODS {
         return Ok(Err(Bad::Full));
     }
-    change(path, today, |all| {
-        all.push(closure.clone());
-        all.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    change(path, today, |kept| {
+        kept.closures.push(closure.clone());
+        kept.closures.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
     })?;
+    if !closure.cancel.is_empty() {
+        FRESH.lock().unwrap_or_else(|e| e.into_inner()).push(closure.id.clone());
+    }
     Ok(Ok(closure))
 }
 
 /// End a period; what was still to be cancelled for it stays booked.
 pub fn remove(path: &Path, id: &str, today: NaiveDate) -> io::Result<()> {
-    change(path, today, |all| all.retain(|c| c.id != id))
+    change(path, today, |kept| kept.closures.retain(|c| c.id != id))
 }
 
 fn done(path: &Path, id: &str, task: &str, today: NaiveDate) -> io::Result<()> {
-    change(path, today, |all| {
-        if let Some(c) = all.iter_mut().find(|c| c.id == id) {
+    change(path, today, |kept| {
+        if let Some(c) = kept.closures.iter_mut().find(|c| c.id == id) {
             c.cancel.retain(|t| t != task);
+        }
+    })
+}
+
+/// Note, or forget, that the caller of `task` is still to be told.
+fn to_tell(path: &Path, task: &str, waits: bool, today: NaiveDate) -> io::Result<()> {
+    change(path, today, |kept| {
+        kept.tell.retain(|t| t != task);
+        if waits {
+            kept.tell.push(task.to_string());
         }
     })
 }
@@ -160,7 +181,7 @@ pub fn affected(tasks: &[TaskRecord], from: &str, to: &str, now: NaiveDateTime) 
         .iter()
         .filter_map(|t| {
             let a = t.appointment.as_ref().filter(|a| a.moved_to.is_empty() && a.status != DECLINED)?;
-            let start = start_of(&a.start).filter(|s| *s > now && within(*s, from, to))?;
+            let start = start_of(&a.start).map(|s| a.here(s)).filter(|s| *s > now && within(*s, from, to))?;
             Some((a.status == PENDING, start, t.id.as_str()))
         })
         .collect();
@@ -168,18 +189,35 @@ pub fn affected(tasks: &[TaskRecord], from: &str, to: &str, now: NaiveDateTime) 
     found.into_iter().map(|(.., id)| id.to_string()).collect()
 }
 
-/// Cancel one appointment of a period and tell its caller. False: it could not
-/// be done now and is tried again.
-async fn settle(owner: &Owner<'_>, http: &Client, task_id: &str, from: &str, to: &str) -> bool {
+/// Cancel one appointment of a period and tell its caller, `quiet`: not now but
+/// by day. False: it could not be done now and is tried again.
+async fn settle(owner: &Owner<'_>, http: &Client, path: &Path, task_id: &str, from: &str, to: &str, quiet: bool) -> bool {
+    let today = chrono::Local::now().date_naive();
     let task = owner.store.get(task_id).await;
     let Some(appt) = task.and_then(|t| t.appointment).filter(|a| a.moved_to.is_empty()) else {
         return true;
     };
     if appt.status != DECLINED {
-        if !start_of(&appt.start).is_some_and(|s| s > chrono::Local::now().naive_local() && within(s, from, to)) {
+        if !start_of(&appt.start).map(|s| appt.here(s)).is_some_and(|s| s > chrono::Local::now().naive_local() && within(s, from, to)) {
             return true;
         }
-        return match owner.cancel_unasked(task_id).await {
+        // Noted before the cancelling, so a stop between the two loses nothing.
+        if quiet {
+            if let Err(e) = to_tell(path, task_id, true, today) {
+                warn!("time off not saved: {e}");
+                return false;
+            }
+        }
+        let cancelled = match quiet {
+            true => owner.cancel_untold(task_id).await,
+            false => owner.cancel_unasked(task_id).await,
+        };
+        if quiet && !matches!(cancelled, Ok(Ok(_))) {
+            if let Err(e) = to_tell(path, task_id, false, today) {
+                warn!("time off not saved: {e}");
+            }
+        }
+        return match cancelled {
             Ok(Ok(change)) => {
                 crate::appointments::follow_change(http, owner.rt, &change);
                 true
@@ -199,6 +237,9 @@ async fn settle(owner: &Owner<'_>, http: &Client, task_id: &str, from: &str, to:
     if !appt.cancelled.is_empty() {
         let booking = owner.booking(task_id).await;
         if !matches!(booking["notice"]["kind"].as_str(), Some("cancelled" | "kept")) {
+            if quiet {
+                return false;
+            }
             if let Some(way) = booking["reply_default"].as_str().and_then(Reply::parse).filter(|w| *w != Reply::None) {
                 if let Err(e) = owner.notify_unasked(task_id, way).await {
                     warn!("time off: caller not told task_id={task_id}: {e:#}");
@@ -212,29 +253,67 @@ async fn settle(owner: &Owner<'_>, http: &Client, task_id: &str, from: &str, to:
 /// Go on cancelling what the periods still list. Without a phone connected
 /// nothing could be cancelled or told, so it waits.
 pub async fn run(owner: &Owner<'_>, http: &Client) {
+    run_at(owner, http, chrono::Local::now().naive_local()).await;
+}
+
+/// [`run`] with the time of day it is.
+pub(crate) async fn run_at(owner: &Owner<'_>, http: &Client, now: NaiveDateTime) {
     let _one = RUNNING.lock().await;
     let path = path(owner.store.root());
     let today = chrono::Local::now().date_naive();
     let closures = list(&path, today);
+    let pressed: Vec<String> = {
+        let mut fresh = FRESH.lock().unwrap_or_else(|e| e.into_inner());
+        let ours = |id: &String| closures.iter().any(|c| c.id == *id);
+        let taken = fresh.iter().filter(|id| ours(id)).cloned().collect();
+        fresh.retain(|id| !ours(id));
+        taken
+    };
     let Some(control) = owner.control else {
         return;
     };
-    if closures.iter().all(|c| c.cancel.is_empty()) || control.connected_serials().await.is_empty() {
+    let untold = read(&path).tell;
+    if (closures.iter().all(|c| c.cancel.is_empty()) && untold.is_empty()) || control.connected_serials().await.is_empty() {
         return;
     }
-    for c in closures {
+    let night = at_night(now);
+    for c in &closures {
         for task_id in &c.cancel {
             // The owner may have ended the time off meanwhile.
             if !list(&path, today).iter().any(|now| now.id == c.id) {
                 break;
             }
-            if settle(owner, http, task_id, &c.from, &c.to).await {
+            if settle(owner, http, &path, task_id, &c.from, &c.to, night && !pressed.contains(&c.id)).await {
                 if let Err(e) = done(&path, &c.id, task_id, today) {
                     warn!("time off not saved: {e}");
                     return;
                 }
                 info!("time off: appointment dealt with task_id={task_id}");
             }
+        }
+    }
+    if night {
+        return;
+    }
+    let cancelling: Vec<String> = list(&path, today).into_iter().flat_map(|c| c.cancel).collect();
+    for task_id in read(&path).tell {
+        if cancelling.contains(&task_id) {
+            continue;
+        }
+        if let Some(task) = owner.store.get(&task_id).await {
+            if !control.is_connected(&task.serial).await {
+                continue;
+            }
+        }
+        match owner.tell_cancelled(&task_id).await {
+            Ok(Ok(())) => {
+                if let Err(e) = to_tell(&path, &task_id, false, today) {
+                    warn!("time off not saved: {e}");
+                    return;
+                }
+            }
+            Ok(Err(why)) => warn!("time off: caller not told yet task_id={task_id}: {}", why.code()),
+            Err(e) => warn!("time off: caller not told yet task_id={task_id}: {e:#}"),
         }
     }
 }

@@ -1147,9 +1147,16 @@ fn detail_lines(appt: &Appointment, max: usize) -> Vec<String> {
 /// A time agreed with a caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appointment {
-    /// Local time, `YYYY-MM-DDTHH:MM`.
+    /// Local time, `YYYY-MM-DDTHH:MM`, of [`Appointment::zone`].
     pub start: String,
     pub end: String,
+    /// The phone's time zone (IANA) `start` and `end` were agreed in, and its
+    /// offset from UTC at `start`, seconds. Empty, None (a record from before
+    /// they were kept): read in the phone's zone as it is now.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset: Option<i32>,
     /// What it is about, a few words.
     #[serde(default)]
     pub title: String,
@@ -1199,6 +1206,10 @@ pub struct Appointment {
     /// How the call went follows in the task's `callback_*` events.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub call: String,
+    /// When that call-back was first asked for, unix seconds
+    /// ([`CALLBACK_LATE_MAX`] counts from then).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub call_since: i64,
     /// This call's mark on the events it writes: finds them again when an
     /// answer was lost.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1478,6 +1489,8 @@ pub struct TgCard {
 pub struct Earlier {
     pub start: String,
     pub end: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -1498,6 +1511,7 @@ impl Earlier {
         Self {
             start: a.start.clone(),
             end: a.end.clone(),
+            zone: a.zone.clone(),
             title: a.title.clone(),
             event_id: a.event_id.clone(),
             tag: a.mark().to_string(),
@@ -1509,6 +1523,14 @@ impl Earlier {
         let id = if a.event_id.is_empty() { &a.unsure_event } else { &a.event_id };
         (!id.is_empty()).then(|| Self { event_id: id.clone(), ..Self::of(a) })
     }
+}
+
+fn host_zone() -> String {
+    iana_time_zone::get_timezone().unwrap_or_default()
+}
+
+fn offset_here(t: NaiveDateTime) -> Option<i32> {
+    chrono::TimeZone::from_local_datetime(&chrono::Local, &t).earliest().map(|d| d.offset().local_minus_utc())
 }
 
 fn parse_local(s: &str) -> Option<NaiveDateTime> {
@@ -1618,7 +1640,15 @@ impl Appointment {
     /// Kept by the store on every save: when this time was agreed, and the
     /// reminder of it, which a write of an older copy must not take away.
     pub(crate) fn note_agreed(&mut self, before: Option<&Appointment>, now: i64) {
+        self.note_zone(before);
         if let Some(b) = before {
+            if self.call_since == 0 {
+                self.call_since = b.call_since;
+            }
+            // A copy read before the send ended must not open it again.
+            if self.reminder == "sending" && b.reminded_for == self.reminded_for && matches!(b.reminder.as_str(), "sent" | "missed" | "unknown") {
+                self.reminder = b.reminder.clone();
+            }
             if b.agreed_for == self.start && self.agreed_for != self.start {
                 (self.agreed_for, self.agreed_at) = (b.agreed_for.clone(), b.agreed_at);
             }
@@ -1632,6 +1662,42 @@ impl Appointment {
         if self.stands() && self.agreed_for != self.start {
             (self.agreed_for, self.agreed_at) = (self.start.clone(), now);
         }
+    }
+
+    /// Keep the zone of a new time. An older record whose time stays gets none.
+    fn note_zone(&mut self, before: Option<&Appointment>) {
+        match before {
+            None if self.utc_offset.is_none() => self.zone_here(),
+            Some(b) if b.start == self.start && self.utc_offset.is_none() => {
+                (self.zone, self.utc_offset) = (b.zone.clone(), b.utc_offset);
+            }
+            // The offset of another day in the zone the phone is still in.
+            Some(b) if b.start != self.start && !self.zone.is_empty() && self.zone == host_zone() => self.zone_here(),
+            _ => {}
+        }
+    }
+
+    /// `start` is a time of the zone the phone is in now.
+    fn zone_here(&mut self) {
+        if let Some(start) = parse_local(&self.start) {
+            (self.zone, self.utc_offset) = (host_zone(), offset_here(start));
+        }
+    }
+
+    /// The instant of `t`, a time of this record; None: its zone is not known.
+    pub(crate) fn instant(&self, t: NaiveDateTime) -> Option<chrono::DateTime<chrono::Utc>> {
+        let ahead = Span::seconds(i64::from(self.utc_offset?));
+        Some(chrono::TimeZone::from_utc_datetime(&chrono::Utc, &(t - ahead)))
+    }
+
+    /// `t`, a time of this record, as the phone's clock reads it now.
+    pub(crate) fn here(&self, t: NaiveDateTime) -> NaiveDateTime {
+        self.instant(t).map_or(t, |i| i.with_timezone(&chrono::Local).naive_local())
+    }
+
+    /// Its start and end as the phone's clock reads them now.
+    fn here_span(&self) -> Option<booking::Span> {
+        span_of(self).map(|s| booking::Span { start: self.here(s.start), end: self.here(s.end) })
     }
 
     /// Accepted or booked, not cancelled since.
@@ -1947,7 +2013,7 @@ impl Desk {
         };
         let tag = desk_tag(task, a);
         let now = chrono::Local::now().naive_local();
-        let start = parse_local(&a.start).filter(|s| *s > now && a.status != DECLINED);
+        let start = parse_local(&a.start).map(|s| a.here(s)).filter(|s| *s > now && a.status != DECLINED);
         let known = self.kept().number_of(&tag);
         let number = known.unwrap_or_else(|| {
             let region = a.sim_country.clone().or_else(|| crate::phone_region::last_sim(&task.serial)).or_else(|| self.home());
@@ -1961,7 +2027,7 @@ impl Desk {
             return;
         };
         k.coming.push((tag.clone(), number.clone(), start));
-        let end = parse_local(&a.end).filter(|e| *e > start).unwrap_or(start + Span::hours(1));
+        let end = parse_local(&a.end).map(|e| a.here(e)).filter(|e| *e > start).unwrap_or(start + Span::hours(1));
         let span = booking::Span { start, end };
         k.tasks.insert(tag.clone());
         // Accepted but not in the calendar: nothing else keeps the time free.
@@ -4291,7 +4357,7 @@ fn same_wish(at: NaiveDateTime, prior: Option<&Prior>) -> impl Fn(&Appointment) 
 fn theirs_already(list: &[Prior], prior: Option<&Prior>, want: booking::Span) -> bool {
     list.iter().any(|p| {
         let own = prior.is_some_and(|o| o.task.id == p.task.id);
-        let at = |a: &Appointment| a.start == stamp(want.start) || (!own && span_of(a).is_some_and(|s| s.overlaps(&want)));
+        let at = |a: &Appointment| a.start == stamp(want.start) || (!own && a.here_span().is_some_and(|s| s.overlaps(&want)));
         at(&p.appt) || p.changes.iter().filter_map(|t| t.appointment.as_ref()).any(at)
     })
 }
@@ -5369,7 +5435,7 @@ impl ApptSession {
     }
 
     fn draft(&self, p: &Proposal) -> Appointment {
-        Appointment {
+        let mut appt = Appointment {
             start: p.start.clone(),
             end: p.end.clone(),
             title: p.title.clone(),
@@ -5378,7 +5444,9 @@ impl ApptSession {
             mode: self.mode.as_str().to_string(),
             status: PENDING.to_string(),
             ..Default::default()
-        }
+        };
+        appt.zone_here();
+        appt
     }
 
     /// The caller said yes to a time that is kept for them and the owner has to
@@ -5538,6 +5606,7 @@ impl ApptSession {
                     title: appt.calendar_event().title,
                     description: event_description(&self.caller_id, &appt),
                     reminder_minutes: cal.reminder_minutes,
+                    zone: appt.zone.clone(),
                 };
                 match cal.port.book(&cal.serial, &req).await {
                     Ok(w) => {
@@ -5753,6 +5822,8 @@ impl ApptSession {
             new: p.span,
             buffer: cal.rules.buffer,
             force: false,
+            zone: event.zone,
+            new_zone: host_zone(),
         };
         let moved = cal.port.move_event(&cal.serial, &req).await.map(|w| w.event_id);
         if let Err(e) = &moved {
@@ -7785,6 +7856,15 @@ fn appointment_callback(task: &TaskRecord, appt: &Appointment, number: &str, reg
 /// was paused after an emergency call is not counted ([`crate::emergency_pause`]).
 pub const CALLBACK_LATE_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 
+/// When the call-back of `appt` was first asked for; records from before it was
+/// kept go by the task's last change.
+fn callback_since(task: &TaskRecord, appt: &Appointment) -> Option<chrono::DateTime<chrono::Utc>> {
+    if appt.call_since > 0 {
+        return chrono::DateTime::from_timestamp(appt.call_since, 0);
+    }
+    chrono::DateTime::parse_from_rfc3339(&task.updated_at).ok().map(|t| t.with_timezone(&chrono::Utc))
+}
+
 /// What becomes of a call-back that was under way when Bageo stopped (the
 /// phone app closed by the system, a restart).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7809,10 +7889,8 @@ fn orphan_of(task: &TaskRecord, now: chrono::DateTime<chrono::Utc>) -> Orphan {
     if task.events.iter().any(|e| e == "callback_outbound_ready") {
         return Orphan::Done;
     }
-    let age = chrono::DateTime::parse_from_rfc3339(&task.updated_at)
-        .ok()
-        .and_then(|t| {
-            let since = t.with_timezone(&chrono::Utc);
+    let age = callback_since(task, appt)
+        .and_then(|since| {
             let age = (now - since).to_std().ok()?;
             let paused = crate::emergency_pause::paused_ms_between(&task.serial, since.timestamp_millis(), now.timestamp_millis());
             Some(age.saturating_sub(Duration::from_millis(paused.max(0) as u64)))
@@ -7857,6 +7935,11 @@ pub async fn recover_callbacks(ctx: &CallbackCtx<'_>, rt: &RuntimeSettings) -> u
                 cb.stage = CallbackStage::Queued;
                 cb.incoming_hold = true;
                 callbacks().push(cb);
+                // Kept before the record changes, so the next start counts alike.
+                if let (0, Some(since)) = (appt.call_since, callback_since(&task, &appt)) {
+                    let kept = Appointment { call_since: since.timestamp(), ..appt.clone() };
+                    let _ = ctx.tasks.patch(&task.id, TaskPatch { appointment: Some(kept), ..Default::default() }).await;
+                }
                 let _ = ctx.tasks.push_event(&task.id, "callback_recovered").await;
                 info!("appointment call-back task_id={} left under way: dialed again once its phone is idle", task.id);
                 waiting += 1;
@@ -9964,7 +10047,7 @@ pub async fn after_summary(http: &Client, owner: &Owner<'_>, task: &TaskRecord, 
     }
     // Agreed before time off was set on its day: it stays, the owner's to decide.
     let off = crate::closures::spans(&crate::closures::path(store.root()), local_now().date());
-    if parse_local(&appt.start).is_some_and(|s| off.iter().any(|o| o.start <= s && s < o.end)) {
+    if parse_local(&appt.start).map(|s| appt.here(s)).is_some_and(|s| off.iter().any(|o| o.start <= s && s < o.end)) {
         if let Err(e) = store.push_event(&task.id, "appointment_on_time_off").await {
             warn!("appointment on time off not noted task_id={}: {e:#}", task.id);
         }
@@ -9985,7 +10068,13 @@ pub async fn after_summary(http: &Client, owner: &Owner<'_>, task: &TaskRecord, 
     }
 }
 
+/// The tasks the owner was notified about on the phone, one entry per notice.
+#[cfg(test)]
+pub(crate) static NOTICED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 fn local_notice(task: &TaskRecord, title: &str, body: &str) {
+    #[cfg(test)]
+    NOTICED.lock().unwrap_or_else(|e| e.into_inner()).push(task.id.clone());
     crate::live_feed::local_task_notice("reminder", &task.call_id, &task.id, &task.caller_id, title, body, "bookings");
 }
 
@@ -10315,7 +10404,7 @@ async fn decide_with(owner: &Owner<'_>, task_id: &str, confirm: bool, reply: Opt
     }
     // Its time has passed (an old button or link): nobody is texted or called;
     // declining it closes the task.
-    if span_of(&appt).is_some_and(|s| s.start <= local_now()) {
+    if appt.here_span().is_some_and(|s| s.start <= local_now()) {
         let task = if confirm {
             task
         } else {
@@ -10630,15 +10719,22 @@ fn earlier_start(tasks: &[TaskRecord], a: &Appointment) -> Option<String> {
 }
 
 /// What the calendar says of one event. None: it could not be asked.
+async fn found(port: &ControlRegistry, serial: &str, event: &EventRef) -> Option<EventStatus> {
+    port.status(serial, std::slice::from_ref(event)).await.ok()?.into_iter().next()
+}
+
 async fn where_is(port: &ControlRegistry, serial: &str, event: &EventRef) -> Option<EventState> {
-    port.status(serial, std::slice::from_ref(event)).await.ok()?.first().map(|s| s.state)
+    found(port, serial, event).await.map(|s| s.state)
 }
 
 /// Put what the calendar says of an appointment's event on the appointment.
-fn follow(appt: &mut Appointment, state: EventState) {
-    match state {
+fn follow(appt: &mut Appointment, found: &EventStatus) {
+    match found.state {
         EventState::Moved(span) => {
             set_span(appt, span);
+            if !found.zone.is_empty() {
+                (appt.zone, appt.utc_offset) = (found.zone.clone(), found.utc_offset);
+            }
             appt.owner_changed = true;
         }
         EventState::Deleted => {
@@ -10651,19 +10747,21 @@ fn follow(appt: &mut Appointment, state: EventState) {
 
 /// Look where the event of `appt` is now and [`follow`] it.
 async fn align(port: &ControlRegistry, serial: &str, appt: &mut Appointment) -> Option<EventState> {
-    let state = where_is(port, serial, &event_ref(&Earlier::of(appt))?).await?;
-    follow(appt, state);
-    Some(state)
+    let found = found(port, serial, &event_ref(&Earlier::of(appt))?).await?;
+    follow(appt, &found);
+    Some(found.state)
 }
 
-/// Move the event of `old` to `span`; its id then. A write that got no good
-/// answer counts when the event is found there.
-async fn move_there(port: &ControlRegistry, serial: &str, old: &Appointment, span: booking::Span, force: bool) -> std::result::Result<String, CalendarError> {
+/// Move the event of `old` to `span`, a time of `zone`; its id then, and the
+/// offset there when the phone says it. A write that got no good answer counts
+/// when the event is found there.
+async fn move_there(port: &ControlRegistry, serial: &str, old: &Appointment, span: booking::Span, zone: &str, force: bool) -> std::result::Result<(String, Option<i32>), CalendarError> {
     let event = event_ref(&Earlier::of(old)).ok_or(CalendarError::BadRequest)?;
-    let req = MoveRequest { tag: event.tag.clone(), event_id: event.event_id.clone(), old: event.span, new: span, buffer: 0, force };
+    let req = MoveRequest { tag: event.tag.clone(), event_id: event.event_id.clone(), old: event.span, new: span, buffer: 0, force, zone: event.zone.clone(), new_zone: zone.to_string() };
+    let there = EventRef { zone: zone.to_string(), ..event.clone() };
     match port.move_event(serial, &req).await {
-        Ok(w) => Ok(w.event_id),
-        Err(e) if may_have_written(e) && where_is(port, serial, &event).await == Some(EventState::Moved(span)) => Ok(event.event_id),
+        Ok(w) => Ok((w.event_id, w.utc_offset)),
+        Err(e) if may_have_written(e) && where_is(port, serial, &there).await == Some(EventState::Moved(span)) => Ok((event.event_id, None)),
         Err(e) => {
             warn!("appointment event not moved: {}", e.code());
             Err(e)
@@ -10831,6 +10929,9 @@ impl<'a> Owner<'a> {
             (appt.resent_sms, appt.resent_call, appt.resent_at) = (0, 0, 0);
         }
         appt.reply = way.as_str().to_string();
+        if way == Reply::Call {
+            appt.call_since = unix_now();
+        }
         appt.notice = Some(Notice { kind: word.as_str().into(), way: appt.reply.clone(), result: String::new(), other });
         let held = (appt.unasked && way == Reply::Sms).then(|| auto_blocked(&task.caller_id, region.as_deref())).flatten();
         if way == Reply::Sms && held.is_none() {
@@ -10924,9 +11025,11 @@ impl<'a> Owner<'a> {
             title: appt.calendar_event().title,
             description: event_description(&task.caller_id, appt),
             reminder_minutes: self.rt.appointment_event_reminder_minutes,
+            zone: appt.zone.clone(),
         };
         match port.book(&task.serial, &req).await {
             Ok(w) => {
+                appt.utc_offset = w.utc_offset.filter(|_| !appt.zone.is_empty()).or(appt.utc_offset);
                 appt.event_id = w.event_id;
                 appt.unsure_event.clear();
                 Ok(())
@@ -10989,7 +11092,8 @@ impl<'a> Owner<'a> {
         let Some(span) = span_of(&appt) else {
             return Ok(Err(Refusal::BadRequest));
         };
-        if span.start <= local_now() {
+        let here = booking::Span { start: appt.here(span.start), end: appt.here(span.end) };
+        if here.start <= local_now() {
             return Ok(Err(Refusal::Past));
         }
         if matches!(reach, Reach::Offline) {
@@ -11020,7 +11124,7 @@ impl<'a> Owner<'a> {
         let tags: Vec<String> = std::iter::once((task, &appt)).chain(old.iter().map(|o| (&o.task, &o.appt))).map(|(t, a)| desk_tag(t, a)).collect();
         let events = std::iter::once(&appt).chain(old.iter().map(|o| &o.appt)).map(|a| a.event_id.clone());
         let exclude = events.into_iter().find(|id| on_phone(id));
-        let (taken, mut why) = match self.in_the_way(reach, &task.serial, span, exclude.as_deref(), &tags).await {
+        let (taken, mut why) = match self.in_the_way(reach, &task.serial, here, exclude.as_deref(), &tags).await {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
@@ -11031,8 +11135,9 @@ impl<'a> Owner<'a> {
             let from = old.iter().rposition(|o| on_phone(&o.appt.event_id) && o.task.serial == task.serial);
             if let Some(o) = from.map(|i| &mut old[i].appt) {
                 clear_unsure(port, &task.serial, &mut appt).await;
-                match move_there(port, &task.serial, o, span, force).await {
-                    Ok(event_id) => {
+                match move_there(port, &task.serial, o, span, &appt.zone, force).await {
+                    Ok((event_id, offset)) => {
+                        appt.utc_offset = offset.filter(|_| !appt.zone.is_empty()).or(appt.utc_offset);
                         appt.event_id = event_id;
                         appt.event_tag = o.mark().to_string();
                         o.event_id.clear();
@@ -11045,7 +11150,7 @@ impl<'a> Owner<'a> {
                 }
             }
             if !on_phone(&appt.event_id) {
-                let itself = old.iter().any(|o| on_phone(&o.appt.event_id) && span_of(&o.appt).is_some_and(|s| s.overlaps(&span)));
+                let itself = old.iter().any(|o| on_phone(&o.appt.event_id) && o.appt.here_span().is_some_and(|s| s.overlaps(&here)));
                 match self.write(port, task, &mut appt, span, force || itself).await {
                     Ok(()) => {}
                     Err(CalendarError::Taken) => return self.conflict(task, appt).await,
@@ -11187,6 +11292,31 @@ impl<'a> Owner<'a> {
         self.cancel_as(task_id, "owner", None, true).await
     }
 
+    /// Cancel now for [`crate::closures`] and tell nobody yet
+    /// ([`Self::tell_cancelled`] does, by day).
+    pub(crate) async fn cancel_untold(&self, task_id: &str) -> Result<Done> {
+        self.cancel_as(task_id, "owner", Some(Reply::None), true).await
+    }
+
+    /// Tell the caller of a cancelled appointment, unless a try was made or its
+    /// time has passed.
+    pub(crate) async fn tell_cancelled(&self, task_id: &str) -> Result<std::result::Result<(), Refusal>> {
+        let (_claim, task, mut appt) = match self.take(task_id).await {
+            Ok(taken) => taken,
+            Err(Refusal::NotFound) => return Ok(Ok(())),
+            Err(why) => return Ok(Err(why)),
+        };
+        let tried = last_notice(&appt).is_some_and(|n| n.way != Reply::None.as_str());
+        if appt.cancelled.is_empty() || tried || appt.here_span().is_none_or(|s| s.start <= local_now()) {
+            return Ok(Ok(()));
+        }
+        appt.unasked = true;
+        let (word, other) = next_word(&appt);
+        self.tell(&task, &mut appt, word, other, None, false).await?;
+        self.save(&task, &appt, None).await?;
+        Ok(Ok(()))
+    }
+
     async fn cancel_as(&self, task_id: &str, by: &str, reply: Option<Reply>, unasked: bool) -> Result<Done> {
         let (_claim, mut task, appt) = match self.take(task_id).await {
             Ok(taken) => taken,
@@ -11198,7 +11328,7 @@ impl<'a> Owner<'a> {
         if appt.status == DECLINED {
             return Ok(Err(Refusal::AlreadyDecided));
         }
-        if span_of(&appt).is_none_or(|s| s.start <= local_now()) {
+        if appt.here_span().is_none_or(|s| s.start <= local_now()) {
             return Ok(Err(Refusal::Past));
         }
         let reach = self.reach(&task, &appt).await;
@@ -11217,7 +11347,7 @@ impl<'a> Owner<'a> {
             return Ok(Err(Refusal::AlreadyDecided));
         }
         let now = local_now();
-        let Some(span) = span_of(&appt).filter(|s| s.start > now) else {
+        let Some(span) = span_of(&appt).filter(|s| appt.here(s.start) > now) else {
             return Ok(Err(Refusal::Past));
         };
         let reach = self.reach(&task, &appt).await;
@@ -11228,8 +11358,9 @@ impl<'a> Owner<'a> {
             align(port, &task.serial, &mut appt).await;
         }
         let span = span_of(&appt).unwrap_or(span);
+        let here = appt.here_span().unwrap_or(span);
         let own = on_phone(&appt.event_id).then_some(appt.event_id.as_str());
-        let (taken, mut why) = match self.in_the_way(reach, &task.serial, span, own, &[desk_tag(&task, &appt)]).await {
+        let (taken, mut why) = match self.in_the_way(reach, &task.serial, here, own, &[desk_tag(&task, &appt)]).await {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
@@ -11256,7 +11387,7 @@ impl<'a> Owner<'a> {
         appt.owner_changed = false;
         match reach {
             Reach::Off => {}
-            _ if waits => keep_until(&mut appt, booking::hold_until(now, self.rt.appointment_hold_minutes, span.start), now),
+            _ if waits => keep_until(&mut appt, booking::hold_until(now, self.rt.appointment_hold_minutes, here.start), now),
             _ if !placed => appt.hold_until = stamp(span.start),
             _ => {}
         }
@@ -11295,7 +11426,9 @@ impl<'a> Owner<'a> {
         match appt.status.as_str() {
             DECLINED => return Ok(Err(Refusal::AlreadyDecided)),
             PENDING => return Ok(Err(Refusal::BadRequest)),
-            _ if from.start <= now || start <= now => return Ok(Err(Refusal::Past)),
+            // A caller's new time is one of the phone's zone now, the owner's of
+            // the zone the appointment is in.
+            _ if appt.here(from.start) <= now || (if for_caller.is_some() { start } else { appt.here(start) }) <= now => return Ok(Err(Refusal::Past)),
             _ if from.start == start => return Ok(Err(Refusal::BadRequest)),
             _ => {}
         }
@@ -11313,22 +11446,31 @@ impl<'a> Owner<'a> {
         let own = on_phone(&appt.event_id).then(|| appt.event_id.clone());
         let mut tags = vec![desk_tag(&task, &appt)];
         tags.extend(for_caller.unwrap_or_default().iter().cloned());
-        let (taken, mut why) = match self.in_the_way(reach, &task.serial, to, own.as_deref(), &tags).await {
+        let old = appt.clone();
+        if for_caller.is_some() {
+            appt.zone = host_zone();
+            appt.utc_offset = offset_here(to.start);
+        }
+        let here = booking::Span { start: appt.here(to.start), end: appt.here(to.end) };
+        let (taken, mut why) = match self.in_the_way(reach, &task.serial, here, own.as_deref(), &tags).await {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
         if taken && !force {
-            return self.conflict(&task, appt).await;
+            return self.conflict(&task, old).await;
         }
         let rules = Rules::from_settings(self.rt);
-        if calendar_on(self.rt) && !force && booking::judge(&rules, to, &[], &[], &[], now) == Verdict::OutsideHours {
+        if calendar_on(self.rt) && !force && booking::judge(&rules, here, &[], &[], &[], now) == Verdict::OutsideHours {
             return Ok(Err(Refusal::OutsideRules));
         }
         match (reach, own.is_some()) {
             (Reach::Ready(_, Capability::NoAccess), true) => return Ok(Err(Refusal::NoPermission)),
             (Reach::Ready(_, Capability::ReadOnly) | Reach::Off, true) => return Ok(Err(Refusal::ReadOnly)),
-            (Reach::Ready(port, _), true) => match move_there(port, &task.serial, &appt, to, force).await {
-                Ok(event_id) => appt.event_id = event_id,
+            (Reach::Ready(port, _), true) => match move_there(port, &task.serial, &old, to, &appt.zone, force).await {
+                Ok((event_id, offset)) => {
+                    appt.utc_offset = offset.filter(|_| !appt.zone.is_empty()).or(appt.utc_offset);
+                    appt.event_id = event_id;
+                }
                 Err(e) => return Ok(Err(Refusal::of(e))),
             },
             (Reach::Ready(port, _), false) if why.is_empty() => match self.write(port, &task, &mut appt, to, force).await {
@@ -11371,10 +11513,11 @@ impl<'a> Owner<'a> {
         if !appt.stands() || !appt.event_id.is_empty() {
             return Ok(Err(Refusal::AlreadyDecided));
         }
-        let Some(span) = span_of(&appt).filter(|s| s.start > local_now()) else {
+        let Some(span) = span_of(&appt).filter(|s| appt.here(s.start) > local_now()) else {
             return Ok(Err(Refusal::Past));
         };
         set_span(&mut appt, span);
+        let here = appt.here_span().unwrap_or(span);
         let reach = self.reach(&task, &appt).await;
         let desk = self.store.desk();
         let turn = desk.turn.lock().await;
@@ -11385,11 +11528,11 @@ impl<'a> Owner<'a> {
             Reach::Offline => return Ok(Err(Refusal::Offline)),
             Reach::Ready(port, _) => port,
         };
-        match port.busy(&task.serial, span, None).await {
+        match port.busy(&task.serial, here, None).await {
             Ok(read) => {
                 let kept = desk.spans(local_now(), &[desk_tag(&task, &appt)]);
                 // What is there may be this very event, unsure as it was.
-                if !force && appt.unsure_event.is_empty() && read.busy.iter().chain(&kept).any(|b| b.overlaps(&span)) {
+                if !force && appt.unsure_event.is_empty() && read.busy.iter().chain(&kept).any(|b| b.overlaps(&here)) {
                     return Ok(Err(Refusal::Conflict));
                 }
             }
@@ -11431,7 +11574,7 @@ impl<'a> Owner<'a> {
         if appt.status == PENDING || !opts.allows(way) {
             return Ok(Err(Refusal::BadRequest));
         }
-        if span_of(&appt).is_none_or(|s| s.start <= local_now()) {
+        if appt.here_span().is_none_or(|s| s.start <= local_now()) {
             return Ok(Err(Refusal::Past));
         }
         if !to_tell(&appt) {
@@ -11531,7 +11674,7 @@ impl<'a> Owner<'a> {
             let Some(a) = task.appointment.as_ref().filter(|a| a.moved_to.is_empty()) else {
                 continue;
             };
-            if let Some(event) = event_ref(&Earlier::of(a)).filter(|e| e.span.end > now) {
+            if let Some(event) = event_ref(&Earlier::of(a)).filter(|e| a.here(e.span.end) > now) {
                 events.push((task.serial.clone(), task.id.clone(), event));
             }
         }
@@ -11548,7 +11691,7 @@ impl<'a> Owner<'a> {
                     Ok(states) => {
                         for ((_, id, event), s) in some.iter().zip(states) {
                             if matches!(s.state, EventState::Moved(_) | EventState::Deleted) {
-                                self.follow_event(id, event, s.state).await;
+                                self.follow_event(id, event, &s).await;
                             }
                         }
                     }
@@ -11561,7 +11704,7 @@ impl<'a> Owner<'a> {
         error
     }
 
-    async fn follow_event(&self, task_id: &str, event: &EventRef, state: EventState) {
+    async fn follow_event(&self, task_id: &str, event: &EventRef, found: &EventStatus) {
         // A change under way ends with what it did itself.
         let Some(_claim) = Deciding::claim(task_id) else {
             return;
@@ -11573,8 +11716,8 @@ impl<'a> Owner<'a> {
             return;
         };
         let stands = appt.stands();
-        follow(&mut appt, state);
-        let kept = if state == EventState::Deleted && stands {
+        follow(&mut appt, found);
+        let kept = if found.state == EventState::Deleted && stands {
             self.deleted_in_calendar(&task, appt).await
         } else {
             appt.owner_changed &= appt.status != DECLINED;
@@ -11670,7 +11813,7 @@ impl<'a> Owner<'a> {
         let a = task.appointment.as_ref().filter(|a| a.moved_to.is_empty())?;
         let region = caller_region(self.rt, a, &task.serial);
         let opts = reply_options(self.rt, &task.caller_id, region.as_deref());
-        let to_come = parse_local(&a.start).is_some_and(|s| s > now);
+        let to_come = parse_local(&a.start).is_some_and(|s| a.here(s) > now);
         let (waits, stands) = (a.status == PENDING, a.stands());
         let in_calendar = on_phone(&a.event_id);
         let earlier = earlier_start(all, a);
@@ -11848,7 +11991,7 @@ impl<'a> Owner<'a> {
             return false;
         }
         // Over: nothing is left to let go.
-        if span_of(&appt).is_none_or(|s| s.start <= local_now()) {
+        if appt.here_span().is_none_or(|s| s.start <= local_now()) {
             return true;
         }
         let reach = self.reach(&task, &appt).await;
@@ -11919,7 +12062,7 @@ impl<'a> Owner<'a> {
             let Some(a) = task.appointment.as_ref().filter(|a| a.status == PENDING) else {
                 continue;
             };
-            let (Some(until), true) = (parse_local(&a.hold_until), parse_local(&a.start).is_some_and(|s| s > now)) else {
+            let (Some(until), true) = (parse_local(&a.hold_until), parse_local(&a.start).is_some_and(|s| a.here(s) > now)) else {
                 continue;
             };
             let kept = if until > now {
@@ -12068,7 +12211,7 @@ pub async fn retry_sms(
     if !sms_retryable(&appt) {
         return Ok(RetrySms::NotAllowed { sms: appt.sms });
     }
-    let past = span_of(&appt).is_some_and(|s| s.start <= local_now()).then_some(Refusal::Past);
+    let past = appt.here_span().is_some_and(|s| s.start <= local_now()).then_some(Refusal::Past);
     if let Some(why) = past.or_else(|| send_limit(&appt, Reply::Sms, true, unix_now())) {
         return Ok(RetrySms::Limited { sms: appt.sms, why });
     }
@@ -12114,7 +12257,7 @@ pub(crate) fn change_waits(tasks: &[TaskRecord], task_id: &str, now: NaiveDateTi
     tasks
         .iter()
         .filter_map(|t| t.appointment.as_ref())
-        .filter(|a| a.status == PENDING && !a.replaces.is_empty() && parse_local(&a.start).is_some_and(|s| s > now))
+        .filter(|a| a.status == PENDING && !a.replaces.is_empty() && parse_local(&a.start).is_some_and(|s| a.here(s) > now))
         .filter(|a| earlier_of(tasks, a).iter().any(|t| t.id == task_id))
         .map(|a| parse_local(&a.hold_until).unwrap_or(NaiveDateTime::MAX))
         .filter(|until| *until > now)
@@ -12154,7 +12297,8 @@ impl<'a> Owner<'a> {
             self.store.set_reminder(task_id, start, "missed", None).await?;
             return Ok(Reminded::Done("missed".to_string()));
         }
-        self.store.set_reminder(task_id, start, "unknown", None).await?;
+        // Left like this only by a program that stopped mid-send ([`crate::reminders`]).
+        self.store.set_reminder(task_id, start, "sending", None).await?;
         drop(claim);
         let lang = callback_lang(&appt);
         let text = remind_text(lang, &self.rt.owner_name, &appt);
@@ -12207,6 +12351,7 @@ fn event_ref(e: &Earlier) -> Option<EventRef> {
         tag: e.tag.clone(),
         event_id: e.event_id.clone(),
         span: booking::Span { start, end },
+        zone: e.zone.clone(),
     })
 }
 
@@ -12338,11 +12483,11 @@ pub async fn on_late_write(store: &TaskStore, calls: &CallStore, calendar: &impl
             return waits.then_some(task);
         }
         LatePlace::Remove => {
-            let event = EventRef { tag: late.tag.clone(), event_id, span: late.span };
+            let event = EventRef { tag: late.tag.clone(), event_id, span: late.span, zone: String::new() };
             calendar.cancel(&late.serial, &event).await
         }
         LatePlace::PutBack(to) => {
-            let back = MoveRequest { tag: late.tag.clone(), event_id, old: late.span, new: to, buffer: 0, force: true };
+            let back = MoveRequest { tag: late.tag.clone(), event_id, old: late.span, new: to, buffer: 0, force: true, zone: String::new(), new_zone: String::new() };
             calendar.move_event(&late.serial, &back).await.map(|_| ())
         }
     };
@@ -13712,6 +13857,46 @@ mod tests {
         for id in ["rec-redial", "rec-queued"] {
             callbacks_remove(id);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Later changes of the task do not give a call-back more time, over a
+    /// restart either.
+    #[tokio::test]
+    async fn a_call_backs_two_hours_count_from_its_first_try() {
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let rt = RuntimeSettings::from_base(&settings);
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx { http: &http, settings: &settings, tasks: store.as_ref(), control: &control, errands: None };
+        let ago = |minutes| chrono::Utc::now() - chrono::Duration::minutes(minutes);
+        let add = |id: &str, since: Option<i64>, updated: String| {
+            let mut a = testing_appointment();
+            a.status = CONFIRMED.into();
+            a.reply = "call".into();
+            a.call = "dialing".into();
+            let mut v = serde_json::to_value(&a).unwrap();
+            if let Some(since) = since {
+                v["call_since"] = serde_json::json!(since);
+            }
+            let mut t = task_for("0912000711", &serde_json::from_value(v).unwrap());
+            t.id = id.into();
+            t.updated_at = updated.clone();
+            t.created_at = updated;
+            t
+        };
+        // Asked for three hours ago, changed just now.
+        store.create(add("since-old", Some(ago(180).timestamp()), String::new())).await.unwrap();
+        assert_eq!(orphan_of(&store.get("since-old").await.unwrap(), chrono::Utc::now()), Orphan::Missed);
+        // From before the time was kept: the first restart keeps it.
+        store.create(add("since-none", None, ago(60).to_rfc3339())).await.unwrap();
+        assert_eq!(recover_callbacks(&ctx, &rt).await, 1);
+        callbacks_remove("since-none");
+        let later = chrono::Utc::now() + chrono::Duration::minutes(90);
+        assert_eq!(orphan_of(&store.get("since-none").await.unwrap(), later), Orphan::Missed);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -18009,7 +18194,7 @@ pub(crate) mod calendar_calls {
         w.reg.set_calendar(PHONE, Some(Capability::ReadWrite)).await;
         w.reg.set_supports_sms(PHONE, true).await;
         w.fail("sms", "failed");
-        crate::closures::run(&o, &Client::new()).await;
+        crate::closures::run_at(&o, &Client::new(), today.and_hms_opt(12, 0, 0).unwrap()).await;
         assert!(crate::closures::list(&file, today)[0].cancel.is_empty());
         let b = o.booking(&id).await;
         assert_eq!((b["state"].as_str(), b["notice"]["kind"].as_str(), b["can"]["notify"].as_bool()), (Some("cancelled"), Some("cancelled"), Some(true)), "{b}");
@@ -21813,5 +21998,133 @@ pub(crate) mod calendar_calls {
         s.book.discard();
         assert_eq!(void_events(&w.reg, PHONE, &s.book.close().1).await, vec![]);
         assert!(w.events().is_empty());
+    }
+
+    /// The booking review: zones, time off at night.
+    mod review_1223 {
+        use super::*;
+
+        fn abroad(a: &mut Appointment, offset: i32) {
+            let mut v = serde_json::to_value(&*a).unwrap();
+            v["zone"] = json!("Etc/Abroad");
+            v["utc_offset"] = json!(offset);
+            *a = serde_json::from_value(v).unwrap();
+        }
+
+        fn ahead_here() -> i32 {
+            chrono::Local::now().offset().local_minus_utc()
+        }
+
+        async fn put(w: &World, id: &str, a: Appointment) {
+            w.store.patch(id, TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn the_phone_is_asked_in_the_zone_the_time_was_agreed_in() {
+            let w = world("rw").await;
+            let (rt, calls) = (w.texting("direct").await, w.calls());
+            let o = w.owner(&rt, &calls);
+            let id = w.after("direct", &on(2, 10)).await.id;
+            let mut a = w.appt(&id).await;
+            abroad(&mut a, ahead_here() + 3600);
+            put(&w, &id, a).await;
+            o.bookings().await;
+            o.cancel(&id, "owner", Some(Reply::None)).await.unwrap().unwrap();
+            let seen = w.cal.lock().unwrap().seen.clone();
+            let zone_of = |op: &str| seen.iter().rev().find(|r| r["op"] == op).unwrap().clone();
+            assert_eq!(zone_of("status")["items"][0]["zone"], "Etc/Abroad");
+            assert_eq!(zone_of("cancel")["zone"], "Etc/Abroad");
+        }
+
+        #[tokio::test]
+        async fn accepting_goes_by_the_instant_and_writes_in_the_agreed_zone() {
+            let w = world("rw").await;
+            let (rt, calls) = (w.texting("hold").await, w.calls());
+            let o = w.owner(&rt, &calls);
+            let id = w.after("hold", &on(2, 10)).await.id;
+            let mut a = w.appt(&id).await;
+            abroad(&mut a, ahead_here() + 3600);
+            put(&w, &id, a).await;
+            let (_, _, done) = o.decide(&id, true, Some(Reply::None), None).await.unwrap();
+            assert_eq!(done, Decision::Settled);
+            let seen = w.cal.lock().unwrap().seen.clone();
+            let book = seen.iter().rev().find(|r| r["op"] == "book").unwrap();
+            assert_eq!((book["zone"].as_str(), book["start"].as_str()), (Some("Etc/Abroad"), Some(on(2, 10).as_str())), "{book}");
+
+            // An hour from now on the record's clock, an hour ago on the phone's.
+            let id = w.after("hold", &on(3, 10)).await.id;
+            let mut a = w.appt(&id).await;
+            let soon = chrono::Local::now().naive_local() + Span::hours(1);
+            (a.start, a.end) = (stamp(soon), stamp(soon + Span::hours(1)));
+            abroad(&mut a, ahead_here() + 2 * 3600);
+            put(&w, &id, a).await;
+            let (_, text, done) = o.decide(&id, true, Some(Reply::None), None).await.unwrap();
+            assert_eq!(done, Decision::Refused(Refusal::Past), "{text}");
+        }
+
+        #[test]
+        fn a_record_from_before_keeps_no_zone_and_reads_as_the_phones_time() {
+            let old: Appointment = serde_json::from_value(json!({
+                "start": "2030-03-09T10:00", "end": "2030-03-09T11:00", "mode": "confirm", "status": "booked"
+            }))
+            .unwrap();
+            let mut saved = old.clone();
+            saved.note_agreed(Some(&old), 1);
+            assert_eq!((saved.zone.as_str(), saved.utc_offset), ("", None));
+            let t = parse_local(&old.start).unwrap();
+            assert_eq!(old.here(t), t);
+            // A new one gets the phone's, and a copy without it does not take it away.
+            let mut new = old.clone();
+            new.note_agreed(None, 1);
+            assert!(new.utc_offset.is_some());
+            let mut copy = old.clone();
+            copy.note_agreed(Some(&new), 1);
+            assert_eq!((copy.zone, copy.utc_offset), (new.zone, new.utc_offset));
+        }
+
+        #[tokio::test]
+        async fn time_off_that_goes_on_at_night_tells_the_caller_in_the_morning() {
+            let w = world("rw").await;
+            let (rt, calls) = (w.texting("direct").await, w.calls());
+            let o = w.owner(&rt, &calls);
+            let id = w.after("direct", &on(2, 10)).await.id;
+            w.texts();
+            let file = w.closed_on(2, 2, vec![id.clone()]);
+            let today = chrono::Local::now().date_naive();
+            let at = |h| today.and_hms_opt(h, 0, 0).unwrap();
+            // The press: the phone is away.
+            w.unplug().await;
+            crate::closures::run_at(&o, &Client::new(), at(23)).await;
+            w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+            w.reg.set_calendar(PHONE, Some(Capability::ReadWrite)).await;
+            w.reg.set_supports_sms(PHONE, true).await;
+            crate::closures::run_at(&o, &Client::new(), at(23)).await;
+            assert_eq!(w.appt(&id).await.status, DECLINED, "cancelled at once");
+            assert!(w.texts().is_empty() && crate::closures::list(&file, today)[0].cancel.is_empty());
+            // Ended meanwhile, and a restart: the caller is still to be told.
+            let period = crate::closures::list(&file, today)[0].id.clone();
+            crate::closures::remove(&file, &period, today).unwrap();
+            let again = TaskStore::new(w.store.root().to_path_buf());
+            let owner = Owner { rt: &rt, console: "", store: &again, calls: &calls, control: Some(&w.reg) };
+            crate::closures::run_at(&owner, &Client::new(), at(7)).await;
+            assert!(w.texts().is_empty());
+            crate::closures::run_at(&owner, &Client::new(), at(8)).await;
+            assert_eq!(w.texts().len(), 1);
+            crate::closures::run_at(&owner, &Client::new(), at(9)).await;
+            assert!(w.texts().is_empty());
+        }
+
+        #[tokio::test]
+        async fn the_owners_press_at_night_tells_at_once() {
+            let w = world("rw").await;
+            let (rt, calls) = (w.texting("direct").await, w.calls());
+            let o = w.owner(&rt, &calls);
+            let id = w.after("direct", &on(2, 10)).await.id;
+            w.texts();
+            w.closed_on(2, 2, vec![id]);
+            let at = chrono::Local::now().date_naive().and_hms_opt(23, 0, 0).unwrap();
+            crate::closures::run_at(&o, &Client::new(), at).await;
+            assert_eq!(w.texts().len(), 1);
+        }
     }
 }

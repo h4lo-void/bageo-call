@@ -737,36 +737,100 @@ pub fn fitting(known: &[Known], said: &Said<'_>) -> Vec<usize> {
     left
 }
 
-/// Words of a caller who wants something cancelled, folded and without spaces.
-/// One not on the list only costs a question more.
+/// Words of a caller who wants something cancelled ([`says`]; Arabic by
+/// [`arabic_cancel`]). One not on the list only costs a question more.
 const CANCEL_WORDS: &[&str] = &[
-    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "calloff", "anular", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
-    "huylich", "huyhen", "batal", "الغ", "रद्द", "iptal", "odwol",
+    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "call off", "calloff", "anular", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
+    "huy lich", "huylich", "huy hen", "huyhen", "batal", "रद्द", "iptal", "odwol",
 ];
+
+/// German stems that also sit inside a compound ("Terminabsage").
+const IN_A_WORD: &[&str] = &["absag", "stornier", "verschieb", "verschob", "verleg", "umbuchen", "andern"];
+/// Stems that take a prefix, in Indonesian, and the prefixes.
+const PREFIXED: &[&str] = &["batal", "ubah"];
+const PREFIXES: &[&str] = &["di", "mem", "pem", "me", "ter", "meng", "mer", "ber", "peng", "per"];
+/// Before "reporter" they make it the English or French noun, not French "postpone".
+const NOUN_BEFORE: &[&str] = &["a", "an", "the", "this", "that", "our", "your", "news", "un", "am", "im"];
+
+/// Folded, with single spaces, and Latin words set off from another script.
+fn words_of(text: &str) -> String {
+    let mut out = String::new();
+    let mut last = ' ';
+    for c in crate::urgency::fold_spaced(text).chars() {
+        if c != ' ' && last != ' ' && c.is_ascii_alphanumeric() != last.is_ascii_alphanumeric() {
+            out.push(' ');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
+}
+
+/// `said` ([`words_of`]) holds `word`. A Latin word counts from the start of a
+/// word (endings follow it), never from the middle of one; other scripts are
+/// looked for anywhere, spaces aside.
+fn says(said: &str, word: &str) -> bool {
+    let folded = crate::urgency::fold_spaced(word);
+    let word = folded.trim();
+    if !word.is_ascii() {
+        let compact: String = said.chars().filter(|c| !c.is_whitespace()).collect();
+        return compact.contains(&crate::urgency::fold_compact(word));
+    }
+    let list: Vec<&str> = said.split_whitespace().collect();
+    if word == "reporter" {
+        return (0..list.len()).any(|i| list[i] == word && !(i > 0 && NOUN_BEFORE.contains(&list[i - 1])));
+    }
+    said.contains(&format!(" {word}"))
+        || (IN_A_WORD.contains(&word) && list.iter().any(|w| w.contains(word)))
+        || (PREFIXED.contains(&word) && list.iter().any(|w| PREFIXES.iter().any(|p| w.strip_prefix(p).is_some_and(|rest| rest.starts_with(word)))))
+}
+
+/// Forms of the Arabic "cancel", as whole words: the article and "tomorrow" or
+/// "lunch" begin with the same two letters.
+fn arabic_cancel(said: &str) -> bool {
+    const ENDINGS: &[&str] = &[
+        "", "اء", "اءه", "اءها", "اءهم", "اءك", "اؤه", "اؤها", "ائه", "ائها", "ائهم", "ائك", "ي", "يه", "يها", "يهم", "يني", "يت", "يته", "يتها", "يتم", "ينا", "يلي",
+        "يلو", "وا", "وه", "و", "ه", "ها", "اه", "اها",
+    ];
+    said.split_whitespace().any(|word| {
+        let word = word.strip_prefix(['و', 'ف']).unwrap_or(word);
+        ["", "بال", "لل", "ال", "ل", "ب", "س"].iter().any(|before| {
+            let rest = word.strip_prefix(before).and_then(|w| w.strip_prefix("الغ"));
+            // "بالغ" is "adult".
+            rest.is_some_and(|rest| ENDINGS.contains(&rest) && !(*before == "ب" && rest.is_empty()))
+        })
+    })
+}
 
 /// The same for something moved.
 const CHANGE_WORDS: &[&str] = &[
     "改期", "改时间", "改到", "改约", "改预约", "改一下", "改个时间", "延期", "変更", "ずらし", "변경", "바꾸", "바꿔", "옮기", "미루", "reschedul", "move", "change", "cambiar", "deplac", "decaler",
-    "reporter", "verschieb", "verleg", "remarcar", "mudar", "spostar", "rimandar", "перенес", "เลื่อน", "doilich", "doigio", "ubah", "تاجيل", "تغيير", "बदल", "ertele",
+    "reporter", "verschieb", "verleg", "remarcar", "mudar", "spostar", "rimandar", "перенес", "เลื่อน", "doi lich", "doilich", "doi gio", "doigio", "ubah", "تاجيل", "تغيير", "बदल", "ertele",
     "przeloz",
 ];
 
 /// Things people book that read like a wish for another time.
 const NOT_A_CHANGE: &[&str] = &["oil change", "tire change", "tyre change", "exchange", "remove", "removal", "cambio de aceite", "troca de óleo", "オイル交換"];
 
-/// The words of `text` that may speak of a change, folded and without spaces.
+/// The words of `text` that may speak of a change.
 fn on_change(text: &str) -> String {
-    NOT_A_CHANGE.iter().fold(crate::urgency::fold_compact(text), |said, w| said.replace(&crate::urgency::fold_compact(w), " "))
+    NOT_A_CHANGE.iter().fold(words_of(text), |said, w| {
+        let folded = crate::urgency::fold_spaced(w);
+        match folded.trim() {
+            w if w.is_ascii() => said.replace(&format!(" {w}"), " "),
+            w => said.replace(w, " "),
+        }
+    })
 }
 
 pub fn wants_cancel(text: &str) -> bool {
     let said = on_change(text);
-    CANCEL_WORDS.iter().any(|w| said.contains(w))
+    arabic_cancel(&said) || CANCEL_WORDS.iter().any(|w| says(&said, w))
 }
 
 pub fn wants_change(text: &str) -> bool {
     let said = on_change(text);
-    CANCEL_WORDS.iter().chain(CHANGE_WORDS).any(|w| said.contains(w))
+    wants_cancel(text) || CHANGE_WORDS.iter().any(|w| says(&said, w))
 }
 
 /// More ways to ask for another time. Too loose for [`wants_change`]: "make it two
@@ -780,7 +844,8 @@ const MOVE_WORDS: &[&str] = &[
 
 /// The caller's words may be about another time for an appointment they have.
 pub fn wants_move(text: &str) -> bool {
-    wants_change(text) || has_words(&on_change(text), MOVE_WORDS)
+    let said = on_change(text);
+    wants_change(text) || MOVE_WORDS.iter().any(|w| says(&said, w))
 }
 
 /// Said by itself, this can only be about the time of an appointment.
@@ -795,8 +860,8 @@ const THEIRS: &[&str] = &[
 /// words. "Change" alone may be about anything ([`wants_move`]).
 pub fn asks_to_move(text: &str) -> bool {
     let said = on_change(text);
-    let moves = CHANGE_WORDS.iter().any(|w| said.contains(w)) || has_words(&said, MOVE_WORDS);
-    has_words(&said, MOVES_ONE) || (moves && has_words(&said, THEIRS))
+    let moves = CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| says(&said, w));
+    MOVES_ONE.iter().any(|w| says(&said, w)) || (moves && has_words(&said, THEIRS))
 }
 
 /// Words of a caller who wants one more appointment beside the ones they have.
@@ -932,6 +997,27 @@ pub fn speaks_of(text: &str, at: NaiveDateTime, others: &[NaiveDateTime]) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyday_words_are_no_wish_to_cancel_or_change() {
+        for said in ["يوم الغد", "بعد الغداء", "الغرفة", "I'm over at my mother's on Friday", "I am a reporter", "a news reporter calling"] {
+            assert!(!wants_cancel(said) && !wants_change(said) && !wants_move(said), "{said}");
+        }
+        for said in [
+            "我要取消", "我想cancel", "キャンセルしたい", "예약 취소할게요", "Please cancel it", "I cancelled", "call off the visit", "Quiero cancelarlo", "Je dois annuler",
+            "Ich muss die Terminabsage machen", "Quero desmarcar", "Saya mau membatalkan", "Tôi muốn hủy lịch", "iptal etmek istiyorum", "отменить запись",
+            "أريد إلغاء الموعد", "ألغي الحجز من فضلك", "ألغيه", "وإلغاء الحجز", "للإلغاء", "سألغي الموعد", "الغوا الحجز",
+        ] {
+            assert!(wants_cancel(said), "{said}");
+        }
+        for said in [
+            "想改期", "時間を変更したい", "시간 바꿀게요", "Can we reschedule?", "Could you move it?", "I moved", "changing is fine, change it", "Quiero cambiar la hora",
+            "Je voudrais reporter mon rendez-vous", "Pouvez-vous le reporter", "Je veux changer", "Können wir das ändern", "Wir müssen umbuchen", "Die Terminverschiebung",
+            "Preciso remarcar", "Bisa diubah?", "Tôi muốn đổi lịch", "перенести запись", "تغيير الموعد",
+        ] {
+            assert!(wants_move(said), "{said}");
+        }
+    }
 
     /// January 2030; the 7th is a Monday.
     fn at(day: u32, h: u32, m: u32) -> NaiveDateTime {

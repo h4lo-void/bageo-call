@@ -85,14 +85,14 @@ class CalendarOpsTest {
             val id = ++next
             events[id] = CalEvent(
                 id, event.startMs + shiftMs, event.endMs + shiftMs, event.description, event.appUri,
-                deleted = false, allDay = false, recurring = false, calendarId = event.calendarId,
+                deleted = false, allDay = false, recurring = false, calendarId = event.calendarId, zone = event.zone,
             )
             return id
         }
 
         override fun update(id: Long, startMs: Long, endMs: Long, zone: String) {
             updates++
-            events[id] = events.getValue(id).copy(startMs = startMs + shiftMs, endMs = endMs + shiftMs)
+            events[id] = events.getValue(id).copy(startMs = startMs + shiftMs, endMs = endMs + shiftMs, zone = zone)
         }
 
         /** The provider takes no new description. */
@@ -117,6 +117,47 @@ class CalendarOpsTest {
 
     private val store = Fake()
     private val ops = CalendarOps(store, { utc }, { ms("2030-01-07T09:12") })
+
+    @Test
+    fun anotherZoneOfThePhoneIsNoChangeByTheOwner() {
+        var here = ZoneId.of("Asia/Taipei")
+        val travelled = CalendarOps(store, { here }, { ms("2030-01-07T09:12") })
+        val written = travelled.run(CalRequest.Book("r1", "tag-1", "2030-01-08T10:00", "2030-01-08T11:00", 0, false, "", ""))
+        val event = written.eventId!!
+        here = ZoneId.of("Asia/Tokyo")
+        fun state(zone: String) = travelled.run(
+            CalRequest.Status("s", listOf(CalItem("tag-1", event, "2030-01-08T10:00", "2030-01-08T11:00", zone))),
+        ).items!!.single()
+        // With the zone on the record, and without one (an older record).
+        assertEquals("same", state("Asia/Taipei").state)
+        assertEquals("same", state("").state)
+        // The owner moves it: seen, and said in the zone it was agreed in.
+        val id = event.removePrefix("dev:").toLong()
+        val e = store.events.getValue(id)
+        store.events[id] = e.copy(startMs = e.startMs + 3_600_000, endMs = e.endMs + 3_600_000, zone = "Asia/Tokyo")
+        val moved = state("Asia/Taipei")
+        assertEquals(listOf("moved", "2030-01-08T11:00", "Asia/Taipei"), listOf(moved.state, moved.start, moved.zone))
+        assertEquals(8 * 3600, moved.utcOffset)
+        store.events[id] = e
+        assertNull(travelled.run(CalRequest.Cancel("c1", "tag-1", event, "2030-01-08T10:00", "2030-01-08T11:00")).error)
+    }
+
+    @Test
+    fun timesAreWrittenInTheZoneAskedForAcrossAClockChange() {
+        val here = ZoneId.of("Asia/Tokyo")
+        val there = ZoneId.of("America/New_York")
+        val travelled = CalendarOps(store, { here }, { ms("2030-01-07T09:12") })
+        fun book(id: String, tag: String, day: String) =
+            travelled.run(CalRequest.Book(id, tag, "${day}T10:00", "${day}T11:00", 0, false, "", "", 0, there.id))
+        val winter = book("r1", "tag-1", "2030-03-09")
+        val summer = book("r2", "tag-2", "2030-03-11")
+        assertEquals(listOf(-5 * 3600, -4 * 3600), listOf(winter.utcOffset, summer.utcOffset))
+        assertEquals(ms("2030-03-11T10:00", there), store.events.getValue(summer.eventId!!.removePrefix("dev:").toLong()).startMs)
+        val moved = travelled.run(
+            CalRequest.Move("m1", "tag-1", winter.eventId!!, "2030-03-09T10:00", "2030-03-09T11:00", "2030-03-12T10:00", "2030-03-12T11:00", 0, false, there.id),
+        )
+        assertEquals(-4 * 3600, moved.utcOffset)
+    }
 
     private fun occurrence(
         start: String,
