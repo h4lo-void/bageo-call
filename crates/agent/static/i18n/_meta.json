@@ -3939,7 +3939,7 @@
     "placeholders": []
   },
   "f_shop_mode_h": {
-    "where": "the one line under the Shop mode switch. English: Answers like a shop assistant.",
+    "where": "the one line under the Shop mode switch. English: Treats callers as customers. Off: chats as with friends, family or colleagues.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6988,7 +6988,7 @@
     "placeholders": []
   },
   "ts_custom": {
-    "where": "a label or sentence in the console. English: Your own prompt is in use, so the talk style is not applied.",
+    "where": "a label or sentence in the console. English: Your own prompt is in use, so the talk style and shop mode are not applied.",
     "who": "the owner",
     "placeholders": []
   },
