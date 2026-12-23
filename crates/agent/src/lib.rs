@@ -92,6 +92,7 @@ mod phone_link;
 mod emergency_pause;
 mod phone_region;
 mod phone_wake;
+mod reminders;
 mod phone_wifi;
 mod place_habits;
 mod secret_seal;
@@ -470,6 +471,8 @@ impl RingPrewarmRegistry {
         } else if e.plan.calendar != plan.calendar {
             // Its functions and prompt are those of the other way.
             "the phone's calendar differs at pickup"
+        } else if e.plan.changes != plan.changes {
+            "changing earlier appointments differs at pickup"
         } else if plan.appointments && e.caller_id.trim() != caller_id.trim() {
             // The session's appointments are bound to the number it rang with.
             "appointments bound to the ringing number"
@@ -571,6 +574,7 @@ fn take_ring_prewarm(
     // The number and SIM are known now (media hello); the ring may have had to guess.
     let mut plan = caller_plan(rt, caller_id, call_sim_country(serial).as_deref());
     plan.calendar = appointments::calendar_accept(rt, calendar);
+    plan.changes = caller_may_change(state, rt, calendar, caller_id, serial);
     state.ring_prewarm.take(serial, caller_id, sample_rate, &plan)
 }
 
@@ -589,6 +593,9 @@ struct CallerPlan {
     /// ([`appointments::calendar_accept`]); [`caller_plan`] leaves it to who
     /// knows the phone.
     calendar: Option<appointments::Accept>,
+    /// The caller may change appointments made before the call
+    /// ([`caller_may_change`]), left as `calendar` is.
+    changes: bool,
     /// The contact that has the caller's very number (its id,
     /// [`contacts::lookup_exact`], as [`contacts::with_caller`] reads it): the
     /// prompt names them.
@@ -607,8 +614,18 @@ fn caller_plan(rt: &RuntimeSettings, caller_id: &str, sim: Option<&str>) -> Call
         ),
         appointments: appointments::Mode::parse(&rt.appointment_mode) != appointments::Mode::Off,
         calendar: None,
+        changes: false,
         contact: contacts::lookup_exact(caller_id, sim).map(|c| c.id),
     }
+}
+
+/// Whether an ordinary call from `caller_id` may change appointments made
+/// before it ([`appointments::caller_may_change`]): not one that is stalled from
+/// the start.
+fn caller_may_change(state: &AppState, rt: &RuntimeSettings, calendar: Option<phone_calendar::Capability>, caller_id: &str, serial: &str) -> bool {
+    let sim = call_sim_country(serial).or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
+    appointments::caller_may_change(rt, calendar, caller_id, sim.as_deref(), &state.task_store.desk())
+        && contacts::is_force_stall(caller_id, sim.as_deref()).is_none()
 }
 
 /// The number has at least one digit (a hidden number is empty or a word).
@@ -1612,6 +1629,29 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // The reminder texts to callers, when the owner turned them on.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut plan = reminders::Plan::default();
+            loop {
+                let rt = state.settings_store.snapshot();
+                let console = settings_store::effective_console_url(&rt.effective(&state.settings));
+                let owner = appointments::Owner {
+                    rt: &rt,
+                    console: &console,
+                    store: &state.task_store,
+                    calls: &state.calls,
+                    control: Some(state.control.as_ref()),
+                };
+                plan.tick(&owner, &state.http, &chrono::Local, chrono::Utc::now()).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(reminders::LOOK_EVERY) => {}
+                    _ = reminders::woken() => {}
+                }
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
@@ -1629,6 +1669,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                     &config::data_dir(),
                     state.errands.next_due(),
                     appointments::callback_waiting(),
+                    reminders::wake_at(),
                     chrono::Utc::now(),
                 );
             }
@@ -7050,6 +7091,7 @@ fn start_ring_prewarm(
     // the session reads it to its end (`start_gemini_session_core`).
     let mut plan = call_snap::sync_scope(snap.clone(), || caller_plan(rt, caller_id, sim.as_deref()));
     plan.calendar = appointments::calendar_accept(rt, calendar);
+    plan.changes = caller_may_change(state, rt, calendar, caller_id, serial);
     let cfg = GeminiRetryCfg {
         api_key: rt.gemini_api_key.clone(),
         model: rt.gemini_live_model.clone(),
@@ -7617,7 +7659,13 @@ fn call_prompt(rt: &RuntimeSettings, lang: Option<locale::Lang>, calendar: bool)
 
 /// What a call's appointments need to look at the phone's calendar.
 fn calendar_link(state: &AppState, phone: Option<phone_calendar::Capability>) -> appointments::CalendarLink {
-    appointments::CalendarLink { phone, port: state.control.as_ref().clone(), desk: state.task_store.desk() }
+    appointments::CalendarLink {
+        phone,
+        port: state.control.as_ref().clone(),
+        store: state.task_store.clone(),
+        calls: state.calls.clone(),
+        http: state.http.clone(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7826,6 +7874,9 @@ fn start_gemini_session_core(
     if let Some(a) = appointments.as_mut() {
         a.set_line(call_sim_country(serial), call_sim_sub_id(serial));
         a.use_calendar(rt, serial, &calendar);
+        if force_stall {
+            a.without_changes();
+        }
     }
     // The opening language and the caller's speech-to-text hints, decided with the
     // call's config (a ring prewarm's is checked again at pickup).
@@ -9544,10 +9595,19 @@ fn ai_talk_tg_summary_now(
         }
         // How the times of a call that looked at the calendar really stand: the
         // summary goes by these, not by what was said of them.
-        let booking_results = match &appointment_book {
+        let mut booking_results = match &appointment_book {
             Some(book) if !(stalled || judged || ai_failed) => book.results(&void_failed),
             _ => Vec::new(),
         };
+        // The appointments this number had before the call, and what the caller
+        // had done with them.
+        let console = settings_store::effective_console_url(&eff);
+        let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
+        let prior = match &appointment_book {
+            Some(book) => owner.settle_changes(book, &caller, &serial, sim.as_deref(), stalled || judged).await,
+            None => appointments::PriorOutcome::default(),
+        };
+        booking_results.extend(prior.results);
         // The web record (summary + full dialogue) is kept even with notifications off.
         let notify_on = notify_configured(&eff);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
@@ -9798,16 +9858,26 @@ fn ai_talk_tg_summary_now(
 
         // What is left to do is the program's to say, not read from the call: a
         // caller told "it is cancelled" with the event still there is no "nothing".
-        if !booking_results.is_empty() && !late_sales {
-            if let Some(todo) = appointments::todo_line(appointment.as_ref(), &void_failed) {
-                let lang = locale::notify_lang();
-                if quota_stand_in.is_empty() {
-                    body = summary::with_todo(lang, &body, &todo, note_source == "model");
-                } else {
-                    let with = summary::with_todo(lang, &quota_stand_in, &todo, false);
-                    body = body.replacen(&quota_stand_in, &with, 1);
-                    quota_stand_in = with;
+        if !booking_results.is_empty() {
+            let set = (!late_sales).then(|| appointments::todo_line(appointment.as_ref(), &void_failed)).flatten();
+            let todo: Vec<String> = set.into_iter().chain(prior.todo).collect();
+            let note = prior.note.filter(|_| !late_sales);
+            let lang = locale::notify_lang();
+            let told = |text: &str, by_model: bool| {
+                let text = if todo.is_empty() { text.to_string() } else { summary::with_todo(lang, text, &todo.join(" / "), by_model) };
+                match &note {
+                    Some(note) => summary::note_in_todo(lang, &text, note),
+                    None => text,
                 }
+            };
+            if todo.is_empty() && note.is_none() {
+                // As the model wrote it.
+            } else if quota_stand_in.is_empty() {
+                body = told(&body, note_source == "model");
+            } else {
+                let with = told(&quota_stand_in, false);
+                body = body.replacen(&quota_stand_in, &with, 1);
+                quota_stand_in = with;
             }
         }
 
@@ -10006,6 +10076,9 @@ fn ai_talk_tg_summary_now(
         let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
         for task in appointment_tasks {
             appointments::after_summary(&http, &owner, &task, &detail_url).await;
+        }
+        if let Some(book) = &appointment_book {
+            owner.text_changes(&http, book).await;
         }
         if let Some(task_id) = &callback_task {
             let ctx = appointments::CallbackCtx {
@@ -10223,6 +10296,65 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// The caller wants a booking from before the call off, and this call cannot
+    /// do that: the owner's to-do says which booking it is.
+    #[tokio::test]
+    async fn an_earlier_booking_is_named_in_the_to_do() {
+        use crate::appointments::calendar_calls::{on, settings, PHONE};
+        const WRITTEN: &str = "對方：Alex\n事情：取消預約\nAI 回覆：說會轉達\n要處理：幫他取消";
+        let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = asked.clone();
+        let app = axum::Router::new().fallback(move |body: String| {
+            seen.lock().unwrap().push(body);
+            async { axum::Json(json!({"choices": [{"message": {"content": WRITTEN}}]})) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        for calendar in [true, false] {
+            let (state, root) = health_access_tests::make_test_app_state("prior-line");
+            let patch = json!({"summary_api_base": url, "summary_model": "test-model", "country_code": "886", "appointment_mode": "confirm", "appointment_calendar": calendar});
+            state.settings_store.apply_patch(&patch).unwrap();
+            let call = state.calls.start(PHONE, "0912000001", 16_000, "active").await.unwrap();
+            let earlier = state.calls.finalize(call, "ended").await;
+            let booked = appointments::Appointment {
+                start: on(2, 10),
+                end: on(2, 11),
+                title: "剪髮".into(),
+                status: appointments::BOOKED.into(),
+                tag: "earlier".into(),
+                sim_country: Some("tw".into()),
+                ..Default::default()
+            };
+            appointments::create_tasks(&state.task_store, &earlier, &booked).await;
+            let s = appointments::ApptSession::for_call(&settings("direct"), "0912000001").unwrap();
+            let call = state.calls.start(PHONE, "0912000001", 16_000, "active").await.unwrap();
+            let mut record = state.calls.finalize(call, "ended").await;
+            record.tts_bytes = 1;
+            let said = Arc::new(std::sync::Mutex::new("對方：我要取消預約\n接聽：好，我會轉達\n".to_string()));
+            ai_talk_tg_summary_now(&state, &record, said, Some(s.book.clone()), call_snap::for_this_call());
+            let mut notes = None;
+            for _ in 0..200 {
+                notes = state.calls.load_notes(&record.id).await;
+                if notes.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let summary = notes.expect("the notes are saved").summary;
+            let input = asked.lock().unwrap().drain(..).next().unwrap();
+            if calendar {
+                let last = summary.lines().last().unwrap();
+                assert!(last.starts_with("要處理：幫他取消（這個號碼原有的預約，沒有更動：") && last.contains("剪髮"), "{summary}");
+                assert!(input.contains("【預約結果】") && input.contains("要寫出是哪一筆"), "{input}");
+            } else {
+                assert_eq!(summary, WRITTEN);
+                assert!(!input.contains("【預約結果】"), "{input}");
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     #[test]
     fn the_notice_sim_is_this_calls_sim_else_the_phones_last() {
         assert_eq!(notice_sim_from(Some("us".into()), Some("tw".into())).as_deref(), Some("us"));
@@ -10234,11 +10366,17 @@ mod late_summary_notice_tests {
 }
 
 /// A summary written later, with the "to do" of a call that looked at the
-/// calendar as its appointments stand by then ([`appointments::todo_line`]).
-fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, by_model: bool) -> String {
-    match appointments::todo_line(appt, &[]).filter(|_| summary::has_booking_results(&p.input)) {
-        Some(todo) => summary::with_todo(locale::notify_lang(), text, &todo, by_model),
+/// calendar as its appointments stand by then ([`appointments::todo_line`]), and
+/// the ones its caller had before it (`prior`: [`SummaryRedo::prior_note`]).
+fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, prior: Option<&str>, by_model: bool) -> String {
+    let lang = locale::notify_lang();
+    let text = match appointments::todo_line(appt, &[]).filter(|_| summary::has_booking_results(&p.input)) {
+        Some(todo) => summary::with_todo(lang, text, &todo, by_model),
         None => text.to_string(),
+    };
+    match prior {
+        Some(note) => summary::note_in_todo(lang, &text, note),
+        None => text,
     }
 }
 
@@ -10246,6 +10384,17 @@ fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appoint
 /// summary in its notes and send it.
 struct SummaryRedo {
     state: AppState,
+}
+
+impl SummaryRedo {
+    /// [`appointments::prior_note`] of a call whose summary has booking results.
+    async fn prior_note(&self, p: &summary_retry::Pending) -> Option<String> {
+        if !summary::has_booking_results(&p.input) {
+            return None;
+        }
+        let rt = self.state.settings_store.snapshot();
+        appointments::prior_note(&rt, &self.state.task_store, &p.caller, &p.serial, p.contact_region(), &p.call_id).await
+    }
 }
 
 impl summary_retry::Redo for SummaryRedo {
@@ -10270,11 +10419,12 @@ impl summary_retry::Redo for SummaryRedo {
         let state = &self.state;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
+        let prior = self.prior_note(p).await;
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
                 let old = std::mem::take(&mut n.summary);
-                let text = &retried_summary(p, text, n.appointment.as_ref(), true);
+                let text = &retried_summary(p, text, n.appointment.as_ref(), prior.as_deref(), true);
                 n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
@@ -10339,13 +10489,14 @@ impl summary_retry::Redo for SummaryRedo {
 
     async fn give_up(&self, p: &summary_retry::Pending) {
         let plain = summary::stand_in_summary(&p.caller, &p.input);
+        let prior = self.prior_note(p).await;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let saved = self
             .state
             .calls
             .update_notes(&p.call_id, |n| {
                 if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary = n.summary.replacen(&p.stand_in, &retried_summary(p, &plain, n.appointment.as_ref(), false), 1);
+                    n.summary = n.summary.replacen(&p.stand_in, &retried_summary(p, &plain, n.appointment.as_ref(), prior.as_deref(), false), 1);
                 }
                 n.source = "fallback".to_string();
                 n.summary_retry_at = None;
@@ -11903,6 +12054,7 @@ mod ring_prewarm_tests {
             intl_hold: false,
             appointments: false,
             calendar: None,
+            changes: false,
             contact: None,
         }
     }
@@ -12171,6 +12323,21 @@ mod ring_prewarm_tests {
             reg.insert("pixel-1", pw);
             assert_eq!(reg.take("pixel-1", "0912345678", 16_000, &picked).is_some(), adopted, "{:?}", picked.calendar);
             assert_eq!(cancel.load(Ordering::Relaxed), !adopted);
+        }
+    }
+
+    /// The caller's appointment came or went, or the owner turned the switch,
+    /// between the ring and the pickup: the session declared other functions.
+    #[tokio::test]
+    async fn pickup_drops_a_session_set_up_for_other_changes() {
+        let may = |changes: bool| CallerPlan { changes, appointments: true, ..plan_of(usual()) };
+        for (rang, picked) in [(true, true), (false, false), (true, false), (false, true)] {
+            let reg = RingPrewarmRegistry::default();
+            let (mut pw, cancel) = entry("0912345678", live());
+            pw.plan = may(rang);
+            reg.insert("pixel-1", pw);
+            assert_eq!(reg.take("pixel-1", "0912345678", 16_000, &may(picked)).is_some(), rang == picked, "{rang} {picked}");
+            assert_eq!(cancel.load(Ordering::Relaxed), rang != picked);
         }
     }
 

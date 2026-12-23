@@ -2301,7 +2301,7 @@ fn call_system_prompt(
     full: bool,
 ) -> String {
     match appt {
-        Some(a) if full => format!("{base}\n\n{}", a.prompt_note(now)),
+        Some(a) if full => format!("{base}\n\n{}{}", a.prompt_note(now), a.change_rule()),
         Some(a) => format!("{base}{}", a.prompt_stub()),
         None => base.to_string(),
     }
@@ -9003,10 +9003,10 @@ pub async fn run_session(
             && last_tool_turn.is_none_or(|t| t < turns_at_last_caller_eou)
             && appt_unfinished_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
         {
-            let open = appt.as_ref().and_then(|a| a.book.unfinished(crate::appointments::Reminder::Pause).map(|start| (a, start)));
-            if let Some((a, start)) = open {
+            let open = appt.as_ref().and_then(|a| a.book.open_matter(crate::appointments::Reminder::Pause).map(|matter| (a, matter)));
+            if let Some((a, matter)) = open {
                 let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
-                let payload = in_spoken_language(crate::prompts::client_turn(&a.unfinished_note(&start, &talk)), Some(call_language.spoken()));
+                let payload = in_spoken_language(crate::prompts::client_turn(&a.matter_note(&matter, &talk)), Some(call_language.spoken()));
                 match send_text_before_deadline(
                     &mut sink,
                     payload,
@@ -9017,7 +9017,7 @@ pub async fn run_session(
                 {
                     Ok(()) => {
                         appt_unfinished_retry_at = None;
-                        a.book.reminded(&start, crate::appointments::Reminder::Pause);
+                        a.book.matter_told(&matter, crate::appointments::Reminder::Pause);
                         model_turn_pending = true;
                         reply_clock.disarm();
                         repeat_guard.clear();
@@ -9246,19 +9246,20 @@ pub async fn run_session(
                                             );
                                             // A time the caller may take for booked is seen to first,
                                             // once; not while a call for it is under way.
-                                            let open_booking = appt.as_ref().filter(|a| a.looks_at_calendar() && tool_open.is_empty()).and_then(|a| {
+                                            let open_matter = appt.as_ref().filter(|a| a.looks_at_calendar() && tool_open.is_empty()).and_then(|a| {
                                                 a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
-                                                a.book.unfinished(crate::appointments::Reminder::EndCall).map(|start| (a, start))
+                                                a.book.open_matter(crate::appointments::Reminder::EndCall).map(|matter| (a, matter))
                                             });
                                             let verdict = crate::end_call::judge(&crate::end_call::Check {
                                                 stalling: stall_on || live_is_stall,
                                                 since_answer: first_downlink_at.map(|t| t.elapsed()),
                                                 caller_turn: &caller_turn_text,
                                                 ai_spoke_since_caller: spoke,
-                                                booking_open: open_booking.is_some(),
+                                                booking_open: matches!(open_matter, Some((_, crate::appointments::OpenMatter::Kept(_)))),
+                                                change_open: matches!(open_matter, Some((_, crate::appointments::OpenMatter::Change { .. }))),
                                             });
-                                            if let (Err(crate::end_call::Refusal::BookingOpen), Some((a, start))) = (verdict, &open_booking) {
-                                                a.book.reminded(start, crate::appointments::Reminder::EndCall);
+                                            if let (Err(crate::end_call::Refusal::BookingOpen | crate::end_call::Refusal::ChangeOpen), Some((a, matter))) = (verdict, &open_matter) {
+                                                a.book.matter_told(matter, crate::appointments::Reminder::EndCall);
                                             }
                                             match verdict {
                                                 Ok(()) => {
@@ -10387,6 +10388,12 @@ pub async fn run_session(
                                     let mut stall_retain_event = false;
                                     if appt.is_some() && !appt_block_sent && errand.is_none() && crate::appointments::time_talk(s) {
                                         appt_block_due = true;
+                                    }
+                                    if let Some(a) = appt.as_ref().filter(|a| a.changes_bookings()) {
+                                        a.book.heard(
+                                            &caller_turn_text,
+                                            &talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language),
+                                        );
                                     }
                                     let caller_closing = if persona {
                                         // With this piece at the end even when the window skipped it.

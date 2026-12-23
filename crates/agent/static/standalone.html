@@ -1942,9 +1942,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 </div>
                 <div class="field-err" role="alert" hidden></div>
               </div>
-              <label class="bsw"><span><b data-i18n="f_appt_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-              <div class="bfld" id="apptRemindBox" hidden>
-                <div class="inline bk-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_remind">
+              <label class="bsw"><span><b data-i18n="f_appt_event_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptEventRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptEventRemindBox" hidden>
+                <div class="inline bk-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptEventRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_event_remind">
                   <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
                   <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
                 </div>
@@ -1967,9 +1967,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                   <div class="opts" id="apptCalList" role="group" aria-labelledby="lbl-appt-watch"></div>
                 </div>
               </div>
+              <label class="bsw"><span><b data-i18n="f_appt_caller_changes"></b></span><span class="switch icon"><input type="checkbox" data-k="appointment_caller_changes" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             </div>
             <div id="apptReplyBox">
-              <button type="button" class="bsw appt-ask-row" id="apptAskRow" aria-haspopup="dialog"><span><b data-i18n="appt_ask"></b></span><span class="appt-ask-sum" id="apptAskSum"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg></button>
+              <button type="button" class="bsw appt-ask-row" id="apptAskRow" aria-haspopup="dialog"><span><b data-i18n="f_appt_ask"></b></span><span class="appt-ask-sum" id="apptAskSum"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg></button>
               <!-- With the calendar checked, the switch and the reply way are asked as one question -->
               <div class="bfld" id="apptTellField" hidden>
                 <label for="apptTell" data-i18n="appt_tell"></label>
@@ -1992,6 +1993,15 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
+              <label class="bsw"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptRemindBox" hidden>
+                <span class="lbl" id="lbl-appt-remind" data-i18n="f_appt_remind_before"></span>
+                <div class="inline bk-dur" id="f-appointment_remind_minutes" data-k="appointment_remind_minutes" data-t="dur" data-min="60" data-max="10080" role="group" aria-labelledby="lbl-appt-remind">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
             </div>
           </details>
         </div>
@@ -2408,21 +2418,21 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 <!-- What to ask a caller who books (Settings > Calendar and bookings); kept outside the settings form -->
 <dialog id="apptAskDlg" class="bottom" aria-labelledby="apptAskTitle">
   <form method="dialog" id="apptAskForm">
-    <div class="dlg-head"><h2 id="apptAskTitle" data-i18n="appt_ask"></h2></div>
+    <div class="dlg-head"><h2 id="apptAskTitle" data-i18n="f_appt_ask"></h2></div>
     <div id="apptAskList" role="group" aria-labelledby="apptAskTitle">
-      <label class="bsw"><span><b data-i18n="appt_ask_name"></b></span><span class="switch icon"><input type="checkbox" value="name" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-      <label class="bsw"><span><b data-i18n="appt_ask_phone"></b></span><span class="switch icon"><input type="checkbox" value="phone" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-      <label class="bsw"><span><b data-i18n="appt_ask_people"></b></span><span class="switch icon"><input type="checkbox" value="people" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-      <label class="bsw"><span><b data-i18n="appt_ask_purpose"></b></span><span class="switch icon"><input type="checkbox" value="purpose" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-      <label class="bsw"><span><b data-i18n="appt_ask_note"></b></span><span class="switch icon"><input type="checkbox" value="note" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+      <label class="bsw"><span><b data-i18n="f_appt_ask_name"></b></span><span class="switch icon"><input type="checkbox" value="name" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+      <label class="bsw"><span><b data-i18n="f_appt_ask_phone"></b></span><span class="switch icon"><input type="checkbox" value="phone" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+      <label class="bsw"><span><b data-i18n="f_appt_ask_people"></b></span><span class="switch icon"><input type="checkbox" value="people" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+      <label class="bsw"><span><b data-i18n="f_appt_ask_purpose"></b></span><span class="switch icon"><input type="checkbox" value="purpose" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+      <label class="bsw"><span><b data-i18n="f_appt_ask_note"></b></span><span class="switch icon"><input type="checkbox" value="note" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     </div>
     <div id="apptAskOwn"></div>
     <div class="appt-ask-add" id="apptAskNewRow">
-      <div class="field border"><input type="text" id="apptAskNew" dir="auto" autocomplete="off" data-i18n-ph="appt_ask_add_ph" data-i18n-aria="appt_ask_add_ph" /></div>
-      <button type="button" class="btn" id="apptAskAddBtn" data-i18n="appt_ask_add"></button>
+      <div class="field border"><input type="text" id="apptAskNew" dir="auto" autocomplete="off" data-i18n-ph="f_appt_ask_add_ph" data-i18n-aria="f_appt_ask_add_ph" /></div>
+      <button type="button" class="btn" id="apptAskAddBtn" data-i18n="f_appt_ask_add"></button>
     </div>
     <div class="dlg-err" id="apptAskErr" role="alert" hidden></div>
-    <p data-i18n="appt_ask_safe"></p>
+    <p data-i18n="f_appt_ask_safe"></p>
     <div class="dlg-btns"><button type="submit" data-i18n="close"></button></div>
   </form>
 </dialog>
@@ -3894,12 +3904,12 @@ function renderApptAsk() {
   const picked = apptAskGet("appointment_ask"), own = apptAskGet("appointment_ask_custom");
   const boxes = Array.from($("apptAskList").querySelectorAll("input"));
   boxes.forEach((i) => { i.checked = picked.includes(i.value); });
-  const names = boxes.filter((i) => i.checked).map((i) => t("appt_ask_" + i.value)).concat(own);
-  $("apptAskSum").textContent = names.length ? names.join(t("list_sep")) : t("appt_ask_none");
+  const names = boxes.filter((i) => i.checked).map((i) => t("f_appt_ask_" + i.value)).concat(own);
+  $("apptAskSum").textContent = names.length ? names.join(t("list_sep")) : t("f_appt_ask_none");
   $("apptAskSum").dir = "auto";
   clear($("apptAskOwn")).append(...own.map((name, n) => h("div", { class: "appt-ask-own" },
     h("bdi", { text: name }),
-    h("button", { type: "button", class: "ab-chip-x", text: "\u2715", "aria-label": t("appt_ask_del", { x: name }), onclick: () => {
+    h("button", { type: "button", class: "ab-chip-x", text: "\u2715", "aria-label": t("f_appt_ask_del", { x: name }), onclick: () => {
       apptAskSet("appointment_ask_custom", apptAskGet("appointment_ask_custom").filter((_, i) => i !== n));
     } }))));
   $("apptAskNewRow").hidden = own.length >= APPT_ASK_MAX;
@@ -3912,9 +3922,9 @@ function apptAskAdd() {
   const name = apptAskClean($("apptAskNew").value);
   const own = apptAskGet("appointment_ask_custom");
   const same = (x) => String(x).toLowerCase() === name.toLowerCase();
-  if (!name) return apptAskError(t("appt_ask_empty"));
-  if (Array.from(name).length > APPT_ASK_LEN) return apptAskError(t("appt_ask_long", { n: APPT_ASK_LEN }));
-  if (own.some(same) || ["name", "phone", "people", "purpose", "note"].some((k) => same(t("appt_ask_" + k)))) return apptAskError(t("appt_ask_dup"));
+  if (!name) return apptAskError(t("f_appt_ask_empty"));
+  if (Array.from(name).length > APPT_ASK_LEN) return apptAskError(t("f_appt_ask_long", { n: APPT_ASK_LEN }));
+  if (own.some(same) || ["name", "phone", "people", "purpose", "note"].some((k) => same(t("f_appt_ask_" + k)))) return apptAskError(t("f_appt_ask_dup"));
   if (own.length >= APPT_ASK_MAX) return;
   apptAskError("");
   $("apptAskNew").value = "";
@@ -6306,11 +6316,11 @@ function boDetail(b) {
   const line = (text, cls) => box.append(h("p", { class: cls || "", text }));
   if (b.number) box.append(h("p", {}, h("bdi", { dir: "ltr", text: b.number })));
   for (const d of Array.isArray(b.details) ? b.details : []) {
-    const label = d.key === "custom" ? String(d.label || "") : ["phone", "people", "note"].includes(d.key) ? t("appt_ask_" + d.key) : "";
+    const label = d.key === "custom" ? String(d.label || "") : ["phone", "people", "note"].includes(d.key) ? t("f_appt_ask_" + d.key) : "";
     const value = String(d.value || "");
     if (!label || !value) continue;
     const dial = d.key === "phone" && /^\+?[0-9 ().-]+$/.test(value) && value.replace(/\D/g, "").length >= 3;
-    box.append(h("p", {}, h("bdi", { text: label }), t("appt_ask_sep"), dial
+    box.append(h("p", {}, h("bdi", { text: label }), t("f_appt_ask_sep"), dial
       ? h("button", { type: "button", class: "bo-tel", dataset: { fk: "tel:" + b.id }, onclick: () => openNativePhone(value) }, h("bdi", { dir: "ltr", text: value }))
       : h("bdi", { text: value })));
   }
@@ -6323,6 +6333,7 @@ function boDetail(b) {
   if (b.unheard) line(t("bo_unheard"), "bad");
   if (calendar && b.state === "not_in_calendar" && b.write_error) line(boWriteWhy(b.write_error), "bad");
   if (told) line(told.text, told.bad ? "bad" : "");
+  if (b.reminder) line(t("bo_remind_" + b.reminder), b.reminder === "missed" || b.reminder === "unknown" ? "bad" : "");
   if (b.cancelled_by === "caller") line(t("bo_by_caller"));
   if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
   if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
@@ -9807,7 +9818,8 @@ function apptDurText(minutes) {
 // What keeps a booking time from being saved: { box (where it is said), at, text } or null.
 // Nothing while the calendar settings are not shown.
 function apptProblem(el) {
-  if ($("f-appointment_mode").value !== "calendar") return null;
+  // The reminder's time counts whenever its switch is on, with or without the calendar.
+  if (el.id === "f-appointment_remind_minutes" ? !$("apptRemindOn").checked : $("f-appointment_mode").value !== "calendar") return null;
   if (el.dataset.t === "hours") return apptHoursEdited ? apptHoursProblem() : null;
   if (apptDurValue(el) !== null) return null;
   return {
@@ -10192,6 +10204,7 @@ function syncDynamicSettingsUi() {
   $("apptRange2Box").hidden = !$("apptRange2On").checked;
   $("apptBufferBox").hidden = !$("apptBufferOn").checked;
   $("apptNoticeBox").hidden = !$("apptNoticeOn").checked;
+  $("apptEventRemindBox").hidden = !$("apptEventRemindOn").checked;
   $("apptRemindBox").hidden = !$("apptRemindOn").checked;
   ambPvSync();
   // The longest chat only means something while "Keep them talking" is on.

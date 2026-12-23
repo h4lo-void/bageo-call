@@ -9577,13 +9577,18 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_appt_remind": {
+  "f_appt_event_remind": {
     "where": "Settings, bookings: switch for a calendar reminder before a booked event; hours and minutes follow. English: Remind me before",
     "who": "the owner",
     "placeholders": []
   },
   "f_appt_horizon": {
     "where": "a label or sentence in the console. English: Book up to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_caller_changes": {
+    "where": "a label or sentence in the console. English: Callers can cancel or change",
     "who": "the owner",
     "placeholders": []
   },
@@ -9759,6 +9764,41 @@
       "{time}"
     ]
   },
+  "f_appt_remind": {
+    "where": "a label or sentence in the console. English: Text callers a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_h": {
+    "where": "a label or sentence in the console. English: Sent from your number; may cost money",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_before": {
+    "where": "a label or sentence in the console. English: How long before",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_sent": {
+    "where": "a label or sentence in the console. English: Reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_missed": {
+    "where": "a label or sentence in the console. English: Not reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_unknown": {
+    "where": "a label or sentence in the console. English: Reminder may not have been sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_cannot": {
+    "where": "a label or sentence in the console. English: Can't text a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_notes": {
     "where": "Bookings tab of the phone app. English: Caller's message",
     "who": "the owner",
@@ -9869,77 +9909,77 @@
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask": {
+  "f_appt_ask": {
     "where": "Booking settings: the row and the sheet title. English: What to ask",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_none": {
+  "f_appt_ask_none": {
     "where": "Right side of that row when nothing is asked. English: Nothing",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_name": {
+  "f_appt_ask_name": {
     "where": "Item the AI asks a caller who books. English: Name",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_phone": {
+  "f_appt_ask_phone": {
     "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Phone",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_people": {
+  "f_appt_ask_people": {
     "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Party size",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_purpose": {
+  "f_appt_ask_purpose": {
     "where": "Item the AI asks a caller who books: what the visit is for. English: What it's for",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_note": {
+  "f_appt_ask_note": {
     "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Please note",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_add_ph": {
+  "f_appt_ask_add_ph": {
     "where": "Placeholder of the box to type the owner's own item. English: Add your own",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_add": {
+  "f_appt_ask_add": {
     "where": "Button that adds the owner's own item. English: Add",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_safe": {
+  "f_appt_ask_safe": {
     "where": "One line under the list: what is never asked. English: No card numbers, passwords or codes are asked.",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_empty": {
+  "f_appt_ask_empty": {
     "where": "Error when Add is pressed with an empty box. English: Type something first",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_dup": {
+  "f_appt_ask_dup": {
     "where": "Error when the item is already there. English: Already on the list",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_ask_long": {
+  "f_appt_ask_long": {
     "where": "Error when the item is too long. English: Up to {n} characters",
     "who": "the owner",
     "placeholders": ["{n}"]
   },
-  "appt_ask_del": {
+  "f_appt_ask_del": {
     "where": "Screen reader name of the remove button; {x} = the item. English: Remove {x}",
     "who": "the owner",
     "placeholders": ["{x}"]
   },
-  "appt_ask_sep": {
+  "f_appt_ask_sep": {
     "where": "Between a label and its value in an opened booking (colon). English: : ",
     "who": "the owner",
     "placeholders": []

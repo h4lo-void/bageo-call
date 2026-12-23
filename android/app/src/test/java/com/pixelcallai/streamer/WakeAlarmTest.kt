@@ -87,4 +87,17 @@ class WakeAlarmTest {
         assertTrue("at=$at target=$target", at + ((at - now) * 0.75).toLong() <= target)
         assertEquals(now + WakeAlarm.MIN_STEP_MS, WakeAlarm.nextAlarmAt(now, "{\"at_ms\":${now + 2 * min}}", exact = true))
     }
+
+    @Test
+    fun aReminderTimeIsReadAndIsDueOnlyNearIt() {
+        val now = 1_796_977_800_000L
+        val min = 60_000L
+        val text = "{\"at_ms\":${now + 2 * min},\"remind_ms\":${now + 2 * min}}"
+        assertEquals(now + 2 * min, WakeAlarm.parseWakeAt(text))
+        assertEquals(now + 2 * min, WakeAlarm.reminderDue(now, text))
+        assertEquals(now - 60 * min, WakeAlarm.reminderDue(now, "{\"remind_ms\":${now - 60 * min},\"at_ms\":1}"))
+        assertNull(WakeAlarm.reminderDue(now, "{\"at_ms\":${now},\"remind_ms\":${now + 30 * min}}"))
+        assertNull(WakeAlarm.reminderDue(now, "{\"at_ms\":$now}"))
+        assertNull(WakeAlarm.reminderDue(now, null))
+    }
 }
