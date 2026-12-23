@@ -43,7 +43,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
     let b = builtin_book();
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     assert_eq!(b.langs.len(), BUILTIN_FILES.len());
-    let hold = ["short_text_hold", "short_text_not_human"];
+    let hold = ["short_text_hold", "short_text_hold_cal", "short_text_not_human"];
     for (lang, keys) in [
         (
             "zh-TW",
@@ -109,6 +109,11 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_urgent_intro_whitelist_assistant_cn",
                 "contacts_urgent_intro_contact_self_cn",
                 "contacts_urgent_intro_contact_assistant_cn",
+                "live_persona_hold_off_default_cal",
+                "live_persona_guard_cal",
+                "guard_assistant_cal",
+                "knowledge_block_cal",
+                "auto_language_note_cal",
             ][..],
         ),
         (
@@ -179,6 +184,17 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "stall_review_system_prompt",
                 "owner_note_persona",
                 "owner_note_assistant",
+                "appointments_cal_rule",
+                "appointments_cal_stub",
+                "appointments_cal_tell_taken",
+                "appointments_cal_tell_unknown",
+                "appointments_cal_tell_held",
+                "appointments_cal_tell_change",
+                "appointments_cal_tell_booked",
+                "short_text_hold_cal",
+                "guard_persona_cal",
+                "guard_assistant_cal",
+                "knowledge_block_cal",
             ][..],
         ),
         ("ja", &hold[..]),
