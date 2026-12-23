@@ -1363,14 +1363,14 @@
             assert!(!r.should_ask_confirm(80, false), "once a call: {verdict:?} {confidence:?}");
         }
         // Unmistakable scam-only words from a non-protected caller engage at once
-        // without waiting for an HTTP review or spending a follow-up confirm call;
-        // a saved contact still gets a review first.
+        // without waiting for an HTTP review; a saved contact still gets a review
+        // first. They are checked like the others afterwards.
         let mut r = StallReview::default();
         assert!(!r.engage_hard_at_once(true, true, true));
         assert!(r.engage_hard_at_once(true, true, false));
         assert_eq!(r.why, EngageWhy::HardWords);
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm(80, false));
+        assert!(r.should_ask_confirm(80, false));
     }
 
     #[test]
@@ -1393,7 +1393,7 @@
     /// Stalling, the caller asks whether they are talking to an AI (in any
     /// language): one more check whether the call was judged wrongly, even right
     /// after stalling started or after the regular check said "carry on"; once a
-    /// call, and only when the review judged it.
+    /// call, whatever stalled it.
     #[test]
     fn asking_if_it_is_an_ai_while_stalling_gets_one_more_check() {
         use crate::stall_review::{Confidence::*, Verdict::*};
@@ -1428,11 +1428,11 @@
         // Words only scammers say still keep the caller.
         let hard = StallFacts { hard_hit: true, ..StallFacts::default() };
         assert_eq!(r.decide(&review_of(Normal, High), 0, 0, hard), StallVerdictStep::KeepForHardWords);
-        // Stalled for scam-only words, not by the review: no check.
+        // Stalled for scam-only words, not by the review: checked too.
         let mut r = StallReview::default();
         assert!(r.engage_hard_at_once(true, true, false));
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm_for_identity(true));
+        assert!(r.should_ask_confirm_for_identity(true));
     }
 
     /// The check while stalling did not answer (too slow, a server error): it is
@@ -2102,8 +2102,8 @@
         ];
         for line in warnings {
             let said = Some(Arc::new(std::sync::Mutex::new(format!("對方：{line}\n接聽：Okay."))));
+            assert!(crate::scam_db::has_hard_hit(line), "the warning uses a scammer's words: {line}");
             let hard_hit = hard_words_said(&[], false, &said);
-            assert!(hard_hit, "the warning uses a scammer's words: {line}");
             let mut r = StallReview::default();
             assert!(r.should_ask(true, 3));
             let facts = StallFacts { flagged: true, hard_hit, protected: true, ..StallFacts::default() };
