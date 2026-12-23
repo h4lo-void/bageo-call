@@ -21,7 +21,8 @@ GD=com.google.android.dialer
 # ---------------------------------------------------------------- the fake phone
 # State lives in files under $FAKE_ST: gd_enabled, dialer, screening, zen, vol_2 (ring),
 # vol_5 (notification), no_google, system_dialer (what `telecom get-system-dialer` names),
-# dial_apps (`cmd package query-activities` lines), extra_pkgs (more installed packages).
+# dial_apps (`cmd package query-activities` lines), extra_pkgs (more packages, installed by
+# the owner), system_pkgs (more packages that came with the phone: `pm list packages -s`).
 # Every call is logged to $FAKE_ST/calls. A line
 # "fail|<text>" or "noop|<text>" in $FAKE_ST/inject makes any command containing <text>
 # fail, or succeed without doing anything.
@@ -156,16 +157,19 @@ case "$name" in
         else
           echo "package:com.pixelcallai.streamer"
           if [ ! -f "$ST/no_google" ]; then echo "package:$GD"; fi
-          rd extra_pkgs
+          rd system_pkgs
+          [ "$3" = -s ] || rd extra_pkgs
         fi ;;
+      path) rd pm_path; [ -s "$ST/pm_path" ] || exit 1 ;;
       enable) if [ "$2" = "$GD" ]; then echo 1 > "$ST/gd_enabled"; fi ;;
       disable-user) if [ "$4" = "$GD" ]; then echo 0 > "$ST/gd_enabled"; fi ;;
     esac ;;
+  getprop) if [ "$1" = sys.boot_completed ]; then echo 1; fi ;;
 esac
 exit 0
 FAKE
 mkdir "$TMP/bin"
-for n in cmd settings telecom pm dumpsys tinymix log; do
+for n in cmd settings telecom pm dumpsys tinymix log am getprop; do
   printf '#!/bin/sh\nexec sh "%s" %s "$@"\n' "$TMP/fake.sh" "$n" > "$TMP/bin/$n"
   chmod +x "$TMP/bin/$n"
 done
@@ -226,6 +230,14 @@ ai_phone() {
 inject() { echo "$1" >> "$ST/inject"; }
 run_apply() { PATH="$TMP/bin:$PATH" sh "$ST/apply_mode.sh" "$@" >/dev/null 2>&1; RC=$?; }
 run_heal() { PATH="$TMP/bin:$PATH" sh "$ST/heal_mode.sh" >/dev/null 2>&1; RC=$?; }
+# service.sh as at boot, its background part run to the end before this returns. It runs
+# from the case's module folder $ST/module, where the other scripts are not present.
+run_boot() {
+  mkdir -p "$ST/module"
+  [ -e "$ST/pm_path" ] || echo "package:/system/priv-app/$PKG/$PKG.apk" > "$ST/pm_path"
+  sed -e "s#/data/adb/pixelcallai#$ST/data#g" -e 's#^) &$#)#' "$MOD/service.sh" > "$ST/module/service.sh"
+  PATH="$TMP/bin:$PATH" sh "$ST/module/service.sh" >/dev/null 2>&1; RC=$?
+}
 
 # The phone matches its mode file.
 is_normal_phone() {
@@ -349,11 +361,33 @@ run_apply normal t14 4 3 4 5 5 5
 eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.android.contacts
 eq "Bageo not screening" "$(rd screening)" ""
 
-# Same, but Android names none: the first other app that opens the dial pad.
-setup normal_no_google_dial_app; ai_phone; touch "$ST/no_google" "$ST/no_fallback"
-printf 'package:com.example.phone\n' > "$ST/extra_pkgs"
-printf '3 activities found:\n  %s/.TransparentDialerActivity\n  com.example.notinstalled/.Dial\n  com.example.phone/.Dial\n' "$PKG" > "$ST/dial_apps"
+# Same, but Android names none: the first other system app that opens the dial pad, not one
+# the owner installed, even when that one comes first.
+dial_apps() {
+  printf '4 activities found:\n  %s/.TransparentDialerActivity\n  com.example.notinstalled/.Dial\n  com.example.phone/.Dial\n  com.vendor.phone/.Dial\n' "$PKG" > "$ST/dial_apps"
+}
+given_to() { grep -Ec "^(pm enable|cmd role add-role-holder android.app.role.DIALER|telecom set-default-dialer) $1( 1)?\$" "$ST/calls"; }
+setup normal_no_google_dial_app; ai_phone; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
 run_apply normal t15 4 3 4 5 5 5
+eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.vendor.phone
+eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+
+# Only a dial app the owner installed: root does not make it the phone app, the switch
+# fails and the phone stays AI.
+setup normal_no_google_third_party_only; ai_phone; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"
+run_apply normal t22 4 3 4 5 5 5
+eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; eq "mode file" "$(mode_file)" ai
+eq "phone app" "$(rd dialer)" "$PKG"; eq "pending" "$(pending)" no
+eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+
+# The phone app saved before Bageo took over goes first, whoever made it: the owner had
+# picked it.
+setup normal_no_google_saved_dialer; ai_phone; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
+echo com.vendor.phone > "$ST/system_dialer"; echo com.example.phone > "$ST/data/orig_dialer"
+run_apply normal t23 4 3 4 5 5 5
 eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.example.phone
 
 # And with no phone app at all to hand over to, Bageo keeps the role and the phone stays AI.
@@ -442,6 +476,56 @@ setup heal_no_google_system_dialer; ai_phone; echo normal > "$ST/data/mode"; tou
 echo package:com.android.contacts > "$ST/extra_pkgs"; echo com.android.contacts > "$ST/system_dialer"
 run_heal
 eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.android.contacts
+
+# The same choice as apply_mode.sh when Android names none: a system app, never one the
+# owner installed; the saved one goes first.
+setup heal_no_google_dial_app; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
+run_heal
+eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.vendor.phone
+eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+
+setup heal_no_google_third_party_only; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"
+run_heal
+eq "exit" "$RC" 0; eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+
+setup heal_no_google_saved_dialer; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
+echo com.example.phone > "$ST/data/orig_dialer"
+run_heal
+eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.example.phone
+
+# ---------------------------------------------------------------- boot: service.sh
+# The AI phone's takeover at boot saves the phone app it takes the role from, and a later
+# switch to a normal phone gives the role back to it.
+setup boot_saves_dialer; normal_phone; echo ai > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"
+echo com.vendor.phone > "$ST/dialer"; echo package:com.vendor.phone > "$ST/system_pkgs"
+run_boot
+eq "exit" "$RC" 0; eq "Bageo took over" "$(rd dialer)" "$PKG"
+eq "phone app saved" "$(rd data/orig_dialer)" com.vendor.phone
+run_boot
+eq "kept at the next boot" "$(rd data/orig_dialer)" com.vendor.phone
+run_apply normal t24 4 3 4 5 5 5
+eq "exit to normal" "$RC" 0; eq "handed back" "$(rd dialer)" com.vendor.phone
+
+setup boot_keeps_saved_dialer; normal_phone; echo ai > "$ST/data/mode"
+echo com.vendor.phone > "$ST/data/orig_dialer"
+run_boot
+eq "Bageo took over" "$(rd dialer)" "$PKG"; eq "saved one not overwritten" "$(rd data/orig_dialer)" com.vendor.phone
+
+# Nothing worth saving: no phone app, "null", or Bageo itself.
+for none in '' null "$PKG"; do
+  setup "boot_saves_nothing_${none:-empty}"; normal_phone; echo ai > "$ST/data/mode"; echo "$none" > "$ST/dialer"
+  run_boot
+  eq "Bageo took over" "$(rd dialer)" "$PKG"
+  eq "nothing saved" "$([ -e "$ST/data/orig_dialer" ] && echo saved || echo none)" none
+done
+
+setup boot_normal_phone; normal_phone
+run_boot
+eq "exit" "$RC" 0; is_normal_phone
+eq "nothing saved" "$([ -e "$ST/data/orig_dialer" ] && echo saved || echo none)" none
 
 # Standalone Daily Sound mode (app-nodnd-*): switches dialer without touching zen_mode or volumes.
 setup ai_nodnd; normal_phone; echo 0 > "$ST/zen"; echo 5 > "$ST/vol_2"; echo 6 > "$ST/vol_5"

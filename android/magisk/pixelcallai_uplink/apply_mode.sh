@@ -276,13 +276,21 @@ other_ready() {
 }
 # Without Google Phone, the phone's own phone app among the installed packages ($1, as
 # `pm list packages` prints them): the one saved before Bageo took over, else the one
-# Android names as the system's, else the first other app that opens the dial pad.
+# Android names as the system's, else the first other system app that opens the dial pad.
+# An app the owner installed is never picked that way: root would make it the phone app
+# without Android's own question to the owner.
 # Prints nothing when there is none: letting go of the role is then all that is left.
 own_dialer() {
-  for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")" \
-      $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
+  for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")"; do
     [ -n "$c" ] && [ "$c" != "$PKG" ] && [ "$c" != null ] || continue
     echo "$1" | grep -qxF "package:$c" || continue
+    echo "$c"
+    return 0
+  done
+  sys=$(o pm list packages -s)
+  for c in $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
+    [ "$c" != "$PKG" ] || continue
+    echo "$sys" | grep -qxF "package:$c" || continue
     echo "$c"
     return 0
   done

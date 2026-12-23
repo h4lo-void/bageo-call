@@ -57,16 +57,25 @@ if [ "$d" = "$PKG" ]; then
     q telecom set-default-dialer "$GD"
   else
     # The phone's own phone app, found as apply_mode.sh's own_dialer does: the one saved
-    # before Bageo took over, the system's, or the first other app that opens the dial pad.
+    # before Bageo took over, the system's, or the first other system app that opens the
+    # dial pad (never one the owner installed).
     pkgs=$(o pm list packages)
     orig=
-    for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")" \
-        $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
+    for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")"; do
       [ -n "$c" ] && [ "$c" != "$PKG" ] && [ "$c" != null ] || continue
       echo "$pkgs" | grep -qxF "package:$c" || continue
       orig=$c
       break
     done
+    if [ -z "$orig" ]; then
+      sys=$(o pm list packages -s)
+      for c in $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
+        [ "$c" != "$PKG" ] || continue
+        echo "$sys" | grep -qxF "package:$c" || continue
+        orig=$c
+        break
+      done
+    fi
     if [ -n "$orig" ]; then
       q pm enable "$orig"
       q cmd role add-role-holder android.app.role.DIALER "$orig" 1 ||
