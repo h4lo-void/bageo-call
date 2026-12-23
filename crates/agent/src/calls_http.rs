@@ -2127,11 +2127,13 @@ pub struct NotifyTestBody {
     pub channel: crate::notify::Channel,
 }
 
-/// Send the test message to one channel of the settings page.
+/// Send the test message to one channel of the settings page. A sign-in cookie
+/// alone tests only a saved channel going where it was saved to go.
 async fn notify_test(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     Json(body): Json<NotifyTestBody>,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
@@ -2144,6 +2146,14 @@ async fn notify_test(
     else {
         return api_error(StatusCode::BAD_REQUEST, "unknown_channel", "unknown channel kind");
     };
+    // Bageo connects to the address and says what came back: a new one takes
+    // the console password itself, as saving it does (`settings_put`).
+    if !crate::notify::goes_where_stored(&rt.notify_channels, &channel)
+        && !crate::lan::in_app(&ext)
+        && !password_ok_parts(&state.settings, &headers, query.token.as_deref())
+    {
+        return current_password_needed();
+    }
     if withheld {
         return channel_error_response(StatusCode::BAD_REQUEST, &channel.kind, &crate::notify::token_needed_again());
     }
@@ -7258,7 +7268,61 @@ pub(crate) mod tests {
     }
 
     async fn channel_test(state: &CallsState, channel: crate::notify::Channel) -> Response {
-        notify_test(State(state.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Json(NotifyTestBody { channel })).await
+        channel_test_as(state, HeaderMap::new(), Extensions::new(), channel).await
+    }
+
+    async fn channel_test_as(state: &CallsState, headers: HeaderMap, ext: Extensions, channel: crate::notify::Channel) -> Response {
+        notify_test(State(state.clone()), headers, Query(TokenQuery { token: None }), ext, Json(NotifyTestBody { channel })).await
+    }
+
+    #[tokio::test]
+    async fn a_channel_test_to_a_new_address_needs_the_password_itself() {
+        let pw = "notify-test-pw-1";
+        let mut state = recent_state("notify-test-pw");
+        state.settings.calls_ui_token = pw.into();
+        let (own, at_own) = take_one_request().await;
+        state
+            .settings_store
+            .apply_patch(&json!({"notify_channels": [{"id": "w1", "kind": "webhook", "url": own, "token": "test-fake-token-1"}]}))
+            .unwrap();
+        let row = |id: &str, url: &str| crate::notify::Channel {
+            id: id.into(),
+            kind: "webhook".into(),
+            url: url.into(),
+            token: "test-fake-token-new".into(),
+            ..Default::default()
+        };
+
+        // Only a sign-in: a new channel, or a saved one with another address, is
+        // refused and nothing connects there.
+        for id in ["", "w1"] {
+            let (other, at_other) = take_one_request().await;
+            let r = channel_test_as(&state, sign_in_cookie_only(pw), Extensions::new(), row(id, &other)).await;
+            assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"), "{id:?}");
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(300), at_other).await.is_err(),
+                "no request reached the new address"
+            );
+        }
+        // Not signed in at all: as before.
+        let r = channel_test_as(&state, HeaderMap::new(), Extensions::new(), row("w1", "")).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+        // Only a sign-in, the saved channel as the page sends it: sent.
+        let saved = crate::notify::Channel { token: String::new(), ..row("w1", "") };
+        let r = channel_test_as(&state, sign_in_cookie_only(pw), Extensions::new(), saved).await;
+        let (status, text) = (r.status(), body_text(r).await);
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(at_own.await.unwrap().to_ascii_lowercase().contains("authorization: bearer test-fake-token-1"));
+
+        // The password itself, or the phone app's own console: a new address is tested.
+        for (headers, ext) in [(sms_json_headers(Some(pw)), Extensions::new()), (sign_in_cookie_only(pw), in_app_ext())] {
+            let (other, at_other) = take_one_request().await;
+            let r = channel_test_as(&state, headers, ext, row("", &other)).await;
+            let (status, text) = (r.status(), body_text(r).await);
+            assert_eq!(status, StatusCode::OK, "{text}");
+            assert!(at_other.await.unwrap().starts_with("POST /hook"));
+        }
     }
 
     #[tokio::test]

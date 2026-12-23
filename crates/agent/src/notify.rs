@@ -201,19 +201,30 @@ fn mask_url(s: &str) -> String {
 /// bot tokens go to those services' own APIs.
 const TOKEN_HOST_FIXED: &[&str] = &["discord", "slack"];
 
-/// Whether the token stored with `old` may go out with `new` (same id and
-/// kind): always when the kind's token does not go to the address, else only
-/// when the address is the same (a Gmail address in any case: the app
-/// password belongs to that account).
-fn token_may_follow(old: &Channel, new: &Channel) -> bool {
-    let uses_url = kind(&new.kind).is_some_and(|k| !k.url.is_empty());
-    if !uses_url || TOKEN_HOST_FIXED.contains(&new.kind.as_str()) {
-        return true;
-    }
+/// `new` goes to the address of `old`, of the same kind (a Gmail address in
+/// any case).
+fn same_address(old: &Channel, new: &Channel) -> bool {
     if new.kind == "gmail" {
         return old.url.trim().to_lowercase() == new.url.trim().to_lowercase();
     }
     old.url_or_default() == new.url_or_default()
+}
+
+/// Whether the token stored with `old` may go out with `new` (same id and
+/// kind): always when the kind's token does not go to the address, else only
+/// when the address is the same ([`same_address`]; a Gmail app password
+/// belongs to that account).
+fn token_may_follow(old: &Channel, new: &Channel) -> bool {
+    let uses_url = kind(&new.kind).is_some_and(|k| !k.url.is_empty());
+    !uses_url || TOKEN_HOST_FIXED.contains(&new.kind.as_str()) || same_address(old, new)
+}
+
+/// `row`, as [`merge_channel_rows`] gives it, sends where the stored channel of
+/// its id does: the same kind, address and target (its tokens do not count).
+pub fn goes_where_stored(stored: &[Channel], row: &Channel) -> bool {
+    stored
+        .iter()
+        .any(|s| s.id == row.id && s.kind == row.kind && same_address(s, row) && s.target.trim() == row.target.trim())
 }
 
 /// The list from the settings page onto the stored one: a row that comes back
@@ -4008,6 +4019,44 @@ mod tests {
         let (c, withheld) = row(Channel { id: "d1".into(), ..ch("discord", "https://discord.com/api/webhooks/2/y", "", "123") });
         assert_eq!((c.token.as_str(), withheld), ("test-fake-token-4", false));
         assert_eq!(merge_channels(&stored, vec![Channel { id: "w1".into(), ..ch("webhook", "https://hooks.example.net/a", "", "") }])[0].token, "");
+    }
+
+    #[test]
+    fn a_row_goes_where_the_stored_one_does_or_not() {
+        let stored = vec![
+            Channel { id: "w1".into(), ..ch("webhook", "https://hooks.example.org/a", "test-fake-token-1", "") },
+            Channel { id: "n1".into(), ..ch("ntfy", "", "", "calls") },
+            Channel { id: "t1".into(), ..ch("telegram", "", "test-fake-token-3", "42") },
+            Channel { id: "d1".into(), ..ch("discord", "https://discord.com/api/webhooks/1/x", "test-fake-token-4", "123") },
+            Channel { id: "g1".into(), ..ch("gmail", "alex@example.org", "test-fake-app-pw", "") },
+        ];
+        let same = |c: Channel| goes_where_stored(&stored, &merge_channel_rows(&stored, vec![c]).remove(0).0);
+        for (id, kind, url, target) in [
+            ("w1", "webhook", "", ""),
+            ("w1", "webhook", " https://hooks.example.org/a/ ", ""),
+            ("n1", "ntfy", "https://ntfy.sh", " calls "),
+            ("t1", "telegram", "", "42"),
+            ("d1", "discord", "", "123"),
+            ("g1", "gmail", "Alex@Example.org", ""),
+        ] {
+            let row = Channel { id: id.into(), name: "Renamed".into(), enabled: false, ..ch(kind, url, "", target) };
+            assert!(same(row), "{kind} {url:?} {target:?}");
+        }
+        for (id, kind, url, target) in [
+            ("w1", "webhook", "https://hooks.example.net/a", ""),
+            ("w1", "webhook", "https://hooks.example.org/b", ""),
+            ("n1", "ntfy", "", "other"),
+            ("t1", "telegram", "", "43"),
+            // The token stays with the row here, the message still goes elsewhere.
+            ("d1", "discord", "https://discord.com/api/webhooks/2/y", "123"),
+            ("g1", "gmail", "", "sam@example.org"),
+            // Another kind under a stored id, an unknown id, no id.
+            ("w1", "gotify", "https://hooks.example.org/a", ""),
+            ("w2", "webhook", "https://hooks.example.org/a", ""),
+            ("", "webhook", "https://hooks.example.org/a", ""),
+        ] {
+            assert!(!same(Channel { id: id.into(), ..ch(kind, url, "", target) }), "{id} {kind} {url:?} {target:?}");
+        }
     }
 
     #[test]
