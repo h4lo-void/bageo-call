@@ -16896,9 +16896,11 @@ mod interrupted_call_tests {
         (url, got)
     }
 
-    async fn settle(state: &AppState) {
-        for _ in 0..300 {
-            if state.calls.interrupted().await.is_empty() {
+    /// Until the index on disk has all `told` marks.
+    async fn settle(dir: &std::path::Path, told: usize) {
+        for _ in 0..1000 {
+            let index = std::fs::read_to_string(dir.join("index.json")).unwrap_or_default();
+            if index.matches(calls::INTERRUPT_TOLD_EVENT).count() == told {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -16925,7 +16927,7 @@ mod interrupted_call_tests {
 
         state.calls = CallStore::new(dir.clone(), true, false);
         recover_interrupted_calls(&state);
-        settle(&state).await;
+        settle(&dir, 3).await;
         let sent = got.lock().unwrap().clone();
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert!(sent.iter().any(|m| m.contains("+15555550100")));
