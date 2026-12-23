@@ -373,14 +373,28 @@ run_apply normal t15 4 3 4 5 5 5
 eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.vendor.phone
 eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
 
-# Only a dial app the owner installed: root does not make it the phone app, the switch
-# fails and the phone stays AI.
+# Only a dial app the owner installed, and nothing saved (Bageo was the phone app long
+# before that was done): the phone still becomes a normal phone, with that app.
 setup normal_no_google_third_party_only; ai_phone; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
 echo package:com.example.phone > "$ST/extra_pkgs"
 run_apply normal t22 4 3 4 5 5 5
-eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; eq "mode file" "$(mode_file)" ai
-eq "phone app" "$(rd dialer)" "$PKG"; eq "pending" "$(pending)" no
-eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.example.phone
+eq "Bageo not screening" "$(rd screening)" ""; eq "pending" "$(pending)" no
+
+# The list of system apps cannot be read (the command fails, or prints nothing): that is
+# not "no system app", the switch fails and the phone stays AI. The next try works.
+for how in fail noop; do
+  setup "normal_no_google_system_list_$how"; ai_phone; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+  echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
+  inject "$how|pm list packages -s"
+  run_apply normal t25 4 3 4 5 5 5
+  eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; eq "mode file" "$(mode_file)" ai
+  eq "phone app" "$(rd dialer)" "$PKG"; eq "pending" "$(pending)" no
+  eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+  rm -f "$ST/inject"
+  run_apply normal t26 4 3 4 5 5 5
+  eq "exit of the next try" "$RC" 0; eq "phone app after it" "$(rd dialer)" com.vendor.phone
+done
 
 # The phone app saved before Bageo took over goes first, whoever made it: the owner had
 # picked it.
@@ -477,8 +491,8 @@ echo package:com.android.contacts > "$ST/extra_pkgs"; echo com.android.contacts 
 run_heal
 eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.android.contacts
 
-# The same choice as apply_mode.sh when Android names none: a system app, never one the
-# owner installed; the saved one goes first.
+# The same choice as apply_mode.sh when Android names none: a system app before one the
+# owner installed, that one when there is no other; the saved one goes first.
 setup heal_no_google_dial_app; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
 echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
 run_heal
@@ -488,7 +502,22 @@ eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
 setup heal_no_google_third_party_only; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
 echo package:com.example.phone > "$ST/extra_pkgs"
 run_heal
-eq "exit" "$RC" 0; eq "the owner's dial app not touched" "$(given_to com.example.phone)" 0
+eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.example.phone
+
+# The list of system apps cannot be read: the role stays where it is, the next boot tries
+# again.
+for how in fail noop; do
+  setup "heal_no_google_system_list_$how"; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
+  echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"
+  inject "$how|pm list packages -s"
+  run_heal
+  eq "exit" "$RC" 0; eq "phone app left as it is" "$(rd dialer)" "$PKG"
+  eq "no role command" "$(grep -Ec 'role-holder android.app.role.DIALER|telecom set' "$ST/calls")" 0
+  eq "lock let go" "$([ -e "$ST/data/apply.lock" ] && echo held || echo free)" free
+  rm -f "$ST/inject"
+  run_heal
+  eq "phone app after the next boot" "$(rd dialer)" com.vendor.phone
+done
 
 setup heal_no_google_saved_dialer; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"; dial_apps
 echo package:com.example.phone > "$ST/extra_pkgs"; echo package:com.vendor.phone > "$ST/system_pkgs"

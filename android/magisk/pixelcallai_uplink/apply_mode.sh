@@ -276,10 +276,11 @@ other_ready() {
 }
 # Without Google Phone, the phone's own phone app among the installed packages ($1, as
 # `pm list packages` prints them): the one saved before Bageo took over, else the one
-# Android names as the system's, else the first other system app that opens the dial pad.
-# An app the owner installed is never picked that way: root would make it the phone app
-# without Android's own question to the owner.
-# Prints nothing when there is none: letting go of the role is then all that is left.
+# Android names as the system's, else an app that opens the dial pad: the first system app,
+# or, only when the list of system apps was read and has none of them, the first one.
+# Prints nothing when there is none, or when that list cannot be read (an app the owner
+# installed must not go before a system app that is there): letting go of the role is then
+# all that is left. heal_mode.sh picks the same way.
 own_dialer() {
   for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")"; do
     [ -n "$c" ] && [ "$c" != "$PKG" ] && [ "$c" != null ] || continue
@@ -287,14 +288,23 @@ own_dialer() {
     echo "$c"
     return 0
   done
-  sys=$(o pm list packages -s)
+  first=
+  apps=
   for c in $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
     [ "$c" != "$PKG" ] || continue
+    echo "$1" | grep -qxF "package:$c" || continue
+    [ -n "$first" ] || first=$c
+    apps="$apps $c"
+  done
+  [ -n "$first" ] || return 0
+  sys=$(o pm list packages -s) || return 0
+  case "$sys" in *package:*) ;; *) return 0 ;; esac
+  for c in $apps; do
     echo "$sys" | grep -qxF "package:$c" || continue
     echo "$c"
     return 0
   done
-  return 0
+  echo "$first"
 }
 # Hand the phone app role to the phone's own phone app (no Google Phone), Bageo lets go.
 give_own_dialer() {
