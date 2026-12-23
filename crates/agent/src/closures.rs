@@ -112,7 +112,7 @@ pub fn spans(path: &Path, today: NaiveDate) -> Vec<Span> {
         .collect()
 }
 
-fn change<T>(path: &Path, today: NaiveDate, f: impl FnOnce(&mut Vec<Closure>) -> T) -> io::Result<T> {
+fn change<T>(path: &Path, today: NaiveDate, f: impl FnOnce(&mut Kept) -> T) -> io::Result<T> {
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut kept = Kept { closures: list(path, today), tell: read(path).tell };
     let out = f(&mut kept);

@@ -57,7 +57,7 @@ use crate::callback::{ControlRegistry, SmsOutcome, SMS_RESULT_WAIT};
 use crate::calls::{CallRecord, CallStore};
 use crate::locale::{self, Lang};
 use crate::phone_calendar::{
-    BookRequest, CalendarError, CalendarPort, Capability, EventRef, EventState, LateWrite, MoveRequest, Op, QUERY_WAIT, STATUS_MAX,
+    BookRequest, CalendarError, CalendarPort, Capability, EventRef, EventState, EventStatus, LateWrite, MoveRequest, Op, QUERY_WAIT, STATUS_MAX,
 };
 use crate::settings_store::RuntimeSettings;
 use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, TaskStore};
