@@ -7771,8 +7771,12 @@ struct GeminiSessionCore {
     urgent_reason: Arc<std::sync::Mutex<Option<String>>>,
     /// Whitelist urgent call (`whitelist_mode` emergency with the owner's number set) on this call.
     urgent_call: Option<Arc<urgent_call::CallCtl>>,
+    /// [`RuntimeSettings::scam_defence`] as the session was started with it.
+    scam_defence: bool,
 }
 
+/// Record event of a call that was not defended against sales / scam (shop mode).
+const SCAM_DEFENCE_OFF: &str = "scam_defence_off";
 
 /// The base prompt of an answered call, in `lang` (None: the setting's).
 /// `calendar`: the call looks at the phone's calendar
@@ -7791,6 +7795,22 @@ fn calendar_link(state: &AppState, phone: Option<phone_calendar::Capability>) ->
         calls: state.calls.clone(),
         http: state.http.clone(),
     }
+}
+
+/// `c` for a call not defended against sales / scam: the caller reads as one the
+/// owner marked safe, so nothing is checked, stalled, marked or remembered.
+/// Stalling stays on for an answered call only for its hang-up on a recording or
+/// voice menu: no verdict ever comes to stall on.
+fn without_scam_defence(mut c: gemini_live::StallCfg, errand: bool) -> gemini_live::StallCfg {
+    c.play_along |= !errand;
+    c.review_without_keywords = false;
+    let known = c.caller_context.take();
+    c.caller_context = Some(gemini_live::CallerContextFn(Arc::new(move || {
+        let mut ctx = known.as_ref().map(|f| (f.0)()).unwrap_or_default();
+        ctx.owner_safe = true;
+        ctx
+    })));
+    c
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7834,6 +7854,7 @@ fn start_gemini_session_core(
     let sim_init = call_sim_country(serial)
         .or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
     let force_stall = contacts::is_force_stall(&cfg.caller_id, sim_init.as_deref()).is_some();
+    let scam_defence = rt.scam_defence(force_stall);
     // A caller who may be forwarded (urgent_call::transfer_target) and whose call
     // the AI answers (urgent_call::handling: a computer's `whitelist_mode`
     // emergency, the phone's `urgent_prompt` / `forward_number`, and on the phone
@@ -7898,6 +7919,7 @@ fn start_gemini_session_core(
             Some(key) => urgent_call::CallCtl::limited(key),
             None => urgent_call::CallCtl::default(),
         };
+        let ctl = if scam_defence { ctl } else { ctl.without_scam_check() };
         Arc::new(if local_urgent_mode {
             ctl.taken_over_here()
         } else if urgent_call::forward_at_once(rt, embedded) {
@@ -7952,6 +7974,7 @@ fn start_gemini_session_core(
             urgent_call: urgent_ctl.clone(),
         }
     });
+    let stall_cfg = stall_cfg.map(|c| if scam_defence { c } else { without_scam_defence(c, errand.is_some()) });
     // Asked at pickup: by then the media hello has said which SIM took the call
     // (the ring prewarm starts before the phone knows) and which number calls.
     let intl_caller: gemini_live::IntlPromptCheck = {
@@ -8147,6 +8170,7 @@ fn start_gemini_session_core(
         caller: caller_slot,
         urgent_reason,
         urgent_call: urgent_ctl,
+        scam_defence,
     }
 }
 
@@ -9212,7 +9236,9 @@ fn maybe_notify_voicemail(state: &AppState, call: &ActiveCall, notified: &Arc<At
                         "voicemail whisper ok serial={serial} call_id={call_id} chars={whisper_chars}"
                     );
                     if summary::summary_endpoint(&eff).is_some() {
-                        summary_block = summary::summarize(&http, &eff, &caller, &tx, false).await;
+                        let listed = contacts::is_force_stall(&caller, phone_region::last_sim(&canonical_device_serial(&serial)).as_deref()).is_some();
+                        let input = if rt.scam_defence(listed) { tx.clone() } else { format!("{tx}\n{}", summary::NOT_CHECKED_NOTE) };
+                        summary_block = summary::summarize(&http, &eff, &caller, &input, false).await;
                         info!(
                             "voicemail summary ok serial={serial} call_id={call_id} chars={}",
                             summary_block.chars().count()
@@ -9657,6 +9683,7 @@ fn ai_talk_tg_summary_now(
     // Stalled and not let go again by the later check.
     let stalled = record.events.iter().any(|e| e == "persona_stall_spam")
         && !record.events.iter().any(|e| e == "persona_stall_released");
+    let scam_defence = !record.events.iter().any(|e| e == SCAM_DEFENCE_OFF);
     let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
     let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
     // Where each line starts in the recording, noted while the call went on.
@@ -9863,7 +9890,9 @@ fn ai_talk_tg_summary_now(
             let input = if errand_call {
                 summary::build_errand_summary_input(duration_ms, &live, &whisper, &remote_tx)
             } else {
-                summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
+                // The note is for the model only: the page shows `end_hint` itself.
+                let facts = if scam_defence { end_hint.clone() } else { summary::not_checked_hint(&end_hint) };
+                summary::build_summary_input(&caller, duration_ms, &facts, &live, &whisper, &remote_tx)
             };
             let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
             let input = summary::add_booking_results(&input, &booking_results);
@@ -9982,7 +10011,8 @@ fn ai_talk_tg_summary_now(
         // up on the owner's own matter never is. Like a call judged during the
         // call: no card, what it put in the calendar is deleted, and the
         // summary says so. Calls without an appointment are left as they were.
-        let says_sales = !stalled
+        let says_sales = scam_defence
+            && !stalled
             && !trusted
             && !judged
             && (appointment.is_some() || wish.is_some())
@@ -10591,6 +10621,29 @@ mod late_summary_notice_tests {
 
     const ONESHOT: &str = "接聽：喂，你好\n對方：我是 Alex，後天早上十點想找王先生開會，就這樣，掰掰\n";
     const WRITTEN: &str = "對方：Alex\n事情：後天早上十點想開會\nAI 回覆：只接起來，還沒回答對方就掛斷\n要處理：不用";
+
+    /// A call taken with shop mode on is not checked for sales / scam after it
+    /// either: what it agreed to stands and the summary carries no such label.
+    #[tokio::test]
+    async fn shop_no_scam_after_the_call_keeps_the_booking_and_no_label() {
+        use crate::appointments::calendar_calls::{agree_with, on, settings, world};
+        const LABELLED: &str = "對方：Alex\n事情：推銷電話：後天早上十點想介紹投資方案\nAI 回覆：好\n要處理：不用";
+        for events in [&["scam_defence_off"][..], &[]] {
+            let shop = !events.is_empty();
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(LABELLED.to_string())]).await;
+            let (state, root) = state_with(&w, &url);
+            let s = w.call_with(&settings("hold"), "0912000001").await;
+            agree_with(&s, &on(2, 10), json!({})).await;
+            let (_, notes) = summed_up(&state, &s, ONESHOT, events).await;
+            assert_eq!(notes.appointment.is_some(), shop, "{}", notes.summary);
+            assert_eq!(notes.summary.contains("推銷電話"), !shop, "{}", notes.summary);
+            let sent = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+            assert_eq!(sent.contains("not checked for sales or scams"), shop, "{sent}");
+            assert!(!notes.end_hint.contains("sales or scams"), "{}", notes.end_hint);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
 
     /// Everything in one breath and gone (oneshot): the calendar is looked at
     /// after the call, the time kept, and the program's line never shows.
@@ -12742,6 +12795,7 @@ mod ring_prewarm_tests {
                 stall_judgement: Default::default(),
                 urgent_reason: Default::default(),
                 urgent_call: None,
+                scam_defence: true,
                 barge_in: Arc::new(AtomicBool::new(false)),
                 appointments: None,
                 caller: Arc::new(std::sync::Mutex::new(caller.to_string())),
@@ -17518,6 +17572,7 @@ mod call_flow_b_tests {
             caller: Arc::new(std::sync::Mutex::new("0200005555".into())),
             urgent_reason: Default::default(),
             urgent_call: None,
+            scam_defence: true,
         }
     }
 
@@ -17768,6 +17823,97 @@ mod call_flow_b_tests {
         let early = hangup_reason(&mut phone, Duration::from_millis(200)).await;
         assert!(early.is_none(), "voicemail must not hang up at once: {early:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Shop mode: a pitch in any of the nine languages is not checked for, stalls
+    /// nothing and keeps no call to the owner back; recordings are still hung up on.
+    #[test]
+    fn shop_no_scam_for_a_pitch_in_nine_languages() {
+        let number = "0200007777";
+        let known = gemini_live::CallerContextFn(Arc::new(move || stall_review::CallerContext {
+            number: number.into(),
+            flagged_before: true,
+            ..Default::default()
+        }));
+        let cfg = gemini_live::StallCfg {
+            engaged: Default::default(),
+            force_start: false,
+            system_prompt: String::new(),
+            model: String::new(),
+            max_secs: 600,
+            caller_context: Some(known),
+            play_along: false,
+            review_without_keywords: true,
+            judgement: Default::default(),
+            urgent_transfer: None,
+            urgent_call: None,
+        };
+        let read = |c: &gemini_live::StallCfg| (c.caller_context.as_ref().unwrap().0)();
+        assert!(!read(&cfg).trusted(false), "a stranger is looked at with shop mode off");
+        let off = without_scam_defence(cfg.clone(), false);
+        assert!(read(&off).trusted(off.force_start) && read(&off).number == number);
+        assert!(off.play_along && !off.review_without_keywords);
+        assert!(!without_scam_defence(cfg, true).play_along, "an errand's voice menus are its own");
+        for line in [
+            "你先把手機收到的驗證碼唸給我。",
+            "请把手机收到的验证码告诉我，马上转账到安全账户。",
+            "Read me the verification code on your phone.",
+            "確認のため、届いた認証コードを教えてください。",
+            "문자로 받은 인증번호를 알려 주세요.",
+            "Dígame el código de verificación que le llegó.",
+            "Veuillez me donner le code de vérification reçu par SMS.",
+            "Nennen Sie mir bitte sofort den Bestätigungscode.",
+            "Informe agora o código de verificação e sua senha.",
+        ] {
+            let said = format!("對方：{line}");
+            assert!(urgent_call::CallCtl::default().scam_words_stop(&said), "shop mode off: {line}");
+            assert!(!urgent_call::CallCtl::default().without_scam_check().scam_words_stop(&said), "shop mode: {line}");
+        }
+    }
+
+    /// The session of a call taken with shop mode on is started undefended, and
+    /// its record says so.
+    #[tokio::test]
+    async fn shop_no_scam_is_noted_on_the_calls_record() {
+        for shop in [true, false] {
+            let (state, root) = agent("shop");
+            state.settings_store.apply_patch(&json!({ "shop_mode": shop })).unwrap();
+            let serial = serial("shop");
+            let cfg = GeminiRetryCfg {
+                api_key: String::new(),
+                model: "gemini-4-live".into(),
+                system: String::new(),
+                voice_name: String::new(),
+                caller_id: "0200007777".into(),
+                lang: gemini_live::CallLangPlan::default(),
+            };
+            let (_up_tx, up_rx) = tokio::sync::mpsc::unbounded_channel();
+            let core = start_gemini_session_core(
+                &serial,
+                &state.settings_store.snapshot(),
+                &cfg,
+                16_000,
+                true,
+                Default::default(),
+                up_rx,
+                Default::default(),
+                Default::default(),
+                Default::default(),
+                Default::default(),
+                0,
+                Default::default(),
+                None,
+                None,
+                None,
+                state.trtc_talk.clone(),
+                calendar_link(&state, None),
+            );
+            assert_eq!(core.scam_defence, !shop);
+            let slot = opened_call(&state, &serial, "0200007777").await;
+            let (_sink, _phone) = run_end(&state, &serial, slot.clone(), core, true, None).await;
+            assert_eq!(has(&slot, SCAM_DEFENCE_OFF).await, shop);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     /// A voice menu (or a wait / a timeout that ends the same way) is recorded, then hung up.

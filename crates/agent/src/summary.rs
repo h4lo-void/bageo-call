@@ -763,10 +763,19 @@ pub async fn summarize_full(
     retry_later: bool,
 ) -> Summary {
     let mut s = summarize_inner(http, settings, caller_id, transcript, trusted, retry_later).await;
-    if trusted {
+    if trusted || transcript.contains(NOT_CHECKED_NOTE) {
         s.text = without_sales_labels(locale::active().notify_lang, &s.text);
     }
     s
+}
+
+/// What the summary model is told about a call not defended against sales / scam
+/// (shop mode). An input that has it loses any label the model writes anyway.
+pub const NOT_CHECKED_NOTE: &str = "This call is not checked for sales or scams: never label it as a sales call or a suspected scam.";
+
+/// `end_hint` with [`NOT_CHECKED_NOTE`].
+pub fn not_checked_hint(end_hint: &str) -> String {
+    format!("{end_hint} {NOT_CHECKED_NOTE}").trim_start().to_string()
 }
 
 /// What the summary model is told about a trusted caller (added to the call facts).
@@ -782,9 +791,11 @@ async fn summarize_inner(
 ) -> Summary {
     let active = locale::active();
     let lang = active.notify_lang;
-    let trimmed = transcript.trim().to_string();
+    let asked = transcript.trim().to_string();
+    // A stand-in quotes the input: never the note meant for the model.
+    let trimmed = asked.replace(NOT_CHECKED_NOTE, "").trim().to_string();
     let errand = trimmed.starts_with(ERRAND_HEADER);
-    let prompt = if trusted && !errand && !trimmed.is_empty() { format!("{trimmed}{TRUSTED_CALLER_NOTE}") } else { trimmed.clone() };
+    let prompt = if trusted && !errand && !trimmed.is_empty() { format!("{asked}{TRUSTED_CALLER_NOTE}") } else { asked };
     let caller = caller_id.trim();
     let stand_in = |text: String| Summary { text, answered: false, quota_back: None, wish: None };
     if trimmed.is_empty() {

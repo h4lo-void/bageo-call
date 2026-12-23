@@ -2306,6 +2306,13 @@ impl RuntimeSettings {
         (self.shop_mode && self.uses_builtin_prompt()).then(|| crate::prompts::shop_label(&self.shop_name))
     }
 
+    /// Whether a call is defended against sales / scam. Not while shop mode is in
+    /// effect ([`Self::shop`]); a number on the owner's Stall list still is. The
+    /// saved settings are never changed, so they come back with shop mode off.
+    pub fn scam_defence(&self, stall_listed: bool) -> bool {
+        stall_listed || self.shop().is_none()
+    }
+
     /// What else than a SIM's own row makes a call speak Cantonese: the voice
     /// and the region of the setting `language` ([crate::gemini_live::cantonese_chosen]).
     pub fn cantonese_choice(&self) -> crate::gemini_live::Cantonese {
@@ -2509,7 +2516,7 @@ impl RuntimeSettings {
         if self.persona_flow_active() {
             use crate::gemini_live::StallPrompt;
             return self.call_prompt(
-                if self.persona_stall_spam {
+                if self.persona_stall_spam && self.scam_defence(false) {
                     StallPrompt::ListenFirst
                 } else {
                     StallPrompt::Off
@@ -7187,6 +7194,51 @@ mod tests {
                 assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains(&everyday), "{style} {lang:?}");
             }
         }
+    }
+
+    #[test]
+    fn shop_no_scam_answers_without_listening_for_a_pitch() {
+        use crate::locale::Lang;
+        let mut base = RuntimeSettings::from_base(&Settings::from_env());
+        base.gemini_persona_mode = true;
+        base.gemini_persona_prompt.clear();
+        base.gemini_assistant_prompt.clear();
+        base.answer_style = "persona".into();
+        base.persona_stall_spam = true;
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            for (shop, own, defended) in [(true, "", false), (true, "My own words.", true), (false, "", true)] {
+                let mut rt = base.clone();
+                rt.shop_mode = shop;
+                rt.gemini_persona_prompt = own.into();
+                let mut quiet = rt.clone();
+                quiet.persona_stall_spam = false;
+                let same = rt.gemini_system_prompt_for_call_in(Some(lang)) == quiet.gemini_system_prompt_for_call_in(Some(lang));
+                assert_eq!(same, !defended, "{lang:?} shop={shop} own={own}");
+            }
+        }
+    }
+
+    #[test]
+    fn shop_no_scam_leaves_the_saved_settings_alone() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-scam-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base);
+        for (stall, blind) in [(true, false), (false, true), (true, true)] {
+            let was = store.apply_patch(&json!({ "shop_mode": false, "persona_stall_spam": stall, "scam_review_without_keywords": blind })).unwrap();
+            assert!(was.scam_defence(false));
+            let on = store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+            assert!(!on.scam_defence(false), "shop mode: no defence");
+            assert!(on.scam_defence(true), "the owner's Stall list is still stalled");
+            assert_eq!((on.persona_stall_spam, on.scam_review_without_keywords), (stall, blind));
+            let off = store.apply_patch(&json!({ "shop_mode": false })).unwrap();
+            assert!(off.scam_defence(false));
+            assert_eq!((off.persona_stall_spam, off.scam_review_without_keywords), (stall, blind));
+        }
+        let own = store.apply_patch(&json!({ "shop_mode": true, "gemini_persona_prompt": "My own words.", "gemini_assistant_prompt": "My own words." })).unwrap();
+        assert!(own.scam_defence(false), "the owner's own prompt: shop mode is not in effect");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

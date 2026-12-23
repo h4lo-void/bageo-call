@@ -1700,7 +1700,8 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             </div>
             <label class="bsw"><span><b data-i18n="f_shop_mode"></b><small data-i18n="f_shop_mode_h"></small></span><span class="switch icon"><input type="checkbox" id="shopModeOn" data-k="shop_mode" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" id="shopModeNameField" hidden><label for="shopModeName" data-i18n="f_shop_name"></label>
-              <input type="text" id="shopModeName" data-k="shop_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_shop_name_ph" /></div>
+              <input type="text" id="shopModeName" data-k="shop_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_shop_name_ph" />
+              <div class="help" id="shopNoScam" data-i18n="f_shop_no_scam"></div></div>
           </div>
         </div>
 
@@ -1835,6 +1836,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="bfld"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
             <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
             <div class="help" data-i18n="f_stall_max_h_phone"></div></div>
+          <div class="bfld" id="scamShopOff" hidden><div class="help" data-i18n="f_shop_no_scam"></div></div>
         </div>
 
         <div class="bcard">
@@ -10062,6 +10064,7 @@ const curDefaultPrompt = () => (S && S.default_prompts && S.default_prompts[pick
 const curDefaultTemplate = () => (S && S.default_prompt_templates && S.default_prompt_templates[pickedStyle()]) || (S && S.default_prompt_template) || curDefaultPrompt();
 
 function curValue(el) {
+  if (el.dataset.shopOff) return null;
   switch (el.dataset.t) {
     case "bool": return el.checked;
     case "int": { const v = parseInt(el.value, 10); return Number.isFinite(v) ? v : null; }
@@ -10259,6 +10262,18 @@ function buildMenus() {
   });
 }
 
+// Shop mode switches sales / scam protection off and keeps the saved values: they show
+// as off, cannot be pressed, and curValue leaves them out of what is saved.
+function syncShopScam(shop) {
+  for (const k of ["persona_stall_spam", "scam_review_without_keywords"]) {
+    const el = form.querySelector(`[data-k="${k}"]`);
+    if (shop) { el.dataset.shopOff = "1"; el.checked = false; }
+    else if (el.dataset.shopOff) { delete el.dataset.shopOff; el.checked = !!S[k]; }
+    el.disabled = shop;
+  }
+  $("scamShopOff").hidden = !shop;
+}
+
 function syncDynamicSettingsUi() {
   if (!S) return;
   const asMe = pickedStyle() === "persona";
@@ -10300,6 +10315,9 @@ function syncDynamicSettingsUi() {
   $("apptRemindRow").hidden = !remindShown;
   $("apptMore").hidden = !remindShown;
   ambPvSync();
+  const shop = $("shopModeOn").checked && $("tsCustomNote").hidden;
+  $("shopNoScam").hidden = !shop;
+  syncShopScam(shop);
   // The longest chat only means something while "Keep them talking" is on.
   const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;
   $("f-persona_stall_max_min").disabled = !stallOn;
@@ -10354,7 +10372,7 @@ function renderSetMenuSummaries() {
 
   // What really happens: checking every call and what follows it (keep talking, or hang up).
   const stall = !!S.persona_stall_spam, review = !!S.scam_review_without_keywords;
-  $("subScam").textContent = t(stall ? (review ? "sv_spam_check_stall" : "sv_stall_on") : (review ? "sv_spam_check_hangup" : "sv_spam_hangup"));
+  $("subScam").textContent = !$("scamShopOff").hidden ? t("off") : t(stall ? (review ? "sv_spam_check_stall" : "sv_stall_on") : (review ? "sv_spam_check_hangup" : "sv_spam_hangup"));
 
   const lvl = Number(S.talk_style_level) || 3;
   $("subStyle").textContent = t("ts_" + lvl);
