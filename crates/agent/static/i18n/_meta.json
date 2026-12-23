@@ -8690,7 +8690,7 @@
     "placeholders": []
   },
   "m_nset_all_off": {
-    "where": "the short line under that switch while it is off; priority and urgent calls still ring, chat forwarding is not affected. Keep it as short as possible. English: Calls still ring. Nothing else notifies you, not even AI questions.",
+    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. No other alerts, even AI questions.",
     "who": "the owner",
     "placeholders": []
   },

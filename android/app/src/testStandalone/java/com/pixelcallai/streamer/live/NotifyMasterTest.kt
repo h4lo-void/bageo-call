@@ -95,6 +95,8 @@ class NotifyMasterTest {
             inCall = true, dailySound = true,
         )
         assertEquals(LiveAlert.NONE, live)
+        // An AI call leaves only the service's own plain notice.
+        assertTrue(NotifyRules.hideAiLiveNotice(true, NotifySettingsStore.effective(kv, NotifyEvent.AI_LIVE).on))
         assertFalse(
             NotifyRules.scamAlertInCall(
                 "scam", released = false, callActive = true, ownerHandling = false,

@@ -1660,7 +1660,7 @@
     "m_ai_warn_desc": "Eingeschaltet, kann aber noch nicht antworten.",
     "m_nset_off": "Bageo-Benachrichtigungen sind auf dem Handy aus, die Einstellungen unten wirken nicht.",
     "m_nset_all": "Alle Handy-Benachrichtigungen",
-    "m_nset_all_off": "Anrufe klingeln weiter. Sonst nichts, auch keine KI-Fragen.",
+    "m_nset_all_off": "Anrufe klingeln, Telegram bleibt. Sonst nichts, auch keine KI-Fragen.",
     "m_nset_blocked": "Ohne Wirkung",
     "bk_exp_has": "Die Datei enthält: {list}.",
     "bk_exp_plain": "Ohne Passwort kann jeder die Datei lesen, der sie hat.",

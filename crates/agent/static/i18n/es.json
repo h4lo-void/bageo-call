@@ -1660,7 +1660,7 @@
     "m_ai_warn_desc": "Activado, pero aún no puede contestar.",
     "m_nset_off": "Bageo tiene las notificaciones desactivadas en el móvil; los ajustes de abajo no tendrán efecto.",
     "m_nset_all": "Todas las notificaciones del móvil",
-    "m_nset_all_off": "Las llamadas suenan. Nada más avisa, ni las preguntas de la IA.",
+    "m_nset_all_off": "Las llamadas suenan y Telegram sigue igual. Nada más avisa, ni la IA.",
     "m_nset_blocked": "Sin efecto",
     "bk_exp_has": "El archivo incluirá: {list}.",
     "bk_exp_plain": "Sin contraseña, cualquiera que tenga el archivo puede leerlo.",

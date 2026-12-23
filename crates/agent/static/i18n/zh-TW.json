@@ -1660,7 +1660,7 @@
     "m_ai_warn_desc": "已開啟，但還不能接聽。",
     "m_nset_off": "手機已關閉 Bageo 通知，以下設定不會生效。",
     "m_nset_all": "所有手機通知",
-    "m_nset_all_off": "電話照樣會響，其他都不通知，AI 有事問你也不會。",
+    "m_nset_all_off": "電話照響、Telegram 照舊，AI 提問等其他都不通知。",
     "m_nset_blocked": "不會生效",
     "bk_exp_has": "檔案會包含：{list}。",
     "bk_exp_plain": "沒加密的話，拿到這個檔案的人都能讀取內容。",

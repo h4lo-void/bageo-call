@@ -548,16 +548,12 @@ object NotifyPolicy {
         return NotifySettingsStore.effective(migratedKv(ctx), e).on
     }
 
-    /**
-     * True when the event is switched on in Bageo and neither app notifications nor its system channel are blocked.
-     * [ignoreAll]: by the event's own switch alone (the notice of a call in progress stays, quiet).
-     */
-    fun isDeliverable(ctx: Context, e: NotifyEvent, ignoreAll: Boolean = false): Boolean {
+    /** True when the event is switched on in Bageo and neither app notifications nor its system channel are blocked. */
+    fun isDeliverable(ctx: Context, e: NotifyEvent): Boolean {
         if (!BuildConfig.STANDALONE) return true
         if (!areAppNotificationsEnabled(ctx)) return false
-        val kv = migratedKv(ctx)
-        val s = NotifySettingsStore.event(kv, e)
-        if (!(if (ignoreAll) s else NotifySettingsStore.effective(kv, e)).on) return false
+        val s = NotifySettingsStore.effective(migratedKv(ctx), e)
+        if (!s.on) return false
         return !channelDiag(ctx, e, s).blocked
     }
 

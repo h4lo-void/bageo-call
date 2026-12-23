@@ -1660,7 +1660,7 @@
     "m_ai_warn_desc": "Activé, mais ne peut pas encore répondre.",
     "m_nset_off": "Les notifications de Bageo sont désactivées sur le téléphone : les réglages ci-dessous n'auront aucun effet.",
     "m_nset_all": "Toutes les notifications du téléphone",
-    "m_nset_all_off": "Les appels sonnent. Rien d'autre, pas même les questions de l'IA.",
+    "m_nset_all_off": "Les appels sonnent, Telegram ne change pas. Aucune autre alerte, même de l'IA.",
     "m_nset_blocked": "Sans effet",
     "bk_exp_has": "Le fichier contiendra : {list}.",
     "bk_exp_plain": "Sans mot de passe, toute personne ayant ce fichier peut le lire.",

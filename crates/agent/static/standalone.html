@@ -860,7 +860,6 @@ dialog.acts form{padding:8px 0 0}
 .nset-main small.bad{color:var(--red)}
 .nset-item[data-enabled="false"] .nset-main b{color:var(--muted)}
 .nset-sw{flex:none;display:flex;align-items:center;justify-content:center;min-width:48px;margin-block:12px;padding-inline:16px;border-inline-start:1px solid var(--line);cursor:pointer}
-.nset-gone{display:none!important}
 #nsetRoot .gl{font-size:14px;font-weight:500;color:var(--accent);margin-block:24px 4px}
 #nsetRoot .list.bgroup{background:transparent;border:0;box-shadow:none;border-radius:0}
 .nset-warn{margin-block:12px 0}
@@ -1826,7 +1825,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="list bgroup" id="nsetOtherList"></div>
         </div>
 
-        <div class="beer" id="nsetPersistBox">
+        <div class="beer">
           <div class="bcard">
             <label class="bsw" id="nsetPersistWrap" hidden><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <label class="bsw" id="mpSummaryRow" hidden><span><b data-i18n="m_summary_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpSummaryNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
@@ -2500,6 +2499,8 @@ function applyNotifOff() {
   const ids = ["nsetAllOn", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
+  // These only shape phone notifications: idle while all of them are off.
+  for (const id of ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn"]) { const el = $(id); if (el) el.disabled = off || allOff; }
   document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main, #nsetErrandList .nset-main").forEach((b) => { b.disabled = off || b.dataset.muted === "1"; });
   document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input, #nsetErrandList .nset-sw input").forEach((b) => { b.disabled = off || b.dataset.muted === "1"; });
 }
@@ -11587,7 +11588,7 @@ window.__bageoHandleBack = function () {
   function rowStatus(cfg, evKey) {
     if (nsetOff()) return { text: t("m_nset_blocked"), bad: true };
     if (!cfg || !cfg.on) return { text: t("off"), bad: false };
-    if (evKey && silenced(evKey)) return { text: t("m_nset_blocked"), bad: true };
+    if (evKey && silenced(evKey)) return { text: t("m_nset_blocked"), bad: false };
     if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_sys_off"), bad: true };
     const st = STYLES.includes(cfg.style) ? cfg.style : "tray";
     const eff = cfg.effective_style;
@@ -11614,7 +11615,7 @@ window.__bageoHandleBack = function () {
     const sw = h("span", { class: "switch icon" });
     sw.innerHTML = '<input type="checkbox" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span>';
     const input = sw.firstChild;
-    input.checked = !!cfg.on && !muted;
+    input.checked = !!cfg.on;
     input.disabled = nsetOff() || muted;
     input.dataset.ev = evKey;
     input.dataset.part = "sw";
@@ -11637,7 +11638,7 @@ window.__bageoHandleBack = function () {
   // What keeps the notifications from reaching the person, in the order it matters; null when nothing does.
   function diagnose() {
     if (nsetOff()) return null;
-    const act = Object.entries(nset.events).filter(([, e]) => e && e.on);
+    const act = Object.entries(nset.events).filter(([k, e]) => e && e.on && !silenced(k));
     const blocked = act.find(([, e]) => e.channel_blocked);
     if (blocked) {
       const ev = blocked[0];
@@ -11658,7 +11659,7 @@ window.__bageoHandleBack = function () {
         go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); },
       };
     }
-    if (Number(nset.sdk_int) >= 36 && nset.events.ai_live && nset.events.ai_live.on && !nset.can_promote) {
+    if (Number(nset.sdk_int) >= 36 && nset.events.ai_live && nset.events.ai_live.on && !silenced("ai_live") && !nset.can_promote) {
       return {
         title: t("m_nset_perm_promo_t"),
         desc: t("m_nset_perm_promo_d"),
@@ -11728,13 +11729,9 @@ window.__bageoHandleBack = function () {
     const keepIn = was && was.dataset.ev ? was.closest(".bgroup") : null;
     const keep = keepIn && keepIn.id ? { box: keepIn.id, ev: was.dataset.ev, part: was.dataset.part } : null;
     renderPermBanner();
-    // All phone notifications off: only the switch stays; chat forwarding and languages are not part of it.
     const allOff = nset.all_on === false;
     $("nsetAllOn").checked = !allOff;
     $("nsetAllOffNote").hidden = !allOff;
-    for (const id of ["nsetRoot", "nsetPersistBox", "nsetSys", "nsetAdvPhone"]) {
-      $(id).classList.toggle("nset-gone", allOff);
-    }
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     fillList("nsetCallsTop", URGENT_EVENTS);
     fillList("nsetCallsRest", IN_CALL_EVENTS);

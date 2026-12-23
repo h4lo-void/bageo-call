@@ -3639,8 +3639,7 @@ class CallAudioService : Service() {
                 .build()
         }
         val inAiCall = callActive && !ownerHandlingCallFlag
-        // With all phone notifications off the call's notice stays, quiet: it takes over and hangs up.
-        if (NotifyRules.hideAiLiveNotice(inAiCall, NotifyPolicy.isDeliverable(this, NotifyEvent.AI_LIVE, ignoreAll = true))) {
+        if (NotifyRules.hideAiLiveNotice(inAiCall, NotifyPolicy.isDeliverable(this, NotifyEvent.AI_LIVE))) {
             // "AI on call" off: the service's own silent notice, no caller, no call style, no alert.
             postedGap = AnswerReadiness.Gap.NONE
             return NotificationCompat.Builder(this, channelId)
