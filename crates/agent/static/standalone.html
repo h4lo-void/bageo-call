@@ -883,7 +883,7 @@ dialog.acts form{padding:8px 0 0}
 .nset-warn{margin-block:12px 0}
 .nset-test{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:16px}
 .nset-test .help{flex:1 1 12em;min-width:0;margin:0;overflow-wrap:anywhere}
-.nset-sys{margin-top:8px}
+.nset-sys{margin-top:8px;max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
 dialog .nset-sys{display:flex;margin-top:12px}
 .nset-adv{margin-top:20px}
 .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
@@ -1850,7 +1850,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       <!-- Subpage: bookings and the calendar -->
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
         <div class="banner warn" id="nsetOffBanner2" hidden role="alert">
-          <span class="grow"><b data-i18n="m_nset_off"></b></span>
+          <span class="grow"><b data-i18n="m_nset_all_off"></b></span>
           <span class="banner-acts"><button type="button" class="link" id="nsetOffGo2" data-i18n="m_nset_open_set"></button></span>
         </div>
 
@@ -2017,6 +2017,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
           </div>
         </div>
+        <div class="beer" id="nsetAllBox" hidden>
+          <div class="bcard">
+            <label class="bsw"><span><b data-i18n="m_nset_all"></b><small id="nsetAllOffNote" data-i18n="m_nset_all_off" hidden></small></span><span class="switch icon"><input type="checkbox" id="nsetAllOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          </div>
+        </div>
         <div id="nsetRoot" class="beer" hidden>
           <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
@@ -2169,6 +2174,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 
         <div class="beer" id="nsetErrandBox" hidden>
           <h3 class="gl" data-i18n="m_sg_notify"></h3>
+          <div class="banner warn" id="nsetOffBanner3" hidden role="alert">
+            <span class="grow"><b data-i18n="m_nset_all_off"></b></span>
+            <span class="banner-acts"><button type="button" class="link" id="nsetOffGo3" data-i18n="m_nset_open_set"></button></span>
+          </div>
           <div class="list bgroup" id="nsetErrandList"></div>
         </div>
       </div>
@@ -2778,14 +2787,16 @@ function applyNotifOff() {
   const off = notifBlocked() || (typeof window.__nsetOff === "function" && window.__nsetOff());
   const banner = $("nsetOffBanner");
   if (banner) banner.hidden = !off;
-  // The bookings page has nothing to do with notifications: its old banner stays out of sight.
-  const banner2 = $("nsetOffBanner2");
-  if (banner2) banner2.hidden = true;
-  const ids = ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetLiveTr",
+  // Bookings and errands say so when all phone notifications are off; their button leads to that switch.
+  const allOff = typeof window.__nsetAllOff === "function" && window.__nsetAllOff();
+  for (const id of ["nsetOffBanner2", "nsetOffBanner3"]) { const el = $(id); if (el) el.hidden = !allOff; }
+  const ids = ["nsetAllOn", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetLiveTr",
     "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
   for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
-  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main, #nsetErrandList .nset-main").forEach((b) => { b.disabled = off; });
-  document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input, #nsetErrandList .nset-sw input").forEach((b) => { b.disabled = off; });
+  // These only shape phone notifications: idle while all of them are off.
+  for (const id of ["mpSummaryNotif", "mpPersistNotif", "nsetRingOn"]) { const el = $(id); if (el) el.disabled = off || allOff; }
+  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-main, #nsetCallsRest .nset-main, #nsetOtherList .nset-main, #nsetErrandList .nset-main").forEach((b) => { b.disabled = off || b.dataset.muted === "1"; });
+  document.querySelectorAll("#nsetCallsTop .nset-sw input, #nsetCallsRest .nset-sw input, #nsetOtherList .nset-sw input, #nsetErrandList .nset-sw input").forEach((b) => { b.disabled = off || b.dataset.muted === "1"; });
 }
 
 window.__onBageoNativeState = function (st) {
@@ -12824,6 +12835,7 @@ window.__bageoHandleBack = function () {
 
   let nset = {
     events: {},
+    all_on: true,
     live_translate: "auto",
     ring_preview_on: false,
     can_overlay: true,
@@ -12861,14 +12873,19 @@ window.__bageoHandleBack = function () {
     return notifBlocked() || (hasNotifyBridge() && nset.notif_enabled === false);
   }
   window.__nsetOff = () => hasNotifyBridge() && nset.notif_enabled === false;
+  window.__nsetAllOff = () => hasNotifyBridge() && nset.all_on === false;
+  // All phone notifications off: this moment does not notify (priority and urgent calls still ring).
+  const silenced = (ev) => nset.all_on === false && ev !== "important_call" && ev !== "urgent";
 
   function nsetLoad() {
     const root = $("nsetRoot");
     if (!root) return;
     const supported = hasNotifyBridge();
     root.hidden = !supported;
+    $("nsetAllBox").hidden = !supported;
     $("nsetAdvPhone").hidden = !supported;
     $("nsetErrandBox").hidden = !supported;
+    $("nsetOffGo2").onclick = $("nsetOffGo3").onclick = () => { haptic("tap"); showTab("settings", "notify"); };
     $("nsetPersistWrap").hidden = !supported;
     // "Phone alerts" had its own switch for the summary notification: the same setting as
     // the "Call summary" row here, so only this one is shown.
@@ -12915,9 +12932,10 @@ window.__bageoHandleBack = function () {
   }
 
   // The row's grey line: what really happens now, in a few words ("Banner · Sound").
-  function rowStatus(cfg) {
+  function rowStatus(cfg, evKey) {
     if (nsetOff()) return { text: t("m_nset_blocked"), bad: true };
     if (!cfg || !cfg.on) return { text: t("off"), bad: false };
+    if (evKey && silenced(evKey)) return { text: t("m_nset_blocked"), bad: false };
     if (cfg.channel_blocked || cfg.effective_style === "off") return { text: t("m_nset_sys_off"), bad: true };
     const st = STYLES.includes(cfg.style) ? cfg.style : "tray";
     const eff = cfg.effective_style;
@@ -12939,21 +12957,24 @@ window.__bageoHandleBack = function () {
   function makeEventRow(evKey) {
     const cfg = nset.events[evKey];
     const name = t("m_nset_evt_" + evKey);
-    const status = rowStatus(cfg);
+    const status = rowStatus(cfg, evKey);
+    const muted = silenced(evKey);
     const sw = h("span", { class: "switch icon" });
     sw.innerHTML = '<input type="checkbox" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span>';
     const input = sw.firstChild;
     input.checked = !!cfg.on;
-    input.disabled = nsetOff();
+    input.disabled = nsetOff() || muted;
     input.dataset.ev = evKey;
     input.dataset.part = "sw";
+    if (muted) input.dataset.muted = "1";
     input.setAttribute("aria-label", name);
     input.addEventListener("change", (e) => nsetWrite(evKey, "on", e.target.checked ? "true" : "false"));
-    return h("div", { class: "nset-item", "data-enabled": String(!!cfg.on) },
+    return h("div", { class: "nset-item", "data-enabled": String(!!cfg.on && !muted) },
       h("button", {
         type: "button",
+        disabled: muted || null,
         class: "nset-main",
-        dataset: { ev: evKey, part: "main" },
+        dataset: muted ? { ev: evKey, part: "main", muted: "1" } : { ev: evKey, part: "main" },
         onclick: () => openEventDlg(evKey),
       },
         h("b", { text: name }),
@@ -12964,7 +12985,7 @@ window.__bageoHandleBack = function () {
   // What keeps the notifications from reaching the person, in the order it matters; null when nothing does.
   function diagnose() {
     if (nsetOff()) return null;
-    const act = Object.entries(nset.events).filter(([, e]) => e && e.on);
+    const act = Object.entries(nset.events).filter(([k, e]) => e && e.on && !silenced(k));
     const blocked = act.find(([, e]) => e.channel_blocked);
     if (blocked) {
       const ev = blocked[0];
@@ -12985,7 +13006,7 @@ window.__bageoHandleBack = function () {
         go: () => { const f = liveFn("openOverlaySettings"); if (f) f(); },
       };
     }
-    if (Number(nset.sdk_int) >= 36 && nset.events.ai_live && nset.events.ai_live.on && !nset.can_promote) {
+    if (Number(nset.sdk_int) >= 36 && nset.events.ai_live && nset.events.ai_live.on && !silenced("ai_live") && !nset.can_promote) {
       return {
         title: t("m_nset_perm_promo_t"),
         desc: t("m_nset_perm_promo_d"),
@@ -13055,6 +13076,9 @@ window.__bageoHandleBack = function () {
     const keepIn = was && was.dataset.ev ? was.closest(".bgroup") : null;
     const keep = keepIn && keepIn.id ? { box: keepIn.id, ev: was.dataset.ev, part: was.dataset.part } : null;
     renderPermBanner();
+    const allOff = nset.all_on === false;
+    $("nsetAllOn").checked = !allOff;
+    $("nsetAllOffNote").hidden = !allOff;
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     fillList("nsetCallsTop", URGENT_EVENTS);
     fillList("nsetCallsRest", IN_CALL_EVENTS);
@@ -13074,6 +13098,7 @@ window.__bageoHandleBack = function () {
   window.__nsetSummary = function () {
     if (!hasNotifyBridge()) return "";
     if (nsetOff()) return t("m_nset_sv_perm_off");
+    if (nset.all_on === false) return t("off");
     const n = ALL_EVENTS.filter((k) => nset.events[k] && nset.events[k].on).length;
     if (n === 0) return t("off");
     return n === ALL_EVENTS.length ? t("on") : t("m_nset_sv_count", { n });
@@ -13153,7 +13178,6 @@ window.__bageoHandleBack = function () {
   // The sound itself and the rest Android keeps for every app: its own notification settings.
   $("nsetSys").addEventListener("click", openNotifSettings);
   $("nsetOffGo").addEventListener("click", openNotifSettings);
-  $("nsetOffGo2").addEventListener("click", openNotifSettings);
   window.__nsetRefresh = () => { if (hasNotifyBridge()) nsetRender(); };
   $("nsetDlgSys").addEventListener("click", openNotifSettings);
 
@@ -13204,6 +13228,9 @@ window.__bageoHandleBack = function () {
     $("nsetPermBanner").hidden = true;
   });
 
+  $("nsetAllOn").addEventListener("change", (e) => {
+    nsetWrite("all", "on", e.target.checked ? "true" : "false");
+  });
   $("nsetRingOn").addEventListener("change", (e) => {
     nsetWrite("ring_preview", "on", e.target.checked ? "true" : "false");
   });

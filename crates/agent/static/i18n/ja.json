@@ -1663,6 +1663,8 @@
     "m_nset_silent": "サイレント",
     "m_ai_warn_desc": "オンですが、まだ応答できません。",
     "m_nset_off": "端末で Bageo の通知がオフです。以下の設定は反映されません。",
+    "m_nset_all": "端末のすべての通知",
+    "m_nset_all_off": "電話は鳴り、Telegram はそのまま。AI の質問などほかは通知しません。",
     "m_nset_blocked": "反映されません",
     "bk_exp_has": "ファイルの内容：{list}。",
     "bk_exp_plain": "パスワードなしだと、このファイルを持つ人は誰でも中身を読めます。",

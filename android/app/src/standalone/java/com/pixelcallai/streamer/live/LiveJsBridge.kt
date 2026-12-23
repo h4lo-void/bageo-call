@@ -21,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.CallAudioService
+import com.pixelcallai.streamer.EmergencyPause
 import com.pixelcallai.streamer.OwnerCallActivity
 import com.pixelcallai.streamer.OwnerRing
 import org.json.JSONObject
@@ -174,8 +175,16 @@ class LiveJsBridge(
     }
 
     @JavascriptInterface
-    fun setNotifySetting(event: String, field: String, value: String): Boolean =
-        NotifyPolicy.set(appCtx, event.trim(), field.trim(), value)
+    fun setNotifySetting(event: String, field: String, value: String): Boolean {
+        val ok = NotifyPolicy.set(appCtx, event.trim(), field.trim(), value)
+        // What is already on screen follows the master switch at once.
+        if (ok && event.trim() == "all") {
+            CallAudioService.refreshNotification(appCtx)
+            EmergencyPause.showNotice(appCtx)
+            LiveCallHub.refresh()
+        }
+        return ok
+    }
 
     /** Android's own settings of one event's channel (its sound, pop-up, lock screen). */
     @JavascriptInterface
@@ -510,7 +519,7 @@ internal object NotifySettingsCodec {
             val ch = diag.channels[ev] ?: ChannelDiag("", blocked = false, popBlocked = false, soundOff = false)
             val effective = NotifyRules.effectiveStyle(
                 eventKey = key,
-                s = s,
+                s = if (settings.allOn || NotifySettingsStore.stillRings(ev)) s else s.copy(on = false),
                 notifEnabled = diag.notifEnabled,
                 channelBlocked = ch.blocked,
                 channelPopBlocked = ch.popBlocked,
@@ -539,6 +548,7 @@ internal object NotifySettingsCodec {
             "events" to LiveJson.Obj(eventsMap),
             "live_translate" to LiveJson.Str(settings.liveTranslate),
             "ring_preview_on" to LiveJson.Bool(settings.ringPreviewOn),
+            "all_on" to LiveJson.Bool(settings.allOn),
             "can_overlay" to LiveJson.Bool(canOverlay),
             "can_promote" to LiveJson.Bool(canPromote),
             "can_full_screen_intent" to LiveJson.Bool(canFullScreenIntent),

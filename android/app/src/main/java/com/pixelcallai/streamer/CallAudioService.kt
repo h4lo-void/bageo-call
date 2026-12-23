@@ -3272,6 +3272,7 @@ class CallAudioService : Service() {
     }
 
     private fun postUplinkMissing() {
+        if (!NotifyPolicy.allOn(this)) return
         val nm = getSystemService(NotificationManager::class.java)
         val lc = Prefs.localized(this)
         val channelId = NotifyPolicy.legacyChannel(
@@ -3799,7 +3800,7 @@ class CallAudioService : Service() {
             enabled -> standaloneString("sa_call_idle_text", "AI answers your calls first")
             else -> lc.getString(R.string.notification_text_normal)
         }
-        val persistentIdle = Prefs.isStandalonePersistentNotif(this)
+        val persistentIdle = Prefs.isStandalonePersistentNotif(this) && NotifyPolicy.allOn(this)
         // The call this notice is about: its buttons act on that call only.
         val noticeInstance = if (live) currentCallInstanceForTelephony() else NO_CALL_INSTANCE
         // The AI's call as the live preview sees it: newest line, verdict, "tell the AI".

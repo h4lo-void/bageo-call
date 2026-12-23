@@ -338,6 +338,7 @@ object LiveCallHub {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val want = s != null && s.phase == LivePhase.RINGING &&
             (replayPreview || previewRing(ctx) != null) &&
+            NotifyPolicy.allOn(ctx) &&
             !isSurfaceShown(SurfaceKind.WEB) &&
             !isSurfaceShown(SurfaceKind.PREVIEW)
         if (!want) {

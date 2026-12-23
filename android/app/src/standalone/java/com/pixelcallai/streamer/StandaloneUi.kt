@@ -940,7 +940,7 @@ class StandaloneUi(private val activity: Activity) {
         val prefs = JSONObject()
             .put("daily_sound", Prefs.isStandaloneDailySound(activity))
             .put("persistent_notif", Prefs.isStandalonePersistentNotif(activity))
-            .put("summary_notif", NotifyPolicy.isOn(activity, NotifyEvent.SUMMARY))
+            .put("summary_notif", NotifyPolicy.settings(activity).events[NotifyEvent.SUMMARY]?.on != false)
             .put("dnd_auto", Prefs.isStandaloneDndAutoAi(activity))
             .put("dnd_any", Prefs.isStandaloneDndAnyMode(activity))
             .put("whitelist_action", Prefs.standaloneWhitelistAction(activity))

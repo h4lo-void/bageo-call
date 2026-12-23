@@ -145,7 +145,7 @@ object EmergencyPause {
         } catch (_: Exception) {
             null
         }
-        if (ends == null) {
+        if (ends == null || !NotifyPolicy.allOn(ctx)) {
             cancelNotice(ctx)
             return
         }
