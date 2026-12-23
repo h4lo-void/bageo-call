@@ -1836,6 +1836,7 @@
     "f_appt_notice": "Antelación mínima",
     "f_appt_hold": "Reservar durante",
     "f_appt_horizon": "Hasta cuántos días",
+    "f_appt_caller_changes": "Pueden llamar para cancelar o cambiar",
     "f_appt_calendars": "Calendarios",
     "f_appt_cal_write": "Guardar las citas en",
     "f_appt_cal_watch": "Calendarios que se miran",

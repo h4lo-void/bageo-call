@@ -1836,6 +1836,7 @@
     "f_appt_notice": "最快多久後可以約",
     "f_appt_hold": "沒回覆時保留多久",
     "f_appt_horizon": "最多約到幾天後",
+    "f_appt_caller_changes": "對方可以打來取消或改時間",
     "f_appt_calendars": "行事曆",
     "f_appt_cal_write": "寫進哪個行事曆",
     "f_appt_cal_watch": "要看哪些行事曆",

@@ -9552,6 +9552,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_appt_caller_changes": {
+    "where": "a label or sentence in the console. English: Callers can cancel or change",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_appt_calendars": {
     "where": "a label or sentence in the console. English: Calendars",
     "who": "the owner",

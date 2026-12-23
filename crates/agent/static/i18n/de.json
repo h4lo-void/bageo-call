@@ -1836,6 +1836,7 @@
     "f_appt_notice": "Frühestens in",
     "f_appt_hold": "Vormerkung gilt",
     "f_appt_horizon": "Höchstens im Voraus",
+    "f_appt_caller_changes": "Anrufer dürfen absagen oder verschieben",
     "f_appt_calendars": "Kalender",
     "f_appt_cal_write": "Termine eintragen in",
     "f_appt_cal_watch": "Diese prüfen",
