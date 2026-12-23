@@ -2243,6 +2243,15 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
     }
 }
 
+/// [`with_appointment_tools`] with what this call's appointments declare: a call
+/// that looks at the phone's calendar has its own ([`crate::appointments::ApptSession::declarations`]).
+fn with_call_tools(setup: &mut Value, appt: Option<&crate::appointments::ApptSession>, non_blocking: bool, explicit_blocking: bool) {
+    with_appointment_tools(setup, appt.is_some(), non_blocking, explicit_blocking);
+    if let (Some(a), Some(tools)) = (appt, setup.pointer_mut("/setup/tools")) {
+        *tools = a.declarations(non_blocking, explicit_blocking);
+    }
+}
+
 /// An errand's ask_owner and check_proposal tools replace the inbound tools.
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
@@ -2277,7 +2286,7 @@ fn release_rotation(
         return (None, false);
     }
     let mut s = setup_with_system_prompt(setup, &call_system_prompt(base_prompt, appt, now, appt_block_sent));
-    with_appointment_tools(&mut s, appt.is_some(), non_blocking, explicit_blocking);
+    with_call_tools(&mut s, appt, non_blocking, explicit_blocking);
     (Some(s), true)
 }
 
@@ -4630,6 +4639,8 @@ struct ToolDone {
     /// propose_appointment called after the model had started speaking its
     /// reply: where the call stood ([`RepeatGuard`]).
     after_speech: Option<CallTurn>,
+    /// Answered from the phone's calendar.
+    calendar: bool,
 }
 
 /// International call (persona mode, the carrier's warning expected): what the
@@ -6222,7 +6233,7 @@ pub async fn run_session(
         if let Some(level) = thinking {
             tools::set_thinking(&mut setup, Some(level));
         }
-        with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
+        with_call_tools(&mut setup, appt.as_ref(), non_blocking, explicit_blocking);
         if end_call {
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
@@ -7088,6 +7099,15 @@ pub async fn run_session(
     // The question of each errand ask_owner call, by call.
     let mut ask_questions: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    // Appointments: set once the model drops a call (what it has not written to
+    // the calendar by then is not written), and what was done by calls whose
+    // answer the model never got: told in the first pause.
+    let mut tool_dropped: std::collections::HashMap<String, Arc<AtomicBool>> = std::collections::HashMap::new();
+    let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
+    let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
+    // Bookings the model knows of: their start, and the audio delivered when it
+    // was told (the caller hears of one in what plays after that).
+    let mut appt_told: Vec<(String, u64)> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
     let mut tool_answer_at: Option<tokio::time::Instant> = None;
@@ -7140,7 +7160,8 @@ pub async fn run_session(
     // Ordinary calls: what the second look says the call is about (scenario),
     // its one short cue owed for the pause after the AI's turn.
     let mut scenario_router =
-        crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), scope_region, appt.is_some());
+        crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), scope_region, appt.is_some())
+            .with_calendar(appt.as_ref().is_some_and(|a| a.looks_at_calendar()));
     // Appointments: the call's prompt has their short part; the whole one goes in
     // as a note in the pause after the AI's turn once the caller talks times.
     let mut appt_block_due = false;
@@ -8927,6 +8948,45 @@ pub async fn run_session(
                 }
             }
         }
+        if let Some(a) = appt.as_ref().filter(|_| !appt_told.is_empty()) {
+            note_appt_told(a, &mut appt_told, &delivered_bytes, &play_head, phone_sr);
+        }
+        // An appointment was set, kept or taken off while the caller spoke over
+        // the call's answer: the AI hears of it in the first pause, as it does
+        // of an owner's late answer, and tells the caller.
+        if !stall_on
+            && !model_turn_pending
+            && crate::owner_note::may_send(owner_pause)
+            && appt_late_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            if let Some(late) = appt_late.front() {
+                let payload = in_spoken_language(crate::prompts::client_turn(&late.text), Some(call_language.spoken()));
+                match send_text_before_deadline(
+                    &mut sink,
+                    payload,
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini appointment late answer send",
+                )
+                .await
+                {
+                    Ok(()) => {
+                        appt_late_retry_at = None;
+                        if let Some(start) = appt_late.pop_front().and_then(|l| l.booked) {
+                            appt_told.push((start, delivered_bytes.load(Ordering::Relaxed) + play_head.queued()));
+                        }
+                        model_turn_pending = true;
+                        reply_clock.disarm();
+                        repeat_guard.clear();
+                        last_activity_at = tokio::time::Instant::now();
+                        info!("Gemini Live appointment answer sent as a note serial={serial}");
+                    }
+                    Err(e) => {
+                        appt_late_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                        warn!("Gemini Live appointment late answer send failed serial={serial}: {e:#}");
+                    }
+                }
+            }
+        }
         // An errand put through to a queue after the other side had talked
         // with the AI: the person who comes on gets the matter again, not the
         // opening (ERRAND_QUEUE_RESTATE_NOTE). Context only, between the AI's turns.
@@ -9412,6 +9472,7 @@ pub async fn run_session(
                                                     response,
                                                     blocking,
                                                     after_speech: None,
+                                                    calendar: false,
                                                 }));
                                             }));
                                             continue;
@@ -9438,7 +9499,7 @@ pub async fn run_session(
                                             .await;
                                             continue;
                                         };
-                                        let blocking = crate::appointments::is_blocking(&call.name, non_blocking);
+                                        let blocking = a.waits_for(&call.name, non_blocking);
                                         // Called after the model began its reply (see RepeatGuard).
                                         let after_speech = (call.name == crate::appointments::PROPOSE
                                             && spoke_since_caller(
@@ -9464,9 +9525,11 @@ pub async fn run_session(
                                         }
                                         let tx = tool_tx.clone();
                                         let gen = live_gen;
+                                        let dropped = Arc::new(AtomicBool::new(false));
+                                        tool_dropped.insert(key.clone(), dropped.clone());
                                         tool_tasks.retain(|h| !h.is_finished());
                                         tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
-                                            let response = a.run_tool(&call).await;
+                                            let response = a.run_tool_unless(&call, &dropped).await;
                                             #[cfg(test)]
                                             replay_tests::hold_tool_answer().await;
                                             let _ = tx.send(ToolEvent::Done(ToolDone {
@@ -9477,11 +9540,15 @@ pub async fn run_session(
                                                 response,
                                                 blocking,
                                                 after_speech,
+                                                calendar: a.looks_at_calendar(),
                                             }));
                                         }));
                                     }
                                 }
                                 for id in crate::appointments::parse_tool_cancellation(&v) {
+                                    if let Some(dropped) = tool_dropped.get(&id) {
+                                        dropped.store(true, Ordering::SeqCst);
+                                    }
                                     let dropped_open = tool_open.remove(&id) || tool_bg.remove(&id);
                                     if dropped_open {
                                         info!(
@@ -11196,6 +11263,7 @@ pub async fn run_session(
                                         appt_block_sent: &mut appt_block_sent,
                                         call_language: &mut call_language,
                                         lang_notes: &mut lang_notes,
+                                        calendar: appt.as_ref().is_some_and(|a| a.looks_at_calendar()),
                                         wait_notes: &mut wait_notes,
                                         ask_not_sent_notes: &mut ask_not_sent_notes,
                                         errand_ai_opened: &mut errand_ai_opened,
@@ -11343,6 +11411,7 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                tool_dropped.remove(&done.key);
                 // A question that never reached the owner is settled now (its answer
                 // tells the model what to do instead). One that did is not in the gate.
                 // An offer's question is the owner's question too (check_proposal).
@@ -11415,19 +11484,24 @@ pub async fn run_session(
                         "Gemini Live function answer dropped serial={serial} name={} id={} (cancelled or older session)",
                         done.name, done.key
                     );
+                    appt_late.extend(appt.as_ref().and_then(|a| a.late_answer(&done.response)));
                     continue;
                 }
                 let now = tokio::time::Instant::now();
                 // propose_appointment: silent only when the model spoke before calling it.
                 let spoke_first = done.after_speech.is_some();
-                let silent = !owner_ask
-                    && crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first) == Some("SILENT");
+                let scheduling = if done.calendar {
+                    crate::appointments::calendar_answer_scheduling(&done.name, &done.response)
+                } else {
+                    crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first)
+                };
+                let silent = !owner_ask && scheduling == Some("SILENT");
                 let msg = if done.name == crate::errands::ASK_OWNER {
                     crate::errands::ask_response(&done.id, done.response.clone(), done.blocking)
                 } else if done.name == crate::errands::CHECK_PROPOSAL {
                     crate::errands::check_proposal_answer(&done.id, done.response.clone())
                 } else {
-                    crate::appointments::tool_response(&done.id, &done.name, done.response.clone(), done.blocking, spoke_first)
+                    tools::function_response(&done.id, &done.name, done.response.clone(), scheduling)
                 };
                 match send_text_before_deadline(
                     &mut sink,
@@ -11440,6 +11514,9 @@ pub async fn run_session(
                     Ok(()) => {
                         if asked {
                             ask_answer_in = Some(tokio::time::Instant::now());
+                        }
+                        if let Some(start) = crate::appointments::booked_start(&done.response).filter(|_| done.calendar) {
+                            appt_told.push((start, delivered_bytes.load(Ordering::Relaxed) + play_head.queued()));
                         }
                         info!(
                             "Gemini Live toolResponse serial={serial} name={} id={} blocking={} response={}",
@@ -11469,7 +11546,7 @@ pub async fn run_session(
                     tool_answer_at = Some(now);
                     tool_answer_chunks = audio_chunks_out;
                 }
-                if done.name == crate::appointments::PROPOSE && !appt_block_sent {
+                if (done.name == crate::appointments::PROPOSE || done.calendar) && !appt_block_sent {
                     if let Some(a) = appt.as_ref() {
                         appt_block_sent = true;
                         let note = a.prompt_note(chrono::Local::now());
@@ -12188,6 +12265,9 @@ pub async fn run_session(
             in_tx_window: &in_tx_window,
             errand: errand.as_ref(),
             tool_tasks,
+            appt: appt.as_ref(),
+            appt_told: &mut appt_told,
+            delivered_bytes: &delivered_bytes,
             reply_clock: &reply_clock,
             audio_chunks_out,
             audio_chunks_in,
@@ -12305,6 +12385,8 @@ struct TurnCompleteCtx<'a> {
     appt_block_sent: &'a mut bool,
     call_language: &'a mut crate::lang_lock::CallLanguage,
     lang_notes: &'a mut LangNoteState,
+    /// The call looks at the phone's calendar.
+    calendar: bool,
     wait_notes: &'a mut u32,
     ask_not_sent_notes: &'a mut u32,
     errand_ai_opened: &'a mut bool,
@@ -12782,7 +12864,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         *ctx.wait_notes += 1;
         match send_text_before_deadline(
             ctx.sink,
-            crate::stall_script::client_note(&crate::prompts::no_wait_note(ctx.prompt_lang)),
+            crate::stall_script::client_note(&crate::prompts::no_wait_note_with(ctx.prompt_lang, ctx.calendar)),
             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
             "gemini persona no-wait note send",
         )
@@ -13083,6 +13165,9 @@ struct SessionFinish<'a> {
     in_tx_window: &'a str,
     errand: Option<&'a Arc<crate::errands::CallHooks>>,
     tool_tasks: Vec<tokio::task::JoinHandle<()>>,
+    appt: Option<&'a crate::appointments::ApptSession>,
+    appt_told: &'a mut Vec<(String, u64)>,
+    delivered_bytes: &'a AtomicU64,
     reply_clock: &'a crate::reply_latency::ReplyClock,
     audio_chunks_out: u64,
     audio_chunks_in: u64,
@@ -13101,6 +13186,30 @@ struct SessionFinish<'a> {
     usage_prompt_tokens: u64,
     usage_response_tokens: u64,
     session_start: tokio::time::Instant,
+}
+
+/// This much of the AI's voice after it was told of a booking: the caller heard it.
+const APPT_TOLD_SECS: u64 = 1;
+
+/// The bookings of `told` the caller has heard of by now are marked so; the
+/// others stay on the list (the owner is told of those the call ends with).
+fn note_appt_told(
+    appt: &crate::appointments::ApptSession,
+    told: &mut Vec<(String, u64)>,
+    delivered: &AtomicU64,
+    play_head: &DownlinkPlayHead,
+    phone_sr: u32,
+) {
+    let second = u64::from(phone_sr.max(8_000)) * 2;
+    let on_phone = play_head.speech_left(phone_sr).as_millis() as u64 * second / 1000;
+    let heard = delivered.load(Ordering::Relaxed).saturating_sub(on_phone);
+    told.retain(|(start, from)| {
+        let done = heard >= from + second * APPT_TOLD_SECS;
+        if done {
+            appt.book.mark_told(start);
+        }
+        !done
+    });
 }
 
 async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<SessionEndReason> {
@@ -13149,6 +13258,9 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         }
     }
     let end_reason = exit.reason;
+    if let Some(a) = ctx.appt {
+        note_appt_told(a, ctx.appt_told, ctx.delivered_bytes, ctx.play_head, ctx.phone_sr);
+    }
     // The call is gone while the AI still spoke: the rest of its reply was never
     // heard. Done before anything else, so the record reads it cut.
     if end_reason == SessionEndReason::Cancelled {

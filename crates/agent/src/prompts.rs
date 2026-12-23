@@ -225,12 +225,10 @@ crate::prompt_book::prompt_texts! {
     ZH_KNOWLEDGE_BLOCK_CAL = "zh-TW/knowledge_block_cal";
     ZH_AUTO_LANGUAGE_NOTE_CAL = "zh-TW/auto_language_note_cal";
     ZH_NO_WAIT_NOTE_CAL = "zh-TW/prompts_no_wait_note_cal";
-    ZH_CALENDAR_TIME_RULE = "zh-TW/calendar_time_rule";
     EN_GUARD_PERSONA_CAL = "en/guard_persona_cal";
     EN_GUARD_ASSISTANT_CAL = "en/guard_assistant_cal";
     EN_KNOWLEDGE_BLOCK_CAL = "en/knowledge_block_cal";
     EN_NO_WAIT_NOTE_CAL = "en/prompts_no_wait_note_cal";
-    EN_CALENDAR_TIME_RULE = "en/calendar_time_rule";
     EN_SHORT_TEXT_HOLD_CAL = "en/short_text_hold_cal";
     EN_SHORT_TEXT_PERSONA_CAL = "en/short_text_persona_cal";
     EN_SHORT_TEXT_ASSISTANT_CAL = "en/short_text_assistant_cal";
@@ -1350,18 +1348,6 @@ pub fn no_wait_note_with(pack_lang: Lang, calendar: bool) -> String {
     } else {
         if calendar { &EN_NO_WAIT_NOTE_CAL } else { &EN_NO_WAIT_NOTE }.get().to_string()
     }
-}
-
-/// The locked rule of a calendar call for the appointment part of the prompt:
-/// an owner's own persona prompt replaces the built-in one and its calendar
-/// lines with it.
-pub fn calendar_time_rule(lang: Lang, owner: &str) -> String {
-    let rule = if zh_ins(lang) {
-        zh_text(lang, ZH_CALENDAR_TIME_RULE.get().to_string())
-    } else {
-        EN_CALENDAR_TIME_RULE.get().to_string()
-    };
-    rule.replace("{owner}", &owner_label(lang, owner))
 }
 
 /// What a call's system prompt is built from.
@@ -5736,8 +5722,6 @@ mod calendar_tests {
             }
             assert!(on.assistant_default.contains(&on.assistant_not_human), "{lang:?}");
             assert_ne!(no_wait_note(lang), no_wait_note_with(lang, true), "{lang:?}");
-            let rule = calendar_time_rule(lang, "Alex");
-            assert!(rule.contains("Alex") && !rule.contains('{'), "{lang:?}: {rule}");
         }
     }
 
@@ -5769,12 +5753,10 @@ mod calendar_tests {
             "zh-TW/guard_assistant_cal",
             "zh-TW/knowledge_block_cal",
             "zh-TW/auto_language_note_cal",
-            "zh-TW/calendar_time_rule",
             "en/short_text_hold_cal",
             "en/guard_persona_cal",
             "en/guard_assistant_cal",
             "en/knowledge_block_cal",
-            "en/calendar_time_rule",
             "ja/short_text_hold_cal",
             "ko/short_text_hold_cal",
             "es/short_text_hold_cal",

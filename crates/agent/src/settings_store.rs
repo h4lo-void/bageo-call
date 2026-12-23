@@ -2273,7 +2273,8 @@ impl RuntimeSettings {
     /// A call's prompt in `lang` (None: the setting `language`). A call in a SIM's
     /// own language (setting `sim_languages`, [`crate::gemini_live::CallLangPlan::prompt_lang`])
     /// gets its prompt, its rules and the identity guard in that language.
-    fn call_prompt(&self, stall: crate::gemini_live::StallPrompt, lang: Option<crate::locale::Lang>) -> String {
+    /// `calendar`: the call looks at the phone's calendar.
+    fn call_prompt(&self, stall: crate::gemini_live::StallPrompt, lang: Option<crate::locale::Lang>, calendar: bool) -> String {
         let lang = lang.unwrap_or_else(|| self.lang());
         let (pub_kb, _) = crate::prompts::split_knowledge(&self.knowledge_notes);
         let kb = if self.knowledge_contacts_only { "" } else { pub_kb.as_str() };
@@ -2287,7 +2288,7 @@ impl RuntimeSettings {
             about.work.clear();
             about.extra.clear();
         }
-        crate::prompts::build(&crate::prompts::Ctx {
+        let ctx = crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
             owner_admits_ai: self.owner_admits_ai(),
@@ -2300,7 +2301,8 @@ impl RuntimeSettings {
             about: Some(&about),
             carrier_note: lang == crate::locale::Lang::ZhTw,
             auto_language: self.reply_in_caller_language,
-        })
+        };
+        crate::prompts::build_with(&ctx, calendar)
     }
 
     /// Extra background context appended only when the caller matches a saved
@@ -2392,7 +2394,7 @@ impl RuntimeSettings {
 
     /// [`Self::persona_stall_system_prompt`] in `lang` (None: the setting's).
     pub fn persona_stall_system_prompt_in(&self, lang: Option<crate::locale::Lang>) -> String {
-        self.call_prompt(crate::gemini_live::StallPrompt::Full, lang)
+        self.call_prompt(crate::gemini_live::StallPrompt::Full, lang, false)
     }
 
     /// Persona-mode normal-call cap in seconds (setting clamped to 3–30 minutes).
@@ -2427,6 +2429,12 @@ impl RuntimeSettings {
     /// [`Self::gemini_system_prompt_for_call`]; persona mode builds it in `lang`
     /// (None: the setting's).
     pub fn gemini_system_prompt_for_call_in(&self, lang: Option<crate::locale::Lang>) -> String {
+        self.gemini_system_prompt_for_call_with(lang, false)
+    }
+
+    /// [`Self::gemini_system_prompt_for_call_in`]; `calendar`: the call looks at the
+    /// phone's calendar ([`crate::appointments::calendar_accept`]).
+    pub fn gemini_system_prompt_for_call_with(&self, lang: Option<crate::locale::Lang>, calendar: bool) -> String {
         if self.persona_flow_active() {
             use crate::gemini_live::StallPrompt;
             return self.call_prompt(
@@ -2436,6 +2444,7 @@ impl RuntimeSettings {
                     StallPrompt::Off
                 },
                 lang,
+                calendar,
             );
         }
         let base = if self.gemini_system_prompt.trim().is_empty() {
@@ -7019,9 +7028,9 @@ mod tests {
                     let case = format!("{lang} {style} persona_mode={persona_mode} custom={custom}");
                     for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
                         rt.persona_stay_owner = true;
-                        let stay = rt.call_prompt(stall, None);
+                        let stay = rt.call_prompt(stall, None, false);
                         rt.persona_stay_owner = false;
-                        let admit = rt.call_prompt(stall, None);
+                        let admit = rt.call_prompt(stall, None, false);
                         assert_eq!(stay != admit, as_owner, "{case} {stall:?}");
                     }
                     for stay_owner in [true, false] {

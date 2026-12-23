@@ -105,11 +105,7 @@ impl CalendarError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Span {
-    pub start: NaiveDateTime,
-    pub end: NaiveDateTime,
-}
+pub use crate::booking::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Busy {
