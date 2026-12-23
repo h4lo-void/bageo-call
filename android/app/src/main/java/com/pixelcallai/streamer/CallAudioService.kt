@@ -317,6 +317,8 @@ class CallAudioService : Service() {
         callStateWatchdogJob?.cancel()
         callStateWatchdogJob = null
         unregisterPhoneCallbacks()
+        // A reminder text is still on its way: [closeRemindLink] ends the service after it.
+        if (remindUntil > 0L) return
         stopControlClient()
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
