@@ -1205,7 +1205,7 @@
     "bk_tg_commands_off": "“Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in “Channels”.",
     "bk_done_apply": "Restored. Your previous settings were saved as {name}.",
     "bk_done_restart": "Reopen Bageo to apply all settings.",
-    "err_backup_dir_network": "Network folders can only be set on the computer running Bageo.",
+    "err_backup_dir_network": "Network folders can only be set on the computer running Bageo. On that computer, open the console at http://localhost:8787 and set it there.",
     "err_backup_dir_unwritable": "Can't write there. Enter another full path.",
     "bk_err_busy": "A backup or restore is running. Try later.",
     "bk_err_disk_full": "Disk is full. Free some space.",

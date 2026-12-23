@@ -318,7 +318,7 @@ python3 tools/errand_test/errand_test.py --adb disable
 
 沒設控制台密碼時，只能在執行 Bageo 的這台電腦上下載。
 
-在 Windows 上，`backup_dir` 的網路路徑（例如 `\\nas\backups`）只能在執行 Bageo 的電腦上設定。從別台裝置設會回 400 `backup_dir_network`。原樣送回已經存好的路徑沒關係。
+在 Windows 上，`backup_dir` 的網路路徑（例如 `\\nas\backups`）只能在執行 Bageo 的電腦上，用 `http://localhost:8787` 打開控制台設定。從別台裝置設會回 400 `backup_dir_network`；在那台電腦上用電腦名稱或自訂網址打開控制台，也可能這樣。原樣送回已經存好的路徑沒關係。
 
 備份裡的代打不含只給那一筆的值（地址、生日、證件號），還原也拿不回來。
 

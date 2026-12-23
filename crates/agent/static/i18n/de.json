@@ -1205,7 +1205,7 @@
     "bk_tg_commands_off": "„Befehle aus diesem Chat annehmen“ wurde für Telegram ausgeschaltet: Das Gerät, von dem die Sicherung stammt, nutzt vielleicht noch denselben Bot. Um auf diesem Handy Befehle zu geben, schalte es unter „Kanäle“ wieder ein.",
     "bk_done_apply": "Wiederhergestellt. Deine bisherigen Einstellungen sind unter {name} gespeichert.",
     "bk_done_restart": "Öffne Bageo neu, damit alle Einstellungen gelten.",
-    "err_backup_dir_network": "Netzwerkordner lassen sich nur auf dem Computer festlegen, auf dem Bageo läuft.",
+    "err_backup_dir_network": "Netzwerkordner lassen sich nur auf dem Computer festlegen, auf dem Bageo läuft. Öffne dort die Konsole unter http://localhost:8787 und leg den Ordner fest.",
     "err_backup_dir_unwritable": "In diesen Ordner kann nicht geschrieben werden. Gib einen anderen vollständigen Pfad ein.",
     "bk_err_busy": "Eine Sicherung oder Wiederherstellung läuft. Versuch es später noch mal.",
     "bk_err_disk_full": "Die Festplatte ist voll. Schaff Platz.",

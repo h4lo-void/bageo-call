@@ -3010,7 +3010,7 @@
     "placeholders": []
   },
   "err_backup_dir_network": {
-    "where": "an error the console shows. English: Network folders can only be set on the computer running Bageo.",
+    "where": "an error the console shows. English: Network folders can only be set on the computer running Bageo. On that computer, open the console at http://localhost:8787 and set it there.",
     "who": "the owner",
     "placeholders": []
   },

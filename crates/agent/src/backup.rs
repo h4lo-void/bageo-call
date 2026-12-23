@@ -3067,7 +3067,7 @@ fn message(code: &str) -> &'static str {
         "need_password" => "set a console password first, or open the console on the computer Bageo runs on",
         "dir_unwritable" => "backups cannot be saved in the backup folder",
         "backup_dir_unwritable" => "backups cannot be saved in this folder",
-        "backup_dir_network" => "a network folder can only be set on the computer Bageo runs on",
+        "backup_dir_network" => "a network folder can only be set on the computer Bageo runs on; open the console there at http://localhost:8787",
         "disk_full" => "the disk is full",
         "not_found" => "no such backup file",
         "not_local" => "only on the computer Bageo runs on",
