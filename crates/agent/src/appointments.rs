@@ -749,8 +749,7 @@ pub enum Word {
     Kept,
     /// It stands after all.
     Restored,
-    /// It is coming up (the reminder text only; never a [`Notice`]).
-    Remind,
+
 }
 
 impl Word {
@@ -764,7 +763,6 @@ impl Word {
             Word::Moved => "moved",
             Word::Kept => "kept",
             Word::Restored => "restored",
-            Word::Remind => "remind",
         }
     }
 
@@ -4064,6 +4062,26 @@ fn dialled_number(caller_id: &str, sim_country: Option<&str>) -> Option<(&'stati
 /// could carry a link or a chat ID). No owner name set: the greeting goes without it.
 pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> String {
     let p = locale::words(lang);
+    let when = appt.start_text(lang);
+    let body = match word {
+        Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
+        Word::Declined => locale::fill(&p.ap_sms_no, &when),
+        Word::Cancelled => locale::fill(&p.ap_sms_cancelled, &when),
+        Word::Moved => locale::fill(&p.ap_sms_moved, &when),
+        Word::Restored => locale::fill(&p.ap_sms_restored, &when),
+        Word::Kept => locale::fill_in(lang, &p.ap_sms_kept, &[("new", when.as_str()), ("old", other_text(lang, appt).as_str())]),
+    };
+    greeted(lang, owner, &body)
+}
+
+/// The reminder text ([`crate::reminders`]): the time and the owner's name only.
+pub(crate) fn remind_text(lang: Lang, owner: &str, appt: &Appointment) -> String {
+    greeted(lang, owner, &locale::fill(&locale::words(lang).ap_sms_remind, &appt.start_text(lang)))
+}
+
+/// `body` after the greeting of a text to a caller.
+fn greeted(lang: Lang, owner: &str, body: &str) -> String {
+    let p = locale::words(lang);
     let owner: String = owner
         .chars()
         .filter(|c| !c.is_control() && *c != '{' && *c != '}')
@@ -4074,16 +4092,6 @@ pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> Stri
         p.ap_sms_hi.to_string()
     } else {
         locale::fill(&p.ap_sms_hi_owner, owner)
-    };
-    let when = appt.start_text(lang);
-    let body = match word {
-        Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
-        Word::Declined => locale::fill(&p.ap_sms_no, &when),
-        Word::Cancelled => locale::fill(&p.ap_sms_cancelled, &when),
-        Word::Moved => locale::fill(&p.ap_sms_moved, &when),
-        Word::Restored => locale::fill(&p.ap_sms_restored, &when),
-        Word::Remind => locale::fill(&p.ap_sms_remind, &when),
-        Word::Kept => locale::fill_in(lang, &p.ap_sms_kept, &[("new", when.as_str()), ("old", other_text(lang, appt).as_str())]),
     };
     format!("{hi}{body}")
         .trim()
@@ -8506,7 +8514,7 @@ impl<'a> Owner<'a> {
         self.store.set_reminder(task_id, start, "unknown", None).await?;
         drop(claim);
         let lang = callback_lang(&appt);
-        let text = sms_text(lang, &self.rt.owner_name, &appt, Word::Remind);
+        let text = remind_text(lang, &self.rt.owner_name, &appt);
         let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, text).await;
         note_sent(&mut appt, Reply::Sms, false, &code, now);
         let went = appt.sent_at.last().copied().filter(|t| *t == now);

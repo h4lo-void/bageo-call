@@ -19,7 +19,7 @@ use tracing::warn;
 
 use crate::appointments::{self, Appointment, Owner, Reminded};
 use crate::settings_store::RuntimeSettings;
-use crate::tasks::{TaskRecord, TaskStore};
+use crate::tasks::TaskRecord;
 
 /// How often the clock is compared with the next moment.
 pub const LOOK_EVERY: Duration = Duration::from_secs(15);
@@ -249,6 +249,7 @@ mod tests {
     use crate::appointments::calendar_calls::{settings, world, World, PHONE};
     use crate::appointments::{BOOKED, CONFIRMED, DECLINED, PENDING};
     use crate::calls::CallStore;
+    use crate::tasks::TaskStore;
     use chrono::FixedOffset;
 
     const MOBILE: &str = "0912000001";
@@ -361,7 +362,7 @@ mod tests {
         let texts = c.texts();
         assert_eq!(texts.len(), 1, "{texts:?}");
         let a = c.appt(&id).await;
-        assert_eq!(texts[0], appointments::sms_text(appointments::callback_lang(&a), "", &a, appointments::Word::Remind));
+        assert_eq!(texts[0], appointments::remind_text(appointments::callback_lang(&a), "", &a));
         assert_eq!((a.reminded_for.as_str(), a.reminder.as_str(), a.sent_at.len()), ("2030-03-09T10:00", "sent", 1));
         assert_eq!(shown(&c.rt, &c.w.store.get(&id).await.unwrap(), &a, true), "sent");
         // Again, and after a restart: nothing.
