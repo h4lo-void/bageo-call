@@ -7522,7 +7522,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_channel_test_to_a_new_address_needs_the_password_itself() {
-        let pw = "notify-test-pw-1";
+        let pw = "del-pw-1";
         let mut state = recent_state("notify-test-pw");
         state.settings.calls_ui_token = pw.into();
         let (own, mut at_own) = take_one_request().await;
