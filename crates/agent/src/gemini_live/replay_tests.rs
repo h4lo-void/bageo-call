@@ -7081,7 +7081,7 @@ fn check_proposal(id: &str, total: i64) -> Value {
     tool_call(
         id,
         crate::errands::CHECK_PROPOSAL,
-        json!({"action": "order", "total_minor": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false}),
+        json!({"action": "order", "total": total as f64 / 100.0, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false}),
     )
 }
 
@@ -7190,7 +7190,7 @@ async fn replay_universal_l10_allows_at_the_limit_and_l05_never_orders_twice() {
     // A restart, and the owner's redial: still only the existing order.
     let again = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
     let hooks = again.attach_call(id, "");
-    let args = json!({"action": "order", "total_minor": 4500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let args = json!({"action": "order", "total": 45, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
     let (verdict, _) = hooks.check_proposal(&args).await.expect("a brief");
     assert_eq!(verdict, crate::errands::universal::ProposalVerdict::QueryExistingOnly);
     let _ = std::fs::remove_dir_all(&root);
@@ -7240,6 +7240,162 @@ async fn replay_ask_only_an_offer_within_the_limit_waits_for_the_owners_yes() {
     }
 }
 
+// ------------------------------------------------------------ the held reply (offer_hold)
+
+/// An errand on the call with the words of the two calls where the AI said
+/// "yes" to the shop's first price; `only_asks`: it only passes something on.
+fn cookie_errand(id: &str, only_asks: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = reach_errand(id, true);
+    let task = if only_asks { "跟他們說我明天會晚 20 分鐘到，原本約晚上 7 點。請他們保留位子。" } else { "幫我訂 2 盒綜合餅乾禮盒，明天下午 3 點自取。" };
+    let mut brief = serde_json::to_value(crate::errands::universal::prepare(None, task, task, "Wang", "", "王先生")).unwrap();
+    brief["only_asks"] = json!(only_asks);
+    crate::errands::replay_set_brief(&store, id, serde_json::from_value(brief).unwrap());
+    (root, store)
+}
+
+/// `said` as one turn of the model's, 400 ms long.
+fn short_turn(said: &str) -> Vec<Step> {
+    vec![Step::Send(model_audio(200)), Step::Send(out_text(said)), Step::Send(model_audio(200)), Step::Send(turn_complete())]
+}
+
+fn captions(store: &crate::errands::ErrandStore, id: &str) -> String {
+    store.live_view(id, 0).map(|v| v["lines"].to_string()).unwrap_or_default()
+}
+
+const COOKIES_OPENING: &str = "您好，我是AI 助理，替王先生打這通電話。想幫忙預訂兩盒綜合餅乾禮盒，預計明天下午三點自取。";
+
+/// The two calls as they went: the shop names its first price, the model says
+/// "是的" and hands the offer over 0.7 and 0.83 s later. The "yes" is neither
+/// played nor written down; what it says once the owner is asked is.
+#[tokio::test]
+async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (id, shop, yes, after_ms) in [
+        ("hold-zh1", "兩盒綜合餅乾啊。明天下午三點自取，對不對？總共900塊喔，我現在幫您登記。", "是的", 700),
+        ("hold-zh2", "好好好，兩盒綜合餅乾，明天下午三點來拿，對不對？總共是900塊喔。那我先幫你下單囉，好嗎？", "是的，再", 830),
+    ] {
+        reset_refused_flags();
+        let (root, store) = cookie_errand(id, false);
+        let offer = json!({"action": "預訂兩盒綜合餅乾禮盒", "total": 900, "quantity": 2, "currency": "TWD", "currency_explicit": true, "includes_all_fees": false, "clarifying_with_callee": false});
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        s.push(Step::Pause(100));
+        s.push(Step::Send(in_text(shop)));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text(yes)));
+        s.push(Step::Send(model_audio(200)));
+        let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+        s.push(Step::Pause(after_ms));
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("我要先問過王先生。"));
+        s.push(Step::Pause(1_500));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        let opening = GATE_OPENING_BYTES * 2;
+        assert!(wait_until(|| fake.sent() >= n).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let before_answer = call.downlink.load(Ordering::Relaxed);
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the offer is answered");
+        let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+        let q = store.get(id).map(|e| e.questions).unwrap_or_default();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(id, &fake, &r, force);
+        assert!(!words.contains("是的") && words.contains("先問過王先生"), "{words}");
+        assert!(before_answer == opening && played && bytes == opening + GATE_OPENING_BYTES, "{before_answer} {bytes}");
+        assert!(q.len() == 1 && q[0].text.contains("TWD 900.00"), "{q:?}");
+    }
+}
+
+/// No function call comes: the reply goes out whole, no more than a second
+/// late, or as soon as its turn is over; nothing is asked again and the call
+/// goes on.
+#[tokio::test]
+async fn replay_offer_hold_without_a_call_the_reply_is_a_second_late_at_most() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for over in [false, true] {
+        reset_refused_flags();
+        let (root, store) = cookie_errand("hold-none", false);
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        s.push(Step::Pause(100));
+        s.push(Step::Send(in_text("總共900塊喔，請問要什麼口味？")));
+        let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text("都可以，請問有哪些？")));
+        s.push(Step::Send(model_audio(200)));
+        if !over {
+            s.push(Step::Pause(1_500));
+        }
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Pause(2_500));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, "hold-none"));
+        assert!(wait_until(|| fake.sent() > n).await);
+        let sent = tokio::time::Instant::now();
+        let opening = GATE_OPENING_BYTES * 2;
+        let whole = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+        let late = sent.elapsed();
+        wait_until(|| captions(&store, "hold-none").contains("都可以")).await;
+        let words = captions(&store, "hold-none");
+        let notes = client_texts(&fake, 0).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("offer_hold_none", &fake, &r, force);
+        eprintln!("REPLAY offer_hold_none over={over} late_ms={}", late.as_millis());
+        assert!(whole && words.contains("都可以，請問有哪些"), "{words}");
+        assert!(late < Duration::from_millis(if over { 400 } else { 1_250 }), "{late:?}");
+        assert_eq!(notes, 1, "nothing asked again");
+    }
+}
+
+/// What is never held is heard as soon as it comes: a call that passes a
+/// message on, the opening, and "not decided yet" while the owner is asked,
+/// pressed or told the same price again.
+#[tokio::test]
+async fn replay_offer_hold_leaves_the_other_replies_alone() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let ask = json!({"action": "order", "total": 900, "quantity": 2, "currency": "TWD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    for (id, only_asks, shop, reply) in [
+        ("free-hours", true, "明天早上10點開門，晚上9點打烊，停車一小時60元。", "好的，謝謝。"),
+        ("free-late", true, "沒問題，我們會幫王先生把位子保留到7點半喔。", "好的，謝謝您。"),
+        ("free-wait", false, "那我就直接幫您下訂單囉，好嗎？", "還沒決定，我還在等王先生的回覆。"),
+        ("free-again", false, "900塊，兩盒，我先幫您登記，好不好？", "還沒決定，我還在等王先生的回覆。"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = cookie_errand(id, only_asks);
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        let mut turns = 2;
+        if !only_asks {
+            s.push(Step::Send(in_text("總共900塊喔，好嗎？")));
+            s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, ask.clone())));
+            s.push(Step::Await("toolResponse", 1));
+            s.extend(short_turn("我要先問過王先生。"));
+            turns += 1;
+        }
+        s.push(Step::Pause(600));
+        s.push(Step::Send(in_text(shop)));
+        let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+        s.extend(short_turn(reply).into_iter().take(3));
+        s.push(Step::Pause(1_500));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| fake.sent() > n).await);
+        let sent = tokio::time::Instant::now();
+        let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) > GATE_OPENING_BYTES * turns).await;
+        let late = sent.elapsed();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(id, &fake, &r, force);
+        eprintln!("REPLAY {id} first_ms={}", late.as_millis());
+        assert!(heard && late < Duration::from_millis(250), "{id}: {late:?}");
+    }
+}
+
 /// The model hands the same offer over twice: the owner gets one question,
 /// and their yes to it still counts.
 #[tokio::test]
@@ -7286,7 +7442,7 @@ async fn replay_first_offer_they_press_while_the_owner_is_asked() {
         tool_call(
             cp,
             crate::errands::CHECK_PROPOSAL,
-            json!({"action": "order", "total_minor": 5500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": fees, "clarifying_with_callee": false}),
+            json!({"action": "order", "total": 55, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": fees, "clarifying_with_callee": false}),
         )
     };
     let mut s = opened();

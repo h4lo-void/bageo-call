@@ -2645,7 +2645,7 @@ mod tests_universal {
             let o = b.outbound_context();
             assert!(!o.task.contains("60") && o.allowed_actions == vec![action.to_string()], "{o:?}");
             let offer = |total: i64| {
-                let args = json!({"action": action, "total_minor": total, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+                let args = json!({"action": action, "total": total as f64 / 100.0, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
                 evaluate_proposal(b, &Proposal::from_tool_args(&args, "p", b.revision, 1))
             };
             assert!(matches!(offer(7000), ProposalVerdict::AskOwner(_)), "{:?}", offer(7000));
