@@ -169,7 +169,7 @@ A backup file holds keys and passwords. Keep it where only you can get it.
 | Setting | What it does |
 |---|---|
 | Automatic backup | Don't back up automatically, Every day, Every week, or Every month. The default is every week. Press Choose items to decide what is saved. |
-| Save backups to | Empty uses the default location. To change it, enter the full path of a folder. You can press Open folder. |
+| Save backups to | Empty uses the default location. To change it, enter the full path of a folder. Set a Windows network folder (such as `\\nas\backups`) on the computer running Bageo, in the console at `http://localhost:8787`. You can press Open folder. |
 | Back up now | Saves one now, and you pick which items this run includes. |
 | Export settings, Import settings | For moving to another computer. |
 | Backup files | Lists the backups you already have. One of them can be restored. |

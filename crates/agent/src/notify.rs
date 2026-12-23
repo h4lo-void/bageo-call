@@ -201,19 +201,36 @@ fn mask_url(s: &str) -> String {
 /// bot tokens go to those services' own APIs.
 const TOKEN_HOST_FIXED: &[&str] = &["discord", "slack"];
 
-/// Whether the token stored with `old` may go out with `new` (same id and
-/// kind): always when the kind's token does not go to the address, else only
-/// when the address is the same (a Gmail address in any case: the app
-/// password belongs to that account).
-fn token_may_follow(old: &Channel, new: &Channel) -> bool {
-    let uses_url = kind(&new.kind).is_some_and(|k| !k.url.is_empty());
-    if !uses_url || TOKEN_HOST_FIXED.contains(&new.kind.as_str()) {
-        return true;
-    }
+/// `new` goes to the address of `old`, of the same kind (a Gmail address in
+/// any case).
+fn same_address(old: &Channel, new: &Channel) -> bool {
     if new.kind == "gmail" {
         return old.url.trim().to_lowercase() == new.url.trim().to_lowercase();
     }
     old.url_or_default() == new.url_or_default()
+}
+
+/// Whether the token stored with `old` may go out with `new` (same id and
+/// kind): always when the kind's token does not go to the address, else only
+/// when the address is the same ([`same_address`]; a Gmail app password
+/// belongs to that account).
+fn token_may_follow(old: &Channel, new: &Channel) -> bool {
+    let uses_url = kind(&new.kind).is_some_and(|k| !k.url.is_empty());
+    !uses_url || TOKEN_HOST_FIXED.contains(&new.kind.as_str()) || same_address(old, new)
+}
+
+/// `row`, as [`merge_channel_rows`] gives it, sends where the stored channel of
+/// its id does: the same kind, address, target and tokens (for many kinds the
+/// token is what picks the account or device, for ServerChan even the host).
+pub fn goes_where_stored(stored: &[Channel], row: &Channel) -> bool {
+    stored.iter().any(|s| {
+        s.id == row.id
+            && s.kind == row.kind
+            && same_address(s, row)
+            && s.target.trim() == row.target.trim()
+            && s.token.trim() == row.token.trim()
+            && s.app_token.trim() == row.app_token.trim()
+    })
 }
 
 /// The list from the settings page onto the stored one: a row that comes back
@@ -643,6 +660,10 @@ pub fn prepare(ch: &Channel, msg: &Message, now_ms: u64) -> Result<Prepared> {
     Ok(match k.kind {
         "telegram" => {
             let token = need("token", "bot token", &ch.token)?;
+            // It goes into the path as it is: nothing in it may change the address.
+            if token.chars().any(|c| matches!(c, '/' | '\\' | '?' | '#') || c.is_whitespace() || c.is_control()) {
+                return Err(bad_value("token", "a Telegram bot token looks like 123456:ABC-def_123"));
+            }
             let chat = need("target", "chat ID", &ch.target)?;
             let mut payload = json!({
                 "chat_id": chat,
@@ -3116,6 +3137,17 @@ mod tests {
     }
 
     #[test]
+    fn a_telegram_token_cannot_change_the_address() {
+        for token in ["123:ABC/../x", "123:ABC\\x", "123:ABC?x=", "123:ABC#x", "123:ABC x", "123:ABC\nx", "123:ABC\u{0}x"] {
+            let e = prepare(&ch("telegram", "", token, "42"), &msg(), 0).unwrap_err();
+            assert_eq!(code_and_field(&e), Some(("bad_value", "token")), "{token:?}");
+            assert!(!format!("{e:#}").contains(token), "{token:?}");
+        }
+        let p = prepare(&ch("telegram", "", " 123456:ABC-def_123 ", "42"), &msg(), 0).unwrap();
+        assert_eq!(p.url, "https://api.telegram.org/bot123456:ABC-def_123/sendMessage");
+    }
+
+    #[test]
     fn telegram_retry_without_buttons_keeps_the_links_in_the_text() {
         let c = ch("telegram", "", "123:ABC", "-100200");
         let with_buttons = Message {
@@ -4036,6 +4068,63 @@ mod tests {
         let (c, withheld) = row(Channel { id: "d1".into(), ..ch("discord", "https://discord.com/api/webhooks/2/y", "", "123") });
         assert_eq!((c.token.as_str(), withheld), ("test-fake-token-4", false));
         assert_eq!(merge_channels(&stored, vec![Channel { id: "w1".into(), ..ch("webhook", "https://hooks.example.net/a", "", "") }])[0].token, "");
+    }
+
+    #[test]
+    fn a_row_goes_where_the_stored_one_does_or_not() {
+        let stored = vec![
+            Channel { id: "w1".into(), ..ch("webhook", "https://hooks.example.org/a", "test-fake-token-1", "") },
+            Channel { id: "n1".into(), ..ch("ntfy", "", "", "calls") },
+            Channel { id: "t1".into(), ..ch("telegram", "", "test-fake-token-3", "42") },
+            Channel { id: "d1".into(), ..ch("discord", "https://discord.com/api/webhooks/1/x", "test-fake-token-4", "123") },
+            Channel { id: "g1".into(), ..ch("gmail", "alex@example.org", "test-fake-app-pw", "") },
+            Channel { id: "c1".into(), ..ch("serverchan", "", "sctp1tfake", "") },
+            Channel { id: "s1".into(), app_token: "test-fake-app-1".into(), ..ch("slack", "", "test-fake-token-5", "C123") },
+        ];
+        let same = |c: Channel| goes_where_stored(&stored, &merge_channel_rows(&stored, vec![c]).remove(0).0);
+        for (id, kind, url, target) in [
+            ("w1", "webhook", "", ""),
+            ("w1", "webhook", " https://hooks.example.org/a/ ", ""),
+            ("n1", "ntfy", "https://ntfy.sh", " calls "),
+            ("t1", "telegram", "", "42"),
+            ("d1", "discord", "", "123"),
+            ("g1", "gmail", "Alex@Example.org", ""),
+            ("c1", "serverchan", "", ""),
+            ("s1", "slack", "", "C123"),
+        ] {
+            let row = Channel { id: id.into(), name: "Renamed".into(), enabled: false, ..ch(kind, url, "", target) };
+            assert!(same(row), "{kind} {url:?} {target:?}");
+        }
+        for (id, kind, url, target) in [
+            ("w1", "webhook", "https://hooks.example.net/a", ""),
+            ("w1", "webhook", "https://hooks.example.org/b", ""),
+            ("n1", "ntfy", "", "other"),
+            ("t1", "telegram", "", "43"),
+            // The token stays with the row here, the message still goes elsewhere.
+            ("d1", "discord", "https://discord.com/api/webhooks/2/y", "123"),
+            ("g1", "gmail", "", "sam@example.org"),
+            // Another kind under a stored id, an unknown id, no id.
+            ("w1", "gotify", "https://hooks.example.org/a", ""),
+            ("w2", "webhook", "https://hooks.example.org/a", ""),
+            ("", "webhook", "https://hooks.example.org/a", ""),
+        ] {
+            assert!(!same(Channel { id: id.into(), ..ch(kind, url, "", target) }), "{id} {kind} {url:?} {target:?}");
+        }
+        // Only the token is another one; the stored one typed in again is the same.
+        for (id, kind, target, token, stays) in [
+            ("w1", "webhook", "", "test-fake-token-new", false),
+            ("n1", "ntfy", "calls", "test-fake-token-new", false),
+            ("t1", "telegram", "42", "test-fake-token-new", false),
+            ("c1", "serverchan", "", "sctp2tfake", false),
+            ("s1", "slack", "C123", "test-fake-token-new", false),
+            ("t1", "telegram", "42", " test-fake-token-3 ", true),
+        ] {
+            assert_eq!(same(Channel { id: id.into(), ..ch(kind, "", token, target) }), stays, "{kind} {token:?}");
+        }
+        for (app_token, stays) in [("test-fake-app-new", false), (" test-fake-app-1 ", true)] {
+            let row = Channel { id: "s1".into(), app_token: app_token.into(), ..ch("slack", "", "", "C123") };
+            assert_eq!(same(row), stays, "{app_token:?}");
+        }
     }
 
     #[test]

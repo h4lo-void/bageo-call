@@ -128,9 +128,8 @@ fn adb_candidates(configured: &str) -> Vec<PathBuf> {
         out.push(PathBuf::from(configured.trim()));
     }
     let exe = exe_name();
-    // Next to the program / in the working directory (the start scripts put
+    // Next to the program, then in the working directory (the start scripts put
     // Google's platform-tools there).
-    out.push(PathBuf::from("platform-tools").join(exe));
     if let Ok(me) = std::env::current_exe() {
         let mut dir = me.parent().map(|p| p.to_path_buf());
         for _ in 0..4 {
@@ -139,6 +138,7 @@ fn adb_candidates(configured: &str) -> Vec<PathBuf> {
             dir = d.parent().map(|p| p.to_path_buf());
         }
     }
+    out.push(PathBuf::from("platform-tools").join(exe));
     for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Ok(sdk) = std::env::var(var) {
             out.push(PathBuf::from(sdk).join("platform-tools").join(exe));
@@ -541,6 +541,19 @@ mod tests {
         let c = adb_candidates("/opt/custom/adb");
         assert_eq!(c[0], PathBuf::from("/opt/custom/adb"));
         assert!(c.iter().any(|p| p.ends_with(PathBuf::from("platform-tools").join(exe_name()))));
-        assert!(adb_candidates("")[0].ends_with(PathBuf::from("platform-tools").join(exe_name())));
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(adb_candidates("")[0], me.parent().unwrap().join("platform-tools").join(exe_name()));
+    }
+
+    #[test]
+    fn the_programs_own_folders_come_before_the_working_directory() {
+        let tools = PathBuf::from("platform-tools").join(exe_name());
+        let me = std::env::current_exe().unwrap();
+        let own: Vec<PathBuf> = me.ancestors().skip(1).take(4).map(|d| d.join(&tools)).collect();
+        let c = adb_candidates("/opt/custom/adb");
+        assert_eq!(c[0], PathBuf::from("/opt/custom/adb"));
+        assert_eq!(c[1..=own.len()], own[..]);
+        assert_eq!(c[own.len() + 1], tools, "the working directory comes right after them");
+        assert_eq!(c.iter().filter(|p| **p == tools).count(), 1);
     }
 }

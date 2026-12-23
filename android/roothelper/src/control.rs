@@ -22,12 +22,15 @@
 //! the helper's built-in list ([`crate::allow`]) names for this phone; that list is empty
 //! for now. The app's first change in a session, and every `pcm.open`, also need the
 //! phone to be in a call, which the helper checks for itself (a check that cannot tell is
-//! a refusal); it checks again before a stream carries audio, and from the first change
-//! on keeps checking for the rest of the session: once two checks in a row find no call,
-//! it closes the connection, which closes the streams and puts the session back. A control is `numid=<n>`, its name (`<name>@<index>` for a later one
-//! of the same name), or its whole identity
-//! `id:<iface>:<device>:<subdevice>:<index>:<name>` when several controls share a name
-//! and an index (see [`crate::mixer::Selector`]).
+//! a refusal); it checks again before a stream carries audio, and before a later change
+//! unless it found the call within the last second ([`CALL_FRESH`]). From the first
+//! change on it also keeps checking for the rest of the session: once the call counts as
+//! over ([`crate::calls::CallEnd`]), it closes the connection, which closes the streams
+//! and puts the session back.
+//!
+//! A control is `numid=<n>`, its name (`<name>@<index>` for a later one of the same
+//! name), or its whole identity `id:<iface>:<device>:<subdevice>:<index>:<name>` when
+//! several controls share a name and an index (see [`crate::mixer::Selector`]).
 //!
 //! Time limits, all counted on the monotonic clock from a fixed start, so a peer that
 //! sends slowly cannot push them back: a connection must have authenticated 5 seconds
@@ -53,6 +56,11 @@ use crate::session::{Failure, Origin, Report, Restorer, Saved, Session};
 pub const AUTH_TIME: Duration = Duration::from_secs(5);
 pub const QUIET_TIME: Duration = Duration::from_secs(5 * 60);
 pub const SESSION_TIME: Duration = Duration::from_secs(4 * 60 * 60);
+/// How long a check that found the call also covers further changes. A check starts a
+/// command, too slow to repeat for each of the changes sent together when a call is set
+/// up. After a hang-up, changes are accepted for at most this long (or as long as a
+/// slower check took).
+pub const CALL_FRESH: Duration = Duration::from_secs(1);
 
 /// The time limits of a connection (see the top of this file).
 #[derive(Clone, Copy, Debug)]
@@ -60,9 +68,10 @@ pub struct Limits {
     pub auth: Duration,
     pub quiet: Duration,
     pub session: Duration,
+    pub call: Duration,
 }
 
-pub const LIMITS: Limits = Limits { auth: AUTH_TIME, quiet: QUIET_TIME, session: SESSION_TIME };
+pub const LIMITS: Limits = Limits { auth: AUTH_TIME, quiet: QUIET_TIME, session: SESSION_TIME, call: CALL_FRESH };
 
 pub trait MixerBackend {
     fn find(&mut self, card: u32, sel: &Selector) -> Result<CtlInfo, String>;
@@ -230,8 +239,8 @@ pub struct Dispatcher<M, P, H, C> {
     /// Held while anything is changed or put back; stopping takes it too.
     life: Arc<Life>,
     pub limits: Limits,
-    /// The session's call was seen and is being watched.
-    call_seen: bool,
+    /// When the last check that found the session's call began; the call is being watched.
+    call_seen: Option<Instant>,
 }
 
 fn need(f: &[String], n: usize, cmd: &str) -> Result<(), String> {
@@ -247,7 +256,7 @@ const STOPPING: &str = "the helper is stopping";
 
 impl<M: MixerBackend, P: ParamBackend, H: PcmHost, C: CallState> Dispatcher<M, P, H, C> {
     pub fn new(hw: Hardware<M, P>, pcm: H, calls: C, session: Session, keys: Keys, policy: Policy, life: Arc<Life>) -> Self {
-        Dispatcher { hw, pcm, calls, session, keys, policy, authed: false, life, limits: LIMITS, call_seen: false }
+        Dispatcher { hw, pcm, calls, session, keys, policy, authed: false, life, limits: LIMITS, call_seen: None }
     }
 
     /// For the root command line, which needs no key.
@@ -292,13 +301,13 @@ impl<M: MixerBackend, P: ParamBackend, H: PcmHost, C: CallState> Dispatcher<M, P
             "session.begin" => {
                 need(f, 2, cmd)?;
                 self.session.begin(&f[1])?;
-                self.call_seen = false;
+                self.call_seen = None;
                 Ok("ok".into())
             }
             "session.end" => {
                 need(f, 1, cmd)?;
                 self.pcm.close_all();
-                self.call_seen = false;
+                self.call_seen = None;
                 let report = self.session.end(&mut self.hw).ok_or("no session")?;
                 Ok(report.json().render())
             }
@@ -317,7 +326,7 @@ impl<M: MixerBackend, P: ParamBackend, H: PcmHost, C: CallState> Dispatcher<M, P
                     return Err(NOT_ALLOWED.into());
                 }
                 // Checked afresh for every stream, not only for the session's first change.
-                self.call_seen = false;
+                self.call_seen = None;
                 self.need_call()?;
                 Ok(self.pcm.open(&req)?.render())
             }
@@ -335,21 +344,23 @@ impl<M: MixerBackend, P: ParamBackend, H: PcmHost, C: CallState> Dispatcher<M, P
         }
     }
 
-    /// The app changes nothing outside a call: before the session's first change the
-    /// helper checks for itself that the phone is in a call (a check that cannot tell is a
-    /// refusal) and from then on watches the call. Root on the command line is not held
-    /// to this.
+    /// The app changes nothing outside a call: before a change the helper checks for
+    /// itself that the phone is in a call (a check that cannot tell is a refusal), unless
+    /// it just did, and from the first change on watches the call. Root on the command
+    /// line is not held to this.
     fn need_call(&mut self) -> Result<(), String> {
-        if !matches!(self.policy, Policy::App) || self.call_seen {
+        if !matches!(self.policy, Policy::App) || self.call_seen.is_some_and(|t| t.elapsed() < self.limits.call) {
             return Ok(());
         }
+        self.call_seen = None;
+        let now = Instant::now();
         match self.calls.status() {
             CallStatus::InCall => {}
             CallStatus::NotInCall => return Err("the phone is not in a call".into()),
             CallStatus::Unknown => return Err("cannot tell whether the phone is in a call".into()),
         }
         self.pcm.watch_call()?;
-        self.call_seen = true;
+        self.call_seen = Some(now);
         Ok(())
     }
 
@@ -417,7 +428,7 @@ impl<M: MixerBackend, P: ParamBackend, H: PcmHost, C: CallState> Dispatcher<M, P
         let life = Arc::clone(&self.life);
         let _held = life.hold();
         self.pcm.close_all();
-        self.call_seen = false;
+        self.call_seen = None;
         self.session.end(&mut self.hw)
     }
 
@@ -948,6 +959,56 @@ mod tests {
         d.calls.0 = CallStatus::NotInCall;
         d.handle(&req(&["session.begin", "call-2"])).unwrap();
         assert!(d.handle(&set).is_err(), "a new session checks again");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn once_the_call_is_over_changes_are_refused() {
+        let (mut d, path) = dispatcher("dispatch-hung-up", TEST_RULES, true);
+        d.limits.call = Duration::ZERO;
+        d.handle(&auth()).unwrap();
+        d.handle(&req(&["session.begin", "call-1"])).unwrap();
+        d.handle(&req(&["mixer.set", "0", "Incall Mic Mute", "1"])).unwrap();
+        let mixer = req(&["mixer.set", "0", "numid=2", "DL"]);
+        let param = req(&["params.set", "incall_music_enabled", "true"]);
+        for (status, why) in [
+            (CallStatus::NotInCall, "the phone is not in a call"),
+            (CallStatus::Unknown, "cannot tell whether the phone is in a call"),
+        ] {
+            d.calls.0 = status;
+            assert_eq!(d.handle(&mixer), Err(why.into()));
+            assert_eq!(d.handle(&param), Err(why.into()));
+        }
+        assert_eq!(d.hw.mixer.value("Incall Capture Stream0"), vec![0]);
+        assert_eq!(d.hw.params.values["incall_music_enabled"], "false");
+        let r = d.handle(&req(&["session.end"])).unwrap();
+        assert!(r.starts_with(r#"{"restored":1,"failed":0"#), "{r}");
+        assert_eq!(d.hw.mixer.value("Incall Mic Mute"), vec![0], "putting back needs no call");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn during_the_call_changes_go_through_and_a_burst_is_checked_once() {
+        let (mut d, path) = dispatcher("dispatch-burst", TEST_RULES, true);
+        d.handle(&auth()).unwrap();
+        d.handle(&req(&["session.begin", "call-1"])).unwrap();
+        let mixer = req(&["mixer.set", "0", "Incall Mic Mute", "1"]);
+        let param = req(&["params.set", "incall_music_enabled", "true"]);
+        // Checked afresh each time.
+        d.limits.call = Duration::ZERO;
+        for _ in 0..5 {
+            d.handle(&mixer).unwrap();
+            d.handle(&param).unwrap();
+        }
+        assert_eq!(d.pcm.watches, 1);
+        // A check just made is not repeated: this one would refuse.
+        d.limits.call = Duration::from_secs(3600);
+        d.calls.0 = CallStatus::Unknown;
+        d.handle(&mixer).unwrap();
+        d.handle(&param).unwrap();
+        // A stream is still checked for itself, and its refusal ends what the last check covered.
+        assert!(d.handle(&req(&["pcm.open", "capture", "0", "20", "48000", "1", "960", "4"])).is_err());
+        assert!(d.handle(&mixer).is_err());
         cleanup(&path);
     }
 

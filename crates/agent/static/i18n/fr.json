@@ -1209,6 +1209,7 @@
     "bk_tg_commands_off": "« Accepter des commandes de ce chat » a été désactivé pour Telegram : l'appareil d'où vient la sauvegarde utilise peut-être encore le même bot. Pour donner des commandes depuis ce téléphone, réactivez-le dans « Canaux ».",
     "bk_done_apply": "Restauré. Vos anciens réglages ont été enregistrés sous {name}.",
     "bk_done_restart": "Rouvrez Bageo pour appliquer tous les réglages.",
+    "err_backup_dir_network": "Un dossier réseau ne peut être défini que sur l’ordinateur qui exécute Bageo. Sur cet ordinateur, ouvrez la console à l’adresse http://localhost:8787 pour le définir.",
     "err_backup_dir_unwritable": "Impossible d’écrire ici. Indiquez un autre chemin complet.",
     "bk_err_busy": "Une sauvegarde ou une restauration est en cours. Réessayez plus tard.",
     "bk_err_disk_full": "Le disque est plein. Libérez de l’espace.",

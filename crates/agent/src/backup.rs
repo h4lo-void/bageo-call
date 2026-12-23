@@ -1427,17 +1427,56 @@ pub fn dir_setting_ok(d: &str) -> bool {
     d.is_empty() || (Path::new(d).is_absolute() && dir_writable(Path::new(d)))
 }
 
+/// `d` is a Windows network path (`\\host\share`, with either slash). A
+/// `\\?\` or `\\.\` path counts as one too, unless it plainly names a drive
+/// (`\\?\C:\...`) or a volume of this computer: `UNC`, `GLOBALROOT` and `..`
+/// lead from there to other computers. Only the text is read, never the path.
+fn is_network_dir(d: &str) -> bool {
+    let d = d.trim().replace('/', "\\");
+    let Some(rest) = d.strip_prefix(r"\\") else {
+        return false;
+    };
+    let Some(device) = rest.strip_prefix(r"?\").or_else(|| rest.strip_prefix(r".\")) else {
+        return true;
+    };
+    let first = device.split('\\').next().unwrap_or("").to_ascii_lowercase();
+    let drive = matches!(first.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+    let volume = first.starts_with("volume{") && first.ends_with('}');
+    let climbs = device.split('\\').any(|part| !part.is_empty() && part.chars().all(|c| c == '.' || c == ' '));
+    !(drive || volume) || climbs
+}
+
+/// The request may point `backup_dir` at a network path: it comes from this
+/// computer, or from the phone app's own console.
+pub fn may_set_network_dir(ext: &Extensions, headers: &HeaderMap) -> bool {
+    crate::lan::in_app(ext) || from_this_computer(ext, headers)
+}
+
 /// `PUT /api/settings` refused (400): a `backup_dir` backups cannot be saved
-/// in (`backup_dir_unwritable`; the folder is made when it can be), a backup
+/// in (`backup_dir_unwritable`; the folder is made when it can be), a new
+/// network path for it from another device (`backup_dir_network`), a backup
 /// password under 8 characters (`backup_password_short`), or encryption
 /// turned on, or its password removed, with no password left
 /// (`backup_password_missing`), or `backup_items` that is empty
 /// (`backup_items_empty`) or names an unknown part (`backup_items_unknown`).
-/// `rt`: the settings now.
-pub fn check_settings_patch(patch: &Value, rt: &RuntimeSettings) -> Option<Response> {
+/// `rt`: the settings now. `here`: [`may_set_network_dir`].
+pub fn check_settings_patch(patch: &Value, rt: &RuntimeSettings, here: bool) -> Option<Response> {
+    check_patch(patch, rt, here, cfg!(windows))
+}
+
+/// [`check_settings_patch`] as on Windows (`windows`) or elsewhere, where a
+/// network folder is an ordinary mounted one.
+fn check_patch(patch: &Value, rt: &RuntimeSettings, here: bool, windows: bool) -> Option<Response> {
     let refuse = |code: &'static str| Some(api_error(StatusCode::BAD_REQUEST, code, message(code)));
-    if let Some(d) = patch.get("backup_dir").and_then(Value::as_str) {
-        if !dir_setting_ok(d.trim()) {
+    if let Some(d) = patch.get("backup_dir").and_then(Value::as_str).map(str::trim) {
+        // Windows signs in to the file server a path names as soon as the path
+        // is touched: another device cannot choose that server, so this comes
+        // before anything looks at the folder. The saved one sent back is kept.
+        if windows && !here && is_network_dir(d) {
+            if d != rt.backup_dir.trim() {
+                return refuse("backup_dir_network");
+            }
+        } else if !dir_setting_ok(d) {
             return refuse("backup_dir_unwritable");
         }
     }
@@ -3028,6 +3067,7 @@ fn message(code: &str) -> &'static str {
         "need_password" => "set a console password first, or open the console on the computer Bageo runs on",
         "dir_unwritable" => "backups cannot be saved in the backup folder",
         "backup_dir_unwritable" => "backups cannot be saved in this folder",
+        "backup_dir_network" => "a network folder can only be set on the computer Bageo runs on; open the console there at http://localhost:8787",
         "disk_full" => "the disk is full",
         "not_found" => "no such backup file",
         "not_local" => "only on the computer Bageo runs on",
@@ -4378,18 +4418,145 @@ mod tests {
         let blocker = root.join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
         for bad in [blocker.join("backups").to_string_lossy().into_owned(), "relative/folder".to_string()] {
-            let r = check_settings_patch(&json!({"backup_dir": bad}), &rt).expect("refused");
+            let r = check_settings_patch(&json!({"backup_dir": bad}), &rt, true).expect("refused");
             assert_eq!(r.status(), StatusCode::BAD_REQUEST);
             let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
             let v: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(v["code"], "backup_dir_unwritable");
         }
         let fine = root.join("fine");
-        assert!(check_settings_patch(&json!({"backup_dir": fine.to_string_lossy()}), &rt).is_none());
+        assert!(check_settings_patch(&json!({"backup_dir": fine.to_string_lossy()}), &rt, true).is_none());
         assert!(fine.is_dir(), "made when saved");
-        assert!(check_settings_patch(&json!({"backup_dir": ""}), &rt).is_none());
-        assert!(check_settings_patch(&json!({"owner_name": "x"}), &rt).is_none());
+        assert!(check_settings_patch(&json!({"backup_dir": ""}), &rt, true).is_none());
+        assert!(check_settings_patch(&json!({"owner_name": "x"}), &rt, true).is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn windows_network_paths_are_told_from_their_text() {
+        for net in [
+            r"\\nas\backups",
+            r"\\192.0.2.10\backups\bageo",
+            "//nas/backups",
+            r"\/nas\backups",
+            r"/\nas/backups",
+            r"\\nas@80\backups",
+            r"\\nas@SSL@443\DavWWWRoot\backups",
+            r"\\?\UNC\nas\backups",
+            r"\\?\unc\nas\backups",
+            "//?/UNC/nas/backups",
+            r"\\.\UNC\nas\backups",
+            r"\\?\GLOBALROOT\Device\Mup\nas\backups",
+            r"\\.\C:\..\UNC\nas\backups",
+            r"\\.\C:\.. \UNC\nas\backups",
+            r"\\?\\UNC\nas\backups",
+            r"\\.\pipe\bageo",
+            r"\\?\",
+            r"\\",
+            "  \\\\nas\\backups\t",
+            "\u{3000}//nas/backups ",
+            r"\\備份主機\資料",
+        ] {
+            assert!(is_network_dir(net), "{net:?}");
+        }
+        for local in [
+            "",
+            r"C:\Backups",
+            "C:/Backups",
+            r"Z:\bageo",
+            r" D:\備份 ",
+            r"C:\a\\b",
+            r"\\?\C:\Backups",
+            "//?/z:/Backups",
+            r"\\.\D:\Backups",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\Backups",
+            r"\Backups",
+            "/path/to/backups",
+            "/mnt/nas/backups",
+            "relative/folder",
+        ] {
+            assert!(!is_network_dir(local), "{local:?}");
+        }
+    }
+
+    /// `//tmp/...` reads as a network path on Windows and is an ordinary folder
+    /// here, so whether the check touched it shows on the disk.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_device_cannot_pick_a_network_backup_folder() {
+        let root = temp_root("netdir");
+        let st = state_at(&root);
+        let rt = st.settings_store.snapshot();
+        let net = root.join("net");
+        let shared = format!("/{}", net.display());
+        let patch = json!({"backup_dir": shared});
+        assert!(is_network_dir(&shared));
+
+        // Another device, a new network path: refused, the path not touched.
+        assert_eq!(refused_code(check_patch(&patch, &rt, false, true)).await, "backup_dir_network");
+        assert!(!net.exists(), "refused before anything looked at the folder");
+        for other in [r"\\nas\backups", "//nas/backups", r" \\?\UNC\nas\backups "] {
+            assert_eq!(refused_code(check_patch(&json!({"backup_dir": other}), &rt, false, true)).await, "backup_dir_network", "{other}");
+        }
+        // A folder on a drive, the default one and other settings: as before.
+        let fine = root.join("fine");
+        assert!(check_patch(&json!({"backup_dir": fine.to_string_lossy()}), &rt, false, true).is_none());
+        assert!(fine.is_dir());
+        assert_eq!(refused_code(check_patch(&json!({"backup_dir": "relative/folder"}), &rt, false, true)).await, "backup_dir_unwritable");
+        assert!(check_patch(&json!({"backup_dir": ""}), &rt, false, true).is_none());
+        assert!(check_patch(&json!({"owner_name": "x"}), &rt, false, true).is_none());
+
+        // This computer: the usual check, which makes the folder and writes in it.
+        assert!(check_patch(&patch, &rt, true, true).is_none());
+        assert!(net.is_dir());
+        let blocker = root.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let blocked = json!({"backup_dir": format!("/{}/backups", blocker.display())});
+        assert_eq!(refused_code(check_patch(&blocked, &rt, true, true)).await, "backup_dir_unwritable");
+
+        // Saved here, then sent back by another device with other settings: kept,
+        // even while the file server is away; another path is still refused.
+        let rt = st.settings_store.apply_patch(&patch).unwrap();
+        assert_eq!(rt.backup_dir, shared);
+        std::fs::remove_dir_all(&net).unwrap();
+        let same = json!({"backup_dir": format!(" {shared} "), "owner_name": "x"});
+        assert!(check_patch(&same, &rt, false, true).is_none());
+        assert!(!net.exists());
+        assert_eq!(refused_code(check_patch(&json!({"backup_dir": format!("{shared}2")}), &rt, false, true)).await, "backup_dir_network");
+        // The rest of that save is still checked.
+        let short = json!({"backup_dir": shared, "backup_password": "short"});
+        assert_eq!(refused_code(check_patch(&short, &rt, false, true)).await, "backup_password_short");
+
+        // Backups go to the saved network folder as before.
+        let entry = run_backup(&st, Kind::Manual).await.unwrap();
+        assert!(net.join(&entry.name).is_file());
+        assert_eq!(list_backups(&configured_dir(&rt, &root)).len(), 1);
+
+        // Not Windows: a path like this is an ordinary folder, from any device.
+        let plain = root.join("plain");
+        assert!(check_patch(&json!({"backup_dir": format!("/{}", plain.display())}), &rt, false, false).is_none());
+        assert!(plain.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_network_backup_folder_is_set_on_this_computer_or_in_the_app() {
+        let peer = |ip: &str| {
+            let mut e = Extensions::new();
+            e.insert(ConnectInfo(std::net::SocketAddr::new(ip.parse().unwrap(), 50000)));
+            e
+        };
+        let mut named = HeaderMap::new();
+        named.insert(header::HOST, "localhost:8787".parse().unwrap());
+        assert!(may_set_network_dir(&peer("127.0.0.1"), &named));
+        assert!(!may_set_network_dir(&peer("192.0.2.10"), &named));
+        let mut proxied = named.clone();
+        proxied.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        assert!(!may_set_network_dir(&peer("127.0.0.1"), &proxied));
+        let mut app = Extensions::new();
+        assert!(!may_set_network_dir(&app, &named));
+        app.insert(crate::lan::InApp);
+        assert!(may_set_network_dir(&app, &named));
     }
 
     #[test]
@@ -4932,17 +5099,17 @@ mod tests {
         let root = temp_root("bkpw");
         let st = state_at(&root);
         let rt = st.settings_store.snapshot();
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_password": "short"}), &rt)).await, "backup_password_short");
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_encrypt": true}), &rt)).await, "backup_password_missing");
-        assert!(check_settings_patch(&json!({"backup_encrypt": true, "backup_password": FAKE_BACKUP_PW}), &rt).is_none());
-        assert!(check_settings_patch(&json!({"backup_encrypt": false}), &rt).is_none());
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_password": "short"}), &rt, true)).await, "backup_password_short");
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_encrypt": true}), &rt, true)).await, "backup_password_missing");
+        assert!(check_settings_patch(&json!({"backup_encrypt": true, "backup_password": FAKE_BACKUP_PW}), &rt, true).is_none());
+        assert!(check_settings_patch(&json!({"backup_encrypt": false}), &rt, true).is_none());
         st.settings_store.apply_patch(&json!({"backup_encrypt": true, "backup_password": FAKE_BACKUP_PW})).unwrap();
         let rt = st.settings_store.snapshot();
         assert!(rt.backup_encrypt);
         // Removing the password while encryption is on: refused; with it off: fine.
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_password_clear": true}), &rt)).await, "backup_password_missing");
-        assert!(check_settings_patch(&json!({"backup_password_clear": true, "backup_encrypt": false}), &rt).is_none());
-        assert!(check_settings_patch(&json!({"owner_name": "x"}), &rt).is_none());
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_password_clear": true}), &rt, true)).await, "backup_password_missing");
+        assert!(check_settings_patch(&json!({"backup_password_clear": true, "backup_encrypt": false}), &rt, true).is_none());
+        assert!(check_settings_patch(&json!({"owner_name": "x"}), &rt, true).is_none());
         // Never shown: only whether one is set.
         let shown = st.settings_store.masked_json();
         assert_eq!(shown["backup_password_set"], true);
@@ -4958,10 +5125,10 @@ mod tests {
         let root = temp_root("bkitems");
         let st = state_at(&root);
         let rt = st.settings_store.snapshot();
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": []}), &rt)).await, "backup_items_empty");
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": ["settings", "recordings"]}), &rt)).await, "backup_items_unknown");
-        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": "settings"}), &rt)).await, "backup_items_unknown");
-        assert!(check_settings_patch(&json!({"backup_items": ["sms", "settings", "sms"]}), &rt).is_none());
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": []}), &rt, true)).await, "backup_items_empty");
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": ["settings", "recordings"]}), &rt, true)).await, "backup_items_unknown");
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": "settings"}), &rt, true)).await, "backup_items_unknown");
+        assert!(check_settings_patch(&json!({"backup_items": ["sms", "settings", "sms"]}), &rt, true).is_none());
         let rt = st.settings_store.apply_patch(&json!({"backup_items": ["sms", "settings", "sms"]})).unwrap();
         assert_eq!(rt.backup_items, ["settings", "sms"]);
         assert!(!rt.backup_include_calls);

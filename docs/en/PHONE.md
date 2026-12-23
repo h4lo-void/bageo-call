@@ -72,7 +72,7 @@ If you do not want that, switch the phone to a [normal phone](#normal-phone-mode
    When everything is done, the list folds away. After the phone connects, the card shows that the AI is answering calls. The connection address, *Test connection* and the app version are under *Advanced*.
 5. Leave *AI answers my calls* on.
 
-The app itself does not need root. If the root manager asks, allowing or refusing either is fine.
+The app works normally without root; the module does that work at boot and when you switch modes. If the root manager asks, allowing or refusing either is fine. Allowing gives root to the whole app, not only to a few commands. The app uses it only as a fallback: to take the phone app role back, to mute the phone, and to answer or hang up when the usual ways fail.
 
 ### Updating
 

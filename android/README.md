@@ -157,11 +157,12 @@ file caused `ClassNotFoundException` at start-up.
    notification while its service runs and starts again by itself after a reboot.
    Once the agent has sent the console's address, **Open the web console** opens it.
 
-The app needs no root for anything essential: the module grants the permissions,
-takes the phone over at boot and runs the mode switch. If the root manager asks, allowing
-root only lets the app repeat the role and mute commands
-([below](#while-the-apps-service-runs)) each time its service starts, which helps after
-another app took the dialer role. KernelSU only offers `su` to apps on its allow list.
+The app works normally without root: the module grants the permissions, takes the phone
+over at boot and runs the mode switch. If the root manager asks, allowing root gives it to
+the whole app, not only to a few commands. The app uses it only as a fallback: to repeat
+the role and mute commands ([below](#while-the-apps-service-runs)), which helps after
+another app took the dialer role, and to press the answer or hang-up key when the usual
+ways fail. KernelSU only offers `su` to apps on its allow list.
 
 ### Updating
 
@@ -310,7 +311,7 @@ normal phone runs, the app sends no role commands of its own. That last step onl
 `pm list packages -d` and both in-call components were enabled (or, without Google
 Dialer, when the default phone app is no longer Bageo: the phone's own phone app takes
 the role, the one saved before Bageo took over, else the one `telecom get-system-dialer`
-names, else the first other app that opens the dial pad). If `pm list packages` itself
+names, else an app that opens the dial pad, a system app before any other). If `pm list packages` itself
 fails, the step fails (`dialer_failed`); it never assumes Google Dialer is absent.
 Every root command runs under `toybox timeout`.
 

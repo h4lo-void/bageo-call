@@ -1209,6 +1209,7 @@
     "bk_tg_commands_off": "Telegram의 '이 채팅에서 명령 허용'을 껐습니다(백업한 기기가 같은 봇을 계속 쓰고 있을 수 있습니다). 이 휴대폰에서 명령하려면 '알림 채널'에서 다시 켜 주세요.",
     "bk_done_apply": "복원했습니다. 이전 설정은 {name}에 저장했습니다.",
     "bk_done_restart": "모든 설정을 적용하려면 Bageo를 다시 여세요.",
+    "err_backup_dir_network": "네트워크 폴더는 Bageo가 실행 중인 컴퓨터에서만 설정할 수 있어요. 그 컴퓨터에서 http://localhost:8787 로 콘솔을 열어 설정하세요.",
     "err_backup_dir_unwritable": "이 폴더에 쓸 수 없어요. 전체 경로를 다시 입력하세요.",
     "bk_err_busy": "백업 또는 복원 중이에요. 잠시 후 다시 시도하세요.",
     "bk_err_disk_full": "디스크 공간이 부족해요. 공간을 비우세요.",

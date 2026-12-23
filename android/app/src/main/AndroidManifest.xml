@@ -92,8 +92,11 @@
         </activity>
 
         <!--
-          Only the app itself, root (Magisk scripts) and adb shell may start or stop this
-          service: other apps do not hold DUMP (signature level), so they are refused.
+          The app itself, root (Magisk scripts) and any holder of DUMP may start or stop this
+          service. DUMP is not signature-only (signature|privileged|development): adb's shell
+          has it, privileged and platform-signed apps can hold it, and `pm grant` over adb can
+          give it to an app that asks for it. Ordinary apps are refused. Bageo on the computer
+          and the documented mode switch start the service over adb, so it stays exported.
           Every caller names the component (no intent filter), so none is needed.
         -->
         <service

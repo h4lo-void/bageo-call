@@ -143,6 +143,16 @@ rm -f /data/adb/pixelcallai/daemon.pid 2>/dev/null || true
     /system/bin/sh "$MODDIR/heal_mode.sh" </dev/null >/dev/null 2>&1 || true
     DEF=$(telecom get-default-dialer 2>/dev/null || true)
   else
+    # The phone app from before Bageo takes over, for apply_mode.sh and heal_mode.sh to
+    # hand the role back to. Saved once: later switches keep the file up to date.
+    ORIG_FILE=/data/adb/pixelcallai/orig_dialer
+    if [ ! -s "$ORIG_FILE" ]; then
+      ORIG=$(telecom get-default-dialer 2>/dev/null | tr -d "$STRIP")
+      if [ -n "$ORIG" ] && [ "$ORIG" != null ] && [ "$ORIG" != "$PKG" ]; then
+        mkdir -p "${ORIG_FILE%/*}" 2>/dev/null || true
+        echo "$ORIG" > "$ORIG_FILE" 2>/dev/null || true
+      fi
+    fi
     cmd role add-role-holder android.app.role.DIALER "$PKG" >/dev/null 2>&1 || true
     cmd role add-role-holder android.app.role.CALL_SCREENING "$PKG" >/dev/null 2>&1 || true
     telecom set-default-dialer "$PKG" >/dev/null 2>&1 || true

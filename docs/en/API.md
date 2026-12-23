@@ -22,7 +22,7 @@ When the console has a password, `/calls/api/…` needs that password. Any of th
 - Header `X-Calls-Token: <password>`
 - Query parameter `?token=<password>`
 
-`POST /calls/api/login` sets a sign-in cookie: `bageo_session` on plain HTTP (`Path=/calls`), or `__Host-bageo_session` on HTTPS (`Secure`, `Path=/`). It lasts 30 days. Changing something with the cookie also needs `X-Bageo-Console: 1`. The cookie is not enough for changing the password, keys, where notifications go, `backup_dir`, exporting a backup that includes keys, `POST /calls/api/backup/file-ticket`, or `POST /calls/api/logout-all`, or deleting data (`DELETE /calls/api/call/{id}`, `POST /calls/api/calls/clear`, `DELETE /calls/api/sms/{id}`, `DELETE /calls/api/sms/thread`, `POST /calls/api/sms/clear`, `POST /calls/api/backup/delete`). Those requests must also carry the password itself, or they get 403 `current_password`.
+`POST /calls/api/login` sets a sign-in cookie: `bageo_session` on plain HTTP (`Path=/calls`), or `__Host-bageo_session` on HTTPS (`Secure`, `Path=/`). It lasts 30 days. Changing something with the cookie also needs `X-Bageo-Console: 1`. The cookie is not enough for changing the password, keys, where notifications go, `backup_dir`, testing a channel that is not saved, or whose address, target or token differs from the saved one (`POST /calls/api/notify/test`), exporting a backup that includes keys, `POST /calls/api/backup/file-ticket`, or `POST /calls/api/logout-all`, or deleting data (`DELETE /calls/api/call/{id}`, `POST /calls/api/calls/clear`, `DELETE /calls/api/sms/{id}`, `DELETE /calls/api/sms/thread`, `POST /calls/api/sms/clear`, `POST /calls/api/backup/delete`). Those requests must also carry the password itself, or they get 403 `current_password`.
 
 With no password set, other devices cannot open the console (the API returns 403 `need_password`). On the computer running Bageo, it asks you to set the first password (403 `set_password`).
 
@@ -316,6 +316,8 @@ Twelve routes match "Backup & restore" in the console. Files stay on your comput
 | POST | `/calls/api/backup/open-folder` | Opens the backup folder on this computer. |
 
 With no console password set, a download is possible only on the computer running Bageo.
+
+On Windows, a network path in `backup_dir` (such as `\\nas\backups`) can be set only on the computer running Bageo, in the console at `http://localhost:8787`. From another device it gets 400 `backup_dir_network`; so can that computer when the console is open at an address of your own, such as its computer name. Sending back the path already saved is fine.
 
 Errands in a backup leave out the details given only for that errand (address, birthday, ID number); a restore cannot bring them back.
 

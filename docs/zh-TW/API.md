@@ -22,7 +22,7 @@
 - 標頭 `X-Calls-Token: <密碼>`
 - 查詢參數 `?token=<密碼>`
 
-`POST /calls/api/login` 會設登入 cookie：一般 HTTP 是 `bageo_session`（`Path=/calls`），HTTPS 是 `__Host-bageo_session`（`Secure`，`Path=/`）。有效 30 天。用 cookie 改東西還要帶 `X-Bageo-Console: 1`。改密碼、金鑰、通知要送到哪、`backup_dir`、匯出含金鑰的備份、`POST /calls/api/backup/file-ticket`、`POST /calls/api/logout-all`、刪除資料（`DELETE /calls/api/call/{id}`、`POST /calls/api/calls/clear`、`DELETE /calls/api/sms/{id}`、`DELETE /calls/api/sms/thread`、`POST /calls/api/sms/clear`、`POST /calls/api/backup/delete`），cookie 不夠，請求上要再帶密碼本身，否則 403 `current_password`。
+`POST /calls/api/login` 會設登入 cookie：一般 HTTP 是 `bageo_session`（`Path=/calls`），HTTPS 是 `__Host-bageo_session`（`Secure`，`Path=/`）。有效 30 天。用 cookie 改東西還要帶 `X-Bageo-Console: 1`。改密碼、金鑰、通知要送到哪、`backup_dir`、測試還沒存，或網址、對象、金鑰跟存的不同的管道（`POST /calls/api/notify/test`）、匯出含金鑰的備份、`POST /calls/api/backup/file-ticket`、`POST /calls/api/logout-all`、刪除資料（`DELETE /calls/api/call/{id}`、`POST /calls/api/calls/clear`、`DELETE /calls/api/sms/{id}`、`DELETE /calls/api/sms/thread`、`POST /calls/api/sms/clear`、`POST /calls/api/backup/delete`），cookie 不夠，請求上要再帶密碼本身，否則 403 `current_password`。
 
 沒設密碼時，別的裝置進不了控制台（API 回 403 `need_password`）。在執行 Bageo 的這台電腦上會要求先設第一組密碼（403 `set_password`）。
 
@@ -317,6 +317,8 @@ python3 tools/errand_test/errand_test.py --adb disable
 | POST | `/calls/api/backup/open-folder` | 在這台電腦上打開備份資料夾。 |
 
 沒設控制台密碼時，只能在執行 Bageo 的這台電腦上下載。
+
+在 Windows 上，`backup_dir` 的網路路徑（例如 `\\nas\backups`）只能在執行 Bageo 的電腦上，用 `http://localhost:8787` 打開控制台設定。從別台裝置設會回 400 `backup_dir_network`；在那台電腦上用電腦名稱或自訂網址打開控制台，也可能這樣。原樣送回已經存好的路徑沒關係。
 
 備份裡的代打不含只給那一筆的值（地址、生日、證件號），還原也拿不回來。
 

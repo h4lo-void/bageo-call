@@ -1209,6 +1209,7 @@
     "bk_tg_commands_off": "Se desactivó «Aceptar comandos de este chat» en Telegram: el dispositivo del que viene la copia puede seguir usando el mismo bot. Para dar comandos desde este teléfono, vuelve a activarlo en «Canales».",
     "bk_done_apply": "Restaurado. Tus ajustes anteriores se guardaron en {name}.",
     "bk_done_restart": "Vuelve a abrir Bageo para aplicar todos los ajustes.",
+    "err_backup_dir_network": "Las carpetas de red solo se pueden configurar en el ordenador donde se ejecuta Bageo. Abre allí la consola en http://localhost:8787 y configúrala.",
     "err_backup_dir_unwritable": "No se puede escribir ahí. Escribe otra ruta completa.",
     "bk_err_busy": "Hay una copia o una restauración en curso. Inténtalo luego.",
     "bk_err_disk_full": "El disco está lleno. Libera espacio.",
