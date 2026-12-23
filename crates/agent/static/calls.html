@@ -1232,7 +1232,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   <section id="view-errands" data-view="errands" hidden>
     <h1 class="view-title" data-i18n="tab_errands"></h1>
     <form class="card pad er-form" id="erForm" autocomplete="off" novalidate>
-      <h2 data-i18n="er_new"></h2>
+      <div class="row"><h2 class="grow" data-i18n="er_new"></h2><a class="btn sm" href="#settings/errand" data-i18n="tab_settings"></a></div>
       <div class="bfld"><label for="erTo" data-i18n="er_to"></label>
         <div class="er-to">
           <input type="text" id="erTo" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="erSugg" data-i18n-ph="er_to_ph" />
@@ -1369,6 +1369,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
       <nav class="snav" id="snav" data-i18n-aria="s_nav">
         <a href="#settings/basics" data-jump="basics"><span data-i18n="g_basics"></span></a>
         <a href="#settings/answer" data-jump="answer"><span data-i18n="g_answer"></span></a>
+        <a href="#settings/errand" data-jump="errand"><span data-i18n="tab_errands"></span></a>
         <a href="#settings/spam" data-jump="spam"><span data-i18n="g_spam"></span></a>
         <a href="#settings/prompt" data-jump="prompt"><span data-i18n="g_prompt"></span></a>
         <a href="#settings/blocked" data-jump="blocked"><span data-i18n="g_blocked"></span></a>
@@ -1648,6 +1649,29 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           </div>
         </div></div>
 
+        <!-- AI errands -->
+        <div class="card group" id="g-errand"><div class="pad">
+          <h2><span data-i18n="tab_errands"></span></h2>
+          <div class="two">
+            <div class="bfld"><label for="f-errand_identity" data-i18n="f_er_identity"></label>
+              <select id="f-errand_identity" data-k="errand_identity" data-t="text">
+                <option value="assistant" data-i18n="er_id_opt_assistant"></option><option value="owner" data-i18n="er_id_opt_owner"></option>
+              </select>
+              <div class="help" data-i18n="f_er_identity_h"></div></div>
+          </div>
+          <div class="two">
+            <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
+              <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
+            <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
+              <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
+          </div>
+          <div class="bfld" id="simContactField"><div class="lbl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></div>
+            <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
+            <div class="pv" style="margin-top:0">
+              <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
+            </div></div>
+        </div></div>
+
         <!-- Sales & scam -->
         <div class="card group" id="g-spam"><div class="pad">
           <h2><span data-i18n="g_spam"></span></h2>
@@ -1851,17 +1875,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 <select id="f-notify_language" data-k="notify_language" data-t="text"></select>
                 <div class="help" data-i18n="f_notify_lang_h"></div>
                 <div class="pv sl-pack" id="notifyLangPackSlot" hidden></div></div>
-              <div class="bfld"><label for="f-errand_identity" data-i18n="f_er_identity"></label>
-                <select id="f-errand_identity" data-k="errand_identity" data-t="text">
-                  <option value="assistant" data-i18n="er_id_opt_assistant"></option><option value="owner" data-i18n="er_id_opt_owner"></option>
-                </select>
-                <div class="help" data-i18n="f_er_identity_h"></div></div>
-            </div>
-            <div class="two">
-              <div class="bfld"><label for="f-errand_booking_name" data-i18n="f_er_book_name"></label>
-                <input type="text" id="f-errand_booking_name" data-k="errand_booking_name" data-t="text" maxlength="80" dir="auto" autocomplete="name" /></div>
-              <div class="bfld"><label for="f-errand_callback_number" data-i18n="f_er_callback"></label>
-                <input type="tel" id="f-errand_callback_number" data-k="errand_callback_number" data-t="text" maxlength="40" dir="ltr" autocomplete="tel" /></div>
             </div>
             <label class="bsw" id="stayOwnerField"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><span class="switch icon"><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" id="simLangField"><div class="lbl" id="lbl-simlang" data-i18n="f_simlang"></div>
@@ -1870,11 +1883,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                 <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
               </div>
               <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_simlang_h"></div></details></div>
-            <div class="bfld" id="simContactField"><div class="lbl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></div>
-              <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
-              <div class="pv" style="margin-top:0">
-                <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
-              </div></div>
           </div>
 
           <div class="subbox" style="padding-top:14px">
@@ -7652,7 +7660,10 @@ async function upRefresh() {
     if (d && d.ok) upApplyState(d);
   } catch (_) {}
 }
+let upLoading = false;
 async function upLoad() {
+  if (upLoading) return;
+  upLoading = true;
   upSayDoneAfterRestart();
   try {
     const d = await api("/updates");
@@ -7664,6 +7675,11 @@ async function upLoad() {
       }
     }
   } catch (_) {}
+  finally { upLoading = false; }
+}
+// Back on this page: what the last check found, and a new check when Bageo says one is due.
+function upResumed() {
+  if (S && upAutoOnce && !upBusy && !upRestartId) upLoad();
 }
 function upBkAsk() {
   return new Promise((resolve) => {
@@ -11687,6 +11703,7 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (!visible()) return;
   pollLive();
+  upResumed();
   refreshCalls({ keep: true });
   if (view === "errands") loadErrands();
   if (view === "sms") loadSms();
