@@ -1840,11 +1840,7 @@ class StandaloneUi(private val activity: Activity) {
             pendingOpenTab = openTab
             openPendingTab()
         }
-        when (intent?.action) {
-            CallAudioService.ACTION_SMOKE_CONNECT,
-            CallAudioService.ACTION_START,
-            -> if (hasRequiredPerms()) CallAudioService.ensureArmed(activity)
-        }
+        if (launchServiceAction(intent?.action) != null && hasRequiredPerms()) CallAudioService.ensureArmed(activity)
     }
 
     private fun hasRequiredPerms(): Boolean = requiredPermissions().all { isGranted(it) }
