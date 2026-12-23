@@ -1240,10 +1240,7 @@ fn close_left_live(calls: &mut [CallRecord], now: DateTime<Utc>) -> bool {
         c.ended_at = Some(c.started_at.clone());
         c.events.extend([INTERRUPTED_EVENT.to_string(), "ended".to_string()]);
         c.summary.get_or_insert_with(|| crate::locale::notify_words().n_interrupted.clone());
-        let old = DateTime::parse_from_rfc3339(&c.started_at)
-            .map(|t| now.signed_duration_since(t) > Duration::days(1))
-            .unwrap_or(true);
-        if old {
+        if over_a_day_old(&c.started_at, now) {
             c.events.push(INTERRUPT_TOLD_EVENT.to_string());
         }
         changed = true;
@@ -2407,6 +2404,17 @@ const TRANSCRIPT_FILE: &str = "transcript.txt";
 pub const INTERRUPTED_EVENT: &str = "interrupted";
 /// The owner was told of it, or is not to be (it was over a day old).
 pub const INTERRUPT_TOLD_EVENT: &str = "interrupted_told";
+/// Its notice went to the outside channels (or none is set)…
+pub const INTERRUPT_SENT_EVENT: &str = "interrupted_sent";
+/// …and to the phone's own app (or there is none to show it). Both: told.
+pub const INTERRUPT_SHOWN_EVENT: &str = "interrupted_shown";
+
+/// Too old to tell the owner about.
+pub fn over_a_day_old(started_at: &str, now: DateTime<Utc>) -> bool {
+    DateTime::parse_from_rfc3339(started_at)
+        .map(|t| now.signed_duration_since(t) > Duration::days(1))
+        .unwrap_or(true)
+}
 
 impl CallStore {
     pub fn new(
@@ -2506,14 +2514,18 @@ impl CallStore {
             .collect()
     }
 
-    /// The owner has been told of the interrupted call `id`.
-    pub async fn mark_interrupt_told(&self, id: &str) {
+    /// The notice of the interrupted call `id` got one of its two ways
+    /// (`INTERRUPT_SENT_EVENT`, `INTERRUPT_SHOWN_EVENT`).
+    pub async fn mark_interrupt(&self, id: &str, way: &str) {
         let snap = {
             let mut idx = self.index.lock().await;
             let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id) else {
                 return;
             };
-            rec.events.push(INTERRUPT_TOLD_EVENT.to_string());
+            rec.events.push(way.to_string());
+            if [INTERRUPT_SENT_EVENT, INTERRUPT_SHOWN_EVENT].iter().all(|w| rec.events.iter().any(|e| e == w)) {
+                rec.events.push(INTERRUPT_TOLD_EVENT.to_string());
+            }
             self.snapshot_index(&idx)
         };
         self.write_index_snapshot(snap).await;
