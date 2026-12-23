@@ -3334,16 +3334,17 @@ impl CallHooks {
     /// None: the errand has no brief.
     pub async fn check_proposal(&self, args: &Value) -> Option<(universal::ProposalVerdict, universal::Proposal)> {
         let mut out = None;
+        let local = self.local_currency();
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
             let quote = b.commit_guard.quote_revision.saturating_add(1);
-            let p = universal::Proposal::from_tool_args(args, &format!("{attempt}-{quote}"), b.revision, quote);
+            let p = universal::Proposal::from_call_args(args, &format!("{attempt}-{quote}"), b.revision, quote, &local);
             let mut verdict = universal::evaluate_proposal(b, &p);
             // A price with no currency said: written in the money of the place called.
             if let universal::ProposalVerdict::AskOwner(ask) = &mut verdict {
                 if ask.currency.is_empty() && ask.total_minor.is_some() {
-                    ask.currency = universal::country_currency(&terms_country(&e.sim_country, &e.number, "")).unwrap_or_default();
+                    ask.currency = local.clone();
                 }
             }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
@@ -3361,6 +3362,16 @@ impl CallHooks {
             self.store.persist().await;
         }
         out
+    }
+
+    /// The money of the place called (ISO 4217); empty: more than one, or not known.
+    fn local_currency(&self) -> String {
+        self.store.get(&self.errand_id).and_then(|e| universal::country_currency(&terms_country(&e.sim_country, &e.number, ""))).unwrap_or_default()
+    }
+
+    /// An offer as the tool hands it over, to compare with the ones asked about.
+    pub fn offer_of(&self, args: &Value) -> universal::Proposal {
+        universal::Proposal::from_call_args(args, "", 0, 0, &self.local_currency())
     }
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
@@ -5915,6 +5926,34 @@ pub fn question_option(store: &ErrandStore, id: &str, qid: &str, i: usize) -> Op
     store.get(id)?.questions.iter().rfind(|q| q.id == qid)?.options.get(i).cloned()
 }
 
+/// The call record's summary once the errand's result is known: a result that is
+/// open or came to nothing stands there too, in its own words. The summary was
+/// written before it, by another read of the call, and said "confirmed, nothing
+/// to do" where the result said the owner had agreed to nothing. Who was on the
+/// line (the summary's first line) stays. None: the summary stays.
+pub fn record_summary(store: &ErrandStore, id: &str, record_id: &str, summary: &str) -> Option<String> {
+    let e = store.get(id)?;
+    let r = if e.record_id == record_id { e.result } else { e.history.into_iter().find(|a| a.record_id == record_id)?.result }?;
+    if !matches!(r.outcome.as_str(), "need_owner" | "not_done") || r.reason_code == universal::MODEL_UNREADABLE || r.summary.trim().is_empty() {
+        return None;
+    }
+    let (p, w) = (locale::notify_words(), words(locale::notify_lang()));
+    let sep = p.sep.as_str();
+    let mut lines: Vec<String> = Vec::new();
+    let mut said = summary.lines().map(str::trim).filter(|l| !l.is_empty());
+    if let Some(who) = said.next().filter(|l| !l.starts_with(p.s_matter.as_str()) && said.next().is_some()) {
+        lines.push(who.to_string());
+    }
+    lines.push(format!("{}{sep}{}", p.s_matter, r.summary.trim()));
+    if !r.details.trim().is_empty() && r.details.trim() != r.summary.trim() {
+        lines.push(r.details.trim().to_string());
+    }
+    if r.outcome == "need_owner" {
+        lines.push(format!("{}{sep}{}", p.s_todo, outcome_label(&w, &r.outcome)));
+    }
+    Some(lines.join("\n"))
+}
+
 /// The end of a call that belongs to an earlier try of `e` than the one under
 /// way (`record_id`: the ended call's record): a record kept in its history,
 /// another call record of this try, or its next try waiting.
@@ -6707,6 +6746,8 @@ async fn read_terms(r: &TermsRead<'_>, b: &mut universal::UniversalBrief, task: 
     let (Some(of_task), Some(of_heard)) = (of_task, of_heard.into_iter().collect::<Option<Vec<_>>>()) else {
         return Err(MODEL_UNREACHABLE);
     };
+    // Each text read has to be one that only asks.
+    b.only_asks = of_task.as_ref().map_or(b.only_asks, |t| t.only_asks) && of_heard.iter().all(|t| t.only_asks);
     if let Some(t) = of_task {
         if given_limits {
             b.add_price_terms(&t, true);

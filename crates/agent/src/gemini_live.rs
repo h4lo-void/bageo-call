@@ -806,6 +806,7 @@ pub fn persona_system_prompt(
 
 pub(crate) mod key_ring;
 pub(crate) mod errand_gate;
+mod offer_hold;
 mod kick;
 pub(crate) use kick::errand_opening_identity_line;
 mod model;
@@ -6090,6 +6091,14 @@ fn urlencoding_key(k: &str) -> String {
         .collect()
 }
 
+/// The next message of the session: what a hold let go first ([`offer_hold`]).
+async fn next_message(stream: &mut LiveStream, let_go: &mut std::collections::VecDeque<String>) -> Option<Result<WsMessage, tokio_tungstenite::tungstenite::Error>> {
+    match let_go.pop_front() {
+        Some(t) => Some(Ok(WsMessage::text(t))),
+        None => stream.next().await,
+    }
+}
+
 fn text_from_ws(msg: WsMessage) -> Option<String> {
     match msg {
         WsMessage::Text(t) => Some(t.to_string()),
@@ -7304,6 +7313,12 @@ pub async fn run_session(
     if let (Some(g), Some(b)) = (&errand_gate, &errand_brief) {
         errand_gate::with(g, |g| g.set_allow_voicemail(b.authority.allow_voicemail));
     }
+    // The reply that may be a yes nobody gave waits a moment for the function
+    // call that belongs before it (offer_hold); messages it lets go come first.
+    let mut offer_hold = offer_hold::OfferHold::new(
+        errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
+    );
+    let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // "Redial until answered": a queue's recording (hold, music, your place in
     // line): the AI stays on the line for a person (errand_menu_since times it).
     let mut errand_queue = false;
@@ -8024,6 +8039,8 @@ pub async fn run_session(
                         let _ = tokio::time::timeout(Duration::from_millis(500), sink.close()).await;
                         sink = new_sink;
                         stream = new_stream;
+                        offer_hold.release();
+                        let_go.clear();
                         conn_opened_at = tokio::time::Instant::now();
                         let was_dead = ws_dead;
                         ws_dead = false;
@@ -9325,6 +9342,11 @@ pub async fn run_session(
             };
         }
 
+        if offer_hold.due(tokio::time::Instant::now()) {
+            info!("Gemini Live errand reply held {}ms serial={serial} — no function call, it goes out", offer_hold::HOLD_MAX.as_millis());
+            let_go.extend(offer_hold.release());
+        }
+
         // Fast poll: hangup must cut Live billing within ~20ms, not wait on next audio frame.
         let cancel_tick = tokio::time::sleep(Duration::from_millis(20));
         tokio::pin!(cancel_tick);
@@ -9349,7 +9371,7 @@ pub async fn run_session(
                     };
                 }
             }
-            msg = stream.next() => {
+            msg = next_message(&mut stream, &mut let_go) => {
                 if cancel.load(Ordering::Relaxed) {
                     let reason = resolve_cancel(goodbye_pending);
                     if !goodbye_pending {
@@ -9392,6 +9414,40 @@ pub async fn run_session(
                         }
                         if let Some(t) = text_from_ws(msg) {
                             if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                                let flag = |p: &str| v.pointer(p).and_then(Value::as_bool) == Some(true);
+                                let called = crate::appointments::parse_tool_calls(&v);
+                                if !called.is_empty() {
+                                    let dropped = offer_hold.function_called(
+                                        called.iter().any(|c| c.name == crate::errands::ASK_OWNER),
+                                        local_eou_sent,
+                                    );
+                                    if dropped > 0 {
+                                        info!("Gemini Live errand reply held serial={serial} — its function call came: dropped, never heard");
+                                    }
+                                } else if flag("/serverContent/interrupted") {
+                                    offer_hold.turn_over(audio_chunks_out > chunks_at_turn_start, local_eou_sent);
+                                } else if offer_hold.holding() {
+                                    let over = flag("/serverContent/turnComplete") || flag("/serverContent/generationComplete");
+                                    if over || server_msg_has_audio(&v) || output_transcription_text(&v).is_some() {
+                                        offer_hold.keep(&t);
+                                        if over {
+                                            // Its whole turn, and no function call in it.
+                                            let_go.extend(offer_hold.release());
+                                        }
+                                        continue;
+                                    }
+                                } else if server_msg_has_audio(&v) && !model_generating {
+                                    let now = offer_hold::Now {
+                                        waiting: !ask_waiting.is_empty(),
+                                        approved: errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved),
+                                        no_reply_to_them: goodbye_pending || wrap_up_sent || errand_menu_since.is_some() || errand_queue
+                                            || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
+                                        their_turns: local_eou_sent,
+                                    };
+                                    if offer_hold.first_audio(&t, now, tokio::time::Instant::now()) {
+                                        continue;
+                                    }
+                                }
                                 if debug_raw_left > 0 {
                                     debug_raw_left -= 1;
                                     info!(
@@ -9555,7 +9611,7 @@ pub async fn run_session(
                                                     }
                                                 }
                                                 // The offer the owner already has a question about: no second card.
-                                                let offer = crate::errands::universal::Proposal::from_tool_args(&call.args, "", 0, 0);
+                                                let offer = e.offer_of(&call.args);
                                                 let with_owner = ask_offers
                                                     .iter()
                                                     .find(|(k, p)| ask_waiting.contains(*k) && p.same_offer(&offer))
@@ -9706,6 +9762,7 @@ pub async fn run_session(
                                             ask_questions.insert(key.clone(), kept_question);
                                             if let Some((_, p)) = proposal.as_ref() {
                                                 ask_offers.insert(key.clone(), p.clone());
+                                                offer_hold.owner_asked();
                                             }
                                             // The gate: nothing more goes out until the question is
                                             // with the owner; what is queued now (an "I'll ask" said
@@ -10058,6 +10115,7 @@ pub async fn run_session(
                                     push_tx_window(&mut out_tx_turn, s_raw, 800);
                                     push_tx_window(&mut ai_reply_text, s_raw, 400);
                                     push_tx_window(&mut turn_out_text, s_raw, 400);
+                                    offer_hold.ai_words(&turn_out_text, crate::closing::says_more_than_greetings(&turn_out_text));
                                     // Whitelist urgent call: dialing is decided by the AI saying its hold-on
                                     // line; the keyword table only lets weak hold-on phrases ("hold on",
                                     // "ちょっと待って") and a repeated line count too.
@@ -10374,6 +10432,9 @@ pub async fn run_session(
                                     push_tx_window(&mut caller_words_this_turn, if first_words.is_empty() { s_raw } else { &first_words }, 400);
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
                                     store_turn_text.push_str(s);
+                                    if offer_hold.their_words(s) {
+                                        let_go.extend(offer_hold.release());
+                                    }
                                     // The caller speaks a language the AI's own
                                     // speech-to-text has no hint for: its goodbye in
                                     // it would go unnoticed. Added at the next pause.
@@ -11200,6 +11261,7 @@ pub async fn run_session(
                                         .and_then(|x| x.as_bool())
                                         == Some(true);
                                 if turn_done {
+                                    offer_hold.turn_over(audio_chunks_out > chunks_at_turn_start, local_eou_sent);
                                     model_generating = false;
                                     turn_audio.turn_over();
                                     play_head.set_generating(false);

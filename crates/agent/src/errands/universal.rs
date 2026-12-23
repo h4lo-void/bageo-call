@@ -118,6 +118,10 @@ pub struct UniversalBrief {
     /// same ([AI_MAY_DECIDE] off): their card says so.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asks_first: bool,
+    /// The errand only asks something or passes something on: nothing in it to
+    /// buy or book. Not known (a brief saved before this was read): false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_asks: bool,
     /// Marks ([text_mark]) of the brief's texts whose terms were read: any
     /// other text may still name a price no one knows of ([Self::unread_heard]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -142,6 +146,7 @@ impl Default for UniversalBrief {
             private_refs: Vec::new(),
             unresolved: Vec::new(),
             asks_first: false,
+            only_asks: false,
             terms_read: Vec::new(),
             commit_guard: CommitGuard::default(),
         }
@@ -718,6 +723,22 @@ pub fn minor_exponent(code: &str) -> u32 {
     }
 }
 
+/// A price a model hands over as it was said (4500 yen, 45.5 dollars), in the
+/// smallest unit of `currency`: how many of them make one is the program's to
+/// know, a model multiplied yen by a hundred too. What is left below the
+/// smallest unit counts as one more: a price is never taken for less.
+fn minor_of(said: &Value, currency: &str) -> Option<i64> {
+    let milli = match said {
+        Value::Number(n) if n.is_f64() => plain_decimal(&format!("{:.3}", n.as_f64()?))?,
+        Value::Number(n) => plain_decimal(&n.to_string())?,
+        // "4,500": the larger of its readings.
+        Value::String(s) => number_list(s).into_iter().max()?,
+        _ => return None,
+    };
+    let minor = milli.checked_mul(10i128.pow(minor_exponent(currency)))?;
+    i64::try_from((minor + MILLI - 1) / MILLI).ok()
+}
+
 /// An amount written once, by the program: `USD 60.00`, `JPY 4500`.
 pub fn format_money(minor: i64, currency: &str) -> String {
     let exp = minor_exponent(currency);
@@ -824,18 +845,26 @@ pub struct Proposal {
 impl Proposal {
     /// The tool's arguments, with the revisions the program keeps.
     pub fn from_tool_args(args: &Value, proposal_id: &str, brief_revision: u32, quote_revision: u32) -> Proposal {
+        Self::from_call_args(args, proposal_id, brief_revision, quote_revision, "")
+    }
+
+    /// [Self::from_tool_args] on a call to a place whose money is `local` (an
+    /// ISO code or empty): a price with no currency said has its decimals.
+    pub fn from_call_args(args: &Value, proposal_id: &str, brief_revision: u32, quote_revision: u32, local: &str) -> Proposal {
         let s = |k: &str| args.get(k).and_then(Value::as_str).map(|v| one_line(v, ITEM_MAX)).unwrap_or_default();
         let b = |k: &str| args.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let n = |k: &str| args.get(k).and_then(Value::as_i64);
+        let currency = s("currency");
+        let code = iso_currency(&currency).or_else(|| currency_named(&currency)).unwrap_or_else(|| local.to_string());
+        let price = |k: &str| args.get(k).and_then(|v| minor_of(v, &code));
         Proposal {
             proposal_id: proposal_id.to_string(),
             brief_revision,
             quote_revision,
             action: s("action"),
-            total_minor: n("total_minor"),
-            unit_minor: n("unit_minor"),
+            total_minor: price("total"),
+            unit_minor: price("unit_price"),
             quantity: args.get("quantity").and_then(Value::as_u64).and_then(|q| u32::try_from(q).ok()),
-            currency: Some(s("currency")).filter(|c| !c.is_empty()),
+            currency: Some(currency).filter(|c| !c.is_empty()),
             currency_explicit: b("currency_explicit"),
             includes_all_fees: b("includes_all_fees"),
             clarifying_with_callee: b("clarifying_with_callee"),
@@ -1216,8 +1245,8 @@ pub fn check_proposal_declaration(name: &str) -> Value {
             "type": "OBJECT",
             "properties": {
                 "action": {"type": "STRING", "description": "What you would accept, as named in what you may decide on your own."},
-                "total_minor": {"type": "INTEGER", "description": "The total they said, all fees and the quantity included, in the currency's smallest unit (cents)."},
-                "unit_minor": {"type": "INTEGER", "description": "The price of one, in the smallest unit, when they said one."},
+                "total": {"type": "NUMBER", "description": "The total they said, all fees and the quantity included, as the number they said: 4500 for 4500 yen, 45.5 for 45 dollars 50. Never converted to cents."},
+                "unit_price": {"type": "NUMBER", "description": "The price of one, as the number they said, when they said one."},
                 "quantity": {"type": "INTEGER"},
                 "currency": {"type": "STRING", "description": "ISO 4217 code of the currency they named; empty when they did not name one."},
                 "currency_explicit": {"type": "BOOLEAN", "description": "They named the currency themselves."},
@@ -1480,7 +1509,7 @@ Answer with one JSON object only:\n\
 \"details\": a few lines for the owner in {language}, every amount written as {amount}, \
 \"confirmed\": {\"line\": n, \"quote\": \"their exact words that settle it\"} or null, \
 \"accepted\": true when the other side said the order, booking or request is placed, else false, \
-\"quotes\": [{\"line\": n, \"quote\": \"their words\", \"total_minor\": integer or null, \"unit_minor\": integer or null, \"quantity\": integer or null, \"currency\": \"the ISO 4217 code they named, or empty\", \"includes_all_fees\": true or false}], \
+\"quotes\": [{\"line\": n, \"quote\": \"their words\", \"total\": number or null, \"unit_price\": number or null, \"quantity\": integer or null, \"currency\": \"the ISO 4217 code they named, or empty\", \"includes_all_fees\": true or false}], \
 \"commitments\": [{\"line\": n, \"quote\": \"the AI's words\", \"text\": \"what the AI committed to or gave, in {language}\", \"kind\": \"promise\" | \"booking\" | \"order\" | \"fee\" | \"owner_will\" | \"gave_info\" | \"other\", \"action\": \"the owner's allowed action it used, or empty\", \"owner_yes\": \"the owner's exact words during the call (an answer or an instruction above) that agreed to this very thing, or empty\"}], \
 \"added\": [{\"line\": n, \"quote\": \"the other side's words\", \"what\": \"what they put in or changed that the owner did not agree to, with its price, in {language}\"}], \
 \"unanswered\": [\"what the other side asked that nobody answered, in {language}\"], \
@@ -1489,9 +1518,9 @@ Answer with one JSON object only:\n\
 outcome: done = all that was asked is done and they confirmed it; fallback = the main ask could not be done and the owner's stated backup was followed; partial = some separate parts are done; need_owner = a new decision is needed, evidence is missing, or you are not sure; not_done = they clearly could not or would not; voicemail = only a recording answered.\n\
 commitments: saying it will ask its owner, pass something on or get back to them is none. owner_yes: words that only tell the AI to ask or to try for something agree to nothing.\n\
 What the owner agreed to is only what their answers and instructions above say yes to. What the other side adds to it on their own (an extra, another price) is not agreed, whatever they say they wrote down: list it in added, answer need_owner, and say in the summary what was agreed and what is still open. added is empty when they added nothing.\n\
-{amount} stands for the last total they said; write any other amount as its number in the smallest unit in braces, like {90000}, and list it in quotes.\n\
+{amount} stands for the last total they said; write any other amount as the number that was said, in braces, like {900} or {45.5}, and list what they said in quotes.\n\
 reason_code: fully_booked = no room, slot or stock; callee_refused = they declined; callee_do_not_call = they asked not to be called again; language_mismatch = no language in common; voicemail_only; owner_unanswered = it waits on the owner's answer; fallback_taken; missing_evidence; leave the money codes to the program.\n\
-Amounts are in the currency's smallest unit (60 US dollars is 6000 with USD). Leave currency empty when they did not name one; never guess it from the place or the accent.\n\
+Prices are the numbers as they were said (4500 yen is 4500, 45 dollars 50 cents is 45.5), never converted to cents. Leave currency empty when they did not name one; never guess it from the place or the accent.\n\
 Today is {now}.";
 
 /// The one result request's instructions (plan §4.4): `language` the
@@ -1685,9 +1714,11 @@ impl CheckedQuote {
 
 fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     let (line, words) = evidence(lines, Some(q), Side::Callee)?;
+    let currency = q.get("currency").and_then(Value::as_str).and_then(iso_currency);
+    let price = |k: &str| q.get(k).and_then(|v| minor_of(v, currency.as_deref().unwrap_or_default()));
     let p = Proposal {
-        total_minor: q.get("total_minor").and_then(Value::as_i64),
-        unit_minor: q.get("unit_minor").and_then(Value::as_i64),
+        total_minor: price("total"),
+        unit_minor: price("unit_price"),
         quantity: q.get("quantity").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()),
         ..Default::default()
     };
@@ -1695,7 +1726,7 @@ fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     let said = program_total(&p).ok().flatten();
     let total = said.filter(|_| fees);
     let unit = p.unit_minor.filter(|u| *u >= 0);
-    Some(CheckedQuote { line, words, said, total, unit, quantity: p.quantity, currency: q.get("currency").and_then(Value::as_str).and_then(iso_currency) })
+    Some(CheckedQuote { line, words, said, total, unit, quantity: p.quantity, currency })
 }
 
 /// Text in another writing than the owner's language uses.
@@ -1804,6 +1835,17 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let money_text = shown.as_ref().map(|(t, c)| format_money(*t, c)).unwrap_or_default();
 
     let named: Vec<(i64, String)> = quotes.iter().filter_map(|q| Some((q.said?, q.currency.clone()?))).collect();
+    // The owner's own limits are theirs to read, and a number said on the call.
+    let known: Vec<(i64, String)> = named.iter().cloned().chain(money.iter().map(|m| (m.max_minor, m.currency.clone().unwrap_or_default()))).collect();
+    let spoken = numbers_in(ctx.dialogue);
+    let price_now = last.and_then(|q| Some((q.said?, q.currency.clone()?)));
+    // The last total they said: fees settled or not, else in their own words.
+    let amount_text = Some(money_text.clone())
+        .filter(|m| !m.is_empty())
+        .or_else(|| price_now.as_ref().map(|(t, c)| format_money(*t, c)))
+        .or_else(|| last.and_then(|q| money_mentions(&q.words).pop()))
+        .or_else(|| lines.iter().rev().filter(|l| l.starts_with("對方：")).find_map(|l| money_mentions(l).pop()))
+        .unwrap_or_else(|| "—".into());
     // What the model says came of it, before the program's checks.
     let claimed = settled(&outcome);
     let unconfirmed = claimed && confirmed.is_none();
@@ -1848,7 +1890,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     let kind = str_of(c.get("kind"), 20).to_ascii_lowercase();
                     let kind = if COMMITMENT_KINDS.contains(&kind.as_str()) { kind } else { "other".to_string() };
                     let action = str_of(c.get("action"), ITEM_MAX);
-                    let text = name_amounts(&str_of(c.get("text"), ITEM_MAX), &named).replace("{amount}", &money_text).replace(['{', '}'], "");
+                    let text = name_amounts(&str_of(c.get("text"), ITEM_MAX), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], "");
                     // What the owner said never to do, by its action or in its words.
                     let forbidden = never.iter().any(|n| same_action(n, &action) || has_words(&quote, n) || has_words(&text, n));
                     let placed = matches!(kind.as_str(), "order" | "booking" | "fee");
@@ -1884,11 +1926,20 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // or to cancel, never done. The AI's words count once a price was named
     // (before that they are what it called for), or where a deal came of them.
     let taken: Vec<&AiCommitment> = said_commitments.iter().filter(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee")).collect();
-    let agreed = agreed || (taken.is_empty() && !ctx.owner_said.is_empty());
+    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
+    // Their "no" to an offer's question is no word of theirs that could be a yes.
+    let no = owner_words(owner_lang).decline.split("{offer}").next().unwrap_or_default().trim();
+    let agreed = agreed || (taken.is_empty() && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no)));
     let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();
-    let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || v.get("event").is_some_and(|e| e.is_object());
+    let dated = v.get("event").is_some_and(|e| e.is_object());
+    let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || dated;
+    // "They will be late, please keep the table": what they said yes to is the
+    // owner's own message, no offer. No price in it, and nothing to be bought.
+    let buys = ctx.brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. } | LimitRule::Quantity { .. }));
+    let own_message = priced_at.is_none() && (ctx.brief.only_asks || (taken.is_empty() && !buys && !dated));
     let without_yes = !ai_may_decide()
         && !agreed
+        && !own_message
         && outcome != "voicemail"
         && ((accepted && (offered || !taken.is_empty()))
             || (claimed && !taken.is_empty())
@@ -1905,7 +1956,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let answered: Vec<i128> = ctx.owner_answered.iter().flat_map(|a| numbers_in(a)).collect();
     let priced_answer = ctx.owner_answered.iter().any(|a| !money_mentions(a).is_empty());
     let answered_price = |q: &(i64, String)| i128::from(q.0).checked_mul(MILLI).is_some_and(|t| answered.contains(&(t / 10i128.pow(minor_exponent(&q.1)))));
-    let price_now = last.and_then(|q| Some((q.said?, q.currency.clone()?)));
     let moved = priced_answer && allowed.is_empty() && price_now.as_ref().is_some_and(|p| !answered_price(p));
     let added: Vec<String> = v
         .get("added")
@@ -1913,7 +1963,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .into_iter()
         .flatten()
         .filter(|a| evidence(&lines, Some(a), Side::Callee).is_some())
-        .map(|a| name_amounts(&str_of(a.get("what"), ITEM_MAX), &named).replace("{amount}", &money_text).replace(['{', '}'], ""))
+        .map(|a| name_amounts(&str_of(a.get("what"), ITEM_MAX), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], ""))
         .filter(|w| !w.is_empty())
         .take(LIST_MAX)
         .collect();
@@ -1945,42 +1995,41 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
 
     // The owner's words: in their language, the amount written once by the program.
     let mut original_text = String::new();
-    summary = name_amounts(&summary, &named);
-    details = name_amounts(&details, &named);
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "", &[])) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "")) {
         original_text = summary.clone();
         summary = (ctx.label)(outcome.as_str());
     }
-    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details, "", &[])) {
+    if wrong_language(ctx.owner_lang, &fix_amount_marks(&details, "")) {
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
-    let ceiling_minor: Vec<i64> = money
-        .iter()
-        .map(|m| m.max_minor)
-        .filter(|max| shown.as_ref().is_none_or(|(total, _)| total != max))
-        .collect();
-    summary = fix_amount_marks(&summary, &money_text, &ceiling_minor);
-    details = fix_amount_marks(&details, &money_text, &ceiling_minor);
+    let written = |text: &str| fix_amount_marks(&name_amounts(text, &known, &spoken), &amount_text);
+    summary = written(&summary);
+    details = written(&details);
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
         summary = format!("{} ({money_text})", summary.trim_end());
     }
-    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
+    let task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
+    let price_line = priced_at.map(|_| amount_text.as_str());
     if without_yes {
         let what = taken.last().map(|c| c.text.as_str()).filter(|t| !wrong_language(ctx.owner_lang, t));
-        let task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
-        let price = price_now
-            .map(|(t, c)| format_money(t, &c))
-            .or_else(|| Some(money_text.clone()).filter(|m| !m.is_empty()))
-            .or_else(|| quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).max_by_key(|q| q.line).map(|q| q.words.clone()));
-        summary = taken_without_yes(owner_lang, what.unwrap_or(task), price.as_deref());
+        summary = taken_without_yes(owner_lang, what.unwrap_or(task), price_line);
     } else if still_open {
         // The model's line may call it placed at their price.
         let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).map(|(t, c)| format_money(*t, c));
-        let now = price_now.filter(|_| moved).map(|(t, c)| format_money(t, &c));
+        let now = price_now.as_ref().filter(|_| moved).map(|(t, c)| format_money(*t, c));
         summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
     } else if unconfirmed {
         summary = format!("{}{summary}", (ctx.label)(NOT_CONFIRMED));
+    }
+    // Open or not done, and the owner said yes to nothing: neither line may
+    // tell them it was booked or ordered.
+    if !ai_may_decide() && !agreed && !ctx.brief.only_asks && matches!(outcome.as_str(), "need_owner" | "not_done") {
+        details = without_claims(ctx.owner_lang, &details);
+        if !without_yes && says_placed(ctx.owner_lang, &summary) {
+            let label = (outcome == "not_done").then(|| (ctx.label)(outcome.as_str()));
+            summary = nothing_agreed_summary(owner_lang, label.as_deref(), task, price_line);
+        }
     }
     let can_redial = !(do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
     let hint = NextCallHint {
@@ -2042,27 +2091,167 @@ fn still_open_summary(lang: crate::locale::Lang, agreed: Option<&str>, added: &[
         parts.push(w.price_now.replace("{price}", price));
     }
     parts.push(w.not_agreed_yet.to_string());
-    let spaced = !w.not_agreed_yet.chars().any(|c| matches!(script_of(c), Some(Script::Han | Script::Kana)));
-    parts.join(if spaced { " " } else { "" })
+    parts.join(if spaced(w) { " " } else { "" })
 }
 
-/// `text` with every amount written as a quote's smallest-unit number in
-/// braces (`{90000}`) as that quote's money. Any other mark stays for
-/// [fix_amount_marks].
-fn name_amounts(text: &str, quotes: &[(i64, String)]) -> String {
+/// `w` is written with spaces between its sentences.
+fn spaced(w: &OwnerWords) -> bool {
+    !w.not_agreed_yet.chars().any(|c| matches!(script_of(c), Some(Script::Han | Script::Kana)))
+}
+
+/// The result's one line in the program's words, for an errand that is open or
+/// (`not_done`: that outcome's name) came to nothing, with no yes of the
+/// owner's: what they asked for, the price now, that they agreed to nothing.
+fn nothing_agreed_summary(lang: crate::locale::Lang, not_done: Option<&str>, task: &str, price: Option<&str>) -> String {
+    let w = owner_words(lang);
+    let (stop, colon, gap) = if spaced(w) { (".", ": ", " ") } else { ("。", "：", "") };
+    let task = one_line(task, ITEM_MAX);
+    let label = not_done.map(|l| format!("{l}{colon}")).unwrap_or_default();
+    let mut parts = vec![format!("{label}{}{stop}", task.trim_end_matches(['.', '。', ' ']))];
+    parts.extend(price.map(|p| w.price_now.replace("{price}", p)));
+    if not_done.is_none() {
+        parts.push(w.not_agreed_yet.to_string());
+    }
+    parts.join(gap)
+}
+
+/// `text` without the sentences that say something was booked or ordered.
+fn without_claims(lang: &str, text: &str) -> String {
+    if !says_placed(lang, text) {
+        return text.to_string();
+    }
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut from = 0;
+    for i in 0..c.len() {
+        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()));
+        if end || i + 1 == c.len() {
+            let sentence: String = c[from..=i].iter().collect();
+            if !says_placed(lang, &sentence) {
+                out.push_str(&sentence);
+            }
+            from = i + 1;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// How a language says that something was booked, ordered or noted down, and
+/// the words that make the same clause say otherwise (not, whether, wants to).
+struct PlacedWords {
+    lang: &'static str,
+    said: &'static [&'static str],
+    unless: &'static [&'static str],
+}
+
+const PLACED: &[PlacedWords] = &[
+    PlacedWords {
+        lang: "en",
+        said: &["booked", "ordered", "reserved", "registered", "recorded", "order placed", "placed the order", "placed an order", "placed your order", "order was placed", "order has been placed", "order is placed", "order is confirmed", "order confirmed", "booking confirmed", "booking is confirmed", "confirmed the order", "confirmed the booking"],
+        unless: &["not", "nothing", "none", "never", "no", "without", "whether", "if", "unless", "until", "before", "want", "wants", "wanted", "asked", "ask", "fully", "could", "would", "can", "cannot", "to be", "yet to", "cancelled", "canceled", "unable"],
+    },
+    PlacedWords {
+        lang: "ja",
+        said: &["予約しました", "予約をしました", "予約済み", "予約が完了しま", "予約が確定しま", "予約が取れま", "予約されました", "予約を取りました", "注文しました", "注文をしました", "注文済み", "注文が完了しま", "注文が確定しま", "注文されました", "登録しました", "登録されました", "登録済み", "手配しました", "承りました", "受け付けました"],
+        unless: &["か確認", "かどうか"],
+    },
+    PlacedWords {
+        lang: "ko",
+        said: &["예약했", "예약하였", "예약됐", "예약되었", "예약 완료", "예약을 완료했", "예약이 완료되었", "예약이 확정되었", "주문했", "주문하였", "주문됐", "주문되었", "주문 완료", "주문을 완료했", "주문이 완료되었", "주문이 확정되었", "접수했", "접수됐", "접수되었", "등록했", "등록됐", "등록되었"],
+        unless: &["못", "는지"],
+    },
+    PlacedWords {
+        lang: "es",
+        said: &["reservado", "reservada", "reservados", "reservadas", "encargado", "encargada", "encargados", "encargadas", "ordenado", "registrado", "registrada", "reservó", "encargó", "registró", "pedido realizado", "pedido hecho", "pedido confirmado", "reserva confirmada", "reserva hecha", "hizo el pedido", "hizo la reserva", "realizó el pedido", "realizó la reserva", "confirmó el pedido"],
+        unless: &["no", "nada", "sin", "si", "aún", "todavía", "falta", "quiere", "preguntó", "puede", "podría", "canceló", "cancelado"],
+    },
+    PlacedWords {
+        lang: "fr",
+        said: &["réservé", "réservée", "réservés", "réservées", "commandé", "commandée", "commandés", "commandées", "enregistré", "enregistrée", "passé commande", "passé la commande", "commande passée", "commande confirmée", "réservation confirmée", "réservation faite", "réservation effectuée"],
+        unless: &["pas", "rien", "sans", "si", "ne", "n'a", "n'est", "demandé", "peut", "avant", "annulé", "annulée"],
+    },
+    PlacedWords {
+        lang: "de",
+        said: &["reserviert", "vorbestellt", "bestellt", "gebucht", "eingetragen", "registriert", "vorgemerkt", "bestellung aufgegeben", "bestellung bestätigt", "reservierung bestätigt", "buchung bestätigt"],
+        unless: &["nicht", "nichts", "kein", "keine", "ob", "ohne", "falls", "wenn", "möchte", "kann", "könnte", "gefragt", "storniert"],
+    },
+    PlacedWords {
+        lang: "pt",
+        said: &["reservado", "reservada", "reservados", "reservadas", "encomendado", "encomendada", "encomendados", "encomendadas", "registrado", "registrada", "reservou", "encomendou", "registrou", "pedido feito", "pedido confirmado", "reserva feita", "reserva confirmada", "fez o pedido", "fez a reserva", "confirmou o pedido"],
+        unless: &["não", "nada", "sem", "se", "ainda", "perguntou", "quer", "pode", "poderia", "cancelou", "cancelado"],
+    },
+    PlacedWords {
+        lang: "ar",
+        said: &["تم الحجز", "تم حجز", "تم الطلب", "تم طلب", "تم تسجيل", "تم تأكيد", "حجز المساعد", "طلب المساعد", "سجل المتجر", "سجّل المتجر"],
+        unless: &["لم", "لن", "غير", "دون", "قبل"],
+    },
+    PlacedWords {
+        lang: "th",
+        said: &["จองแล้ว", "จองเรียบร้อย", "ได้จอง", "สั่งแล้ว", "สั่งซื้อแล้ว", "สั่งเรียบร้อย", "ได้สั่ง", "บันทึกคำสั่งซื้อ", "ลงทะเบียนแล้ว"],
+        unless: &["ไม่", "หรือไม่"],
+    },
+];
+
+/// `text`, in the owner's language, says that something was booked, ordered or
+/// noted down. Read clause by clause: "asked to book", "not booked yet" do not.
+/// A wrong yes only puts the program's plain line in the model's place.
+fn says_placed(lang: &str, text: &str) -> bool {
+    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let code = lang.split('-').next().unwrap_or_default().to_ascii_lowercase();
+    let clauses = low.split(['，', '。', '；', '！', '？', '、', '،', '؛', '؟', ',', ';', '!', '?', ':', '：', '\n', '(', ')', '（', '）']).flat_map(|c| c.split(". "));
+    if code == "zh" {
+        return clauses.into_iter().any(placed_in_chinese);
+    }
+    let Some(w) = PLACED.iter().find(|w| w.lang == code) else { return false };
+    let mut clauses = clauses;
+    // Endings join the word in these.
+    let joined = matches!(code.as_str(), "ja" | "ko" | "ar" | "th");
+    let has = |c: &str, words: &[&str]| words.iter().any(|s| if joined { c.contains(s) } else { has_words(c, s) });
+    clauses.any(|c| has(c, w.said) && !has(c, w.unless))
+}
+
+/// [says_placed] of one Chinese clause: "已" or "成功" before the word for
+/// booking or ordering, or "了" after it.
+fn placed_in_chinese(clause: &str) -> bool {
+    const BOOK: &[&str] = &["預訂", "预订", "預定", "预定", "預約", "预约", "訂購", "订购", "下單", "下单", "下訂", "下订", "訂位", "订位", "訂好", "订好", "訂妥", "登記", "登记", "訂單", "订单", "成立"];
+    const NOT: &[&str] = &["未", "沒", "没", "無", "无", "不", "是否", "取消"];
+    const ONLY: &[&str] = &["詢問", "询问", "問", "问", "請", "请", "需", "想", "要", "希望", "可", "若", "如果", "暫停", "暂停", "提議", "提议", "等待", "嘗試", "尝试", "告知", "聯絡", "聯繫", "联络", "联系", "致電", "致电", "準備", "准备", "轉達", "转达"];
+    let has = |words: &[&str]| words.iter().any(|w| clause.contains(w));
+    if has(NOT) {
+        return false;
+    }
+    BOOK.iter().flat_map(|b| clause.match_indices(b)).any(|(at, b)| {
+        let (before, after) = (&clause[..at], &clause[at + b.len()..]);
+        after.starts_with('了') || (["已", "成功", "完成"].iter().any(|d| before.contains(d)) && !has(ONLY))
+    })
+}
+
+/// `text` with every amount in braces (`{900}`, `{USD 45.50}`) as money: one of
+/// `known` (what they quoted, then the owner's limits) by the number as it was
+/// said, else by its smallest units; a number only `spoken` on the call as it
+/// is. Any other mark stays for [fix_amount_marks].
+fn name_amounts(text: &str, known: &[(i64, String)], spoken: &[i128]) -> String {
     let c: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < c.len() {
         if matches!(c[i], '{' | '\u{FF5B}') {
             if let Some(j) = (i + 1..c.len()).find(|&j| matches!(c[j], '}' | '\u{FF5D}')) {
-                let inner: String = c[i + 1..j].iter().filter(|ch| !matches!(ch, ',' | ' ')).map(|ch| narrow_digit(*ch)).collect();
-                let n = inner.parse::<i64>().ok();
-                let whole = |q: &&(i64, String)| n.and_then(|n| n.checked_mul(10i64.pow(minor_exponent(&q.1)))) == Some(q.0);
-                if let Some((t, cur)) = quotes.iter().find(|q| n == Some(q.0)).or_else(|| quotes.iter().find(whole)) {
-                    out.push_str(&format_money(*t, cur));
-                    i = amount_mark_end(&c, j + 1);
-                    continue;
+                let inner: String = c[i + 1..j].iter().map(|ch| narrow_digit(*ch)).filter(|ch| !matches!(ch, ',' | ' ')).collect();
+                let number = inner.trim_matches(|ch: char| ch.is_ascii_uppercase());
+                if let Some(n) = plain_decimal(number) {
+                    let minor = |q: &&(i64, String)| i128::from(q.0) * MILLI == n;
+                    let whole = |q: &&(i64, String)| i128::from(q.0) * MILLI == n * 10i128.pow(minor_exponent(&q.1));
+                    if let Some((t, cur)) = known.iter().find(whole).or_else(|| known.iter().find(minor)) {
+                        out.push_str(format_money(*t, cur).trim());
+                        i = amount_mark_end(&c, j + 1);
+                        continue;
+                    }
+                    if spoken.contains(&n) {
+                        out.push_str(number);
+                        i = j + 1;
+                        continue;
+                    }
                 }
             }
         }
@@ -2072,12 +2261,10 @@ fn name_amounts(text: &str, quotes: &[(i64, String)]) -> String {
     out
 }
 
-/// `text` without an amount mark the model wrote wrong (`{6000}`, `{USD
-/// 60.00}`, `{amount }`): the amount the program worked out stands in its
-/// place, except for a mark that names only the ceiling in minor units.
-/// Braces with no digit and no `amount` in
-/// them are the owner's own words and stay.
-fn fix_amount_marks(text: &str, money_text: &str, ceiling_minor: &[i64]) -> String {
+/// `text` without an amount mark that names nothing known (`{amount }`, a
+/// number no one said): the last total stands in its place. Braces with no
+/// digit and no `amount` in them are the owner's own words and stay.
+fn fix_amount_marks(text: &str, money_text: &str) -> String {
     let c: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
@@ -2090,10 +2277,7 @@ fn fix_amount_marks(text: &str, money_text: &str, ceiling_minor: &[i64]) -> Stri
                 let inner: String = c[i + 1..j].iter().collect();
                 let mark = !inner.contains(['{', '\u{FF5B}']) && (inner.chars().any(|ch| digit_value(ch).is_some()) || inner.to_lowercase().contains("amount"));
                 if mark {
-                    let is_ceiling = inner.trim().parse::<i64>().is_ok_and(|n| ceiling_minor.contains(&n));
-                    if !is_ceiling {
-                        out.push_str(money_text);
-                    }
+                    out.push_str(money_text);
                     changed = true;
                     i = amount_mark_end(&c, j + 1);
                     continue;
@@ -2233,7 +2417,8 @@ actions: what the person lets the assistant agree to on its own (book, order, ca
 leave: where the person says the assistant may decide, choose or agree by itself, in any wording, the exact words of the errand that say so, as short as they can be; else empty.\n\
 hidden: the exact words of the errand the other side must not hear: what the person would pay at most (a money limit or a budget, in digits or in words), and a most or a least of how many they would take. Nothing else is hidden: an exact number, a size, a kind, how it is picked up or delivered, a date or a time is what the call is for.\n\
 public_task: the errand as the call may say it, in the errand's language and the person's own words, with only the hidden and the leave words taken out. Everything else stays, even when it is listed in limits: exactly how many, what size and kind, how it is picked up or delivered, when. Add nothing.\n\
-Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\"}";
+only_asks: true when the call only asks for information or passes a message on, a request that belongs to the message included (they will be late, please keep the table they have; please call back); false when anything new is to be ordered, bought, booked, reserved, changed or cancelled, now or once the person says yes, and when you are not sure.\n\
+Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false}";
 
 /// The instructions of the read of the owner's terms.
 pub fn terms_system() -> &'static str {
@@ -2293,6 +2478,8 @@ pub struct Terms {
     /// An amount in the words that no checked money limit stands for: the AI
     /// decides no price on its own and the call does not hear it.
     pub unread_amount: bool,
+    /// [UniversalBrief::only_asks].
+    pub only_asks: bool,
 }
 
 /// The amounts the program sees by itself in words no model read: kept from
@@ -2433,6 +2620,9 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         }
     }
     t.lets_decide |= !t.leave_words.is_empty();
+    // A budget is for something to be bought, whatever the model makes of it.
+    let budget = t.unread_amount || t.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. }));
+    t.only_asks = !budget && (only_ask || v.get("only_asks").and_then(Value::as_bool) == Some(true));
     // The model's wording stands only when nothing the call is for is gone and
     // no number is new; else the owner's own words go, cut ([apply_terms]).
     let public = str_of(v.get("public_task"), 1000);
@@ -2635,7 +2825,7 @@ fn cjk_unit(c: char) -> Option<(i128, bool)> {
 /// their group and decimal marks read both ways (`1.200` as 1200 and 1.2),
 /// a unit after them (`5万`, `1.5萬`, `5만`), and Chinese numbers (`五千`,
 /// `兩萬五`). The model's reading must be one of them.
-fn numbers_in(text: &str) -> Vec<i128> {
+pub fn numbers_in(text: &str) -> Vec<i128> {
     let mut out = number_list(text);
     out.sort_unstable();
     out.dedup();
@@ -2860,6 +3050,16 @@ fn names_money(text: &str) -> bool {
             let w = w.to_lowercase();
             if w.is_ascii() { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
         })
+}
+
+/// `text` may name a price: a number not in `known` (one alone says little: "一下",
+/// "one moment"), or money with its number written out.
+pub fn names_new_price(text: &str, known: &[i128]) -> bool {
+    let numbers = numbers_in(text);
+    if numbers.iter().all(|n| *n == MILLI) {
+        return names_money(text);
+    }
+    numbers.iter().any(|n| *n != MILLI && !known.contains(n))
 }
 
 /// The amounts `text` names as money, each with the sign or word that makes
@@ -4056,9 +4256,9 @@ mod tests {
     fn r01_one_amount_one_currency() {
         let b = gift(false);
         for quote in [
-            json!({"line": 3, "quote": "60 US dollars with tax", "total_minor": 6000, "currency": "USD", "includes_all_fees": true}),
-            json!({"line": 3, "quote": "Two boxes come to 60 US dollars", "unit_minor": 3000, "quantity": 2, "currency": "usd", "includes_all_fees": true}),
-            json!({"line": 3, "quote": "60 US dollars", "total_minor": 6000, "unit_minor": 3000, "quantity": 2, "currency": "USD", "includes_all_fees": true}),
+            json!({"line": 3, "quote": "60 US dollars with tax", "total": 60, "currency": "USD", "includes_all_fees": true}),
+            json!({"line": 3, "quote": "Two boxes come to 60 US dollars", "unit_price": 30, "quantity": 2, "currency": "usd", "includes_all_fees": true}),
+            json!({"line": 3, "quote": "60 US dollars", "total": 60, "unit_price": 30, "quantity": 2, "currency": "USD", "includes_all_fees": true}),
         ] {
             let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "兩盒報價 {amount}，要你決定", "details": "店家報價 {amount}", "accepted": false, "quotes": [quote]}));
             let o = &r.outcome;
@@ -4202,7 +4402,7 @@ mod tests {
     #[test]
     fn a_broken_amount_mark_never_reaches_the_owner() {
         let b = gift(false);
-        let quote = json!({"line": 3, "quote": "60 US dollars with tax", "total_minor": 6000, "currency": "USD", "includes_all_fees": true});
+        let quote = json!({"line": 3, "quote": "60 US dollars with tax", "total": 60, "currency": "USD", "includes_all_fees": true});
         for (summary, details) in [("店家報價 {6000} USD 超出預算", "報價 {USD 60.00}，{amount}"), ("報價｛6000｝", "總額 {60.00}"), ("Quote {amount } over", "{ 6,000 }")] {
             let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": summary, "details": details, "accepted": false, "quotes": [quote.clone()]}));
             let o = &r.outcome;
@@ -4211,14 +4411,15 @@ mod tests {
                 assert!(!text.contains("6000") && text.contains("USD 60.00"), "{summary}: {text}");
             }
         }
-        // No amount the program could work out: the mark goes, nothing made up.
+        // No quote in the answer: a number they did say as it is, else a dash, never a blank.
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店家報價 {6000} 要你決定", "details": "{USD 60.00} 含稅", "accepted": false}));
-        assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("店家報價 要你決定", "含稅"), "{:?}", r.outcome);
+        assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("店家報價 — 要你決定", "60.00 含稅"), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店名 {Sunny} 要你決定", "accepted": false}));
         assert_eq!(r.outcome.summary, "店名 {Sunny} 要你決定");
-        assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00", &[5000]), "報價 USD 60.00 超出預算");
-        assert_eq!(fix_amount_marks("{240000} 印度盧比", "INR 2400.00", &[]), "INR 2400.00");
-        assert_eq!(fix_amount_marks("{100000} 元", "TWD 900.00", &[100000]), "");
+        assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00"), "報價 USD 60.00 超出預算");
+        assert_eq!(fix_amount_marks("{240000} 印度盧比", "INR 2400.00"), "INR 2400.00");
+        let known = [(90_000, "TWD".to_string()), (100_000, "TWD".to_string())];
+        assert_eq!(name_amounts("{900} 元，上限 {1000} 元，{100000}", &known, &[]), "TWD 900.00，上限 TWD 1000.00，TWD 1000.00", "the owner's limit is written, never a blank");
     }
 
     /// §4.4's three cases: under the limit and not placed is not done; over
@@ -4229,14 +4430,14 @@ mod tests {
         let b = gift(false);
         let under = "對方：Hello.\n接聽：Two gift boxes, total with tax?\n對方：45 US dollars with tax for both.";
         let r = read(&b, under, json!({"outcome": "done", "summary": "報價 {amount}", "confirmed": {"line": 3, "quote": "45 US dollars"}, "accepted": false,
-            "quotes": [{"line": 3, "quote": "45 US dollars", "total_minor": 4500, "currency": "USD", "includes_all_fees": true}]}));
+            "quotes": [{"line": 3, "quote": "45 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]}));
         assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("not_done", "not_ordered"), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "done", "summary": "報價 {amount}", "accepted": false,
-            "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "USD", "includes_all_fees": true}]}));
+            "quotes": [{"line": 3, "quote": "60 US dollars", "total": 60, "currency": "USD", "includes_all_fees": true}]}));
         assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "over_budget"));
         assert!(!r.outcome.over_limit_accepted && r.effects.commit.is_none());
         let r = read(&b, SHOP, json!({"outcome": "done", "summary": "店家已接單", "confirmed": {"line": 4, "quote": "I've put the order in"}, "accepted": true,
-            "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "USD", "includes_all_fees": true}],
+            "quotes": [{"line": 3, "quote": "60 US dollars", "total": 60, "currency": "USD", "includes_all_fees": true}],
             "event": {"line": 4, "quote": "put the order in", "start": "2026-12-25T19:00", "tz": "Asia/Taipei"}}));
         let o = &r.outcome;
         assert_eq!((o.outcome.as_str(), o.reason_code.as_str()), ("need_owner", "over_limit_accepted"), "{o:?}");
@@ -4371,7 +4572,7 @@ mod tests {
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "reason_code": "over_limit_accepted", "summary": "?"}));
         assert!(!r.outcome.over_limit_accepted && r.outcome.reason_code.is_empty(), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "done", "summary": "訂好了", "confirmed": {"line": 4, "quote": "put the order in"}, "accepted": true,
-            "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "", "includes_all_fees": true}]}));
+            "quotes": [{"line": 3, "quote": "60 US dollars", "total": 60, "currency": "", "includes_all_fees": true}]}));
         assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "unverified_total"), "no currency they named");
         assert_eq!(r.effects.commit, Some(CommitState::PossibleCommit), "they took it: only the existing order is asked about");
     }
@@ -4390,7 +4591,7 @@ mod tests {
         ] {
             let call = format!("對方：Hello.\n接聽：Total with tax for two?\n對方：{said}\n對方：{taken}");
             let r = read(&b, &call, json!({"outcome": "done", "summary": "已接單", "confirmed": {"line": 4, "quote": taken}, "accepted": true,
-                "quotes": [{"line": 3, "quote": said, "total_minor": 6000, "currency": "USD", "includes_all_fees": true}]}));
+                "quotes": [{"line": 3, "quote": said, "total": 60, "currency": "USD", "includes_all_fees": true}]}));
             assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "over_limit_accepted"), "{said}");
         }
     }
@@ -4551,16 +4752,16 @@ mod tests {
     fn every_quote_and_unit_limits_after_the_call() {
         let b = gift(false);
         let r = read(&b, SHOP, json!({"outcome": "done", "summary": "已接單", "confirmed": {"line": 4, "quote": "put the order in"}, "accepted": true,
-            "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 6000, "currency": "USD", "includes_all_fees": true},
+            "quotes": [{"line": 3, "quote": "60 US dollars", "total": 60, "currency": "USD", "includes_all_fees": true},
                        {"line": 4, "quote": "put the order in", "currency": "", "includes_all_fees": false}]}));
         assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "over_limit_accepted"), "{:?}", r.outcome);
         assert!(r.outcome.over_limit_accepted && r.outcome.summary.contains("USD 60.00") && !r.effects.redial_ok, "{:?}", r.outcome);
         let b = per_box();
         let r = read(&b, SHOP, json!({"outcome": "done", "summary": "已接單", "confirmed": {"line": 4, "quote": "put the order in"}, "accepted": true,
-            "quotes": [{"line": 3, "quote": "60 US dollars with tax", "total_minor": 6000, "unit_minor": 2400, "quantity": 2, "currency": "USD", "includes_all_fees": true}]}));
+            "quotes": [{"line": 3, "quote": "60 US dollars with tax", "total": 60, "unit_price": 24, "quantity": 2, "currency": "USD", "includes_all_fees": true}]}));
         assert_eq!(r.outcome.reason_code, "over_limit_accepted", "24.00 a box, 60.00 in all: past 25.00 a box: {:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "報價 {amount}",
-            "quotes": [{"line": 3, "quote": "60 US dollars", "unit_minor": 3000, "quantity": 2, "currency": "USD", "includes_all_fees": false}]}));
+            "quotes": [{"line": 3, "quote": "60 US dollars", "unit_price": 30, "quantity": 2, "currency": "USD", "includes_all_fees": false}]}));
         assert_eq!(r.outcome.reason_code, "over_budget", "the unit price alone past the limit: {:?}", r.outcome);
     }
 
@@ -4573,13 +4774,13 @@ mod tests {
             let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"}}));
             assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "unverified_total"), "{outcome}");
             let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
-                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "CAD", "includes_all_fees": true}]}));
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "CAD", "includes_all_fees": true}]}));
             assert_eq!(r.outcome.reason_code, "unverified_total", "{outcome}: another currency");
             let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?",
-                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "USD", "includes_all_fees": true}]}));
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]}));
             assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "missing_evidence"), "{outcome}");
             let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
-                "quotes": [{"line": 3, "quote": "60 US dollars", "total_minor": 4500, "currency": "USD", "includes_all_fees": true}]}));
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]}));
             assert_eq!(r.outcome.outcome, outcome, "checked: it stands");
         }
     }
