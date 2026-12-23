@@ -114,6 +114,18 @@ impl Rules {
         Duration::minutes(i64::from(self.minutes))
     }
 
+    /// The booking that starts at `start`.
+    pub fn slot(&self, start: NaiveDateTime) -> Span {
+        Span { start, end: start + self.length() }
+    }
+
+    /// `range` and the gap on both sides of it: what has to be read to judge
+    /// the times in it.
+    pub fn with_gap(&self, range: Span) -> Span {
+        let gap = Duration::minutes(i64::from(self.buffer));
+        Span { start: range.start - gap, end: range.end + gap }
+    }
+
     fn notice(&self) -> Duration {
         let m = if self.min_notice == 0 { DEFAULT_NOTICE_MINUTES } else { self.min_notice };
         Duration::minutes(i64::from(m))
@@ -150,8 +162,9 @@ pub enum Verdict {
     Unavailable,
 }
 
-/// The part of the day a caller named, with the hours `appointments` checks a
-/// start against.
+/// A part of the day the caller named ("tonight", 早上, 午後…), sent as
+/// `period` so a time on the wrong side of the clock is caught: "eight
+/// tonight" sent as 08:00, "three this afternoon" as 03:00.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Period {
     Morning,
@@ -161,12 +174,42 @@ pub enum Period {
 }
 
 impl Period {
-    fn fits(self, hour: u32) -> bool {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "morning" => Some(Self::Morning),
+            "afternoon" | "noon" => Some(Self::Afternoon),
+            "evening" | "tonight" => Some(Self::Evening),
+            "night" => Some(Self::Night),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
         match self {
-            Period::Morning => (4..=12).contains(&hour),
-            Period::Afternoon => (11..=18).contains(&hour),
-            Period::Evening => (16..=23).contains(&hour),
-            Period::Night => hour >= 18 || hour <= 4,
+            Self::Morning => "morning",
+            Self::Afternoon => "afternoon",
+            Self::Evening => "evening",
+            Self::Night => "night",
+        }
+    }
+
+    /// The start hours that fit. Generous and overlapping: languages and people
+    /// draw the lines differently, and only a twelve-hour slip is to be caught.
+    pub fn hours(self) -> (u32, u32) {
+        match self {
+            Self::Morning => (4, 12),
+            Self::Afternoon => (11, 18),
+            Self::Evening => (16, 23),
+            Self::Night => (18, 4),
+        }
+    }
+
+    pub fn fits(self, hour: u32) -> bool {
+        let (from, to) = self.hours();
+        if from <= to {
+            (from..=to).contains(&hour)
+        } else {
+            hour >= from || hour <= to
         }
     }
 }
@@ -326,6 +369,24 @@ pub fn alternatives(
     options(r, want, day, period, busy, holds, closed, now, r.last_day(now))
 }
 
+/// [`alternatives`] from the days the calendar was read for: `busy` covers up
+/// to `read_to` ([`next_search`]). A day not read never counts as open.
+#[allow(clippy::too_many_arguments)]
+pub fn alternatives_read(
+    r: &Rules,
+    want: Option<NaiveDateTime>,
+    day: Option<NaiveDate>,
+    period: Option<Period>,
+    read_to: NaiveDateTime,
+    busy: &[Span],
+    holds: &[Span],
+    closed: &[Span],
+    now: NaiveDateTime,
+) -> Vec<Span> {
+    let last = (read_to.date() - Duration::days(1)).min(r.last_day(now));
+    options(r, want, day, period, busy, holds, closed, now, last)
+}
+
 /// What to read from the calendar next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
@@ -419,6 +480,16 @@ impl Holds {
     /// Held times, without the one tagged `except` (the booking being changed).
     pub fn spans(&self, now: NaiveDateTime, except: Option<&str>) -> Vec<Span> {
         self.active(now, except).map(|h| h.span).collect()
+    }
+
+    /// [`Self::spans`] without any of the ones tagged `except`.
+    pub fn spans_without(&self, now: NaiveDateTime, except: &[String]) -> Vec<Span> {
+        self.active(now, None).filter(|h| !except.contains(&h.tag)).map(|h| h.span).collect()
+    }
+
+    /// The number the hold tagged `tag` counts for (None: no such hold).
+    pub fn number_of(&self, tag: &str) -> Option<Option<String>> {
+        self.0.iter().find(|h| h.tag == tag).map(|h| h.number.clone())
     }
 
     /// Whether `number` already has [`MAX_PER_NUMBER`] holds and upcoming

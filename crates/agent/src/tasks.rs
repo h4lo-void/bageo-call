@@ -156,6 +156,8 @@ struct TaskIndex {
 pub struct TaskStore {
     root: PathBuf,
     index: Mutex<TaskIndex>,
+    /// The times kept for callers, in step with the appointments here.
+    desk: Arc<crate::appointments::Desk>,
 }
 
 impl TaskStore {
@@ -164,10 +166,18 @@ impl TaskStore {
             warn!("tasks dir create {}: {e}", root.display());
         }
         let index = load_or_rebuild_index(&root).unwrap_or_default();
+        let desk = Arc::new(crate::appointments::Desk::default());
+        index.tasks.iter().for_each(|t| desk.sync(t));
         Arc::new(Self {
             root,
             index: Mutex::new(index),
+            desk,
         })
+    }
+
+    /// The times kept for callers and the bookings to come.
+    pub fn desk(&self) -> Arc<crate::appointments::Desk> {
+        self.desk.clone()
     }
 
     pub fn root(&self) -> &Path {
@@ -186,6 +196,7 @@ impl TaskStore {
                 continue;
             }
             save_task_file(&self.root, &t)?;
+            self.desk.sync(&t);
             idx.tasks.push(t);
             added += 1;
         }
@@ -209,6 +220,7 @@ impl TaskStore {
                 if Self::should_retain_on_purge(task, cutoff, local_now, days) {
                     true
                 } else {
+                    self.desk.forget(task);
                     expired.push(task.id.clone());
                     false
                 }
@@ -278,6 +290,7 @@ impl TaskStore {
             let mut idx = self.index.lock().await;
             idx.tasks.retain(|task| {
                 if call_ids.contains(&task.call_id) {
+                    self.desk.forget(task);
                     removed.push(task.id.clone());
                     false
                 } else {
@@ -359,6 +372,7 @@ impl TaskStore {
         f(&mut idx.tasks[pos]);
         idx.tasks[pos].updated_at = now_rfc3339();
         let updated = idx.tasks[pos].clone();
+        self.desk.sync(&updated);
         save_task_file(&self.root, &updated)?;
         idx.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         if let Err(e) = save_index(&self.root, &idx) {
@@ -424,6 +438,7 @@ impl TaskStore {
 
     async fn persist(&self, task: &TaskRecord) -> Result<()> {
         save_task_file(&self.root, task)?;
+        self.desk.sync(task);
         let mut idx = self.index.lock().await;
         if let Some(slot) = idx.tasks.iter_mut().find(|t| t.id == task.id) {
             *slot = task.clone();

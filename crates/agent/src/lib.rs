@@ -466,6 +466,9 @@ impl RingPrewarmRegistry {
             "international-call prompt differs at pickup"
         } else if e.plan.appointments != plan.appointments {
             "appointments differ at pickup"
+        } else if e.plan.calendar != plan.calendar {
+            // Its functions and prompt are those of the other way.
+            "the phone's calendar differs at pickup"
         } else if plan.appointments && e.caller_id.trim() != caller_id.trim() {
             // The session's appointments are bound to the number it rang with.
             "appointments bound to the ringing number"
@@ -558,13 +561,15 @@ fn take_ring_prewarm(
     serial: &str,
     caller_id: &str,
     sample_rate: u32,
+    calendar: Option<phone_calendar::Capability>,
 ) -> Option<RingPrewarm> {
     if !rt.persona_flow_active() {
         state.ring_prewarm.cancel(serial, None, "persona mode off at pickup");
         return None;
     }
     // The number and SIM are known now (media hello); the ring may have had to guess.
-    let plan = caller_plan(rt, caller_id, call_sim_country(serial).as_deref());
+    let mut plan = caller_plan(rt, caller_id, call_sim_country(serial).as_deref());
+    plan.calendar = appointments::calendar_accept(rt, calendar);
     state.ring_prewarm.take(serial, caller_id, sample_rate, &plan)
 }
 
@@ -579,6 +584,10 @@ struct CallerPlan {
     intl_hold: bool,
     /// Appointments are on for this caller (the session is bound to the number).
     appointments: bool,
+    /// What the call does with the phone's calendar
+    /// ([`appointments::calendar_accept`]); [`caller_plan`] leaves it to who
+    /// knows the phone.
+    calendar: Option<appointments::Accept>,
     /// The contact that has the caller's very number (its id,
     /// [`contacts::lookup_exact`], as [`contacts::with_caller`] reads it): the
     /// prompt names them.
@@ -596,6 +605,7 @@ fn caller_plan(rt: &RuntimeSettings, caller_id: &str, sim: Option<&str>) -> Call
             sim,
         ),
         appointments: appointments::Mode::parse(&rt.appointment_mode) != appointments::Mode::Off,
+        calendar: None,
         contact: contacts::lookup_exact(caller_id, sim).map(|c| c.id),
     }
 }
@@ -3660,8 +3670,9 @@ async fn handle_control_idle_ws(
                             continue;
                         }
                         let ring_ms = rt.answer_ring_ms;
+                        let calendar = state.control.calendar_capability(&serial).await;
                         let prewarm_id =
-                            start_ring_prewarm(&state, &serial, &caller, sample_rate, &rt, ring_ms);
+                            start_ring_prewarm(&state, &serial, &caller, sample_rate, &rt, ring_ms, calendar);
                         let prewarm = prewarm_id.is_some();
                         let _ = send_json(
                             &sink,
@@ -4554,6 +4565,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                                     &serial,
                                                     &caller_id,
                                                     sample_rate,
+                                                    state.control.calendar_capability(&serial).await,
                                                 ) {
                                                     Some(pw) => {
                                                         adopt_ring_prewarm(
@@ -4754,6 +4766,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                                     &serial,
                                                     &caller_id,
                                                     sample_rate,
+                                                    state.control.calendar_capability(&serial).await,
                                                 ) {
                                                     Some(pw) => {
                                                         adopt_ring_prewarm(
@@ -6955,6 +6968,7 @@ fn start_ring_prewarm(
     sample_rate: u32,
     rt: &RuntimeSettings,
     ring_ms: u32,
+    calendar: Option<phone_calendar::Capability>,
 ) -> Option<u64> {
     // The call's data, before anything of it is read: pickup, reconnect and the
     // summary keep this one.
@@ -6980,12 +6994,13 @@ fn start_ring_prewarm(
     }
     // The prompts are read from the call's data (`call_snap::sync_scope`), and
     // the session reads it to its end (`start_gemini_session_core`).
-    let plan = call_snap::sync_scope(snap.clone(), || caller_plan(rt, caller_id, sim.as_deref()));
+    let mut plan = call_snap::sync_scope(snap.clone(), || caller_plan(rt, caller_id, sim.as_deref()));
+    plan.calendar = appointments::calendar_accept(rt, calendar);
     let cfg = GeminiRetryCfg {
         api_key: rt.gemini_api_key.clone(),
         model: rt.gemini_live_model.clone(),
         // A SIM's own number in that SIM's language (setting `sim_languages`).
-        system: call_snap::sync_scope(snap.clone(), || rt.gemini_system_prompt_for_call_in(plan.lang.prompt_lang)),
+        system: call_snap::sync_scope(snap.clone(), || call_prompt(rt, plan.lang.prompt_lang, plan.calendar.is_some())),
         voice_name: if rt.gemini_voice_name.trim().is_empty() {
             gemini_live::default_voice_name().to_string()
         } else {
@@ -7030,6 +7045,7 @@ fn start_ring_prewarm(
             None,
             None,
             state.trtc_talk.clone(),
+            calendar_link(state, calendar),
         )
     });
     let id = state.ring_prewarm.insert(
@@ -7441,13 +7457,15 @@ async fn spawn_gemini_session_tasks(
         Some(spoken) => callback_lang_plan(&rt, spoken, call_sim_country(&serial).as_deref()),
         None => call_lang_plan(&rt, &caller_id, call_sim_country(&serial).as_deref()),
     };
+    let calendar = state.control.calendar_capability(&serial).await;
+    let looks = persona && callback.is_none() && appointments::calendar_accept(&rt, calendar).is_some();
     // A SIM's own number in that SIM's language (setting `sim_languages`): the
     // call's prompt in it. A call-back follows its own script. Made here, from
     // the call's data (a fresh retry brings the one made for the call).
     let system = match (lang.prompt_lang, system) {
-        (Some(l), _) if callback.is_none() => rt.gemini_system_prompt_for_call_in(Some(l)),
+        (Some(l), _) if callback.is_none() => call_prompt(&rt, Some(l), looks),
         (_, Some(system)) => system,
-        (_, None) => rt.gemini_system_prompt_for_call(),
+        (_, None) => call_prompt(&rt, None, looks),
     };
     let cfg = GeminiRetryCfg {
         api_key,
@@ -7480,6 +7498,7 @@ async fn spawn_gemini_session_tasks(
         callback.as_ref().map(|c| c.script.clone()),
         errand,
         state.trtc_talk.clone(),
+        calendar_link(&state, calendar),
     );
     // Kept for one fresh-socket retry if this session never delivers audio
     // (not for a call-back: nobody may have answered, and a retry would greet).
@@ -7534,7 +7553,18 @@ struct GeminiSessionCore {
 }
 
 
+/// The base prompt of an answered call, in `lang` (None: the setting's).
+/// `_calendar`: the call looks at the phone's calendar
+/// ([`appointments::calendar_accept`]), so what it says of the owner's time comes
+/// from there: the one place that picks between the prompts for the two.
+fn call_prompt(rt: &RuntimeSettings, lang: Option<locale::Lang>, _calendar: bool) -> String {
+    rt.gemini_system_prompt_for_call_in(lang)
+}
 
+/// What a call's appointments need to look at the phone's calendar.
+fn calendar_link(state: &AppState, phone: Option<phone_calendar::Capability>) -> appointments::CalendarLink {
+    appointments::CalendarLink { phone, port: state.control.as_ref().clone(), desk: state.task_store.desk() }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn start_gemini_session_core(
@@ -7555,6 +7585,7 @@ fn start_gemini_session_core(
     callback_script: Option<String>,
     errand: Option<Arc<errands::CallHooks>>,
     reply_metrics: Arc<TrtcTalkMetrics>,
+    calendar: appointments::CalendarLink,
 ) -> GeminiSessionCore {
     // The AI's own call-back with an appointment's answer
     // (`appointments::callback_for_call`): its script instead of the answering
@@ -7740,6 +7771,7 @@ fn start_gemini_session_core(
     // again at pickup from the media hello.
     if let Some(a) = appointments.as_mut() {
         a.set_line(call_sim_country(serial), call_sim_sub_id(serial));
+        a.use_calendar(rt, serial, &calendar);
     }
     // The opening language and the caller's speech-to-text hints, decided with the
     // call's config (a ring prewarm's is checked again at pickup).
@@ -11729,6 +11761,7 @@ mod ring_prewarm_tests {
             lang,
             intl_hold: false,
             appointments: false,
+            calendar: None,
             contact: None,
         }
     }

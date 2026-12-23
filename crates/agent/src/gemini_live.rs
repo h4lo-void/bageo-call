@@ -2243,6 +2243,15 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
     }
 }
 
+/// [`with_appointment_tools`] with what this call's appointments declare: a call
+/// that looks at the phone's calendar has its own ([`crate::appointments::ApptSession::declarations`]).
+fn with_call_tools(setup: &mut Value, appt: Option<&crate::appointments::ApptSession>, non_blocking: bool, explicit_blocking: bool) {
+    with_appointment_tools(setup, appt.is_some(), non_blocking, explicit_blocking);
+    if let (Some(a), Some(tools)) = (appt, setup.pointer_mut("/setup/tools")) {
+        *tools = a.declarations(non_blocking, explicit_blocking);
+    }
+}
+
 /// An errand's ask_owner and check_proposal tools replace the inbound tools.
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
@@ -2277,7 +2286,7 @@ fn release_rotation(
         return (None, false);
     }
     let mut s = setup_with_system_prompt(setup, &call_system_prompt(base_prompt, appt, now, appt_block_sent));
-    with_appointment_tools(&mut s, appt.is_some(), non_blocking, explicit_blocking);
+    with_call_tools(&mut s, appt, non_blocking, explicit_blocking);
     (Some(s), true)
 }
 
@@ -4630,6 +4639,8 @@ struct ToolDone {
     /// propose_appointment called after the model had started speaking its
     /// reply: where the call stood ([`RepeatGuard`]).
     after_speech: Option<CallTurn>,
+    /// Answered from the phone's calendar.
+    calendar: bool,
 }
 
 /// International call (persona mode, the carrier's warning expected): what the
@@ -6222,7 +6233,7 @@ pub async fn run_session(
         if let Some(level) = thinking {
             tools::set_thinking(&mut setup, Some(level));
         }
-        with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
+        with_call_tools(&mut setup, appt.as_ref(), non_blocking, explicit_blocking);
         if end_call {
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
@@ -9412,6 +9423,7 @@ pub async fn run_session(
                                                     response,
                                                     blocking,
                                                     after_speech: None,
+                                                    calendar: false,
                                                 }));
                                             }));
                                             continue;
@@ -9438,7 +9450,7 @@ pub async fn run_session(
                                             .await;
                                             continue;
                                         };
-                                        let blocking = crate::appointments::is_blocking(&call.name, non_blocking);
+                                        let blocking = a.waits_for(&call.name, non_blocking);
                                         // Called after the model began its reply (see RepeatGuard).
                                         let after_speech = (call.name == crate::appointments::PROPOSE
                                             && spoke_since_caller(
@@ -9477,6 +9489,7 @@ pub async fn run_session(
                                                 response,
                                                 blocking,
                                                 after_speech,
+                                                calendar: a.looks_at_calendar(),
                                             }));
                                         }));
                                     }
@@ -11420,14 +11433,18 @@ pub async fn run_session(
                 let now = tokio::time::Instant::now();
                 // propose_appointment: silent only when the model spoke before calling it.
                 let spoke_first = done.after_speech.is_some();
-                let silent = !owner_ask
-                    && crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first) == Some("SILENT");
+                let scheduling = if done.calendar {
+                    crate::appointments::calendar_answer_scheduling(&done.name, &done.response)
+                } else {
+                    crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first)
+                };
+                let silent = !owner_ask && scheduling == Some("SILENT");
                 let msg = if done.name == crate::errands::ASK_OWNER {
                     crate::errands::ask_response(&done.id, done.response.clone(), done.blocking)
                 } else if done.name == crate::errands::CHECK_PROPOSAL {
                     crate::errands::check_proposal_answer(&done.id, done.response.clone())
                 } else {
-                    crate::appointments::tool_response(&done.id, &done.name, done.response.clone(), done.blocking, spoke_first)
+                    tools::function_response(&done.id, &done.name, done.response.clone(), scheduling)
                 };
                 match send_text_before_deadline(
                     &mut sink,
@@ -11469,7 +11486,7 @@ pub async fn run_session(
                     tool_answer_at = Some(now);
                     tool_answer_chunks = audio_chunks_out;
                 }
-                if done.name == crate::appointments::PROPOSE && !appt_block_sent {
+                if (done.name == crate::appointments::PROPOSE || done.calendar) && !appt_block_sent {
                     if let Some(a) = appt.as_ref() {
                         appt_block_sent = true;
                         let note = a.prompt_note(chrono::Local::now());
