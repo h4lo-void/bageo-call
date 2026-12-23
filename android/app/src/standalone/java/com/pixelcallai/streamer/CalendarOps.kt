@@ -224,6 +224,10 @@ internal fun instantOf(local: LocalDateTime, zone: ZoneId): Long? {
     return local.atZone(zone).toInstant().toEpochMilli()
 }
 
+/** The instant of a `YYYY-MM-DDTHH:MM` to show; a time the clocks jump over moves past the jump. */
+internal fun stampMillis(stamp: String, zone: ZoneId): Long? =
+    parseLocal(stamp)?.let { instantOf(it, zone) ?: it.atZone(zone).toInstant().toEpochMilli() }
+
 /** `dev:<number>`, the id of an event on this phone; null for anything else. */
 internal fun parseEventId(text: String): Long? =
     if (EVENT_ID.matches(text)) text.substring(4).toLongOrNull() else null

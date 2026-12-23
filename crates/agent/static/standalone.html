@@ -497,26 +497,6 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .appt-msg.bad{color:var(--red)}
 .appt-one+.appt-one{margin-top:12px;padding-top:12px;border-top:.5px solid var(--line)}
 
-/* ---------- bookings tab ---------- */
-.bo-slots{display:flex;flex-wrap:wrap;gap:8px}
-.bo-freeline{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:16px;font-size:13px;color:var(--muted)}
-.bo-slot{padding:6px 12px;border-radius:999px;background:var(--fill);font-size:14px}
-.bo-empty{margin-top:28px;color:var(--muted);text-align:center;font-size:15px}
-.bo-day{margin:14px 0 2px;font-size:13px;font-weight:600;color:var(--muted)}
-.bo-item{padding-block:6px 10px;border-bottom:.5px solid var(--line)}
-.bo-head{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:48px;padding:6px 0;border:0;background:transparent;color:var(--text);font:inherit;text-align:start;cursor:pointer;overflow-wrap:anywhere}
-.bo-when{font-weight:600;font-size:16px}
-.bo-who{font-size:15px}
-.bo-what{font-size:14px;color:var(--muted)}
-.bo-tags{display:flex;flex-wrap:wrap;gap:2px 10px}
-.bo-tags .tag{white-space:normal}
-.bo-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
-.bo-more{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
-.bo-more p{margin-top:4px}
-.bo-more .bfld{margin-top:8px}
-.bo-msg{margin-top:6px;font-size:14px}
-.bo-msg.bad{color:var(--red)}
-
 /* ---------- settings menu ---------- */
 /* Android 16 settings: each group is a rounded block, its rows split by thin gaps */
 .srow{width:calc(100% + 2 * var(--pad));border-top:0;border-inline:0;background:transparent;font:inherit;font-size:16px;text-align:start;gap:10px}
@@ -977,9 +957,36 @@ dialog .nset-sys{display:flex;margin-top:12px}
 body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 }
 /* Over the shared look (beer-ui.css): what is this page's own */
-/* bookings: section titles start where the rows do; a row of the settings home can be hidden */
+/* bookings: the calls list's rows (.tiles, .call, .day); only what a row adds is here */
+.beer #view-bookings .tiles>.bo-row{cursor:auto}
+.bo-row.bo-new{animation:rise .4s var(--ease)}
+.bo-line{display:flex;align-items:center;gap:8px}
+#view-bookings .bo-head{display:flex;flex-direction:column;justify-content:center;flex:1 1 auto;min-width:0;min-height:48px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.bo-head .call-top{flex-wrap:wrap}
+.bo-at{font-variant-numeric:tabular-nums}
+#view-bookings .bo-cal{flex:0 0 auto;min-width:48px;padding:0;color:var(--accent)}
+.bo-amber{color:#8a5000}
+:root[data-theme=dark] .bo-amber{color:#ffb951}
+.bo-decide{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin-top:10px}
+#view-bookings .bo-decide .btn{min-height:48px;padding-inline:8px;overflow-wrap:anywhere}
+.bo-msg{margin-top:6px;font-size:14px}
+.bo-msg.bad,.bo-detail .bad{color:var(--red)}
+.bo-detail{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
+.bo-detail p{margin-top:4px}
+.bo-label{color:var(--muted)}
+.bo-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#view-bookings .bo-acts .btn{min-height:48px;padding:8px 16px;max-width:100%}
+#view-bookings .bo-detail summary,#view-bookings #boPast>summary{min-height:48px}
+#view-bookings #boPast>summary{margin-inline:16px}
+#view-bookings #boPast>.tiles{margin-top:4px}
+.bo-bird{display:block;width:72px;height:auto;margin:0 auto 12px}
+.bo-bird .bo-ink{fill:#2a2c33}
+:root[data-theme=dark] .bo-bird .bo-ink{fill:#3f434e;stroke:#717786;stroke-width:1.2}
+.bo-free{margin-top:20px}
+.bo-free>div{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+#view-bookings .bo-free .bo-slot{display:inline-flex;align-items:center;min-height:48px;padding:0 10px;font-size:14px}
+/* a row of the settings home can be hidden */
 .beer .list.bgroup>button[hidden]{display:none}
-#view-bookings .gl{margin-inline:0}
 .beer .links>.link{--primary:var(--text);flex:1 1 auto;justify-content:center;min-inline-size:0;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:999px;background:var(--fill);color:var(--text);overflow-wrap:anywhere}
 .beer .links>.link:active{background:var(--fill2)}
 .beer .field.round,.beer .field.round>input{box-shadow:none}
@@ -1064,8 +1071,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <button type="button" class="icon-btn" id="hdrRefresh" data-i18n-aria="refresh">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.2 12a7.2 7.2 0 1 1-2.1-5.1M19.4 4.6v3.8h-3.8"/></svg>
     </button>
-    <button type="button" class="icon-btn" id="hdrBoSet" hidden>
-      <span data-i18n="bo_settings"></span>
+    <button type="button" class="icon-btn" id="hdrBoAdd" data-i18n-aria="bo_add" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="hdrBoSet" data-i18n-aria="bo_settings" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM10.3 3.5h3.4l.5 2.3 2 1.2 2.3-.7 1.7 2.9-1.8 1.6v2.4l1.8 1.6-1.7 2.9-2.3-.7-2 1.2-.5 2.3h-3.4l-.5-2.3-2-1.2-2.3.7-1.7-2.9 1.8-1.6v-2.4L3.8 9.2l1.7-2.9 2.3.7 2-1.2z"/></svg>
     </button>
     <button type="button" class="icon-btn" id="hdrMore" hidden>
       <span data-i18n="d_more"></span>
@@ -1401,10 +1411,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 
   <!-- ======================= BOOKINGS (only while booking calls is on) ======================= -->
   <section id="view-bookings" data-view="bookings" hidden>
-    <div class="bo-free" id="boFree" hidden>
-      <h2 class="gl" data-i18n="bo_next_free"></h2>
-      <div class="bo-slots" id="boSlots"></div>
-    </div>
     <div class="banner warn" id="boCalNote" role="status" hidden>
       <span class="grow" id="boCalText"></span>
       <span class="banner-acts"><button type="button" class="link" id="boCalBtn" hidden></button></span>
@@ -1413,9 +1419,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       <span class="grow" id="boErrText"></span>
       <button type="button" class="link" id="boRetry" data-i18n="retry"></button>
     </div>
-    <p class="note" id="boLoading" hidden><span class="spin"></span></p>
-    <p class="bo-empty" id="boEmpty" hidden></p>
-    <div id="boList"></div>
+    <div class="list" id="boList"></div>
   </section>
 
   <!-- ======================= TAB 4: SETTINGS (GROUPED MENU + SUB-PAGES) ======================= -->
@@ -3532,8 +3536,8 @@ function renderHeader() {
   }
   $("pageTitle").hidden = !sub && !homeTitled;
 
-  $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands" && view !== "bookings");
-  $("hdrBoSet").hidden = sub || view !== "bookings";
+  $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
+  boHeader();
   $("hdrSearch").hidden = sub || view !== "calls";
   if ($("upPill")) $("upPill").hidden = sub || !(Array.isArray(upState.items) && upState.items.length);
   const canCallBack = inDetail && detail.call && String(detail.call.caller_id || "").trim().length > 0;
@@ -3721,9 +3725,9 @@ $("hdrRefresh").addEventListener("click", () => {
   haptic("tap");
   if (view === "calls") { pollLive(); refreshCalls(); }
   else if (view === "errands") loadErrands();
-  else if (view === "bookings") loadAppts();
 });
 $("hdrBoSet").addEventListener("click", () => { haptic("tap"); boOpenSettings(); });
+$("hdrBoAdd").addEventListener("click", boNewEvent);
 $("hdrCallback").addEventListener("click", () => {
   const num = detail.call && String(detail.call.caller_id || "").trim();
   if (num) openNativePhone(num);
@@ -5752,6 +5756,11 @@ let boWaiting = false;
 let boWatching = false;
 let boFrom = "";          // "bookings" while a call opened from here is shown
 let boPastOpen = false;
+let boAllWait = false;
+let boAllNext = false;
+let boLost = false;       // the last read never reached Bageo
+const boMoreOpen = new Set();
+const boJust = new Set(); // moved by the last action: they come in once
 const boBusy = new Set();
 const boOpen = new Set();
 const boNote = new Map();   // id -> why the last action did not go through
@@ -5763,11 +5772,6 @@ const boMode = () => !!S && !boHidden() && S.appointment_mode === "confirm";
 let boWasHidden = false;
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
-const BO_STATE = {
-  pending: "d_appt_pending", conflict: "bo_st_conflict", expired: "bo_st_expired", change: "bo_st_change",
-  confirmed: "d_appt_confirmed", not_in_calendar: "bo_st_not_in_cal", booked: "bo_st_booked",
-  declined: "d_appt_declined", cancelled: "er_st_cancelled", past: "bo_st_past",
-};
 const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "changed", "gone"];
 const boIso = (s) => "\u2068" + s + "\u2069";
 const boErrText = (code) => code === "network" ? t("err_network") : BO_ERRORS.includes(code) ? t("bo_err_" + code) : t("err_try_again");
@@ -5877,9 +5881,11 @@ async function loadBookings() {
     if (!d || d.ok === false || !Array.isArray(d.bookings)) throw new ApiError(t("err_try_again"), 200);
     boData = d;
     boError = "";
+    boLost = false;
   } catch (e) {
     if (seq !== boSeq) return;
     boError = e.message;
+    boLost = e.status === 0;
   }
   boRender();
 }
@@ -5887,17 +5893,63 @@ function boOpenSettings() {
   backTo = "bookings";
   setHash("settings/phone");
 }
+// ---- what the page shows: the calls list's own rows, two lines each
+const BO_ICONS = {
+  cal: "M5.5 6h13a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6zM4 10.5h16M8.5 3.8v4M15.5 3.8v4",
+};
+// The paths are the page's own; nothing from outside goes in.
+function boIcon(name) {
+  const box = document.createElement("span");
+  box.innerHTML = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${BO_ICONS[name]}"/></svg>`;
+  return box.firstChild;
+}
+// The app's bird, for a page with nothing on it yet.
+const BO_BIRD = '<svg class="bo-bird" viewBox="130 18 120 172" aria-hidden="true"><g class="bo-ink"><ellipse cx="147" cy="138" rx="12" ry="26" transform="rotate(10 147 138)"/><ellipse cx="190" cy="136" rx="44" ry="48"/><path d="M178 40q3-13 8-3 3-13 8-1 5-9 7 4z"/><circle cx="190" cy="70" r="34"/><ellipse cx="233" cy="134" rx="11" ry="25" transform="rotate(-10 233 134)"/></g><g fill="#fff"><circle cx="176" cy="68" r="9"/><circle cx="204" cy="68" r="9"/></g><g fill="#1c1e24"><circle cx="177" cy="69" r="4.8"/><circle cx="203" cy="69" r="4.8"/></g><path d="M181 82Q190 77 199 82Q190 95 181 82Z" fill="#f6a21a"/></svg>';
+const BO_WAIT_FIRST = 3;
+const BO_SOON_DAYS = 7;
+const boWho = (b) => String(b.name || "").trim() || String(b.number || "").trim() || t("hidden_number");
+const boAt = (b) => { const d = parseStamp(b.start); return d ? d.getTime() : 0; };
+const boTime = (d) => new Intl.DateTimeFormat(loc(), { hour: "numeric", minute: "2-digit" }).format(d);
+const boShort = (stamp) => {
+  const d = parseStamp(stamp);
+  return d ? new Intl.DateTimeFormat(loc(), { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d) : String(stamp || "");
+};
+const boDaysAway = (d) => Math.round((dayStart(d) - dayStart(new Date())) / 86400000);
+function boDayHead(d) {
+  const away = boDaysAway(d);
+  return away === 0 || away === 1 ? relDay(away) : new Intl.DateTimeFormat(loc(), { month: "numeric", day: "numeric", weekday: "short" }).format(d);
+}
+// The phone's calendar can be opened: in the app, and only when bookings look at it.
+const boPhoneCal = () => (boData && boData.calendar !== "off" ? boBridge("openCalendarAt") : null);
+function boSaid(said) {
+  if (said !== "ok") toast(t(said === "no_app" ? "bo_no_cal_app" : "err_try_again"), true);
+}
+function boOpenAt(stamp) {
+  haptic("tap");
+  boSaid(window.BageoAndroid.openCalendarAt(String(stamp).slice(0, 16)));
+}
+function boOpenBooking(b) {
+  if (b.in_calendar && b.event_id && b.can && b.can.open_calendar) {
+    haptic("tap");
+    boSaid(window.BageoAndroid.openCalendarEvent(String(b.event_id)));
+  } else boOpenAt(b.start);
+}
+// The calendar app's own "new event": today, from the next full hour.
+function boNewEvent() {
+  const d = new Date();
+  d.setHours(d.getHours() + 1, 0, 0, 0);
+  const p = (x) => String(x).padStart(2, "0");
+  haptic("tap");
+  boSaid(window.BageoAndroid.newCalendarEvent(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`));
+}
+function boHeader() {
+  const on = view === "bookings" && !settingsSub;
+  $("hdrBoSet").hidden = !on;
+  $("hdrBoAdd").hidden = !on || !boPhoneCal() || !boBridge("newCalendarEvent");
+}
+// One banner at most; a lost connection already has the page's own.
 function boRenderTop() {
-  const cal = boData ? boData.calendar : "off";
-  const free = boData && Array.isArray(boData.next_free) ? boData.next_free : [];
-  // Large only while there is nothing else to show; with bookings it is a line in the list.
-  const look = (cal === "ok" || cal === "readonly") && !boData.bookings.length;
-  $("boFree").hidden = !look;
-  const slots = clear($("boSlots"));
-  if (look) {
-    for (const s of free.slice(0, 3)) slots.append(h("span", { class: "bo-slot" }, h("bdi", { text: boFull(s) })));
-    if (!free.length) slots.append(h("span", { class: "note", text: t("bo_no_free") }));
-  }
+  const cal = boData && !boError ? boData.calendar : "off";
   const phone = boBridge("getCalendarStateJson");
   let key = "", act = "";
   if (cal === "readonly") {
@@ -5916,11 +5968,8 @@ function boRenderTop() {
   btn.hidden = !act;
   btn.dataset.act = act;
   if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "bo_go_set");
-}
-function boFreeLine() {
-  const free = Array.isArray(boData.next_free) ? boData.next_free.slice(0, 3) : [];
-  return h("p", { class: "bo-freeline" }, h("b", { text: t("bo_next_free") }),
-    free.length ? free.map((s) => h("bdi", { text: boFull(s) })) : h("span", { text: t("bo_no_free") }));
+  $("boErr").hidden = !boError || boLost;
+  $("boErrText").textContent = boError;
 }
 // What telling the caller came to.
 function boNotice(n) {
@@ -5950,90 +5999,120 @@ function boFillWays(sel, b, pick) {
   sel.value = pick;
 }
 function boButton(b, act, label, onclick, cls) {
-  return h("button", { type: "button", class: "btn sm " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label });
+  return h("button", { type: "button", class: "btn " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label });
 }
-function boTags(b) {
-  const out = [];
-  const tag = (key, cls) => out.push(h("span", { class: "tag " + (cls || ""), text: t(key) }));
-  const state = b.state === "pending" && b.hold_until ? "bo_st_hold"
-    : b.state === "not_in_calendar" && boData.calendar === "off" ? "d_appt_confirmed" : BO_STATE[b.state] || "d_appt_pending";
-  tag(state, BO_WAIT.includes(b.state) || b.state === "not_in_calendar" ? "warn" : BO_PAST.includes(b.state) ? "" : "accent");
-  if (b.owner_changed) tag("bo_owner_changed", "warn");
-  if (b.cancelled_by === "calendar") tag("bo_cal_deleted", "warn");
-  else if (b.cancelled_by === "caller") tag("bo_by_caller", "warn");
-  return out;
+// At most one word, only when the booking needs a look: the weightiest one.
+function boTag(b) {
+  const told = boNotice(b.notice);
+  const [key, tone] =
+    b.cancelled_by === "calendar" ? ["bo_cal_deleted", "warn"]
+    : b.state === "cancelled" ? ["er_st_cancelled", "warn"]
+    : told && told.bad ? ["bo_not_told", "bo-amber"]
+    : b.state === "not_in_calendar" && boData.calendar !== "off" ? ["bo_st_not_in_cal", "bo-amber"]
+    : b.state === "conflict" ? ["bo_st_conflict", "bo-amber"]
+    : b.state === "expired" ? ["bo_st_expired", "bo-amber"]
+    : b.owner_changed ? ["bo_owner_changed", "bo-amber"]
+    : b.state === "change" ? ["bo_st_change", "accent"]
+    : b.state === "declined" ? ["d_appt_declined", ""]
+    : ["", ""];
+  return key ? h("span", { class: "tag " + tone, text: t(key) }) : null;
 }
-function boMore(b) {
+// Opened: the number and what to watch first, three actions in sight, the rest under "More".
+function boDetail(b) {
   const can = b.can || {};
   const calendar = boData.calendar !== "off";
-  const box = h("div", { class: "bo-more" });
+  const box = h("div", { class: "bo-detail" });
   const line = (text, cls) => box.append(h("p", { class: cls || "", text }));
   if (b.number) box.append(h("p", {}, h("bdi", { dir: "ltr", text: b.number })));
+  line(boRange(b, true));
+  const told = boNotice(b.notice);
+  if (b.state === "conflict") line(t("bo_err_conflict"), "bad");
+  if (b.state === "expired") line(t("bo_expired_h"), "bad");
+  if (b.time_unconfirmed) line(t("ap_time_unconfirmed"), "bad");
+  if (b.unheard) line(t("bo_unheard"), "bad");
+  if (told) line(told.text, told.bad ? "bad" : "");
+  if (b.cancelled_by === "caller") line(t("bo_by_caller"));
   if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
   if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
-  if (b.state === "expired") line(t("bo_expired_h"), "bo-msg bad");
-  if (b.state === "conflict") line(t("bo_err_conflict"), "bo-msg bad");
-  if (b.time_unconfirmed) line(t("ap_time_unconfirmed"), "bo-msg bad");
-  if (b.unheard) line(t("bo_unheard"), "bo-msg bad");
   const notes = Array.isArray(b.caller_notes) ? b.caller_notes.filter(Boolean) : [];
   if (notes.length) {
-    line(t("bo_notes"), "bo-day");
+    line(t("bo_notes"), "bo-label");
     for (const n of notes) box.append(h("p", { dir: "auto", text: String(n) }));
   }
-  const told = boNotice(b.notice);
-  if (told) line(told.text, "bo-msg" + (told.bad ? " bad" : ""));
-  if (can.accept || can.decline) {
-    const sel = h("select", { id: "boReply-" + b.id, dataset: { fk: "reply:" + b.id }, disabled: boBusy.has(b.id), onchange: (e) => boReply.set(b.id, e.target.value) });
-    boFillWays(sel, b, boReplyPick(b));
-    box.append(h("div", { class: "bfld" }, h("label", { for: sel.id, text: t("ap_reply") }), sel));
-  }
   const acts = h("div", { class: "bo-acts" });
+  if (b.number) acts.append(boButton(b, "call", t("bo_call"), () => openNativePhone(String(b.number))));
   if (can.move) acts.append(boButton(b, "move", t("er_move"), () => boAsk(b, "move")));
-  if (can.restore) acts.append(boButton(b, "restore", t("bo_restore"), () => boAsk(b, "restore")));
-  if (calendar && can.write_calendar) acts.append(boButton(b, "write-calendar", t("bo_rewrite"), () => boAct(b, "write-calendar", {})));
+  if (can.cancel) acts.append(boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger"));
+  if (acts.childElementCount) box.append(acts);
+  const rest = h("div", { class: "bo-acts" });
+  if (can.notify) rest.append(boButton(b, "notify", t(told && told.bad ? "bo_retell" : "bo_tell"), () => boAsk(b, "notify")));
+  if (can.restore) rest.append(boButton(b, "restore", t("bo_restore"), () => boAsk(b, "restore")));
+  if (calendar && can.write_calendar) rest.append(boButton(b, "write-calendar", t("bo_rewrite"), () => boAct(b, "write-calendar", {})));
   if (calendar && b.state === "not_in_calendar") {
     const tk = apptTasks.find((x) => x.id === b.id);
-    if (tk && tk.calendar_links) acts.append(calButton(tk.calendar_links, `/tasks/${encodeURIComponent(b.id)}/event.ics`));
+    if (tk && tk.calendar_links) rest.append(calButton(tk.calendar_links, `/tasks/${encodeURIComponent(tk.id)}/event.ics`));
   }
-  if (can.notify) acts.append(boButton(b, "notify", t(told && told.bad ? "bo_retell" : "bo_tell"), () => boAsk(b, "notify")));
-  if (b.number) acts.append(boButton(b, "call", t("bo_call"), () => openNativePhone(String(b.number))));
-  if (calendar && can.open_calendar && b.event_id && boBridge("openCalendarEvent")) {
-    acts.append(boButton(b, "view", t("bo_view_cal"), () => {
-      const said = window.BageoAndroid.openCalendarEvent(String(b.event_id));
-      if (said !== "ok") toast(t(said === "no_app" ? "bo_no_cal_app" : "err_try_again"), true);
-    }));
+  if (b.call_id) rest.append(boButton(b, "open-call", t("ap_open_call"), () => { boFrom = "bookings"; setHash("call=" + encodeURIComponent(b.call_id)); }));
+  const ways = can.accept || can.decline;
+  if (!rest.childElementCount && !ways) return box;
+  const fold = h("details", { class: "fold", open: boMoreOpen.has(b.id) },
+    h("summary", { dataset: { fk: "more:" + b.id } }, h("span", { text: t("d_more") })));
+  if (ways) {
+    const sel = h("select", { id: "boReply-" + b.id, dataset: { fk: "reply:" + b.id }, disabled: boBusy.has(b.id), onchange: (e) => boReply.set(b.id, e.target.value) });
+    boFillWays(sel, b, boReplyPick(b));
+    fold.append(h("div", { class: "bfld" }, h("label", { for: sel.id, text: t("ap_reply") }), sel));
   }
-  if (b.call_id) acts.append(boButton(b, "open-call", t("ap_open_call"), () => { boFrom = "bookings"; setHash("call=" + encodeURIComponent(b.call_id)); }));
-  if (can.cancel) acts.append(boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger"));
-  box.append(acts);
+  if (rest.childElementCount) fold.append(rest);
+  fold.addEventListener("toggle", () => { if (fold.open) boMoreOpen.add(b.id); else boMoreOpen.delete(b.id); });
+  box.append(fold);
   return box;
 }
-function boItem(b, group) {
+// The calls list's row: when and who, then what for.
+function boRow(b, group) {
   const open = boOpen.has(b.id);
   const can = b.can || {};
   const name = String(b.name || "").trim();
-  const who = name || String(b.number || "").trim();
-  const item = h("div", { class: "bo-item", dataset: { bo: b.id } });
-  // A wish to move shows both times on the row.
-  const moving = b.state === "change" && !!b.replaces_start;
-  item.append(h("button", {
+  const d = parseStamp(b.start);
+  const when = group === "next" && d ? boTime(d) : boShort(b.start);
+  const was = b.state === "change" && b.replaces_start ? t("bo_was", { time: boIso(boShort(b.replaces_start)) }) : "";
+  const sub = [was, b.title ? boIso(b.title) : ""].filter(Boolean).join(" · ");
+  const head = h("button", {
     type: "button", class: "bo-head", "aria-expanded": String(open), dataset: { fk: "head:" + b.id },
-    onclick: () => { if (!boOpen.delete(b.id)) boOpen.add(b.id); boRender(); },
+    onclick: () => { haptic("tap"); if (!boOpen.delete(b.id)) boOpen.add(b.id); boRender(); },
   },
-    moving ? h("span", { class: "bo-what", text: t("bo_was", { time: boIso(boFull(b.replaces_start)) }) }) : null,
-    h("span", { class: "bo-when" }, moving ? t("bo_to", { time: boIso(boRange(b, true)) }) : h("bdi", { text: boRange(b, group !== "next") })),
-    h("span", { class: "bo-who" }, h("bdi", { dir: name ? "auto" : who ? "ltr" : "auto", text: who || t("hidden_number") })),
-    b.title ? h("span", { class: "bo-what" }, h("bdi", { text: b.title })) : null,
-    h("span", { class: "bo-tags" }, boTags(b))));
+    h("span", { class: "call-top" },
+      h("span", { class: "call-who" }, h("bdi", { class: "bo-at", text: when }), " ", h("bdi", { dir: name || !b.number ? "auto" : "ltr", text: boWho(b) })),
+      boTag(b)),
+    sub ? h("span", { class: "call-sub", dir: "auto", text: sub }) : null);
+  const cal = boPhoneCal()
+    ? h("button", { type: "button", class: "icon-btn bo-cal", "aria-label": t("bo_view_cal"), dataset: { fk: "view:" + b.id, act: "view" }, onclick: () => boOpenBooking(b) }, boIcon("cal"))
+    : null;
+  const row = h("div", { class: "call bo-row" + (boJust.has(b.id) ? " bo-new" : ""), dataset: { bo: b.id } },
+    h("div", { class: "bo-line" }, head, cal));
   if (group === "wait" && (can.accept || can.decline)) {
-    item.append(h("div", { class: "bo-acts" },
+    row.append(h("div", { class: "bo-decide" },
       can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary") : null,
       can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline")) : null));
   }
-  if (boBusy.has(b.id)) item.append(h("p", { class: "bo-msg" }, h("span", { class: "spin sm" }), " " + t("ap_working")));
-  else if (boNote.has(b.id)) item.append(h("p", { class: "bo-msg bad", role: "alert", text: boNote.get(b.id) }));
-  if (open) item.append(boMore(b));
-  return item;
+  if (boBusy.has(b.id)) row.append(h("p", { class: "bo-msg" }, h("span", { class: "spin sm" }), " " + t("ap_working")));
+  else if (boNote.has(b.id)) row.append(h("p", { class: "bo-msg bad", role: "alert", text: boNote.get(b.id) }));
+  if (open) row.append(boDetail(b));
+  return row;
+}
+function boEmpty() {
+  const box = h("div", { class: "empty" });
+  box.innerHTML = BO_BIRD;
+  box.append(h("p", { text: t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct") }));
+  const look = boData.calendar === "ok" || boData.calendar === "readonly";
+  const free = look && Array.isArray(boData.next_free) ? boData.next_free.slice(0, 3) : [];
+  if (free.length) {
+    const can = boPhoneCal();
+    box.append(h("div", { class: "bo-free" }, h("small", { text: t("bo_next_free") }),
+      h("div", {}, free.map((s) => can
+        ? h("button", { type: "button", class: "link bo-slot", dataset: { fk: "free:" + s }, onclick: () => boOpenAt(s) }, h("bdi", { text: boShort(s) }))
+        : h("span", { class: "bo-slot" }, h("bdi", { text: boShort(s) }))))));
+  }
+  return h("div", { class: "tiles" }, box);
 }
 function boRender() {
   const list = boData && boMode() ? boData.bookings : [];
@@ -6041,7 +6120,8 @@ function boRender() {
   $("navBoBadge").hidden = !waiting;
   $("navBoBadge").textContent = String(waiting);
   if (view !== "bookings") return;
-  const sig = JSON.stringify([boData, boError, lang, S && S.appointment_accept, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
+  boHeader();
+  const sig = JSON.stringify([boData, boError, boLost, lang, S && S.appointment_accept, dayStart(new Date()), boAllWait, boAllNext, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
   if (sig === boSig) return;
   const host = $("boList");
   const focused = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
@@ -6056,35 +6136,36 @@ function boRender() {
   const anchor = Array.from(host.querySelectorAll("[data-bo]")).find((el) => el.getBoundingClientRect().bottom > 80 && el.offsetParent);
   const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
   boRenderTop();
-  $("boErr").hidden = !boError;
-  $("boErrText").textContent = boError;
-  $("boLoading").hidden = !!boData || !!boError;
-  $("boEmpty").hidden = !boData || !!list.length;
-  if (boData && !list.length) {
-    $("boEmpty").textContent = t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct");
-  }
   clear(host);
-  const at = (b) => { const d = parseStamp(b.start); return d ? d.getTime() : 0; };
-  const of = (group) => list.filter((b) => boGroup(b) === group).sort((a, b) => group === "past" ? at(b) - at(a) : at(a) - at(b));
+  if (!boData && !boError) host.append(h("div", { class: "tiles" }, h("div", { class: "skel" }), h("div", { class: "skel" })));
+  if (boData && !list.length) host.append(boEmpty());
+  const of = (group) => list.filter((b) => boGroup(b) === group).sort((a, b) => group === "past" ? boAt(b) - boAt(a) : boAt(a) - boAt(b));
   const wait = of("wait"), next = of("next"), past = of("past");
-  if (wait.length) host.append(h("h2", { class: "gl", text: t("bo_sec_wait") }), ...wait.map((b) => boItem(b, "wait")));
-  if (list.length && (boData.calendar === "ok" || boData.calendar === "readonly")) host.append(boFreeLine());
+  const more = (fk, label, onclick) => h("div", { class: "list-foot" }, h("button", { type: "button", class: "link", dataset: { fk }, onclick, text: label }));
+  if (wait.length) {
+    const first = boAllWait ? wait : wait.slice(0, BO_WAIT_FIRST);
+    host.append(h("div", { class: "tiles" }, h("div", { class: "day", text: t("bo_sec_wait") }), first.map((b) => boRow(b, "wait"))));
+    if (first.length < wait.length) host.append(more("more-wait", t("bo_more_n", { n: wait.length - first.length }), () => { boAllWait = true; boRender(); }));
+  }
   if (next.length) {
-    host.append(h("h2", { class: "gl", text: t("bo_sec_next") }));
-    const day = new Intl.DateTimeFormat(loc(), { weekday: "long", month: "long", day: "numeric" });
-    let last = "";
-    for (const b of next) {
+    // The coming week; with nothing in it, the next few, so the page is not blank.
+    let soon = next.filter((b) => { const d = parseStamp(b.start); return !d || boDaysAway(d) <= BO_SOON_DAYS; });
+    if (!soon.length) soon = next.slice(0, BO_WAIT_FIRST);
+    const shown = boAllNext ? next : soon;
+    let tiles = null, last = null;
+    for (const b of shown) {
       const d = parseStamp(b.start);
-      const label = d ? day.format(d) : "";
-      if (label !== last) host.append(h("h3", { class: "bo-day", text: label }));
+      const label = d ? boDayHead(d) : "";
+      if (label !== last) host.append(tiles = h("div", { class: "tiles" }, h("div", { class: "day", text: label })));
       last = label;
-      host.append(boItem(b, "next"));
+      tiles.append(boRow(b, "next"));
     }
+    if (shown.length < next.length) host.append(more("more-next", t("load_more"), () => { boAllNext = true; boRender(); }));
   }
   if (past.length) {
     const fold = h("details", { class: "fold", id: "boPast", open: boPastOpen },
       h("summary", { dataset: { fk: "past" } }, h("span", { text: t("bo_sec_past") + " (" + past.length + ")" })),
-      ...past.map((b) => boItem(b, "past")));
+      h("div", { class: "tiles" }, past.map((b) => boRow(b, "past"))));
     fold.addEventListener("toggle", () => { boPastOpen = fold.open; });
     host.append(fold);
   }
@@ -6122,6 +6203,12 @@ async function boAct(b, action, body) {
   if (code === "conflict") boForce.set(key, when);
   else boForce.delete(key);
   if (code !== null) boNote.set(id, boErrText(code));
+  else {
+    boJust.add(id);
+    setTimeout(() => boJust.delete(id), 1500);
+    const said = { accept: "ap_res_yes", decline: "ap_res_no", cancel: "er_st_cancelled" }[action];
+    if (said) toast(t(said));
+  }
   boRender();
   await loadAppts();
   refreshCalls({ keep: true });

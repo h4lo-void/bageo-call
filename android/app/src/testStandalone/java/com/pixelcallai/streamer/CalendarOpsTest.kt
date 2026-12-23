@@ -255,6 +255,17 @@ class CalendarOpsTest {
     }
 
     @Test
+    fun aTimeToShowIsReadOrRefused() {
+        assertEquals(ms("2030-01-07T09:12"), stampMillis("2030-01-07T09:12", utc))
+        for (bad in listOf("", "2030-01-07", "2030-02-30T09:00", "tomorrow", "2030-01-07T09:12Z")) {
+            assertNull(stampMillis(bad, utc))
+        }
+        // Skipped by the clocks: still shown, at the time after the jump.
+        val berlin = java.time.ZoneId.of("Europe/Berlin")
+        assertEquals(stampMillis("2030-03-31T03:30", berlin), stampMillis("2030-03-31T02:30", berlin))
+    }
+
+    @Test
     fun onlyAFailedReadBackCarriesTheId() {
         store.occurrences += occurrence("2030-01-08T10:00", "2030-01-08T11:00")
         assertNull(book().eventId)

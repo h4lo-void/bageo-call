@@ -9650,18 +9650,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bo_no_free": {
-    "where": "Bookings tab of the phone app. English: No open times right now",
-    "who": "the owner",
-    "placeholders": []
-  },
   "bo_sec_wait": {
     "where": "Bookings tab of the phone app. English: Needs you",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bo_sec_next": {
-    "where": "Bookings tab of the phone app. English: Coming up",
     "who": "the owner",
     "placeholders": []
   },
@@ -9685,11 +9675,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bo_st_hold": {
-    "where": "Bookings tab of the phone app. English: Held",
-    "who": "the owner",
-    "placeholders": []
-  },
   "bo_st_conflict": {
     "where": "Bookings tab of the phone app. English: Time conflict",
     "who": "the owner",
@@ -9707,16 +9692,6 @@
   },
   "bo_st_not_in_cal": {
     "where": "Bookings tab of the phone app. English: Not in calendar",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bo_st_booked": {
-    "where": "Bookings tab of the phone app. English: Booked",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bo_st_past": {
-    "where": "Bookings tab of the phone app. English: Past",
     "who": "the owner",
     "placeholders": []
   },
@@ -9873,9 +9848,7 @@
     "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
     "who": "the owner",
     "placeholders": []
-  },
-  "bo_to": {
-    "where": "Bookings tab: the new time the caller wants, under the earlier one; {time} is a date and time. English: New: {time}",
+  } is a date and time. English: New: {time}",
     "who": "the owner",
     "placeholders": [
       "{time}"
@@ -9930,6 +9903,23 @@
   },
   "bo_off_ok": {
     "where": "Confirmation before turning bookings off. English: Turn off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_add": {
+    "where": "Bookings tab: screen reader name of the + button, which opens the calendar app's new event. English: Add to calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_more_n": {
+    "where": "Bookings tab: a button showing the other waiting bookings; {n} is how many. English: {n} more",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_not_told": {
+    "where": "Bookings tab: a short mark on a booking whose message did not reach the caller. English: Caller not told",
     "who": "the owner",
     "placeholders": []
   }
