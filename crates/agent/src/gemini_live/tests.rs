@@ -2,6 +2,55 @@
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
+    /// Shop mode's opening in each language: a shop's greeting with the name,
+    /// never English's for another language; off, nothing of it.
+    #[test]
+    fn shop_mode_opens_the_way_a_shop_there_answers() {
+        use crate::locale::{Active, Lang};
+        let open = |lang: Lang, assistant: bool, shop: Option<&str>| {
+            let was = crate::locale::set_thread_active(Some(Active { lang, assistant, shop: shop.map(String::from), ..Default::default() }));
+            let got = super::kick::persona_kick_with_local(None, None, false, None, lang);
+            crate::locale::set_thread_active(was);
+            got
+        };
+        let shop = "Sunny Cafe";
+        for (lang, hello) in [
+            (Lang::ZhTw, "Sunny Cafe您好"),
+            (Lang::ZhCn, "Sunny Cafe您好，请问需要什么"),
+            (Lang::En, "Hello, Sunny Cafe"),
+            (Lang::Ja, "Sunny Cafeでございます"),
+            (Lang::Ko, "Sunny Cafe입니다"),
+            (Lang::Es, "Sunny Cafe, ¿dígame?"),
+            (Lang::Fr, "Sunny Cafe, bonjour"),
+            (Lang::De, "Sunny Cafe, guten Tag"),
+            (Lang::Pt, "Sunny Cafe, olá"),
+        ] {
+            for assistant in [false, true] {
+                let off = open(lang, assistant, None);
+                assert!(!["店家模式", "Shop mode", shop].iter().any(|m| off.contains(m)), "{lang:?}: {off}");
+                let on = open(lang, assistant, Some(shop));
+                assert!(on.contains(hello), "{lang:?}: {on}");
+                assert!(!on.contains("{shop}") && !on.contains("{named}") && !on.contains("{example}"), "{on}");
+                assert_eq!(on.contains("AI 助理") || on.contains("AI assistant"), assistant, "{lang:?}: {on}");
+                assert!(!open(lang, assistant, Some("")).contains(shop));
+            }
+        }
+        // A language with no shop greeting of its own starts from its hello.
+        let th = Lang::parse_any("th").expect("Thai");
+        let k = crate::prompts::kick_open_shop(shop, th, th, false, None, None, false, None);
+        assert!(k.contains(shop) && !k.contains("how can I help") && !k.contains("Hello"), "{k}");
+        // A country answering its own way, and Cantonese.
+        let it = crate::prompts::local_hello("it").unwrap();
+        let k = crate::prompts::kick_open_shop(shop, Lang::En, Lang::En, false, None, Some(&it), true, None);
+        assert!(k.contains(&it.hello) && k.contains(shop) && k.contains("Italian"), "{k}");
+        let yue = crate::prompts::cantonese_hello();
+        let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, false, None, Some(&yue), false, None);
+        assert!(k.contains("請問有咩幫到你") && k.contains(shop), "{k}");
+        // An opening in the caller's language uses that language's greeting.
+        let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, false, Some(Lang::Ja), None, true, None);
+        assert!(k.contains("Sunny Cafeでございます") && k.contains("日文") && k.contains("中文"), "{k}");
+    }
+
     /// While the owner's answer is out: once the AI has told them it is asking,
     /// a turn that says so again or runs on is cut, once; not before it told
     /// them, not a word or two, and not its goodbye when they cannot wait.

@@ -3,6 +3,8 @@
   "lang": "fr",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
+    "shop_hello": "{shop}, bonjour, je vous écoute.",
+    "shop_hello_plain": "Bonjour, je vous écoute.",
     "short_text_language": "Parle un français courant, celui du téléphone.",
     "short_text_hold": "Argent, virements, contrats, mots de passe, codes, données personnelles, rendez-vous, date ou y aller : n'accepte rien, esquive avec légèreté.",
     "short_text_hold_cal": "Argent, virements, contrats, mots de passe, codes, données personnelles ou y aller : n'accepte rien, esquive avec légèreté. Rendez-vous et date : uniquement selon la réponse de la réservation.",
@@ -72,6 +74,8 @@
     "appointments_cal_owner_not_kept_hours": "Créneau non gardé : en dehors des horaires de rendez-vous.",
     "appointments_cal_owner_not_kept_soon": "Créneau non gardé : c'est trop proche.",
     "appointments_cal_owner_not_kept_unread": "Créneau non gardé : le calendrier du téléphone n'a pas pu être lu.",
+    "appointments_everyday_owner_not_agreed": "L'heure n'est pas encore fixée avec l'autre personne.",
+    "appointments_everyday_owner_one_of": "L'autre personne vous laisse le choix. Autres créneaux : {list}. Acceptez celui qui vous convient, les autres seront retirés.",
     "appointments_cal_change_owner_cancelled": "L'appelant a annulé un rendez-vous",
     "appointments_cal_change_owner_moved": "L'appelant a déplacé un rendez-vous",
     "appointments_cal_change_owner_restore": "En cas d'erreur, rétablissez-le dans « Rendez-vous ».",

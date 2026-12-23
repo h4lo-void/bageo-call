@@ -3,6 +3,8 @@
   "lang": "ko",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
+    "shop_hello": "네, {shop}입니다. 무엇을 도와드릴까요?",
+    "shop_hello_plain": "네, 안녕하세요. 무엇을 도와드릴까요?",
     "short_text_language": "말은 일상적인 구어체 한국어로 합니다.",
     "short_text_hold": "돈, 송금, 계약, 비밀번호, 인증번호, 개인정보, 만남이나 날짜, 가겠다는 약속은 승낙하지 말고 부드럽게 넘깁니다.",
     "short_text_hold_cal": "돈, 송금, 계약, 비밀번호, 인증번호, 개인정보, 가겠다는 약속은 승낙하지 말고 부드럽게 넘깁니다. 만남과 날짜는 예약 도구의 결과대로만 정합니다.",
@@ -81,6 +83,8 @@
     "appointments_cal_owner_not_kept_hours": "시간을 잡아 두지 않았습니다. 예약을 받는 시간이 아닙니다.",
     "appointments_cal_owner_not_kept_soon": "시간을 잡아 두지 않았습니다. 시간이 너무 가깝습니다.",
     "appointments_cal_owner_not_kept_unread": "시간을 잡아 두지 않았습니다. 휴대전화 캘린더를 읽지 못했습니다.",
+    "appointments_everyday_owner_not_agreed": "시간은 아직 상대방과 정해지지 않았습니다.",
+    "appointments_everyday_owner_one_of": "상대방이 고를 수 있게 여러 시간을 말했습니다. 다른 시간: {list}. 하나를 수락하면 나머지는 없어집니다.",
     "appointments_cal_change_owner_cancelled": "상대가 예약을 취소했습니다",
     "appointments_cal_change_owner_moved": "상대가 예약 시간을 바꿨습니다",
     "appointments_cal_change_owner_restore": "잘못 취소됐다면 '예약'에서 되돌릴 수 있습니다.",

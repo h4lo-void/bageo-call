@@ -29,6 +29,7 @@
 mod android_jni;
 mod dialogue_clip;
 mod adpcm;
+mod agreed;
 mod ambience;
 mod ambience_check;
 mod ambience_user;

@@ -329,6 +329,8 @@ pub struct Active {
     /// Talk-style slider, 1 to 5 (settings `talk_style_level`); None when the
     /// owner's own prompt is in use, which replaces the talk style.
     pub talk_style: Option<u8>,
+    /// Shop mode: the shop's name (may be empty); None while it is off.
+    pub shop: Option<String>,
 }
 
 impl Default for Active {
@@ -346,6 +348,7 @@ impl Default for Active {
             name_fixes: Vec::new(),
             home_country: None,
             talk_style: None,
+            shop: None,
         }
     }
 }

@@ -3,6 +3,8 @@
   "lang": "es",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
+    "shop_hello": "{shop}, ¿dígame? ¿En qué puedo ayudarle?",
+    "shop_hello_plain": "Hola, ¿en qué puedo ayudarle?",
     "short_text_language": "Habla en español coloquial, como se habla de verdad por teléfono.",
     "short_text_hold": "Dinero, transferencias, contratos, contraseñas, códigos, datos personales, verse, fecha o ir: no aceptes nada; esquívalo.",
     "short_text_hold_cal": "Dinero, transferencias, contratos, contraseñas, códigos, datos personales o ir: no aceptes nada; esquívalo. Verse y la fecha: solo según responda la reserva.",
@@ -72,6 +74,8 @@
     "appointments_cal_owner_not_kept_hours": "Hora no guardada: está fuera del horario de citas.",
     "appointments_cal_owner_not_kept_soon": "Hora no guardada: es demasiado pronto.",
     "appointments_cal_owner_not_kept_unread": "Hora no guardada: no se pudo leer el calendario del teléfono.",
+    "appointments_everyday_owner_not_agreed": "La hora aún no está acordada con la otra persona.",
+    "appointments_everyday_owner_one_of": "La otra persona te da a elegir. Otras horas: {list}. Acepta la que te venga bien y las demás se quitan.",
     "appointments_cal_change_owner_cancelled": "Quien llamó canceló la cita",
     "appointments_cal_change_owner_moved": "Quien llamó cambió la hora de la cita",
     "appointments_cal_change_owner_restore": "Si es un error, restáurala en «Citas».",

@@ -7431,6 +7431,60 @@ async fn replay_calendar_dropped_before_the_write_writes_nothing() {
     assert!(a.time_unconfirmed && !a.hold_until.is_empty() && a.thinks_booked && a.start == start, "{a:?}");
 }
 
+/// It rings before midnight and is picked up after it: the prompt has the day it
+/// rang, and the model is told the new one before the caller speaks, or in the
+/// pause after an opening that is not over yet. Every answer has it too.
+#[tokio::test]
+async fn replay_calendar_picked_up_after_midnight_counts_from_the_new_day() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let old = chrono::Local::now().date_naive();
+    let new = old + chrono::Duration::days(1);
+    let midnight = new.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).earliest().unwrap().to_utc();
+    let today = |d: chrono::NaiveDate| format!("today = {}", d.format("%a %Y-%m-%d"));
+    for opening_over in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let session = w.call("hold").await;
+        let clock = session.clock.clone();
+        *clock.lock().unwrap() = Some(midnight - chrono::Duration::seconds(10));
+        let (picked_up, on_pick_up) = tokio::sync::oneshot::channel();
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1), Step::Send(model_audio(400))];
+        if opening_over {
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::AwaitSignal(on_pick_up));
+        if !opening_over {
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.push(Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": crate::appointments::calendar_calls::on(2, 10) }))));
+        s.push(Step::Await("toolResponse", 1));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { persona: true, audio_open: false, appointments: Some(session), ..Opts::default() });
+        assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        *clock.lock().unwrap() = Some(midnight + chrono::Duration::seconds(20));
+        call.open_audio();
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "the held opening plays at pickup");
+        picked_up.send(()).unwrap();
+        assert!(wait_until(|| fake.count(0, "clientContent") == 2).await, "opening_over={opening_over}: told of the new day");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        let (r, force) = call.hang_up().await;
+        report("calendar_after_midnight", &fake, &r, force);
+        let prompt = sent_prompt(&fake.of(0, "setup")[0]);
+        assert!(prompt.contains(&today(old)) && prompt.contains(" 23:59 ("), "{prompt}");
+        let note = &fake.of(0, "clientContent")[1]["clientContent"];
+        let text = note["turns"][0]["parts"][0]["text"].as_str().unwrap();
+        assert!(note["turnComplete"] == false && text.contains(&today(new)) && !text.contains(&today(old)), "{note}");
+        let kinds = fake.kinds(0);
+        let told = kinds.iter().enumerate().filter(|(_, k)| *k == "clientContent").nth(1).unwrap().0;
+        assert!(kinds.iter().position(|k| k == "realtimeInput.activityStart").is_none_or(|spoke| told < spoke), "{:?}", runs(&kinds));
+        let answer = &fake.of(0, "toolResponse")[0]["toolResponse"]["functionResponses"][0]["response"];
+        assert_eq!(answer["now"], new.format("%Y-%m-%dT00:00 (%A)").to_string(), "{answer}");
+    }
+}
+
 fn check_free(start: &str) -> Vec<Step> {
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));

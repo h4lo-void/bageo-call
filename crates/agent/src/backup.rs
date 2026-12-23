@@ -125,7 +125,7 @@ const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "erran
 /// owner's names, the desk note, what the AI is told about the owner, the
 /// owner's own prompts and spoken texts (they can hold the name), numbers and
 /// names. Settings with any of them set are personal data too ([`settings_personal`]).
-const PERSONAL_SETTINGS: [&str; 22] = [
+const PERSONAL_SETTINGS: [&str; 23] = [
     "owner_name",
     "owner_aliases",
     "owner_status_text",
@@ -134,6 +134,7 @@ const PERSONAL_SETTINGS: [&str; 22] = [
     "about_avoid",
     "about_parcel",
     "about_extra",
+    "shop_name",
     "knowledge_notes",
     "contact_knowledge_notes",
     "gemini_system_prompt",

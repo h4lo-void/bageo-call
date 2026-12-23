@@ -3933,6 +3933,26 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_shop_mode": {
+    "where": "Phone app, Settings > Speaking, a switch under Talk style: the AI answers the phone as shop staff do. English: Shop mode",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_mode_h": {
+    "where": "the one line under the Shop mode switch. English: Treats callers as customers. Off: chats as with friends, family or colleagues.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_name": {
+    "where": "a text field shown when Shop mode is on. English: Shop name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_name_ph": {
+    "where": "example text in the empty Shop name field. English: e.g. Sunny Cafe",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_reply_lang": {
     "where": "a label or sentence in the console. English: Reply in the caller's language",
     "who": "the owner",
@@ -6969,6 +6989,11 @@
   },
   "ts_custom": {
     "where": "a label or sentence in the console. English: Your own prompt is in use, so the talk style is not applied.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ts_custom_shop": {
+    "where": "Phone app, Settings > Speaking, under Talk style when the owner's own prompt is in use. English: Your own prompt is in use, so the talk style and shop mode are not applied.",
     "who": "the owner",
     "placeholders": []
   },

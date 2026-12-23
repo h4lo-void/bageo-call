@@ -265,6 +265,46 @@ crate::prompt_book::prompt_texts! {
     ZH_CANTONESE_NAME = "zh-TW/cantonese_name";
     ZH_CANTONESE_HELLO = "zh-TW/cantonese_hello";
     ZH_CANTONESE_HELLO_AGAIN = "zh-TW/cantonese_hello_again";
+    /// Shop mode off ([with_everyday]) and on ([with_shop], [kick_open_shop]): directions, and the greeting
+    /// of a shop's phone in each language.
+    ZH_EVERYDAY_BLOCK = "zh-TW/everyday_block";
+    EN_EVERYDAY_BLOCK = "en/everyday_block";
+    ZH_SHOP_BLOCK = "zh-TW/shop_block";
+    ZH_SHOP_BLOCK_NAME = "zh-TW/shop_block_name";
+    ZH_SHOP_KICK = "zh-TW/shop_kick";
+    ZH_SHOP_KICK_IN = "zh-TW/shop_kick_in";
+    ZH_SHOP_KICK_NAME = "zh-TW/shop_kick_name";
+    ZH_SHOP_KICK_PLAIN = "zh-TW/shop_kick_plain";
+    ZH_SHOP_KICK_ASSISTANT = "zh-TW/shop_kick_assistant";
+    ZH_SHOP_KICK_EXAMPLE = "zh-TW/shop_kick_example";
+    ZH_SHOP_KICK_HELLO_AFTER = "zh-TW/shop_kick_hello_after";
+    ZH_SHOP_HELLO = "zh-TW/shop_hello";
+    ZH_SHOP_HELLO_PLAIN = "zh-TW/shop_hello_plain";
+    ZH_SHOP_HELLO_CANTONESE = "zh-TW/shop_hello_cantonese";
+    ZH_SHOP_HELLO_CANTONESE_PLAIN = "zh-TW/shop_hello_cantonese_plain";
+    EN_SHOP_BLOCK = "en/shop_block";
+    EN_SHOP_BLOCK_NAME = "en/shop_block_name";
+    EN_SHOP_KICK = "en/shop_kick";
+    EN_SHOP_KICK_IN = "en/shop_kick_in";
+    EN_SHOP_KICK_NAME = "en/shop_kick_name";
+    EN_SHOP_KICK_PLAIN = "en/shop_kick_plain";
+    EN_SHOP_KICK_ASSISTANT = "en/shop_kick_assistant";
+    EN_SHOP_KICK_EXAMPLE = "en/shop_kick_example";
+    EN_SHOP_KICK_HELLO_AFTER = "en/shop_kick_hello_after";
+    EN_SHOP_HELLO = "en/shop_hello";
+    EN_SHOP_HELLO_PLAIN = "en/shop_hello_plain";
+    JA_SHOP_HELLO = "ja/shop_hello";
+    JA_SHOP_HELLO_PLAIN = "ja/shop_hello_plain";
+    KO_SHOP_HELLO = "ko/shop_hello";
+    KO_SHOP_HELLO_PLAIN = "ko/shop_hello_plain";
+    ES_SHOP_HELLO = "es/shop_hello";
+    ES_SHOP_HELLO_PLAIN = "es/shop_hello_plain";
+    FR_SHOP_HELLO = "fr/shop_hello";
+    FR_SHOP_HELLO_PLAIN = "fr/shop_hello_plain";
+    DE_SHOP_HELLO = "de/shop_hello";
+    DE_SHOP_HELLO_PLAIN = "de/shop_hello_plain";
+    PT_SHOP_HELLO = "pt/shop_hello";
+    PT_SHOP_HELLO_PLAIN = "pt/shop_hello_plain";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1142,6 +1182,158 @@ pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
     let mandarin = crate::country_profile::MANDARIN_CLAUSE;
     let out = prompt.replace(mandarin, "").replace(&to_cn(mandarin), "");
     insert_before_guard(&out, lang, &note)
+}
+
+/// The shop's name as it goes into a prompt: cleaned like the owner's, and
+/// without quote marks or unseen characters that could end the quoting.
+pub fn shop_label(name: &str) -> String {
+    let n: String = name
+        .chars()
+        .filter(|c| !matches!(c, '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        .collect();
+    prompt_name(&n)
+}
+
+/// `prompt` of an answered call with the direction of shop mode; `shop`: the
+/// shop's name, cleaned ([shop_label]), empty when none is given.
+pub fn with_shop(prompt: &str, lang: Lang, shop: &str) -> String {
+    let fill = |block: &Text, named: &Text| {
+        let named = if shop.is_empty() { String::new() } else { named.fill(&[("shop", &shop)]) };
+        block.fill(&[("shop", &named)])
+    };
+    let block = if zh_ins(lang) {
+        // Converted before the name goes in: the name stays as written.
+        let cn = |t: &Text| zh_text(lang, t.get().to_string());
+        let named = if shop.is_empty() { String::new() } else { crate::prompt_book::fill_in(&cn(&ZH_SHOP_BLOCK_NAME), &[("shop", &shop)]) };
+        crate::prompt_book::fill_in(&cn(&ZH_SHOP_BLOCK), &[("shop", &named)])
+    } else {
+        fill(&EN_SHOP_BLOCK, &EN_SHOP_BLOCK_NAME)
+    };
+    insert_before_guard(prompt, lang, &block)
+}
+
+/// `prompt` of an answered call with shop mode off: most callers know the owner,
+/// and are spoken to that way.
+pub fn with_everyday(prompt: &str, lang: Lang, owner: &str) -> String {
+    let owner = owner_label(lang, owner);
+    let block = if zh_ins(lang) {
+        crate::prompt_book::fill_in(&zh_text(lang, ZH_EVERYDAY_BLOCK.get().to_string()), &[("owner", &owner)])
+    } else {
+        EN_EVERYDAY_BLOCK.fill(&[("owner", &owner)])
+    };
+    insert_before_guard(prompt, lang, &block)
+}
+
+/// The greeting of a shop's phone in `lang`, with the name and without; None
+/// for a language without its own.
+fn shop_greeting(lang: Lang) -> Option<(&'static Text, &'static Text)> {
+    Some(match lang {
+        Lang::ZhTw | Lang::ZhCn => (&ZH_SHOP_HELLO, &ZH_SHOP_HELLO_PLAIN),
+        Lang::En => (&EN_SHOP_HELLO, &EN_SHOP_HELLO_PLAIN),
+        Lang::Ja => (&JA_SHOP_HELLO, &JA_SHOP_HELLO_PLAIN),
+        Lang::Ko => (&KO_SHOP_HELLO, &KO_SHOP_HELLO_PLAIN),
+        Lang::Es => (&ES_SHOP_HELLO, &ES_SHOP_HELLO_PLAIN),
+        Lang::Fr => (&FR_SHOP_HELLO, &FR_SHOP_HELLO_PLAIN),
+        Lang::De => (&DE_SHOP_HELLO, &DE_SHOP_HELLO_PLAIN),
+        Lang::Pt => (&PT_SHOP_HELLO, &PT_SHOP_HELLO_PLAIN),
+        Lang::Ext(_) => return None,
+    })
+}
+
+/// The opening instruction in shop mode, in place of [kick_open_call],
+/// [kick_open_local] and [kick_open_region] and picking the language the same
+/// way. The example greeting is the shop's one of the language; a language
+/// without one, a country answering its own way and another place than the
+/// language's start from the hello people use there. Never English's for
+/// another language.
+#[allow(clippy::too_many_arguments)]
+pub fn kick_open_shop(
+    shop: &str,
+    lang: Lang,
+    prompt_lang: Lang,
+    assistant: bool,
+    opening: Option<Lang>,
+    local: Option<&LocalHello>,
+    from_abroad: bool,
+    region: Option<Region>,
+) -> String {
+    // The language of the instruction, and the one to open in when it differs.
+    let ins = match (opening, local) {
+        (None, None) => prompt_lang,
+        _ => lang,
+    };
+    let zh = zh_ins(ins);
+    let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
+    let filled = |t: String, name: &str, value: &str| crate::prompt_book::fill_in(&t, &[(name, &value)]);
+    let greeting = |l: Lang| {
+        shop_greeting(l).map(|(named, plain)| {
+            let t = if shop.is_empty() { plain.get().to_string() } else { named.get().to_string() };
+            let t = if l == Lang::ZhCn { to_cn(&t) } else { t };
+            filled(t, "shop", shop)
+        })
+    };
+    let example = |hello: String| filled(text(&ZH_SHOP_KICK_EXAMPLE, &EN_SHOP_KICK_EXAMPLE), "hello", &hello);
+    let after = |hello: &str| filled(text(&ZH_SHOP_KICK_HELLO_AFTER, &EN_SHOP_KICK_HELLO_AFTER), "hello", hello);
+    // A call language's own hello; a language with no speech of its own would read English's.
+    let spoken_hello = |l: Lang| match l {
+        Lang::Ext(e) => crate::locales_store::current().phrases(e).map(|p| p.hello.to_string()),
+        _ => Some(locale::phrases(l).hello.to_string()),
+    };
+    let of_language = |l: Lang| greeting(l).map(example).or_else(|| spoken_hello(l).map(|h| after(&h))).unwrap_or_default();
+
+    let (other, sample) = match (opening.filter(|o| *o != lang), local) {
+        (None, Some(h)) if opening.is_none() => {
+            let name = match ins {
+                Lang::ZhTw => &h.name_tw,
+                Lang::ZhCn => &h.name_cn,
+                _ => &h.name_en,
+            };
+            let sample = if h.code == crate::gemini_live::CANTONESE_STT {
+                let t = if shop.is_empty() { &ZH_SHOP_HELLO_CANTONESE_PLAIN } else { &ZH_SHOP_HELLO_CANTONESE };
+                example(filled(t.get().to_string(), "shop", shop))
+            } else {
+                after(&h.hello)
+            };
+            (Some(name.clone()), sample)
+        }
+        (Some(o), _) => (Some(language_label(lang, o).into_owned()), of_language(o)),
+        (None, _) => {
+            let away = region.filter(|r| opening.is_none() && !crate::country_profile::is_home(*r, ins));
+            let sample = match away {
+                Some(r) => crate::country_profile::hello_in(r, ins).map(|h| after(&h)).unwrap_or_default(),
+                None => of_language(ins),
+            };
+            (None, sample)
+        }
+    };
+    let named = if shop.is_empty() {
+        text(&ZH_SHOP_KICK_PLAIN, &EN_SHOP_KICK_PLAIN)
+    } else {
+        filled(text(&ZH_SHOP_KICK_NAME, &EN_SHOP_KICK_NAME), "shop", shop)
+    };
+    let who = if assistant { text(&ZH_SHOP_KICK_ASSISTANT, &EN_SHOP_KICK_ASSISTANT) } else { String::new() };
+    let template = match other {
+        Some(_) => text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN),
+        None => text(&ZH_SHOP_KICK, &EN_SHOP_KICK),
+    };
+    let language = if zh { zh_text(ins, "中文".to_string()) } else { locale::phrases(ins).name_en.to_string() };
+    let abroad = if from_abroad { pack(ins).kick_open_abroad.clone() } else { String::new() };
+    let body = crate::prompt_book::fill_in(
+        &template,
+        &[
+            ("abroad", &abroad),
+            ("caller_language", &other.unwrap_or_default()),
+            ("language", &language),
+            ("named", &named),
+            ("assistant", &who),
+            ("example", &sample),
+        ],
+    );
+    if zh {
+        body
+    } else {
+        format!("{SYS}{body}")
+    }
 }
 
 /// Cantonese as a way of answering: its name for the opening instruction
