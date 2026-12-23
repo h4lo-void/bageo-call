@@ -7272,6 +7272,60 @@ async fn replay_details_the_same_offer_twice_is_one_question() {
     assert!(heard.contains("agreed to this exact offer"), "{heard}");
 }
 
+/// The first price, fees not said: the owner is asked at once. The other
+/// side pressing ("shall I place it then?") while they have not answered gets
+/// the still-waiting note as before, and the offer handed over again with the
+/// fees settled makes no second question and no yes.
+#[tokio::test]
+async fn replay_first_offer_they_press_while_the_owner_is_asked() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "first-press";
+    let (root, store) = universal_errand(id, true, false);
+    let offer = |cp: &str, fees: bool| {
+        tool_call(
+            cp,
+            crate::errands::CHECK_PROPOSAL,
+            json!({"action": "order", "total_minor": 5500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": fees, "clarifying_with_callee": false}),
+        )
+    };
+    let mut s = opened();
+    s.push(Step::Send(offer("cp-1", false)));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("I need to check with her first.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("那就幫你下單囉？")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(offer("cp-2", true)));
+    s.push(Step::Await("toolResponse", 2));
+    s.push(Step::Pause(800));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let asked = wait_until(|| fake.count(0, "toolResponse") == 1).await;
+    let first = tool_answer(&fake, 0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    call.say(caller_turn(600));
+    let again = wait_until(|| fake.count(0, "toolResponse") == 2).await;
+    let second = tool_answer(&fake, 1);
+    let notes = client_texts(&fake, 0).join("\n");
+    let e = store.get(id).expect("the errand");
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("first_press", &fake, &r, force);
+    assert!(asked && again);
+    for answer in [&first, &second] {
+        assert_eq!(answer["response"]["decision"], "ask_owner", "{answer}");
+    }
+    assert_eq!(e.questions.len(), 1, "one card: {:?}", e.questions);
+    assert!(e.questions[0].text.contains("USD 55.00") && e.questions[0].answer.is_none(), "{:?}", e.questions);
+    assert!(notes.contains("the answer has not come yet") && notes.contains("must not go in yet"), "{notes}");
+    assert!(!notes.contains("agreed to this exact offer"), "{notes}");
+    assert_eq!(e.brief.map(|b| b.commit_guard.state), Some(crate::errands::universal::CommitState::PendingCheck), "nothing agreed");
+}
+
 /// While the owner is asked, "I'm still waiting…" plays to its end: cut at
 /// its first word it was heard as a yes.
 #[tokio::test]

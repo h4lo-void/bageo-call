@@ -542,6 +542,108 @@ async fn details_a_model_out_of_reach_keeps_the_redials_pace() {
     assert!(next.signed_duration_since(chrono::Local::now()).num_seconds() > 30, "the cap holds it: {}", e.redial_at);
 }
 
+/// The first price they name goes to the owner as it stands, in eleven
+/// languages: nothing is sent back to the other side to make clear, and the
+/// question says what they left open and fits its size.
+#[test]
+fn first_offer_with_something_open_goes_to_the_owner() {
+    // The owner's language, what they offer, the price in the smallest unit, its currency, how it is written, "all fees or not" in the question.
+    let cases: [(&str, &str, i64, &str, &str, &str); 11] = [
+        ("zh-TW", "訂兩盒綜合餅乾禮盒", 90000, "TWD", "TWD 900.00", "是否含全部費用"),
+        ("zh-CN", "订两盒饼干礼盒", 20000, "CNY", "CNY 200.00", "是否含全部费用"),
+        ("en", "order two boxes of cookies", 5500, "USD", "USD 55.00", "whether all fees are in it"),
+        ("ja", "クッキーを2箱注文", 5000, "JPY", "JPY 5000", "費用がすべて込みか"),
+        ("ko", "쿠키 두 상자 주문", 50000, "KRW", "KRW 50000", "모든 비용 포함 여부"),
+        ("es", "dos cajas de galletas", 5500, "EUR", "EUR 55.00", "si incluye todos los gastos"),
+        ("fr", "deux boîtes de biscuits", 5500, "EUR", "EUR 55.00", "si tous les frais sont compris"),
+        ("de", "zwei Dosen Kekse", 5500, "EUR", "EUR 55.00", "ob alle Kosten enthalten sind"),
+        ("pt", "duas caixas de biscoitos", 5500, "BRL", "BRL 55.00", "se inclui todas as taxas"),
+        ("vi", "đặt hai hộp bánh quy", 500000, "VND", "VND 500000", "whether all fees are in it"),
+        ("ar", "طلب علبتين من البسكويت", 5500, "AED", "AED 55.00", "هل يشمل كل الرسوم"),
+    ];
+    let limits = json!([{"kind": "quantity", "id": "L1", "source": "2", "exact": 2}, {"kind": "time", "id": "L2", "source": "15:00", "local": "15:00"}]);
+    for (code, action, total, currency, price, fees) in cases {
+        let lang = Lang::parse_any(code).unwrap();
+        let b: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": action, "public_task": action, "limits": limits})).unwrap();
+        let ask = |extra: Value| {
+            let mut args = json!({"action": action, "total_minor": total, "quantity": 2, "currency": currency, "currency_explicit": true, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00"});
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let p = Proposal::from_tool_args(&args, "p", 1, 1);
+            match universal::evaluate_proposal(&b, &p) {
+                ProposalVerdict::AskOwner(ask) => universal::owner_question(&b, &ask, &p, lang),
+                v => panic!("{code}: {v:?}"),
+            }
+        };
+        for (extra, open) in [(json!({}), 1), (json!({"clarifying_with_callee": true}), 2), (json!({"clarifying_with_callee": true, "currency_explicit": false, "quantity": null, "time_local": ""}), 5)] {
+            let q = ask(extra);
+            for want in [action, price, fees] {
+                assert!(q.text.contains(want), "{code}: {want}: {}", q.text);
+            }
+            assert_eq!(q.text.matches(" / ").count() + 1, open, "{code}: all that is open is named: {}", q.text);
+            assert_eq!(one_line(&q.text, QUESTION_MAX_CHARS), q.text, "{code}: the question fits");
+            assert!(q.accept.contains(price) && choice_text(&q.accept) == q.accept, "{code}: {}", q.accept);
+        }
+    }
+}
+
+/// What each thing left open looks like to the owner; past their limit is
+/// still said; only an offer with nothing in it to ask them, or one after
+/// their yes, goes back to the other side, and that is told not to be a yes.
+#[tokio::test]
+async fn first_offer_what_is_open_and_when_they_are_asked_first() {
+    let rig = Rig::new();
+    let hooks = |id: &str, number: &str, limits: Value| {
+        let brief: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": "Order two boxes", "public_task": "Order two boxes", "limits": limits})).unwrap();
+        rig.store.insert(Errand { id: id.into(), number: number.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+        rig.store.attach_call(id, "")
+    };
+    let limit = |scope: &str| json!([{"kind": "money", "id": "L1", "source": "50 dollars at most", "scope": scope, "currency": "USD", "max_minor": 5000}]);
+    let two = json!([{"kind": "quantity", "id": "L1", "source": "two boxes", "exact": 2}]);
+    let us = number_for("us");
+    for (i, (number, limits, args, wants, not)) in [
+        (us, two.clone(), json!({"unit_minor": 2500, "currency": "USD", "currency_explicit": true, "includes_all_fees": true}), vec!["USD 25.00", "only the price of one", "how many"], "all fees"),
+        (number_for("jp"), json!([]), json!({"total_minor": 5000, "currency": "", "includes_all_fees": true}), vec!["JPY 5000", "the currency"], "all fees"),
+        (number_for("de"), json!([]), json!({"total_minor": 5500, "currency": "", "includes_all_fees": true}), vec!["55.00", "the currency"], "all fees"),
+        (us, limit("total"), json!({"total_minor": 6000, "currency": "USD", "currency_explicit": true}), vec!["USD 60.00", "Over your limit of USD 50.00", "whether all fees"], "how many"),
+        (us, limit("unit"), json!({"total_minor": 12000, "quantity": 2, "currency": "USD", "currency_explicit": true}), vec!["USD 120.00", "Over your limit of USD 50.00", "whether all fees"], "only the price"),
+        (us, two.clone(), json!({"time_local": "2026-12-25T15:00"}), vec!["2026-12-25 15:00", "how many"], "all fees"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("first-{i}");
+        let h = hooks(&id, number, limits);
+        let mut full = json!({"action": "order two boxes", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false});
+        full.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        let (v, p) = h.check_proposal(&full).await.expect("a brief");
+        let ProposalVerdict::AskOwner(ask) = v else { panic!("{i}: {v:?}") };
+        let q = universal::owner_question(&rig.brief(&id), &ask, &p, Lang::En).text;
+        assert!(wants.iter().all(|w| q.contains(w)) && !q.contains(not), "{i}: {q}");
+    }
+    let bare = json!({"action": "order two boxes", "quantity": 2, "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": true});
+    let (none, _) = hooks("first-none", us, limit("total")).check_proposal(&bare).await.expect("a brief");
+    let mut agreed = UniversalBrief { revision: 1, ..Default::default() };
+    agreed.commit_guard.owner_approved = true;
+    let mut priced = bare.clone();
+    priced["total_minor"] = json!(6000);
+    let after = universal::evaluate_proposal(&agreed, &Proposal::from_tool_args(&priced, "p", 1, 1));
+    for v in [none, after] {
+        assert!(matches!(v, ProposalVerdict::ClarifyWithCallee(_)), "{v:?}");
+        let next = v.to_live_json()["next"].as_str().unwrap_or_default().to_string();
+        for want in ["no yes", "nothing is agreed or placed", "must call check_proposal again", "hold, book, order or confirm"] {
+            assert!(next.contains(want), "{want}: {next}");
+        }
+    }
+    // The card is on their screen: the same offer with a gap filled in is the same offer.
+    let of = |extra: Value| {
+        let mut args = json!({"action": "order", "total_minor": 6000});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        Proposal::from_tool_args(&args, "", 0, 0)
+    };
+    assert!(of(json!({})).same_offer(&of(json!({"currency": "USD", "quantity": 2, "includes_all_fees": true}))));
+    assert!(!of(json!({"quantity": 2})).same_offer(&of(json!({"quantity": 3}))) && !of(json!({})).same_offer(&of(json!({"total_minor": 6500}))));
+}
+
 /// What the call's functions tell the AI: no offer is its own to accept.
 #[test]
 fn the_calls_functions_leave_every_offer_to_the_owner() {
