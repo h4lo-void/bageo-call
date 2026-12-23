@@ -981,6 +981,13 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #view-bookings .empty p{text-wrap:balance}
 .bo-bird .bo-ink{fill:#2a2c33}
 :root[data-theme=dark] .bo-bird .bo-ink{fill:#3f434e;stroke:#717786;stroke-width:1.2}
+.bo-offlist{margin:8px 0 0;padding:0;list-style:none;overflow-wrap:anywhere}
+.bo-offlist li{padding-block:8px;border-bottom:.5px solid var(--line)}
+#boOffBack{min-height:44px}
+/* Beer hides date inputs outside its own fields */
+#boOffDlg input[type=date]{position:static;opacity:1;width:100%;min-width:0;min-height:48px;padding:11px 14px;border:1px solid var(--outline);border-radius:12px;background:transparent;color:var(--text);font:inherit;font-size:16px}
+#boOffDlg .dlg-btns{flex-wrap:wrap}
+#boOffDlg .dlg-btns .btn{flex:1 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .bo-free{margin-top:20px}
 .bo-free>div{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
 #view-bookings .bo-free .bo-slot{display:inline-flex;align-items:center;min-height:48px;padding:0 10px;font-size:14px}
@@ -1409,6 +1416,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 
   <!-- ======================= BOOKINGS (only while booking calls is on) ======================= -->
   <section id="view-bookings" data-view="bookings" hidden>
+    <div id="boOffNotes"></div>
     <div class="banner warn" id="boCalNote" role="status" hidden>
       <span class="grow" id="boCalText"></span>
       <span class="banner-acts"><button type="button" class="link" id="boCalBtn" hidden></button></span>
@@ -1916,6 +1924,14 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 </div>
                 <div class="field-err" role="alert" hidden></div>
               </div>
+              <label class="bsw"><span><b data-i18n="f_appt_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptRemindBox" hidden>
+                <div class="inline bk-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_remind">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
               <div class="bfld"><label for="f-appointment_horizon_days" data-i18n="f_appt_horizon"></label>
                 <div class="inline"><input type="number" id="f-appointment_horizon_days" data-k="appointment_horizon_days" data-t="int" min="1" max="180" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_days"></span></div></div>
               <div class="bfld">
@@ -1933,6 +1949,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                   <div class="opts" id="apptCalList" role="group" aria-labelledby="lbl-appt-watch"></div>
                 </div>
               </div>
+              <label class="bsw"><span><b data-i18n="f_appt_caller_changes"></b></span><span class="switch icon"><input type="checkbox" data-k="appointment_caller_changes" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             </div>
             <div id="apptReplyBox">
               <!-- With the calendar checked, the switch and the reply way are asked as one question -->
@@ -1957,6 +1974,15 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
+              <label class="bsw"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptRemindBox" hidden>
+                <span class="lbl" id="lbl-appt-remind" data-i18n="f_appt_remind_before"></span>
+                <div class="inline bk-dur" id="f-appointment_remind_minutes" data-k="appointment_remind_minutes" data-t="dur" data-min="60" data-max="10080" role="group" aria-labelledby="lbl-appt-remind">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
             </div>
           </details>
         </div>
@@ -2314,6 +2340,27 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <div class="dlg-btns">
       <button type="button" class="btn" id="boDlgCancel" data-i18n="bo_keep"></button>
       <button type="submit" class="btn primary" id="boDlgOk"></button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Time off: the days, then what is booked on them -->
+<dialog id="boOffDlg" class="bottom" aria-labelledby="boOffTitle">
+  <form method="dialog" id="boOffForm" novalidate>
+    <h2 id="boOffTitle" data-i18n="bo_timeoff"></h2>
+    <div id="boOffPick">
+      <div class="bfld"><label for="boOffFrom" data-i18n="bo_timeoff_from"></label><input type="date" id="boOffFrom" required /></div>
+      <div class="bfld"><label for="boOffTo" data-i18n="bo_timeoff_to"></label><input type="date" id="boOffTo" required /></div>
+    </div>
+    <div id="boOffSee" hidden>
+      <button type="button" class="link" id="boOffBack" data-i18n="back"></button>
+      <p id="boOffSum"></p>
+      <ul class="bo-offlist" id="boOffList"></ul>
+    </div>
+    <div class="dlg-err" id="boOffErr" role="alert" hidden></div>
+    <div class="dlg-btns">
+      <button type="button" class="btn" id="boOffNo"></button>
+      <button type="submit" class="btn primary" id="boOffOk"></button>
     </div>
   </form>
 </dialog>
@@ -5804,8 +5851,12 @@ const boErrText = (code) => code === "network" ? t("err_network") : code === "no
 // Why a booking is not in the calendar (`write_error`).
 const boWriteWhy = (code) => boErrText(["no_permission", "read_only", "no_calendar", "offline"].includes(code) ? code : ["timeout", "locked"].includes(code) ? "offline" : "calendar_error");
 const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] === "function" ? window.BageoAndroid : null);
+// Cancelled for time off and the caller not reached: it must not sit folded away.
+const boOffDay = (b) => String(b.start || "").slice(0, 10);
+const boOffFailed = (b) => b.state === "cancelled" && !!(b.can && b.can.notify) && !!(boNotice(b.notice) || {}).bad
+  && ((boData && boData.closures) || []).some((c) => boOffDay(b) >= c.from && boOffDay(b) <= c.to);
 function boGroup(b) {
-  if (BO_WAIT.includes(b.state)) return "wait";
+  if (BO_WAIT.includes(b.state) || boOffFailed(b)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
   // "Tell nobody" is an answer too.
   const settled = b.notice && b.notice.kind === "cancelled" && b.notice.way === "none";
@@ -5906,9 +5957,10 @@ async function loadBookings() {
   if (!boMode()) return;
   const seq = ++boSeq;
   try {
-    const d = await api("/bookings");
+    const [d, off] = await Promise.all([api("/bookings"), S.appointment_calendar ? api("/booking/closures").catch(() => null) : null]);
     if (seq !== boSeq) return;
     if (!d || d.ok === false || !Array.isArray(d.bookings)) throw new ApiError(t("err_try_again"), 200);
+    d.closures = (off && off.closures) || (S.appointment_calendar && boData && boData.closures) || [];
     boData = d;
     boError = "";
     boLost = false;
@@ -5998,9 +6050,115 @@ function boRenderTop() {
   btn.hidden = !act;
   btn.dataset.act = act;
   if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "bo_go_set");
+  boOffRender();
   $("boErr").hidden = !boError || (boLost && !$("netBanner").hidden);
   $("boErrText").textContent = boError;
 }
+// ---- time off
+const boDate = (day) => {
+  const d = parseStamp(day + "T00:00");
+  return d ? new Intl.DateTimeFormat(loc(), { month: "numeric", day: "numeric" }).format(d) : day;
+};
+const boIsoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function boOffRender() {
+  const host = clear($("boOffNotes"));
+  const today = boIsoDay(new Date());
+  for (const c of (boData && boData.calendar !== "off" && boData.closures) || []) {
+    let text = c.from <= today ? t("bo_timeoff_until", { day: boIso(boDate(c.to)) })
+      : c.from === c.to ? t("bo_timeoff_day", { day: boIso(boDate(c.from)) })
+      : t("bo_timeoff_range", { from: boIso(boDate(c.from)), to: boIso(boDate(c.to)) });
+    if (c.pending) text += " · " + t("bo_timeoff_pending", { n: c.pending });
+    host.append(h("div", { class: "banner", role: "status" },
+      h("span", { class: "grow", text }),
+      h("span", { class: "banner-acts" },
+        h("button", { type: "button", class: "link", dataset: { off: c.id }, onclick: (e) => boOffEnd(c.id, e.currentTarget), text: t("bo_timeoff_end") }))));
+  }
+}
+async function boOffEnd(id, btn) {
+  haptic("tap");
+  btn.disabled = true;
+  try {
+    await api("/booking/closures", jsonBody("DELETE", { id }));
+  } catch (e) {
+    btn.disabled = false;
+    toast(boErrText(e.status === 0 ? "network" : ""), true);
+    return;
+  }
+  await loadBookings();
+}
+let boOffSeen = null;   // null while the days are picked; else how many bookings are on them
+let boOffSending = false;
+const boOffOn = (from, to) => ((boData && boData.bookings) || [])
+  .filter((b) => !["declined", "cancelled", "past"].includes(b.state) && boOffDay(b) >= from && boOffDay(b) <= to)
+  .sort((a, b) => boAt(a) - boAt(b));
+function boOffStep(found) {
+  boOffSeen = found ? found.length : null;
+  $("boOffPick").hidden = !!found;
+  $("boOffSee").hidden = !found;
+  $("boOffErr").hidden = true;
+  if (found) {
+    $("boOffSum").textContent = found.length ? t("bo_timeoff_booked", { n: found.length }) : t("bo_timeoff_none");
+    clear($("boOffList")).append(...found.map((b) => h("li", {}, h("bdi", { text: boShort(b.start) }), " ", h("bdi", { text: boWho(b) }))));
+  }
+  $("boOffNo").hidden = boOffSeen === 0;
+  $("boOffNo").textContent = t(found ? "bo_timeoff_stop" : "cancel");
+  $("boOffOk").className = "btn " + (found && found.length ? "danger" : "primary");
+  $("boOffOk").textContent = t(!found ? "bo_timeoff_next" : found.length ? "bo_timeoff_cancel" : "ok");
+}
+function boOffOpen() {
+  const d = $("boOffDlg");
+  if (typeof d.showModal !== "function") return;
+  haptic("tap");
+  applyI18n(d);
+  const now = new Date();
+  const last = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 400);
+  for (const el of [$("boOffFrom"), $("boOffTo")]) {
+    el.min = el.value = boIsoDay(now);
+    el.max = boIsoDay(last);
+  }
+  boOffSending = false;
+  $("boOffOk").disabled = $("boOffNo").disabled = false;
+  boOffStep(null);
+  d.showModal();
+}
+async function boOffSend(cancel) {
+  if (boOffSending) return;
+  boOffSending = true;
+  $("boOffOk").disabled = $("boOffNo").disabled = true;
+  $("boOffErr").hidden = true;
+  try {
+    const d = await api("/booking/closures", jsonBody("POST", { from: $("boOffFrom").value, to: $("boOffTo").value, cancel }));
+    if (boData) boData.closures = d.closures || [];
+    $("boOffDlg").close();
+  } catch (e) {
+    const code = String((e.data && e.data.error) || (e.status === 0 ? "network" : ""));
+    $("boOffErr").textContent = code === "bad_date" ? t("bo_timeoff_err_date") : code === "too_many" ? t("bo_timeoff_err_full") : boErrText(code);
+    $("boOffErr").hidden = false;
+  }
+  boOffSending = false;
+  $("boOffOk").disabled = $("boOffNo").disabled = false;
+  await loadBookings();
+  // The cancelling goes on by itself; show how it went.
+  if (cancel) for (const ms of [3000, 12000]) setTimeout(boReload, ms);
+}
+$("boOffFrom").addEventListener("change", () => {
+  const from = $("boOffFrom").value;
+  if (from && $("boOffTo").value < from) $("boOffTo").value = from;
+  $("boOffTo").min = from || $("boOffFrom").min;
+});
+$("boOffForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (boOffSeen !== null) { boOffSend(boOffSeen > 0); return; }
+  const from = $("boOffFrom"), to = $("boOffTo");
+  for (const el of [from, to]) if (!el.reportValidity()) return;
+  $("boOffOk").disabled = true;
+  await loadBookings();
+  $("boOffOk").disabled = false;
+  if (boError) { $("boOffErr").textContent = boError; $("boOffErr").hidden = false; return; }
+  boOffStep(boOffOn(from.value, to.value));
+});
+$("boOffNo").addEventListener("click", () => { if (boOffSeen === null) $("boOffDlg").close(); else boOffSend(false); });
+$("boOffBack").addEventListener("click", () => boOffStep(null));
 // What telling the caller came to.
 function boNotice(n) {
   if (!n || !n.way) return null;
@@ -6035,7 +6193,8 @@ function boButton(b, act, label, onclick, cls) {
 function boTag(b) {
   const told = boNotice(b.notice);
   const [key, tone] =
-    b.cancelled_by === "calendar" ? ["bo_cal_deleted", "warn"]
+    boOffFailed(b) ? ["bo_not_told", "bo-amber"]
+    : b.cancelled_by === "calendar" ? ["bo_cal_deleted", "warn"]
     : b.state === "cancelled" ? ["er_st_cancelled", "warn"]
     : told && told.bad ? ["bo_not_told", "bo-amber"]
     : b.state === "not_in_calendar" && boData.calendar !== "off" ? ["bo_st_not_in_cal", "bo-amber"]
@@ -6063,6 +6222,7 @@ function boDetail(b) {
   if (b.unheard) line(t("bo_unheard"), "bad");
   if (calendar && b.state === "not_in_calendar" && b.write_error) line(boWriteWhy(b.write_error), "bad");
   if (told) line(told.text, told.bad ? "bad" : "");
+  if (b.reminder) line(t("bo_remind_" + b.reminder), b.reminder === "missed" || b.reminder === "unknown" ? "bad" : "");
   if (b.cancelled_by === "caller") line(t("bo_by_caller"));
   if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
   if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
@@ -6157,7 +6317,7 @@ function boRender() {
   $("navBoBadge").textContent = String(waiting);
   if (view !== "bookings") return;
   boHeader();
-  const sig = JSON.stringify([boData, boError, boLost, lang, S && S.appointment_accept, dayStart(new Date()), boAllWait, boAllNext, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
+  const sig = JSON.stringify([boData, boError, boLost, lang, S && S.appointment_accept, S && S.appointment_calendar, dayStart(new Date()), boAllWait, boAllNext, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
   if (sig === boSig) return;
   const host = $("boList");
   const focused = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
@@ -6205,6 +6365,7 @@ function boRender() {
     fold.addEventListener("toggle", () => { boPastOpen = fold.open; });
     host.append(fold);
   }
+  if (boData && S && S.appointment_calendar) host.append(more("time-off", t("bo_timeoff"), () => boOffOpen()));
   if (focusKey) {
     const again = Array.from(host.querySelectorAll("[data-fk]")).find((el) => el.dataset.fk === focusKey);
     if (again) again.focus({ preventScroll: true });
@@ -9546,7 +9707,8 @@ function apptDurText(minutes) {
 // What keeps a booking time from being saved: { box (where it is said), at, text } or null.
 // Nothing while the calendar settings are not shown.
 function apptProblem(el) {
-  if ($("f-appointment_mode").value !== "calendar") return null;
+  // The reminder's time counts whenever its switch is on, with or without the calendar.
+  if (el.id === "f-appointment_remind_minutes" ? !$("apptRemindOn").checked : $("f-appointment_mode").value !== "calendar") return null;
   if (el.dataset.t === "hours") return apptHoursEdited ? apptHoursProblem() : null;
   if (apptDurValue(el) !== null) return null;
   return {
@@ -9929,6 +10091,7 @@ function syncDynamicSettingsUi() {
   $("apptRange2Box").hidden = !$("apptRange2On").checked;
   $("apptBufferBox").hidden = !$("apptBufferOn").checked;
   $("apptNoticeBox").hidden = !$("apptNoticeOn").checked;
+  $("apptRemindBox").hidden = !$("apptRemindOn").checked;
   ambPvSync();
   // The longest chat only means something while "Keep them talking" is on.
   const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;

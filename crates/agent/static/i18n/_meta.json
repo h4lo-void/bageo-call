@@ -9577,8 +9577,18 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_appt_remind": {
+    "where": "Settings, bookings: switch for a calendar reminder before a booked event; hours and minutes follow. English: Remind me before",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_appt_horizon": {
     "where": "a label or sentence in the console. English: Book up to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_caller_changes": {
+    "where": "a label or sentence in the console. English: Callers can cancel or change",
     "who": "the owner",
     "placeholders": []
   },
@@ -9754,6 +9764,41 @@
       "{time}"
     ]
   },
+  "f_appt_remind": {
+    "where": "a label or sentence in the console. English: Text callers a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_h": {
+    "where": "a label or sentence in the console. English: Sent from your number; may cost money",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_before": {
+    "where": "a label or sentence in the console. English: How long before",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_sent": {
+    "where": "a label or sentence in the console. English: Reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_missed": {
+    "where": "a label or sentence in the console. English: Not reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_unknown": {
+    "where": "a label or sentence in the console. English: Reminder may not have been sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_cannot": {
+    "where": "a label or sentence in the console. English: Can't text a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_notes": {
     "where": "Bookings tab of the phone app. English: Caller's message",
     "who": "the owner",
@@ -9923,6 +9968,92 @@
   },
   "bo_add": {
     "where": "Bookings tab: screen reader name of the + button, which opens the calendar app's new event. English: Add to calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff": {
+    "where": "Bookings tab: header button and dialog title for days on which callers cannot book. English: Time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_from": {
+    "where": "Time off dialog: the first day. English: From",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_to": {
+    "where": "Time off dialog: the last day. English: To",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_next": {
+    "where": "Time off dialog: button to see the bookings on those days. English: Next",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_none": {
+    "where": "Time off dialog: nothing is booked on those days. English: No bookings on these days.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_booked": {
+    "where": "Time off dialog: heading over the bookings on those days; {n} is how many. English: Bookings on these days: {n}",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_timeoff_cancel": {
+    "where": "Time off dialog: button that cancels those bookings and tells the callers. English: Cancel and notify",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_stop": {
+    "where": "Time off dialog: button that keeps those bookings and only refuses new ones. English: Just stop new bookings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_until": {
+    "where": "Bookings tab: line shown during time off; {day} is the last day. English: Time off until {day}",
+    "who": "the owner",
+    "placeholders": [
+      "{day}"
+    ]
+  },
+  "bo_timeoff_range": {
+    "where": "Bookings tab: line for time off that has not started; {from} and {to} are dates. English: Time off {from}-{to}",
+    "who": "the owner",
+    "placeholders": [
+      "{from}",
+      "{to}"
+    ]
+  },
+  "bo_timeoff_day": {
+    "where": "Bookings tab: line for one day off that has not come; {day} is the date. English: Time off on {day}",
+    "who": "the owner",
+    "placeholders": [
+      "{day}"
+    ]
+  },
+  "bo_timeoff_end": {
+    "where": "Bookings tab: button that ends the time off early. English: End time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_pending": {
+    "where": "Bookings tab: added to the time off line while bookings are still being cancelled; {n} is how many. English: {n} still to cancel",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_timeoff_err_date": {
+    "where": "Time off dialog: error for a date in the past or too far ahead. English: Pick today or later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_err_full": {
+    "where": "Time off dialog: error when 20 periods exist already. English: You can keep 20 periods of time off.",
     "who": "the owner",
     "placeholders": []
   },

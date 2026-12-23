@@ -142,6 +142,8 @@ pub struct BookRequest {
     pub force: bool,
     pub title: String,
     pub description: String,
+    /// The phone reminds its owner this long before; 0: no reminder.
+    pub reminder_minutes: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,13 +281,14 @@ pub fn book_request(r: &BookRequest) -> Result<Value, CalendarError> {
     if r.tag.is_empty() || !span_ok(r.span) {
         return Err(CalendarError::BadRequest);
     }
-    Ok(request(
-        Op::Book,
-        json!({
-            "tag": r.tag, "start": stamp(r.span.start), "end": stamp(r.span.end),
-            "buffer": r.buffer, "force": r.force, "title": r.title, "description": r.description,
-        }),
-    ))
+    let mut body = json!({
+        "tag": r.tag, "start": stamp(r.span.start), "end": stamp(r.span.end),
+        "buffer": r.buffer, "force": r.force, "title": r.title, "description": r.description,
+    });
+    if r.reminder_minutes > 0 {
+        body["reminder_minutes"] = json!(r.reminder_minutes);
+    }
+    Ok(request(Op::Book, body))
 }
 
 pub fn move_request(r: &MoveRequest) -> Result<Value, CalendarError> {
@@ -487,6 +490,7 @@ pub(crate) mod fake_phone {
             force: false,
             title: "Test".into(),
             description: "Example".into(),
+            reminder_minutes: 0,
         }
     }
 
@@ -595,6 +599,8 @@ mod tests {
         assert_eq!(status_request(&[]), Err(CalendarError::BadRequest));
         let old = EventRef { event_id: "google-id".into(), ..event() };
         assert_eq!(cancel_request(&old), Err(CalendarError::BadRequest));
+        assert!(book_request(&book()).unwrap().get("reminder_minutes").is_none(), "none asked, nothing sent");
+        assert_eq!(book_request(&BookRequest { reminder_minutes: 30, ..book() }).unwrap()["reminder_minutes"], 30);
         let back = BookRequest { span: sp("2030-01-08T11:00", "2030-01-08T11:00"), ..book() };
         assert_eq!(book_request(&back), Err(CalendarError::BadRequest));
     }
