@@ -424,6 +424,13 @@ pub struct RuntimeSettings {
     /// `direct_contacts`.
     #[serde(default = "default_appointment_accept")]
     pub appointment_accept: String,
+    /// What to ask a caller who books, on top of the time: `name`, `phone`,
+    /// `people`, `purpose`, `note`. Empty (default) = nothing.
+    #[serde(default)]
+    pub appointment_ask: Vec<String>,
+    /// The owner's own items to ask (at most 3, 20 characters each).
+    #[serde(default)]
+    pub appointment_ask_custom: Vec<String>,
     /// Days and hours that can be booked.
     #[serde(default = "crate::booking::default_hours")]
     pub appointment_hours: Vec<crate::booking::Hours>,
@@ -1040,6 +1047,39 @@ fn sanitize_reject_mode(s: &str) -> String {
 /// `off` / `confirm` (an old `auto` is `confirm`); anything else is off.
 fn sanitize_appointment_mode(s: &str) -> String {
     crate::appointments::Mode::parse(s).as_str().to_string()
+}
+
+/// `appointment_ask` as stored: the known ones, each once, in a fixed order.
+fn clean_appointment_ask(list: &[String]) -> Vec<String> {
+    ["name", "phone", "people", "purpose", "note"]
+        .into_iter()
+        .filter(|k| list.iter().any(|w| w.trim().eq_ignore_ascii_case(k)))
+        .map(String::from)
+        .collect()
+}
+
+/// Characters that show nothing but can hide or reorder text.
+fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// `appointment_ask`_custom as stored: one line each, no unseen characters,
+/// at most 20 characters, no repeats, the first 3.
+fn clean_appointment_ask_custom(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in list {
+        let seen: String = s.chars().filter(|c| !is_unseen(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let words = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let s = words.chars().take(20).collect::<String>().trim_end().to_string();
+        if s.is_empty() || out.iter().any(|o| o.to_lowercase() == s.to_lowercase()) {
+            continue;
+        }
+        out.push(s);
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
 }
 
 /// `direct` / `direct_contacts`; anything else is `hold`.
@@ -2002,6 +2042,8 @@ impl RuntimeSettings {
             appointment_calendar: false,
             appointment_ui: true,
             appointment_accept: default_appointment_accept(),
+            appointment_ask: Vec::new(),
+            appointment_ask_custom: Vec::new(),
             appointment_hours: crate::booking::default_hours(),
             appointment_minutes: default_appointment_minutes(),
             appointment_buffer_minutes: 0,
@@ -2575,6 +2617,8 @@ impl RuntimeSettings {
             calendar_app,
             appointment_reply,
             appointment_accept,
+            appointment_ask,
+            appointment_ask_custom,
             appointment_hours,
             errand_identity,
             errand_booking_name,
@@ -2729,6 +2773,8 @@ impl RuntimeSettings {
         self.calendar_app = crate::calendar::sanitize_app(&self.calendar_app);
         self.appointment_reply = crate::appointments::sanitize_reply_setting(&self.appointment_reply);
         self.appointment_accept = sanitize_appointment_accept(&self.appointment_accept);
+        self.appointment_ask = clean_appointment_ask(&self.appointment_ask);
+        self.appointment_ask_custom = clean_appointment_ask_custom(&self.appointment_ask_custom);
         self.appointment_hours = crate::booking::sanitize_hours(&self.appointment_hours);
         self.appointment_minutes = clamp_appointment_minutes(self.appointment_minutes);
         self.appointment_buffer_minutes = clamp_appointment_buffer(self.appointment_buffer_minutes);
@@ -3251,6 +3297,10 @@ struct Overrides {
     appointment_ui: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_accept: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ask: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ask_custom: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_appointment_hours")]
     appointment_hours: Option<Vec<crate::booking::Hours>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4682,6 +4732,12 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_string(patch, "appointment_mode", &mut ov.appointment_mode);
     if let Some(v) = ov.appointment_mode.take() {
         ov.appointment_mode = Some(sanitize_appointment_mode(&v));
+    }
+    if let Some(v) = strs("appointment_ask") {
+        ov.appointment_ask = Some(clean_appointment_ask(&v));
+    }
+    if let Some(v) = strs("appointment_ask_custom") {
+        ov.appointment_ask_custom = Some(clean_appointment_ask_custom(&v));
     }
     p_bool(patch, "appointment_sms", &mut ov.appointment_sms);
     p_string(patch, "appointment_reply", &mut ov.appointment_reply);
@@ -6155,7 +6211,27 @@ mod tests {
         let rt2 = again.apply_patch(&json!({ "calendar_suggest": false })).unwrap();
         assert_eq!((rt.appointment_mode.as_str(), rt2.appointment_mode.as_str()), ("confirm", "confirm"));
         assert!(rt2.appointment_sms);
-        assert_eq!(SettingsStore::load(base).snapshot().appointment_mode, "confirm");
+        assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_mode, "confirm");
+
+        // What to ask a caller: nothing by default, kept clean.
+        let rt = SettingsStore::load(base.clone()).snapshot();
+        assert!(rt.appointment_ask.is_empty() && rt.appointment_ask_custom.is_empty());
+        let rt = again
+            .apply_patch(&json!({
+                "appointment_ask": ["Note", "phone", "bogus", "phone", " name "],
+                "appointment_ask_custom": ["  車牌\u{200b}號碼\n ", "車牌號碼", "", "\u{202e}", "A very long item that goes past twenty", "寵物", "第四項"],
+            }))
+            .unwrap();
+        assert_eq!(rt.appointment_ask, ["name", "phone", "note"]);
+        assert_eq!(rt.appointment_ask_custom, ["車牌號碼", "A very long item tha", "寵物"]);
+        let back = SettingsStore::load(base.clone());
+        assert_eq!(back.snapshot().appointment_ask, rt.appointment_ask);
+        assert_eq!(back.snapshot().appointment_ask_custom, rt.appointment_ask_custom);
+        assert_eq!(back.masked_json()["appointment_ask"], json!(["name", "phone", "note"]));
+        let kept = back.apply_patch(&json!({ "calendar_suggest": true })).unwrap();
+        assert_eq!(kept.appointment_ask_custom, rt.appointment_ask_custom);
+        let cleared = back.apply_patch(&json!({ "appointment_ask": [], "appointment_ask_custom": [] })).unwrap();
+        assert!(cleared.appointment_ask.is_empty() && cleared.appointment_ask_custom.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

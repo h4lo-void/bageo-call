@@ -171,6 +171,9 @@ pub struct Words {
     pub ap_card_title: String,
     pub ap_what: String,
     pub ap_name: String,
+    pub ap_d_phone: String,
+    pub ap_d_people: String,
+    pub ap_d_note: String,
     pub ap_sms: String,
     pub ap_sms_will: String,
     pub ap_sms_off: String,
@@ -482,15 +485,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "a80d3b26952d5a5d6a2ec8ab3284c08b9f4dd7373ff5058ba68210a782470ff4", 241),
-        ("zh-TW", "58fc092750e1d021ddee98112c2fc5dc950db16856ceaf6d2371e2b3bd9a47bb", 241),
-        ("zh-CN", "d450a4be952cffcfb4de70b56f4a7f98fc35cfabd708548d4221aefa72290cfe", 241),
-        ("ja", "35a178f4d50741e50b70441d2767a55a15795fdb4bb29970e3f6e4f05c61b2dd", 241),
-        ("ko", "31567c0cb7029f2b8fb90b53e7ed9243a2543d6392cb88b605bc376fb95100e9", 241),
-        ("es", "f572b304a89ff936f244ba7a1df7f350e271ddad14392f8f1cf32e1539c6a906", 241),
-        ("fr", "0d710f2384119e8d9712d4f5d2cc710e4b0c7f41588827d36fa87e86c784b0c1", 241),
-        ("de", "547bb2c12cd56f59d0c0876a92ed0142aefa8d4e65129a86158f9f9e9bccf37a", 241),
-        ("pt", "c7fabc4d267aa51f57e53f86e2c0076b985bda7932825e85c064e8951656da7d", 241),
+        ("en", "fbd2c0194f79675324e076e8de2bdc5c41e6f8b364a3d98461b5696c42a8574e", 244),
+        ("zh-TW", "1c997e2efa1a1d4661aa5c1473d8ea493b4c80dda8bf06f1c9915f7d6f9c1ee2", 244),
+        ("zh-CN", "a521189f3c5c8aca4ce7158710c811f668b1cbd8c7719e4a44666d246cafb73c", 244),
+        ("ja", "c16472f10c8728b6b9c4d021b2f3d7486f57c1f7a9aded594a35a73cbe1e4faa", 244),
+        ("ko", "8e0f418b89cac38c277751dc7e5136fac188fa0a4b263fbdd347fe707d604f3d", 244),
+        ("es", "8737734f748c8e262c75c9b04e7ca74a13168478ac2481ca89c12386d711151c", 244),
+        ("fr", "d91f69ae1521e68df5466452607fc4c5f323c937f4b263b9145c4f23c13bdb31", 244),
+        ("de", "00ed965d0add8cb46d0661f2310cc0996f4f28ec0d039d27f11d6ac554ae0f4e", 244),
+        ("pt", "75502a4082b5d4422dd7afc489835b09b19b0bf007417ba7bc359ad4b5393037", 244),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
