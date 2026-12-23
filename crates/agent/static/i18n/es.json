@@ -1904,6 +1904,7 @@
     "bo_off_ok": "Desactivar",
     "bo_add": "Añadir al calendario",
     "bo_more_n": "{n} más",
-    "bo_not_told": "Sin avisar"
+    "bo_not_told": "Sin avisar",
+    "bo_err_calendar_error": "El calendario no lo ha guardado. Inténtalo de nuevo."
   }
 }

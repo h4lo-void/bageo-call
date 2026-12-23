@@ -629,6 +629,8 @@ class NotifyPolicyTest {
         assertEquals(LocalNotices.OpenTarget("", "rec_demo_1"), LocalNotices.openTarget(NotifyEvent.SUMMARY, " ", "rec_demo_1"))
         assertEquals(LocalNotices.OpenTarget("calls", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, "", ""))
         assertEquals(LocalNotices.OpenTarget("settings", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, " settings ", "rec_demo_1"))
+        // A booking notice names the bookings tab, which wins over its call.
+        assertEquals(LocalNotices.OpenTarget("bookings", ""), LocalNotices.openTarget(NotifyEvent.REMINDER, "bookings", "rec_demo_1"))
     }
 
     @Test

@@ -1904,6 +1904,7 @@
     "bo_off_ok": "Turn off",
     "bo_add": "Add to calendar",
     "bo_more_n": "{n} more",
-    "bo_not_told": "Caller not told"
+    "bo_not_told": "Caller not told",
+    "bo_err_calendar_error": "The calendar didn't take it. Try again."
   }
 }

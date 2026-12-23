@@ -1904,6 +1904,7 @@
     "bo_off_ok": "关闭预约",
     "bo_add": "添加到日历",
     "bo_more_n": "还有 {n} 条",
-    "bo_not_told": "对方没收到通知"
+    "bo_not_told": "对方没收到通知",
+    "bo_err_calendar_error": "日历没有收下，请再试一次。"
   }
 }

@@ -1904,6 +1904,7 @@
     "bo_off_ok": "예약 끄기",
     "bo_add": "캘린더에 추가",
     "bo_more_n": "{n}건 더 보기",
-    "bo_not_told": "상대에게 안 전해짐"
+    "bo_not_told": "상대에게 안 전해짐",
+    "bo_err_calendar_error": "캘린더에 저장되지 않았습니다. 다시 시도하세요."
   }
 }

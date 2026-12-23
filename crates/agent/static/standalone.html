@@ -5732,6 +5732,7 @@ function renderAppts() {
       }))));
   }
 }
+const apptForce = new Set();
 async function decideAppt(id, confirm) {
   if (apptBusy.has(id)) return;
   haptic("tap");
@@ -5742,10 +5743,14 @@ async function decideAppt(id, confirm) {
   renderAppts();
   if (detail.call) renderDetail();
   try {
-    const d = await api("/tasks/" + encodeURIComponent(id) + (confirm ? "/confirm" : "/ignore"), jsonBody("POST", reply ? { reply } : {}));
+    const d = await api("/tasks/" + encodeURIComponent(id) + (confirm ? "/confirm" : "/ignore"), jsonBody("POST", { ...(reply ? { reply } : {}), ...(confirm && apptForce.delete(id) ? { force: true } : {}) }));
     apptShown.add(id);
     if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? d.task : x));
-  } catch (e) { apptResult = { id, text: e.message }; }
+  } catch (e) {
+    const code = String((e.data && e.data.error) || "");
+    if (code === "conflict") apptForce.add(id);
+    apptResult = { id, text: BO_ERRORS.includes(code) ? boErrText(code) : e.message };
+  }
   finally { apptBusy.delete(id); }
   await loadAppts();
   refreshCalls({ keep: true });
@@ -5790,9 +5795,11 @@ const boMode = () => !!S && !boHidden() && S.appointment_mode === "confirm";
 let boWasHidden = false;
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
-const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "changed", "gone"];
+const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "no_calendar", "changed", "gone", "calendar_error"];
 const boIso = (s) => "\u2068" + s + "\u2069";
-const boErrText = (code) => code === "network" ? t("err_network") : BO_ERRORS.includes(code) ? t("bo_err_" + code) : t("err_try_again");
+const boErrText = (code) => code === "network" ? t("err_network") : code === "no_calendar" ? t("appt_cal_none") : BO_ERRORS.includes(code) ? t("bo_err_" + code) : t("err_try_again");
+// Why a booking is not in the calendar (`write_error`).
+const boWriteWhy = (code) => boErrText(["no_permission", "read_only", "no_calendar", "offline"].includes(code) ? code : ["timeout", "locked"].includes(code) ? "offline" : "calendar_error");
 const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] === "function" ? window.BageoAndroid : null);
 function boGroup(b) {
   if (BO_WAIT.includes(b.state)) return "wait";
@@ -6049,6 +6056,7 @@ function boDetail(b) {
   if (b.state === "expired") line(t("bo_expired_h"), "bad");
   if (b.time_unconfirmed) line(t("ap_time_unconfirmed"), "bad");
   if (b.unheard) line(t("bo_unheard"), "bad");
+  if (calendar && b.state === "not_in_calendar" && b.write_error) line(boWriteWhy(b.write_error), "bad");
   if (told) line(told.text, told.bad ? "bad" : "");
   if (b.cancelled_by === "caller") line(t("bo_by_caller"));
   if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));

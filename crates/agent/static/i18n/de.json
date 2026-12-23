@@ -1904,6 +1904,7 @@
     "bo_off_ok": "Ausschalten",
     "bo_add": "Zum Kalender hinzufügen",
     "bo_more_n": "Noch {n}",
-    "bo_not_told": "Nicht informiert"
+    "bo_not_told": "Nicht informiert",
+    "bo_err_calendar_error": "Der Kalender hat es nicht übernommen. Versuche es erneut."
   }
 }

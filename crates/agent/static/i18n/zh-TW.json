@@ -1904,6 +1904,7 @@
     "bo_off_ok": "關閉預約",
     "bo_add": "新增到行事曆",
     "bo_more_n": "還有 {n} 筆",
-    "bo_not_told": "對方沒收到通知"
+    "bo_not_told": "對方沒收到通知",
+    "bo_err_calendar_error": "行事曆沒有收下，請再試一次。"
   }
 }

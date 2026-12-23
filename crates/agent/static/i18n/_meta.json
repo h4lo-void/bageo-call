@@ -9907,5 +9907,10 @@
     "where": "Bookings tab: a short mark on a booking whose message did not reach the caller. English: Caller not told",
     "who": "the owner",
     "placeholders": []
+  },
+  "bo_err_calendar_error": {
+    "where": "Bookings tab: the calendar did not take a change. English: The calendar didn't take it. Try again.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

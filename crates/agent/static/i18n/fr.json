@@ -1904,6 +1904,7 @@
     "bo_off_ok": "Désactiver",
     "bo_add": "Ajouter à l’agenda",
     "bo_more_n": "{n} de plus",
-    "bo_not_told": "Appelant non prévenu"
+    "bo_not_told": "Appelant non prévenu",
+    "bo_err_calendar_error": "L’agenda ne l’a pas enregistré. Réessayez."
   }
 }

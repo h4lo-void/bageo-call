@@ -1904,6 +1904,7 @@
     "bo_off_ok": "オフにする",
     "bo_add": "カレンダーに追加",
     "bo_more_n": "ほか {n} 件",
-    "bo_not_told": "相手に未通知"
+    "bo_not_told": "相手に未通知",
+    "bo_err_calendar_error": "カレンダーに登録できませんでした。もう一度お試しください。"
   }
 }
