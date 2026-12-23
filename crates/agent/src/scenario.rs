@@ -39,6 +39,7 @@ crate::prompt_book::prompt_texts! {
     ZH_CUE_IMPORTANT_NOTICE = "zh-TW/scenario_cue_important_notice";
     ZH_CUE_SCHEDULE_INVITE = "zh-TW/scenario_cue_schedule_invite";
     ZH_CUE_SCHEDULE_INVITE_BOOKING = "zh-TW/scenario_cue_schedule_invite_booking";
+    ZH_CUE_SCHEDULE_INVITE_CALENDAR = "zh-TW/scenario_cue_schedule_invite_booking_cal";
     ZH_CUE_CASUAL_CHAT = "zh-TW/scenario_cue_casual_chat";
     ZH_CUE_WRONG_NUMBER = "zh-TW/scenario_cue_wrong_number";
     EN_CUE_MARK = "en/scenario_cue_mark";
@@ -47,6 +48,7 @@ crate::prompt_book::prompt_texts! {
     EN_CUE_IMPORTANT_NOTICE = "en/scenario_cue_important_notice";
     EN_CUE_SCHEDULE_INVITE = "en/scenario_cue_schedule_invite";
     EN_CUE_SCHEDULE_INVITE_BOOKING = "en/scenario_cue_schedule_invite_booking";
+    EN_CUE_SCHEDULE_INVITE_CALENDAR = "en/scenario_cue_schedule_invite_booking_cal";
     EN_CUE_CASUAL_CHAT = "en/scenario_cue_casual_chat";
     EN_CUE_WRONG_NUMBER = "en/scenario_cue_wrong_number";
     /// The mark of a cue for a caller in a language without a setting.
@@ -57,6 +59,7 @@ crate::prompt_book::prompt_texts! {
     JA_CUE_IMPORTANT_NOTICE = "ja/scenario_cue_important_notice";
     JA_CUE_SCHEDULE_INVITE = "ja/scenario_cue_schedule_invite";
     JA_CUE_SCHEDULE_INVITE_BOOKING = "ja/scenario_cue_schedule_invite_booking";
+    JA_CUE_SCHEDULE_INVITE_CALENDAR = "ja/scenario_cue_schedule_invite_booking_cal";
     JA_CUE_CASUAL_CHAT = "ja/scenario_cue_casual_chat";
     JA_CUE_WRONG_NUMBER = "ja/scenario_cue_wrong_number";
     KO_CUE_MARK = "ko/scenario_cue_mark";
@@ -65,6 +68,7 @@ crate::prompt_book::prompt_texts! {
     KO_CUE_IMPORTANT_NOTICE = "ko/scenario_cue_important_notice";
     KO_CUE_SCHEDULE_INVITE = "ko/scenario_cue_schedule_invite";
     KO_CUE_SCHEDULE_INVITE_BOOKING = "ko/scenario_cue_schedule_invite_booking";
+    KO_CUE_SCHEDULE_INVITE_CALENDAR = "ko/scenario_cue_schedule_invite_booking_cal";
     KO_CUE_CASUAL_CHAT = "ko/scenario_cue_casual_chat";
     KO_CUE_WRONG_NUMBER = "ko/scenario_cue_wrong_number";
     ES_CUE_MARK = "es/scenario_cue_mark";
@@ -73,6 +77,7 @@ crate::prompt_book::prompt_texts! {
     ES_CUE_IMPORTANT_NOTICE = "es/scenario_cue_important_notice";
     ES_CUE_SCHEDULE_INVITE = "es/scenario_cue_schedule_invite";
     ES_CUE_SCHEDULE_INVITE_BOOKING = "es/scenario_cue_schedule_invite_booking";
+    ES_CUE_SCHEDULE_INVITE_CALENDAR = "es/scenario_cue_schedule_invite_booking_cal";
     ES_CUE_CASUAL_CHAT = "es/scenario_cue_casual_chat";
     ES_CUE_WRONG_NUMBER = "es/scenario_cue_wrong_number";
     FR_CUE_MARK = "fr/scenario_cue_mark";
@@ -81,6 +86,7 @@ crate::prompt_book::prompt_texts! {
     FR_CUE_IMPORTANT_NOTICE = "fr/scenario_cue_important_notice";
     FR_CUE_SCHEDULE_INVITE = "fr/scenario_cue_schedule_invite";
     FR_CUE_SCHEDULE_INVITE_BOOKING = "fr/scenario_cue_schedule_invite_booking";
+    FR_CUE_SCHEDULE_INVITE_CALENDAR = "fr/scenario_cue_schedule_invite_booking_cal";
     FR_CUE_CASUAL_CHAT = "fr/scenario_cue_casual_chat";
     FR_CUE_WRONG_NUMBER = "fr/scenario_cue_wrong_number";
     DE_CUE_MARK = "de/scenario_cue_mark";
@@ -89,6 +95,7 @@ crate::prompt_book::prompt_texts! {
     DE_CUE_IMPORTANT_NOTICE = "de/scenario_cue_important_notice";
     DE_CUE_SCHEDULE_INVITE = "de/scenario_cue_schedule_invite";
     DE_CUE_SCHEDULE_INVITE_BOOKING = "de/scenario_cue_schedule_invite_booking";
+    DE_CUE_SCHEDULE_INVITE_CALENDAR = "de/scenario_cue_schedule_invite_booking_cal";
     DE_CUE_CASUAL_CHAT = "de/scenario_cue_casual_chat";
     DE_CUE_WRONG_NUMBER = "de/scenario_cue_wrong_number";
     PT_CUE_MARK = "pt/scenario_cue_mark";
@@ -97,6 +104,7 @@ crate::prompt_book::prompt_texts! {
     PT_CUE_IMPORTANT_NOTICE = "pt/scenario_cue_important_notice";
     PT_CUE_SCHEDULE_INVITE = "pt/scenario_cue_schedule_invite";
     PT_CUE_SCHEDULE_INVITE_BOOKING = "pt/scenario_cue_schedule_invite_booking";
+    PT_CUE_SCHEDULE_INVITE_CALENDAR = "pt/scenario_cue_schedule_invite_booking_cal";
     PT_CUE_CASUAL_CHAT = "pt/scenario_cue_casual_chat";
     PT_CUE_WRONG_NUMBER = "pt/scenario_cue_wrong_number";
 }
@@ -228,13 +236,30 @@ static CUES: [(Lang, &Text, [&Text; 7]); 8] = [
     ]),
 ];
 
+/// The scheduling cue of a call that looks at the owner's calendar.
+static CALENDAR_CUES: [(Lang, &Text); 8] = [
+    (Lang::ZhTw, &ZH_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::En, &EN_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::Ja, &JA_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::Ko, &KO_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::Es, &ES_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::Fr, &FR_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::De, &DE_CUE_SCHEDULE_INVITE_CALENDAR),
+    (Lang::Pt, &PT_CUE_SCHEDULE_INVITE_CALENDAR),
+];
+
 /// The cue of `scenario` in `lang` (None for none); `booking`: appointments are on
 /// (the AI books the time). Where parcels go in the call's region is in its prompt
 /// already ([`crate::country_profile::block`]): the cue does not say it again. The
 /// delivery cue asks for the AI's goodbye once the caller wraps up with thanks:
 /// a cue saying "brief" left the AI answering 「好，謝謝」 with no 掰掰, and the
 /// call did not end.
-pub fn cue(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: bool) -> Option<String> {
+pub fn cue(scenario: Scenario, lang: Lang, region: Option<Region>, booking: bool) -> Option<String> {
+    cue_with(scenario, lang, region, booking, false)
+}
+
+/// [cue]; `calendar`: with booking on, the call also looks at the owner's calendar.
+pub fn cue_with(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: bool, calendar: bool) -> Option<String> {
     let i = match scenario {
         Scenario::Delivery => 0,
         Scenario::BankVerify => 1,
@@ -247,7 +272,11 @@ pub fn cue(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: boo
     };
     let row_lang = if lang == Lang::ZhCn { Lang::ZhTw } else { lang.base() };
     let (_, mark, texts) = CUES.iter().find(|(l, _, _)| *l == row_lang)?;
-    let text = format!("{}{}", mark.get(), texts[i].get());
+    let text = match CALENDAR_CUES.iter().find(|(l, _)| *l == row_lang) {
+        Some((_, cal)) if calendar && i == 4 => *cal,
+        _ => texts[i],
+    };
+    let text = format!("{}{}", mark.get(), text.get());
     Some(if lang == Lang::ZhCn { crate::zh_convert::to_cn(&text) } else { text })
 }
 
@@ -652,6 +681,7 @@ pub struct Router {
     lang: Lang,
     region: Option<Region>,
     booking: bool,
+    calendar: bool,
     sent: Vec<Scenario>,
     pending: Option<Scenario>,
     /// The last scenario a look named for sure enough (see [ordinary]).
@@ -660,7 +690,13 @@ pub struct Router {
 
 impl Router {
     pub fn new(lang: Lang, region: Option<Region>, booking: bool) -> Self {
-        Router { lang, region, booking, sent: Vec::new(), pending: None, known: None }
+        Router { lang, region, booking, calendar: false, sent: Vec::new(), pending: None, known: None }
+    }
+
+    /// This call looks at the owner's calendar ([cue_with]).
+    pub fn with_calendar(mut self, calendar: bool) -> Self {
+        self.calendar = calendar;
+        self
     }
 
     /// A review came back. `stalling`: the call is being stalled (or is about to be).
@@ -739,7 +775,7 @@ impl Router {
         }
         self.sent.push(s);
         if other {
-            let en = cue(s, Lang::En, self.region, self.booking)?;
+            let en = cue_with(s, Lang::En, self.region, self.booking, self.calendar)?;
             let text = en.strip_prefix(&*note_mark(Lang::En)).unwrap_or(&en);
             return Some((s, format!("{EN_OTHER_LANGUAGE_MARK}{text}")));
         }
@@ -747,7 +783,7 @@ impl Router {
             Some(l) if !(l.is_zh() && self.lang.is_zh()) => l,
             _ => self.lang,
         };
-        Some((s, cue(s, lang, self.region, self.booking)?))
+        Some((s, cue_with(s, lang, self.region, self.booking, self.calendar)?))
     }
 }
 
