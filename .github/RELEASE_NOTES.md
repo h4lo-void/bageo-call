@@ -1,23 +1,23 @@
-# Bageo v2.7.5
+# Bageo v2.7.6
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- AI errands read your budget, times and what the AI may agree to before dialing; the AI does not tell the other side your limit and brings a price over it back to you.
-- A card to check before the call, and a clearer result after it: the reason, what the AI said for you and what comes next.
-- Set the booking name and callback number a shop may be given, one for all or one per SIM.
-- Addresses, birthdays and ID numbers in an errand are masked before summaries, chat replies and notices.
-- Linux: an ARM64 download, a background service, and one-press updates from the next version on.
-- Phone: notification settings in one place, and module updates show in Magisk and KernelSU from this version on.
+- AI errands no longer agree to a price or an order on their own. The AI asks you first, and agrees to one offer only after you say yes to that one during the call. The card says so.
+- How many, the size, pickup and the time are said as you wrote them. The result separates what you agreed to from what the other side added. The same question is not asked twice, and repeating the same thing gets a goodbye and a hang-up.
+- If the AI model cannot be reached, or your conditions cannot be read, the errand is not dialed, and you are told.
+- Mentioning an ATM, a code or a gift card is no longer treated as a scam at once. A polite ask for a code, or a fake police call asking for a transfer, is caught better. A call that really asks for a code can no longer book a time.
+- A caller who is still asking, or still has something to say, is not hung up on as a goodbye. "Wait a moment" and "don't hang up" are understood in many languages.
+- If Bageo is closed or stops during a call, the next open finishes that call, recovers the recording and what was said, and tells you.
 
 ## 繁體中文
 
-- AI 代打會先讀懂你的預算、時段和可以替你答應的事再撥號；AI 不會把上限告訴對方，超過上限的價錢會回來問你。
-- 撥出前有確認卡，掛斷後結果更清楚：原因、AI 替你說了什麼、下一步。
-- 可設定能告訴店家的訂位姓名和回電號碼，全部共用或每張 SIM 各自設定。
-- 代打裡的地址、生日、證件號碼會先遮起來，才進摘要、聊天回覆和通知。
-- Linux：新增 ARM64 下載檔和背景服務，下一版起可以一鍵更新。
-- 手機：通知設定集中在一處；從這一版起，Magisk 和 KernelSU 看得到模組更新。
+- AI 代打不再自己答應價錢或訂單。它會先問你；你在通話中同意那一個，它才答應那一個。確認卡會寫清楚。
+- 數量、尺寸、取貨方式和時間會照你寫的說。結果會分開你同意的和對方後來加的。同一個問題不會問兩次；對方一直重複時會道別並掛斷。
+- 連不到 AI 模型，或讀不到你的條件時，不會撥號，並告訴你。
+- 一般人提到 ATM、驗證碼或禮品卡，不會馬上被當成詐騙。客氣要驗證碼、假警察要轉帳，擋得更好。真的要你念驗證碼的電話，不能再約時間。
+- 對方還在問事情，或還有話要說時，不會被當成道別而掛掉。「等我一下」「不要掛」多種語言都聽得懂。
+- 通話中 Bageo 被關掉或當機時，下次開啟會把那通收尾，救回錄音和已講的內容，並通知你。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.5/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.6/CHANGELOG.md)
