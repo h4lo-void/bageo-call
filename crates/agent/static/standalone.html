@@ -3534,6 +3534,8 @@ function showTab(name, sub) {
     if (settingsSub === "data") { bkLoad(); pkLoad(); renderAppIcons(); }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
     if (settingsSub === "phone") apptCalRefresh();
+    // Calendars can change outside this page.
+    else if (!settingsSub && S) renderSetMenuSummaries();
   }
 
   if (view === "contacts") loadContacts();
@@ -7158,7 +7160,15 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
   }
   if (invalid.length) {
     showRangeError(invalid[0], true);
-    return false;
+    // The bookings page saves as you go and already shows the other changes as made: they
+    // are still sent, only the field in error is held back.
+    if (settingsSub !== "phone") return false;
+    for (const el of invalid) {
+      const k = el.dataset.k;
+      if (!(k in pendingPatch)) continue;
+      delete pendingPatch[k];
+      if (serverS) S[k] = serverS[k];
+    }
   }
 
   const clearedSecrets = [];
@@ -7213,7 +7223,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         renderChannels();
       }
     }
-    return ok;
+    return ok && !invalid.length;
   } finally {
     if (explicitClick && saveBtn) saveBtn.disabled = false;
     updateSaveBtn();
@@ -8890,6 +8900,29 @@ function apptCalValue() {
 const apptNative = (call) => {
   try { return JSON.parse(call() || "null"); } catch (_) { return null; }
 };
+// What the phone says about its calendars: { key (what to say, "" when all is well), allow, list }.
+function apptCalStatus(bridge) {
+  const state = apptNative(() => bridge.getCalendarStateJson()) || {};
+  if (!state.read) return { key: "appt_cal_need", allow: true, state };
+  const list = apptNative(() => bridge.getCalendarsJson());
+  if (!list || !list.ok || !Array.isArray(list.calendars)) return { key: "appt_cal_err", state };
+  const key = list.write_missing ? "appt_cal_gone"
+    : !list.calendars.some((c) => c.watched) ? "appt_cal_none"
+    : !state.write || !list.write_id ? "appt_cal_readonly" : "";
+  return { key, allow: key === "appt_cal_readonly" && !state.write, state, list };
+}
+// The row on the settings home: never just "Check phone calendar" while it cannot do its job.
+function apptSummary() {
+  if (S.appointment_mode !== "confirm") return t("appt_off");
+  if (!S.appointment_calendar) return t("appt_note");
+  const bridge = apptBridge();
+  const key = bridge ? apptCalStatus(bridge).key : "";
+  return t(!key ? "appt_cal" : key === "appt_cal_need" ? "m_nset_sv_perm_off" : "sv_fix");
+}
+function apptCalSync() {
+  apptCalRefresh();
+  renderSetMenuSummaries();
+}
 // Calendar names come from the phone: they only ever go in as text.
 function apptCalRefresh() {
   const bridge = apptBridge();
@@ -8901,15 +8934,11 @@ function apptCalRefresh() {
   $("apptCalPhone").hidden = !!bridge;
   $("apptCalPick").hidden = true;
   if (!bridge) { note("appt_cal_phone"); return; }
-  const state = apptNative(() => bridge.getCalendarStateJson()) || {};
-  if (!state.read) { note("appt_cal_need", true); return; }
-  const list = apptNative(() => bridge.getCalendarsJson());
-  if (!list || !list.ok || !Array.isArray(list.calendars)) { note("appt_cal_err"); return; }
+  const { key, allow, state, list } = apptCalStatus(bridge);
+  note(key, allow);
+  if (!list) return;
+  if (list.write_missing) $("apptMore").open = true;
   const cals = list.calendars;
-  if (list.write_missing) { note("appt_cal_gone"); $("apptMore").open = true; }
-  else if (!cals.some((c) => c.watched)) note("appt_cal_none");
-  else if (!state.write || !list.write_id) note("appt_cal_readonly", !state.write);
-  else note("");
 
   const label = (c) => (c.account ? `${c.name} (\u2068${c.account}\u2069)` : String(c.name || ""));
   const writable = state.write ? cals.filter((c) => c.writable) : [];
@@ -8926,16 +8955,16 @@ function apptCalRefresh() {
   }
   $("apptCalPick").hidden = !cals.length;
 }
-window.__onBageoCalendarPermission = () => apptCalRefresh();
+window.__onBageoCalendarPermission = () => apptCalSync();
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && settingsSub === "phone") apptCalRefresh();
+  if (document.visibilityState === "visible") apptCalSync();
 });
 $("apptCalAllow").addEventListener("click", () => { const b = apptBridge(); if (b) b.requestCalendarPermission(); });
 $("apptCalWrite").addEventListener("change", () => {
   const b = apptBridge();
   if (!b) return;
   if (!b.setWriteCalendar($("apptCalWrite").value)) toast(t("appt_cal_err"), true);
-  apptCalRefresh();
+  apptCalSync();
 });
 $("apptCalList").addEventListener("change", () => {
   const b = apptBridge();
@@ -8943,7 +8972,7 @@ $("apptCalList").addEventListener("change", () => {
   // The calendar written to is always looked at; a hidden one cannot be.
   const off = Array.from($("apptCalList").querySelectorAll("input:not(:checked):not(:disabled)")).map((i) => i.value);
   if (!b.setExcludedCalendars(JSON.stringify(off))) toast(t("appt_cal_err"), true);
-  apptCalRefresh();
+  apptCalSync();
 });
 // Runs before the form's own change handler, so both settings go in one save.
 $("f-appointment_mode").addEventListener("change", () => {
@@ -9257,7 +9286,7 @@ function renderSetMenuSummaries() {
   const nsum = typeof window.__nsetSummary === "function" ? window.__nsetSummary() : "";
   $("subNotify").textContent = nsum || (S.call_notify === false ? t("off") : names.join(t("list_sep")));
 
-  $("subPhone").textContent = t(S.appointment_mode !== "confirm" ? "appt_off" : S.appointment_calendar ? "appt_cal" : "appt_note");
+  $("subPhone").textContent = apptSummary();
 
   const tm = document.documentElement.dataset.themeMode || "auto";
   const tmLabel = t(tm === "dark" ? "theme_dark" : tm === "light" ? "theme_light" : "m_theme_auto");
@@ -10992,7 +11021,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") trResumed();
 });
 // Back from downloading a translation language: try the lines left again.
-window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); };
+window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); apptCalSync(); };
 function trResumed() {
   if (detail.trBack && detail.id) {
     detail.trBack = false;
