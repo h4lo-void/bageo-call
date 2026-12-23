@@ -2302,9 +2302,14 @@ fn call_system_prompt(
 ) -> String {
     match appt {
         Some(a) if full => format!("{base}\n\n{}", a.session_note(now)),
-        Some(a) => format!("{base}{}", a.prompt_stub()),
+        Some(a) => format!("{base}{}", a.opening(now)),
         None => base.to_string(),
     }
+}
+
+/// The local date and time as the call's appointments count it.
+fn appt_now(appt: Option<&crate::appointments::ApptSession>) -> chrono::DateTime<chrono::Local> {
+    appt.map_or_else(chrono::Local::now, |a| a.now())
 }
 
 /// The language a mid-call reminder's own words are written in.
@@ -6194,7 +6199,8 @@ pub async fn run_session(
     } else {
         base_prompt
     };
-    let system_prompt = call_system_prompt(&base_prompt, appt.as_ref(), chrono::Local::now(), false);
+    let prompt_made = appt_now(appt.as_ref());
+    let system_prompt = call_system_prompt(&base_prompt, appt.as_ref(), prompt_made, false);
     let thinking = live_thinking_level(model, thinking_level);
     // Low-latency turn-taking: high EOU sensitivity + short silence.
     let build_setup = |non_blocking: bool, end_call: bool| -> Value {
@@ -6734,6 +6740,28 @@ pub async fn run_session(
     let mut first_delivery_window_start = first_delivery_window_start(&audio_opened_at);
     let mut first_delivery_deadline = first_delivery_window_start + FIRST_DELIVERY_TIMEOUT;
 
+    // The prompt was made when the phone began to ring. Picked up after midnight,
+    // "tomorrow" is another day: the AI is told before the caller can say it. One
+    // still at its held opening is told in the pause after that, with the
+    // appointment rules (a note now would cut the opening off).
+    let mut new_day = appt.as_ref().is_some_and(|a| a.now().date_naive() != prompt_made.date_naive());
+    if let Some(a) = appt.as_ref().filter(|_| new_day && (!greets_kicked || warm_opening_done || callback)) {
+        match send_text_before_deadline(
+            &mut sink,
+            crate::stall_script::client_note(&a.new_day_note()),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini new day note send",
+        )
+        .await
+        {
+            Ok(()) => {
+                info!("Gemini Live told of the new day serial={serial}: it rang past midnight");
+                new_day = false;
+            }
+            Err(e) => warn!("Gemini Live new day note failed serial={serial}: {e:#}"),
+        }
+    }
+
     // Cold path (or warm without kick yet): force first greets after audio is open.
     if !greets_kicked {
         send_kick(
@@ -7165,7 +7193,7 @@ pub async fn run_session(
             .with_calendar(appt.as_ref().is_some_and(|a| a.looks_at_calendar()));
     // Appointments: the call's prompt has their short part; the whole one goes in
     // as a note in the pause after the AI's turn once the caller talks times.
-    let mut appt_block_due = false;
+    let mut appt_block_due = new_day;
     let mut appt_block_sent = false;
     let (review_tx, mut review_rx) = mpsc::unbounded_channel::<(u32, crate::stall_review::Review)>();
     // A caller never looked at for sales / scam (trusted, or on the owner's own
@@ -7519,7 +7547,7 @@ pub async fn run_session(
                     &setup,
                     &base_prompt,
                     appt.as_ref(),
-                    chrono::Local::now(),
+                    appt_now(appt.as_ref()),
                     appt_block_sent,
                     non_blocking,
                     explicit_blocking,
@@ -7664,7 +7692,7 @@ pub async fn run_session(
                     (None, Some(a)) => {
                         fresh_setup = setup_with_system_prompt(
                             &setup,
-                            &call_system_prompt(&base_prompt, Some(a), chrono::Local::now(), appt_block_sent),
+                            &call_system_prompt(&base_prompt, Some(a), a.now(), appt_block_sent),
                         );
                         &fresh_setup
                     }
@@ -11611,7 +11639,7 @@ pub async fn run_session(
                 if (done.name == crate::appointments::PROPOSE || done.calendar) && !appt_block_sent {
                     if let Some(a) = appt.as_ref() {
                         appt_block_sent = true;
-                        let note = a.prompt_note(chrono::Local::now());
+                        let note = a.prompt_note(a.now());
                         let payload = in_spoken_language(
                             crate::stall_script::client_note(&note),
                             Some(call_language.spoken()),
@@ -12831,7 +12859,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         let appt_note = match ctx.appt {
             Some(a) if *ctx.appt_block_due && !*ctx.appt_block_sent => {
                 *ctx.appt_block_sent = true;
-                Some(a.prompt_note(chrono::Local::now()))
+                Some(a.prompt_note(a.now()))
             }
             _ => None,
         };

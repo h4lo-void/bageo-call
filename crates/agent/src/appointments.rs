@@ -114,6 +114,10 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_PROMPT_BLOCK_PROPOSE = "en/appointments_prompt_block_propose";
     EN_APPOINTMENTS_PROMPT_BLOCK_PENDING = "en/appointments_prompt_block_pending";
     EN_APPOINTMENTS_PROMPT_STUB = "en/appointments_prompt_stub";
+    /// The date and time as the prompt is made ([`ApptSession::opening`]), and
+    /// what is said when the call is picked up on another day.
+    EN_APPOINTMENTS_CLOCK = "en/appointments_clock";
+    EN_APPOINTMENTS_NEW_DAY = "en/appointments_new_day";
     EN_APPOINTMENTS_PROMPT_NOTE_CALL = "en/appointments_prompt_note_call";
     EN_APPOINTMENTS_PROMPT_NOTE_BODY = "en/appointments_prompt_note_body";
     EN_APPOINTMENTS_CALLBACK_LANGUAGE_UNKNOWN = "en/appointments_callback_language_unknown";
@@ -4720,9 +4724,21 @@ pub struct ApptSession {
     ask: Vec<AskItem>,
     /// What the caller agreed to.
     pub book: Arc<CallAppointments>,
+    /// The time a test sets for the call ([`Self::now`]).
+    #[cfg(test)]
+    pub(crate) clock: Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
 }
 
 impl ApptSession {
+    /// The local date and time, as this call counts them.
+    pub fn now(&self) -> chrono::DateTime<chrono::Local> {
+        #[cfg(test)]
+        if let Some(t) = *self.clock.lock().unwrap() {
+            return t.with_timezone(&chrono::Local);
+        }
+        chrono::Local::now()
+    }
+
     /// None when appointments are off; otherwise `confirm`, with no calendar
     /// to look at ([`Self::use_calendar`] adds one).
     pub fn for_call(rt: &RuntimeSettings, caller_id: &str) -> Option<Self> {
@@ -4752,6 +4768,8 @@ impl ApptSession {
             calendar: None,
             ask,
             book,
+            #[cfg(test)]
+            clock: Arc::default(),
         }
     }
 
@@ -5162,6 +5180,19 @@ impl ApptSession {
         prompt_stub(self.reply, &self.active()) + &self.ask_rule()
     }
 
+    /// [`Self::prompt_stub`] with the date it is `now`: the model works out
+    /// "tomorrow" before the first note or answer with a date reaches it, and
+    /// without one it counts from the UTC day.
+    pub fn opening(&self, now: chrono::DateTime<chrono::Local>) -> String {
+        self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local())
+    }
+
+    /// The date once more, for a call picked up on another day than its prompt
+    /// was made.
+    pub fn new_day_note(&self) -> String {
+        clock_line(&EN_APPOINTMENTS_NEW_DAY, self.now().naive_local())
+    }
+
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
@@ -5208,19 +5239,26 @@ impl ApptSession {
         active
     }
 
-    /// Answer one function call (runs on its own task; at most [`TOOL_WAIT`]).
+    /// [`Self::run_tool_unless`] without the time it puts in.
     #[cfg(test)]
     pub async fn run_tool(&self, call: &ToolCall) -> Value {
         let talk = self.book.book().talk;
-        self.run_tool_unless(call, &AtomicBool::new(false), &talk).await
+        self.answer_tool(call, &AtomicBool::new(false), &talk).await
     }
 
     /// Answer one function call (runs on its own task; at most [`TOOL_WAIT`]).
     /// `dropped`: the model no longer wants it (`toolCallCancellation`); what is
     /// not in the calendar by then is not written, moved or deleted. `talk`:
-    /// where the talk stood when the call came.
+    /// where the talk stood when the call came. Every answer, an error too, has
+    /// the local date and time in it (`now`).
     pub async fn run_tool_unless(&self, call: &ToolCall, dropped: &AtomicBool, talk: &Talk) -> Value {
-        let now = chrono::Local::now().naive_local();
+        let mut response = self.answer_tool(call, dropped, talk).await;
+        response["now"] = json!(clock_stamp(self.now().naive_local()));
+        response
+    }
+
+    async fn answer_tool(&self, call: &ToolCall, dropped: &AtomicBool, talk: &Talk) -> Value {
+        let now = self.now().naive_local();
         let cleaned;
         let call = if call.name == PROPOSE && self.asks() {
             cleaned = self.take_said(call);
@@ -7544,10 +7582,21 @@ fn unavailable() -> Value {
     json!({ "free": null, "reason": "calendar_unavailable" })
 }
 
+/// The date, time and weekday it is, in an answer to the model.
+fn clock_stamp(now: NaiveDateTime) -> String {
+    now.format("%Y-%m-%dT%H:%M (%A)").to_string()
+}
+
+/// `text` with the date and time it is `now`, and today's and tomorrow's dates.
+fn clock_line(text: &crate::prompt_book::Text, now: NaiveDateTime) -> String {
+    let day = |d: i64| (now.date() + Span::days(d)).format("%a %Y-%m-%d").to_string();
+    text.fill(&[("now", &now.format("%Y-%m-%d %H:%M")), ("weekday", &now.format("%A")), ("today", &day(0)), ("tomorrow", &day(1))])
+}
+
 fn bad_time(why: &str, now: NaiveDateTime) -> Value {
     json!({
         "error": why,
-        "now": now.format("%Y-%m-%dT%H:%M (%A)").to_string(),
+        "now": clock_stamp(now),
         "expected": "start as a future local time, YYYY-MM-DDTHH:MM",
     })
 }
@@ -13324,6 +13373,7 @@ mod tests {
             calendar: None,
             ask: Vec::new(),
             book: CallAppointments::new(),
+            clock: Arc::default(),
         }
     }
 
@@ -17456,6 +17506,7 @@ pub(crate) mod calendar_calls {
     use crate::phone_calendar::fake_phone::{now_stamp, FakePhone};
     use std::sync::Mutex as StdMutex;
 
+    mod dates;
     mod everyday;
 
     pub(crate) const PHONE: &str = "pixel-cal";

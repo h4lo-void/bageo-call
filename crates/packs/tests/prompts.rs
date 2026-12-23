@@ -151,6 +151,8 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "short_text_not_human",
                 "sys",
                 "errands_ai_disclosure_owner",
+                "appointments_clock",
+                "appointments_new_day",
                 "appointments_callback_prompt_in",
                 "appointments_callback_contact",
                 "appointments_callback_caller_words",
