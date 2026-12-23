@@ -1338,6 +1338,11 @@ const TRANSCRIPT_SAVE_EVERY: Duration = Duration::from_secs(5);
 /// may not be up yet right after the machine started).
 const INTERRUPT_NOTICE_TRIES: [u64; 4] = [0, 30, 120, 600];
 
+/// How long one try waits for the phone's app to connect (it comes back a
+/// moment after the start), looking this often.
+const INTERRUPT_PHONE_WAIT: Duration = Duration::from_secs(20);
+const INTERRUPT_PHONE_LOOK: Duration = Duration::from_millis(200);
+
 /// Ends when the program is asked to stop: SIGTERM or Ctrl+C; on Windows also
 /// the console closing and the computer shutting down.
 async fn stop_signal() {
@@ -1383,6 +1388,12 @@ async fn keep_calls_for_restart(state: &AppState) {
 /// sealed, and the owner is told of each once, with a summary of what was said.
 /// In the background.
 fn recover_interrupted_calls(state: &AppState) {
+    recover_interrupted(state, crate::config::is_embedded());
+}
+
+/// [`recover_interrupted_calls`]; `phone`: this is the phone's built-in Bageo,
+/// whose app shows its own notice.
+fn recover_interrupted(state: &AppState, phone: bool) {
     let state = state.clone();
     tokio::spawn(async move {
         for call in state.calls.interrupted().await {
@@ -1391,8 +1402,19 @@ fn recover_interrupted_calls(state: &AppState) {
             let Some(call) = state.calls.get(&call.id).await else {
                 continue;
             };
-            if call.events.iter().any(|e| e == calls::INTERRUPT_TOLD_EVENT) {
+            let has = |ev: &str| call.events.iter().any(|e| e == ev);
+            if has(calls::INTERRUPT_TOLD_EVENT) {
                 continue;
+            }
+            // Never told (no phone connected, no channel took it) and old by now.
+            let old = calls::over_a_day_old(&call.started_at, chrono::Utc::now());
+            let send = !old && !has(calls::INTERRUPT_SENT_EVENT);
+            let show = phone && !old && !has(calls::INTERRUPT_SHOWN_EVENT);
+            if !send {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SENT_EVENT).await;
+            }
+            if !show {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SHOWN_EVENT).await;
             }
             if let Some(words) = words.take().filter(|w| !w.trim().is_empty()) {
                 let mut heard = call.clone();
@@ -1401,19 +1423,66 @@ fn recover_interrupted_calls(state: &AppState) {
                 let words = Arc::new(std::sync::Mutex::new(words));
                 spawn_ai_talk_tg_summary(&state, &heard, words, None, call_snap::for_this_call());
             }
+            if show {
+                tokio::spawn(show_interrupted_on_phone(state.clone(), call.clone()));
+            }
+            if !send {
+                continue;
+            }
             let state = state.clone();
             tokio::spawn(async move {
                 for wait in INTERRUPT_NOTICE_TRIES {
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                     let settings = state.settings_store.snapshot().effective(&state.settings);
                     if notify::notify_interrupted_call(&state.http, &settings, &call).await {
-                        state.calls.mark_interrupt_told(&call.id).await;
+                        state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SENT_EVENT).await;
                         break;
                     }
                 }
             });
         }
     });
+}
+
+/// The notice of an interrupted call for the phone's app, once it is
+/// connected: its summary notice (so the same switch), a tap opens the call.
+async fn show_interrupted_on_phone(state: AppState, call: CallRecord) {
+    for wait in INTERRUPT_NOTICE_TRIES {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let notice = interrupted_local_notice(&call);
+        let until = tokio::time::Instant::now() + INTERRUPT_PHONE_WAIT;
+        while tokio::time::Instant::now() < until {
+            if state.control.broadcast_control_json(&notice).await > 0 {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SHOWN_EVENT).await;
+                return;
+            }
+            tokio::time::sleep(INTERRUPT_PHONE_LOOK).await;
+        }
+    }
+}
+
+fn interrupted_local_notice(call: &CallRecord) -> Value {
+    let words = locale::notify_words();
+    let sep = locale::notify_kv_sep();
+    let name = contacts::lookup(&call.caller_id, call.sim_country.as_deref()).map(|c| c.name);
+    let caller = contacts::named_number(&display_caller_id(&call.caller_id), name.as_deref());
+    let scam = call.scam.as_ref().is_some_and(|j| j.stands());
+    let (kind, _, scam) = local_summary_notice(&caller, false, scam);
+    json!({
+        "type": "local_notice",
+        "kind": kind,
+        "call_id": call.id,
+        "caller_id": call.caller_id,
+        "caller_name": name.unwrap_or_default(),
+        "title": words.n_interrupted,
+        "body": format!(
+            "{}{sep}{caller}\n{}{sep}{}",
+            words.n_number,
+            words.n_time,
+            notify::started_stamp(&call.started_at)
+        ),
+        "scam": scam,
+    })
 }
 
 /// Initialize shared Bageo stores, assets, background workers, and HTTP/WS state.
@@ -9580,7 +9649,8 @@ fn ai_talk_tg_summary_now(
         }
         // The web record (summary + full dialogue) is kept even with notifications off.
         // An interrupted call has its own notice; the summary is only kept.
-        let notify_on = notify_configured(&eff) && !call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
+        let interrupted = call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
+        let notify_on = notify_configured(&eff) && !interrupted;
         let backend = notify_primary_backend(&eff).unwrap_or("none");
 
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
@@ -9918,7 +9988,7 @@ fn ai_talk_tg_summary_now(
                         input: transcript.clone(),
                         trusted,
                         stand_in: quota_stand_in,
-                        notify: !errand_call,
+                        notify: !errand_call && !interrupted,
                         callback: ai_callback,
                         scam: notice_scam,
                         sim_country: notice_sim.clone(),
@@ -9930,7 +10000,7 @@ fn ai_talk_tg_summary_now(
             }
             Err(e) => warn!("call notes save failed id={call_id}: {e:#}"),
         }
-        if crate::config::is_embedded() && !errand_call {
+        if crate::config::is_embedded() && !errand_call && !interrupted {
             let ct_name = contacts::lookup(&caller, notice_sim.as_deref()).map(|c| c.name);
             let caller_disp = contacts::named_number(&display_caller_id(&caller), ct_name.as_deref());
             let (kind, title, scam_flag) = local_summary_notice(&caller_disp, ai_callback, notice_scam);
@@ -17112,6 +17182,58 @@ mod interrupted_call_tests {
         recover_interrupted_calls(&state);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(got.lock().unwrap().len(), 2, "once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A call cut off by a stop, in a fresh state; the folder of its records.
+    async fn cut_off(tag: &str, number: &str) -> (AppState, PathBuf, PathBuf, String) {
+        let (mut state, root) = crate::health_access_tests::make_test_app_state(tag);
+        let dir = root.join("calls");
+        let call = state.calls.start("pixel-1", number, 16_000, "active").await.unwrap();
+        let id = call.id.clone();
+        state.calls.keep_for_restart(call).await;
+        state.calls = CallStore::new(dir.clone(), true, false);
+        (state, root, dir, id)
+    }
+
+    /// The phone's own app connects a moment after the start: one notice of its
+    /// own, with or without an outside channel, which gets one too.
+    #[tokio::test]
+    async fn a_phone_that_connects_late_is_shown_one_notice() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        for (outside, number) in [(false, "+15555550111"), (true, "+15555550112")] {
+            let (url, got) = webhook().await;
+            let (mut state, root, dir, id) = cut_off("interrupted-phone", number).await;
+            if outside {
+                state.settings.notify_webhook_url = url;
+            }
+            recover_interrupted(&state, true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let (sink, mut phone) = phone_socket().await;
+            state.control.register_client("pixel-1".into(), sink).await;
+            let notice = next_json(&mut phone, Duration::from_secs(5)).await.expect("a notice on the phone");
+            assert_eq!((notice["type"].as_str(), notice["kind"].as_str()), (Some("local_notice"), Some("call_summary")));
+            assert_eq!((notice["call_id"].as_str(), notice["caller_id"].as_str()), (Some(id.as_str()), Some(number)));
+            assert_eq!(notice["title"].as_str(), Some(locale::notify_words().n_interrupted.as_str()));
+            assert!(notice["body"].as_str().unwrap().contains(number), "{notice}");
+            settle(&dir, 1).await;
+
+            state.calls = CallStore::new(dir, true, false);
+            recover_interrupted(&state, true);
+            assert!(next_json(&mut phone, Duration::from_millis(500)).await.is_none(), "once");
+            assert_eq!(got.lock().unwrap().len(), usize::from(outside));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_notice_the_phone_never_got_is_not_marked_told() {
+        let (state, root, dir, _) = cut_off("interrupted-nophone", "+15555550113").await;
+        recover_interrupted(&state, true);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let index = std::fs::read_to_string(dir.join("index.json")).unwrap();
+        assert!(!index.contains(calls::INTERRUPT_TOLD_EVENT), "{index}");
+        assert_eq!(CallStore::new(dir, true, false).interrupted().await.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
