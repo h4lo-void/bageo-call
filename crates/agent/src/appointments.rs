@@ -16690,6 +16690,8 @@ pub(crate) mod calendar_calls {
     use crate::phone_calendar::fake_phone::{now_stamp, FakePhone};
     use std::sync::Mutex as StdMutex;
 
+    mod everyday;
+
     pub(crate) const PHONE: &str = "pixel-cal";
     const CALLER: &str = "0912000001";
 
@@ -16843,9 +16845,11 @@ pub(crate) mod calendar_calls {
         World { reg, cal, store, root, phone }
     }
 
-    /// Every day from nine to three, an hour each.
+    /// Every day from nine to three, an hour each, the way a shop takes
+    /// bookings; [`everyday`] has the calls with shop mode off.
     pub(crate) fn settings(accept: &str) -> RuntimeSettings {
         let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.shop_mode = true;
         rt.country_code = "886".into();
         rt.appointment_mode = "confirm".into();
         rt.appointment_sms = false;
