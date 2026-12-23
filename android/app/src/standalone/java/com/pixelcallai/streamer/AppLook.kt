@@ -19,23 +19,91 @@ import java.util.Locale
  */
 object AppLook {
 
-    /** [base] with the app's language and (when it is not "auto") dark or light applied. */
+    /**
+     * Display fields of a configuration. [lookOverride] must not copy these into the
+     * context the activity keeps: that context is not rebuilt on rotation.
+     */
+    internal data class LookConfig(
+        val orientation: Int = Configuration.ORIENTATION_UNDEFINED,
+        val screenWidthDp: Int = Configuration.SCREEN_WIDTH_DP_UNDEFINED,
+        val screenHeightDp: Int = Configuration.SCREEN_HEIGHT_DP_UNDEFINED,
+        val smallestScreenWidthDp: Int = Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED,
+        val screenLayout: Int = Configuration.SCREENLAYOUT_UNDEFINED,
+        val densityDpi: Int = Configuration.DENSITY_DPI_UNDEFINED,
+        val fontScale: Float = 0f,
+        val uiMode: Int = Configuration.UI_MODE_TYPE_UNDEFINED,
+        val localeTag: String = "",
+    ) {
+        /** True when a later configuration change cannot update the display size. */
+        fun pinsDisplaySize(): Boolean =
+            orientation != Configuration.ORIENTATION_UNDEFINED ||
+                screenWidthDp != Configuration.SCREEN_WIDTH_DP_UNDEFINED ||
+                screenHeightDp != Configuration.SCREEN_HEIGHT_DP_UNDEFINED ||
+                smallestScreenWidthDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED ||
+                densityDpi != Configuration.DENSITY_DPI_UNDEFINED ||
+                fontScale != 0f ||
+                screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK != 0 ||
+                screenLayout and Configuration.SCREENLAYOUT_LONG_MASK != 0
+    }
+
+    /**
+     * Night mode and locale only. [current] is the configuration at wrap time (often
+     * landscape). Its screen size must not be returned: [Context.createConfigurationContext]
+     * reapplies every defined field on top of later display changes, so a copied width
+     * stays for the life of the activity.
+     */
+    internal fun lookOverride(current: LookConfig, mode: String, languageTag: String): LookConfig? {
+        val night = when (mode) {
+            "dark" -> Configuration.UI_MODE_NIGHT_YES
+            "light" -> Configuration.UI_MODE_NIGHT_NO
+            else -> 0
+        }
+        val tag = languageTag.trim()
+        val localeOk = tag.isNotEmpty() && Locale.forLanguageTag(tag).language.isNotEmpty()
+        if (night == 0 && !localeOk) return null
+        val uiMode = if (night == 0) {
+            0
+        } else {
+            (current.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+        }
+        return LookConfig(uiMode = uiMode, localeTag = if (localeOk) tag else "")
+    }
+
+    /**
+     * [base] with the app's language and (when it is not "auto") dark or light applied.
+     *
+     * Only those fields are overridden. The activity handles orientation and screen
+     * size itself, so the WebView is not recreated and its page draft stays. Native
+     * `<select>` and date/time windows read this context's display metrics when they
+     * open. A full configuration copy would pin the launch size; after a landscape
+     * start turned portrait the window is wider than the screen and the end button
+     * sits off the right edge.
+     */
     fun wrap(base: Context): Context {
         return try {
-            val mode = Prefs.appThemeMode(base)
-            val tag = Prefs.appLanguage(base)
-            if (mode == "auto" && tag.isBlank()) return base
-            val cfg = Configuration(base.resources.configuration)
-            if (mode != "auto") {
-                val night = if (mode == "dark") Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-                cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
-            }
-            if (tag.isNotBlank()) {
-                val locale = Locale.forLanguageTag(tag)
-                if (locale.language.isNotEmpty()) {
-                    cfg.setLocale(locale)
-                    cfg.setLayoutDirection(locale)
-                }
+            val current = base.resources.configuration
+            val spec = lookOverride(
+                LookConfig(
+                    orientation = current.orientation,
+                    screenWidthDp = current.screenWidthDp,
+                    screenHeightDp = current.screenHeightDp,
+                    smallestScreenWidthDp = current.smallestScreenWidthDp,
+                    screenLayout = current.screenLayout,
+                    densityDpi = current.densityDpi,
+                    fontScale = current.fontScale,
+                    uiMode = current.uiMode,
+                ),
+                Prefs.appThemeMode(base),
+                Prefs.appLanguage(base),
+            ) ?: return base
+            // Fresh configuration: unset display fields keep following the screen.
+            // setLayoutDirection writes only the direction bits, not the size bits.
+            val cfg = Configuration()
+            if (spec.uiMode != 0) cfg.uiMode = spec.uiMode
+            if (spec.localeTag.isNotEmpty()) {
+                val locale = Locale.forLanguageTag(spec.localeTag)
+                cfg.setLocale(locale)
+                cfg.setLayoutDirection(locale)
             }
             base.createConfigurationContext(cfg)
         } catch (_: Exception) {
