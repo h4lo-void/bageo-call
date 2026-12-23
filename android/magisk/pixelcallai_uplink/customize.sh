@@ -45,9 +45,9 @@ if [ "$SELF_ID" = "bageo_ai_call_agent" ] && [ "$PHONE_ABI" != "arm64-v8a" ]; th
   abort "! This edition only runs on a 64-bit phone, so install Bageo Uplink (for a computer) instead."
 fi
 
-if pm path com.pixelcallai.streamer 2>/dev/null | grep -q '^package:/data/app/'; then
+if pm path com.pixelcallai.streamer 2>/dev/null | grep -qE '^package:/(data/app|mnt/expand)/'; then
   ui_print "! FATAL: user-installed com.pixelcallai.streamer detected"
-  abort "! Uninstall user-installed com.pixelcallai.streamer before flashing module"
+  abort "! The Bageo app (com.pixelcallai.streamer) was installed on this phone separately, so uninstall that app first, then install this module again."
 fi
 
 if [ -f "$MODPATH/inject" ]; then

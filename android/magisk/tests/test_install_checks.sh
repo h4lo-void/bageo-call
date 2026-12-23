@@ -18,6 +18,8 @@ trap 'rm -rf "$TMP"' EXIT
 export LC_ALL=C
 
 fails=0
+# Where `pm path` says the app is installed; empty: not installed.
+FAKE_PATH=
 
 run_install() {
   name=$1
@@ -62,7 +64,7 @@ EOF
         ro.product.cpu.abi) printf '%s\n' "$FAKE_ABI" ;;
       esac
     }
-    pm() { return 0; }
+    pm() { [ -z "$FAKE_PATH" ] || printf 'package:%s\n' "$FAKE_PATH"; }
     chcon() { return 0; }
     # customize.sh is the install script under test.
     # shellcheck disable=SC1090
@@ -120,6 +122,16 @@ run_install bridge-v7a 29 "" armeabi-v7a "" pixelcallai_uplink "Bageo Uplink (fo
 # $API missing: read the system property.
 run_install sdk28 "" arm64 "" 28 pixelcallai_uplink "Bageo Uplink (for Bageo on a computer)" "older than Android 10"
 run_install sdk29 "" arm64 "" 29 pixelcallai_uplink "Bageo Uplink (for Bageo on a computer)" ok
+
+# An app of the same name installed by hand is refused, on the phone's own storage or on
+# an adopted card; the copy an earlier version of the module installed is not.
+FAKE_PATH=/data/app/~~a1==/com.pixelcallai.streamer-b2==/base.apk
+run_install app-in-data 29 arm64 "" "" pixelcallai_uplink "Bageo Uplink (for Bageo on a computer)" "uninstall that app first, then install this module again"
+FAKE_PATH=/mnt/expand/0000-1111/app/~~a1==/com.pixelcallai.streamer-b2==/base.apk
+run_install app-on-card 29 arm64 "" "" pixelcallai_uplink "Bageo Uplink (for Bageo on a computer)" "uninstall that app first, then install this module again"
+FAKE_PATH=/system/priv-app/com.pixelcallai.streamer/base.apk
+run_install app-from-module 29 arm64 "" "" pixelcallai_uplink "Bageo Uplink (for Bageo on a computer)" ok
+FAKE_PATH=
 
 need() {
   if ! printf '%s\n' "$1" | grep -F -x "$2" >/dev/null; then
