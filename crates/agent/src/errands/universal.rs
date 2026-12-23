@@ -847,9 +847,25 @@ impl Proposal {
     /// The same offer once more (the model handed it over twice): the same
     /// price, how many and when; with no price, the same action too.
     pub fn same_offer(&self, other: &Proposal) -> bool {
-        let terms = |p: &Proposal| (program_total(p).ok().flatten(), p.currency.as_deref().and_then(iso_currency), p.quantity, p.time_local.trim().to_string());
-        terms(self) == terms(other) && (terms(self).0.is_some() || super::same_question(&self.action, &other.action))
+        // A price of one only stands for itself.
+        let price = |p: &Proposal| {
+            let total = program_total(p).ok().flatten();
+            (total, p.unit_minor.filter(|_| total.is_none()))
+        };
+        let time = |p: &Proposal| Some(p.time_local.trim().to_string()).filter(|t| !t.is_empty());
+        let currency = |p: &Proposal| p.currency.as_deref().and_then(iso_currency);
+        price(self) == price(other)
+            && same_or_open(currency(self), currency(other))
+            && same_or_open(self.quantity, other.quantity)
+            && same_or_open(time(self), time(other))
+            && (price(self) != (None, None) || super::same_question(&self.action, &other.action))
     }
+}
+
+/// The same, or one of them not said: the owner's question already names
+/// what was left open ([OwnerAsk::missing]).
+fn same_or_open<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
+    a == b || (!ai_may_decide() && (a.is_none() || b.is_none()))
 }
 
 /// What to ask the other side first.
@@ -902,6 +918,8 @@ pub struct OwnerAsk {
     pub total_minor: Option<i64>,
     pub currency: String,
     pub limit_id: String,
+    /// What the other side left open, for the owner to see with the offer.
+    pub missing: Vec<Clarify>,
 }
 
 /// The program's answer to an offer (plan §4.3).
@@ -934,6 +952,9 @@ impl ProposalVerdict {
     pub fn to_live_json(&self) -> Value {
         let next = match self {
             ProposalVerdict::Allow { .. } => "The program checked this exact offer: you may accept it now, once. Repeat the key terms back to them.",
+            ProposalVerdict::ClarifyWithCallee(_) if !ai_may_decide() => {
+                "This is no yes: nothing is agreed or placed yet. Ask them only what ask_about names, and tell them it is not decided. When they have answered, you must call check_proposal again with the whole offer before you say anything else about it, however they press you. Until its answer lets you accept, say nothing they could take as going ahead: nothing that asks them to hold, book, order or confirm it, and no thanks for doing so."
+            }
             ProposalVerdict::ClarifyWithCallee(_) => "Do not accept yet. First ask them to make clear what ask_about names, then check the offer again.",
             ProposalVerdict::AskOwner(_) => {
                 "Do not accept yet. Tell them you need to check with the person you are calling for, and ask whether they can hold it and until when."
@@ -1008,9 +1029,86 @@ fn only_preferred(local: &str, window_end: &str, limits: &[Limit]) -> bool {
         })
 }
 
-/// The program's check of an offer against the brief (plan §4.3, §9.2
-/// L01–L17, §9.5). Every rule must pass for [ProposalVerdict::Allow].
+/// The program's answer to an offer ([check_offer]). While the AI decides
+/// nothing on its own ([AI_MAY_DECIDE]) and the owner agreed to nothing yet,
+/// an offer with something left open goes to them as it stands
+/// ([first_offer]): sent back to ask the other side, the AI took their "yes,
+/// that's right" for the deal and placed the order.
 pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
+    let v = check_offer(brief, p);
+    if matches!(v, ProposalVerdict::ClarifyWithCallee(_)) && !ai_may_decide() && !brief.commit_guard.owner_approved {
+        if let Some(ask) = first_offer(brief, p) {
+            return ProposalVerdict::AskOwner(ask);
+        }
+    }
+    v
+}
+
+/// The owner's question for an offer that leaves something open: what is
+/// missing, and why it is theirs by what was said. None: no price and no time
+/// in it (or no price where the owner set a limit), so nothing to ask them yet.
+fn first_offer(brief: &UniversalBrief, p: &Proposal) -> Option<OwnerAsk> {
+    let price = program_total(p).ok()?.or(p.unit_minor);
+    if price.is_none() && (p.time_local.trim().is_empty() || !brief.money_limits().is_empty()) {
+        return None;
+    }
+    let currency = p.currency.as_deref().and_then(|c| iso_currency(c).or_else(|| currency_named(c)));
+    let (mut b, mut q) = (brief.clone(), p.clone());
+    let mut missing: Vec<Clarify> = Vec::new();
+    // Each thing left open is noted and taken as said, and the rest checked.
+    for _ in 0..8 {
+        let mut open = match check_offer(&b, &q) {
+            ProposalVerdict::ClarifyWithCallee(open) => open,
+            ProposalVerdict::AskOwner(ask) => {
+                let currency = if ask.currency.is_empty() { currency.unwrap_or_default() } else { ask.currency };
+                return Some(OwnerAsk { total_minor: price, currency, missing, ..ask });
+            }
+            _ => return None,
+        };
+        match open {
+            Clarify::StillClarifying => q.clarifying_with_callee = false,
+            Clarify::TotalWithFees => q.includes_all_fees = true,
+            Clarify::Currency if currency.is_some() => {
+                q.currency = currency.clone();
+                q.currency_explicit = true;
+            }
+            // Nothing the limit could be held against.
+            Clarify::Currency => {
+                (q.total_minor, q.unit_minor) = (None, None);
+                b.limits.retain(|l| !matches!(l.kind, LimitRule::Money { .. }));
+            }
+            Clarify::Total => match (q.unit_minor, q.total_minor, q.quantity) {
+                (Some(unit), _, _) => q.total_minor = Some(unit),
+                // A limit per item, and only the total said.
+                (None, Some(total), Some(n)) if n > 0 => {
+                    let n = i64::from(n);
+                    q.unit_minor = Some(total / n + i64::from(total % n > 0));
+                    continue;
+                }
+                _ => {
+                    b.limits.retain(|l| !matches!(l.kind, LimitRule::Money { .. }));
+                    open = Clarify::Quantity;
+                }
+            },
+            Clarify::Quantity => {
+                q.quantity = b.limits.iter().find_map(|l| match &l.kind {
+                    LimitRule::Quantity { exact, min, max, .. } => exact.or(*min).or(*max),
+                    _ => None,
+                });
+                q.quantity = q.quantity.or(Some(1));
+            }
+            Clarify::Time => b.limits.retain(|l| !matches!(l.kind, LimitRule::Time { .. })),
+        }
+        if !missing.contains(&open) {
+            missing.push(open);
+        }
+    }
+    None
+}
+
+/// An offer against the brief (plan §4.3, §9.2 L01–L17, §9.5). Every rule
+/// must pass for [ProposalVerdict::Allow].
+fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     let g = &brief.commit_guard;
     if matches!(g.state, CommitState::PossibleCommit | CommitState::ConfirmedCommit) {
         return ProposalVerdict::QueryExistingOnly;
@@ -1047,6 +1145,7 @@ pub fn evaluate_proposal(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdic
             total_minor: checked.as_ref().map(|(t, _)| *t),
             currency: checked.as_ref().map(|(_, c)| c.clone()).unwrap_or_default(),
             limit_id: limit_id.to_string(),
+            missing: Vec::new(),
         })
     };
     // A limit the offer says nothing about is asked about, never skipped.
@@ -1439,6 +1538,9 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
     let allowed = brief.allowed();
     if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
+        if !ai_may_decide() {
+            s.push_str("An order or booking the AI took without the owner's yes above is no success: answer need_owner, and never write in the summary or the details that it was done or went well.\n");
+        }
     } else {
         let list: Vec<String> = allowed.iter().map(|a| one_line(a, ITEM_MAX)).collect();
         s.push_str(&format!("The owner let the AI decide on its own: {}\n", list.join("; ")));
@@ -1556,6 +1658,7 @@ fn result_object(reply: &str) -> Option<Value> {
 
 struct CheckedQuote {
     line: usize,
+    words: String,
     /// The price as they said it, fees settled or not.
     said: Option<i64>,
     total: Option<i64>,
@@ -1581,7 +1684,7 @@ impl CheckedQuote {
 }
 
 fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
-    let (line, _) = evidence(lines, Some(q), Side::Callee)?;
+    let (line, words) = evidence(lines, Some(q), Side::Callee)?;
     let p = Proposal {
         total_minor: q.get("total_minor").and_then(Value::as_i64),
         unit_minor: q.get("unit_minor").and_then(Value::as_i64),
@@ -1592,7 +1695,7 @@ fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     let said = program_total(&p).ok().flatten();
     let total = said.filter(|_| fees);
     let unit = p.unit_minor.filter(|u| *u >= 0);
-    Some(CheckedQuote { line, said, total, unit, quantity: p.quantity, currency: q.get("currency").and_then(Value::as_str).and_then(iso_currency) })
+    Some(CheckedQuote { line, words, said, total, unit, quantity: p.quantity, currency: q.get("currency").and_then(Value::as_str).and_then(iso_currency) })
 }
 
 /// Text in another writing than the owner's language uses.
@@ -1734,6 +1837,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let allowed = ctx.brief.allowed();
     let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| v).filter(|v| !fold(v).is_empty()).collect();
     let never: Vec<&String> = ctx.brief.authority.never.iter().filter(|n| !fold(n).is_empty()).collect();
+    let mut agreed = ctx.brief.commit_guard.owner_approved;
     let said_commitments: Vec<AiCommitment> = v
         .get("commitments")
         .and_then(Value::as_array)
@@ -1754,6 +1858,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                         Some(yes) => ctx.owner_said.iter().any(|said| quote_in(yes, said)),
                         None => placed && ctx.brief.commit_guard.owner_approved,
                     };
+                    agreed |= placed && owner_yes;
                     let exceeded = if forbidden || (over && placed) {
                         true
                     } else if owner_yes {
@@ -1775,6 +1880,26 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .map(|a| a.iter().filter_map(Value::as_str).map(|s| one_line(s, ITEM_MAX)).filter(|s| !s.is_empty()).take(LIST_MAX).collect())
         .unwrap_or_default();
 
+    // Taken on the call with no yes of the owner's to any offer: theirs to keep
+    // or to cancel, never done. The AI's words count once a price was named
+    // (before that they are what it called for), or where a deal came of them.
+    let taken: Vec<&AiCommitment> = said_commitments.iter().filter(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee")).collect();
+    let agreed = agreed || (taken.is_empty() && !ctx.owner_said.is_empty());
+    let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();
+    let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || v.get("event").is_some_and(|e| e.is_object());
+    let without_yes = !ai_may_decide()
+        && !agreed
+        && outcome != "voicemail"
+        && ((accepted && (offered || !taken.is_empty()))
+            || (claimed && !taken.is_empty())
+            || (outcome != "not_done" && priced_at.is_some_and(|at| taken.iter().any(|c| c.line as usize > at))));
+    if without_yes {
+        outcome = "need_owner".into();
+        if !matches!(reason.as_str(), "over_budget" | "over_limit_accepted" | "unverified_total" | "callee_do_not_call") {
+            reason = "owner_unanswered".into();
+        }
+    }
+
     // What the other side put on top of the owner's yes, or another price than
     // the one the owner answered about, is not agreed, whatever they noted down.
     let answered: Vec<i128> = ctx.owner_answered.iter().flat_map(|a| numbers_in(a)).collect();
@@ -1794,7 +1919,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .collect();
     let placed = claimed || accepted || said_commitments.iter().any(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee"));
     let said_yes = !ctx.owner_answered.is_empty() || ctx.brief.commit_guard.owner_approved;
-    let still_open = placed && !over && reason != "callee_do_not_call" && !matches!(outcome.as_str(), "not_done" | "voicemail") && (moved || (said_yes && !added.is_empty()));
+    let still_open = !without_yes && placed && !over && reason != "callee_do_not_call" && !matches!(outcome.as_str(), "not_done" | "voicemail") && (moved || (said_yes && !added.is_empty()));
     if still_open {
         outcome = "need_owner".into();
         reason = "owner_unanswered".into();
@@ -1840,15 +1965,24 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
         summary = format!("{} ({money_text})", summary.trim_end());
     }
-    if still_open {
+    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
+    if without_yes {
+        let what = taken.last().map(|c| c.text.as_str()).filter(|t| !wrong_language(ctx.owner_lang, t));
+        let task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
+        let price = price_now
+            .map(|(t, c)| format_money(t, &c))
+            .or_else(|| Some(money_text.clone()).filter(|m| !m.is_empty()))
+            .or_else(|| quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).max_by_key(|q| q.line).map(|q| q.words.clone()));
+        summary = taken_without_yes(owner_lang, what.unwrap_or(task), price.as_deref());
+    } else if still_open {
         // The model's line may call it placed at their price.
         let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).map(|(t, c)| format_money(*t, c));
         let now = price_now.filter(|_| moved).map(|(t, c)| format_money(t, &c));
-        summary = still_open_summary(crate::locale::Lang::parse(ctx.owner_lang), agreed.as_deref(), &added, now.as_deref());
+        summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
     } else if unconfirmed {
         summary = format!("{}{summary}", (ctx.label)(NOT_CONFIRMED));
     }
-    let can_redial = !(do_not_call || over_limit_accepted || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
+    let can_redial = !(do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
     let hint = NextCallHint {
         can_redial,
         hold_until: str_of(next.and_then(|n| n.get("hold_until")), 80),
@@ -1878,6 +2012,18 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
 /// [VerifyCtx::label] of a result the other side never confirmed: the words
 /// before its summary.
 pub const NOT_CONFIRMED: &str = "not_confirmed";
+
+/// The result's one line when the AI took something without the owner's yes:
+/// what, at what price, and whether to keep it.
+fn taken_without_yes(lang: crate::locale::Lang, what: &str, price: Option<&str>) -> String {
+    let what = one_line(what, ITEM_MAX);
+    let what = what.trim_end_matches(['.', '。', ' ']);
+    let what = match price {
+        Some(price) if !what.contains(price) => format!("{what} ({price})"),
+        _ => what.to_string(),
+    };
+    owner_words(lang).without_yes.replace("{what}", &what)
+}
 
 /// The result's one line when the other side went past what the owner said
 /// yes to: the price the owner answered about, what they want to add, the
@@ -2841,6 +2987,16 @@ struct OwnerWords {
     they_add: &'static str,
     price_now: &'static str,
     not_agreed_yet: &'static str,
+    /// [taken_without_yes].
+    without_yes: &'static str,
+    /// What an offer leaves open ([OwnerAsk::missing]), and its parts.
+    unsaid: &'static str,
+    fees_unsaid: &'static str,
+    currency_unsaid: &'static str,
+    total_unsaid: &'static str,
+    quantity_unsaid: &'static str,
+    time_unsaid: &'static str,
+    offer_unsaid: &'static str,
 }
 
 const OWNER_EN: OwnerWords = OwnerWords {
@@ -2860,6 +3016,14 @@ const OWNER_EN: OwnerWords = OwnerWords {
     they_add: "They want to add: {what}.",
     price_now: "They now say {price} in all.",
     not_agreed_yet: "You have not agreed to that yet.",
+    without_yes: "The AI agreed to this without your yes: {what}. Keep it, or call to cancel?",
+    unsaid: "They did not make clear: {list}",
+    fees_unsaid: "whether all fees are in it",
+    currency_unsaid: "the currency",
+    total_unsaid: "the total (only the price of one)",
+    quantity_unsaid: "how many",
+    time_unsaid: "the time",
+    offer_unsaid: "what exactly they offer",
 };
 
 fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
@@ -2881,6 +3045,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "對方還想加：{what}。",
         price_now: "對方現在說共 {price}。",
         not_agreed_yet: "你還沒同意這部分。",
+        without_yes: "AI 沒得到你同意，就跟對方說好了：{what}。要保留，還是打去取消？",
+        unsaid: "對方沒說清楚：{list}",
+        fees_unsaid: "是否含全部費用",
+        currency_unsaid: "幣別",
+        total_unsaid: "總價（只說了單價）",
+        quantity_unsaid: "數量",
+        time_unsaid: "時間",
+        offer_unsaid: "提議的確切內容",
     };
     const ZH_CN: OwnerWords = OwnerWords {
         ask: "对方提议：{offer}。{why}。这次同意吗？",
@@ -2899,6 +3071,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "对方还想加：{what}。",
         price_now: "对方现在说共 {price}。",
         not_agreed_yet: "你还没同意这部分。",
+        without_yes: "AI 没得到你同意，就跟对方说好了：{what}。要保留，还是打去取消？",
+        unsaid: "对方没说清楚：{list}",
+        fees_unsaid: "是否含全部费用",
+        currency_unsaid: "币种",
+        total_unsaid: "总价（只说了单价）",
+        quantity_unsaid: "数量",
+        time_unsaid: "时间",
+        offer_unsaid: "提议的确切内容",
     };
     const JA: OwnerWords = OwnerWords {
         ask: "先方の提案：{offer}。{why}。今回は承諾しますか？",
@@ -2917,6 +3097,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "先方が追加したいもの：{what}。",
         price_now: "先方は今、合計 {price} と言っています。",
         not_agreed_yet: "この分はまだ承諾していません。",
+        without_yes: "AI があなたの承諾なしに先方と決めてしまいました：{what}。このままにしますか、電話して取り消しますか？",
+        unsaid: "先方がはっきり言っていない点：{list}",
+        fees_unsaid: "費用がすべて込みか",
+        currency_unsaid: "通貨",
+        total_unsaid: "合計（単価のみ）",
+        quantity_unsaid: "数量",
+        time_unsaid: "時間",
+        offer_unsaid: "提案の正確な内容",
     };
     const KO: OwnerWords = OwnerWords {
         ask: "상대방 제안: {offer}. {why}. 이번에 수락할까요?",
@@ -2935,6 +3123,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "상대방이 추가하려는 것: {what}.",
         price_now: "상대방이 지금 말한 총액: {price}.",
         not_agreed_yet: "이 부분은 아직 동의하지 않았습니다.",
+        without_yes: "AI가 동의 없이 상대방과 정해 버렸습니다: {what}. 그대로 둘까요, 전화해서 취소할까요?",
+        unsaid: "상대방이 분명히 말하지 않은 것: {list}",
+        fees_unsaid: "모든 비용 포함 여부",
+        currency_unsaid: "통화",
+        total_unsaid: "총액(단가만 말함)",
+        quantity_unsaid: "수량",
+        time_unsaid: "시간",
+        offer_unsaid: "제안의 정확한 내용",
     };
     const ES: OwnerWords = OwnerWords {
         ask: "Ofrecen: {offer}. {why}. ¿Lo aceptas esta vez?",
@@ -2953,6 +3149,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "Quieren añadir: {what}.",
         price_now: "Ahora dicen {price} en total.",
         not_agreed_yet: "Eso aún no lo has aceptado.",
+        without_yes: "La IA aceptó esto sin tu visto bueno: {what}. ¿Lo mantienes o llamas para cancelarlo?",
+        unsaid: "No dejaron claro: {list}",
+        fees_unsaid: "si incluye todos los gastos",
+        currency_unsaid: "la moneda",
+        total_unsaid: "el total (solo el precio por unidad)",
+        quantity_unsaid: "la cantidad",
+        time_unsaid: "la hora",
+        offer_unsaid: "qué ofrecen exactamente",
     };
     const FR: OwnerWords = OwnerWords {
         ask: "Ils proposent : {offer}. {why}. Acceptez-vous cette fois ?",
@@ -2971,6 +3175,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "Ils veulent ajouter : {what}.",
         price_now: "Ils annoncent maintenant {price} au total.",
         not_agreed_yet: "Vous n'avez pas encore accepté cela.",
+        without_yes: "L'IA a accepté ceci sans votre accord : {what}. Le garder ou appeler pour annuler ?",
+        unsaid: "Ils n'ont pas précisé : {list}",
+        fees_unsaid: "si tous les frais sont compris",
+        currency_unsaid: "la devise",
+        total_unsaid: "le total (seul le prix unitaire)",
+        quantity_unsaid: "la quantité",
+        time_unsaid: "l'heure",
+        offer_unsaid: "leur offre exacte",
     };
     const DE: OwnerWords = OwnerWords {
         ask: "Angebot: {offer}. {why}. Diesmal annehmen?",
@@ -2989,6 +3201,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "Sie möchten hinzufügen: {what}.",
         price_now: "Jetzt nennen sie insgesamt {price}.",
         not_agreed_yet: "Dem hast du noch nicht zugestimmt.",
+        without_yes: "Die KI hat ohne dein Okay zugesagt: {what}. Behalten oder anrufen und absagen?",
+        unsaid: "Nicht geklärt: {list}",
+        fees_unsaid: "ob alle Kosten enthalten sind",
+        currency_unsaid: "die Währung",
+        total_unsaid: "der Gesamtpreis (nur der Stückpreis)",
+        quantity_unsaid: "die Menge",
+        time_unsaid: "die Uhrzeit",
+        offer_unsaid: "was genau angeboten wird",
     };
     const PT: OwnerWords = OwnerWords {
         ask: "Oferecem: {offer}. {why}. Aceita desta vez?",
@@ -3007,6 +3227,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "Querem incluir: {what}.",
         price_now: "Agora dizem {price} no total.",
         not_agreed_yet: "Você ainda não aceitou isso.",
+        without_yes: "A IA aceitou isto sem a sua aprovação: {what}. Manter ou ligar para cancelar?",
+        unsaid: "Não deixaram claro: {list}",
+        fees_unsaid: "se inclui todas as taxas",
+        currency_unsaid: "a moeda",
+        total_unsaid: "o total (só o preço por unidade)",
+        quantity_unsaid: "a quantidade",
+        time_unsaid: "o horário",
+        offer_unsaid: "o que oferecem exatamente",
     };
     const AR: OwnerWords = OwnerWords {
         ask: "العرض: {offer}. {why}. هل توافق هذه المرة؟",
@@ -3025,6 +3253,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "يريدون إضافة: {what}.",
         price_now: "يقولون الآن إن الإجمالي {price}.",
         not_agreed_yet: "لم توافق على ذلك بعد.",
+        without_yes: "وافق المساعد على هذا دون موافقتك: {what}. هل تُبقيه أم تتصل لإلغائه؟",
+        unsaid: "لم يوضحوا: {list}",
+        fees_unsaid: "هل يشمل كل الرسوم",
+        currency_unsaid: "العملة",
+        total_unsaid: "الإجمالي (سعر الوحدة فقط)",
+        quantity_unsaid: "الكمية",
+        time_unsaid: "الوقت",
+        offer_unsaid: "ما يعرضونه بالضبط",
     };
     const TH: OwnerWords = OwnerWords {
         ask: "อีกฝ่ายเสนอ: {offer} {why} ครั้งนี้ตกลงไหม",
@@ -3043,6 +3279,14 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         they_add: "อีกฝ่ายอยากเพิ่ม: {what}",
         price_now: "ตอนนี้อีกฝ่ายบอกราคารวม {price}",
         not_agreed_yet: "ส่วนนี้คุณยังไม่ได้ตกลง",
+        without_yes: "AI ตกลงกับอีกฝ่ายไปแล้วโดยที่คุณยังไม่ได้ตกลง: {what} จะเก็บไว้หรือโทรไปยกเลิก",
+        unsaid: "อีกฝ่ายยังไม่ได้บอกชัด: {list}",
+        fees_unsaid: "รวมค่าใช้จ่ายทั้งหมดหรือไม่",
+        currency_unsaid: "สกุลเงิน",
+        total_unsaid: "ราคารวม (บอกแค่ราคาต่อหน่วย)",
+        quantity_unsaid: "จำนวน",
+        time_unsaid: "เวลา",
+        offer_unsaid: "ข้อเสนอที่แน่ชัด",
     };
     match lang {
         Lang::ZhTw => &ZH_TW,
@@ -3080,8 +3324,8 @@ impl OwnerQuestion {
 /// choice's button: a long action is cut between words, the rest never.
 fn offer_text(p: &Proposal, ask: &OwnerAsk) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(t) = ask.total_minor.filter(|_| !ask.currency.is_empty()) {
-        parts.push(format_money(t, &ask.currency));
+    if let Some(t) = ask.total_minor.filter(|_| !ask.currency.is_empty() || ask.missing.contains(&Clarify::Currency)) {
+        parts.push(format_money(t, &ask.currency).trim().to_string());
     }
     if let Some(q) = p.quantity {
         parts.push(format!("×{q}"));
@@ -3118,6 +3362,31 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
         OwnerWhy::NoBudget => w.no_budget,
     }
     .replace("{limit}", limit.trim());
+    let why = if ask.missing.is_empty() {
+        why
+    } else {
+        let list: Vec<&str> = ask
+            .missing
+            .iter()
+            .map(|m| match m {
+                Clarify::StillClarifying => w.offer_unsaid,
+                Clarify::TotalWithFees => w.fees_unsaid,
+                Clarify::Currency => w.currency_unsaid,
+                Clarify::Total => w.total_unsaid,
+                Clarify::Quantity => w.quantity_unsaid,
+                Clarify::Time => w.time_unsaid,
+            })
+            .collect();
+        let unsaid = w.unsaid.replace("{list}", &list.join(" / "));
+        match ask.why {
+            // What is open says more, and the question has to fit.
+            OwnerWhy::NoBudget | OwnerWhy::NotAuthorized => unsaid,
+            // Ended the way the question ends it.
+            _ if w.ask.contains("{why}。") => format!("{why}。{unsaid}"),
+            _ if w.ask.contains("{why}.") => format!("{why}. {unsaid}"),
+            _ => format!("{why} {unsaid}"),
+        }
+    };
     let offer = offer_text(p, ask);
     OwnerQuestion {
         text: w.ask.replace("{offer}", &offer).replace("{why}", &why),
@@ -3135,6 +3404,7 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
         total_minor: program_total(p).ok().flatten(),
         currency: p.currency.as_deref().and_then(iso_currency).unwrap_or_default(),
         limit_id: String::new(),
+        missing: Vec::new(),
     };
     one_line(&b.scrub(&offer_text(p, &ask)), ITEM_MAX)
 }
@@ -3169,7 +3439,7 @@ pub fn owner_reply(q: &OwnerQuestion, response: &Value, same: impl Fn(&str, &str
 /// What the call hears once an offer's question is with the owner: to hold
 /// off and ask the other side to hold it; never the question itself.
 pub fn with_owner_live_json() -> Value {
-    let mut v = ProposalVerdict::AskOwner(OwnerAsk { why: OwnerWhy::NotAuthorized, total_minor: None, currency: String::new(), limit_id: String::new() }).to_live_json();
+    let mut v = ProposalVerdict::AskOwner(OwnerAsk { why: OwnerWhy::NotAuthorized, total_minor: None, currency: String::new(), limit_id: String::new(), missing: Vec::new() }).to_live_json();
     v["sent"] = json!(true);
     v
 }
@@ -3564,6 +3834,7 @@ mod tests {
     /// L07: a fee not settled yet, or no total at all: no commitment.
     #[test]
     fn l07_fees_not_settled_and_no_total() {
+        let _on = testing::may_decide();
         let b = gift(false);
         let mut p = offer(Some(4000), "USD");
         p.includes_all_fees = false;
@@ -3576,6 +3847,7 @@ mod tests {
     /// amount; an older quote or brief is out of date once a newer one came.
     #[test]
     fn l13_l17_clarifying_lock_and_stale_quotes() {
+        let _on = testing::may_decide();
         let mut b = gift(false);
         let mut asking = offer(Some(4800), "USD");
         asking.clarifying_with_callee = true;
@@ -4001,6 +4273,7 @@ mod tests {
             revision: 1,
             task: "預約明天下午三點剪髮".into(),
             allowed_actions: vec!["book".into()],
+            commit_guard: CommitGuard { owner_approved: true, ..Default::default() },
             limits: vec![Limit { id: "t".into(), kind: LimitRule::Time { local: "2026-12-22T15:00".into(), tz: "Asia/Seoul".into(), window_end: String::new() }, source: "明天下午三點".into() }],
             ..Default::default()
         };

@@ -3339,7 +3339,13 @@ impl CallHooks {
             let Some(b) = e.brief.as_mut() else { return };
             let quote = b.commit_guard.quote_revision.saturating_add(1);
             let p = universal::Proposal::from_tool_args(args, &format!("{attempt}-{quote}"), b.revision, quote);
-            let verdict = universal::evaluate_proposal(b, &p);
+            let mut verdict = universal::evaluate_proposal(b, &p);
+            // A price with no currency said: written in the money of the place called.
+            if let universal::ProposalVerdict::AskOwner(ask) = &mut verdict {
+                if ask.currency.is_empty() && ask.total_minor.is_some() {
+                    ask.currency = universal::country_currency(&terms_country(&e.sim_country, &e.number, "")).unwrap_or_default();
+                }
+            }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
                 b.record_proposal(&p);
             }
