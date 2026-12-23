@@ -14,7 +14,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::appointments::{Owner, Reply, DECLINED};
+use crate::appointments::{Owner, Reply, DECLINED, PENDING};
 use crate::booking::Span;
 use crate::tasks::TaskRecord;
 
@@ -152,21 +152,20 @@ fn within(start: NaiveDateTime, from: &str, to: &str) -> bool {
     day(from).zip(day(to)).is_some_and(|(from, to)| (from..=to).contains(&start.date()))
 }
 
-/// The tasks whose appointment is still to come on those days. Ones that stand
-/// come first: a change of one that is cancelled then no longer says the
-/// earlier time stands.
+/// The tasks whose appointment is still to come on those days. Settled ones
+/// come before those that wait: a change of one that is cancelled then no
+/// longer says the earlier time stands.
 pub fn affected(tasks: &[TaskRecord], from: &str, to: &str, now: NaiveDateTime) -> Vec<String> {
-    let mut found: Vec<(bool, String)> = tasks
+    let mut found: Vec<(bool, NaiveDateTime, &str)> = tasks
         .iter()
         .filter_map(|t| {
             let a = t.appointment.as_ref().filter(|a| a.moved_to.is_empty() && a.status != DECLINED)?;
             let start = start_of(&a.start).filter(|s| *s > now && within(*s, from, to))?;
-            Some(((!a.stands(), start), t.id.clone()))
+            Some((a.status == PENDING, start, t.id.as_str()))
         })
-        .map(|((waits, _), id)| (waits, id))
         .collect();
-    found.sort_by_key(|(waits, _)| *waits);
-    found.into_iter().map(|(_, id)| id).collect()
+    found.sort();
+    found.into_iter().map(|(.., id)| id.to_string()).collect()
 }
 
 /// Cancel one appointment of a period and tell its caller. False: it could not

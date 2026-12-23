@@ -4412,7 +4412,7 @@ async fn closures_add(
         Ok(Ok(_)) => {}
         Ok(Err(why)) => return api_error(StatusCode::BAD_REQUEST, why.code(), why.code()),
         Err(e) => {
-            warn!("time off not saved: {e}");
+            tracing::warn!("time off not saved: {e}");
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
         }
     }
@@ -4445,7 +4445,7 @@ async fn closures_end(
     };
     let file = crate::closures::path(state.task_store.root());
     if let Err(e) = crate::closures::remove(&file, &end.id, chrono::Local::now().date_naive()) {
-        warn!("time off not saved: {e}");
+        tracing::warn!("time off not saved: {e}");
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
     }
     Json(closures_json(&state)).into_response()
