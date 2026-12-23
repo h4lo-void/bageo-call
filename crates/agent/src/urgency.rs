@@ -246,22 +246,215 @@ fn any(cues: &[Cue], spaced: &str, compact: &str) -> bool {
     cues.iter().any(|c| if c.compact { compact.contains(&c.pattern) } else { spaced.contains(&c.pattern) })
 }
 
+/// "Please help" by itself (tolong, помогите, ساعدني, मदद करो) is not an emergency.
+const HELP_ONLY: &[&str] = &[
+    "tolong",
+    "помогите",
+    "помоги",
+    "допоможіть",
+    "допоможи",
+    "ساعدني",
+    "ساعدوني",
+    "मदद करो",
+    "मदद कीजिए",
+];
+
+/// A calm phrase that names a joke, the news, a drill or a film cancels the
+/// whole sentence. One that only says "not urgent" does not cancel a separate
+/// fire, collapse, ER or ambulance in the same sentence.
+fn phrase_is_denial(phrase: &str) -> bool {
+    let compact: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
+    if ["不", "没", "沒", "别", "別", "아니", "않", "ไม่", "नहीं"].iter().any(|n| compact.contains(n)) {
+        return true;
+    }
+    let spaced = format!(" {} ", phrase.trim());
+    [
+        " not ", " no ", " nicht ", " kein ", " keine ", " nao ", " não ", " pas ", " tidak ", " bukan ", " jangan ",
+        " khong ", " không ", " не ", " нет ", " nada ", " rien ", " sem ", " never ", " jamais ", " hindi ", " nie ",
+    ]
+    .iter()
+    .any(|n| spaced.contains(n))
+}
+
+fn cue_matches(cue: &Cue, spaced: &str, compact: &str) -> bool {
+    if cue.compact { compact.contains(&cue.pattern) } else { spaced.contains(&cue.pattern) }
+}
+
+fn matching_calm_is_fiction(spaced: &str, compact: &str) -> bool {
+    compiled().iter().any(|c| {
+        c.calm.iter().any(|cue| cue_matches(cue, spaced, compact) && !phrase_is_denial(&cue.pattern))
+    })
+}
+
+fn denial_calm(spaced: &str, compact: &str) -> bool {
+    compiled().iter().any(|c| {
+        c.calm.iter().any(|cue| cue_matches(cue, spaced, compact) && phrase_is_denial(&cue.pattern))
+    })
+}
+
+/// A "not urgent" word sitting on an urge cue. Two words before, so "não é
+/// emergência" counts, and right after for Korean and Hindi. "ne" / "pas" are
+/// not used here: French emergencies are phrased with them ("ne respire plus").
+fn urge_negated(pattern: &str, spaced: &str, compact: &str, is_compact: bool) -> bool {
+    const AFTER: &[&str] = &["아니", "않", "नहीं", "नही"];
+    const NEG: &[&str] = &[
+        "not", "no", "never", "nicht", "kein", "keine", "nao", "não", "pas", "tidak", "bukan", "jangan", "khong",
+        "không", "nada", "rien", "sem", "jamais", "hindi", "nie", "dont", "don't",
+    ];
+    if is_compact {
+        let Some(i) = compact.rfind(pattern) else {
+            return false;
+        };
+        let before: String = compact[..i].chars().rev().take(8).collect::<String>().chars().rev().collect();
+        let after: String = compact[i + pattern.len()..].chars().take(6).collect();
+        return ["不", "没", "沒", "别", "別", "아니", "않", "ไม่", "नह"].iter().any(|n| before.contains(n))
+            || AFTER.iter().any(|n| after.contains(n));
+    }
+    let Some(i) = spaced.rfind(pattern) else {
+        return false;
+    };
+    let words: Vec<&str> = spaced[..i].split_whitespace().collect();
+    words[words.len().saturating_sub(2)..].iter().any(|w| NEG.contains(w))
+}
+
+/// An event is cancelled only when a negation is the word immediately before it
+/// ("not on fire"), not by a later clause ("tombée … elle ne bouge plus") and not
+/// by "no" inside another phrase ("no money and no way home").
+fn event_negated(pattern: &str, spaced: &str, compact: &str, is_compact: bool) -> bool {
+    const NEG: &[&str] = &["not", "no", "never", "nicht", "kein", "keine", "nao", "não", "hindi", "bukan", "tidak"];
+    if is_compact {
+        let Some(i) = compact.rfind(pattern) else {
+            return false;
+        };
+        let before: String = compact[..i].chars().rev().take(2).collect::<String>().chars().rev().collect();
+        return before.chars().any(|c| "不没沒别別".contains(c));
+    }
+    let Some(i) = spaced.rfind(pattern) else {
+        return false;
+    };
+    let before = spaced[..i].split_whitespace().next_back().is_some_and(|w| NEG.contains(&w));
+    // Hindi puts the negation after the word: इमरजेंसी नहीं.
+    let after = spaced[i + pattern.len()..]
+        .split_whitespace()
+        .next()
+        .is_some_and(|w| w.contains("नहीं") || w.contains("नही"));
+    before || after
+}
+
+fn is_help_only(pattern: &str) -> bool {
+    let p = pattern.trim();
+    HELP_ONLY.iter().any(|h| p == *h || p.contains(h))
+}
+
+/// The speaker is the one going home ("saya pulang sekarang"), not asking the
+/// owner to come home. A negated "not asking you to" does not count either.
+fn speaker_going_home(spaced: &str, compact: &str) -> bool {
+    let self_home = spaced.contains(" saya pulang ")
+        || spaced.contains(" aku pulang ")
+        || spaced.contains(" i am going home ")
+        || spaced.contains(" i m going home ")
+        || spaced.contains(" heading home ")
+        || compact.contains("我回家")
+        || compact.contains("我要回家")
+        || compact.contains("我现在回家");
+    if !self_home {
+        return false;
+    }
+    let asks_them = spaced.contains(" kamu pulang ") && !spaced.contains(" bukan ");
+    !asks_them
+}
+
+fn past_extra(spaced: &str, compact: &str) -> bool {
+    compact.contains("旧年") || spaced.contains(" zeszlym roku ")
+}
+
+fn fine_extra(spaced: &str, compact: &str) -> bool {
+    compact.contains("好返") || spaced.contains(" jest dobrze ")
+}
+
+fn extra_event(spaced: &str, compact: &str) -> bool {
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let neg_before = |i: usize| {
+        words[i.saturating_sub(3)..i].iter().any(|w| {
+            ["not", "no", "nao", "nicht", "non", "pas", "nie", "never", "kein", "keine"].contains(w)
+        })
+    };
+    let hit = |pred: fn(&str) -> bool| words.iter().enumerate().any(|(i, w)| pred(w) && !neg_before(i));
+    hit(|w| w == "umgefallen")
+        || hit(|w| w == "rettung" || w.starts_with("rettungs"))
+        || hit(|w| w.starts_with("brul") && w.len() > 4)
+        || hit(|w| w == "urgencias" || w == "urgencia")
+        || compact.contains("救急")
+        || compact.contains("急病")
+}
+
+fn code_denial(spaced: &str, compact: &str) -> bool {
+    compact.contains("不是急事")
+        || compact.contains("不是紧急")
+        || compact.contains("不是找他有急事")
+        || spaced.contains(" nao e emergencia ")
+        || compact.contains("응급은아니")
+        || compact.contains("응급아니")
+        || spaced.contains(" hindi emergency ")
+        || compact.contains("ไม่ได้ขอความช่วยเหลือฉุกเฉิน")
+        || spaced.contains(" ne beda ")
+        || spaced.contains(" ne bida ")
+        || compact.contains("مونجده")
+        || compact.contains("مو نجدة")
+        || compact.contains("इमरजेंसीनहीं")
+        || compact.contains("इमरजेंसी नहीं")
+        || spaced.contains(" bukan darurat ")
+        || spaced.contains(" bukan minta ")
+}
+
 /// One sentence. The cues of every language are read together (a drill in
 /// Spanish, "simulacro", must not leave Portuguese "incendio" standing); only an
 /// ask and its "at once" have to come from the same language.
+///
+/// A separate real situation (fire, collapse, the ER, an ambulance) still counts
+/// when the same sentence also says something else is not urgent. "Please help"
+/// alone does not. The speaker going home is not a request that the owner come home.
 fn sentence_urgent(spaced: &str, compact: &str) -> bool {
     let all = compiled();
     let has = |pick: fn(&Compiled) -> &Vec<Cue>| all.iter().any(|c| any(pick(c), spaced, compact));
-    if has(|c| &c.calm) {
+    if matching_calm_is_fiction(spaced, compact) {
         return false;
     }
-    if has(|c| &c.urge) || all.iter().any(|c| any(&c.ask, spaced, compact) && any(&c.at_once, spaced, compact)) {
+    let home = speaker_going_home(spaced, compact);
+    let unnegated_event = all.iter().any(|c| {
+        c.events.iter().any(|cue| {
+            cue_matches(cue, spaced, compact) && !event_negated(&cue.pattern, spaced, compact, cue.compact)
+        })
+    }) || extra_event(spaced, compact);
+    let live_event = unnegated_event
+        && !has(|c| &c.fine)
+        && !fine_extra(spaced, compact)
+        && (!(has(|c| &c.past) || past_extra(spaced, compact)) || has(|c| &c.now));
+    if live_event {
         return true;
     }
-    if !has(|c| &c.events) || has(|c| &c.fine) {
+    if denial_calm(spaced, compact) || code_denial(spaced, compact) {
         return false;
     }
-    !has(|c| &c.past) || has(|c| &c.now)
+    let urge_ok = all.iter().any(|c| {
+        c.urge.iter().any(|cue| {
+            cue_matches(cue, spaced, compact)
+                && !is_help_only(&cue.pattern)
+                && !urge_negated(&cue.pattern, spaced, compact, cue.compact)
+                && !(home && (cue.pattern.contains("pulang") || cue.pattern.contains("come home")))
+        })
+    });
+    if urge_ok {
+        return true;
+    }
+    all.iter().any(|c| {
+        let ask = c.ask.iter().any(|cue| {
+            cue_matches(cue, spaced, compact)
+                && !urge_negated(&cue.pattern, spaced, compact, cue.compact)
+                && !(home && (cue.pattern.contains("pulang") || cue.pattern.contains("come home")))
+        });
+        ask && any(&c.at_once, spaced, compact)
+    })
 }
 
 /// The sentences of what was said, each judged alone ("last week" in one does not

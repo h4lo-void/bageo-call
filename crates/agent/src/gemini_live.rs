@@ -14556,6 +14556,10 @@ mod call_language_tests;
 mod caller_goodbye_tests;
 
 #[cfg(test)]
+#[path = "gemini_live/call_words_langs.rs"]
+mod call_words_langs;
+
+#[cfg(test)]
 #[path = "gemini_live/scam_ask_tests.rs"]
 mod scam_ask_tests;
 
