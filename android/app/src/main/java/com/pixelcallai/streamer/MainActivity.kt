@@ -307,16 +307,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
-        val action = intent?.action ?: return
-        when (action) {
-            CallAudioService.ACTION_SMOKE_CONNECT,
-            CallAudioService.ACTION_START,
-            -> {
-                if (ensurePerms()) {
-                    armService(action)
-                    Log.i(TAG, "launch intent -> service action=$action")
-                }
-            }
+        val action = launchServiceAction(intent?.action) ?: return
+        if (ensurePerms()) {
+            armService(action)
+            Log.i(TAG, "launch intent -> service action=$action")
         }
     }
 
@@ -1332,6 +1326,14 @@ internal fun connectionTestRefusal(base: PhoneLinkAuth.Plan, plan: PhoneLinkAuth
     } else {
         null
     }
+
+/**
+ * The action a launch of [MainActivity] with [action] passes on to [CallAudioService], or null
+ * for none. Any app can open that screen, so only the plain start goes through; the test
+ * connection (`SMOKE_CONNECT`) is for callers of the service itself, which asks for DUMP.
+ */
+internal fun launchServiceAction(action: String?): String? =
+    action.takeIf { it == CallAudioService.ACTION_START }
 
 /**
  * Handshake headers for [MainActivity]'s connection test: the same map
