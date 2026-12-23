@@ -10192,6 +10192,9 @@ function syncDynamicSettingsUi() {
   $("tsBox").querySelectorAll(".bts-phone").forEach((el) => { el.style.display = asMe ? "" : "none"; });
   $("tsBox").querySelectorAll(".bts-headset").forEach((el) => { el.style.display = asMe ? "none" : ""; });
   $("shopModeNameField").hidden = !$("shopModeOn").checked;
+  // The owner's own prompt replaces the talk style and shop mode.
+  const custom = $("f-gemini_persona_prompt").value.trim();
+  $("tsCustomNote").hidden = !custom || custom === curDefaultPrompt().trim() || custom === curDefaultTemplate().trim();
   $("abSayField").hidden = !asMe;
   $("abAvoidField").hidden = !asMe;
   $("abAsksField").hidden = asMe;

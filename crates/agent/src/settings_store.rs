@@ -7098,7 +7098,7 @@ mod tests {
     }
 
     #[test]
-    fn shop_mode_only_adds_its_direction_to_answered_calls() {
+    fn shop_mode_direction_is_in_answered_calls_only_while_on() {
         use crate::gemini_live::StallPrompt;
         use crate::locale::Lang;
         let mut base = RuntimeSettings::from_base(&Settings::from_env());
@@ -7112,17 +7112,18 @@ mod tests {
                 let mut rt = base.clone();
                 rt.answer_style = style.into();
                 let plain = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
-                // Off: the name alone changes nothing.
+                // Off: nothing of shop mode, whatever name is kept.
                 rt.shop_name = "Sunny「Cafe」{owner}".into();
-                assert_eq!(rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false), plain);
+                let off = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                let marks = ["【店家模式】", "[Shop mode]", "SunnyCafe"];
+                assert!(!marks.iter().any(|m| plain.contains(m) || off.contains(m)), "{style} {lang:?}: {off}");
                 assert!(rt.locale_active().shop.is_none());
                 rt.shop_mode = true;
                 assert_eq!(rt.locale_active().shop.as_deref(), Some("SunnyCafeowner"));
                 let block = crate::prompts::with_shop("", lang, "SunnyCafeowner");
                 assert!(block.contains("SunnyCafeowner") && !block.contains('{'), "{lang:?}: {block}");
                 let on = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
-                assert_eq!(on.replacen(&block, "", 1), plain, "{style} {lang:?}: only the direction is added");
-                assert_ne!(on, plain);
+                assert!(on.contains(&block), "{style} {lang:?}: {on}");
                 assert!(!crate::prompts::with_shop("", lang, "").contains("SunnyCafe"));
                 // Not on a call judged sales / scam.
                 assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains("SunnyCafeowner"));

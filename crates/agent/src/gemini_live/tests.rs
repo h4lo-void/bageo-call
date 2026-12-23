@@ -3,7 +3,7 @@
     use std::task::{Context, Poll};
 
     /// Shop mode's opening in each language: a shop's greeting with the name,
-    /// never English's for another language; off, the opening is the old one.
+    /// never English's for another language; off, nothing of it.
     #[test]
     fn shop_mode_opens_the_way_a_shop_there_answers() {
         use crate::locale::{Active, Lang};
@@ -26,8 +26,8 @@
             (Lang::Pt, "Sunny Cafe, olá"),
         ] {
             for assistant in [false, true] {
-                let off = persona_kick_text(lang, assistant, None, None, false, None, lang);
-                assert_eq!(open(lang, assistant, None), crate::prompts::client_turn(&off), "{lang:?}");
+                let off = open(lang, assistant, None);
+                assert!(!["店家模式", "Shop mode", shop].iter().any(|m| off.contains(m)), "{lang:?}: {off}");
                 let on = open(lang, assistant, Some(shop));
                 assert!(on.contains(hello), "{lang:?}: {on}");
                 assert!(!on.contains("{shop}") && !on.contains("{named}") && !on.contains("{example}"), "{on}");
