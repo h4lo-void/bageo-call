@@ -154,6 +154,7 @@
   "ap_sms_remind": {"where": "appointment SMS to the caller: reminder of the coming time", "who": "the caller", "placeholders": ["{}"]},
   "ap_remind_missed": {"where": "notification title: the reminder text to the caller did not go out; {} is the time", "who": "the owner", "placeholders": ["{}"]},
   "ap_remind_unknown": {"where": "notification title: the reminder text may not have gone out; {} is the time", "who": "the owner", "placeholders": ["{}"]},
+  "ap_on_time_off": {"where": "notification title: an appointment agreed before time off was set falls on that day; {} is the time", "who": "the owner", "placeholders": ["{}"]},
   "ap_sms_kept": {"where": "appointment SMS to the caller: the change is declined and the earlier time stands", "who": "the caller", "placeholders": ["{new}", "{old}"]},
   "ap_sms_restored": {"where": "appointment SMS to the caller: a cancelled appointment stands after all", "who": "the caller", "placeholders": ["{}"]},
   "n_named_number": {"where": "number and contact name in the title of a notification", "who": "the owner", "placeholders": ["{number}","{name}"], "same_ok": true},

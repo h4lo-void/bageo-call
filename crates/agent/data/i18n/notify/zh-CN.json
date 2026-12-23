@@ -156,6 +156,7 @@
     "ap_sms_remind": "提醒你，约好的时间是{}。",
     "ap_remind_missed": "没提醒到：{}",
     "ap_remind_unknown": "不确定有没有提醒到：{}",
+    "ap_on_time_off": "休息日还有预约：{}",
     "ap_sms_kept": "不好意思，{new}没办法，原本{old}照旧。",
     "ap_sms_restored": "{}的预约照旧。",
     "n_named_number": "{number}（{name}）",

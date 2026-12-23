@@ -1993,7 +1993,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
-              <label class="bsw"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <label class="bsw" id="apptRemindRow"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
               <div class="bfld" id="apptRemindBox" hidden>
                 <span class="lbl" id="lbl-appt-remind" data-i18n="f_appt_remind_before"></span>
                 <div class="inline bk-dur" id="f-appointment_remind_minutes" data-k="appointment_remind_minutes" data-t="dur" data-min="60" data-max="10080" role="group" aria-labelledby="lbl-appt-remind">
@@ -2375,6 +2375,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       <button type="button" class="link" id="boOffBack" data-i18n="back"></button>
       <p id="boOffSum"></p>
       <ul class="bo-offlist" id="boOffList"></ul>
+      <p class="muted" id="boOffWay" hidden></p>
     </div>
     <div class="dlg-err" id="boOffErr" role="alert" hidden></div>
     <div class="dlg-btns">
@@ -6201,6 +6202,9 @@ function boOffStep(found) {
   if (found) {
     $("boOffSum").textContent = found.length ? t("bo_timeoff_booked", { n: found.length }) : t("bo_timeoff_none");
     clear($("boOffList")).append(...found.map((b) => h("li", {}, h("bdi", { text: boShort(b.start) }), " ", h("bdi", { text: boWho(b) }))));
+    const ways = found.map((b) => b.off_way || b.reply_default);
+    $("boOffWay").hidden = !found.length;
+    $("boOffWay").textContent = t("bo_off_way_" + (["sms", "call"].find((w) => ways.includes(w)) || "none"));
   }
   $("boOffNo").hidden = boOffSeen === 0;
   $("boOffNo").textContent = t(found ? "bo_timeoff_stop" : "cancel");
@@ -10206,6 +10210,10 @@ function syncDynamicSettingsUi() {
   $("apptNoticeBox").hidden = !$("apptNoticeOn").checked;
   $("apptEventRemindBox").hidden = !$("apptEventRemindOn").checked;
   $("apptRemindBox").hidden = !$("apptRemindOn").checked;
+  // Bookings off: only a reminder that is on is left under "more".
+  const remindShown = $("f-appointment_mode").value !== "off" || $("apptRemindOn").checked || !!S.appointment_remind_sms;
+  $("apptRemindRow").hidden = !remindShown;
+  $("apptMore").hidden = !remindShown;
   ambPvSync();
   // The longest chat only means something while "Keep them talking" is on.
   const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;

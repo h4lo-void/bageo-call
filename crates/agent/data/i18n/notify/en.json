@@ -156,6 +156,7 @@
     "ap_sms_remind": "A reminder: we are meeting {}.",
     "ap_remind_missed": "Not reminded: {}",
     "ap_remind_unknown": "Reminder may not have been sent: {}",
+    "ap_on_time_off": "Booked on your time off: {}",
     "ap_sms_kept": "Sorry, {new} doesn't work. We'll keep {old}.",
     "ap_sms_restored": "Your booking on {} goes ahead as planned.",
     "n_named_number": "{number} ({name})",

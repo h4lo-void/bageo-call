@@ -156,6 +156,7 @@
     "ap_sms_remind": "알려 드립니다. 약속 시간은 {}입니다.",
     "ap_remind_missed": "알림을 보내지 못함: {}",
     "ap_remind_unknown": "알림이 갔는지 확실하지 않음: {}",
+    "ap_on_time_off": "쉬는 날에 예약이 있음: {}",
     "ap_sms_kept": "죄송하지만 {new}은(는) 어렵습니다. 원래 시간 {old} 그대로입니다.",
     "ap_sms_restored": "{} 예약은 그대로 진행됩니다.",
     "n_named_number": "{number} ({name})",

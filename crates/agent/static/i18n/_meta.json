@@ -10093,6 +10093,21 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bo_off_way_sms": {
+    "where": "Time off dialog: short line above the buttons, how 'Cancel and notify' tells the callers. English: Notifying sends a text",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_way_call": {
+    "where": "Time off dialog: the same line when the AI calls them. English: Notifying is an AI phone call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_way_none": {
+    "where": "Time off dialog: the same line when nobody gets told. English: Nobody will be told",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_timeoff_until": {
     "where": "Bookings tab: line shown during time off; {day} is the last day. English: Time off until {day}",
     "who": "the owner",

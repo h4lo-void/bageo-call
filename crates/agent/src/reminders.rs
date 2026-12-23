@@ -8,12 +8,14 @@
 //! before when that falls in the night. The tasks are read only when one of
 //! them or the settings changed, or the next moment kept in memory is due.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDateTime, TimeZone, Timelike, Utc};
 use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tracing::warn;
 
@@ -33,6 +35,9 @@ const PHONE_AWAY: chrono::Duration = chrono::Duration::seconds(30);
 const NIGHT_FROM_HOUR: u32 = 21;
 const DAY_FROM_HOUR: u32 = 8;
 const EVENING_HOUR: u32 = 20;
+
+/// Kept in `config/`: the lead time, and since when reminders have gone by it.
+const SINCE_FILE: &str = "appointment_reminders.json";
 
 static DIRTY: AtomicBool = AtomicBool::new(true);
 static CHANGED: Notify = Notify::const_new();
@@ -82,6 +87,26 @@ fn send_at<Z: TimeZone>(tz: &Z, start: DateTime<Utc>, minutes: u32) -> Option<Da
     }
     let day = if local.hour() < DAY_FROM_HOUR { local.date().pred_opt()? } else { local.date() };
     instant(tz, day.and_hms_opt(EVENING_HOUR, 0, 0)?)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Since {
+    minutes: u32,
+    since: i64,
+}
+
+/// Since when reminders go `minutes` before: `now` when the switch or that
+/// time is new. One whose moment was before it is left alone.
+fn since(path: &Path, minutes: u32, now: DateTime<Utc>) -> DateTime<Utc> {
+    let kept = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Since>(&b).ok());
+    if let Some(at) = kept.filter(|k| k.minutes == minutes).and_then(|k| DateTime::from_timestamp(k.since, 0)) {
+        return at;
+    }
+    let body = serde_json::to_vec(&Since { minutes, since: now.timestamp() }).unwrap_or_default();
+    if let Err(e) = crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body) {
+        warn!("reminder setting not kept: {e}");
+    }
+    now
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,6 +165,7 @@ pub fn shown(rt: &RuntimeSettings, task: &TaskRecord, a: &Appointment, to_come: 
 pub struct Plan {
     next: Option<DateTime<Utc>>,
     settings: Option<(bool, u32)>,
+    since: DateTime<Utc>,
 }
 
 impl Plan {
@@ -147,12 +173,20 @@ impl Plan {
     pub async fn tick<Z: TimeZone>(&mut self, owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTime<Utc>) {
         let settings = (enabled(owner.rt), owner.rt.appointment_remind_minutes);
         let changed = DIRTY.swap(false, Ordering::SeqCst) || self.settings != Some(settings);
-        self.settings = Some(settings);
+        let new = self.settings.replace(settings) != Some(settings);
+        let root = owner.store.root();
+        let path = root.parent().unwrap_or(root).join("config").join(SINCE_FILE);
         if !settings.0 {
             self.next = None;
             set_wake(None);
+            if new {
+                let _ = std::fs::remove_file(path);
+            }
         } else if changed || self.next.is_some_and(|t| t <= now) {
-            let found = pass(owner, http, tz, now).await;
+            if new {
+                self.since = since(&path, settings.1, now);
+            }
+            let found = pass(owner, http, tz, now, self.since).await;
             self.next = found.look;
             set_wake(found.wake);
         }
@@ -179,7 +213,7 @@ impl Next {
 }
 
 /// Send what is due `now`; `tz`: the phone's time zone.
-async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTime<Utc>) -> Next {
+async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTime<Utc>, since: DateTime<Utc>) -> Next {
     let mut next = Next::default();
     let tasks = owner.store.list(0).await;
     let local_now = now.with_timezone(tz).naive_local();
@@ -197,6 +231,10 @@ async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTi
             continue;
         }
         let Some(at) = send_at(tz, start, owner.rt.appointment_remind_minutes) else { continue };
+        // Due before reminders were switched on or given this time.
+        if at < since {
+            continue;
+        }
         // Agreed when its moment had passed: the caller has only just agreed.
         if a.agreed_for == a.start && a.agreed_at >= at.timestamp() {
             continue;
@@ -318,7 +356,7 @@ mod tests {
 
         async fn run_in(&self, tz: &FixedOffset, now: DateTime<Utc>) -> Next {
             let owner = Owner { rt: &self.rt, console: "", store: &self.w.store, calls: &self.calls, control: Some(&self.w.reg) };
-            pass(&owner, &Client::new(), tz, now).await
+            pass(&owner, &Client::new(), tz, now, DateTime::UNIX_EPOCH).await
         }
 
         async fn appt(&self, id: &str) -> Appointment {
@@ -369,7 +407,7 @@ mod tests {
         c.run("2030-03-08T10:01").await;
         let again = TaskStore::new(c.w.store.root().to_path_buf());
         let owner = Owner { rt: &c.rt, console: "", store: &again, calls: &c.calls, control: Some(&c.w.reg) };
-        pass(&owner, &Client::new(), &tz(), at("2030-03-08T10:02")).await;
+        pass(&owner, &Client::new(), &tz(), at("2030-03-08T10:02"), DateTime::UNIX_EPOCH).await;
         assert!(c.texts().is_empty());
     }
 
@@ -536,6 +574,52 @@ mod tests {
         c.run("2030-03-08T10:00").await;
         assert!(c.texts().is_empty());
         assert_eq!(c.appt(&id).await.reminder, "sent");
+    }
+
+    #[tokio::test]
+    async fn moved_and_moved_back_each_time_is_reminded() {
+        let c = case().await;
+        let id = c.booked("2030-03-15T10:00", "2030-03-01T10:00").await;
+        for (start, agreed, now) in [("2030-03-15T10:00", "2030-03-01T10:00", "2030-03-14T10:00"), ("2030-03-20T10:00", "2030-03-02T10:00", "2030-03-19T10:00"), ("2030-03-15T10:00", "2030-03-03T10:00", "2030-03-14T10:00")] {
+            let mut a = c.appt(&id).await;
+            (a.start, a.agreed_for, a.agreed_at) = (start.into(), start.into(), at(agreed).timestamp());
+            c.w.store.patch(&id, crate::tasks::TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+            c.run(now).await;
+            assert_eq!(c.texts().len(), 1, "{start} agreed {agreed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn switched_on_or_given_more_time_it_leaves_what_was_already_due() {
+        let mut c = case().await;
+        let past = c.booked("2030-03-09T10:00", "2030-03-01T10:00").await;
+        let next = c.booked("2030-03-10T10:00", "2030-03-01T10:00").await;
+        let far = c.booked("2030-03-11T10:00", "2030-03-01T10:00").await;
+        let http = Client::new();
+        // Each look is a fresh start of the program.
+        macro_rules! look {
+            ($now:expr) => {{
+                let owner = Owner { rt: &c.rt, console: "", store: &c.w.store, calls: &c.calls, control: Some(&c.w.reg) };
+                Plan::default().tick(&owner, &http, &tz(), at($now)).await;
+            }};
+        }
+        look!("2030-03-08T15:00");
+        assert!(c.texts().is_empty());
+        assert_eq!(c.appt(&past).await.reminder, "");
+        look!("2030-03-09T10:20");
+        assert_eq!((c.texts().len(), c.appt(&next).await.reminder.as_str()), (1, "sent"));
+        c.rt.appointment_remind_minutes = 2880;
+        look!("2030-03-09T12:00");
+        assert!(c.texts().is_empty());
+        assert_eq!(c.appt(&far).await.reminder, "");
+        // Off, then on again: from then.
+        c.rt.appointment_remind_minutes = 1440;
+        c.rt.appointment_remind_sms = false;
+        look!("2030-03-09T13:00");
+        c.rt.appointment_remind_sms = true;
+        look!("2030-03-10T10:30");
+        assert!(c.texts().is_empty());
+        assert_eq!(c.appt(&far).await.reminder, "");
     }
 
     #[tokio::test]

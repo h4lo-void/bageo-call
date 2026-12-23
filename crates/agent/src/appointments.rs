@@ -939,6 +939,18 @@ pub struct Appointment {
     /// [`sms_code_text`] says each in words). Empty = none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sms: String,
+    /// The number of the newest text to the caller: part of its message id
+    /// ([`text_id`]), which the phone sends only once.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub sms_no: u32,
+    /// What that text says, while it is not known to have gone: the same one
+    /// tried again keeps the number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sms_key: String,
+    /// Told now by the program, not by the owner's press on this one
+    /// ([`auto_blocked`]).
+    #[serde(skip)]
+    pub unasked: bool,
     /// How the caller was told the owner's answer: `sms`, `call` or `none`
     /// ([`Reply`]; empty: not decided yet, or decided before there was a choice).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1315,6 +1327,22 @@ impl Appointment {
         }
     }
 
+    /// Number the text saying `text`, before it is kept and sent.
+    fn number_text(&mut self, text: &str) {
+        let key = text_key(text);
+        if self.sms_key != key {
+            self.sms_no += 1;
+            self.sms_key = key;
+        }
+    }
+
+    /// How the numbered text went: one that left is not tried again.
+    fn texted(&mut self, code: &str) {
+        if code == "sent" {
+            self.sms_key.clear();
+        }
+    }
+
     /// Its time is kept for the caller or in the phone's calendar.
     fn settled(&self) -> bool {
         !self.hold_until.is_empty() || on_phone(&self.event_id)
@@ -1329,6 +1357,9 @@ impl Appointment {
             }
             if self.reminded_for.is_empty() || (b.reminded_for == self.start && self.reminded_for != self.start) {
                 (self.reminded_for, self.reminder) = (b.reminded_for.clone(), b.reminder.clone());
+            }
+            if b.sms_no > self.sms_no {
+                (self.sms_no, self.sms_key) = (b.sms_no, b.sms_key.clone());
             }
         }
         if self.stands() && self.agreed_for != self.start {
@@ -6493,16 +6524,29 @@ async fn text_caller(
     appt: &Appointment,
     serial: Option<&str>,
 ) -> (String, String) {
-    text_caller_saying(rt, control, task, appt, serial, caller_text(rt, appt, appt.word())).await
+    let id = text_id(task, &format!("s{}", appt.sms_no));
+    text_caller_saying(rt, control, task, appt, serial, &id, caller_text(rt, appt, appt.word())).await
 }
 
-/// [`text_caller`] with these words.
+fn text_key(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The message id of a text about `task`: the phone never sends one id twice.
+fn text_id(task: &TaskRecord, mark: &str) -> String {
+    let task: String = task.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+    format!("{task}-{mark}")
+}
+
+/// [`text_caller`] with these words, under the message id `id`.
 async fn text_caller_saying(
     rt: &RuntimeSettings,
     control: Option<&ControlRegistry>,
     task: &TaskRecord,
     appt: &Appointment,
     serial: Option<&str>,
+    id: &str,
     text: String,
 ) -> (String, String) {
     let p = texts();
@@ -6522,9 +6566,9 @@ async fn text_caller_saying(
         .unwrap_or(task.serial.as_str());
     // The SIM that took the call; another phone sends from its own default.
     let sub_id = if phone == task.serial { appt.sim_sub_id } else { None };
-    let out = control.send_sms_on(phone, sub_id, &task.id, &to, &text, SMS_RESULT_WAIT).await;
+    let out = control.send_sms_on(phone, sub_id, id, &to, &text, SMS_RESULT_WAIT).await;
     info!(
-        "appointment sms task_id={} serial={phone} sub_id={sub_id:?} outcome={out:?}",
+        "appointment sms task_id={} id={id} serial={phone} sub_id={sub_id:?} outcome={out:?}",
         task.id
     );
     sms_report(&out, task.caller_id.trim())
@@ -8781,6 +8825,16 @@ pub async fn after_summary(http: &Client, owner: &Owner<'_>, task: &TaskRecord, 
     if appt.status != PENDING && !booked {
         return;
     }
+    // Agreed before time off was set on its day: it stays, the owner's to decide.
+    let off = crate::closures::spans(&crate::closures::path(store.root()), local_now().date());
+    if parse_local(&appt.start).is_some_and(|s| off.iter().any(|o| o.start <= s && s < o.end)) {
+        if let Err(e) = store.push_event(&task.id, "appointment_on_time_off").await {
+            warn!("appointment on time off not noted task_id={}: {e:#}", task.id);
+        }
+        let title = locale::fill(&texts().ap_on_time_off, &appt.start_text(locale::notify_lang()));
+        let (_, body) = card_of(rt, store, task, &appt, "", None).await;
+        tell_owner(http, rt, task, &title, &body).await;
+    }
     // The phone's own notification (built-in Bageo only), whatever the channels.
     // That it is booked was on it the moment it was.
     if !booked || appt.unheard {
@@ -9184,8 +9238,15 @@ async fn decide_with(owner: &Owner<'_>, task_id: &str, confirm: bool, reply: Opt
     appt.reply = way.as_str().to_string();
     match way {
         Reply::Sms => {
+            appt.number_text(&caller_text(rt, &appt, appt.word()));
+            // Kept before it goes: decided again after a stop, it is the same text.
+            if let Some(mut kept) = task.appointment.clone() {
+                (kept.sms_no, kept.sms_key) = (appt.sms_no, appt.sms_key.clone());
+                store.patch(task_id, TaskPatch { appointment: Some(kept), ..Default::default() }).await?;
+            }
             let (code, line) = text_caller(rt, control, &task, &appt, None).await;
             note_sent(&mut appt, way, false, &code, unix_now());
+            appt.texted(&code);
             appt.sms = code;
             lines.push(line);
             store.push_event(task_id, &format!("sms_{}", appt.sms)).await?;
@@ -9634,9 +9695,20 @@ impl<'a> Owner<'a> {
         }
         appt.reply = way.as_str().to_string();
         appt.notice = Some(Notice { kind: word.as_str().into(), way: appt.reply.clone(), result: String::new(), other });
+        let held = (appt.unasked && way == Reply::Sms).then(|| auto_blocked(&task.caller_id, region.as_deref())).flatten();
+        if way == Reply::Sms && held.is_none() {
+            appt.number_text(&caller_text(self.rt, appt, appt.word()));
+        }
         self.save(task, appt, None).await?;
         let capped = send_limit(appt, way, again, unix_now()).is_some();
         let (code, line) = match way {
+            Reply::Sms if held.is_some() => {
+                let code = held.unwrap_or_default().to_string();
+                appt.sms = code.clone();
+                self.store.push_event(&task.id, &format!("sms_{code}")).await?;
+                let line = not_texted(&code);
+                (code, line)
+            }
             Reply::Sms | Reply::Call if capped => {
                 let code = "limit".to_string();
                 if way == Reply::Sms {
@@ -9648,6 +9720,7 @@ impl<'a> Owner<'a> {
             }
             Reply::Sms => {
                 let (code, line) = text_caller(self.rt, self.control, task, appt, None).await;
+                appt.texted(&code);
                 appt.sms = code.clone();
                 self.store.push_event(&task.id, &format!("sms_{code}")).await?;
                 (code, line)
@@ -9962,10 +10035,23 @@ impl<'a> Owner<'a> {
     /// Whether the event could be deleted and whether the caller was reached
     /// do not depend on each other. `by`: [`Appointment::cancelled`].
     pub async fn cancel(&self, task_id: &str, by: &str, reply: Option<Reply>) -> Result<Done> {
-        let (_claim, task, appt) = match self.take(task_id).await {
+        self.cancel_as(task_id, by, reply, false).await
+    }
+
+    /// The owner's one press for many ([`crate::closures`]): the default way,
+    /// held back where the program may not text by itself.
+    pub(crate) async fn cancel_unasked(&self, task_id: &str) -> Result<Done> {
+        self.cancel_as(task_id, "owner", None, true).await
+    }
+
+    async fn cancel_as(&self, task_id: &str, by: &str, reply: Option<Reply>, unasked: bool) -> Result<Done> {
+        let (_claim, mut task, appt) = match self.take(task_id).await {
             Ok(taken) => taken,
             Err(why) => return Ok(Err(why)),
         };
+        if let Some(a) = task.appointment.as_mut() {
+            a.unasked = unasked;
+        }
         if appt.status == DECLINED {
             return Ok(Err(Refusal::AlreadyDecided));
         }
@@ -10184,10 +10270,20 @@ impl<'a> Owner<'a> {
 
     /// Tell the caller of an appointment how it stands, again or another way.
     pub async fn notify(&self, task_id: &str, way: Reply) -> Result<Done> {
+        self.notify_as(task_id, way, false).await
+    }
+
+    /// [`Self::notify`] by the program itself ([`Appointment::unasked`]).
+    pub(crate) async fn notify_unasked(&self, task_id: &str, way: Reply) -> Result<Done> {
+        self.notify_as(task_id, way, true).await
+    }
+
+    async fn notify_as(&self, task_id: &str, way: Reply, unasked: bool) -> Result<Done> {
         let (_claim, task, mut appt) = match self.take(task_id).await {
             Ok(taken) => taken,
             Err(why) => return Ok(Err(why)),
         };
+        appt.unasked = unasked;
         let opts = reply_options(self.rt, &task.caller_id, caller_region(self.rt, &appt, &task.serial).as_deref());
         if appt.status == PENDING || !opts.allows(way) {
             return Ok(Err(Refusal::BadRequest));
@@ -10459,6 +10555,10 @@ impl<'a> Owner<'a> {
             "call_id": task.call_id,
             "reply": opts,
             "reply_default": default_reply(&self.rt.appointment_reply, opts).as_str(),
+            "off_way": match default_reply(&self.rt.appointment_reply, opts) {
+                Reply::Sms if auto_blocked(&task.caller_id, region.as_deref()).is_some() => Reply::None,
+                way => way,
+            }.as_str(),
             "hold_until": if waits { a.hold_until.as_str() } else { "" },
             "replaces_start": earlier.unwrap_or_default(),
             "in_calendar": in_calendar,
@@ -10729,8 +10829,11 @@ pub async fn retry_sms(
     if let Some(why) = past.or_else(|| send_limit(&appt, Reply::Sms, true, unix_now())) {
         return Ok(RetrySms::Limited { sms: appt.sms, why });
     }
+    appt.number_text(&caller_text(rt, &appt, appt.word()));
+    store.patch(task_id, TaskPatch { appointment: Some(appt.clone()), ..Default::default() }).await?;
     let (code, line) = text_caller(rt, control, &task, &appt, serial).await;
     note_sent(&mut appt, Reply::Sms, true, &code, unix_now());
+    appt.texted(&code);
     appt.sms = code.clone();
     if let Some(n) = appt.notice.as_mut() {
         (n.way, n.result) = (Reply::Sms.as_str().to_string(), code.clone());
@@ -10812,7 +10915,9 @@ impl<'a> Owner<'a> {
         drop(claim);
         let lang = callback_lang(&appt);
         let text = remind_text(lang, &self.rt.owner_name, &appt);
-        let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, text).await;
+        // Tried again it is the same text; agreed anew at this time, another.
+        let id = text_id(&task, &format!("r{}", text_key(&format!("{start} {} {text}", appt.agreed_at))));
+        let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, &id, text).await;
         note_sent(&mut appt, Reply::Sms, false, &code, now);
         let went = appt.sent_at.last().copied().filter(|t| *t == now);
         let result = match code.as_str() {
@@ -16657,6 +16762,110 @@ pub(crate) mod calendar_calls {
         w.texts();
         crate::closures::run(&o, &Client::new()).await;
         assert!(w.texts().is_empty());
+    }
+
+    impl World {
+        /// The message ids of the texts the phone was asked for since the last look.
+        async fn text_ids(&mut self) -> Vec<String> {
+            let mut ids = Vec::new();
+            while let Some(r) = self.phone.next_request(std::time::Duration::from_millis(100)).await {
+                if r["type"] == "send_sms" {
+                    ids.push(r["id"].as_str().unwrap().to_string());
+                }
+            }
+            ids
+        }
+    }
+
+    #[tokio::test]
+    async fn every_new_text_of_one_booking_leaves_the_phone() {
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        let id = w.after("direct", &on(2, 10)).await.id;
+        w.texts();
+        o.cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
+        assert_eq!(w.texts().len(), 1, "cancelled");
+        o.restore(&id, Some(Reply::Sms), false).await.unwrap().unwrap();
+        assert_eq!(w.texts().len(), 1, "restored");
+        o.cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
+        assert_eq!(w.texts().len(), 1, "cancelled again, in the same words");
+        o.restore(&id, Some(Reply::Sms), false).await.unwrap().unwrap();
+        w.texts();
+        for start in [on(3, 10), on(2, 10), on(3, 10)] {
+            o.move_to(&id, &start, Some(Reply::Sms), false).await.unwrap().unwrap();
+            assert_eq!(w.texts().len(), 1, "moved to {start}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_text_tried_again_keeps_its_id_and_a_new_one_gets_its_own() {
+        let mut w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let id = w.after("direct", &on(2, 10)).await.id;
+        w.text_ids().await;
+        w.fail("sms", "no_service");
+        w.owner(&rt, &calls).cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
+        let first = w.text_ids().await;
+        w.fine();
+        retry_sms(&rt, &w.store, &calls, Some(&w.reg), &id, None).await.unwrap();
+        assert_eq!(w.text_ids().await, first);
+        assert!(first[0].len() <= 64 && first[0].chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "{first:?}");
+        w.owner(&rt, &calls).restore(&id, Some(Reply::Sms), false).await.unwrap().unwrap();
+        w.owner(&rt, &calls).cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
+        let later = w.text_ids().await;
+        assert!(later.len() == 2 && later[0] != later[1] && !later.contains(&first[0]), "{first:?} {later:?}");
+    }
+
+    #[tokio::test]
+    async fn closures_text_nobody_abroad_by_themselves() {
+        const ABROAD: &str = "+12025550143";
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        let mut ids = Vec::new();
+        for hour in [10, 12] {
+            let s = w.call_with(&settings("direct"), ABROAD).await;
+            agree(&s, &on(2, hour)).await;
+            ids.push(w.tasks_of(&s, ABROAD).await.remove(0).id);
+            s.book.close();
+        }
+        // The second was cancelled, and it stopped before the caller was told.
+        let mut a = w.appt(&ids[1]).await;
+        a.was = std::mem::replace(&mut a.status, DECLINED.to_string());
+        a.cancelled = "owner".into();
+        w.store.patch(&ids[1], TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        w.closed_on(2, 2, ids.clone());
+        w.texts();
+        crate::closures::run(&o, &Client::new()).await;
+        assert!(w.texts().is_empty());
+        for id in &ids {
+            let b = o.booking(id).await;
+            assert_eq!((b["state"].as_str(), b["notice"]["result"].as_str(), b["can"]["notify"].as_bool()), (Some("cancelled"), Some("abroad"), Some(true)), "{b}");
+            assert_eq!(b["off_way"], "none", "{b}");
+        }
+        // The owner's own press still sends it.
+        o.notify(&ids[0], Reply::Sms).await.unwrap().unwrap();
+        assert_eq!(w.texts().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_agreed_before_time_off_is_named_to_the_owner() {
+        let w = world("rw").await;
+        let (mut rt, calls) = (settings("direct"), w.calls());
+        rt.notify_channels.clear();
+        rt.telegram_bot_token.clear();
+        for (day, off, said) in [(2, 2, true), (3, 4, false)] {
+            let s = w.call("direct").await;
+            agree(&s, &on(day, 10)).await;
+            w.closed_on(off, off, Vec::new());
+            let task = w.tasks_of(&s, CALLER).await.remove(0);
+            s.book.close();
+            after_summary(&Client::new(), &w.owner(&rt, &calls), &task, "").await;
+            let task = w.store.get(&task.id).await.unwrap();
+            assert_eq!(task.events.iter().any(|e| e.ends_with("appointment_on_time_off")), said, "{:?}", task.events);
+            assert_eq!(task.appointment.unwrap().status, BOOKED);
+        }
     }
 
     #[tokio::test]

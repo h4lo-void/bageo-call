@@ -538,12 +538,27 @@ pub(crate) mod fake_phone {
             let (tx, requests) = mpsc::unbounded_channel();
             let (reg_in, from) = (reg.clone(), serial.to_string());
             let reader = tokio::spawn(async move {
+                // As the app's `SmsSender`: an id of at most 64 characters, and
+                // one already sent (the newest 20 are kept) is not sent again.
+                let mut sent: Vec<Value> = Vec::new();
                 while let Some(req) = next_json(&mut end, Duration::from_secs(120)).await {
-                    let reply = answer(&req);
                     let id = req["id"].clone();
                     let sms = req["type"] == "send_sms";
+                    let reply = if sms && id.as_str().is_none_or(|i| i.is_empty() || i.len() > 64) {
+                        Some(json!({ "ok": false, "error": "bad_request" }))
+                    } else if sms && sent.contains(&id) {
+                        Some(json!({ "ok": true }))
+                    } else {
+                        answer(&req)
+                    };
                     let _ = tx.send(req);
                     if let (true, Some(reply)) = (sms, &reply) {
+                        if reply["ok"] == true && !sent.contains(&id) {
+                            sent.push(id.clone());
+                            if sent.len() > 20 {
+                                sent.remove(0);
+                            }
+                        }
                         let mut reply = reply.clone();
                         reply["type"] = json!("send_sms_result");
                         reply["id"] = id;

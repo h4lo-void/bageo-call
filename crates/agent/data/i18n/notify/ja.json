@@ -156,6 +156,7 @@
     "ap_sms_remind": "ご確認です。お約束は{}です。",
     "ap_remind_missed": "リマインドできませんでした：{}",
     "ap_remind_unknown": "リマインドが届いたか不明です：{}",
+    "ap_on_time_off": "休みの日に予約があります：{}",
     "ap_sms_kept": "申し訳ありません、{new}は都合がつきません。元の{old}のままでお願いします。",
     "ap_sms_restored": "{}の予約はそのままです。",
     "n_named_number": "{number}（{name}）",

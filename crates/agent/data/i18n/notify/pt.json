@@ -156,6 +156,7 @@
     "ap_sms_remind": "Lembrete: nosso compromisso é {}.",
     "ap_remind_missed": "Sem lembrete: {}",
     "ap_remind_unknown": "O lembrete talvez não tenha sido enviado: {}",
+    "ap_on_time_off": "Agendamento na sua folga: {}",
     "ap_sms_kept": "Desculpe, {new} não vai dar. Fica mantido {old}.",
     "ap_sms_restored": "O compromisso de {} está mantido.",
     "n_named_number": "{number} ({name})",

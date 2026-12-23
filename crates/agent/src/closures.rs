@@ -179,7 +179,7 @@ async fn settle(owner: &Owner<'_>, http: &Client, task_id: &str, from: &str, to:
         if !start_of(&appt.start).is_some_and(|s| s > chrono::Local::now().naive_local() && within(s, from, to)) {
             return true;
         }
-        return match owner.cancel(task_id, "owner", None).await {
+        return match owner.cancel_unasked(task_id).await {
             Ok(Ok(change)) => {
                 crate::appointments::follow_change(http, owner.rt, &change);
                 true
@@ -200,7 +200,7 @@ async fn settle(owner: &Owner<'_>, http: &Client, task_id: &str, from: &str, to:
         let booking = owner.booking(task_id).await;
         if !matches!(booking["notice"]["kind"].as_str(), Some("cancelled" | "kept")) {
             if let Some(way) = booking["reply_default"].as_str().and_then(Reply::parse).filter(|w| *w != Reply::None) {
-                if let Err(e) = owner.notify(task_id, way).await {
+                if let Err(e) = owner.notify_unasked(task_id, way).await {
                     warn!("time off: caller not told task_id={task_id}: {e:#}");
                 }
             }

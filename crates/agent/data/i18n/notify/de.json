@@ -156,6 +156,7 @@
     "ap_sms_remind": "Kurze Erinnerung: unser Termin ist {}.",
     "ap_remind_missed": "Nicht erinnert: {}",
     "ap_remind_unknown": "Erinnerung vielleicht nicht gesendet: {}",
+    "ap_on_time_off": "Termin in Ihrer Auszeit: {}",
     "ap_sms_kept": "Leider geht {new} nicht. Es bleibt bei {old}.",
     "ap_sms_restored": "Der Termin am {} findet doch statt.",
     "n_named_number": "{number} ({name})",
