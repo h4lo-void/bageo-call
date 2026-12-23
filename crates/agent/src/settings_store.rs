@@ -2370,6 +2370,8 @@ impl RuntimeSettings {
         match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
             Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, &shop),
+            // Nor as somebody the owner knows; the owner's own prompt says itself how to talk.
+            None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, &self.owner_name),
             _ => prompt,
         }
     }
@@ -7131,13 +7133,17 @@ mod tests {
                 let off = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
                 let marks = ["【店家模式】", "[Shop mode]", "SunnyCafe"];
                 assert!(!marks.iter().any(|m| plain.contains(m) || off.contains(m)), "{style} {lang:?}: {off}");
+                // Off is a way of its own: people the owner knows.
+                let everyday = crate::prompts::with_everyday("", lang, &rt.owner_name);
+                assert!(!everyday.is_empty() && !everyday.contains('{') && plain.contains(&everyday) && plain == off, "{style} {lang:?}: {plain}");
+                assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains(&everyday), "{style} {lang:?}");
                 assert!(rt.locale_active().shop.is_none());
                 rt.shop_mode = true;
                 assert_eq!(rt.locale_active().shop.as_deref(), Some("SunnyCafeowner"));
                 let block = crate::prompts::with_shop("", lang, "SunnyCafeowner");
                 assert!(block.contains("SunnyCafeowner") && !block.contains('{'), "{lang:?}: {block}");
                 let on = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
-                assert!(on.contains(&block), "{style} {lang:?}: {on}");
+                assert!(on.contains(&block) && !on.contains(&everyday), "{style} {lang:?}: {on}");
                 assert!(!crate::prompts::with_shop("", lang, "").contains("SunnyCafe"));
                 // Not on a call judged sales / scam.
                 assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains("SunnyCafeowner"));
@@ -7146,6 +7152,8 @@ mod tests {
                 rt.gemini_assistant_prompt = "My own words.".into();
                 assert!(rt.shop().is_none());
                 assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains("SunnyCafeowner"));
+                rt.shop_mode = false;
+                assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains(&everyday), "{style} {lang:?}");
             }
         }
     }

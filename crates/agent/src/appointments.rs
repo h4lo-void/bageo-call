@@ -256,9 +256,33 @@ crate::prompt_book::prompt_texts! {
     DE_APPOINTMENTS_CAL_OWNER_NOT_KEPT_UNREAD = "de/appointments_cal_owner_not_kept_unread";
     PT_APPOINTMENTS_CAL_OWNER_NOT_KEPT_UNREAD = "pt/appointments_cal_owner_not_kept_unread";
     EN_APPOINTMENTS_CAL_OWNER_NOT_KEPT_UNREAD = "en/appointments_cal_owner_not_kept_unread";
-    // The same calls with shop mode off: friends, family, colleagues.
+    // The same calls with shop mode off: friends, family, colleagues. Apart from
+    // the shop's above, which is not a wording of these: each has its own.
+    EN_APPOINTMENTS_EVERYDAY_RULE = "en/appointments_everyday_rule";
+    EN_APPOINTMENTS_EVERYDAY_STUB = "en/appointments_everyday_stub";
+    EN_APPOINTMENTS_EVERYDAY_NOTE_BODY = "en/appointments_everyday_note_body";
+    /// The rule in short, for the mid-call note, and with the one on earlier
+    /// appointments ([`EN_APPOINTMENTS_CAL_CHANGE_NOTE_RULE`]).
+    EN_APPOINTMENTS_EVERYDAY_NOTE_RULE = "en/appointments_everyday_note_rule";
+    EN_APPOINTMENTS_EVERYDAY_CHANGE_NOTE_RULE = "en/appointments_everyday_change_note_rule";
+    EN_APPOINTMENTS_EVERYDAY_CHECK = "en/appointments_everyday_check";
+    EN_APPOINTMENTS_EVERYDAY_CHECK_WHEN_FREE = "en/appointments_everyday_check_when_free";
+    EN_APPOINTMENTS_EVERYDAY_PROPOSE = "en/appointments_everyday_propose";
+    EN_APPOINTMENTS_EVERYDAY_CONFIRMED_HELP = "en/appointments_everyday_confirmed_help";
+    /// A free time that may be booked at the caller's yes, and one the owner has
+    /// to accept: the caller is to hear so in the very question.
+    EN_APPOINTMENTS_EVERYDAY_TELL_FREE = "en/appointments_everyday_tell_free";
+    EN_APPOINTMENTS_EVERYDAY_TELL_FREE_OWNER = "en/appointments_everyday_tell_free_owner";
+    EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN = "en/appointments_everyday_tell_taken";
+    EN_APPOINTMENTS_EVERYDAY_TELL_OPENINGS = "en/appointments_everyday_tell_openings";
+    EN_APPOINTMENTS_EVERYDAY_TELL_WHEN = "en/appointments_everyday_tell_when";
+    EN_APPOINTMENTS_EVERYDAY_TELL_HELD = "en/appointments_everyday_tell_held";
+    EN_APPOINTMENTS_EVERYDAY_ASK_BACK = "en/appointments_everyday_ask_back";
+    EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER = "en/appointments_everyday_ask_back_owner";
     /// A time the owner has to say yes or no to: passed on, neither set nor turned down.
     EN_APPOINTMENTS_EVERYDAY_TELL_PASS_ON = "en/appointments_everyday_tell_pass_on";
+    /// The same once it is noted for them.
+    EN_APPOINTMENTS_EVERYDAY_TELL_NOTED = "en/appointments_everyday_tell_noted";
     /// Several times the caller leaves the owner to choose from.
     EN_APPOINTMENTS_EVERYDAY_TELL_SEVERAL = "en/appointments_everyday_tell_several";
     /// What the owner reads: the talk was over, and the time not agreed on.
@@ -5052,6 +5076,20 @@ impl ApptSession {
     pub fn declarations(&self, non_blocking: bool, explicit_blocking: bool) -> Value {
         let mut decl = if self.looks_at_calendar() {
             let mut decl = calendar_tool_declarations(explicit_blocking);
+            if self.everyday {
+                let [check, propose] = [0, 1].map(|i| format!("/0/functionDeclarations/{i}"));
+                for (at, text) in [
+                    (format!("{check}/description"), &EN_APPOINTMENTS_EVERYDAY_CHECK),
+                    (format!("{propose}/description"), &EN_APPOINTMENTS_EVERYDAY_PROPOSE),
+                    (format!("{propose}/parameters/properties/confirmed_by_caller/description"), &EN_APPOINTMENTS_EVERYDAY_CONFIRMED_HELP),
+                ] {
+                    if let Some(v) = decl.pointer_mut(&at) {
+                        *v = json!(text.get());
+                    }
+                }
+                decl[0]["functionDeclarations"][0]["parameters"]["properties"]["when_free"] =
+                    json!({ "type": "BOOLEAN", "description": EN_APPOINTMENTS_EVERYDAY_CHECK_WHEN_FREE.get() });
+            }
             if let (true, Some(list)) = (self.changes_bookings(), decl[0]["functionDeclarations"].as_array_mut()) {
                 for f in list.iter_mut() {
                     f["parameters"]["properties"]["moves_earlier"] = json!({ "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_CHANGE_MOVES_EARLIER.get() });
@@ -5118,7 +5156,8 @@ impl ApptSession {
     /// [`Self::prompt_note`] goes in as a note once times come up.
     pub fn prompt_stub(&self) -> String {
         if self.looks_at_calendar() {
-            return calendar_stub(&self.active()) + &self.change_rule() + &self.ask_rule();
+            let (stub, rule) = if self.everyday { (&EN_APPOINTMENTS_EVERYDAY_STUB, &EN_APPOINTMENTS_EVERYDAY_RULE) } else { (&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE) };
+            return stub_of(stub, rule, &self.active()) + &self.change_rule() + &self.ask_rule();
         }
         prompt_stub(self.reply, &self.active()) + &self.ask_rule()
     }
@@ -5126,7 +5165,7 @@ impl ApptSession {
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(&EN_APPOINTMENTS_CAL_RULE, now) + &self.change_rule()
+        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.change_rule()
     }
 
     /// What the prompt says of appointments made before the call; empty unless
@@ -5143,11 +5182,21 @@ impl ApptSession {
     /// A caller who has appointments from before the call gets the short form of
     /// both rules the prompt has in full: there is no room for more.
     pub fn prompt_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(if self.changes_bookings() { &EN_APPOINTMENTS_CAL_CHANGE_NOTE_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now)
+        let rule = match (self.everyday, self.changes_bookings()) {
+            (true, true) => &EN_APPOINTMENTS_EVERYDAY_CHANGE_NOTE_RULE,
+            (true, false) => &EN_APPOINTMENTS_EVERYDAY_NOTE_RULE,
+            (false, true) => &EN_APPOINTMENTS_CAL_CHANGE_NOTE_RULE,
+            (false, false) => &EN_APPOINTMENTS_CAL_RULE,
+        };
+        self.note_with(rule, now)
     }
 
     fn note_with(&self, rule: &crate::prompt_book::Text, now: chrono::DateTime<chrono::Local>) -> String {
-        let body = if self.looks_at_calendar() { &EN_APPOINTMENTS_CAL_NOTE_BODY } else { &EN_APPOINTMENTS_PROMPT_NOTE_BODY };
+        let body = match (self.looks_at_calendar(), self.everyday) {
+            (true, true) => &EN_APPOINTMENTS_EVERYDAY_NOTE_BODY,
+            (true, false) => &EN_APPOINTMENTS_CAL_NOTE_BODY,
+            (false, _) => &EN_APPOINTMENTS_PROMPT_NOTE_BODY,
+        };
         note_of(body, rule, self.reply, &self.active(), now.naive_local(), &now.format("%:z").to_string())
     }
 
@@ -5466,6 +5515,11 @@ impl ApptSession {
             let midnight = |d: &chrono::NaiveDate| parse_local(text("start")) == Some(d.and_time(chrono::NaiveTime::MIN));
             day = day.or_else(|| as_day(text("date")).filter(midnight));
         }
+        // They leave the day open: from today on, or from the day given.
+        let when_free = self.everyday && args.get("when_free").and_then(Value::as_bool) == Some(true) && parse_local(text("start")).is_none();
+        if when_free {
+            day = Some(day.unwrap_or(now.date()).max(now.date()));
+        }
         let start = match day {
             Some(d) if d < now.date() => return bad_time("start_in_past", now),
             Some(d) => d.and_time(chrono::NaiveTime::MIN),
@@ -5496,7 +5550,7 @@ impl ApptSession {
             name_time(&mut answer, &stamp(start), self.say_lang(talk));
             return answer;
         }
-        if let Some(day) = day.filter(|d| self.everyday && !booking::bookable(&cal.rules, *d, period, &cal.desk.closed(), now)) {
+        if let Some(day) = day.filter(|d| self.everyday && !when_free && !booking::bookable(&cal.rules, *d, period, &cal.desk.closed(), now)) {
             let mut answer = self.pass_on_answer();
             (answer["date"], answer["weekday"]) = (json!(day.format("%Y-%m-%d").to_string()), json!(day.format("%A").to_string()));
             return answer;
@@ -5536,6 +5590,24 @@ impl ApptSession {
             let list = look.others(&cal.rules, None, Some(day), period, now);
             let mut answer = json!({ "date": day.format("%Y-%m-%d").to_string(), "weekday": day.format("%A").to_string() });
             self.book.note_free(list.iter().map(|s| stamp(s.start)));
+            if self.everyday {
+                let on_it = |s: &&booking::Span| when_free || (s.start.date() == day && period.is_none_or(|p| p.fits(s.start.hour())));
+                let fit: Vec<booking::Span> = list.iter().filter(on_it).copied().collect();
+                if when_free && !fit.is_empty() {
+                    (answer["openings"], answer["hours"]) = (times_json(&fit, lang), hours_json(&cal.rules));
+                    answer["tell_caller"] = json!(self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_WHEN));
+                } else if when_free {
+                    return self.pass_on_answer();
+                } else if !fit.is_empty() {
+                    answer["openings"] = times_json(&fit, lang);
+                    answer["tell_caller"] = json!(EN_APPOINTMENTS_EVERYDAY_TELL_OPENINGS.get());
+                } else {
+                    // What the hours leave of that day is taken in the calendar.
+                    (answer["openings"], answer["alternatives"]) = (json!([]), times_json(&list, lang));
+                    answer["tell_caller"] = json!(self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN));
+                }
+                return answer;
+            }
             if list.first().is_some_and(|s| s.start.date() == day) {
                 answer["openings"] = times_json(&list, lang);
                 answer["tell_caller"] = json!(EN_APPOINTMENTS_CAL_TELL_OPENINGS.get());
@@ -5553,7 +5625,12 @@ impl ApptSession {
                 if !dropped.load(Ordering::SeqCst) {
                     self.book.told_free_at(&stamp(start), talk);
                 }
-                let mut answer = json!({ "free": true, "tell_caller": EN_APPOINTMENTS_CAL_TELL_FREE.get() });
+                let tell = match (self.everyday, self.owner_accepts(cal)) {
+                    (true, true) => self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_FREE_OWNER),
+                    (true, false) => EN_APPOINTMENTS_EVERYDAY_TELL_FREE.get().into_owned(),
+                    (false, _) => EN_APPOINTMENTS_CAL_TELL_FREE.get().into_owned(),
+                };
+                let mut answer = json!({ "free": true, "tell_caller": tell });
                 name_time(&mut answer, &stamp(start), lang);
                 answer
             }
@@ -5569,6 +5646,12 @@ impl ApptSession {
 
     /// Whether the time works cannot be told: neither free nor taken.
     fn unknown_answer(&self, reason: &str) -> Value {
+        if self.everyday {
+            // It goes to the owner like any other the AI cannot settle.
+            let mut answer = self.pass_on_answer();
+            (answer["free"], answer["reason"]) = (Value::Null, json!(reason));
+            return answer;
+        }
         json!({
             "free": null,
             "reason": reason,
@@ -5588,7 +5671,7 @@ impl ApptSession {
             answer["tell_caller"] = json!(EN_APPOINTMENTS_CAL_TELL_HOURS.get());
         } else {
             answer["reason"] = json!("not_available");
-            answer["tell_caller"] = json!(EN_APPOINTMENTS_CAL_TELL_TAKEN.get());
+            answer["tell_caller"] = json!(if self.everyday { self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN) } else { EN_APPOINTMENTS_CAL_TELL_TAKEN.get().into_owned() });
         }
         answer
     }
@@ -5821,6 +5904,7 @@ impl ApptSession {
         }
         let mut answer = self.pass_on_answer();
         answer["status"] = noted["status"].clone();
+        answer["tell_caller"] = json!(self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_NOTED));
         name_time(&mut answer, &p.start, self.say_lang(&p.talk));
         answer
     }
@@ -6404,6 +6488,7 @@ impl ApptSession {
             Some(_) if waits_yes => EN_APPOINTMENTS_CAL_TELL_KEPT.get().into_owned(),
             Some(earlier) => EN_APPOINTMENTS_CAL_TELL_CHANGE.fill(&[("earlier", &say_stamp(earlier, lang)), ("said", &said)]),
             None if waits_yes => EN_APPOINTMENTS_CAL_TELL_KEPT.get().into_owned(),
+            None if held && self.everyday => self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_HELD),
             None if held => EN_APPOINTMENTS_CAL_TELL_HELD.fill(&[("said", &said)]),
             None => answer["tell_caller"].as_str().unwrap_or_default().to_string(),
         };
@@ -6412,11 +6497,20 @@ impl ApptSession {
         }
         if a.time_unconfirmed && !let_be {
             let example = parse_local(&a.start).map(|t| read_back_example(lang, t)).unwrap_or_default();
-            tell = format!("{tell} {}", EN_APPOINTMENTS_CAL_ASK_BACK.fill(&[("example", &example)]));
+            let ask = if self.everyday { &EN_APPOINTMENTS_EVERYDAY_ASK_BACK } else { &EN_APPOINTMENTS_CAL_ASK_BACK };
+            tell = format!("{tell} {}", ask.fill(&[("example", &example)]));
+            if self.everyday && self.calendar.as_ref().is_some_and(|cal| self.owner_accepts(cal)) {
+                tell = format!("{tell} {}", self.with_owner(&EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER));
+            }
             answer["ask_first"] = json!(true);
         }
         answer["tell_caller"] = json!(tell);
         answer
+    }
+
+    /// A time this caller says yes to still waits for the owner's.
+    fn owner_accepts(&self, cal: &CallCalendar) -> bool {
+        self.may_book(cal, self.number(cal).as_deref(), self.region(&cal.serial).as_deref()).is_err()
     }
 
     /// The note for a time that is kept and waits for the caller's yes, when
@@ -7728,11 +7822,16 @@ pub fn prompt_stub(reply: Reply, active: &locale::Active) -> String {
     EN_APPOINTMENTS_PROMPT_STUB.fill(&[("owner", &owner), ("said", &said)])
 }
 
-/// [`prompt_stub`] of a call that looks at the calendar.
-fn calendar_stub(active: &locale::Active) -> String {
+/// [`prompt_stub`] of a call that looks at the calendar: `stub` with `rule`.
+fn stub_of(stub: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, active: &locale::Active) -> String {
     let owner = crate::prompts::owner_label(active.lang, &active.owner);
-    let rule = EN_APPOINTMENTS_CAL_RULE.fill(&[("owner", &owner)]);
-    EN_APPOINTMENTS_CAL_STUB.fill(&[("owner", &owner), ("rule", &rule)])
+    let rule = rule.fill(&[("owner", &owner)]);
+    stub.fill(&[("owner", &owner), ("rule", &rule)])
+}
+
+#[cfg(test)]
+fn calendar_stub(active: &locale::Active) -> String {
+    stub_of(&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE, active)
 }
 
 /// Longest [`prompt_note`] (characters). It goes in mid-call, between two

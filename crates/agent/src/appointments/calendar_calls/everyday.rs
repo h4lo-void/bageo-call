@@ -492,6 +492,111 @@ async fn a_late_summary_settles_an_everyday_call_the_same_way() {
     }
 }
 
+/// What the model is told is another set than a shop's: in every language, within
+/// the length of a mid-call note, and with the limits both share.
+#[tokio::test]
+async fn an_everyday_call_has_words_of_its_own() {
+    let w = world("rw").await;
+    w.had("direct", &on(20, 10), "Alex").await;
+    let now = chrono::Local::now();
+    let mut longest = 0;
+    for changes in [false, true] {
+        let mut rt = everyday("direct");
+        rt.owner_name = "王先生".into();
+        rt.appointment_caller_changes = changes;
+        let mut s = w.call_with(&rt, CALLER).await;
+        rt.shop_mode = true;
+        let mut shop = w.call_with(&rt, CALLER).await;
+        assert_eq!((s.changes_bookings(), shop.changes_bookings()), (changes, changes));
+        for lang in locale::ALL {
+            for reply in [Reply::Sms, Reply::Call, Reply::None] {
+                for s in [&mut s, &mut shop] {
+                    s.set_prompt_lang(Some(lang));
+                    s.reply = reply;
+                }
+                let (note, stub, later) = (s.prompt_note(now), s.prompt_stub(), s.session_note(now));
+                longest = longest.max(note.chars().count());
+                for assistant in [false, true] {
+                    let active = locale::Active { lang, assistant, owner: "王先生".into(), ..Default::default() };
+                    for rule in [&EN_APPOINTMENTS_EVERYDAY_NOTE_RULE, &EN_APPOINTMENTS_EVERYDAY_CHANGE_NOTE_RULE] {
+                        let named = note_of(&EN_APPOINTMENTS_EVERYDAY_NOTE_BODY, rule, reply, &active, now.naive_local(), "+08:00");
+                        longest = longest.max(named.chars().count());
+                    }
+                }
+                for text in [&note, &stub, &later] {
+                    assert!(text.contains("is busy") && text.contains("Never ask them to wait") && text.contains("check_availability") && text.contains("propose_appointment"), "{text}");
+                    assert!(!text.contains('{'), "{text}");
+                }
+                assert!(stub.contains("not customers") && stub.contains("take it as a message"), "{stub}");
+                assert_eq!(note.contains("call manage_booking first"), changes, "{note}");
+                assert!(note != shop.prompt_note(now) && stub != shop.prompt_stub() && later != shop.session_note(now));
+            }
+        }
+        let (own, theirs) = (s.declarations(true, true), shop.declarations(true, true));
+        assert!(own.to_string().contains("when_free") && !theirs.to_string().contains("when_free"));
+        for i in [0, 1] {
+            assert_ne!(own[0]["functionDeclarations"][i]["description"], theirs[0]["functionDeclarations"][i]["description"]);
+            assert_eq!(own[0]["functionDeclarations"][i]["behavior"], "BLOCKING");
+        }
+    }
+    println!("longest everyday mid-call note: {longest}");
+    assert!(longest <= PROMPT_NOTE_MAX_CHARS, "{longest}");
+    let builtin = crate::core_pack::builtin();
+    for key in ["rule", "stub", "note_rule", "change_note_rule", "tell_taken", "tell_held", "ask_back", "ask_back_owner", "tell_pass_on", "tell_noted", "tell_several"] {
+        assert!(crate::prompt_book::locked_for_test(builtin, &format!("en/appointments_everyday_{key}")), "{key}");
+    }
+}
+
+/// Where the owner has the last word the question itself is to say so: people
+/// answer "great, see you then" and are gone. Not where a yes books it.
+#[tokio::test]
+async fn the_question_says_that_the_owner_has_to_agree() {
+    let at = next(Weekday::Mon, 10);
+    for (accept, waits) in [("hold", true), ("direct", false), ("direct_contacts", true)] {
+        let mut c = Talked::new(&everyday(accept)).await;
+        c.says("Would Monday at ten work?");
+        let free = c.checks(json!({ "start": at })).await;
+        let asked = c.sets(&at, json!({})).await;
+        assert!(free["free"] == true && asked["ask_first"] == true, "{accept}: {free} {asked}");
+        for v in [&free, &asked] {
+            assert_eq!(v["tell_caller"].as_str().unwrap().contains("only counts once"), waits, "{accept}: {v}");
+            assert!(!v["tell_caller"].as_str().unwrap().contains('{'), "{v}");
+        }
+    }
+}
+
+/// Asked again twice, and still no clear yes: it is left at that.
+#[tokio::test]
+async fn nobody_is_asked_the_same_for_ever() {
+    let at = next(Weekday::Mon, 10);
+    let mut c = Talked::new(&everyday("direct")).await;
+    c.says("Lunes a las diez?");
+    c.checks(json!({ "start": at })).await;
+    for again in [true, true, false] {
+        c.says("Eeeh...");
+        let v = c.sets(&at, YES()).await;
+        assert_eq!((v["ask_first"] == true, v["status"].as_str()), (again, Some("pending_owner_confirmation")), "{v}");
+    }
+    assert!(c.w.events().is_empty() && c.s.book.outcomes()[0].time_unconfirmed);
+}
+
+/// Only who asks when it would suit hears of times and hours; a day that is
+/// taken up in the calendar is told apart from one the AI may not set.
+#[tokio::test]
+async fn times_are_named_to_who_asks_for_them() {
+    let mon = next(Weekday::Mon, 10);
+    let c = Talked::new(&everyday("hold")).await;
+    let v = c.checks(json!({ "when_free": true })).await;
+    assert!((1..=3).contains(&v["openings"].as_array().unwrap().len()) && v["hours"].is_array(), "{v}");
+    let v = c.checks(json!({ "when_free": true, "date": next(Weekday::Sun, 0)[..10], "period": "afternoon" })).await;
+    assert!(!v["openings"].as_array().unwrap().is_empty(), "the days after it: {v}");
+    let v = c.checks(json!({ "date": mon[..10] })).await;
+    assert!(starts(&v["openings"]).iter().all(|t| t[..10] == mon[..10]) && v.get("hours").is_none(), "{v}");
+    c.w.taken(&on(0, 0), &on(9, 0));
+    let v = c.checks(json!({ "date": mon[..10] })).await;
+    assert!(v["openings"].as_array().unwrap().is_empty() && v["tell_caller"].as_str().unwrap().contains("in the calendar"), "{v}");
+}
+
 /// With shop mode on the hours are the hours, as they were.
 #[tokio::test]
 async fn a_shop_still_names_its_hours_and_other_times() {

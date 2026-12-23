@@ -265,8 +265,10 @@ crate::prompt_book::prompt_texts! {
     ZH_CANTONESE_NAME = "zh-TW/cantonese_name";
     ZH_CANTONESE_HELLO = "zh-TW/cantonese_hello";
     ZH_CANTONESE_HELLO_AGAIN = "zh-TW/cantonese_hello_again";
-    /// Shop mode ([with_shop], [kick_open_shop]): directions, and the greeting
+    /// Shop mode off ([with_everyday]) and on ([with_shop], [kick_open_shop]): directions, and the greeting
     /// of a shop's phone in each language.
+    ZH_EVERYDAY_BLOCK = "zh-TW/everyday_block";
+    EN_EVERYDAY_BLOCK = "en/everyday_block";
     ZH_SHOP_BLOCK = "zh-TW/shop_block";
     ZH_SHOP_BLOCK_NAME = "zh-TW/shop_block_name";
     ZH_SHOP_KICK = "zh-TW/shop_kick";
@@ -1206,6 +1208,18 @@ pub fn with_shop(prompt: &str, lang: Lang, shop: &str) -> String {
         crate::prompt_book::fill_in(&cn(&ZH_SHOP_BLOCK), &[("shop", &named)])
     } else {
         fill(&EN_SHOP_BLOCK, &EN_SHOP_BLOCK_NAME)
+    };
+    insert_before_guard(prompt, lang, &block)
+}
+
+/// `prompt` of an answered call with shop mode off: most callers know the owner,
+/// and are spoken to that way.
+pub fn with_everyday(prompt: &str, lang: Lang, owner: &str) -> String {
+    let owner = owner_label(lang, owner);
+    let block = if zh_ins(lang) {
+        crate::prompt_book::fill_in(&zh_text(lang, ZH_EVERYDAY_BLOCK.get().to_string()), &[("owner", &owner)])
+    } else {
+        EN_EVERYDAY_BLOCK.fill(&[("owner", &owner)])
     };
     insert_before_guard(prompt, lang, &block)
 }
