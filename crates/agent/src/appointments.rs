@@ -12412,8 +12412,10 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         // Of the cancellation itself: what they were told before is another matter.
-        let tried = last_notice(&appt).is_some_and(|n| n.way != Reply::None.as_str() && matches!(Word::parse(&n.kind), Some(Word::Cancelled | Word::Kept)));
-        if appt.cancelled.is_empty() || tried {
+        // Tried, or the owner has said since that nobody is told (`notify`).
+        let last = last_notice(&appt).filter(|n| matches!(Word::parse(&n.kind), Some(Word::Cancelled | Word::Kept)));
+        let settled = last.is_some_and(|n| n.way != Reply::None.as_str() || !appt.tell_later);
+        if appt.cancelled.is_empty() || settled {
             return Ok(Ok(()));
         }
         (appt.unasked, appt.off_day, appt.tell_later) = (true, true, false);
@@ -23471,6 +23473,33 @@ pub(crate) mod calendar_calls {
             assert_eq!(owner.booking(&id).await["off_untold"], Value::Null, "told by now");
             crate::closures::run_at(&owner, &Client::new(), at(9)).await;
             assert!(w.texts().is_empty());
+        }
+
+        /// Cancelled at night, and the owner then says nobody is told: the
+        /// morning sends nothing.
+        #[tokio::test]
+        async fn tell_nobody_picked_at_night_stands_in_the_morning() {
+            let w = world("rw").await;
+            let (rt, calls) = (w.texting("direct").await, w.calls());
+            let o = w.owner(&rt, &calls);
+            let id = w.after("direct", &on(2, 10)).await.id;
+            w.texts();
+            let file = w.closed_on(2, 2, vec![id.clone()]);
+            let today = chrono::Local::now().date_naive();
+            let at = |h| today.and_hms_opt(h, 0, 0).unwrap();
+            w.unplug().await;
+            crate::closures::run_at(&o, &Client::new(), at(23)).await;
+            w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+            w.reg.set_calendar(PHONE, Some(Capability::ReadWrite)).await;
+            w.reg.set_supports_sms(PHONE, true).await;
+            crate::closures::run_at(&o, &Client::new(), at(23)).await;
+            assert_eq!(w.appt(&id).await.status, DECLINED);
+            o.notify(&id, Reply::None).await.unwrap().unwrap();
+            crate::closures::run_at(&o, &Client::new(), at(8)).await;
+            assert!(w.texts().is_empty(), "nobody was to be told");
+            assert_eq!(o.booking(&id).await["off_untold"], Value::Null);
+            // Dealt with: it is not looked at again.
+            assert!(!std::fs::read_to_string(file).unwrap().contains(&id));
         }
 
         #[tokio::test]
