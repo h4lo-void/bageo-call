@@ -7491,3 +7491,124 @@ async fn replay_a_call_stalled_to_its_end_drops_the_appointment() {
     assert!(book.outcome().is_none(), "no appointment with a scammer");
     assert_eq!(book.voided().len(), 1, "its calendar event is deleted after the call");
 }
+
+// ------------------------------------------------------------ a goodbye answered with a question
+
+/// The opening, the caller's `said`, the AI's `reply`.
+fn caller_then_ai(said: &str, reply: &[&str]) -> Vec<Step> {
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(said)));
+    s.push(Step::Send(model_audio(300)));
+    s.extend(reply.iter().map(|t| Step::Send(out_text(t))));
+    s.push(Step::Send(turn_complete()));
+    s
+}
+
+/// The caller's words close the call, but the AI's answer to them asks
+/// something: the line stays open for their answer. Nobody answers: the quiet
+/// line still ends the call.
+#[tokio::test]
+async fn replay_a_question_after_the_callers_closing_waits_for_the_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (said, reply) in [
+        ("好，那就先這樣", "好的，請問您貴姓？"),
+        ("Okay, that's all", "Sure, what's your name, please?"),
+        ("以上です", "かしこまりました。お名前を伺ってもよろしいですか？"),
+        ("Eso es todo", "Perfecto, ¿a qué hora le viene bien?"),
+    ] {
+        reset_refused_flags();
+        let fake = Fake::start(vec![caller_then_ai(said, &[reply])]).await;
+        let call = Call::start(Opts { persona: true, ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        let opening = call.downlink.load(Ordering::Relaxed);
+        call.say(caller_turn(600));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the question plays");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fast_clock();
+        tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+        assert!(!call.task.is_finished(), "hung up on its own question: {said} / {reply}");
+        let (r, force) = call.end_within(Duration::from_secs(120)).await;
+        report("question_after_closing", &fake, &r, force);
+        assert!(force, "a line that stays quiet is still closed: {said}");
+        tokio::time::resume();
+    }
+}
+
+/// Answered with a goodbye, the call ends as it always did.
+#[tokio::test]
+async fn replay_a_goodbye_answered_with_a_goodbye_still_hangs_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (said, reply) in [
+        ("好，那就這樣，掰", "好，掰掰！"),
+        ("唔該晒，拜拜", "拜拜！"),
+        ("Okay, goodbye", "Anything else? No? Okay, goodbye!"),
+        ("Danke, tschüss", "Tschüss!"),
+    ] {
+        reset_refused_flags();
+        let fake = Fake::start(vec![caller_then_ai(said, &[reply])]).await;
+        let call = Call::start(Opts { persona: true, ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        let opening = call.downlink.load(Ordering::Relaxed);
+        call.say(caller_turn(600));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the goodbye plays");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fast_clock();
+        let (r, force) = call.end_within(Duration::from_secs(8)).await;
+        report("goodbye_answered", &fake, &r, force);
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{said}");
+        assert!(force);
+        tokio::time::resume();
+    }
+}
+
+/// The AI asked whether there is anything else and the caller's goodbye comes
+/// in with no turn of theirs heard (one short word): it answers that question,
+/// the call ends.
+#[tokio::test]
+async fn replay_a_short_goodbye_to_the_ais_question_still_hangs_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for bye in ["沒有，掰", "沒事了"] {
+        reset_refused_flags();
+        let mut s = caller_then_ai("我想問一下你們的營業時間", &["到六點喔，還有其他問題嗎？"]);
+        s.push(Step::Pause(300));
+        s.push(Step::Send(in_text(bye)));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { persona: true, ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= 7).await, "the goodbye came in");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fast_clock();
+        let (r, force) = call.end_within(Duration::from_secs(10)).await;
+        report("short_goodbye", &fake, &r, force);
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{bye}");
+        assert!(force);
+        tokio::time::resume();
+    }
+}
+
+/// The transcript of the caller's closing words comes in only after the AI has
+/// begun to answer them with a question: the line stays open all the same.
+#[tokio::test]
+async fn replay_a_question_answering_a_late_closing_waits_too() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(model_audio(300)));
+    s.push(Step::Send(in_text("好，那就先這樣")));
+    s.push(Step::Send(out_text("好的，請問您貴姓？")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 7).await, "the question was asked");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fast_clock();
+    tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "hung up on its own question");
+    let (r, _) = call.hang_up().await;
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}

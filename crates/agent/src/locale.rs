@@ -905,8 +905,22 @@ fn phrase_near_end(words: &[String], after_mark: &[bool], phrase: &str, slack: u
         words[i..i + p.len()] == p[..]
             && !negated(i)
             && !to_someone_else(i)
+            && !(key.starts_with("see y") && wants_to_see(&words[..i].join(" ")))
             && followed_as_a_goodbye(&key, &words[i + p.len()..])
     })
+}
+
+/// What stands before "see you" makes it no goodbye: "the doctor wants to see
+/// you", "I'll come see you", "can I see you". `before`: lower-case words.
+pub(crate) fn wants_to_see(before: &str) -> bool {
+    let mut back = before.split_whitespace().rev();
+    match back.next() {
+        Some("to" | "come" | "go" | "can" | "could" | "didn't" | "did" | "might") => true,
+        Some("i" | "we" | "he" | "she" | "they") => {
+            matches!(back.next(), Some("can" | "could" | "may" | "should" | "shall" | "when" | "until" | "till" | "before" | "if" | "did"))
+        }
+        _ => false,
+    }
 }
 
 /// Asked "anything else?", callers answer "No, that's all" / "No, nada más":
@@ -1384,10 +1398,16 @@ pub fn caller_wraps_up(text: &str) -> bool {
 /// Japanese business calls close with thanks in the past tense, as the very
 /// last words: 「（ご利用）ありがとうございました」 ends the call the way
 /// 「失礼します」 does (a courier's call never hung up after it). The present
-/// 「ありがとうございます」 is said mid-call and does not count. The caller's
-/// side only, like [`caller_wraps_up`] as a whole.
+/// 「ありがとうございます」 is said mid-call and does not count, and neither do
+/// thanks for an earlier time (「先日はありがとうございました」), which open a call.
+/// The caller's side only, like [`caller_wraps_up`] as a whole.
 fn ja_thanks_closing(text: &str) -> bool {
     let t = text.trim_end_matches(|c: char| c.is_whitespace() || "。．.、,!！〜～ー".contains(c));
+    let sentence = t.rsplit(['。', '．', '！', '？', '!', '?', '\n']).next().unwrap_or(t);
+    let earlier = ["先日", "昨日", "この間", "こないだ", "この前", "前回", "先週", "先月", "昨年", "去年", "その節", "先ほど", "先程", "さきほど", "以前"];
+    if earlier.iter().any(|w| sentence.contains(w)) {
+        return false;
+    }
     ["ありがとうございました", "有難うございました", "ありがとう御座いました"]
         .iter()
         .any(|s| t.ends_with(s))

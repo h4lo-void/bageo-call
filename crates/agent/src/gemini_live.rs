@@ -1870,7 +1870,9 @@ const OLD_CALLER_WRAPS_UP_PARTICLES: &str = "喔哦囉啦呢吧耶齁欸啊喇�
 /// The caller's latest words end the call: a goodbye or a wrap-up phrase at the
 /// very end of what they said (「…謝謝您，好，拜拜。」「好，那就先這樣囉」
 /// 「那也不打擾您了」). Only the end counts — 「先這樣算的話一個月多少？」,
-/// 「就這樣子處理」 and questions (「那就這樣嗎？」) are not farewells.
+/// 「就這樣子處理」 and questions (「那就這樣嗎？」) are not farewells. Nor is a word
+/// that only starts like one (「約個時間再見面」「我想先掛號」, "by EMS"), or the
+/// courtesy at the end of a request (「我想查包裹，麻煩你了」「我想訂位，唔該」).
 fn caller_wraps_up(text: &str) -> bool {
     if crate::locale::caller_wraps_up(text) {
         return true;
@@ -1879,41 +1881,93 @@ fn caller_wraps_up(text: &str) -> bool {
     if tw.trim_end().ends_with(|c: char| c == '？' || c == '?') {
         return false;
     }
-    let t: String = tw.chars().filter(|c| c.is_alphanumeric()).collect();
+    let t = letters_of(&tw);
     let mut t = t.trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
     if t.ends_with('嗎') {
         return false;
     }
+    // Said with nothing asked before it (「那就麻煩你了」), a goodbye of its own.
+    if ["麻煩你了", "麻煩您了"].iter().any(|m| {
+        t.strip_suffix(m).is_some_and(|b| b.is_empty() || ["就", "那", "好", "好的", "再", "都", "嗯", "真的", "ok"].iter().any(|l| b.ends_with(l)))
+    }) {
+        return true;
+    }
     // Thanks after the closing do not count (「好的，那就先這樣，謝謝您」); thanks
     // alone leave nothing to match.
     loop {
-        let bare = crate::locale::strip_trailing_thanks(t).trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
+        let bare = crate::locale::strip_trailing_thanks(t);
+        // Nor does the courtesy after it (「好，那就這樣，麻煩你了」「冇嘢喇，唔該」).
+        let bare = ["麻煩你了", "麻煩您了", "唔該"].iter().find_map(|m| bare.strip_suffix(m)).unwrap_or(bare);
+        let bare = bare.trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
         if bare.len() == t.len() {
             break;
         }
         t = bare;
     }
-    // Marker near the end: at most `slack` characters may follow it, and not a
-    // goodbye said to someone else (「跟阿嬤說掰掰」).
-    let near_end = |m: &str, slack: usize| {
-        t.rfind(m)
-            .is_some_and(|i| t[i + m.len()..].chars().count() <= slack && !bye_to_someone_else(&t[..i]))
+    // Marker near the end: at most `slack` characters may follow it (`goes_on`:
+    // not these, they make it another word), and not a goodbye said to someone
+    // else (「跟阿嬤說掰掰」).
+    let near_end = |m: &str, slack: usize, goes_on: &dyn Fn(&str) -> bool| {
+        t.rfind(m).is_some_and(|i| {
+            let after = &t[i + m.len()..];
+            after.chars().count() <= slack && !goes_on(after) && !bye_to_someone_else(&t[..i])
+        })
     };
+    let starts = |after: &str, list: &str| after.chars().next().is_some_and(|c| list.contains(c));
     // 「掰／拜拜」 count only said as a goodbye (「我們在拜拜」「你不要瞎掰」 are not),
     // and not to someone else (「跟阿嬤說掰掰」).
     if zh_bye_said_to_us(text) {
         return true;
     }
     [
-        "再見", "bye", "先這樣", "就這樣", "沒事了", "沒別的事", "不打擾", "先掛",
+        "沒事了", "沒別的事", "不打擾",
         "結束電話", "再聯絡", "再聯繫", "改天聊", "先不聊", "再跟你聯絡", "再跟您聯絡", "再跟你聯繫",
-        "再跟您聯繫", "改天再聊", "下次再聊", "下次聊", "麻煩你了", "麻煩您了",
-        // Cantonese (a +852 caller): 唔該晒、先咁啦、冇嘢喇.
-        "唔該", "先咁", "冇嘢",
+        "再跟您聯繫", "改天再聊", "下次再聊", "下次聊",
+        // Cantonese (a +852 caller): 唔該晒、冇嘢喇. 「唔該」 alone is "please".
+        "唔該晒", "唔該曬", "唔該哂", "冇嘢",
     ]
     .iter()
-    .any(|m| near_end(m, 2))
-        || ["祝您", "祝你"].iter().any(|m| near_end(m, 7))
+    .any(|m| near_end(m, 2, &|_| false))
+        // 再見面、再見到他、再見過.
+        || near_end("再見", 2, &|after| starts(after, "面到過一個他她"))
+        || near_end("bye", 2, &|after| after.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        // 「那就這樣處理」「先這樣做」: how to do it, not the end.
+        || ["先這樣", "就這樣", "先咁"].iter().any(|m| {
+            near_end(m, 2, &|after| starts(after.trim_start_matches(['子', '樣']), "處做辦弄安決定訂約寫講說用改走算操進繼填放寄給交"))
+        })
+        // 先掛號、先掛急診.
+        || near_end("先掛", 2, &|after| !after.is_empty() && !["了", "斷", "電話", "掉", "唷", "咯", "嘍", "呀"].contains(&after))
+        // 「祝您生活愉快」, not 「我打來是要祝你生日快樂」.
+        || ["祝您", "祝你"].iter().any(|m| {
+            near_end(m, 7, &|after| {
+                after.contains("生日")
+                    || !["順", "愉快", "平安", "健康", "美好", "開心", "好運", "一切", "週末", "周末", "假期", "成功", "幸福", "早日"]
+                        .iter()
+                        .any(|w| after.contains(w))
+            })
+        })
+}
+
+/// Between two words in ASCII letters, in [`letters_of`].
+const WORD_GAP: char = '\u{1}';
+
+/// The letters of `text` run together, words in ASCII letters kept apart
+/// ([`WORD_GAP`]): "by EMS" holds no "bye".
+fn letters_of(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut apart = false;
+    for c in text.chars() {
+        if !c.is_alphanumeric() {
+            apart = true;
+            continue;
+        }
+        if apart && c.is_ascii() && out.chars().next_back().is_some_and(|p| p.is_ascii()) {
+            out.push(WORD_GAP);
+        }
+        out.push(c);
+        apart = false;
+    }
+    out
 }
 
 /// A Chinese 「拜拜／掰掰／掰」 ends `text` as a goodbye ([`crate::closing::zh_bye_ends`]),
@@ -1943,9 +1997,9 @@ fn zh_bye_in(text: &str) -> bool {
 /// 「對對對，我說掰掰」 is a goodbye.
 /// `before`: the caller's words up to the goodbye, letters only.
 fn bye_to_someone_else(before: &str) -> bool {
-    let mut b = before.trim_end_matches(|c: char| c == '掰' || c == '拜');
+    let mut b = before.trim_end_matches(['掰', '拜', WORD_GAP]);
     while let Some(rest) = b.strip_suffix("bye") {
-        b = rest;
+        b = rest.trim_end_matches(WORD_GAP);
     }
     let Some(b) = b.strip_suffix('說').or_else(|| b.strip_suffix('講')) else {
         return false;
@@ -6885,6 +6939,12 @@ pub async fn run_session(
     let mut post_arm_at: Option<tokio::time::Instant> = None;
     // Persona: the caller's latest words end the call (bye / wrap-up), see caller_wraps_up.
     let mut caller_end_signal = false;
+    // Their goodbye came in after the AI's last words, with no turn of theirs heard
+    // in between (a short 「掰」「沒事了」): it answers those words, a question among
+    // them too. Not when it is the transcript, come late, of what the AI answered:
+    // it had none of their words then (`ai_had_their_words`).
+    let mut bye_answers_reply = false;
+    let mut ai_had_their_words = false;
     // Persona: Talking → PreClosing → Closing → Hangup, judged from each transcript
     // piece in memory (crate::closing); logs closing_state.
     let mut closing_sm = crate::closing::ClosingMachine::new(closing_lang_opened);
@@ -8403,8 +8463,28 @@ pub async fn run_session(
             );
         } else if fire_wav
             && persona
+            && errand.is_none()
             && !wrap_up_sent
-            // The caller saying bye is leaving — hang up whatever the AI said.
+            && (bye_from_caller || caller_end_signal)
+            && !bye_answers_reply
+            && audio_chunks_out > chunks_at_last_caller_eou
+            && crate::end_call::ends_on_question(&ai_reply_text)
+        {
+            // The words of its question came in only after its turn had ended
+            // (on_turn_complete reads them when they are in time).
+            goodbye_pending = false;
+            bye_from_caller = false;
+            caller_end_signal = false;
+            output_goodbye_at = None;
+            end_reason = SessionEndReason::WsClosed;
+            in_tx_window.clear();
+            closing_sm.ai_asked();
+            info!("Persona closing withdrawn (the AI's answer to it asks something) serial={serial} — wait for the caller's answer");
+        } else if fire_wav
+            && persona
+            && !wrap_up_sent
+            // The caller saying bye is leaving — hang up, unless the AI asked
+            // them something (above).
             && !bye_from_caller
             && !caller_end_signal
             // No STT for the AI's turn yet: trust the closing that armed this.
@@ -10333,6 +10413,7 @@ pub async fn run_session(
                                     // Persona: only how the caller's latest words END counts
                                     // (bye / wrap-up); assistant (relay) mode keeps the old window match.
                                     let mut stall_retain_event = false;
+                                    let mut said_farewell = false;
                                     if appt.is_some() && !appt_block_sent && errand.is_none() && crate::appointments::time_talk(s) {
                                         appt_block_due = true;
                                     }
@@ -10362,6 +10443,7 @@ pub async fn run_session(
                                             // Not on the shop's opening (「お忙しいところ失礼いたします」).
                                             None => closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)),
                                         };
+                                        said_farewell = step.as_ref().is_some_and(|st| st.event == crate::closing::ClosingEvent::CallerFarewell);
                                         // Stalling: their pre-closing or bye is the moment for the
                                         // last bait (stall_script's retain stage); nothing hangs up.
                                         let retain_event = step.as_ref().map(|st| st.event).filter(|ev| {
@@ -10442,6 +10524,7 @@ pub async fn run_session(
                                             // Model has not closed yet: wait for its answer.
                                             bye_from_caller = true;
                                         }
+                                        bye_answers_reply = audio_chunks_out > chunks_at_last_caller_eou && (said_farewell || ai_had_their_words);
                                         goodbye_pending = true;
                                         info!(
                                             "Goodbye detected text={s} → hangup serial={serial} source=input (wait model turn / delay)",
@@ -10551,6 +10634,7 @@ pub async fn run_session(
                                         ask_cut_turn = false;
                                         closing_sm.ai_started();
                                         ai_spoke_since_caller = true;
+                                        ai_had_their_words = !caller_words_this_turn.trim().is_empty();
                                         caller_turn_text.clear();
                                         errand_soft_question = None;
                                         soft_gap_sent = false;
@@ -11252,6 +11336,7 @@ pub async fn run_session(
                                         goodbye_pending: &mut goodbye_pending,
                                         bye_from_caller: &mut bye_from_caller,
                                         caller_end_signal: &mut caller_end_signal,
+                                        bye_answers_reply,
                                         output_goodbye_at: &mut output_goodbye_at,
                                         end_reason: &mut end_reason,
                                         closing_sm: &mut closing_sm,
@@ -12367,6 +12452,7 @@ struct TurnCompleteCtx<'a> {
     goodbye_pending: &'a mut bool,
     bye_from_caller: &'a mut bool,
     caller_end_signal: &'a mut bool,
+    bye_answers_reply: bool,
     output_goodbye_at: &'a mut Option<tokio::time::Instant>,
     end_reason: &'a mut SessionEndReason,
     closing_sm: &'a mut crate::closing::ClosingMachine,
@@ -12621,6 +12707,25 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             info!(
                 "Persona farewells exchanged after the caller's pre-closing serial={serial} — hang up once our words have played"
             );
+        }
+        // The caller's words closed the call, and the AI's answer to them asks
+        // something (「我想先這樣訂」 → 「好的，請問您貴姓？」): their answer comes first.
+        if *ctx.goodbye_pending
+            && (*ctx.bye_from_caller || *ctx.caller_end_signal)
+            && !ctx.bye_answers_reply
+            && !ctx.wrap_up_sent
+            && !*ctx.post_arm_talk
+            && ctx.audio_chunks_out > ctx.chunks_at_last_caller_eou
+            && crate::end_call::ends_on_question(ctx.turn_out_text)
+        {
+            *ctx.goodbye_pending = false;
+            *ctx.bye_from_caller = false;
+            *ctx.caller_end_signal = false;
+            *ctx.output_goodbye_at = None;
+            *ctx.end_reason = SessionEndReason::WsClosed;
+            ctx.in_tx_window.clear();
+            ctx.closing_sm.ai_asked();
+            info!("Persona closing withdrawn (the AI's answer to it asks something) serial={serial} — wait for the caller's answer");
         }
     }
     let keep = stall_keep_at_turn_end(
@@ -14445,6 +14550,10 @@ mod review_probe_tests;
 #[cfg(test)]
 #[path = "gemini_live/call_language_tests.rs"]
 mod call_language_tests;
+
+#[cfg(test)]
+#[path = "gemini_live/caller_goodbye_tests.rs"]
+mod caller_goodbye_tests;
 
 #[cfg(test)]
 #[path = "gemini_live/scam_ask_tests.rs"]
