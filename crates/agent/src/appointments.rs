@@ -1373,6 +1373,10 @@ pub struct Appointment {
     /// one whose caller was not reached is shown to them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_day: bool,
+    /// Cancelled at night for that: its caller is told by day
+    /// ([`Owner::tell_cancelled`]), and nobody has tried yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tell_later: bool,
     /// The other times the caller gave to choose from, when they left the choice
     /// to the owner. Accepting one takes the others off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -12403,7 +12407,7 @@ impl<'a> Owner<'a> {
         if appt.cancelled.is_empty() || tried {
             return Ok(Ok(()));
         }
-        (appt.unasked, appt.off_day) = (true, true);
+        (appt.unasked, appt.off_day, appt.tell_later) = (true, true, false);
         let (word, other) = next_word(&appt);
         if appt.here_span().is_none_or(|s| s.start <= local_now()) {
             let opts = reply_options(self.rt, &task.caller_id, caller_region(self.rt, &appt, &task.serial).as_deref());
@@ -12430,6 +12434,7 @@ impl<'a> Owner<'a> {
         };
         if let Some(a) = task.appointment.as_mut() {
             (a.unasked, a.off_day) = (unasked, unasked);
+            a.tell_later = unasked && reply == Some(Reply::None);
         }
         if appt.status == DECLINED {
             return Ok(Err(Refusal::AlreadyDecided));
@@ -12491,7 +12496,7 @@ impl<'a> Owner<'a> {
         appt.cancelled.clear();
         appt.was.clear();
         appt.owner_changed = false;
-        appt.off_day = false;
+        (appt.off_day, appt.tell_later) = (false, false);
         match reach {
             Reach::Off => {}
             _ if waits => keep_until(&mut appt, booking::hold_until(now, self.rt.appointment_hold_minutes, here.start), now),
@@ -12693,6 +12698,7 @@ impl<'a> Owner<'a> {
             return Ok(Err(why));
         }
         let (word, other) = next_word(&appt);
+        appt.tell_later = false;
         let line = self.tell(&task, &mut appt, word, other, Some(way), true).await?;
         // Still not told: it stays in sight.
         if let Some(n) = appt.notice.as_mut().filter(|n| late && !told(n)) {
@@ -12995,8 +13001,8 @@ impl<'a> Owner<'a> {
         // Cancelled for time off and the caller still to be reached.
         let tried = last_notice(a).filter(|n| matches!(Word::parse(&n.kind), Some(Word::Cancelled | Word::Kept)));
         let untold = match &tried {
-            Some(n) => n.way != Reply::None.as_str() && !told(n) && !matches!(n.result.as_str(), "sending" | "pending"),
-            None => default_reply(&self.rt.appointment_reply, opts) != Reply::None,
+            Some(n) if !a.tell_later => n.way != Reply::None.as_str() && !told(n) && !matches!(n.result.as_str(), "sending" | "pending"),
+            _ => default_reply(&self.rt.appointment_reply, opts) != Reply::None,
         };
         if state == "cancelled" && a.off_day && untold && out["can"]["notify"] == true {
             out["off_untold"] = json!(true);
@@ -23446,8 +23452,14 @@ pub(crate) mod calendar_calls {
             let owner = Owner { rt: &rt, console: "", store: &again, calls: &calls, control: Some(&w.reg) };
             crate::closures::run_at(&owner, &Client::new(), at(7)).await;
             assert!(w.texts().is_empty());
+            // Till then it is in the owner's sight, unless nobody is to be told.
+            assert_eq!(owner.booking(&id).await["off_untold"], json!(true));
+            let mut tells_nobody = rt.clone();
+            tells_nobody.appointment_reply = "none".into();
+            assert_eq!(w.owner(&tells_nobody, &calls).booking(&id).await["off_untold"], Value::Null);
             crate::closures::run_at(&owner, &Client::new(), at(8)).await;
             assert_eq!(w.texts().len(), 1);
+            assert_eq!(owner.booking(&id).await["off_untold"], Value::Null, "told by now");
             crate::closures::run_at(&owner, &Client::new(), at(9)).await;
             assert!(w.texts().is_empty());
         }

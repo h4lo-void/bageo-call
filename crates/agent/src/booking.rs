@@ -875,7 +875,7 @@ const ONLY: &[&str] = &["nur", "sondern", "mehr", "bitte", "noch", "solo", "so",
 /// no at the end ("verlegen Sie den Termin am Montag nicht"), in German and Dutch
 /// also after the no. Weekdays and numbers go with it.
 const ABOUT_IT: &[&str] = &[
-    "sie", "ihr", "den", "der", "die", "das", "dem", "mein", "meinen", "meine", "unser", "unseren", "unsere", "ihn", "es", "bitte", "am", "um", "im", "vom", "auf", "von", "zum", "fur", "bis", "noch", "doch", "jetzt", "uhr", "morgen", "heute", "termin", "termine", "reservierung", "buchung", "de", "het",
+    "sie", "ihr", "ihre", "ihren", "ihrem", "dein", "deine", "deinen", "euer", "eure", "euren", "seine", "seinen", "den", "der", "die", "das", "dem", "mein", "meinen", "meine", "unser", "unseren", "unsere", "ihn", "es", "bitte", "am", "um", "im", "vom", "auf", "von", "zum", "fur", "bis", "noch", "doch", "jetzt", "uhr", "morgen", "heute", "termin", "termine", "reservierung", "buchung", "de", "het",
     "mijn", "onze", "afspraak", "van", "op", "alstublieft", "la", "el", "lo", "mi", "cita", "reserva", "del", "a", "las", "le", "mon", "ma", "rendez", "vous", "du", "o", "minha", "meu", "consulta", "do", "da", "as",
 ];
 const ENDS_IN_NO: &[&str] = &["nicht", "nid", "nod", "ned", "kein", "keine", "keinen", "niet", "geen"];
@@ -2151,7 +2151,8 @@ mod tests {
     fn a_no_counts_across_what_it_is_about() {
         wants(&[
             ("別把禮拜一十點的取消", false, false), ("不要禮拜一的取消", false, false), ("别把时间改到星期二", false, false), ("Bitte verlegen Sie den Termin nicht", false, false), ("Bitte verschieben Sie den Termin am Montag um zehn Uhr nicht", false, false),
-            ("Bitte nicht den Termin am Montag absagen", false, false), ("Annuleer de afspraak van maandag alstublieft niet", false, false), ("取り消さずにお願いします", false, false), ("時間は変えずにお願いします", false, false),
+            ("Bitte nicht den Termin am Montag absagen", false, false), ("Bitte verschieben Sie Ihren Termin nicht", false, false), ("Bitte stornieren Sie Ihre Buchung nicht", false, false), ("Verschieb deinen Termin bitte nicht", false, false),
+            ("Annuleer de afspraak van maandag alstublieft niet", false, false), ("取り消さずにお願いします", false, false), ("時間は変えずにお願いします", false, false),
             // The no is to something else.
             ("我那天不行把禮拜一十點的取消", true, false), ("把別的取消", true, false), ("Bitte absagen ich komme nicht", true, false), ("cancela la cita no puedo ir", true, false), ("absagen nicht verschieben", true, false), ("キャンセルのはずです", true, false),
         ]);
