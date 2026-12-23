@@ -4215,6 +4215,7 @@ impl ApptSession {
                 Some(_) if day_is_new && meant != booking::Found::Nothing => return Err(need_more()),
                 Some(_) => {}
                 // The owner took it off since.
+                None if matches!(meant, booking::Found::One(_)) || (!said.tells() && !list.is_empty()) => {}
                 None if fits(&own.known) || booking::find(std::slice::from_ref(&own.known), &said) == booking::Found::One(0) => {
                     let start = own.start.clone();
                     b.changes.asks.retain(|a| list.iter().any(|p| p.task.id == a.task));
@@ -16535,6 +16536,18 @@ pub(crate) mod calendar_calls {
                 Ok(_) => assert!(by == "owner" && caller["status"] == "already_off", "{by} {caller}"),
                 Err(why) => assert!(why == Refusal::AlreadyDecided && by == "caller" && caller["status"] == "cancelled", "{by} {caller}"),
             }
+            // Off since they were asked: said so, and no wrong guess of theirs.
+            let t = w.had("direct", &on(4, 10), "Alex").await;
+            let s = w.call_again("direct").await;
+            manage(&s, "cancel", json!({ "date": day(&on(4, 10)) })).await;
+            exchange(&s);
+            assert!(o.cancel(&t.id, "owner", Some(Reply::None)).await.unwrap().is_ok());
+            for args in [json!({ "confirmed_by_caller": true }), json!({ "date": day(&on(4, 10)), "confirmed_by_caller": true })] {
+                let v = manage(&s, "cancel", args).await;
+                assert_eq!((v["status"].as_str(), v["start"].as_str()), (Some("already_off"), Some(on(4, 10).as_str())), "{v}");
+            }
+            assert!(s.book.book().changes.misses.is_empty() && s.book.open_matter(Reminder::EndCall).is_none());
+            assert_eq!(w.appt(&t.id).await.cancelled, "owner");
             // The owner is on it and it stands: not done, and never said to be.
             let t = w.had("direct", &on(3, 10), "Alex").await;
             let s = w.call_again("direct").await;
