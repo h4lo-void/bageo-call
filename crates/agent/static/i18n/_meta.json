@@ -9838,11 +9838,6 @@
     "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
     "who": "the owner",
     "placeholders": []
-  } is a date and time. English: New: {time}",
-    "who": "the owner",
-    "placeholders": [
-      "{time}"
-    ]
   },
   "bo_restore": {
     "where": "Bookings tab of the phone app. English: Restore",
