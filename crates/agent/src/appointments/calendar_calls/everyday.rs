@@ -339,6 +339,172 @@ async fn nameonly() {
     panic!("the event says who it is");
 }
 
+/// A model that comes with one of the times the caller only listed: none is
+/// picked. The one they then name is, and the others are over.
+#[tokio::test]
+async fn one_of_several_times_is_only_set_once_they_name_it() {
+    for accept in ["direct", "hold"] {
+        let (mon, tue) = (next(Weekday::Mon, 10), next(Weekday::Tue, 14));
+        let mut c = Talked::new(&everyday(accept)).await;
+        c.says("Would Monday at ten or Tuesday at two be better for him?");
+        for at in [&mon, &tue] {
+            c.checks(json!({ "start": at })).await;
+        }
+        c.says("Good, thanks. Let him choose.");
+        for yes in [true, false] {
+            let v = c.sets(&mon, json!({ "confirmed_by_caller": yes, "title": "Interview" })).await;
+            assert!(v["status"] == "pending_owner_confirmation" && v.get("held").is_none() && v["times"].as_array().unwrap().len() == 2, "{accept}: {v}");
+        }
+        c.nothing_is_set(accept);
+        let left = c.s.book.outcomes();
+        assert!(left.len() == 2 && left.iter().all(|a| a.title == "Interview" && a.one_of.len() == 1), "{left:?}");
+        c.says("Actually, Tuesday at two would be perfect.");
+        let v = c.sets(&tue, json!({ "confirmed_by_caller": true, "title": "Interview" })).await;
+        assert_eq!(v["status"], if accept == "direct" { "booked" } else { "pending_owner_confirmation" }, "{v}");
+        let left = c.s.book.outcomes();
+        assert!(left.len() == 1 && left[0].start == tue && left[0].one_of.is_empty() && !left[0].time_unconfirmed, "{left:?}");
+    }
+}
+
+/// The owner takes one of the times: it is written, the other goes, and the
+/// caller hears of the one only.
+#[tokio::test]
+async fn accepting_one_of_several_times_takes_the_others_off() {
+    let (mon, tue) = (next(Weekday::Mon, 10), next(Weekday::Tue, 16));
+    let mut c = Talked::new(&everyday("hold")).await;
+    c.says("Monday at ten or Tuesday at four, whatever suits him. Bye.");
+    let end = c.ends(Some(asks_which(&[&mon, &tue]))).await;
+    assert!(end.todo.contains("對方給了幾個時間讓你選"), "{}", end.todo);
+    let tasks = c.w.tasks_of(&c.s, CALLER).await;
+    let take = tasks.iter().find(|t| t.appointment.as_ref().unwrap().start == tue).unwrap();
+    let (rt, calls) = (c.w.texting("hold").await, c.w.calls());
+    let o = c.w.owner(&rt, &calls);
+    let (_, text, _) = o.decide(&take.id, true, Some(Reply::Sms), None).await.unwrap();
+    assert!(!text.contains(&when_text(Lang::ZhTw, &parse_local(&mon).unwrap())), "nothing is said to wait: {text}");
+    assert_eq!((c.w.events(), c.w.texts().len()), (vec![tue], 1));
+    let other = tasks.iter().find(|t| t.id != take.id).unwrap();
+    let a = c.w.appt(&other.id).await;
+    assert_eq!((a.status.as_str(), a.cancelled.as_str(), a.sms.as_str()), (DECLINED, "owner", ""));
+}
+
+/// Gone in the middle of a sentence: that, and only that, is hanging up half way.
+#[tokio::test]
+async fn half_way_is_said_only_of_a_caller_who_was_cut_off() {
+    let noon = next(Weekday::Mon, 12);
+    for (line, cut) in [("禮拜一中午十二點，那我就", true), ("禮拜一中午十二點，好，掰掰", false), ("Monday at 12, and could you", true), ("Monday at 12, see you then. Bye!", false)] {
+        let mut c = Talked::new(&everyday("hold")).await;
+        c.says("...");
+        c.checks(json!({ "start": noon })).await;
+        c.says(line);
+        let end = c.ends(None).await;
+        assert_eq!((end.starts(), end.todo.contains(HALF_WAY)), (vec![noon.clone()], cut), "{line}: {}", end.todo);
+    }
+}
+
+/// Past the last day the AI may book, or on a day off: still not turned down.
+/// Something in the calendar at that very time is another matter, and only it.
+#[tokio::test]
+async fn only_what_is_in_the_calendar_makes_a_time_impossible() {
+    let mut rt = everyday("direct");
+    rt.appointment_horizon_days = 3;
+    let far = next(Weekday::Mon, 10);
+    let far = stamp(parse_local(&far).unwrap() + Span::days(7));
+    let mut c = Talked::new(&rt).await;
+    c.says("Monday next week at ten?");
+    left_to_the_owner("far", &c.checks(json!({ "start": far })).await);
+    assert_eq!(c.w.cal.lock().unwrap().asked("busy"), 0, "nothing is looked up for it");
+    let rt = everyday("direct");
+    let mon = next(Weekday::Mon, 10);
+    let mut c = Talked::new(&rt).await;
+    c.w.taken(&mon, &next(Weekday::Mon, 11));
+    c.says("Monday at ten?");
+    let v = c.checks(json!({ "start": mon })).await;
+    assert_eq!((&v["free"], v["reason"].as_str()), (&json!(false), Some("not_available")), "{v}");
+    // The evening, on a day with something on in the morning.
+    left_to_the_owner("evening", &c.checks(json!({ "start": next(Weekday::Mon, 19) })).await);
+    left_to_the_owner("evening", &c.checks(json!({ "date": mon[..10], "period": "evening" })).await);
+}
+
+/// One they have is to be moved to the evening: asked of the owner, and it
+/// stays until then.
+#[tokio::test]
+async fn a_move_out_of_the_hours_waits_for_the_owner() {
+    let (mon, evening) = (next(Weekday::Mon, 10), next(Weekday::Tue, 19));
+    let w = world("rw").await;
+    let t = w.had("direct", &mon, "Alex").await;
+    let mut rt = everyday("direct");
+    rt.appointment_caller_changes = true;
+    let s = w.call_with(&rt, CALLER).await;
+    exchange(&s);
+    let talk = s.book.book().talk;
+    s.book.heard("我禮拜一的預約想改到禮拜二晚上七點", &talk);
+    let v = s.run_tool(&call_of(MANAGE, json!({ "action": "reschedule", "new_start": evening }))).await;
+    left_to_the_owner("move", &v);
+    assert_eq!((v["status"].as_str(), v["unchanged"].as_str(), v.get("held")), (Some("pending_owner_confirmation"), Some(mon.as_str()), None), "{v}");
+    assert_eq!((w.events(), w.appt(&t.id).await.start), (vec![mon.clone()], mon.clone()));
+    let left = s.book.outcomes();
+    assert!(left.len() == 1 && left[0].start == evening && left[0].change_from == mon && left[0].hold_until.is_empty(), "{left:?}");
+}
+
+/// The summary came later (its quota had run out): the same on the tasks.
+#[tokio::test]
+async fn a_late_summary_settles_an_everyday_call_the_same_way() {
+    let (mon, tue, sun) = (next(Weekday::Mon, 10), next(Weekday::Tue, 14), next(Weekday::Sun, 18));
+    let which = || asks_which(&[&mon, &tue]);
+    for (name, looked, wish, want) in [
+        ("tells", vec![&sun], tells(&sun), vec![]),
+        ("asks", vec![&sun], asks(&sun), vec![sun.clone()]),
+        ("unclear", vec![], json!({ "wants": "yes", "about": "", "start": mon, "weekday": "Monday" }), vec![]),
+        ("one", vec![&mon, &tue], asks(&mon), vec![mon.clone()]),
+        ("which", vec![&mon], which(), vec![mon.clone(), tue.clone()]),
+        ("which again", vec![&mon, &tue], which(), vec![mon.clone(), tue.clone()]),
+    ] {
+        let mut c = Talked::new(&everyday("hold")).await;
+        c.says("...");
+        for at in looked {
+            c.checks(json!({ "start": at })).await;
+        }
+        c.says("Yes, thanks, tell him. Bye.");
+        c.ends(None).await;
+        let check = c.s.book.check_wish("").await.unwrap();
+        c.w.tasks_of(&c.s, CALLER).await;
+        let (rt, calls) = (everyday("hold"), c.w.calls());
+        let call = match c.w.store.list(0).await.first() {
+            Some(t) => calls.get(&t.call_id).await.unwrap(),
+            None => {
+                let call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+                calls.finalize(call, "ended").await
+            }
+        };
+        let link = CalendarLink { phone: c.w.reg.calendar_capability(PHONE).await, port: c.w.reg.clone(), store: c.w.store.clone(), calls: c.w.calls(), http: Client::new() };
+        let (_, wish) = crate::summary::split_wish(&format!("note\nBOOKING_CHECK {wish}"));
+        for _ in 0..2 {
+            c.w.owner(&rt, &calls).settle_wish(&Client::new(), &link, &call, "", wish.as_ref().unwrap(), &check).await;
+            let mut waits: Vec<Appointment> = c.w.store.list(0).await.into_iter().filter_map(|t| t.appointment).filter(|a| a.status == PENDING).collect();
+            waits.sort_by(|a, b| a.start.cmp(&b.start));
+            let mut want = want.clone();
+            want.sort();
+            assert_eq!(waits.iter().map(|a| a.start.clone()).collect::<Vec<_>>(), want, "{name}");
+            assert!(waits.iter().all(|a| a.one_of.len() + 1 == want.len()), "{name}: {waits:?}");
+            assert!(waits.iter().all(|a| (a.hold_until.is_empty()) == (want.len() > 1 || a.start == sun)), "{name}: {waits:?}");
+        }
+        assert!(c.w.events().is_empty());
+    }
+}
+
+/// With shop mode on the hours are the hours, as they were.
+#[tokio::test]
+async fn a_shop_still_names_its_hours_and_other_times() {
+    let mut rt = everyday("direct");
+    rt.shop_mode = true;
+    let c = Talked::new(&rt).await;
+    let at = next(Weekday::Sat, 10);
+    let v = c.checks(json!({ "start": at })).await;
+    assert!(v["free"] == false && v["reason"] == "outside_hours" && !v["alternatives"].as_array().unwrap().is_empty() && v["hours"].is_array(), "{v}");
+    assert_eq!(c.sets(&at, YES()).await["error"], "not_available");
+    assert!(c.s.book.outcomes().is_empty() && !c.s.listens());
+}
+
 /// "Great, Monday at noon then, see you, bye", and the line is gone before
 /// anything is set: kept for the owner, and nobody says they hung up half way.
 #[tokio::test]

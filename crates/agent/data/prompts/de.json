@@ -74,6 +74,8 @@
     "appointments_cal_owner_not_kept_hours": "Zeit nicht freigehalten: außerhalb der buchbaren Zeiten.",
     "appointments_cal_owner_not_kept_soon": "Zeit nicht freigehalten: Es ist zu kurzfristig.",
     "appointments_cal_owner_not_kept_unread": "Zeit nicht freigehalten: Der Kalender des Telefons war nicht lesbar.",
+    "appointments_everyday_owner_not_agreed": "Die Zeit ist mit der anderen Person noch nicht abgemacht.",
+    "appointments_everyday_owner_one_of": "Die andere Person lässt dir die Wahl. Weitere Zeiten: {list}. Nimm die passende an, die anderen fallen dann weg.",
     "appointments_cal_change_owner_cancelled": "Der Anrufer hat einen Termin abgesagt",
     "appointments_cal_change_owner_moved": "Der Anrufer hat einen Termin verschoben",
     "appointments_cal_change_owner_restore": "War das falsch, stell ihn unter „Termine“ wieder her.",

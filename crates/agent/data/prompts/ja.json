@@ -77,6 +77,8 @@
     "appointments_cal_owner_not_kept_hours": "枠は確保していません。予約を受け付ける時間の外です。",
     "appointments_cal_owner_not_kept_soon": "枠は確保していません。日時が近すぎます。",
     "appointments_cal_owner_not_kept_unread": "枠は確保していません。スマートフォンのカレンダーを読み取れませんでした。",
+    "appointments_everyday_owner_not_agreed": "日時はまだ相手と決まっていません。",
+    "appointments_everyday_owner_one_of": "相手がいくつか候補を挙げています。ほかの候補は{list}です。一つ承認すると、残りは取り消されます。",
     "appointments_cal_change_owner_cancelled": "相手が予約をキャンセルしました",
     "appointments_cal_change_owner_moved": "相手が予約の時間を変えました",
     "appointments_cal_change_owner_restore": "間違いなら「予約」で元に戻せます。",

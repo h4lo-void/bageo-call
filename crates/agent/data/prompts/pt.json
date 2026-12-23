@@ -78,6 +78,8 @@
     "appointments_cal_owner_not_kept_hours": "Horário não guardado: está fora do horário de agendamento.",
     "appointments_cal_owner_not_kept_soon": "Horário não guardado: está muito em cima da hora.",
     "appointments_cal_owner_not_kept_unread": "Horário não guardado: não foi possível ler o calendário do telefone.",
+    "appointments_everyday_owner_not_agreed": "O horário ainda não foi combinado com a outra pessoa.",
+    "appointments_everyday_owner_one_of": "A outra pessoa deixou você escolher. Outros horários: {list}. Aceite o que for melhor e os demais saem.",
     "appointments_cal_change_owner_cancelled": "Quem ligou cancelou uma reserva",
     "appointments_cal_change_owner_moved": "Quem ligou mudou o horário de uma reserva",
     "appointments_cal_change_owner_restore": "Se foi engano, restaure em \"Reservas\".",

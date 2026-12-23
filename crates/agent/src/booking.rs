@@ -284,6 +284,12 @@ fn openings(r: &Rules, date: NaiveDate, busy: &[Span], holds: &[Span], closed: &
     out
 }
 
+/// Whether the rules alone leave any time of `date` (in `period`, when one was
+/// named) to be booked, whatever is in the calendar.
+pub fn bookable(r: &Rules, date: NaiveDate, period: Option<Period>, closed: &[Span], now: NaiveDateTime) -> bool {
+    date <= r.last_day(now) && openings(r, date, &[], &[], closed, now).iter().any(|s| period.is_none_or(|p| p.fits(s.start.hour())))
+}
+
 /// Up to [`MAX_OPTIONS`] of `list`, far apart: the first, the middle, the last.
 fn spread(list: &[Span]) -> Vec<Span> {
     if list.len() <= MAX_OPTIONS {

@@ -74,6 +74,8 @@
     "appointments_cal_owner_not_kept_hours": "Hora no guardada: está fuera del horario de citas.",
     "appointments_cal_owner_not_kept_soon": "Hora no guardada: es demasiado pronto.",
     "appointments_cal_owner_not_kept_unread": "Hora no guardada: no se pudo leer el calendario del teléfono.",
+    "appointments_everyday_owner_not_agreed": "La hora aún no está acordada con la otra persona.",
+    "appointments_everyday_owner_one_of": "La otra persona te da a elegir. Otras horas: {list}. Acepta la que te venga bien y las demás se quitan.",
     "appointments_cal_change_owner_cancelled": "Quien llamó canceló la cita",
     "appointments_cal_change_owner_moved": "Quien llamó cambió la hora de la cita",
     "appointments_cal_change_owner_restore": "Si es un error, restáurala en «Citas».",

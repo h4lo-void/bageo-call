@@ -454,6 +454,8 @@
     "appointments_cal_owner_not_kept_hours": "沒有保留：不在可預約時段。",
     "appointments_cal_owner_not_kept_soon": "沒有保留：時間太近。",
     "appointments_cal_owner_not_kept_unread": "沒有保留：讀不到手機行事曆。",
+    "appointments_everyday_owner_not_agreed": "時間還沒跟對方確定。",
+    "appointments_everyday_owner_one_of": "對方給了幾個時間讓你選，還有{list}。同意一個，其他的就會拿掉。",
     "appointments_cal_change_owner_cancelled": "對方取消了預約",
     "appointments_cal_change_owner_moved": "對方改了預約時間",
     "appointments_cal_change_owner_restore": "取消錯了，可以到「預約」復原。",

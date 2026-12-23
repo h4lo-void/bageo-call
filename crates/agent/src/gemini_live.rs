@@ -1868,7 +1868,7 @@ const OLD_CALLER_WRAPS_UP_PARTICLES: &str = "喔哦囉啦呢吧耶齁欸啊喇�
 /// very end of what they said (「…謝謝您，好，拜拜。」「好，那就先這樣囉」
 /// 「那也不打擾您了」). Only the end counts — 「先這樣算的話一個月多少？」,
 /// 「就這樣子處理」 and questions (「那就這樣嗎？」) are not farewells.
-fn caller_wraps_up(text: &str) -> bool {
+pub(crate) fn caller_wraps_up(text: &str) -> bool {
     if crate::locale::caller_wraps_up(text) {
         return true;
     }
@@ -10389,7 +10389,7 @@ pub async fn run_session(
                                     if appt.is_some() && !appt_block_sent && errand.is_none() && crate::appointments::time_talk(s) {
                                         appt_block_due = true;
                                     }
-                                    if let Some(a) = appt.as_ref().filter(|a| a.changes_bookings()) {
+                                    if let Some(a) = appt.as_ref().filter(|a| a.listens()) {
                                         a.book.heard(
                                             &caller_turn_text,
                                             &talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language),
