@@ -7240,6 +7240,97 @@ async fn replay_ask_only_an_offer_within_the_limit_waits_for_the_owners_yes() {
     }
 }
 
+/// The model hands the same offer over twice: the owner gets one question,
+/// and their yes to it still counts.
+#[tokio::test]
+async fn replay_details_the_same_offer_twice_is_one_question() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "details-twice";
+    let (root, store) = universal_errand(id, true, false);
+    let mut s = opened();
+    s.push(Step::Send(check_proposal("cp-1", 5500)));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(check_proposal("cp-2", 5500)));
+    s.push(Step::Await("toolResponse", 2));
+    s.push(Step::Pause(1500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "both are answered");
+    let second = tool_answer(&fake, 1);
+    let questions = store.get(id).map(|e| e.questions).unwrap_or_default();
+    let q = questions.last().cloned().expect("a question");
+    let before = client_texts(&fake, 0).len();
+    crate::errands::say(&store, id, &q.options[0], Some(&q.id)).unwrap();
+    assert!(wait_until(|| client_texts(&fake, 0).len() > before).await, "the yes reaches the call");
+    let heard = client_texts(&fake, 0)[before..].join("\n");
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("details_twice", &fake, &r, force);
+    assert_eq!(questions.len(), 1, "one card: {questions:?}");
+    assert_eq!(second["response"]["decision"], "ask_owner", "{second}");
+    assert!(heard.contains("agreed to this exact offer"), "{heard}");
+}
+
+/// While the owner is asked, "I'm still waiting…" plays to its end: cut at
+/// its first word it was heard as a yes.
+#[tokio::test]
+async fn replay_details_a_line_that_it_is_still_open_plays_whole() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("details-still", true);
+    let mut s = opened_then_ask("q1", "Two boxes for 55 dollars?");
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("I'm asking him now.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(in_text("So can I write it down?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("I'm still waiting for his answer, ")));
+    s.push(Step::Send(model_audio(1400)));
+    s.push(Step::Send(out_text("so nothing is decided yet.")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(1500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "details-still"));
+    let whole = wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES * 6).await;
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("details_still", &fake, &r, force);
+    assert!(whole, "the whole line goes out");
+}
+
+/// The AI saying the same line over and over to someone who only waits: told
+/// to say goodbye at the second, and the call ends at the next one.
+#[tokio::test]
+async fn replay_details_the_same_line_over_and_over_ends_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (theirs, line) in [
+        (["No problem, I'll stay on the line.", "Take your time, I'll be right here.", "Still here when you're ready."], "I will pass this on and get back to you. Thank you."),
+        (["沒關係，我在線上等您。", "您慢慢來，我都在。", "我還在喔。"], "我會把這個狀況轉達給他，再跟您聯絡。"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = reach_errand("details-round", false);
+        let mut s = opened();
+        for (i, said) in theirs.iter().enumerate() {
+            s.push(Step::Send(in_text(said)));
+            s.push(Step::Send(model_audio(300)));
+            s.push(Step::Send(out_text(line)));
+            s.push(Step::Send(turn_complete()));
+            s.push(if i == 1 { Step::Await("clientContent", 2) } else { Step::Pause(200) });
+        }
+        s.push(Step::Pause(9000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, "details-round"));
+        let noted = wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("same thing twice"))).await;
+        let (r, force) = if noted { call.end_within(Duration::from_secs(8)).await } else { call.hang_up().await };
+        let _ = std::fs::remove_dir_all(&root);
+        report("details_round", &fake, &r, force);
+        assert!(noted, "{line}: told to say goodbye");
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{line}");
+        assert!(force);
+    }
+}
+
 /// L01 when the model drops its offer while the owner has the question (the
 /// other side spoke over the wait): the note that it is still asking names
 /// the offer alone, never the owner's limit or their question.

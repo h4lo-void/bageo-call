@@ -4786,7 +4786,7 @@ fn delivered_questions<'a>(
 }
 
 /// The AI's words in a turn while a question it told the other side it is
-/// asking still waits (`told`), say it again or run on ([`crate::errands::waiting_turn_overrun`]):
+/// asking still waits (`told`), run on ([`crate::errands::waiting_turn_overrun`]):
 /// the rest of the turn is cut, once per turn (`cut`). Not a closing line: it
 /// may say goodbye when they cannot wait.
 fn waiting_turn_cut_due(told: bool, cut: bool, turn_words: &str) -> bool {
@@ -7295,6 +7295,11 @@ pub async fn run_session(
     let mut ask_note_owed = false;
     let mut ask_cut_turn = false;
     let mut ask_wait_cuts: u32 = 0;
+    // The offers whose questions wait for the owner, by the call that asked.
+    let mut ask_offers: std::collections::HashMap<String, crate::errands::universal::Proposal> = std::collections::HashMap::new();
+    // The AI telling them the same thing over and over, and what it owes for it.
+    let mut same_line = crate::errands::SameLine::default();
+    let mut circling = crate::errands::Circling::No;
     // The other side's words since the last model turn: a question mark here
     // is a chase. Cleared at each turnComplete, so "I'll wait" does not inherit
     // an earlier mark.
@@ -8788,6 +8793,33 @@ pub async fn run_session(
                 last_activity_at = tokio::time::Instant::now();
             }
         }
+        // An errand going round in circles ([errands::SameLine]): told to say
+        // goodbye; the same line once more after that ends the call.
+        if circling != crate::errands::Circling::No {
+            if wrap_up_sent || goodbye_pending || crate::errands::says_something_new(&store_turn_text) {
+                circling = crate::errands::Circling::No;
+            } else if !activity_open && !model_generating && play_head.drained_for(Duration::from_millis(300), PLAYER_DRAIN_SLACK_BYTES) {
+                let over = std::mem::replace(&mut circling, crate::errands::Circling::No) == crate::errands::Circling::End;
+                info!("Gemini Live errand going round in circles serial={serial} end={over}");
+                if over {
+                    break SessionExit { reason: SessionEndReason::Goodbye, force_hangup: true, wait_playout: None };
+                }
+                repeat_guard.clear();
+                model_turn_pending = true;
+                reply_clock.disarm();
+                if let Err(e) = send_text_before_deadline(
+                    &mut sink,
+                    crate::errands::same_line_client_content(),
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini errand same-line send",
+                )
+                .await
+                {
+                    warn!("Gemini Live errand same-line note failed serial={serial}: {e:#}");
+                }
+                last_activity_at = tokio::time::Instant::now();
+            }
+        }
         // Stalling: the caller said bye. If the model answered by itself its turn is
         // checked at turnComplete; if it stays quiet it is told to hold them.
         if let Some(due) = stall_keep_due {
@@ -9469,8 +9501,18 @@ pub async fn run_session(
                                                         play_head.request_flush();
                                                     }
                                                 }
-                                                let checked = e.check_proposal(&call.args).await;
+                                                // The offer the owner already has a question about: no second card.
+                                                let offer = crate::errands::universal::Proposal::from_tool_args(&call.args, "", 0, 0);
+                                                let with_owner = ask_offers
+                                                    .iter()
+                                                    .find(|(k, p)| ask_waiting.contains(*k) && p.same_offer(&offer))
+                                                    .map(|(k, _)| !ask_not_delivered.contains(k));
+                                                let checked = if with_owner.is_some() { None } else { e.check_proposal(&call.args).await };
                                                 let answer_now = match checked {
+                                                    _ if with_owner.is_some() => {
+                                                        info!("Gemini Live check_proposal serial={serial} id={key} — the owner already has this offer");
+                                                        Some(crate::errands::universal::same_offer_live_json(with_owner == Some(true)))
+                                                    }
                                                     Some((crate::errands::universal::ProposalVerdict::AskOwner(ask), p)) => match e.proposal_question(&ask, &p) {
                                                         Some(q) => {
                                                             info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision=ask_owner", p.proposal_id);
@@ -9609,6 +9651,9 @@ pub async fn run_session(
                                                 None => question,
                                             };
                                             ask_questions.insert(key.clone(), kept_question);
+                                            if let Some((_, p)) = proposal.as_ref() {
+                                                ask_offers.insert(key.clone(), p.clone());
+                                            }
                                             // The gate: nothing more goes out until the question is
                                             // with the owner; what is queued now (an "I'll ask" said
                                             // before it got there) is not played (plan §4.3, P5).
@@ -10197,10 +10242,10 @@ pub async fn run_session(
                                     }
                                 }
                                 // An errand waiting for the owner's answer after the AI told
-                                // them it is asking: a turn that says so again (「還在確認中，
-                                // 請稍等」 four times in a call) or runs past a few words (its
-                                // own answer to the question) is cut where it is; the note
-                                // after the turn asks for a word or two.
+                                // them it is asking: a turn that runs on (its own answer to
+                                // the question) is cut where it is; a line that it is still
+                                // waiting plays whole. The note after the turn says how to
+                                // answer meanwhile.
                                 if errand.is_some()
                                     && !out_tx.is_empty()
                                     && !goodbye_pending
@@ -10221,7 +10266,7 @@ pub async fn run_session(
                                         play_head.set_generating(false);
                                     }
                                     info!(
-                                        "Gemini Live errand waiting for the owner serial={serial} n={ask_wait_cuts} cut_playback={cut} — the AI said it is asking again or ran on: rest of the turn cut text={t}",
+                                        "Gemini Live errand waiting for the owner serial={serial} n={ask_wait_cuts} cut_playback={cut} — the AI ran on: rest of the turn cut text={t}",
                                         t = Said(&turn_out_text)
                                     );
                                 }
@@ -11252,6 +11297,11 @@ pub async fn run_session(
                                         if errand_vm_at == Some(AFTER_THIS_TURN) {
                                             errand_vm_at = Some(audio_chunks_out);
                                         }
+                                        if waiting_now {
+                                            same_line.clear();
+                                        } else if turn_had_audio && !tool_quiet {
+                                            circling = same_line.turn(&turn_out_text, &store_turn_text);
+                                        }
                                     }
                                     store_turn_text.clear();
                                     if crate::errands::still_asking_after_turn(
@@ -11657,6 +11707,7 @@ pub async fn run_session(
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
                 }
+                ask_offers.remove(&done.key);
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
