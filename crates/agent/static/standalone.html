@@ -1679,7 +1679,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <canvas aria-hidden="true"></canvas>
               </div>
               <div class="ts-ends" aria-hidden="true"><span data-i18n="ts_casual"></span><span data-i18n="ts_formal"></span></div>
-              <div class="help" id="tsCustomNote" data-i18n="ts_custom" hidden></div>
+              <div class="help" id="tsCustomNote" data-i18n="ts_custom_shop" hidden></div>
             </div>
             <label class="bsw"><span><b data-i18n="f_shop_mode"></b><small data-i18n="f_shop_mode_h"></small></span><span class="switch icon"><input type="checkbox" id="shopModeOn" data-k="shop_mode" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" id="shopModeNameField" hidden><label for="shopModeName" data-i18n="f_shop_name"></label>
@@ -10194,7 +10194,10 @@ function syncDynamicSettingsUi() {
   $("shopModeNameField").hidden = !$("shopModeOn").checked;
   // The owner's own prompt replaces the talk style and shop mode.
   const custom = $("f-gemini_persona_prompt").value.trim();
-  $("tsCustomNote").hidden = !custom || custom === curDefaultPrompt().trim() || custom === curDefaultTemplate().trim();
+  // Bageo also knows a saved copy of an older or other-language built-in prompt.
+  const style = pickedStyle();
+  const savedCopy = !!(S.builtin_prompts && S.builtin_prompts[style]) && custom === String(S[`gemini_${style}_prompt`] || "").trim();
+  $("tsCustomNote").hidden = !custom || savedCopy || custom === curDefaultPrompt().trim() || custom === curDefaultTemplate().trim();
   $("abSayField").hidden = !asMe;
   $("abAvoidField").hidden = !asMe;
   $("abAsksField").hidden = asMe;
@@ -10478,12 +10481,14 @@ $("btnPromptCopyIn").addEventListener("click", async () => {
   }
   ta.value = builtin;
   syncPromptDraft();
+  syncDynamicSettingsUi();
   queueFieldAutoSave(ta, true);
 });
 $("btnPromptClear").addEventListener("click", () => {
   const ta = $("f-gemini_persona_prompt");
   ta.value = "";
   syncPromptDraft();
+  syncDynamicSettingsUi();
   queueFieldAutoSave(ta, true);
 });
 

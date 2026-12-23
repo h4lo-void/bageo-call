@@ -4147,6 +4147,14 @@ fn masked(rt: &RuntimeSettings) -> Value {
             "persona": crate::prompts::default_prompt_template(rt.lang(), false),
         }),
     );
+    // Which saved prompts are a built-in one kept as it was.
+    m.insert(
+        "builtin_prompts".into(),
+        json!({
+            "assistant": crate::prompts::is_unedited_default(&rt.gemini_assistant_prompt, true, &rt.owner_name),
+            "persona": crate::prompts::is_unedited_default(&rt.gemini_persona_prompt, false, &rt.owner_name),
+        }),
+    );
     // Lists the page builds its menus from.
     m.insert(
         "voices".into(),
@@ -7094,6 +7102,12 @@ mod tests {
         store.apply_patch(&json!({ "shop_mode": false, "shop_name": "" })).unwrap();
         let back = store.replace_from_backup(&backup, true, false, false).unwrap();
         assert!(back.shop_mode && back.shop_name == on.shop_name);
+        // The page's note for an own prompt: a saved built-in copy of another language is not one.
+        let copy = crate::prompts::default_prompt_template(crate::locale::Lang::En, false);
+        store.apply_patch(&json!({ "gemini_persona_prompt": copy })).unwrap();
+        assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(true));
+        store.apply_patch(&json!({ "gemini_persona_prompt": "My own words." })).unwrap();
+        assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
