@@ -959,6 +959,9 @@ dialog .nset-sys{display:flex;margin-top:12px}
 body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 }
 /* Over the shared look (beer-ui.css): what is this page's own */
+/* A long confirm button wraps instead of sticking out at large type. */
+.beer dialog.bottom .dlg-btns{flex-wrap:wrap}
+.beer dialog.bottom .dlg-btns>.btn{flex:1 1 8rem;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
 /* bookings: the calls list's rows (.tiles, .call, .day); only what a row adds is here */
 .beer #view-bookings .tiles>.bo-row{cursor:auto}
 .bo-row.bo-new{animation:rise .4s var(--ease)}
@@ -5730,7 +5733,9 @@ $("btnBlock").addEventListener("click", async () => {
   if (!num) return;
   const known = contactOf(c);
   if (known && known.kind === "blacklist") return toast(t("d_blocked_already", { num }));
-  const reason = await ask({ title: t("d_block_title", { num }), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
+  // Blocking moves a Whitelist or Stall list contact onto the Blacklist. Say which list first.
+  const leave = known && (known.kind === "whitelist" || known.kind === "stall") ? t(known.kind === "whitelist" ? "d_block_leave_wl" : "d_block_leave_stall") : "";
+  const reason = await ask({ title: t("d_block_title", { num }), body: leave, label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
   if (reason == null) return;
   try {
     const d = await api("/contacts/block", jsonBody("POST", { number: num, reason: String(reason).trim() }));
