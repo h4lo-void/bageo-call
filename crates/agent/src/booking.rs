@@ -241,6 +241,10 @@ pub fn windows(hours: &[Hours], date: NaiveDate) -> Vec<Span> {
 /// whether the owner has something on.
 pub fn judge(r: &Rules, want: Span, busy: &[Span], holds: &[Span], closed: &[Span], now: NaiveDateTime) -> Verdict {
     let slot = Span { start: want.start, end: want.start + r.length() };
+    // Time off answers the same for any time of it, the near ones too.
+    if closed.iter().any(|c| slot.overlaps(c)) {
+        return Verdict::NotAvailable;
+    }
     if !windows(&r.hours, slot.start.date())
         .iter()
         .any(|w| w.start <= slot.start && slot.end <= w.end)
@@ -252,10 +256,7 @@ pub fn judge(r: &Rules, want: Span, busy: &[Span], holds: &[Span], closed: &[Spa
     }
     let buffer = Duration::minutes(i64::from(r.buffer));
     let padded = Span { start: slot.start - buffer, end: slot.end + buffer };
-    if slot.start.date() > r.last_day(now)
-        || busy.iter().chain(holds).any(|b| padded.overlaps(b))
-        || closed.iter().any(|c| slot.overlaps(c))
-    {
+    if slot.start.date() > r.last_day(now) || busy.iter().chain(holds).any(|b| padded.overlaps(b)) {
         return Verdict::NotAvailable;
     }
     Verdict::Free(slot)
@@ -701,6 +702,15 @@ mod tests {
         assert_eq!(judge(&r, want, &[], &[], &off, now()), Verdict::NotAvailable);
         assert_eq!(judge(&r, hour(8, 9, 0), &[], &[], &off, now()), Verdict::Free(hour(8, 9, 0)));
         assert_eq!(judge(&r, want, &[], &[want], &[], now()), Verdict::NotAvailable);
+        // A time too near or outside the hours of a day off answers like the rest of it.
+        for near in [hour(7, 9, 0), hour(7, 20, 0)] {
+            assert_eq!(judge(&r, near, &[], &[], &off, at(7, 8, 50)), Verdict::NotAvailable);
+        }
+        // The times offered instead are not of a day off.
+        let got = alternatives(&r, Some(at(7, 10, 0)), None, None, &[], &[], &off, now());
+        assert_eq!(starts(&got), vec![at(8, 10, 0), at(9, 10, 0), at(10, 10, 0)]);
+        let got = next_openings(&r, at(14, 0, 0), &[], &[], &off, now());
+        assert!(got.iter().all(|s| s.start >= at(8, 0, 0)), "{got:?}");
     }
 
     #[test]

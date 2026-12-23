@@ -44,6 +44,7 @@ mod caller_tail;
 mod calls;
 mod calls_http;
 mod closing;
+mod closures;
 mod config;
 mod console_i18n;
 mod console_session;
@@ -1421,6 +1422,8 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
         PathBuf::from(&settings.calls_data_dir).join("tasks"),
         Some(phone_region::home_region(&settings_store.snapshot())),
     );
+    // Days callers cannot book, set on the bookings page.
+    task_store.desk().set_closures(closures::path(task_store.root()));
     // The key phones use over Wi-Fi, kept next to the call records (phone_wifi).
     phone_wifi::init(std::path::Path::new(&settings.calls_data_dir));
     // The key a plugged-in phone and this agent check each other with (phone_link).
@@ -1587,7 +1590,8 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
-    // Times kept for callers: the owner is reminded before one ends.
+    // Times kept for callers: the owner is reminded before one ends. What time
+    // off still has to cancel goes on here too, after a restart as well.
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -1604,6 +1608,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                     control: Some(state.control.as_ref()),
                 };
                 owner.tend_holds(&state.http, chrono::Local::now().naive_local()).await;
+                closures::run(&owner, &state.http).await;
             }
         });
     }

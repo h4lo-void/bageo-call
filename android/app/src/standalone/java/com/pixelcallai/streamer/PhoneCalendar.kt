@@ -19,6 +19,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
+import android.provider.CalendarContract.Reminders
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -146,6 +147,7 @@ object PhoneCalendar {
                     force = o.optBoolean("force", false),
                     title = o.optString("title"),
                     description = o.optString("description"),
+                    reminderMinutes = o.optInt("reminder_minutes", 0),
                 )
                 "move" -> CalRequest.Move(
                     id,
@@ -492,6 +494,15 @@ object PhoneCalendar {
 
         override fun delete(id: Long) {
             ctx.contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, id), null, null)
+        }
+
+        override fun remind(id: Long, minutes: Int) {
+            val values = ContentValues().apply {
+                put(Reminders.EVENT_ID, id)
+                put(Reminders.MINUTES, minutes)
+                put(Reminders.METHOD, Reminders.METHOD_ALERT)
+            }
+            ctx.contentResolver.insert(Reminders.CONTENT_URI, values) ?: Log.w(TAG, "calendar reminder not added")
         }
     }
 }

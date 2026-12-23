@@ -86,6 +86,14 @@ class CalendarOpsTest {
         override fun delete(id: Long) {
             if (!failDelete) events[id] = events.getValue(id).copy(deleted = true)
         }
+
+        val reminders = LinkedHashMap<Long, Int>()
+        var failRemind = false
+
+        override fun remind(id: Long, minutes: Int) {
+            if (failRemind) throw IllegalStateException("provider")
+            reminders[id] = minutes
+        }
     }
 
     private val store = Fake()
@@ -106,6 +114,30 @@ class CalendarOpsTest {
 
     private fun book(id: String = "r1", tag: String = "tag-1", start: String = "2030-01-08T10:00", end: String = "2030-01-08T11:00", buffer: Int = 0, force: Boolean = false) =
         ops.run(CalRequest.Book(id, tag, start, end, buffer, force, "Test booking", "Test caller"))
+
+    private fun bookReminded(minutes: Int, tag: String = "tag-1", start: String = "2030-01-08T10:00", end: String = "2030-01-08T11:00") =
+        ops.run(CalRequest.Book("m-$tag", tag, start, end, 0, false, "Test booking", "Test caller", minutes))
+
+    @Test
+    fun aReminderIsAddedOnlyWhenAsked() {
+        assertTrue(book().ok)
+        assertTrue(store.reminders.isEmpty())
+        assertTrue(bookReminded(30, "tag-2", "2030-01-09T10:00", "2030-01-09T11:00").ok)
+        assertEquals(listOf(30), store.reminders.values.toList())
+        // Too long or negative is none.
+        assertTrue(bookReminded(MAX_REMINDER_MIN + 1, "tag-3", "2030-01-10T10:00", "2030-01-10T11:00").ok)
+        assertTrue(bookReminded(-1, "tag-4", "2030-01-11T10:00", "2030-01-11T11:00").ok)
+        assertEquals(1, store.reminders.size)
+    }
+
+    @Test
+    fun aFailedReminderDoesNotFailTheBooking() {
+        store.failRemind = true
+        val reply = bookReminded(30)
+        assertTrue(reply.ok)
+        assertEquals("dev:41", reply.eventId)
+        assertEquals(1, store.events.size)
+    }
 
     @Test
     fun eachRowOfTheBusyTable() {

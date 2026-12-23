@@ -4350,6 +4350,107 @@ async fn bookings_list(State(state): State<CallsState>, headers: HeaderMap, Quer
     Json(appointment_owner(&state, &rt, "").bookings().await).into_response()
 }
 
+/// The days off as the bookings page shows them; `pending`: appointments still
+/// to be cancelled for one.
+fn closures_json(state: &CallsState) -> Value {
+    let file = crate::closures::path(state.task_store.root());
+    let list: Vec<Value> = crate::closures::list(&file, chrono::Local::now().date_naive())
+        .iter()
+        .map(|c| json!({"id": c.id, "from": c.from, "to": c.to, "pending": c.cancel.len()}))
+        .collect();
+    json!({"ok": true, "closures": list})
+}
+
+async fn closures_list(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    Json(closures_json(&state)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct NewClosure {
+    from: String,
+    to: String,
+    /// Cancel what is booked on those days and tell the callers.
+    #[serde(default)]
+    cancel: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct EndClosure {
+    id: String,
+}
+
+/// `POST {from, to, cancel?}` adds days off; they refuse new bookings from
+/// then on, and the cancelling goes on by itself.
+async fn closures_add(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    // JSON only, like a cancellation.
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(new) = serde_json::from_slice::<NewClosure>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let now = chrono::Local::now().naive_local();
+    let cancel = if new.cancel {
+        crate::closures::affected(&state.task_store.list(0).await, &new.from, &new.to, now)
+    } else {
+        Vec::new()
+    };
+    let cancels = !cancel.is_empty();
+    let file = crate::closures::path(state.task_store.root());
+    match crate::closures::add(&file, &new.from, &new.to, cancel, now.date()) {
+        Ok(Ok(_)) => {}
+        Ok(Err(why)) => return api_error(StatusCode::BAD_REQUEST, why.code(), why.code()),
+        Err(e) => {
+            warn!("time off not saved: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
+        }
+    }
+    if cancels {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let rt = state.settings_store.snapshot();
+            let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
+            crate::closures::run(&appointment_owner(&state, &rt, &console), &state.http).await;
+        });
+    }
+    Json(closures_json(&state)).into_response()
+}
+
+/// `DELETE {id}` ends days off early; what was cancelled stays cancelled.
+async fn closures_end(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(end) = serde_json::from_slice::<EndClosure>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let file = crate::closures::path(state.task_store.root());
+    if let Err(e) = crate::closures::remove(&file, &end.id, chrono::Local::now().date_naive()) {
+        warn!("time off not saved: {e}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
+    }
+    Json(closures_json(&state)).into_response()
+}
+
 /// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify}`:
 /// `{ok: true, booking, notice}`, or [`change_refused`].
 async fn appointment_change(
@@ -7825,6 +7926,33 @@ pub(crate) mod tests {
         format!("http://127.0.0.1:{port}")
     }
 
+    #[tokio::test]
+    async fn closures_are_added_listed_and_ended_over_http() {
+        let root = std::env::temp_dir().join(format!("bageo-closures-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = quick_state(&root);
+        state.settings.calls_ui_token = "closures-pw".into();
+        let base = spawn_router(state.clone()).await;
+        let url = format!("{base}/api/booking/closures");
+        let client = reqwest::Client::new();
+        let day = |n: i64| (chrono::Local::now().date_naive() + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+        assert_eq!(client.get(&url).send().await.unwrap().status().as_u16(), 401);
+        for method in [reqwest::Method::POST, reqwest::Method::DELETE] {
+            assert_eq!(client.request(method.clone(), &url).json(&json!({})).send().await.unwrap().status().as_u16(), 401);
+            assert_eq!(client.request(method, &url).bearer_auth("closures-pw").send().await.unwrap().status().as_u16(), 400);
+        }
+        for bad in [json!({"from": day(-1), "to": day(1)}), json!({"from": day(2), "to": day(1)}), json!({"from": day(1), "to": day(401)}), json!({"from": day(1)})] {
+            let r = client.post(&url).bearer_auth("closures-pw").json(&bad).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 400, "{bad}");
+        }
+        let added: Value = client.post(&url).bearer_auth("closures-pw").json(&json!({"from": day(1), "to": day(3), "cancel": true})).send().await.unwrap().json().await.unwrap();
+        let c = &added["closures"][0];
+        assert_eq!((&c["from"], &c["to"], &c["pending"]), (&json!(day(1)), &json!(day(3)), &json!(0)), "{added}");
+        let ended: Value = client.delete(&url).bearer_auth("closures-pw").json(&json!({"id": c["id"]})).send().await.unwrap().json().await.unwrap();
+        assert_eq!(ended, json!({"ok": true, "closures": []}));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The bookings page over HTTP, against a phone with a calendar: the
     /// answers' shape, the console password and JSON on every change.
     #[tokio::test]
@@ -9152,6 +9280,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/appointments/{id}/retry-sms", post(appointment_retry_sms))
         .route("/api/appointments/{id}/{action}", post(appointment_change))
         .route("/api/bookings", get(bookings_list))
+        .route("/api/booking/closures", get(closures_list).post(closures_add).delete(closures_end))
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
         .merge(crate::backup::router())
