@@ -674,7 +674,7 @@ fn fold_spoken_contact_text(text: &str) -> String {
         .replace("。", ".") // Whisper sometimes ends domain with 。
 }
 
-fn spoken_digit_char(ch: char) -> Option<char> {
+pub(crate) fn spoken_digit_char(ch: char) -> Option<char> {
     match ch {
         '0' | '０' | '零' | '〇' | '洞' => Some('0'),
         '1' | '１' | '一' | '幺' | '么' => Some('1'),

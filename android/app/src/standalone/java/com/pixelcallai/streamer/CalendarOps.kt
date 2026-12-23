@@ -138,6 +138,8 @@ internal interface CalendarStore {
     /** The new event's id, or null when the provider did not take it. */
     fun insert(event: CalNewEvent): Long?
     fun update(id: Long, startMs: Long, endMs: Long, zone: String)
+    /** Only the event's description. */
+    fun describe(id: Long, description: String)
     fun delete(id: Long)
     /** A system reminder [minutes] before the event. */
     fun remind(id: Long, minutes: Int)
@@ -190,6 +192,13 @@ internal sealed class CalRequest {
         val eventId: String,
         val start: String,
         val end: String,
+    ) : CalRequest()
+
+    data class Describe(
+        override val id: String,
+        val tag: String,
+        val eventId: String,
+        val description: String,
     ) : CalRequest()
 
     data class Status(override val id: String, val items: List<CalItem>) : CalRequest()
@@ -340,7 +349,7 @@ internal fun maskAccount(account: String): String {
 }
 
 /**
- * The five operations. Not thread safe: [PhoneCalendar] runs them one at a time.
+ * The six operations. Not thread safe: [PhoneCalendar] runs them one at a time.
  *
  * The replies to the last [REPLAY_LIMIT] `book`, `move` and `cancel` ids are kept and sent
  * again after a reconnect ([replies]); one that succeeded also answers a repeat of its id.
@@ -365,6 +374,7 @@ internal class CalendarOps(
                 is CalRequest.Book -> book(request)
                 is CalRequest.Move -> move(request)
                 is CalRequest.Cancel -> cancel(request)
+                is CalRequest.Describe -> describe(request)
                 is CalRequest.Status -> status(request)
                 is CalRequest.Invalid -> CalReply(id, "bad_request")
             }
@@ -545,6 +555,23 @@ internal class CalendarOps(
         }
         if (!gone) throw CalFailure("unverified", eventIdOf(eventId))
         return CalReply(r.id)
+    }
+
+    /** Another description for its own event, wherever the owner has moved it; nothing else of it changes. */
+    private fun describe(r: CalRequest.Describe): CalReply {
+        requireAccess(write = true)
+        val eventId = parseEventId(r.eventId) ?: throw CalFailure("bad_request")
+        if (!TAG_SHAPE.matches(r.tag)) throw CalFailure("bad_request")
+        val e = ownEvent(eventId, r.tag)
+        val description = withRefLine(r.description, r.tag)
+        if (e.description != description) store.describe(eventId, description)
+        val ok = try {
+            store.event(eventId)?.let { !it.deleted && it.description == description } == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) throw CalFailure("unverified", eventIdOf(eventId))
+        return CalReply(r.id, eventId = eventIdOf(eventId))
     }
 
     private fun status(r: CalRequest.Status): CalReply {

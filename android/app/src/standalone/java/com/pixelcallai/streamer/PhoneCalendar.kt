@@ -167,6 +167,12 @@ object PhoneCalendar {
                     start = o.getString("start"),
                     end = o.getString("end"),
                 )
+                "describe" -> CalRequest.Describe(
+                    id,
+                    tag = o.getString("tag"),
+                    eventId = o.getString("event_id"),
+                    description = o.getString("description"),
+                )
                 "status" -> {
                     val arr = o.getJSONArray("items")
                     CalRequest.Status(
@@ -484,6 +490,11 @@ object PhoneCalendar {
                 put(Events.DTEND, endMs)
                 put(Events.EVENT_TIMEZONE, zone)
             }
+            ctx.contentResolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, id), values, null, null)
+        }
+
+        override fun describe(id: Long, description: String) {
+            val values = ContentValues().apply { put(Events.DESCRIPTION, description) }
             ctx.contentResolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, id), values, null, null)
         }
 

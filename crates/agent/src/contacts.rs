@@ -1705,7 +1705,7 @@ pub fn named_number(number: &str, name: Option<&str>) -> String {
 /// parentheses, quotes and braces the prompt marks its sections, its
 /// placeholders and the contact's own line with (a note cannot close the
 /// `（備註：…）` around it and go on as an instruction).
-fn prompt_safe(s: &str, max: usize) -> String {
+pub(crate) fn prompt_safe(s: &str, max: usize) -> String {
     let s: String = s
         .chars()
         .map(|c| {
