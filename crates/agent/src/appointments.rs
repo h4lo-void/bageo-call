@@ -14273,6 +14273,7 @@ pub(crate) mod calendar_calls {
                     assert!(text.contains("never why a time is not possible") && text.contains("unless an answer says \"booked\""), "{text}");
                     assert!(text.contains("check_availability") && text.contains("propose_appointment"), "{text}");
                     assert!(!text.contains('{') && !text.contains("cannot see"), "{text}");
+                    assert!(text.contains("Never ask them to wait; say you are looking only while calling a function"), "{text}");
                 }
             }
         }

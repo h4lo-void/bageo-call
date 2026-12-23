@@ -7476,6 +7476,45 @@ async fn replay_calendar_books_in_one_call_only_after_the_callers_answer() {
     }
 }
 
+/// A short "let me have a look" said in the turn that looks at the calendar is
+/// fine and gets no note; the same words in a turn that calls nothing do.
+#[tokio::test]
+async fn replay_calendar_a_word_on_looking_gets_no_note_only_when_it_looks() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let notes = || sends_tried("no-wait").iter().filter(|l| *l == "gemini persona no-wait note send").count();
+    for look in ["One moment, let me have a look.", "我幫你查一下", "確認いたします、少々お待ちください", "Un momento, por favor"] {
+        assert!(crate::end_call::asks_to_wait(look), "{look}");
+        reset_refused_flags();
+        let before = notes();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(model_audio(200)),
+            Step::Send(out_text(look)),
+            Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": start }))),
+            Step::Await("toolResponse", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text(" 10:00.")),
+            Step::Send(turn_complete()),
+            Step::Await("realtimeInput.activityEnd", 2),
+            Step::Send(model_audio(200)),
+            Step::Send(out_text(look)),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, _) = calendar_call(&w).await;
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 950 * 32).await, "{look}");
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        assert_eq!(notes(), before, "{look}: it did look");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| notes() == before + 1).await, "{look}: it looked nothing up");
+        let (r, force) = call.hang_up().await;
+        report("calendar_word_on_looking", &fake, &r, force);
+    }
+}
+
 /// "Yes, bye", and the line is gone before the AI can call anything: the time
 /// it had just asked them about is kept, and nothing is written. Gone without
 /// another word: nothing is.
