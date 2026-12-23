@@ -108,6 +108,9 @@
     "ap_retry_sms": "SMS を再送",
     "ap_sms_from": "送信に使う端末",
     "ap_sms_from_call": "{phone}（この電話を受けた端末）",
+    "sms_c_paid_number": "有料またはサービス番号",
+    "sms_c_abroad": "海外の番号には自動送信しません",
+    "sms_c_limit": "通知の回数が多すぎます",
     "sms_c_offline": "スマホが接続されていません",
     "sms_c_old_app": "スマホのアプリが古い",
     "sms_c_timeout": "スマホが応答しない",
@@ -155,6 +158,7 @@
     "ap_call_done": "折り返しは終了",
     "ap_call_no_answer": "折り返しに出なかった",
     "ap_call_cut": "AI の折り返し電話が途中で切れました",
+    "ap_call_limit": "通知の回数が多すぎます。ご自身で連絡してください。",
     "ap_call_failed": "AI の折り返し電話をかけられませんでした",
     "ap_call_no_phone": "折り返せない：スマホ未接続",
     "ap_call_send_failed": "折り返せない：スマホが受信しない",
@@ -1905,6 +1909,8 @@
     "bo_add": "カレンダーに追加",
     "bo_more_n": "ほか {n} 件",
     "bo_not_told": "相手に未通知",
+    "bo_err_too_many": "通知の回数が多すぎます。ご自身で連絡してください。",
+    "bo_err_too_soon": "送ったばかりです。1分後にもう一度お試しください。",
     "bo_err_calendar_error": "カレンダーに登録できませんでした。もう一度お試しください。"
   }
 }

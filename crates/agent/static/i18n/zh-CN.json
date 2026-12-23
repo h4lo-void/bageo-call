@@ -108,6 +108,9 @@
     "ap_retry_sms": "重发短信",
     "ap_sms_from": "用哪部手机发",
     "ap_sms_from_call": "{phone}（接这通电话的手机）",
+    "sms_c_paid_number": "付费、增值或服务号码",
+    "sms_c_abroad": "国外号码不自动发送",
+    "sms_c_limit": "通知次数太多了",
     "sms_c_offline": "手机没连线",
     "sms_c_old_app": "手机 App 太旧",
     "sms_c_timeout": "手机没有响应",
@@ -155,6 +158,7 @@
     "ap_call_done": "AI 回电已结束",
     "ap_call_no_answer": "AI 回电未接听",
     "ap_call_cut": "AI 回拨中途断线",
+    "ap_call_limit": "通知次数太多了，请自己联系对方。",
     "ap_call_failed": "AI 回拨拨不出去",
     "ap_call_no_phone": "无法回电：没有手机连接",
     "ap_call_send_failed": "无法回电：手机没收到",
@@ -1905,6 +1909,8 @@
     "bo_add": "添加到日历",
     "bo_more_n": "还有 {n} 条",
     "bo_not_told": "对方没收到通知",
+    "bo_err_too_many": "通知次数太多了，请自己联系对方。",
+    "bo_err_too_soon": "刚通知过，1 分钟后再试。",
     "bo_err_calendar_error": "日历没有收下，请再试一次。"
   }
 }

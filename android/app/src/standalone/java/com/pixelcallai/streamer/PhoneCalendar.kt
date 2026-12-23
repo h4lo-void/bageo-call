@@ -285,28 +285,17 @@ object PhoneCalendar {
         false
     }
 
-    /** Show one event in the phone's calendar app: `ok`, `bad_request` or `no_app`. */
+    /** Show one event Bageo wrote in the phone's calendar app: `ok`, `bad_request` or `no_app`. */
     fun openEvent(ctx: Context, eventId: String): String {
         val n = parseEventId(eventId) ?: return "bad_request"
-        val intent = Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(Events.CONTENT_URI, n))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        // Calendar apps show the occurrence from these times.
-        try {
-            if (canRead(ctx)) {
-                Store(ctx).event(n)?.let {
-                    intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, it.startMs)
-                    intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, it.endMs)
-                }
-            }
+        val event = try {
+            if (canRead(ctx)) Store(ctx).event(n) else null
         } catch (e: Exception) {
-            Log.w(TAG, "calendar event times: ${e.javaClass.simpleName}")
+            Log.w(TAG, "calendar event: ${e.javaClass.simpleName}")
+            null
         }
-        return try {
-            ctx.startActivity(intent)
-            "ok"
-        } catch (_: Exception) {
-            "no_app"
-        }
+        if (!isOwnEvent(event, n in Prefs.calendarEvents(ctx))) return "bad_request"
+        return start(ctx, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(Events.CONTENT_URI, n)))
     }
 
     /** The calendar app at a day and time: `ok`, `bad_request` or `no_app`. */

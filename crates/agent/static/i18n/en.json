@@ -108,6 +108,9 @@
     "ap_retry_sms": "Send the text again",
     "ap_sms_from": "Send from",
     "ap_sms_from_call": "{phone} (took the call)",
+    "sms_c_paid_number": "paid or service number",
+    "sms_c_abroad": "number abroad, not texted automatically",
+    "sms_c_limit": "told too many times",
     "sms_c_offline": "the phone is not connected",
     "sms_c_old_app": "the phone app is too old",
     "sms_c_timeout": "the phone did not respond",
@@ -155,6 +158,7 @@
     "ap_call_done": "Call-back ended",
     "ap_call_no_answer": "Call-back, no answer",
     "ap_call_cut": "The AI's call-back was cut off",
+    "ap_call_limit": "Told too many times. Contact them yourself.",
     "ap_call_failed": "The AI's call-back couldn't be placed",
     "ap_call_no_phone": "No call-back: no phone connected",
     "ap_call_send_failed": "No call-back: the phone didn't get it",
@@ -1905,6 +1909,8 @@
     "bo_add": "Add to calendar",
     "bo_more_n": "{n} more",
     "bo_not_told": "Caller not told",
+    "bo_err_too_many": "Told too many times. Contact them yourself.",
+    "bo_err_too_soon": "Just sent. Try again in a minute.",
     "bo_err_calendar_error": "The calendar didn't take it. Try again."
   }
 }

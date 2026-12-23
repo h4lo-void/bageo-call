@@ -108,6 +108,9 @@
     "ap_retry_sms": "Reenviar el SMS",
     "ap_sms_from": "Enviar desde",
     "ap_sms_from_call": "{phone} (atendió la llamada)",
+    "sms_c_paid_number": "número de pago o de servicio",
+    "sms_c_abroad": "número extranjero, no se envía solo",
+    "sms_c_limit": "demasiados avisos",
     "sms_c_offline": "el teléfono no está conectado",
     "sms_c_old_app": "la app del teléfono es demasiado antigua",
     "sms_c_timeout": "el teléfono no respondió",
@@ -155,6 +158,7 @@
     "ap_call_done": "La devolución de llamada terminó",
     "ap_call_no_answer": "Llamó la IA y no contestaron",
     "ap_call_cut": "La llamada de la IA se cortó",
+    "ap_call_limit": "Demasiados avisos. Contacta tú mismo.",
     "ap_call_failed": "La IA no pudo hacer la llamada",
     "ap_call_no_phone": "Sin devolución: no hay teléfono conectado",
     "ap_call_send_failed": "Sin devolución: el teléfono no la recibió",
@@ -1905,6 +1909,8 @@
     "bo_add": "Añadir al calendario",
     "bo_more_n": "{n} más",
     "bo_not_told": "Sin avisar",
+    "bo_err_too_many": "Demasiados avisos. Contacta tú mismo.",
+    "bo_err_too_soon": "Acaba de enviarse. Prueba en un minuto.",
     "bo_err_calendar_error": "El calendario no lo ha guardado. Inténtalo de nuevo."
   }
 }

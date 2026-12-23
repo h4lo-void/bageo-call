@@ -26,6 +26,18 @@ class CalendarOpsTest {
         name: String = "Test $id",
     ) = CalInfo(id, name, "tester@example.com", access, visible, synced, primary)
 
+    @Test
+    fun onlyBageoEventsMayBeOpened() {
+        fun event(uri: String = "", description: String = "") =
+            CalEvent(7, 0, 1, description, uri, deleted = false, allDay = false, recurring = false, calendarId = 1)
+        assertTrue(isOwnEvent(event(uri = appUri("tag-1")), noted = false))
+        assertTrue(isOwnEvent(event(description = "x\n" + refLine("tag-1")), noted = false))
+        assertTrue(isOwnEvent(null, noted = true))
+        assertFalse(isOwnEvent(null, noted = false))
+        assertFalse(isOwnEvent(event(uri = "bageo://appt/", description = "Bageo ref: "), noted = false))
+        assertFalse(isOwnEvent(event(uri = "other://appt/tag-1", description = "Dentist"), noted = false))
+    }
+
     private inner class Fake : CalendarStore {
         var granted = CalAccess(unlocked = true, read = true, write = true)
         var cals = listOf(cal(1, primary = true))
