@@ -56,7 +56,7 @@ If the tool is on another network, it needs an HTTPS address that can reach Bage
 | `set_phone_mode` | Switch `phone` (name or serial from `get_status`; empty when only one phone is connected) to `ai` or `normal` | `mcp_actions` is `confirm` or `direct` |
 | `set_contact_list` | Put `number` on `kind` (`whitelist`, `blacklist`, `stall`) or take it off (`unblock`). `name` is an optional label | `mcp_actions` is `confirm` or `direct` |
 
-With `confirm`, `request_call` first asks you to press *Go ahead*. After that, look at `list_errands`. The confirmation waits 2 minutes. A request that includes `at` always waits for *Go ahead*.
+With `confirm`, `request_call` first asks you to press *Go ahead*. After that, look at `list_errands`. The confirmation waits 2 minutes. A request that includes `at` always waits for *Go ahead*. The AI agrees to nothing on its own, with `direct` too: a task that lets it decide gets a line saying it asks you first.
 
 `decide_task`, `answer_ai_question`, `set_phone_mode` and `set_contact_list` do the same when `mcp_actions` is `confirm`: the result is `kind=confirm` and nothing changes until you press *Go ahead*. With `direct`, they happen at once. At most 30 of these four per hour, all tools together. Every request that reaches your chat counts, whether you agreed or not.
 

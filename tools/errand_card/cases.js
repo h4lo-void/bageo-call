@@ -65,7 +65,7 @@
       allowed_actions: ["Fix it today under 2000"],
       unresolved: ["A new price"],
     };
-    await start("000009", "Ask the shop", { ok: true, missing: [], optional: [], brief, checklist: { spec: "shop.ask" } });
+    await start("000009", "Ask the shop", { ok: true, missing: [], optional: [], brief, ai_may_decide: true, checklist: { spec: "shop.ask" } });
     check("brief: no kind menu, brief shows", !$("erPreKind") && !$("erBrief").hidden && $("erBriefTask").value === brief.public_task, {
       kind: !!$("erPreKind"), brief: $("erBrief").hidden, task: $("erBriefTask").value,
     });
@@ -87,6 +87,22 @@
     check("brief: a second click does not dial again", posts().length === before + 1, posts().length);
     held.resolve(ok({ ok: true, errand: { id: "synth-brief", status: "queued", number: "000009", name: "", task: "Ask the shop" } }));
     await sleep(30);
+  });
+
+  await run("the AI asks first", async () => {
+    for (const [asks_first, key] of [[true, "er_brief_asks_first"], [false, "er_brief_ask_only"]]) {
+      await reset();
+      const brief = { public_task: "Order two boxes", asks_first, unresolved: [] };
+      await start("000011", "Order two boxes, you decide", { ok: true, missing: [], optional: [], brief, ai_may_decide: false });
+      check("asks first: no box to let it decide", $("erBriefMayRow").hidden && !$("erBrief").hidden);
+      check("asks first: the card says so " + asks_first, !$("erBriefOnly").hidden && $("erBriefOnly").textContent === t(key), $("erBriefOnly").textContent);
+      $("erBriefMay").value = "Order at any price";
+      T.post = () => ok({ ok: true, errand: { id: "synth-first-" + asks_first, status: "queued", number: "000011", name: "", task: "Order two boxes" } });
+      $("erPreOk").click();
+      await sleep(30);
+      const sent = posts()[posts().length - 1];
+      check("asks first: nothing typed there is sent", sent && sent.brief && !("allowed_actions" in sent.brief), sent);
+    }
   });
 
   await run("universal brief with a gap", async () => {

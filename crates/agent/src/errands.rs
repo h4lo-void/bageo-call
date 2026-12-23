@@ -1602,6 +1602,8 @@ struct Words {
     number_busy: String,
     /// AI answering is off or has no Gemini key: nothing dialed.
     no_ai: String,
+    /// The owner's terms could not be read: nothing dialed ([MODEL_UNREACHABLE]).
+    model_unreachable: String,
     /// Which SIM to dial with is not known.
     sim_unknown: String,
     /// No SIM can call that number's country.
@@ -1655,6 +1657,7 @@ fn words_from(t: &crate::locales_store::Texts) -> Words {
         wrong_sim: s("er_reason_wrong_sim"),
         number_busy: s("er_reason_number_busy"),
         no_ai: s("er_reason_no_ai"),
+        model_unreachable: s("er_reason_model_unreachable"),
         sim_unknown: s("er_reason_sim_unknown"),
         no_sim_for_country: s("er_reason_no_sim_for_country"),
         dialing: s("er_live_dialing"),
@@ -1737,6 +1740,7 @@ mod errand_words_moved {
             ("er_reason_wrong_sim", w.wrong_sim.clone()),
             ("er_reason_number_busy", w.number_busy.clone()),
             ("er_reason_no_ai", w.no_ai.clone()),
+            ("er_reason_model_unreachable", w.model_unreachable.clone()),
             ("er_reason_sim_unknown", w.sim_unknown.clone()),
             ("er_reason_no_sim_for_country", w.no_sim_for_country.clone()),
             ("er_live_dialing", w.dialing.clone()),
@@ -1778,8 +1782,8 @@ mod errand_words_moved {
     }
 
     /// SHA-256 of `code NUL key NUL value NUL` for the nine languages, keys in
-    /// byte order. The same digest the lines had in the code before they moved.
-    const MOVED: &str = "f39c74f5f91a2180f807f6ce732b1a824b46fc9fa00ae67f05a792f3c13a16d3";
+    /// byte order. A line added or changed on purpose brings a new one.
+    const MOVED: &str = "8bfa8af3dd4421b53d168432281cd1618f9c71c6f514ce31690568bcb60e8657";
 
     #[test]
     fn errand_words_core_lines_match_the_moved_file() {
@@ -1926,6 +1930,11 @@ fn outcome_label<'a>(w: &'a Words, outcome: &str) -> &'a str {
     w.outcomes[i].as_str()
 }
 
+/// [MODEL_UNREACHABLE] as the owner reads it in a chat.
+pub fn model_unreachable_text(lang: Lang) -> String {
+    words(lang).model_unreachable.clone()
+}
+
 /// Why a dial never got going, in the owner's words.
 fn code_reason(w: &Words, code: &str) -> String {
     match code {
@@ -1937,6 +1946,7 @@ fn code_reason(w: &Words, code: &str) -> String {
         "wrong_sim" => w.wrong_sim.clone(),
         "number_busy" => w.number_busy.clone(),
         "no_ai" => w.no_ai.clone(),
+        MODEL_UNREACHABLE => w.model_unreachable.clone(),
         "sim_unknown" => w.sim_unknown.clone(),
         "no_sim_for_country" => w.no_sim_for_country.clone(),
         "missed" => plan::words(locale::notify_lang()).missed.to_string(),
@@ -3373,6 +3383,7 @@ impl CallHooks {
                     b.commit_guard.proposal_id = p.proposal_id.clone();
                     b.commit_guard.revision = b.revision;
                     b.commit_guard.attempt = attempt;
+                    b.commit_guard.owner_approved = true;
                     approved = true;
                 }
                 brief = Some(b.clone());
@@ -3830,6 +3841,11 @@ pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
 /// (plan of 2026-12-21 §4.3).
 pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
     let mut decl = universal::check_proposal_declaration(CHECK_PROPOSAL);
+    // No list of allowed actions to name it by: the owner reads it in their question.
+    if !universal::ai_may_decide() {
+        let what = format!("What they offer that you would accept, in a few words, in {}: the person you call for reads it.", locale::notify_lang().name_en());
+        decl["parameters"]["properties"]["action"]["description"] = json!(what);
+    }
     if explicit_blocking {
         decl["behavior"] = json!("BLOCKING");
     }
@@ -4404,13 +4420,18 @@ fn followed(store: &ErrandStore, id: &str) -> Option<Errand> {
 /// may read it ([for_models], [dialogue_for_models]): no limit or private
 /// word of the owner's, of that errand or of `b`, this one.
 async fn earlier_block(env: &Env<'_>, prev: &Errand, b: &universal::UniversalBrief) -> String {
-    // Saved before briefs: every amount its words name is kept from the call.
-    let known = prev.brief.clone().unwrap_or_else(|| {
+    // Saved before briefs, or by a version that marked no text as read: its
+    // terms are read now; where they cannot be, what it was for is left out.
+    let mut known = prev.brief.clone().unwrap_or_else(|| {
         let masked = crate::preflight::redact_for_model(&prev.task);
         let mut k = universal::prepare(None, &masked, &masked, "", "", "");
         universal::apply_terms(&mut k, &universal::unread_terms(&masked), false, false);
         k
     });
+    if !known.terms_known() {
+        let _ = read_saved_terms(env, &mut known, prev, &prev.sim_country).await;
+    }
+    let known = known;
     let clean = |s: &str, max: usize| {
         let s = crate::preflight::redact_for_model(&b.scrub(&known.scrub(s)));
         let s = prompt_safe(&s, max);
@@ -4419,7 +4440,13 @@ async fn earlier_block(env: &Env<'_>, prev: &Errand, b: &universal::UniversalBri
     let model = |s: &str, max: usize| for_models(env.store, Some(&prev.id), &prev.record_id, true, s).map_or_else(String::new, |s| clean(&s, max));
     let r = prev.result.clone().unwrap_or_default();
     let options: Vec<String> = r.options.iter().map(|o| model(o, OPTION_MAX_CHARS)).filter(|o| !o.is_empty()).collect();
-    let task = if known.public_task.trim().is_empty() { &prev.task } else { &known.public_task };
+    let task: &str = if !known.terms_known() {
+        ""
+    } else if known.public_task.trim().is_empty() {
+        &prev.task
+    } else {
+        &known.public_task
+    };
     let mut lines = vec![
         ("What it was for", model(task, 600)),
         ("How it ended", model(&format!("{} {}", r.summary, r.details), 600)),
@@ -5527,10 +5554,12 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(cb.settings)) } else { e.sim_country.clone() };
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M (%A)").to_string();
     let system = universal::result_prompt(lang.name_en(), &now);
-    let user = universal::result_input(b, dialogue, &e.owner_instructions, &owner_answers(e));
+    let answers = owner_answers(e);
+    let user = universal::result_input(b, dialogue, &e.owner_instructions, &answers);
+    let owner_said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.iter().cloned()).collect();
     let label = |o: &str| outcome_label(&w, o).to_string();
     let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
-    let ctx = universal::VerifyCtx { brief: b, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
     let mut tries = 0;
     // The call is over: a busy service is waited for, not given up on.
     for pause in RESULT_PAUSES {
@@ -6360,15 +6389,41 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
         // Another dial has it, or it is no longer waiting.
         return (env.store.get(id), false);
     };
-    if placed.brief.is_none() {
-        // Schedules and retries created before briefs read their terms at the first dial.
-        let mut answers = std::mem::take(&mut placed.answers);
-        // A budget is a term to keep, not a detail the call may say.
-        let task = match answers.remove("budget") {
-            Some(budget) => format!("{}\nBudget: {budget}", placed.task),
-            None => placed.task.clone(),
+    if !placed.brief.as_ref().is_some_and(universal::UniversalBrief::terms_known) {
+        let brief = match placed.brief.take() {
+            // Schedules and retries created before briefs read their terms at the first dial.
+            None => {
+                let mut answers = std::mem::take(&mut placed.answers);
+                // A budget is a term to keep, not a detail the call may say.
+                let task = match answers.remove("budget") {
+                    Some(budget) => format!("{}\nBudget: {budget}", placed.task),
+                    None => placed.task.clone(),
+                };
+                ready_brief(env, universal::UniversalBrief::default(), &task, &placed.number, &pick.country, &answers).await
+            }
+            Some(mut b) => match read_saved_terms(env, &mut b, &placed, &pick.country).await {
+                Ok(()) => {
+                    put_in_call_lang_of(env, &mut b, &placed.number, &pick.country).await;
+                    Ok(b)
+                }
+                Err(code) => Err(code),
+            },
         };
-        let mut brief = ready_brief(env, universal::UniversalBrief::default(), &task, &placed.number, &pick.country, &answers).await;
+        let mut brief = match brief {
+            Ok(b) => b,
+            Err(code) => {
+                // Not placed: this dial does not count against the per-minute cap.
+                env.store.update(id, |e| {
+                    if e.dialed_at.last() == Some(&stamp) {
+                        e.dialed_at.pop();
+                    }
+                });
+                warn!(errand = id, "errand not dialed: its terms could not be read");
+                let result = Outcome { outcome: "failed".into(), summary: code_reason(&w, code), ..Default::default() };
+                end_try(&env.cb(), env.store, id, result, code, plan::dials_again(plan::GrabCase::PhoneTrouble), None).await;
+                return (env.store.get(id), false);
+            }
+        };
         keep_earlier_price(&mut brief, followed(env.store, &placed.follow_up_of).as_ref());
         placed.brief = Some(brief);
         if env.store.update_if(
@@ -6518,9 +6573,9 @@ fn request_brief(body: &Value) -> Result<universal::UniversalBrief, Refusal> {
 /// The brief of a new universal errand to `number`, as its call from a SIM
 /// of country `sim` will use it: masked, the SIM's contact filled in
 /// ([crate::preflight::universal_brief]), the task in the call's opening language.
-async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str, number: &str, sim: &str, answers: &BTreeMap<String, String>) -> universal::UniversalBrief {
+/// Err ([MODEL_UNREACHABLE]): the owner's terms could not be read.
+async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str, number: &str, sim: &str, answers: &BTreeMap<String, String>) -> Result<universal::UniversalBrief, &'static str> {
     let contact = env.rt.errand_contact_for(sim);
-    let given_limits = !base.limits.is_empty();
     let clear_public_task = base.public_task.trim().is_empty();
     let card_task = base.task.clone();
     let mut b = crate::preflight::universal_brief(task, Some(base), &contact, &env.rt.owner_name, answers);
@@ -6532,16 +6587,99 @@ async fn ready_brief(env: &Env<'_>, base: universal::UniversalBrief, task: &str,
     let public_given = reviewed || !clear_public_task;
     // The owner's terms, read before the dial on every way an errand is made
     // (the console, the phone's page, a chat's card, MCP and the API): the
-    // card's read again when the owner saw one, else one read now.
-    if !given_limits {
-        let country = terms_country(sim, number, &home_region(env.rt));
-        let terms =
-            crate::preflight::universal_terms(env.http, &crate::preflight::model_base(), &env.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
-        universal::apply_terms(&mut b, &terms, reviewed, public_given);
+    // card's when the owner saw one, else one read now.
+    read_env_terms(env, &mut b, task, number, sim, reviewed, public_given).await?;
+    put_in_call_lang_of(env, &mut b, number, sim).await;
+    Ok(b)
+}
+
+/// The owner's terms could not be read (no answer, a late one, a limit
+/// reached, an answer that does not read): nothing is dialed, since a price
+/// written out in words would go to the call.
+pub const MODEL_UNREACHABLE: &str = "model_unreachable";
+
+/// What a read of the owner's terms needs besides the brief.
+struct TermsRead<'a> {
+    http: &'a Client,
+    base: &'a str,
+    keys: &'a [String],
+    country: &'a str,
+}
+
+/// Reads what the texts of `b` say of the owner's terms, those not read yet
+/// ([universal::UniversalBrief::terms_read]): `task` (the owner's words as
+/// written), and what the call would hear besides it (a public task they
+/// changed, the details they gave). `reviewed`, `public_given`:
+/// [universal::apply_terms]. With no key at all nothing is read, and the
+/// brief stays unread: no call goes out then, and the dial reads it.
+async fn read_terms(r: &TermsRead<'_>, b: &mut universal::UniversalBrief, task: &str, reviewed: bool, public_given: bool) -> Result<(), &'static str> {
+    let task_unread = !b.is_read(&b.task);
+    // The owner's words standing in as the public task are read once.
+    let heard: Vec<String> = b.unread_heard().into_iter().filter(|t| !(task_unread && b.task.starts_with(t.as_str()))).collect();
+    if !task_unread && heard.is_empty() {
+        return Ok(());
     }
+    if task_unread {
+        b.forget_unread_price();
+    }
+    let given_limits = !b.limits.is_empty();
+    if r.keys.iter().all(|k| k.trim().is_empty()) {
+        if task_unread {
+            let seen = universal::unread_terms(&b.task);
+            universal::apply_terms(b, &seen, reviewed, public_given);
+        }
+        return Ok(());
+    }
+    let read = |text: String| async move { crate::preflight::universal_terms(r.http, r.base, r.keys, &text, r.country, crate::preflight::TERMS_WAIT).await };
+    let (of_task, of_heard) = tokio::join!(
+        async { if task_unread { read(task.to_string()).await.map(Some) } else { Some(None) } },
+        futures_util::future::join_all(universal::read_together(&heard).into_iter().map(read)),
+    );
+    let (Some(of_task), Some(of_heard)) = (of_task, of_heard.into_iter().collect::<Option<Vec<_>>>()) else {
+        return Err(MODEL_UNREACHABLE);
+    };
+    if let Some(t) = of_task {
+        if given_limits {
+            b.add_price_terms(&t, true);
+        } else {
+            universal::apply_terms(b, &t, reviewed, public_given);
+        }
+        b.note_read(&b.task.clone());
+    }
+    for t in &of_heard {
+        b.add_price_terms(t, given_limits);
+    }
+    b.public_task = b.scrub(&b.public_task);
+    for text in b.unread_heard() {
+        b.note_read(&text);
+    }
+    Ok(())
+}
+
+/// [read_terms] for an errand to `number` from a SIM of country `sim`.
+async fn read_env_terms(env: &Env<'_>, b: &mut universal::UniversalBrief, task: &str, number: &str, sim: &str, reviewed: bool, public_given: bool) -> Result<(), &'static str> {
+    let country = terms_country(sim, number, &home_region(env.rt));
+    let r = TermsRead { http: env.http, base: &crate::preflight::model_base(), keys: &env.rt.gemini_keys(), country: &country };
+    read_terms(&r, b, task, reviewed, public_given).await
+}
+
+/// The terms of a brief saved before its texts were marked as read (an
+/// errand from an older version, one made with no key), read before its dial.
+async fn read_saved_terms(env: &Env<'_>, b: &mut universal::UniversalBrief, e: &Errand, sim: &str) -> Result<(), &'static str> {
+    b.drop_leave();
+    let public_given = !b.task.starts_with(b.public_task.as_str());
+    read_env_terms(env, b, &e.task, &e.number, sim, true, public_given).await
+}
+
+/// [put_in_call_lang] for a call to `number` from a SIM of country `sim`.
+async fn put_in_call_lang_of(env: &Env<'_>, b: &mut universal::UniversalBrief, number: &str, sim: &str) {
     let (speaks, _) = script_plan(number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
-    put_in_call_lang(env, &mut b, speaks.lang).await;
-    b
+    // One the program did not make may name a price in words.
+    if !b.is_read(&b.public_task_call_lang) {
+        b.public_task_call_lang.clear();
+    }
+    put_in_call_lang(env, b, speaks.lang).await;
+    b.note_read(&b.public_task_call_lang.clone());
 }
 
 /// The country whose currency an amount the owner left open is in: the SIM's
@@ -6722,7 +6860,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
     let stamp = now_stamp();
     // A universal errand reads no kind of call: an unknown trade, a place
     // with no data, all go the same way (plan §1, §4.2 #5).
-    let mut brief = ready_brief(env, brief, &task, &number, &pick.country, &answers).await;
+    let mut brief = ready_brief(env, brief, &task, &number, &pick.country, &answers).await?;
     if !body.get("brief").is_some_and(Value::is_object) {
         keep_earlier_price(&mut brief, earlier.as_ref());
     }
@@ -7277,7 +7415,7 @@ fn unauthorized() -> Response {
 /// An error answer. `model_unreachable` is HTTP 503; every other code is HTTP 400.
 /// `error` and `code` both carry the code.
 fn bad(code: &str) -> Response {
-    let status = if code == "model_unreachable" { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_REQUEST };
+    let status = if code == MODEL_UNREACHABLE { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_REQUEST };
     (status, Json(json!({"ok": false, "error": code, "code": code}))).into_response()
 }
 
@@ -7329,14 +7467,15 @@ pub async fn now_of(state: &CallsState) -> Now {
 /// The words are masked: an MCP request carries no private value. The
 /// owner's terms are read once (the text model at `base`), so the card names
 /// what the AI may really do and the create reads them no second time.
-pub async fn universal_body(now: &Now, http: &Client, base: &str, number: &str, task: &str, body: &mut Value) -> universal::UniversalBrief {
+/// Err ([MODEL_UNREACHABLE]): they could not be read, and there is no card.
+pub async fn universal_body(now: &Now, http: &Client, base: &str, number: &str, task: &str, body: &mut Value) -> Result<universal::UniversalBrief, &'static str> {
     let sim = pick_phone(&now.phones, number, "", &home_region(&now.rt)).map(|p| p.country).unwrap_or_default();
     let mut b = crate::preflight::universal_brief(task, None, &now.rt.errand_contact_for(&sim), &now.rt.owner_name, &BTreeMap::new());
     let country = terms_country(&sim, number, &home_region(&now.rt));
-    let terms = crate::preflight::universal_terms(http, base, &now.rt.gemini_keys(), task, &country, crate::preflight::TERMS_WAIT).await;
-    universal::apply_terms(&mut b, &terms, false, false);
+    let r = TermsRead { http, base, keys: &now.rt.gemini_keys(), country: &country };
+    read_terms(&r, &mut b, task, false, false).await?;
     body["brief"] = serde_json::to_value(&b).unwrap_or(Value::Null);
-    b
+    Ok(b)
 }
 
 pub fn env_of<'a>(state: &'a CallsState, now: &'a Now) -> Env<'a> {
@@ -7608,7 +7747,6 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         Ok(b) => b,
         Err(r) => return bad(r.code),
     };
-    let given_limits = !base.limits.is_empty();
     let public_given = !base.public_task.trim().is_empty();
     let sim = pick_phone(&now_of(&state).await.phones, &number, "", &home_region(&rt)).map(|p| p.country).unwrap_or_default();
     let mut brief = crate::preflight::universal_brief(&task, Some(base), &rt.errand_contact_for(&sim), &rt.owner_name, &BTreeMap::new());
@@ -7616,19 +7754,13 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     // card waits for no extra round.
     let country = terms_country(&sim, &number, &home_region(&rt));
     let terms_model = crate::preflight::model_base();
-    let terms = async {
-        if given_limits {
-            None
-        } else {
-            Some(crate::preflight::universal_terms(&state.http, &terms_model, &keys, &task, &country, crate::preflight::TERMS_WAIT).await)
-        }
-    };
+    let r = TermsRead { http: &state.http, base: &terms_model, keys: &keys, country: &country };
     let (v, terms) = tokio::join!(
         crate::preflight::check_keys(&state.http, &terms_model, &keys, &task, &known, lang, crate::preflight::MODEL_TIMEOUT),
-        terms,
+        read_terms(&r, &mut brief, &task, false, public_given),
     );
-    if let Some(terms) = terms {
-        universal::apply_terms(&mut brief, &terms, false, public_given);
+    if let Err(code) = terms {
+        return bad(code);
     }
     // The contact set for the SIM is never asked again; what a booking or a
     // message still needs is asked once (plan §10.4 P3, P4, P8).
@@ -7641,6 +7773,8 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
         "region": region, "ladder": v.ladder, "source": v.source, "ms": v.ms, "unverified": v.unverified,
     });
     body["actions"] = json!(universal::actions_line(&brief, lang));
+    // Whether the card has a place to say what the AI may decide ([universal::AI_MAY_DECIDE]).
+    body["ai_may_decide"] = json!(universal::ai_may_decide());
     body["brief"] = serde_json::to_value(&brief).unwrap_or(Value::Null);
     Json(body).into_response()
 }
@@ -7670,6 +7804,9 @@ mod outcome_tests;
 
 #[cfg(test)]
 pub(crate) mod terms_tests;
+
+#[cfg(test)]
+mod ask_only_tests;
 
 #[cfg(test)]
 mod tests {
@@ -7900,7 +8037,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let main = format!("test-pre-main-{id}");
         let backup = format!("test-pre-backup-{id}");
-        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"spec\":\"restaurant.book\"}"}]}}]}"#;
+        let good = r#"{"candidates":[{"content":{"parts":[{"text":"{\"limits\": [], \"actions\": [], \"public_task\": \"\"}"}]}}]}"#;
         let base = crate::preflight::keyed_model(&main, (429, r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}"#), good).await;
         let root = std::env::temp_dir().join(format!("bageo-preflight-backup-{id}"));
         std::fs::create_dir_all(&root).unwrap();
@@ -12001,11 +12138,11 @@ mod tests {
     }
 
     /// Plan §4.2 #5, §10.7 #2: the preflight gives a brief for any trade, the
-    /// contact set is filled in and never asked again;
-    /// and its kind model down, a universal request still gets its brief.
+    /// contact set is filled in and never asked again; the model down, there
+    /// is no brief to confirm: the owner's terms are not known.
     #[tokio::test]
     async fn universal_preflight_gives_a_brief_with_the_contact_and_asks_only_what_is_missing() {
-        let down = crate::preflight::failing_model("500").await;
+        let up = crate::preflight::empty_model_base();
         let set = json!({"gemini_api_key": "test-key", "country_code": "886", "errand_booking_name": "Lee Wang", "errand_callback_number": "+1 555 0100"});
         let unset = json!({"gemini_api_key": "test-key", "country_code": "886"});
         // Tasks in several languages, most not Chinese.
@@ -12018,7 +12155,7 @@ mod tests {
             ("Demande à l'atelier de vitraux s'ils réparent une lampe", false),
         ] {
             let body = json!({"task": task, "number": "0223456789", "lang": "en"});
-            let (status, v) = universal_preflight_reply(&down, set.clone(), body.clone()).await;
+            let (status, v) = universal_preflight_reply(&up, set.clone(), body.clone()).await;
             assert_eq!(status, 200, "{task}: {v}");
             let b: universal::UniversalBrief = serde_json::from_value(v["brief"].clone()).unwrap_or_else(|e| panic!("{task}: {e} {v}"));
             assert_eq!((b.public_facts.booking_name.as_str(), b.public_facts.callback_number.as_str()), ("Lee Wang", "+1 555 0100"), "{task}");
@@ -12027,7 +12164,7 @@ mod tests {
             let keys = asked_keys(&v);
             assert!(!keys.iter().any(|k| k == "phone" || k == "name" || k == "contact"), "{task}: the contact set is not asked again: {keys:?}");
             assert!(v["actions"].as_str().is_some_and(|s| !s.is_empty()), "{task}: {v}");
-            let (_, v) = universal_preflight_reply(&down, unset.clone(), body).await;
+            let (_, v) = universal_preflight_reply(&up, unset.clone(), body).await;
             let keys = asked_keys(&v);
             if books {
                 assert!(keys.iter().any(|k| k == "phone" || k == "contact"), "{task}: a booking with no number set asks once: {keys:?}");
@@ -12036,27 +12173,25 @@ mod tests {
             }
         }
         // A message on voicemail with no number set: asked once before the dial.
-        let (_, v) = universal_preflight_reply(&down, unset.clone(), json!({"task": "Call the plumber and leave a message on voicemail about the leak", "number": "0223456789"})).await;
+        let (_, v) = universal_preflight_reply(&up, unset.clone(), json!({"task": "Call the plumber and leave a message on voicemail about the leak", "number": "0223456789"})).await;
         let b: universal::UniversalBrief = serde_json::from_value(v["brief"].clone()).unwrap();
         assert!(b.authority.allow_voicemail);
         assert!(asked_keys(&v).iter().any(|k| k == "phone"), "{v}");
-        // The model can be unavailable and preflight still returns a brief.
-        let on = json!({"gemini_api_key": "test-key", "country_code": "886"});
-        let (status, v) = universal_preflight_reply(&down, on.clone(), json!({"task": "幫我訂餐廳 明晚七點 兩位", "number": "0223456789", "universal": true})).await;
-        assert_eq!(status, 200, "{v}");
-        assert!(v["brief"].is_object() && v.get("checklist").is_none(), "{v}");
-        let (status, v) = universal_preflight_reply(&down, on, json!({"task": "幫我訂餐廳 明晚七點 兩位", "number": "0223456789"})).await;
-        assert_eq!(status, 200, "{v}");
-        assert!(v["brief"].is_object() && v.get("checklist").is_none(), "{v}");
+        // The terms cannot be read: no brief, with or without an amount in the words.
+        let down = crate::preflight::failing_model("500").await;
+        for task in ["幫我訂餐廳 明晚七點 兩位", "Order a cake, fifty dollars at most"] {
+            let (status, v) = universal_preflight_reply(&down, set.clone(), json!({"task": task, "number": "0223456789"})).await;
+            assert_eq!((status, v["code"].as_str(), v.get("brief")), (503, Some("model_unreachable"), None), "{task}: {v}");
+        }
     }
 
     /// Plan §1, §5.1: an unknown trade with no region data is made and
-    /// dialed without a model reply; the
+    /// dialed, once its terms are read; the
     /// SIM's contact is filled in; the same request key sent again returns
     /// the first errand and never dials twice; a bad key is refused.
     #[tokio::test]
     async fn universal_preflight_create_reads_no_kind_and_a_repeated_key_dials_once() {
-        let down = crate::preflight::failing_model("500").await;
+        let up = crate::preflight::empty_model_base();
         let mut rig = Rig::new();
         rig.rt.errand_callback_number = "+1 555 0100".into();
         rig.rt.sim_errand_contacts.insert("tw".into(), crate::settings_store::SimErrandContact { booking_name: "Lin".into(), callback_number: String::new() });
@@ -12066,7 +12201,7 @@ mod tests {
         let env = rig.env(vec![phone(serial, &[(1, "tw")])]);
         let task = "Ask the falconry club whether a beginner may join on Saturday, and leave a message on voicemail. My birthday is 1990-01-02.";
         let body = json!({"number": "0223456780", "task": task, "brief": {"allowed_actions": []}, "idempotency_key": "req-42"});
-        let first = crate::preflight::with_model_base(&down, async { create_with(&env, &body).await }).await.unwrap_or_else(|r| panic!("{}", r.code));
+        let first = crate::preflight::with_model_base(&up, async { create_with(&env, &body).await }).await.unwrap_or_else(|r| panic!("{}", r.code));
         let b = first.brief.clone().expect("a universal brief");
         assert_eq!((b.public_facts.booking_name.as_str(), b.public_facts.callback_number.as_str()), ("Lin", "+1 555 0100"), "the SIM's name, the global number");
         assert!(b.authority.allow_voicemail, "the owner asked for a message");
@@ -12078,7 +12213,7 @@ mod tests {
             dials += 1;
         }
         assert!(dials >= 1, "the first request dials");
-        let again = crate::preflight::with_model_base(&down, async { create_with(&env, &body).await }).await.unwrap_or_else(|r| panic!("{}", r.code));
+        let again = crate::preflight::with_model_base(&up, async { create_with(&env, &body).await }).await.unwrap_or_else(|r| panic!("{}", r.code));
         assert_eq!(again.id, first.id, "the same request: the first errand");
         assert_eq!(rig.store.list().len(), 1, "never a second errand");
         assert_eq!(next_json(&mut ph, Duration::from_millis(400)).await, None, "never a second dial");

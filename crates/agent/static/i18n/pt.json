@@ -1818,6 +1818,7 @@
     "er_brief_task": "O que fazer",
     "er_brief_may": "A IA pode decidir",
     "er_brief_ask": "Precisa perguntar a você",
-    "er_brief_ask_only": "Só perguntar"
+    "er_brief_ask_only": "Só perguntar",
+    "er_brief_asks_first": "A IA pergunta a você antes e não aceita nada por conta própria."
   }
 }

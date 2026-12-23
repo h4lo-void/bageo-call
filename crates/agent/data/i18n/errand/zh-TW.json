@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "手機用了別張 SIM 卡撥出（可能換過卡），已立刻掛斷；先打給這支手機一通讓系統重新認卡再試",
     "er_reason_number_busy": "打給同一個號碼的前一通電話太久沒結束，排隊超過 25 分鐘沒撥出去",
     "er_reason_no_ai": "沒有撥出：「由 AI 接聽來電」沒開，或沒有 Gemini API 金鑰；先到設定補上再試",
+    "er_reason_model_unreachable": "現在連不到 AI 模型，請稍後再試。",
     "er_reason_sim_unknown": "不知道該用哪張 SIM 撥",
     "er_reason_no_sim_for_country": "沒有能打這個國家的 SIM",
     "er_live_dialing": "撥號中",

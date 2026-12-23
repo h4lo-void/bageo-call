@@ -275,10 +275,12 @@ fn is_mcp(p: &Pending) -> bool {
 
 /// A card's closing lines with what the AI may do on its own on a universal
 /// errand that lets it act (plan of 2026-12-21 §4.2 #4, §5.2): the owner's
-/// yes is to those actions, by name, never a bare yes. One that only asks
+/// yes is to those actions, by name, never a bare yes; or that the AI asks
+/// them first, where their words let it act and it may not
+/// ([crate::errands::universal::AI_MAY_DECIDE]). One that only asks
 /// keeps the card as it was. `note`: the card's local note (may be empty).
 pub fn with_actions(note: &str, brief: &crate::errands::universal::UniversalBrief) -> String {
-    let acts = brief.allowed_actions.iter().chain(&brief.authority.may).any(|a| !a.trim().is_empty());
+    let acts = brief.asks_first || brief.allowed_actions.iter().chain(&brief.authority.may).any(|a| !a.trim().is_empty());
     if !acts {
         return if note.is_empty() { String::new() } else { format!("\n\n{note}") };
     }

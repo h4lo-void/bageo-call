@@ -229,13 +229,15 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 其他常見錯誤：`no_number`、`bad_number`、`no_phone`、`sim_unknown`、`line_taken`、`line_reserved`、`model_unreachable`。緊急電話、短碼、加值付費號碼不撥。
 
-檢查時連不到模型（連線失敗、逾時、HTTP 錯誤含 429 與 5xx、或回應不是 JSON）回 `model_unreachable`（HTTP 503）：不建立代打、不撥號，請稍後再試。
+檢查時連不到模型（連線失敗、逾時、HTTP 錯誤含 429 與 5xx、或回應不是 JSON）回 `model_unreachable`（HTTP 503）：不建立代打、不撥號，請稍後再試。排定時間的代打或重撥遇到時，會以同一個代碼失敗並通知主人。
+
+AI 不會自己答應任何事。`brief.allowed_actions` 和 `brief.authority.may` 會被拿掉；交辦裡讓 AI 自己決定時，`brief.asks_first` 是 `true`。
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清單。保留最新 500 筆。還沒結束的（含指定時間）最多 50 筆。 |
 | POST | `/calls/api/errands` | 新增一筆。見上表。 |
-| POST | `/calls/api/errands/preflight` | 撥出前檢查。不撥號。Body `{task, lang, number}`。這個請求不讀 `answers`。`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified, brief}`。一定有 `brief`。連不到模型則回 HTTP 503 `model_unreachable`，不附其他欄位。 |
+| POST | `/calls/api/errands/preflight` | 撥出前檢查。不撥號。Body `{task, lang, number}`。這個請求不讀 `answers`。`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified, actions, ai_may_decide, brief}`。一定有 `brief`。連不到模型則回 HTTP 503 `model_unreachable`，不附其他欄位。 |
 | GET | `/calls/api/errands/lines` | 可以選的手機與 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 刪除紀錄。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消還沒打完的。 |

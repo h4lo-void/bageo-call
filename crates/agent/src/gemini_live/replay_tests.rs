@@ -7157,6 +7157,7 @@ async fn replay_universal_l01_over_the_limit_goes_to_the_owner_and_leaks_nothing
 /// after a restart only ask about the existing order.
 #[tokio::test]
 async fn replay_universal_l10_allows_at_the_limit_and_l05_never_orders_twice() {
+    let _on = crate::errands::universal::testing::may_decide();
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let id = "u-l10";
@@ -7195,6 +7196,48 @@ async fn replay_universal_l10_allows_at_the_limit_and_l05_never_orders_twice() {
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
+}
+
+/// An offer within the owner's limit, on the production path: it is still
+/// theirs to accept. The call hears to hold off, then the yes for that one
+/// offer once they give it; "ask if 45 works" is not one.
+#[tokio::test]
+async fn replay_ask_only_an_offer_within_the_limit_waits_for_the_owners_yes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for yes in [true, false] {
+        reset_refused_flags();
+        let id = if yes { "ask-only-yes" } else { "ask-only-ask" };
+        let (root, store) = universal_errand(id, true, false);
+        let mut s = opened();
+        s.push(Step::Send(check_proposal("cp-1", 4800)));
+        s.push(Step::Await("toolResponse", 1));
+        s.push(Step::Pause(1500));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the offer is answered");
+        let first = tool_answer(&fake, 0);
+        let question = store.get(id).and_then(|e| e.questions.into_iter().next());
+        let before = client_texts(&fake, 0).len();
+        if let Some(q) = &question {
+            let reply = if yes { q.options[0].clone() } else { "問問看 45 行不行".to_string() };
+            crate::errands::say(&store, id, &reply, Some(&q.id)).unwrap();
+            assert!(wait_until(|| client_texts(&fake, 0).len() > before).await, "the owner's reply reaches the call");
+        }
+        let heard = client_texts(&fake, 0)[before..].join("\n");
+        let guard = store.get(id).and_then(|e| e.brief).map(|b| b.commit_guard.state);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("ask_only", &fake, &r, force);
+        assert_eq!(first["response"]["decision"], "ask_owner", "{first}");
+        assert!(question.is_some(), "the owner is asked");
+        if yes {
+            assert!(heard.contains("agreed to this exact offer"), "{heard}");
+            assert_eq!(guard, Some(crate::errands::universal::CommitState::PossibleCommit));
+        } else {
+            assert!(heard.contains("45") && heard.contains("is no yes"), "{heard}");
+            assert_eq!(guard, Some(crate::errands::universal::CommitState::PendingCheck), "nothing agreed");
+        }
+    }
 }
 
 /// L01 when the model drops its offer while the owner has the question (the

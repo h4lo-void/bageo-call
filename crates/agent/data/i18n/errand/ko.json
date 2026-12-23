@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "휴대폰이 다른 SIM으로 발신해서(SIM을 바꿨을 수 있음) 바로 끊었습니다. 이 휴대폰으로 한 번 전화해 SIM을 다시 알게 한 뒤 다시 시도하세요",
     "er_reason_number_busy": "같은 번호로 건 앞 통화가 너무 길어져 25분 넘게 기다렸지만 걸지 못했습니다",
     "er_reason_no_ai": "전화를 걸지 않았습니다: “AI가 전화 받기”가 꺼져 있거나 Gemini API 키가 없습니다. 설정에서 고친 뒤 다시 시도하세요",
+    "er_reason_model_unreachable": "지금 AI 모델에 연결되지 않아요. 잠시 후 다시 시도해 주세요.",
     "er_reason_sim_unknown": "어느 SIM으로 걸지 모릅니다",
     "er_reason_no_sim_for_country": "이 나라에 걸 수 있는 SIM이 없습니다",
     "er_live_dialing": "거는 중",

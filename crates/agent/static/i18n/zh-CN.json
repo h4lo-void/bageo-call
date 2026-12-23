@@ -1818,6 +1818,7 @@
     "er_brief_task": "要办的事",
     "er_brief_may": "AI 可以自己决定",
     "er_brief_ask": "需要问你",
-    "er_brief_ask_only": "只询问"
+    "er_brief_ask_only": "只询问",
+    "er_brief_asks_first": "AI 会先问你，不会自己答应。"
   }
 }
