@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "每筆之間空多久",
     "f_appt_notice": "最快多久後可以約",
     "f_appt_hold": "沒回覆時保留多久",
-    "f_appt_remind": "預約前提醒我",
+    "f_appt_event_remind": "預約前提醒我",
     "f_appt_horizon": "最多約到幾天後",
     "f_appt_caller_changes": "對方可以打來取消或改時間",
     "f_appt_calendars": "行事曆",

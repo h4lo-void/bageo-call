@@ -264,6 +264,17 @@ mod tests {
 
     /// The note under a summary waiting for the quota: every language has its
     /// own words with the time, and both pages show it.
+    /// Two fields with one id: a switch would turn the other one on too.
+    #[test]
+    fn no_id_is_used_twice_on_a_page() {
+        for page in [TEMPLATE, MOBILE_TEMPLATE] {
+            let mut seen = BTreeSet::new();
+            let ids = page.split(" id=\"").skip(1).filter_map(|rest| rest.split('"').next()).filter(|id| !id.contains(['$', '\'', '+']));
+            let twice: Vec<_> = ids.filter(|id| !seen.insert(*id)).collect();
+            assert!(twice.is_empty(), "ids used twice: {twice:?}");
+        }
+    }
+
     #[test]
     fn the_quota_note_is_in_every_language_and_on_both_pages() {
         let en = parsed("en");

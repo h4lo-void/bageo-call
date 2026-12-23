@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "예약 사이 간격",
     "f_appt_notice": "최소 사전 예약 시간",
     "f_appt_hold": "답이 없을 때 보류 기간",
-    "f_appt_remind": "예약 전에 알림",
+    "f_appt_event_remind": "예약 전에 알림",
     "f_appt_horizon": "최대 며칠 뒤까지",
     "f_appt_caller_changes": "상대가 전화로 취소·변경 가능",
     "f_appt_calendars": "캘린더",

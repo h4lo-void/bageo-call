@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "予約の間隔",
     "f_appt_notice": "直前の受付を制限",
     "f_appt_hold": "未回答の仮押さえ期間",
-    "f_appt_remind": "予約の前にお知らせ",
+    "f_appt_event_remind": "予約の前にお知らせ",
     "f_appt_horizon": "何日先まで受け付けるか",
     "f_appt_caller_changes": "相手が電話で取消・変更できる",
     "f_appt_calendars": "カレンダー",

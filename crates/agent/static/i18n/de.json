@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "Abstand zwischen Terminen",
     "f_appt_notice": "Frühestens in",
     "f_appt_hold": "Vormerkung gilt",
-    "f_appt_remind": "Mich vorher erinnern",
+    "f_appt_event_remind": "Mich vorher erinnern",
     "f_appt_horizon": "Höchstens im Voraus",
     "f_appt_caller_changes": "Anrufer dürfen absagen oder verschieben",
     "f_appt_calendars": "Kalender",

@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "Gap between",
     "f_appt_notice": "Earliest notice",
     "f_appt_hold": "Hold for",
-    "f_appt_remind": "Remind me before",
+    "f_appt_event_remind": "Remind me before",
     "f_appt_horizon": "Book up to",
     "f_appt_caller_changes": "Callers can cancel or change",
     "f_appt_calendars": "Calendars",
