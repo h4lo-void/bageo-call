@@ -161,12 +161,19 @@ pub struct TaskStore {
 }
 
 impl TaskStore {
+    #[cfg(test)]
     pub fn new(root: PathBuf) -> Arc<Self> {
+        Self::new_in(root, None)
+    }
+
+    /// `home`: the owner's country ([`crate::phone_region::home_region`]), how a
+    /// caller's number without a country code reads when no SIM is known.
+    pub fn new_in(root: PathBuf, home: Option<String>) -> Arc<Self> {
         if let Err(e) = crate::private_file::create_dir_private(&root) {
             warn!("tasks dir create {}: {e}", root.display());
         }
         let index = load_or_rebuild_index(&root).unwrap_or_default();
-        let desk = Arc::new(crate::appointments::Desk::default());
+        let desk = Arc::new(crate::appointments::Desk::new(home));
         index.tasks.iter().for_each(|t| desk.sync(t));
         Arc::new(Self {
             root,

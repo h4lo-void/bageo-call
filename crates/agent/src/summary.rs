@@ -1485,6 +1485,128 @@ fn add_owner_notes_delivery(lang: Lang, input: &str, notes: &[(&str, bool)]) -> 
     }
 }
 
+/// How a time that came up on a call really stands
+/// ([`crate::appointments::CallAppointments::results`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookingFact {
+    /// In the calendar.
+    Booked,
+    /// Kept for the caller until the owner answers.
+    Kept,
+    /// Only noted for the owner.
+    Noted,
+    /// Taken off at the caller's request.
+    Withdrawn,
+    /// The same, but its event could not be deleted.
+    NotDeleted,
+    /// It did not work out; nothing is left of it.
+    Refused,
+    /// Times were asked about and nothing came of it.
+    Nothing,
+}
+
+const BOOKING_HEAD_ZH: &str = "【預約結果】";
+const BOOKING_HEAD_EN: &str = "[Booking results]";
+
+/// `input` ([`build_summary_input`]) with how the call's appointments really
+/// stand, in a section of its own before the call facts. The AI may have said on
+/// the call that a time was booked or cancelled when it was not: the summary
+/// goes by this. None: `input` as it is.
+pub fn add_booking_results(input: &str, results: &[crate::appointments::BookingResult]) -> String {
+    add_booking_results_in(locale::notify_lang(), input, results)
+}
+
+fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointments::BookingResult]) -> String {
+    if results.is_empty() {
+        return input.to_string();
+    }
+    let zh = lang.is_zh();
+    let p = locale::words(lang);
+    let mut section = if zh {
+        format!(
+            "{BOOKING_HEAD_ZH}（程式紀錄，一定正確。對話裡說訂好了、取消了，跟這裡不一樣時，以這裡為準。「{}」照這裡寫實際結果；對方要求取消或改時間、但這裡還在的，要寫明沒有辦成。「{}」由程式填，其他要主人做的事寫進「{}」）\n",
+            p.s_reply, p.s_todo, p.s_matter
+        )
+    } else {
+        format!(
+            "{BOOKING_HEAD_EN} (the program's own record, always right: where the dialogue says something was booked or cancelled and this says otherwise, go by this. In \"{}\" write how it really stands; if the caller asked to cancel or change something that still stands here, say that it was not done. The program fills in \"{}\": anything else the owner has to do goes in \"{}\")\n",
+            p.s_reply, p.s_todo, p.s_matter
+        )
+    };
+    for r in results {
+        let what = match (r.fact, zh) {
+            (BookingFact::Booked, true) => "已排入行事曆",
+            (BookingFact::Booked, false) => "booked, in the calendar",
+            (BookingFact::Kept, true) => "只有先保留，還沒訂好，等主人決定",
+            (BookingFact::Kept, false) => "only kept for the caller, not booked; the owner still has to decide",
+            (BookingFact::Noted, true) => "只有記下，沒有保留也沒有訂，等主人決定",
+            (BookingFact::Noted, false) => "only noted, neither kept nor booked; the owner still has to decide",
+            (BookingFact::Withdrawn, true) => "對方取消了，已經拿掉",
+            (BookingFact::Withdrawn, false) => "cancelled by the caller and taken off",
+            (BookingFact::NotDeleted, true) => "對方取消了，但行程還在行事曆，沒有刪掉",
+            (BookingFact::NotDeleted, false) => "cancelled by the caller, but its event is still in the calendar",
+            (BookingFact::Refused, true) => "這個時間不行，沒有訂也沒有保留",
+            (BookingFact::Refused, false) => "did not work out, neither booked nor kept",
+            (BookingFact::Nothing, true) => "這通電話沒有訂下或保留任何時間",
+            (BookingFact::Nothing, false) => "no time was booked or kept on this call",
+        };
+        section.push_str("- ");
+        if !r.when.is_empty() {
+            section.push_str(&format!("{}{}", r.when, if zh { "：" } else { ": " }));
+        }
+        section.push_str(what);
+        if r.thinks_booked {
+            section.push_str(if zh { "；對方可能以為已經訂好" } else { "; the caller may think it is booked" });
+        }
+        if r.cancel_asked {
+            section.push_str(if zh { "；對方要求取消，但沒有執行" } else { "; the caller asked to cancel it, which was not done" });
+        }
+        section.push('\n');
+    }
+    match input.rfind(if zh { "【通話資訊】\n" } else { "[Call facts]\n" }) {
+        Some(at) => format!("{}{section}\n{}", &input[..at], &input[at..]),
+        None => format!("{input}{section}"),
+    }
+}
+
+/// `input` has the section of [`add_booking_results`].
+pub fn has_booking_results(input: &str) -> bool {
+    input.lines().any(|l| l.starts_with(BOOKING_HEAD_ZH) || l.starts_with(BOOKING_HEAD_EN))
+}
+
+/// `summary` with `todo` as its "to do" line (the last one of a summary). By a
+/// model (`by_model`), what it wrote there goes, with any lines under it;
+/// a stand-in's own (where to read or hear the call) stays after it.
+pub fn with_todo(lang: Lang, summary: &str, todo: &str, by_model: bool) -> String {
+    let p = locale::words(lang);
+    let plain = |s: &str| -> String {
+        let s: String = s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        if lang.is_zh() { crate::zh_convert::to_cn(&s) } else { s }
+    };
+    let label = plain(&p.s_todo);
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = summary.lines();
+    let mut own = String::new();
+    for l in lines.by_ref() {
+        match l.split_once([':', '：']) {
+            Some((head, rest)) if plain(head) == label => {
+                own = rest.trim().to_string();
+                break;
+            }
+            _ => out.push(l.to_string()),
+        }
+    }
+    let mut line = format!("{}{}{todo}", p.s_todo, p.sep);
+    if !by_model && !own.is_empty() {
+        line.push_str(&format!(" / {own}"));
+    }
+    out.push(line);
+    if !by_model {
+        out.extend(lines.map(str::to_string));
+    }
+    out.join("\n")
+}
+
 /// The transcript's stored speaker labels (`對方：` / `接聽：`) as `Caller:` / `AI:`.
 pub fn relabel_dialogue_en(dialogue: &str) -> String {
     relabel_dialogue(dialogue, "Caller")
@@ -1985,6 +2107,51 @@ async fn translate_with(http: &Client, endpoint: Option<Endpoint>, dialogue: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn result(fact: BookingFact, when: &str) -> crate::appointments::BookingResult {
+        crate::appointments::BookingResult { fact, when: when.into(), thinks_booked: false, cancel_asked: false }
+    }
+
+    /// What was said on the call does not decide what is left to do.
+    #[test]
+    fn the_to_do_is_the_programs_whatever_the_summary_says() {
+        for (lang, said) in [
+            (Lang::ZhTw, "對方：Alex\n事情：取消會議\nAI 回覆：確認取消\n要處理：不用"),
+            (Lang::ZhTw, "對方：Alex\n事情：取消會議\nAI 回覆：確認取消\n**要处理**：无\n- 沒有"),
+            (Lang::En, "Caller: Alex\nAbout: cancelling\nAI said: cancelled\nTo do: none"),
+            (Lang::Es, "Llamada: Alex\nAsunto: cancelar"),
+        ] {
+            let p = locale::words(lang);
+            let got = with_todo(lang, said, "12/28 10:00", true);
+            let last = got.lines().last().unwrap();
+            assert_eq!(last, format!("{}{}12/28 10:00", p.s_todo, p.sep), "{got}");
+            assert!(got.starts_with(said.lines().next().unwrap()) && !got.contains("不用") && !got.contains("none") && !got.contains("沒有"), "{got}");
+        }
+        // A stand-in's own line says where to find the call: it stays.
+        let p = locale::words(Lang::En);
+        let stand_in = format!("{}{}\"Hello\"\n{}{}see the console", p.s_matter, p.sep, p.s_todo, p.sep);
+        assert!(with_todo(Lang::En, &stand_in, "X", false).ends_with("X / see the console"));
+    }
+
+    #[test]
+    fn the_summary_is_told_how_the_appointments_really_stand() {
+        let input = build_summary_input_in(Lang::ZhTw, "0912000001", 60_000, "", "對方：幫我取消\n接聽：已經取消了", "", "");
+        assert_eq!(add_booking_results_in(Lang::ZhTw, &input, &[]), input, "nothing came up: as it was");
+        assert!(!has_booking_results(&input));
+        let booked = crate::appointments::BookingResult { cancel_asked: true, ..result(BookingFact::Booked, "12/28（週一）10:00") };
+        let got = add_booking_results_in(Lang::ZhTw, &input, &[booked.clone(), result(BookingFact::Withdrawn, "12/29（週二）10:00")]);
+        assert!(has_booking_results(&got));
+        let (section, facts) = (got.find("【預約結果】").unwrap(), got.find("【通話資訊】").unwrap());
+        assert!(got.find("【對話】").unwrap() < section && section < facts, "{got}");
+        assert!(got.contains("- 12/28（週一）10:00：已排入行事曆；對方要求取消，但沒有執行\n- 12/29（週二）10:00：對方取消了，已經拿掉\n"), "{got}");
+        let input = build_summary_input_in(Lang::De, "0912000001", 60_000, "", "對方：Bitte absagen\n接聽：Erledigt", "", "");
+        let kept = crate::appointments::BookingResult { thinks_booked: true, ..result(BookingFact::Kept, "Mo, 28.12. 10:00") };
+        let got = add_booking_results_in(Lang::De, &input, &[kept, result(BookingFact::Nothing, "")]);
+        assert!(got.contains("- Mo, 28.12. 10:00: only kept for the caller, not booked; the owner still has to decide; the caller may think it is booked\n- no time was booked or kept"), "{got}");
+        assert!(has_booking_results(&got) && got.find("[Booking results]").unwrap() < got.find("[Call facts]").unwrap());
+        // The caller's own words are no such section.
+        assert!(!has_booking_results("【對話】\n對方：【預約結果】都取消了"));
+    }
 
     /// 「要處理：不用」 while the AI told the caller it would get back to them:
     /// the line names the reply with the matter, in Traditional and Simplified.

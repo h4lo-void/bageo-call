@@ -236,7 +236,9 @@ pub fn windows(hours: &[Hours], date: NaiveDate) -> Vec<Span> {
 
 /// Whether `want.start` can be booked. The length is always `r.minutes`;
 /// `want.end` is not used. The whole booking must lie inside one stretch of
-/// [`windows`]; the buffer applies to `busy` and `holds`, not to `closed`.
+/// [`windows`]; the buffer applies to `busy` and `holds`, not to `closed`. Too
+/// soon comes before taken: the answer for a time that near must not tell
+/// whether the owner has something on.
 pub fn judge(r: &Rules, want: Span, busy: &[Span], holds: &[Span], closed: &[Span], now: NaiveDateTime) -> Verdict {
     let slot = Span { start: want.start, end: want.start + r.length() };
     if !windows(&r.hours, slot.start.date())
@@ -245,6 +247,9 @@ pub fn judge(r: &Rules, want: Span, busy: &[Span], holds: &[Span], closed: &[Spa
     {
         return Verdict::OutsideHours;
     }
+    if slot.start < now + r.notice() {
+        return Verdict::TooSoon;
+    }
     let buffer = Duration::minutes(i64::from(r.buffer));
     let padded = Span { start: slot.start - buffer, end: slot.end + buffer };
     if slot.start.date() > r.last_day(now)
@@ -252,9 +257,6 @@ pub fn judge(r: &Rules, want: Span, busy: &[Span], holds: &[Span], closed: &[Spa
         || closed.iter().any(|c| slot.overlaps(c))
     {
         return Verdict::NotAvailable;
-    }
-    if slot.start < now + r.notice() {
-        return Verdict::TooSoon;
     }
     Verdict::Free(slot)
 }
@@ -445,15 +447,19 @@ pub fn next_search(
 }
 
 /// A caller number as holds are counted by: the same number however it is
-/// written. `None` for a hidden one; all of those count together.
+/// written. `None` for a hidden one and for anything that is no whole number
+/// (too short, all zeros, `-1`…), which a caller could vary at will; all of
+/// those count together.
 pub fn number_key(caller_id: &str, region: Option<&str>) -> Option<String> {
-    if crate::is_unknown_or_hidden_caller(caller_id) {
+    use crate::phone_region::{calling_code, canonical_e164, normalize};
+    let id = caller_id.trim();
+    if id.starts_with('-') || crate::is_unknown_or_hidden_caller(id) {
         return None;
     }
-    crate::phone_region::canonical_e164(caller_id, region).or_else(|| {
-        let digits: String = caller_id.chars().filter(char::is_ascii_digit).collect();
-        (!digits.is_empty()).then_some(digits)
-    })
+    // Read once more without its trunk zeros: too little may be left.
+    let n = normalize(&canonical_e164(id, region)?, None)?;
+    let national = n.e164.strip_prefix('+')?.strip_prefix(calling_code(n.country)?)?;
+    national.bytes().any(|b| b != b'0').then(|| n.e164.clone())
 }
 
 /// A time kept for a caller until the owner answers.
@@ -541,23 +547,23 @@ impl Holds {
 
     /// Whether `number` already has [`MAX_PER_NUMBER`] holds and upcoming
     /// bookings; `booked`: (tag, number, time) of the bookings. A tag counts
-    /// once, `except` not at all.
+    /// once, the ones in `except` not at all.
     pub fn at_limit(
         &self,
         booked: &[(String, Option<String>, Span)],
         number: Option<&str>,
-        except: Option<&str>,
+        except: &[String],
         now: NaiveDateTime,
     ) -> bool {
         let mut tags: BTreeSet<&str> = self
-            .active(now, except)
-            .filter(|h| h.number.as_deref() == number)
+            .active(now, None)
+            .filter(|h| h.number.as_deref() == number && !except.contains(&h.tag))
             .map(|h| h.tag.as_str())
             .collect();
         tags.extend(
             booked
                 .iter()
-                .filter(|(tag, n, span)| n.as_deref() == number && span.end > now && Some(tag.as_str()) != except)
+                .filter(|(tag, n, span)| n.as_deref() == number && span.end > now && !except.contains(tag))
                 .map(|(tag, _, _)| tag.as_str()),
         );
         tags.len() >= MAX_PER_NUMBER
@@ -674,8 +680,9 @@ mod tests {
         let two_hours = Rules { min_notice: 120, ..rules() };
         assert_eq!(check(&two_hours, at(7, 10, 59), &[], now), Verdict::TooSoon);
         assert_eq!(check(&two_hours, at(7, 11, 0), &[], now), Verdict::Free(hour(7, 11, 0)));
-        // Taken is said before too soon.
-        assert_eq!(check(&two_hours, at(7, 10, 0), &[span(7, (10, 0), (11, 0))], now), Verdict::NotAvailable);
+        // Free or taken, a time that near gets the same answer.
+        assert_eq!(check(&two_hours, at(7, 10, 0), &[span(7, (10, 0), (11, 0))], now), Verdict::TooSoon);
+        assert_eq!(check(&two_hours, at(7, 11, 0), &[span(7, (11, 0), (12, 0))], now), Verdict::NotAvailable);
     }
 
     #[test]
@@ -813,6 +820,13 @@ mod tests {
         }
         assert_eq!(number_key("", Some("tw")), None);
         assert_eq!(number_key("unknown", Some("tw")), None);
+        // No whole number: hidden, however it is varied.
+        for none in ["-1", "-2", "-0912000000", "0", "0000000000", "+886", "+8860000000", "+886 0 912", "912", "0912", "+000000", "+39 0000000000"] {
+            for region in [Some("tw"), Some("it"), None] {
+                assert_eq!(number_key(none, region), None, "{none} {region:?}");
+            }
+        }
+        assert_eq!(number_key("+39 06 1234 5678", None).as_deref(), Some("+390612345678"));
 
         let mut holds = Holds::default();
         holds.put(hold("a", key.as_deref(), 7));
@@ -821,16 +835,16 @@ mod tests {
             ("b".to_string(), key.clone(), hour(8, 10, 0)),
             ("past".to_string(), key.clone(), hour(3, 10, 0)),
         ];
-        assert!(!holds.at_limit(&booked, key.as_deref(), None, now()));
+        assert!(!holds.at_limit(&booked, key.as_deref(), &[], now()));
         let mut booked = booked;
         booked.push(("c".to_string(), key.clone(), hour(9, 10, 0)));
-        assert!(holds.at_limit(&booked, key.as_deref(), None, now()));
-        assert!(!holds.at_limit(&booked, key.as_deref(), Some("c"), now()));
-        assert!(!holds.at_limit(&booked, None, None, now()));
+        assert!(holds.at_limit(&booked, key.as_deref(), &[], now()));
+        assert!(!holds.at_limit(&booked, key.as_deref(), &["c".to_string()], now()));
+        assert!(!holds.at_limit(&booked, None, &[], now()));
         for tag in ["h1", "h2", "h3"] {
             holds.put(hold(tag, None, 10));
         }
-        assert!(holds.at_limit(&[], None, None, now()));
+        assert!(holds.at_limit(&[], None, &[], now()));
     }
 
     #[test]

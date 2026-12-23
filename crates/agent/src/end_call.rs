@@ -9,7 +9,8 @@
 //!   business is done and the caller is ready to finish, after its own closing
 //!   line. The code, not the model, decides whether it counts ([`judge`]): never
 //!   while stalling a sales / scam caller, never in the first seconds of the call,
-//!   never right after a question of the caller's the AI has not answered. A
+//!   never right after a question of the caller's the AI has not answered, and
+//!   once not while a time the caller may take for booked is only kept. A
 //!   refusal is answered so the model knows the call goes on.
 //! - Once accepted the line is not cut at once ([`step`]): our last words play
 //!   out, then [`GRACE`] of quiet when the caller has already shown they are done
@@ -37,6 +38,7 @@ crate::prompt_book::prompt_texts! {
     EN_END_CALL_NEXT_1 = "en/end_call_next_1";
     EN_END_CALL_NEXT_2 = "en/end_call_next_2";
     EN_END_CALL_NEXT_3 = "en/end_call_next_3";
+    EN_APPOINTMENTS_CAL_END_FIRST = "en/appointments_cal_end_first";
 }
 
 /// The function's name in the Live setup.
@@ -131,6 +133,8 @@ pub enum Refusal {
     TooEarly,
     /// The caller's last words ask something the AI has not answered.
     UnansweredQuestion,
+    /// A time is kept but not booked, and the caller may think it is.
+    BookingOpen,
 }
 
 impl Refusal {
@@ -139,6 +143,7 @@ impl Refusal {
             Refusal::Stalling => "stalling",
             Refusal::TooEarly => "too_early",
             Refusal::UnansweredQuestion => "unanswered_question",
+            Refusal::BookingOpen => "booking_not_finished",
         }
     }
 
@@ -148,6 +153,7 @@ impl Refusal {
             Refusal::Stalling => EN_END_CALL_NEXT_1.get(),
             Refusal::TooEarly => EN_END_CALL_NEXT_2.get(),
             Refusal::UnansweredQuestion => EN_END_CALL_NEXT_3.get(),
+            Refusal::BookingOpen => EN_APPOINTMENTS_CAL_END_FIRST.get(),
         }
     }
 }
@@ -163,6 +169,9 @@ pub struct Check<'a> {
     pub caller_turn: &'a str,
     /// The AI has spoken since the caller's last turn ended.
     pub ai_spoke_since_caller: bool,
+    /// [`crate::appointments::CallAppointments::unfinished`]: true once per time
+    /// kept, so it never holds the line open.
+    pub booking_open: bool,
 }
 
 /// Whether an end_call counts (the guard rails the model does not decide).
@@ -175,6 +184,9 @@ pub fn judge(c: &Check) -> Result<(), Refusal> {
     }
     if !c.ai_spoke_since_caller && ends_on_question(c.caller_turn) {
         return Err(Refusal::UnansweredQuestion);
+    }
+    if c.booking_open {
+        return Err(Refusal::BookingOpen);
     }
     Ok(())
 }
@@ -467,7 +479,19 @@ mod tests {
     const S: Duration = Duration::from_secs(1);
 
     fn check(turn: &str) -> Check<'_> {
-        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false }
+        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false }
+    }
+
+    /// A time that is only kept is seen to before the call ends; what already
+    /// refuses an end_call goes first, so that one reminder is not used up.
+    #[test]
+    fn a_time_not_booked_yet_refuses_end_call_last() {
+        let open = Check { booking_open: true, ai_spoke_since_caller: true, ..check("好，謝謝，再見") };
+        assert_eq!(judge(&open), Err(Refusal::BookingOpen));
+        assert_eq!(judge(&Check { booking_open: false, ..open }), Ok(()));
+        assert_eq!(judge(&Check { stalling: true, ..open }), Err(Refusal::Stalling));
+        assert_eq!(judge(&Check { since_answer: Some(S), ..open }), Err(Refusal::TooEarly));
+        assert_eq!(judge(&Check { caller_turn: "¿A qué hora?", ai_spoke_since_caller: false, ..open }), Err(Refusal::UnansweredQuestion));
     }
 
     #[test]
@@ -654,7 +678,7 @@ mod tests {
         assert!(first["toolResponse"]["functionResponses"][0].get("scheduling").is_none());
         let first_nb = response("fc-1", Ok(()), true, false);
         assert_eq!(first_nb["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
-        for refusal in [Refusal::Stalling, Refusal::TooEarly, Refusal::UnansweredQuestion] {
+        for refusal in [Refusal::Stalling, Refusal::TooEarly, Refusal::UnansweredQuestion, Refusal::BookingOpen] {
             for (nb, spoke) in [(false, false), (false, true), (true, false), (true, true)] {
                 let no = response("fc-2", Err(refusal), nb, spoke);
                 let item = &no["toolResponse"]["functionResponses"][0];
@@ -929,7 +953,7 @@ mod a6rev_tests {
     const S: Duration = Duration::from_secs(1);
 
     fn check(turn: &str) -> Check<'_> {
-        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false }
+        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false }
     }
 
     fn view() -> PendingView {
@@ -1024,7 +1048,7 @@ mod a6rev_tests {
         for since in [None, Some(Duration::ZERO), Some(8 * S), Some(3600 * S)] {
             for turn in ["", "bye", "Okay, that's all.", "그럼 이만 끊을게요", "До свидания", "Tchau, obrigado", "Terima kasih, sampai jumpa", "Ciao, grazie"] {
                 for spoke in [false, true] {
-                    let c = Check { stalling: true, since_answer: since, caller_turn: turn, ai_spoke_since_caller: spoke };
+                    let c = Check { stalling: true, since_answer: since, caller_turn: turn, ai_spoke_since_caller: spoke, booking_open: false };
                     assert_eq!(judge(&c), Err(Refusal::Stalling), "{since:?} {turn} {spoke}");
                 }
             }

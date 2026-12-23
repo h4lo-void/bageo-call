@@ -1417,7 +1417,10 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
         settings.calls_record,
         settings.calls_record_tts,
     );
-    let task_store = TaskStore::new(PathBuf::from(&settings.calls_data_dir).join("tasks"));
+    let task_store = TaskStore::new_in(
+        PathBuf::from(&settings.calls_data_dir).join("tasks"),
+        Some(phone_region::home_region(&settings_store.snapshot())),
+    );
     // The key phones use over Wi-Fi, kept next to the call records (phone_wifi).
     phone_wifi::init(std::path::Path::new(&settings.calls_data_dir));
     // The key a plugged-in phone and this agent check each other with (phone_link).
@@ -9534,6 +9537,12 @@ fn ai_talk_tg_summary_now(
                 void_failed.len()
             );
         }
+        // How the times of a call that looked at the calendar really stand: the
+        // summary goes by these, not by what was said of them.
+        let booking_results = match &appointment_book {
+            Some(book) if !(stalled || judged || ai_failed) => book.results(&void_failed),
+            _ => Vec::new(),
+        };
         // The web record (summary + full dialogue) is kept even with notifications off.
         let notify_on = notify_configured(&eff);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
@@ -9648,6 +9657,7 @@ fn ai_talk_tg_summary_now(
                 summary::build_summary_input(&caller, duration_ms, &end_hint, &live, &whisper, &remote_tx)
             };
             let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
+            let input = summary::add_booking_results(&input, &booking_results);
             // Every model reads the call as this: the summary, a summary
             // written again later and a calendar suggestion. An errand's
             // errand brief keeps the owner's private values out of it.
@@ -9721,7 +9731,7 @@ fn ai_talk_tg_summary_now(
             )
         };
         // The stand-in the summary written later takes the place of.
-        let quota_stand_in = if quota_back.is_some() { body.clone() } else { String::new() };
+        let mut quota_stand_in = if quota_back.is_some() { body.clone() } else { String::new() };
         if note_source == "model" && quota_back.is_some() {
             note_source = "quota";
         } else if note_source == "model" && summary::is_fallback_summary(&body) {
@@ -9778,6 +9788,21 @@ fn ai_talk_tg_summary_now(
                 );
                 sales_voided.extend(events.into_iter().filter(|e| !e.event_id.is_empty() && !failed.contains(e)));
                 void_failed.extend(failed);
+            }
+        }
+
+        // What is left to do is the program's to say, not read from the call: a
+        // caller told "it is cancelled" with the event still there is no "nothing".
+        if !booking_results.is_empty() && !late_sales {
+            if let Some(todo) = appointments::todo_line(appointment.as_ref(), &void_failed) {
+                let lang = locale::notify_lang();
+                if quota_stand_in.is_empty() {
+                    body = summary::with_todo(lang, &body, &todo, note_source == "model");
+                } else {
+                    let with = summary::with_todo(lang, &quota_stand_in, &todo, false);
+                    body = body.replacen(&quota_stand_in, &with, 1);
+                    quota_stand_in = with;
+                }
             }
         }
 
@@ -10140,6 +10165,59 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// The AI told the caller it was cancelled and called nothing for it: the
+    /// event is there, so the owner's summary does not say there is nothing to
+    /// do. A call that does not look at the calendar: as the model wrote it.
+    #[tokio::test]
+    async fn the_to_do_of_a_summary_goes_by_the_calendar_not_by_the_words() {
+        use crate::appointments::calendar_calls::{agree, on, settings, world, PHONE};
+        const WRITTEN: &str = "對方：Alex\n事情：取消會議\nAI 回覆：確認取消\n要處理：不用";
+        let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = asked.clone();
+        let app = axum::Router::new().fallback(move |body: String| {
+            seen.lock().unwrap().push(body);
+            async { axum::Json(json!({"choices": [{"message": {"content": WRITTEN}}]})) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        for calendar in [true, false] {
+            let (state, root) = health_access_tests::make_test_app_state("todo-line");
+            state.settings_store.apply_patch(&json!({"summary_api_base": url, "summary_model": "test-model"})).unwrap();
+            let w = world("rw").await;
+            let s = if calendar {
+                w.call("direct").await
+            } else {
+                appointments::ApptSession::for_call(&settings("direct"), "0912000001").unwrap()
+            };
+            agree(&s, &on(2, 10)).await;
+            let call = state.calls.start(PHONE, "0912000001", 16_000, "active").await.unwrap();
+            let mut record = state.calls.finalize(call, "ended").await;
+            record.tts_bytes = 1;
+            let said = Arc::new(std::sync::Mutex::new("對方：不好意思，幫我取消\n接聽：好，已經幫您取消了\n".to_string()));
+            ai_talk_tg_summary_now(&state, &record, said, Some(s.book.clone()), call_snap::for_this_call());
+            let mut notes = None;
+            for _ in 0..200 {
+                notes = state.calls.load_notes(&record.id).await;
+                if notes.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let summary = notes.expect("the notes are saved").summary;
+            let input = asked.lock().unwrap().drain(..).next().unwrap();
+            let last = summary.lines().last().unwrap();
+            if calendar {
+                assert!(last.starts_with("要處理：已排入預約：") && !summary.contains("不用"), "{summary}");
+                assert!(input.contains("【預約結果】") && input.contains("已排入行事曆"), "{input}");
+            } else {
+                assert_eq!(summary, WRITTEN);
+                assert!(!input.contains("【預約結果】"), "{input}");
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     #[test]
     fn the_notice_sim_is_this_calls_sim_else_the_phones_last() {
         assert_eq!(notice_sim_from(Some("us".into()), Some("tw".into())).as_deref(), Some("us"));
@@ -10147,6 +10225,15 @@ mod late_summary_notice_tests {
         assert_eq!(notice_sim_from(None, None), None);
         // An empty record field is what the call said; it is not replaced.
         assert_eq!(notice_sim_from(Some(String::new()), Some("tw".into())).as_deref(), Some(""));
+    }
+}
+
+/// A summary written later, with the "to do" of a call that looked at the
+/// calendar as its appointments stand by then ([`appointments::todo_line`]).
+fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, by_model: bool) -> String {
+    match appointments::todo_line(appt, &[]).filter(|_| summary::has_booking_results(&p.input)) {
+        Some(todo) => summary::with_todo(locale::notify_lang(), text, &todo, by_model),
+        None => text.to_string(),
     }
 }
 
@@ -10182,6 +10269,7 @@ impl summary_retry::Redo for SummaryRedo {
             .calls
             .update_notes(&p.call_id, |n| {
                 let old = std::mem::take(&mut n.summary);
+                let text = &retried_summary(p, text, n.appointment.as_ref(), true);
                 n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
@@ -10252,7 +10340,7 @@ impl summary_retry::Redo for SummaryRedo {
             .calls
             .update_notes(&p.call_id, |n| {
                 if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary = n.summary.replacen(&p.stand_in, &plain, 1);
+                    n.summary = n.summary.replacen(&p.stand_in, &retried_summary(p, &plain, n.appointment.as_ref(), false), 1);
                 }
                 n.source = "fallback".to_string();
                 n.summary_retry_at = None;
