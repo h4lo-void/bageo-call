@@ -10,8 +10,8 @@ and only those that the helper's own built-in list allows for the phone:
 - **pcm**: record from or play to a listed sound device (s16le), only while the phone
   is in a call;
 - **session**: everything changed during a call is put back when the call's session
-  ends. Nothing changes outside a call: the helper checks the call itself before the
-  session's first change and watches it from then on.
+  ends. Nothing changes outside a call: the helper checks the call itself before every
+  change and watches it from then on.
 
 The built-in list (`src/allow.rs`) is **empty** in this version, so the app cannot
 change anything yet; phone families are added by later changes. Reading the mixer,
@@ -105,10 +105,11 @@ package sharing the ID); such a process cannot read the file.
    it after you stopped sending the old audio (for example when the other side talks
    over the AI); it answers `ok` once the stream dropped what waited, what the
    connection held at that moment, and what the device held.
-5. Make the session's first change, or open the first stream, during the call: the
-   helper refuses both when it finds no call. From then on it watches the call; when it
-   ends, it closes the streams and the control connection and puts the session back;
-   connect again for the next call.
+5. Make every change, and open the first stream, during the call: the helper refuses
+   them when it finds no call (send a refused change again when the call is still on).
+   From then on it watches the call; when it ends, or its state cannot be read five
+   times in a row, it closes the streams and the control connection and puts the
+   session back; connect again for the next call.
 
 Frames, commands, time limits: see the top of [`src/proto.rs`](src/proto.rs) and
 [`src/control.rs`](src/control.rs).
