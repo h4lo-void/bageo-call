@@ -1897,6 +1897,13 @@
     "bo_err_gone": "カレンダーにこの予定はもうありません。",
     "appt_tell": "相手への知らせ方",
     "appt_tell_call": "AI が電話",
-    "appt_booked_sms": "予約できたら相手に SMS を送る"
+    "appt_booked_sms": "予約できたら相手に SMS を送る",
+    "bo_keep": "やめておく",
+    "bo_to": "変更後 {time}",
+    "bo_restore": "元に戻す",
+    "bo_call": "電話する",
+    "bo_go_set": "設定を開く",
+    "bo_retell": "もう一度知らせる",
+    "bo_new_time": "新しい時間"
   }
 }

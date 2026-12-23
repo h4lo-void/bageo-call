@@ -1897,6 +1897,13 @@
     "bo_err_gone": "L’événement n’est plus dans votre agenda.",
     "appt_tell": "Comment prévenir l’appelant",
     "appt_tell_call": "Appel de l’IA",
-    "appt_booked_sms": "Envoyer un SMS une fois le rendez-vous pris"
+    "appt_booked_sms": "Envoyer un SMS une fois le rendez-vous pris",
+    "bo_keep": "Pas maintenant",
+    "bo_to": "Nouveau : {time}",
+    "bo_restore": "Rétablir",
+    "bo_call": "Appeler",
+    "bo_go_set": "Ouvrir les réglages",
+    "bo_retell": "Prévenir à nouveau",
+    "bo_new_time": "Nouvel horaire"
   }
 }

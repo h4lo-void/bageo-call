@@ -1897,6 +1897,13 @@
     "bo_err_gone": "O evento não está mais no seu calendário.",
     "appt_tell": "Como avisar quem ligou",
     "appt_tell_call": "Ligação da IA",
-    "appt_booked_sms": "Enviar SMS quando a reserva for feita"
+    "appt_booked_sms": "Enviar SMS quando a reserva for feita",
+    "bo_keep": "Agora não",
+    "bo_to": "Novo: {time}",
+    "bo_restore": "Restaurar",
+    "bo_call": "Ligar",
+    "bo_go_set": "Abrir definições",
+    "bo_retell": "Avisar de novo",
+    "bo_new_time": "Novo horário"
   }
 }

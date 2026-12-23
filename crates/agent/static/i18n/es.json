@@ -1897,6 +1897,13 @@
     "bo_err_gone": "El evento ya no está en tu calendario.",
     "appt_tell": "Cómo avisar a quien llamó",
     "appt_tell_call": "Llamada de la IA",
-    "appt_booked_sms": "Enviar SMS al confirmar la cita"
+    "appt_booked_sms": "Enviar SMS al confirmar la cita",
+    "bo_keep": "Ahora no",
+    "bo_to": "Nueva: {time}",
+    "bo_restore": "Restaurar",
+    "bo_call": "Llamar",
+    "bo_go_set": "Abrir ajustes",
+    "bo_retell": "Avisar otra vez",
+    "bo_new_time": "Nueva hora"
   }
 }

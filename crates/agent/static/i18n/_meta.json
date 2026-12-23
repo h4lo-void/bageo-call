@@ -9868,5 +9868,42 @@
     "where": "Booking settings in the phone app. English: Text the caller once booked",
     "who": "the owner",
     "placeholders": []
+  },
+  "bo_keep": {
+    "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_to": {
+    "where": "Bookings tab: the new time the caller wants, under the earlier one; {time} is a date and time. English: New: {time}",
+    "who": "the owner",
+    "placeholders": [
+      "{time}"
+    ]
+  },
+  "bo_restore": {
+    "where": "Bookings tab of the phone app. English: Restore",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_call": {
+    "where": "Bookings tab of the phone app. English: Call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_go_set": {
+    "where": "Bookings tab of the phone app. English: Open settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_retell": {
+    "where": "Bookings tab of the phone app. English: Tell them again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_new_time": {
+    "where": "Bookings tab of the phone app. English: New time",
+    "who": "the owner",
+    "placeholders": []
   }
 }

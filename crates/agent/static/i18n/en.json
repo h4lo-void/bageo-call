@@ -1897,6 +1897,13 @@
     "bo_err_gone": "The event is no longer in your calendar.",
     "appt_tell": "How to tell the caller",
     "appt_tell_call": "AI phone call",
-    "appt_booked_sms": "Text the caller once booked"
+    "appt_booked_sms": "Text the caller once booked",
+    "bo_keep": "Not now",
+    "bo_to": "New: {time}",
+    "bo_restore": "Restore",
+    "bo_call": "Call",
+    "bo_go_set": "Open settings",
+    "bo_retell": "Tell them again",
+    "bo_new_time": "New time"
   }
 }

@@ -1897,6 +1897,13 @@
     "bo_err_gone": "캘린더에 이 일정이 더 이상 없습니다.",
     "appt_tell": "상대에게 알리는 방법",
     "appt_tell_call": "AI 전화",
-    "appt_booked_sms": "예약되면 상대에게 문자 보내기"
+    "appt_booked_sms": "예약되면 상대에게 문자 보내기",
+    "bo_keep": "그대로 두기",
+    "bo_to": "변경 {time}",
+    "bo_restore": "되돌리기",
+    "bo_call": "전화하기",
+    "bo_go_set": "설정 열기",
+    "bo_retell": "다시 알리기",
+    "bo_new_time": "새 시간"
   }
 }

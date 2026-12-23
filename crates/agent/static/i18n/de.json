@@ -1897,6 +1897,13 @@
     "bo_err_gone": "Der Eintrag ist nicht mehr in deinem Kalender.",
     "appt_tell": "Wie der Anrufer es erfährt",
     "appt_tell_call": "Anruf der KI",
-    "appt_booked_sms": "Nach der Buchung eine SMS senden"
+    "appt_booked_sms": "Nach der Buchung eine SMS senden",
+    "bo_keep": "Nicht jetzt",
+    "bo_to": "Neu: {time}",
+    "bo_restore": "Wiederherstellen",
+    "bo_call": "Anrufen",
+    "bo_go_set": "Einstellungen öffnen",
+    "bo_retell": "Erneut informieren",
+    "bo_new_time": "Neue Zeit"
   }
 }

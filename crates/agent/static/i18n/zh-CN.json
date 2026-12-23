@@ -1897,6 +1897,13 @@
     "bo_err_gone": "日历里找不到这条了。",
     "appt_tell": "怎么告诉对方",
     "appt_tell_call": "AI 打电话",
-    "appt_booked_sms": "订好后发短信给对方"
+    "appt_booked_sms": "订好后发短信给对方",
+    "bo_keep": "先不要",
+    "bo_to": "改到 {time}",
+    "bo_restore": "恢复",
+    "bo_call": "打给对方",
+    "bo_go_set": "去设置",
+    "bo_retell": "再通知一次",
+    "bo_new_time": "新时间"
   }
 }

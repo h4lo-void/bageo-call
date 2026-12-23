@@ -1897,6 +1897,13 @@
     "bo_err_gone": "行事曆裡找不到這筆了。",
     "appt_tell": "怎麼告訴對方",
     "appt_tell_call": "AI 打電話",
-    "appt_booked_sms": "訂好後傳簡訊給對方"
+    "appt_booked_sms": "訂好後傳簡訊給對方",
+    "bo_keep": "先不要",
+    "bo_to": "改到 {time}",
+    "bo_restore": "復原",
+    "bo_call": "打給對方",
+    "bo_go_set": "去設定",
+    "bo_retell": "再通知一次",
+    "bo_new_time": "新時間"
   }
 }

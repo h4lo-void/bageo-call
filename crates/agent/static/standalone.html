@@ -499,6 +499,7 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 
 /* ---------- bookings tab ---------- */
 .bo-slots{display:flex;flex-wrap:wrap;gap:8px}
+.bo-freeline{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:16px;font-size:13px;color:var(--muted)}
 .bo-slot{padding:6px 12px;border-radius:999px;background:var(--fill);font-size:14px}
 .bo-empty{margin-top:28px;color:var(--muted);text-align:center;font-size:15px}
 .bo-day{margin:14px 0 2px;font-size:13px;font-weight:600;color:var(--muted)}
@@ -976,6 +977,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
 body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 }
 /* Over the shared look (beer-ui.css): what is this page's own */
+/* bookings: section titles start where the rows do */
+#view-bookings .gl{margin-inline:0}
 .beer .links>.link{--primary:var(--text);flex:1 1 auto;justify-content:center;min-inline-size:0;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:999px;background:var(--fill);color:var(--text);overflow-wrap:anywhere}
 .beer .links>.link:active{background:var(--fill2)}
 .beer .field.round,.beer .field.round>input{box-shadow:none}
@@ -2275,7 +2278,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <h2 id="boDlgTitle"></h2>
     <p id="boDlgBody"></p>
     <div class="bfld" id="boDlgWhen" hidden>
-      <label for="boDlgStart" data-i18n="er_move"></label>
+      <label for="boDlgStart" data-i18n="bo_new_time"></label>
       <input type="datetime-local" id="boDlgStart" required />
     </div>
     <div class="bfld">
@@ -2284,7 +2287,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     </div>
     <div class="dlg-err" id="boDlgErr" role="alert" hidden></div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="boDlgCancel" data-i18n="cancel"></button>
+      <button type="button" class="btn" id="boDlgCancel" data-i18n="bo_keep"></button>
       <button type="submit" class="btn primary" id="boDlgOk"></button>
     </div>
   </form>
@@ -5763,12 +5766,12 @@ function boGroup(b) {
 }
 function boFull(stamp) {
   const d = parseStamp(stamp);
-  return d ? new Intl.DateTimeFormat(loc(), { weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d) : String(stamp || "");
+  return d ? new Intl.DateTimeFormat(loc(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d) : String(stamp || "");
 }
 function boRange(b, withDay) {
   const s = parseStamp(b.start), e = parseStamp(b.end);
   if (!s) return String(b.start || "");
-  const o = { hour: "2-digit", minute: "2-digit" };
+  const o = { hour: "numeric", minute: "2-digit" };
   if (withDay) Object.assign(o, { weekday: "short", month: "numeric", day: "numeric" });
   const f = new Intl.DateTimeFormat(loc(), o);
   if (!e || e <= s) return f.format(s);
@@ -5834,7 +5837,8 @@ function boOpenSettings() {
 function boRenderTop() {
   const cal = boData ? boData.calendar : "off";
   const free = boData && Array.isArray(boData.next_free) ? boData.next_free : [];
-  const look = cal === "ok" || cal === "readonly";
+  // Large only while there is nothing else to show; with bookings it is a line in the list.
+  const look = (cal === "ok" || cal === "readonly") && !boData.bookings.length;
   $("boFree").hidden = !look;
   const slots = clear($("boSlots"));
   if (look) {
@@ -5858,7 +5862,12 @@ function boRenderTop() {
   const btn = $("boCalBtn");
   btn.hidden = !act;
   btn.dataset.act = act;
-  if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "m_btn_set");
+  if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "bo_go_set");
+}
+function boFreeLine() {
+  const free = Array.isArray(boData.next_free) ? boData.next_free.slice(0, 3) : [];
+  return h("p", { class: "bo-freeline" }, h("b", { text: t("bo_next_free") }),
+    free.length ? free.map((s) => h("bdi", { text: boFull(s) })) : h("span", { text: t("bo_no_free") }));
 }
 // What telling the caller came to.
 function boNotice(n) {
@@ -5907,7 +5916,7 @@ function boMore(b) {
   const box = h("div", { class: "bo-more" });
   const line = (text, cls) => box.append(h("p", { class: cls || "", text }));
   if (b.number) box.append(h("p", {}, h("bdi", { dir: "ltr", text: b.number })));
-  if (b.replaces_start) line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
+  if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
   if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
   if (b.state === "expired") line(t("bo_expired_h"), "bo-msg bad");
   if (b.state === "conflict") line(t("bo_err_conflict"), "bo-msg bad");
@@ -5927,14 +5936,14 @@ function boMore(b) {
   }
   const acts = h("div", { class: "bo-acts" });
   if (can.move) acts.append(boButton(b, "move", t("er_move"), () => boAsk(b, "move")));
-  if (can.restore) acts.append(boButton(b, "restore", t("bk_btn_restore"), () => boAsk(b, "restore")));
+  if (can.restore) acts.append(boButton(b, "restore", t("bo_restore"), () => boAsk(b, "restore")));
   if (calendar && can.write_calendar) acts.append(boButton(b, "write-calendar", t("bo_rewrite"), () => boAct(b, "write-calendar", {})));
   if (calendar && b.state === "not_in_calendar") {
     const tk = apptTasks.find((x) => x.id === b.id);
     if (tk && tk.calendar_links) acts.append(calButton(tk.calendar_links, `/tasks/${encodeURIComponent(b.id)}/event.ics`));
   }
-  if (can.notify) acts.append(boButton(b, "notify", t("bo_tell"), () => boAsk(b, "notify")));
-  if (b.number) acts.append(boButton(b, "call", t("m_callback"), () => openNativePhone(String(b.number))));
+  if (can.notify) acts.append(boButton(b, "notify", t(told && told.bad ? "bo_retell" : "bo_tell"), () => boAsk(b, "notify")));
+  if (b.number) acts.append(boButton(b, "call", t("bo_call"), () => openNativePhone(String(b.number))));
   if (calendar && can.open_calendar && b.event_id && boBridge("openCalendarEvent")) {
     acts.append(boButton(b, "view", t("bo_view_cal"), () => {
       const said = window.BageoAndroid.openCalendarEvent(String(b.event_id));
@@ -5952,11 +5961,14 @@ function boItem(b, group) {
   const name = String(b.name || "").trim();
   const who = name || String(b.number || "").trim();
   const item = h("div", { class: "bo-item", dataset: { bo: b.id } });
+  // A wish to move shows both times on the row.
+  const moving = b.state === "change" && !!b.replaces_start;
   item.append(h("button", {
     type: "button", class: "bo-head", "aria-expanded": String(open), dataset: { fk: "head:" + b.id },
     onclick: () => { if (!boOpen.delete(b.id)) boOpen.add(b.id); boRender(); },
   },
-    h("span", { class: "bo-when" }, h("bdi", { text: boRange(b, group !== "next") })),
+    moving ? h("span", { class: "bo-what", text: t("bo_was", { time: boIso(boFull(b.replaces_start)) }) }) : null,
+    h("span", { class: "bo-when" }, moving ? t("bo_to", { time: boIso(boRange(b, true)) }) : h("bdi", { text: boRange(b, group !== "next") })),
     h("span", { class: "bo-who" }, h("bdi", { dir: name ? "auto" : who ? "ltr" : "auto", text: who || t("hidden_number") })),
     b.title ? h("span", { class: "bo-what" }, h("bdi", { text: b.title })) : null,
     h("span", { class: "bo-tags" }, boTags(b))));
@@ -6003,6 +6015,7 @@ function boRender() {
   const of = (group) => list.filter((b) => boGroup(b) === group).sort((a, b) => group === "past" ? at(b) - at(a) : at(a) - at(b));
   const wait = of("wait"), next = of("next"), past = of("past");
   if (wait.length) host.append(h("h2", { class: "gl", text: t("bo_sec_wait") }), ...wait.map((b) => boItem(b, "wait")));
+  if (list.length && (boData.calendar === "ok" || boData.calendar === "readonly")) host.append(boFreeLine());
   if (next.length) {
     host.append(h("h2", { class: "gl", text: t("bo_sec_next") }));
     const day = new Intl.DateTimeFormat(loc(), { weekday: "long", month: "long", day: "numeric" });
@@ -6079,7 +6092,7 @@ function boAsk(b, action) {
   $("boDlgStart").value = String(b.start || "").slice(0, 16);
   boFillWays($("boDlgWay"), b, boReplyPick(b));
   $("boDlgErr").hidden = true;
-  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bk_btn_restore", notify: "bo_tell" }[action]);
+  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell" }[action]);
   $("boDlgOk").className = "btn " + (action === "cancel" ? "danger" : "primary");
   $("boDlgOk").disabled = false;
   d.showModal();
