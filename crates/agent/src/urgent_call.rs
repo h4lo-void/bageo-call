@@ -1945,6 +1945,7 @@ mod tests {
             confidence: "high".into(),
             source: "test".into(),
             released,
+            not_cleared: false,
         };
         assert!(!urgent_blocked_by_scam(false, None));
         assert!(urgent_blocked_by_scam(true, None), "stalling started");

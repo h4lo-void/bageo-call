@@ -38,24 +38,33 @@ fn is_wide(c: char) -> bool {
     c as u32 >= 0x2E80 || ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
 
+/// Arabic writes "the" and "and", "or else" as part of the word (「وإلا التوقيف」).
+const ARABIC_PREFIXES: [&str; 6] = ["ال", "و", "وال", "بال", "لل", "ف"];
+
 fn cues(list: &[&str]) -> Vec<Cue> {
     list.iter()
-        .map(|w| {
+        .flat_map(|w| {
             let wide = w.chars().any(is_wide);
             let mut text = if wide { fold_compact(w) } else { fold_spaced(w) };
             if !wide && w.ends_with('*') {
                 text.truncate(text.trim_end().len());
             }
-            Cue { wide, text }
+            let arabic = text.trim_start().starts_with(|c: char| ('\u{0620}'..='\u{064A}').contains(&c));
+            let prefixed = ARABIC_PREFIXES
+                .iter()
+                .filter(move |_| arabic)
+                .map(|p| Cue { wide, text: format!(" {p}{}", text.trim_start()) })
+                .collect::<Vec<_>>();
+            std::iter::once(Cue { wide, text }).chain(prefixed)
         })
         .filter(|c| !c.text.trim().is_empty())
         .collect()
 }
 
 /// The cues of `list` but those also in `loose`, and those of `more`.
-fn cues_but(list: &[&str], loose: &[&str], more: &[&str]) -> Vec<Cue> {
+fn cues_but(list: &[&str], loose: &[&[&str]], more: &[&str]) -> Vec<Cue> {
     let mut kept = cues(list);
-    let loose = cues(loose);
+    let loose: Vec<Cue> = loose.iter().flat_map(|l| cues(l)).collect();
     kept.retain(|c| !loose.iter().any(|l| l.text == c.text));
     kept.extend(cues(more));
     kept
@@ -146,11 +155,15 @@ struct Manners {
     you_do: Vec<Cue>,
     /// "Tell nobody" ([`pressed`]).
     secret: Vec<Cue>,
-    /// "No need to", "don't": the clause refuses, whatever it names.
+    /// "Don't", "never": refuses only the word next to it (`not_what`, those of
+    /// `not_skip` in between aside), or it is said for any other reason ("I won't
+    /// hurt you, read me the code"). Japanese and Korean: with its verb.
     not: Vec<Cue>,
-    /// The Chinese ones (「不用」), which refuse only what comes right after them
-    /// (`not_what`): 「不用念給我」, not 「不用手續費，請您去ATM」.
+    /// The Chinese ones (「不用」): 「不用念給我」, not 「不用手續費，請您去ATM」.
     not_before: Vec<Cue>,
+    /// Those that may follow what they refuse ("ne donnez pas").
+    not_after: Vec<Cue>,
+    not_skip: Vec<Cue>,
     not_what: Vec<Cue>,
     /// The thing is the listener's, or was sent to them.
     yours: Vec<Cue>,
@@ -166,6 +179,8 @@ fn manners() -> &'static Manners {
         secret: longest_first(cues(*lists::DEMAND_SECRET)),
         not: cues(*lists::NOT),
         not_before: cues(*lists::NOT_BEFORE),
+        not_after: cues(*lists::NOT_AFTER),
+        not_skip: cues(*lists::NOT_SKIP),
         not_what: cues(*lists::NOT_WHAT),
         yours: cues(*lists::YOURS),
         filler: longest_first(cues(*lists::FILLER)),
@@ -202,6 +217,8 @@ struct Group {
     ask: Vec<Cue>,
     /// Asks, but a customer's request is worded the same (`soft_unless`).
     soft: Vec<Cue>,
+    /// Those of them that are no question ("what is it").
+    soft_told: Vec<Cue>,
     /// The clause is about the caller's own trouble, a warning, a door code…
     unless: Vec<Cue>,
     soft_unless: Vec<Cue>,
@@ -209,35 +226,65 @@ struct Group {
     polite: Option<Polite>,
 }
 
-/// The clause refuses or waves something off (「不用唸給我」). "Don't worry", "don't
-/// hang up" and "tell nobody" are none of that.
+/// The clause refuses, waves off or says it did not work what it names (「不用唸給
+/// 我」, "I didn't get the code"). "Don't worry", "don't hang up" and "tell nobody"
+/// are none of that.
 fn refuses(c: &Clause) -> bool {
     let m = manners();
     let not = |c: &Clause| {
-        c.has(&m.not)
+        m.not.iter().any(|n| if n.wide { c.compact.contains(&n.text) } else { refuses_word(&c.spaced, &n.text, m) })
             || m.not_before.iter().any(|n| {
-                c.compact.match_indices(&n.text).any(|(i, n)| m.not_what.iter().any(|w| c.compact[i + n.len()..].starts_with(&w.text)))
+                c.compact.match_indices(&n.text).any(|(i, n)| {
+                    let mut rest = &c.compact[i + n.len()..];
+                    while let Some(s) = m.not_skip.iter().filter(|s| s.wide).find_map(|s| rest.strip_prefix(s.text.as_str())) {
+                        rest = s;
+                    }
+                    m.not_what.iter().any(|w| w.wide && rest.starts_with(&w.text))
+                })
             })
     };
     not(c) && not(&c.without(&m.calm).without(&m.secret))
 }
 
+/// "Not" (`n`, in the words `spaced`) stands next to what it refuses.
+fn refuses_word(spaced: &str, n: &str, m: &Manners) -> bool {
+    fn is(list: &[Cue], word: &str) -> bool {
+        let word = format!(" {word} ");
+        list.iter().any(|c| !c.wide && word.starts_with(&c.text))
+    }
+    fn next_is_refused<'a>(mut words: impl Iterator<Item = &'a str>, m: &Manners) -> bool {
+        words.find(|w| !is(&m.not_skip, w)).is_some_and(|w| is(&m.not_what, w))
+    }
+    let after = m.not_after.iter().any(|a| a.text == n);
+    spaced.match_indices(n).any(|(i, _)| {
+        next_is_refused(spaced[i + n.len() - 1..].split_whitespace(), m) || (after && next_is_refused(spaced[..=i].split_whitespace().rev(), m))
+    })
+}
+
 impl Group {
+    /// [`Self::soft`]; after "tell nobody", 「驗證碼是多少」 is what not to tell.
+    fn asks_softly(&self, c: &Clause, secret: bool) -> bool {
+        c.has(if secret { &self.soft_told } else { &self.soft })
+    }
+
     /// The clause does not ask: it is about the caller's own trouble, a warning,
     /// a refusal. A threat may hold a "not" of its own ("if you do not pay").
     fn spared(&self, c: &Clause) -> bool {
-        c.has(&self.unless) || (self.polite.is_some() && refuses(c))
+        c.without(&manners().secret).has(&self.unless) || (self.polite.is_some() && refuses(c))
     }
 
     /// The clause is about the caller's own matter, polite words aside.
     fn own(&self, p: &Polite, c: &Clause) -> bool {
-        c.without(&manners().you_do).has(&p.own) || refuses(c)
+        let m = manners();
+        c.without(&m.secret).without(&m.you_do).has(&p.own) || refuses(c)
     }
 
     /// `c` names the thing and asks for it politely; `before`: the clause before
     /// it, which may be the one that turns to the listener.
     fn asks_politely(&self, p: &Polite, c: &Clause, before: Option<&Clause>) -> bool {
         let m = manners();
+        let secret = c.has(&m.secret);
+        let c = &c.without(&m.secret);
         let to_you = c.has(&m.you_do);
         let asks = c.has(&self.ask) || c.has(&self.read);
         // A code (it has soft asks): whose it is tells a scammer from a customer.
@@ -246,7 +293,7 @@ impl Group {
             if !yours && c.has(&p.again) {
                 return false;
             }
-            let soft = c.has(&self.soft) || ((to_you || yours) && c.has(&p.ask));
+            let soft = self.asks_softly(c, secret) || ((to_you || yours) && c.has(&p.ask));
             return asks || (soft && (yours || !c.has(&p.customer))) || (yours && c.has(&p.want) && !c.tells_a_number());
         }
         c.has(&p.outright) || ((to_you || before.is_some_and(|b| b.has(&m.you_do))) && (asks || c.has(&p.ask)))
@@ -270,6 +317,7 @@ fn world(words: &[&str], ask: &[&str], outright: Vec<Cue>) -> Group {
         read: cues(ask),
         ask: cues(ask),
         soft: Vec::new(),
+        soft_told: Vec::new(),
         unless: cues(*lists::WORLD_UNLESS),
         soft_unless: Vec::new(),
         polite: Some(Polite {
@@ -284,8 +332,8 @@ fn world(words: &[&str], ask: &[&str], outright: Vec<Cue>) -> Group {
     }
 }
 
-fn groups() -> &'static [Group; 7] {
-    static G: OnceLock<[Group; 7]> = OnceLock::new();
+fn groups() -> &'static [Group; 8] {
+    static G: OnceLock<[Group; 8]> = OnceLock::new();
     G.get_or_init(|| {
         [
             Group {
@@ -293,19 +341,20 @@ fn groups() -> &'static [Group; 7] {
                 read: cues(*lists::CODE_READ),
                 ask: cues(*lists::CODE_ASK),
                 soft: cues(*lists::CODE_SOFT),
+                soft_told: cues_but(*lists::CODE_SOFT, &[*lists::CODE_QUESTION], &[]),
                 unless: cues_but(*lists::CODE_UNLESS, &[], *lists::CODE_AGAIN),
                 soft_unless: cues(*lists::CODE_SOFT_UNLESS),
                 polite: Some(Polite {
                     ask: longest_first(cues(*lists::CODE_POLITE)),
-                    own: cues_but(*lists::CODE_UNLESS, *lists::CODE_LOOSE, *lists::CODE_OWN),
+                    own: cues_but(*lists::CODE_UNLESS, &[*lists::CODE_LOOSE, *lists::NOT, *lists::NOT_BEFORE], *lists::CODE_OWN),
                     want: cues(*lists::CODE_WANT),
-                    customer: cues_but(*lists::CODE_SOFT_UNLESS, *lists::CODE_SOFT_LOOSE, &[]),
+                    customer: cues_but(*lists::CODE_SOFT_UNLESS, &[*lists::CODE_SOFT_LOOSE], &[]),
                     again: cues(*lists::CODE_AGAIN),
                     outright: Vec::new(),
                     alone: longest_first(
                         [*lists::CODE_READ, *lists::CODE_ASK, *lists::CODE_SOFT]
                             .iter()
-                            .flat_map(|l| cues_but(l, *lists::CODE_ALONE_UNLESS, &[]))
+                            .flat_map(|l| cues_but(l, &[*lists::CODE_ALONE_UNLESS], &[]))
                             .collect(),
                     ),
                 }),
@@ -315,11 +364,12 @@ fn groups() -> &'static [Group; 7] {
                 read: cues(*lists::PAY_READ),
                 ask: cues(*lists::PAY_ASK),
                 soft: Vec::new(),
+                soft_told: Vec::new(),
                 unless: cues(*lists::PAY_UNLESS),
                 soft_unless: Vec::new(),
                 polite: Some(Polite {
                     ask: longest_first(cues(*lists::PAY_POLITE)),
-                    own: cues_but(*lists::PAY_UNLESS, *lists::PAY_LOOSE, *lists::PAY_OWN),
+                    own: cues_but(*lists::PAY_UNLESS, &[*lists::PAY_LOOSE, *lists::NOT, *lists::NOT_BEFORE], *lists::PAY_OWN),
                     want: Vec::new(),
                     customer: Vec::new(),
                     again: Vec::new(),
@@ -332,11 +382,12 @@ fn groups() -> &'static [Group; 7] {
                 read: Vec::new(),
                 ask: cues(*lists::REMOTE_ASK),
                 soft: Vec::new(),
+                soft_told: Vec::new(),
                 unless: cues(*lists::REMOTE_UNLESS),
                 soft_unless: Vec::new(),
                 polite: Some(Polite {
                     ask: longest_first(cues(*lists::REMOTE_POLITE)),
-                    own: cues_but(*lists::REMOTE_UNLESS, *lists::REMOTE_LOOSE, *lists::REMOTE_OWN),
+                    own: cues_but(*lists::REMOTE_UNLESS, &[*lists::REMOTE_LOOSE, *lists::NOT, *lists::NOT_BEFORE], *lists::REMOTE_OWN),
                     want: Vec::new(),
                     customer: Vec::new(),
                     again: Vec::new(),
@@ -349,6 +400,7 @@ fn groups() -> &'static [Group; 7] {
                 read: Vec::new(),
                 ask: cues(*lists::LEGAL_ASK),
                 soft: Vec::new(),
+                soft_told: Vec::new(),
                 unless: cues(*lists::LEGAL_UNLESS),
                 soft_unless: Vec::new(),
                 polite: None,
@@ -359,12 +411,15 @@ fn groups() -> &'static [Group; 7] {
                 read: Vec::new(),
                 ask: cues(*lists::PLAIN_CODE_ASK),
                 soft: Vec::new(),
+                soft_told: Vec::new(),
                 unless: cues_but(*lists::CODE_UNLESS, &[], *lists::PLAIN_CODE_THINGS),
                 soft_unless: Vec::new(),
                 polite: None,
             },
             world(*lists::WORLD_WORDS, *lists::WORLD_ASK, cues(*lists::WORLD_BUY)),
             world(*lists::WORLD_WORDS_LOOK, &[], cues_but(*lists::WORLD_ASK, &[], *lists::WORLD_ASK_LOOK)),
+            // Filipino says OTP and PIN as English does.
+            world(*lists::FIL_WORDS, &[], cues(*lists::FIL_ASK)),
         ]
     })
 }
@@ -423,14 +478,20 @@ pub(super) fn asks_like_a_scammer(text: &str) -> bool {
             if about.peek().is_none() {
                 return false;
             }
+            let secret = &manners().secret;
             said.iter().any(|c| c.has(&g.read) && !g.spared(c))
-                || about.any(|c| c.has(&g.ask) || (c.has(&g.soft) && !c.has(&g.soft_unless)))
+                || about.any(|c| {
+                    let told = c.has(secret);
+                    let c = c.without(secret);
+                    c.has(&g.ask) || (g.asks_softly(&c, told) && !c.has(&g.soft_unless))
+                })
         })
     })
 }
 
-/// How many sentences may lie between the thing named and "read it to me".
-const NAMED_BEFORE: usize = 2;
+/// How far apart, in sentences, the thing named and "read it to me" may be: small
+/// talk of one or two sentences in between changes nothing.
+const NAMED_BEFORE: usize = 3;
 
 /// How often the caller asks for one of the everyday things politely or over
 /// more than one sentence, or presses for something in a scam's combination
@@ -477,6 +538,8 @@ struct Demands {
     office_unless: Vec<Cue>,
     code: Vec<Cue>,
     give: Vec<Cue>,
+    /// After "tell nobody" ([`Group::soft_told`]).
+    give_told: Vec<Cue>,
     code_unless: Vec<Cue>,
     money: Vec<Cue>,
     card: Vec<Cue>,
@@ -484,6 +547,11 @@ struct Demands {
     remote: Vec<Cue>,
     install: Vec<Cue>,
     remote_unless: Vec<Cue>,
+    /// "Please buy some", "open it": what the sentence before or after names.
+    screen: Vec<Cue>,
+    then_buy: Vec<Cue>,
+    then_open: Vec<Cue>,
+    then_filler: Vec<Cue>,
     unfreeze: Vec<Cue>,
     not_asked: Vec<Cue>,
     /// Of every language, in any form: only the three together say "pay or be
@@ -502,19 +570,28 @@ fn demands() -> &'static Demands {
     static D: OnceLock<Demands> = OnceLock::new();
     D.get_or_init(|| {
         let with = |list: &[&str], more: &[&str]| cues_but(list, &[], more);
+        let give = |but: &[&[&str]]| -> Vec<Cue> {
+            [*lists::CODE_READ, *lists::CODE_ASK, *lists::CODE_SOFT, *lists::DEMAND_GIVE].iter().flat_map(|l| cues_but(l, but, &[])).collect()
+        };
         Demands {
             office: with(*lists::OFFICE_NAMES, *lists::DEMAND_OFFICE),
             office_intro: with(*lists::OFFICE_INTRO, *lists::DEMAND_OFFICE_INTRO),
             office_unless: cues(*lists::DEMAND_OFFICE_UNLESS),
             code: cues(*lists::DEMAND_CODE),
-            give: [*lists::CODE_READ, *lists::CODE_ASK, *lists::CODE_SOFT, *lists::DEMAND_GIVE].iter().flat_map(|l| cues(l)).collect(),
-            code_unless: with(*lists::CODE_UNLESS, *lists::PLAIN_CODE_THINGS),
+            give: give(&[]),
+            give_told: give(&[*lists::CODE_QUESTION]),
+            code_unless: cues_but(*lists::CODE_UNLESS, &[*lists::NOT, *lists::NOT_BEFORE], *lists::PLAIN_CODE_THINGS),
             money: cues(*lists::DEMAND_MOVE),
             card: cues(*lists::DEMAND_CARD),
             buy: cues(*lists::DEMAND_BUY),
             remote: cues(*lists::DEMAND_REMOTE),
             install: cues(*lists::DEMAND_INSTALL),
-            remote_unless: with(*lists::REMOTE_UNLESS, *lists::REMOTE_OWN),
+            remote_unless: cues_but(*lists::REMOTE_UNLESS, &[*lists::NOT, *lists::NOT_BEFORE], *lists::REMOTE_OWN),
+            screen: cues(*lists::REMOTE_WORDS),
+            then_buy: longest_first(cues(*lists::THEN_BUY)),
+            then_open: longest_first(cues(*lists::THEN_OPEN)),
+            // Not "I": 「我去買」 is no ask.
+            then_filler: longest_first(cues_but(*lists::FILLER, &[&["我", "i", "we", "私"]], *lists::THEN_FILLER)),
             unfreeze: cues(*lists::DEMAND_UNFREEZE),
             not_asked: cues(*lists::DEMAND_NOT_ASKED),
             court: cues(*lists::WORLD_OFFICE),
@@ -550,6 +627,12 @@ struct Pressure {
     /// "Buy a card" and "read the number", in any language.
     any_card: bool,
     any_read: bool,
+    /// Names a gift card or the screen without refusing it; asks to buy or to
+    /// open and names nothing.
+    names_card: bool,
+    names_screen: bool,
+    buys_it: bool,
+    opens_it: bool,
 }
 
 impl Pressure {
@@ -561,7 +644,9 @@ impl Pressure {
         let office = c.has(&d.office)
             && !c.has(&d.office_unless)
             && (c.has(&d.office_intro) || c.left_without(&[&d.office, &m.filler]) <= 1);
-        let asks = !c.has(&d.any_unless) && !refuses(&c) && !c.has(&d.not_asked);
+        let bare = c.without(&m.you_do);
+        let asks = !refuses(&c) && !bare.has(&d.not_asked);
+        let anywhere = asks && !c.has(&d.any_unless);
         let says = Pressure {
             sentence,
             office,
@@ -571,16 +656,20 @@ impl Pressure {
             pays: c.has(&d.pays),
             arrest: c.has(&d.arrest),
             told: c.has(&d.told),
-            any_card: asks && c.has(&d.any_buy) && c.has(&d.any_card),
-            any_read: asks && c.has(&d.any_read),
+            any_card: anywhere && c.has(&d.any_buy) && (c.has(&d.any_card) || c.has(&d.card)),
+            any_read: anywhere && c.has(&d.any_read),
             ..Pressure::default()
         };
-        let bare = c.without(&m.you_do);
-        if refuses(&c) || bare.has(&d.not_asked) {
+        if !asks {
             return says;
         }
+        let only = |verbs: &Vec<Cue>| c.has(verbs) && c.left_without(&[&m.you_do, verbs, &d.then_filler]) == 0;
         Pressure {
-            code: c.has(&d.code) && c.has(&d.give) && !bare.has(&d.code_unless),
+            names_card: c.names(&d.card),
+            names_screen: c.names(&d.screen) && !bare.has(&d.remote_unless),
+            buys_it: only(&d.then_buy),
+            opens_it: only(&d.then_open),
+            code: c.has(&d.code) && c.has(if secret { &d.give_told } else { &d.give }) && !bare.has(&d.code_unless),
             money: c.has(&d.money),
             card: c.has(&d.card) && c.has(&d.buy),
             remote: c.has(&d.remote) && c.has(&d.install) && !bare.has(&d.remote_unless),
@@ -594,7 +683,9 @@ impl Pressure {
 /// asks for any of them; "tell nobody" with one; money or a card and a code; a
 /// code to unfreeze an account. A program for remote control is one by itself.
 /// In every language with a list: a court or the police, a transfer and an arrest
-/// or "tell nobody"; "buy a card" and "read me the number".
+/// or "tell nobody"; "buy a card" and "read me the number" (or "send me a photo").
+/// A gift card or the shared screen named in one sentence and "please buy some",
+/// "open it" in another near it.
 /// One of them alone (a friend's transfer, a door code) is nothing.
 fn pressed(text: &str) -> usize {
     let said: Vec<Pressure> =
@@ -606,6 +697,10 @@ fn pressed(text: &str) -> usize {
         let near = |is: fn(&Pressure) -> bool| said.iter().any(|o| o.sentence.abs_diff(p.sentence) <= NAMED_BEFORE && is(o));
         let threat = p.pays && near(|o| o.court) && near(|o| o.arrest || o.secret) && !near(|o| o.told);
         if threat || (p.any_card && near(|o| o.any_read)) {
+            asks += 1;
+            continue;
+        }
+        if (p.buys_it && near(|o| o.names_card)) || (p.opens_it && near(|o| o.names_screen)) {
             asks += 1;
             continue;
         }
@@ -621,6 +716,54 @@ fn pressed(text: &str) -> usize {
         );
     }
     asks
+}
+
+/// The code the caller waits for ([`own_code`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct OwnCode {
+    /// Theirs did not come.
+    pub missing: bool,
+    /// …and they ask to have it sent again.
+    pub resend: bool,
+}
+
+/// The caller's own code did not come. Not when they say it went to the listener's
+/// phone ("by mistake"): that is how a stolen one is asked for.
+pub(super) fn own_code(caller: &str) -> OwnCode {
+    struct Lists {
+        code: Vec<Cue>,
+        missing: Vec<Cue>,
+        resend: Vec<Cue>,
+        send: Vec<Cue>,
+        once_more: Vec<Cue>,
+        missent: Vec<Cue>,
+    }
+    static L: OnceLock<Lists> = OnceLock::new();
+    let l = L.get_or_init(|| Lists {
+        code: [*lists::CODE_WORDS, *lists::WORLD_WORDS, *lists::WORLD_WORDS_LOOK].iter().flat_map(|l| cues(l)).collect(),
+        missing: cues(*lists::OWN_CODE_MISSING),
+        resend: cues(*lists::OWN_CODE_RESEND),
+        send: cues(*lists::OWN_CODE_SEND),
+        once_more: cues(*lists::OWN_CODE_ONCE_MORE),
+        missent: cues(*lists::OWN_CODE_MISSENT),
+    });
+    let whole = Clause::of(caller);
+    if !whole.names(&l.code) || whole.has(&l.missent) {
+        return OwnCode::default();
+    }
+    let said: Vec<Clause> = sentences(caller).flat_map(clauses).collect();
+    let missing = said.iter().any(|c| c.has(&l.missing));
+    OwnCode { missing, resend: missing && said.iter().any(|c| c.has(&l.resend) || (c.has(&l.send) && c.has(&l.once_more))) }
+}
+
+/// A keyword hit that is a code by one of its names.
+pub(super) fn code_word(hit: &str) -> bool {
+    static WORDS: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    WORDS
+        .get_or_init(|| {
+            [*lists::CODE_WORDS, *lists::WORLD_WORDS, *lists::WORLD_WORDS_LOOK].iter().flat_map(|l| l.iter().map(|w| fold_compact(w))).collect()
+        })
+        .contains(&fold_compact(hit))
 }
 
 /// How often one of the everyday words was said.

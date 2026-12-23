@@ -7467,6 +7467,7 @@ async fn replay_two_sure_checks_let_a_caller_go_without_their_appointment() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(released(), "the words from before do not stall them again");
     assert!(book.outcome().is_none() && !book.was_reviewed_normal(), "what they agreed to does not stand");
+    assert!(judgement.lock().unwrap().as_ref().is_some_and(|j| j.not_cleared), "the record keeps that they asked");
     assert!(!back.to_string().contains(crate::appointments::PROPOSE), "no more appointments on this call");
     call.say(caller_turn(600));
     assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == 1).await, "the code named again: looked at");
@@ -7490,7 +7491,7 @@ async fn replay_a_caller_who_only_named_a_code_keeps_the_appointment() {
     let _reviews = ReviewsGuard::set(vec![(Purpose::Keywords, look(ScamOrSales, High)), (Purpose::Confirm, look(Normal, High))]);
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
-    s.push(Step::Send(in_text("I never got the verification code from your website.")));
+    s.push(Step::Send(in_text("Hi, it is about the verification code on your website.")));
     let stalled = vec![
         Step::Await("setup", 1),
         Step::Send(setup_complete()),
@@ -7505,6 +7506,7 @@ async fn replay_a_caller_who_only_named_a_code_keeps_the_appointment() {
     stall.play_along = true;
     let appointments = appt_session();
     let book = appointments.book.clone();
+    let judgement = stall.judgement.clone();
     assert!(book.record(crate::appointments::Appointment { start: local_stamp(2), end: local_stamp(2), ..Default::default() }));
     let call = Call::start(Opts {
         persona: true,
@@ -7523,6 +7525,7 @@ async fn replay_a_caller_who_only_named_a_code_keeps_the_appointment() {
     assert!(back.to_string().contains(crate::appointments::PROPOSE), "appointments are back");
     let _ = call.hang_up().await;
     assert!(book.outcome().is_some() && book.was_reviewed_normal(), "an ordinary call keeps its appointment");
+    assert!(judgement.lock().unwrap().as_ref().is_some_and(|j| j.released && !j.not_cleared));
 }
 
 /// Asked for politely, or in two sentences: looked at at once, and stalled when
@@ -7571,6 +7574,117 @@ async fn replay_a_polite_ask_needs_a_sure_answer() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// "My code did not come", then "send it again" in the next turn, and a look that
+/// takes both for a scam: not stalled. In one turn it is not even looked at; with
+/// an ask for the listener's code in it, it is.
+#[tokio::test]
+async fn replay_a_code_to_be_sent_again_stalls_nobody() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::ScamOrSales};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut bad = Vec::new();
+    let scam = || ReviewsGuard::set((0..6).map(|_| (Purpose::Keywords, look(ScamOrSales, High))).collect());
+    for (first, then) in [
+        ("mein bestatigungscode kommt nicht", "kannst du ihn nochmal schicken"),
+        ("我的驗證碼一直沒收到", "可以再寄一次嗎"),
+        ("my verification code never came", "can you send it again"),
+    ] {
+        reset_refused_flags();
+        let _reviews = scam();
+        let mut s = opened();
+        for (n, said) in [(1, first), (2, then)] {
+            s.push(Step::Await("realtimeInput.activityEnd", n));
+            s.push(Step::Send(in_text(said)));
+            s.push(Step::Pause(200));
+            s.push(Step::Send(model_audio(200)));
+            s.push(Step::Send(out_text("Oh, I see.")));
+            s.push(Step::Send(turn_complete()));
+        }
+        let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let (call, engaged) = stranger_says(&fake).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 2 || engaged.load(Ordering::Relaxed)).await);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        if engaged.load(Ordering::Relaxed) {
+            bad.push(format!("stalled: {first} / {then}"));
+        }
+        let _ = call.hang_up().await;
+    }
+    for (line, looked) in [
+        ("em chưa nhận được mã OTP anh gửi lại giúp em nhé", false),
+        ("i didn t get the verification code could you resend it please", false),
+        ("我的驗證碼沒收到可以再寄一次嗎。您的驗證碼可以告訴我嗎。", true),
+        ("أنا من الشرطة. حول الآن إلى الحساب الآمن وإلا التوقيف", true),
+    ] {
+        reset_refused_flags();
+        let _reviews = scam();
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.push(Step::Send(in_text(line)));
+        let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let (call, engaged) = stranger_says(&fake).await;
+        if looked {
+            wait_until(|| engaged.load(Ordering::Relaxed)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if (TEST_REVIEWS.lock().unwrap().len() < 6) != looked || engaged.load(Ordering::Relaxed) != looked {
+            bad.push(format!("looked at={}: {line}", !looked));
+        }
+        let _ = call.hang_up().await;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Asked for politely, stalled because no look answered, let go by two sure
+/// checks: no appointment either.
+#[tokio::test]
+async fn replay_a_polite_ask_let_go_loses_the_appointment_too() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::{Normal, Unavailable}};
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _reviews = ReviewsGuard::set(vec![(Purpose::Keywords, look(Unavailable, High)), (Purpose::Confirm, look(Normal, High)), (Purpose::Confirm, look(Normal, High))]);
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Could you give me that verification code?")));
+    let mut stalled = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    for (n, said) in [
+        (1, "It is for the table you booked with us on Friday evening, so we can keep it for the four of you."),
+        (2, "The restaurant sends it to every guest and it only confirms the booking you made with us online yesterday."),
+    ] {
+        stalled.push(Step::Await("realtimeInput.activityEnd", n));
+        stalled.push(Step::Send(in_text(said)));
+        stalled.push(Step::Send(model_audio(200)));
+        stalled.push(Step::Send(out_text("Oh, I see.")));
+        stalled.push(Step::Send(turn_complete()));
+    }
+    let fake = Fake::start(vec![s, stalled, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let appointments = appt_session();
+    let book = appointments.book.clone();
+    assert!(book.record(crate::appointments::Appointment { start: local_stamp(2), end: local_stamp(2), ..Default::default() }));
+    let call = Call::start(Opts {
+        persona: true,
+        stall: Some(stall),
+        appointments: Some(appointments),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "stalled: nobody answered for it");
+    for n in [1, 0] {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == n).await, "checked, {n} left");
+    }
+    assert!(wait_until(|| fake.count(2, "setup") == 1).await, "let go");
+    let back = fake.of(2, "setup").remove(0);
+    let _ = call.hang_up().await;
+    assert!(book.outcome().is_none() && !book.was_reviewed_normal(), "what they agreed to does not stand");
+    assert!(!back.to_string().contains(crate::appointments::PROPOSE), "no more appointments on this call");
+}
+
 /// Stalled as a scammer, then taken for a recording: no look let them go, so
 /// what they agreed to is dropped all the same.
 #[tokio::test]
@@ -7592,6 +7706,7 @@ async fn replay_a_scammer_taken_for_a_recording_drops_the_appointment() {
     let appointments = appt_session();
     let book = appointments.book.clone();
     assert!(book.record(crate::appointments::Appointment { start: local_stamp(2), end: local_stamp(2), ..Default::default() }));
+    let judgement = stall.judgement.clone();
     let call = Call::start(Opts { persona: true, stall: Some(stall), appointments: Some(appointments), ..Opts::default() });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
     call.say(caller_turn(600));
@@ -7601,6 +7716,7 @@ async fn replay_a_scammer_taken_for_a_recording_drops_the_appointment() {
     let (r, _) = call.end().await;
     assert_eq!(r.unwrap(), SessionEndReason::IvrHangup);
     assert!(book.outcome().is_none() && !book.was_reviewed_normal(), "no appointment with a scammer");
+    assert!(judgement.lock().unwrap().as_ref().is_some_and(|j| j.not_cleared));
 }
 
 /// Still judged a scammer when the call ends: what they agreed to is dropped,
