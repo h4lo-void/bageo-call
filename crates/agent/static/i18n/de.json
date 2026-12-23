@@ -1860,7 +1860,7 @@
     "bo_empty_note": "Ruft jemand wegen eines Termins an, notiert die KI ihn und du entscheidest hier.",
     "bo_st_conflict": "Überschneidung",
     "bo_st_expired": "Vormerkung abgelaufen",
-    "bo_st_change": "Möchte verschieben",
+    "bo_st_change": "Verschieben?",
     "bo_st_not_in_cal": "Nicht im Kalender",
     "bo_owner_changed": "Zeit von dir geändert",
     "bo_cal_deleted": "Im Kalender gelöscht",

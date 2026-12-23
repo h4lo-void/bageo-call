@@ -961,7 +961,6 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .bo-row.bo-new{animation:rise .4s var(--ease)}
 .bo-line{display:flex;align-items:center;gap:8px}
 #view-bookings .bo-head{display:flex;flex-direction:column;justify-content:center;flex:1 1 auto;min-width:0;min-height:48px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
-.bo-head .call-top{flex-wrap:wrap}
 .bo-at{font-variant-numeric:tabular-nums}
 #view-bookings .bo-cal{flex:0 0 auto;min-width:48px;padding:0;color:var(--accent)}
 .bo-amber{color:#8a5000}
@@ -975,10 +974,11 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .bo-label{color:var(--muted)}
 .bo-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 #view-bookings .bo-acts .btn{min-height:48px;padding:8px 16px;max-width:100%}
-#view-bookings .bo-detail summary,#view-bookings #boPast>summary{min-height:48px}
+#view-bookings .bo-detail summary,#view-bookings #boPast>summary,#view-bookings .bo-detail select{min-height:48px}
 #view-bookings #boPast>summary{margin-inline:16px}
 #view-bookings #boPast>.tiles{margin-top:4px}
 .bo-bird{display:block;width:72px;height:auto;margin:0 auto 12px}
+#view-bookings .empty p{text-wrap:balance}
 .bo-bird .bo-ink{fill:#2a2c33}
 :root[data-theme=dark] .bo-bird .bo-ink{fill:#3f434e;stroke:#717786;stroke-width:1.2}
 .bo-free{margin-top:20px}
@@ -5986,7 +5986,7 @@ function boRenderTop() {
   btn.hidden = !act;
   btn.dataset.act = act;
   if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "bo_go_set");
-  $("boErr").hidden = !boError || boLost;
+  $("boErr").hidden = !boError || (boLost && !$("netBanner").hidden);
   $("boErrText").textContent = boError;
 }
 // What telling the caller came to.
@@ -6043,6 +6043,7 @@ function boDetail(b) {
   const line = (text, cls) => box.append(h("p", { class: cls || "", text }));
   if (b.number) box.append(h("p", {}, h("bdi", { dir: "ltr", text: b.number })));
   line(boRange(b, true));
+  if (b.state === "change" && b.title) box.append(h("p", {}, h("bdi", { text: b.title })));
   const told = boNotice(b.notice);
   if (b.state === "conflict") line(t("bo_err_conflict"), "bad");
   if (b.state === "expired") line(t("bo_expired_h"), "bad");
@@ -6074,7 +6075,7 @@ function boDetail(b) {
   const ways = can.accept || can.decline;
   if (!rest.childElementCount && !ways) return box;
   const fold = h("details", { class: "fold", open: boMoreOpen.has(b.id) },
-    h("summary", { dataset: { fk: "more:" + b.id } }, h("span", { text: t("d_more") })));
+    h("summary", { dataset: { fk: "more:" + b.id } }, h("span", { text: t("more_opts") })));
   if (ways) {
     const sel = h("select", { id: "boReply-" + b.id, dataset: { fk: "reply:" + b.id }, disabled: boBusy.has(b.id), onchange: (e) => boReply.set(b.id, e.target.value) });
     boFillWays(sel, b, boReplyPick(b));
@@ -6092,16 +6093,20 @@ function boRow(b, group) {
   const name = String(b.name || "").trim();
   const d = parseStamp(b.start);
   const when = group === "next" && d ? boTime(d) : boShort(b.start);
-  const was = b.state === "change" && b.replaces_start ? t("bo_was", { time: boIso(boShort(b.replaces_start)) }) : "";
-  const sub = [was, b.title ? boIso(b.title) : ""].filter(Boolean).join(" · ");
+  // The second line, as in the calls list: the mark, then what for. A move gives the old time first instead.
+  const moving = b.state === "change" && !!b.replaces_start;
+  const sub = [];
+  const tag = boTag(b);
+  if (moving) sub.push(h("span", { text: t("bo_was", { time: boIso(boShort(b.replaces_start)) }) }));
+  if (tag) sub.push(tag);
+  if (b.title && !moving) sub.push(h("bdi", { text: b.title }));
   const head = h("button", {
     type: "button", class: "bo-head", "aria-expanded": String(open), dataset: { fk: "head:" + b.id },
     onclick: () => { haptic("tap"); if (!boOpen.delete(b.id)) boOpen.add(b.id); boRender(); },
   },
     h("span", { class: "call-top" },
-      h("span", { class: "call-who" }, h("bdi", { class: "bo-at", text: when }), " ", h("bdi", { dir: name || !b.number ? "auto" : "ltr", text: boWho(b) })),
-      boTag(b)),
-    sub ? h("span", { class: "call-sub", dir: "auto", text: sub }) : null);
+      h("span", { class: "call-who" }, h("bdi", { class: "bo-at", text: when }), " ", h("bdi", { dir: name || !b.number ? "auto" : "ltr", text: boWho(b) }))),
+    sub.length ? h("span", { class: "call-sub" }, sub.flatMap((x, i) => (i ? [" · ", x] : [x]))) : null);
   const cal = boPhoneCal()
     ? h("button", { type: "button", class: "icon-btn bo-cal", "aria-label": t("bo_view_cal"), dataset: { fk: "view:" + b.id, act: "view" }, onclick: () => boOpenBooking(b) }, boIcon("cal"))
     : null;
