@@ -109,8 +109,8 @@ const YES_THAI: &[&str] = &["โอเค", "ตกลง", "ได้ครั�
 const NO_YES_THAI: &[&str] = &["ใช่ไหม", "ได้ไหม", "สะดวกไหม"];
 /// In a clause with "is called" or "shop" it is a name.
 const NAMES_THAI: &[&str] = &["ชื่อ", "ร้าน", "บริษัท"];
-/// Right before it these make it a name, or ask the other one; in "thank you" they
-/// do not.
+/// After one of these it is what somebody else says, or is asked; "thank you" has
+/// one in it.
 const TITLES_THAI: &[&str] = &["คุณ", "นาย", "นางสาว"];
 const THANKS_THAI: &[&str] = &["ขอบคุณ", "ขอบพระคุณ"];
 
@@ -292,9 +292,11 @@ const ASKS_YOU: &[&str] = &[
     "vous va", "vous irait", "t'irait", "vous convient", "te convient", "vous arrange", "t'arrange", "vous dit", "te dit", "passt dir", "passt ihnen", "passt euch", "geht dir", "kannst du", "können sie", "para você", "pra você", "para vocês", "pra vocês",
     "te serve", "lhe serve", "lhe convém", "você pode", "vocês podem", "ti va", "vi va", "work for you", "works for you", "good for you", "fine for you", "ok for you", "okay for you", "ok with you", "okay with you", "fine with you", "good with you",
     "suit you", "suits you", "are you", "you free", "you available", "you ok", "you okay", "you good",
-    // fil: "ba" asks. By itself it is a Vietnamese three.
-    "lang ba", "po ba", "ka ba", "mo ba", "ba kayo", "ba kay", "pwede ba", "puwede ba", "okay ba", "ok ba", "ayos ba", "tama ba", "kaya ba", "sige ba", "free ba", "available ba", "ito ba", "iyon ba", "yun ba",
+    "okay ba", "ok ba", "free ba", "available ba",
 ];
+/// Filipino "ba" asks wherever it is in a clause; by itself it is a Vietnamese
+/// three, so one of these has to be there too.
+const FILIPINO: &[&str] = &["na", "sa", "ng", "ang", "po", "lang", "ka", "mo", "kayo", "kay", "siya", "sige", "pwede", "puwede", "ayos", "tama", "oo", "opo", "yun", "iyon", "ito", "kaya"];
 /// A verb before what it is about, at the end or the beginning of a clause, asks:
 /// "passt das" beside "das passt". Not after "so" or with "mir".
 const ASKS_TURNED: &[&str] = &["passt das", "passt es", "passt des", "geht das", "geht es", "geht des", "ginge das", "ginge es", "klappt das", "klappt es", "past dat", "kan dat", "lukt dat", "gaat dat"];
@@ -372,7 +374,7 @@ struct Words {
     without_time: Lists,
     alone: std::collections::HashSet<String>,
     names_thai: Vec<String>,
-    titled_thai: Vec<String>,
+    titles_thai: Vec<String>,
     thanks_thai: Vec<String>,
     parting: Lists,
 }
@@ -409,7 +411,7 @@ static WORDS: LazyLock<Words> = LazyLock::new(|| Words {
     without_time: Lists::of(YES_WITHOUT_TIME, &[]),
     alone: words(&[YES_ALONE]),
     names_thai: glued(NAMES_THAI),
-    titled_thai: TITLES_THAI.iter().flat_map(|title| YES_THAI.iter().map(move |yes| fold_compact(&format!("{title}{yes}")))).collect(),
+    titles_thai: glued(TITLES_THAI),
     thanks_thai: glued(THANKS_THAI),
     parting: Lists::of(PARTING, PARTING_GLUED),
 });
@@ -579,8 +581,9 @@ impl Clause {
         let words = self.tokens.iter().filter(|t| !w.light.contains(*t)).count();
         let (_, thai) = w.no_thai.cut("", &self.compact);
         let thai = w.thanks_thai.iter().fold(thai, |said, thanks| said.replace(thanks.as_str(), " "));
-        let name = w.names_thai.iter().chain(&w.titled_thai).any(|n| thai.contains(n.as_str()));
-        (words <= SHORT_WORDS && w.short.is_in(&spaced, "")) || (!name && w.thai.is_in("", &thai))
+        let name = w.names_thai.iter().any(|n| thai.contains(n.as_str()));
+        let own = &thai[..w.titles_thai.iter().filter_map(|t| thai.find(t.as_str())).min().unwrap_or(thai.len())];
+        (words <= SHORT_WORDS && w.short.is_in(&spaced, "")) || (!name && w.thai.is_in("", own))
     }
 
     /// It asks, whether or not there is a question mark: speech-to-text often
@@ -597,6 +600,9 @@ impl Clause {
             before.is_some_and(|b| !TURNED_BY.contains(&b)) || spaced.starts_with(p.as_str())
         });
         if turned && !list.iter().any(|t| OF_ME.contains(t)) {
+            return true;
+        }
+        if list.contains(&"ba") && list.iter().any(|t| FILIPINO.contains(t)) {
             return true;
         }
         while list.len() > 1 && w.lead.contains(list[0]) {
@@ -1016,9 +1022,11 @@ mod tests {
             "Đừng",
             // fil: "ba" asks wherever it is. th: after "khun" it is a name.
             "Okay lang ba sa lunes", "Okay lang po ba sa Lunes ng alas diyes", "คุณตกลงโทรมาค่ะ", "คุณตกลงค่ะ",
+            "Sige na ba sa Lunes", "Okay na ba", "คุณสมชายตกลงค่ะ", "นายสมชายโอเคครับ",
         ]);
-        // "Ba" is three in Vietnamese; "khun" is in the Thai "thank you".
-        all(true, &["Vâng, ba giờ được ạ", "Dạ được, thứ ba", "ตกลงค่ะ ขอบคุณค่ะ", "ขอบคุณค่ะ ตกลง"]);
+        // "Ba" is three in Vietnamese; "khun" is in the Thai "thank you", or comes
+        // after the yes.
+        all(true, &["Vâng, ba giờ được ạ", "Dạ được, thứ ba", "Sige na sa Lunes", "ตกลงค่ะ ขอบคุณค่ะ", "ขอบคุณค่ะ ตกลง", "ตกลงค่ะคุณหมอ"]);
     }
 
     /// The same rules on sentences nobody wrote them for.
