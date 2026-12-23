@@ -7288,6 +7288,7 @@ pub async fn run_session(
     let mut last_tool_turn = None;
     // What the caller has said since the AI last started speaking (end_call's guard).
     let mut caller_turn_text = String::new();
+    let mut turn_words = TurnWords::default();
     // What the AI has said since the caller's last turn ended (an end_call waits
     // when these words ask the caller something).
     let mut ai_reply_text = String::new();
@@ -10568,10 +10569,9 @@ pub async fn run_session(
                                         appt_block_due = true;
                                     }
                                     if let Some(a) = appt.as_ref().filter(|a| a.listens()) {
-                                        a.book.heard(
-                                            &caller_turn_text,
-                                            &talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language),
-                                        );
+                                        let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
+                                        let piece: &str = if first_words.is_empty() { s_raw } else { &first_words };
+                                        a.book.heard(turn_words.add(piece, &talk), &talk);
                                     }
                                     let caller_closing = if persona {
                                         // With this piece at the end even when the window skipped it.
@@ -12542,6 +12542,34 @@ pub async fn run_session(
         },
     )
     .await
+}
+
+/// All of the caller's latest turn, for the bookings: words of the turn before are
+/// not carried into it, whenever the AI's voice came in between.
+#[derive(Default)]
+struct TurnWords {
+    caller: u64,
+    /// [`crate::appointments::Talk::ai`] at the last piece.
+    ai: u64,
+    text: String,
+}
+
+impl TurnWords {
+    fn add(&mut self, piece: &str, talk: &crate::appointments::Talk) -> &str {
+        if self.caller != talk.caller {
+            self.text.clear();
+        }
+        if self.text.is_empty() || self.ai == talk.ai {
+            // Long enough never to lose its beginning, which would make all of it new.
+            push_tx_window(&mut self.text, piece, 4_000);
+        } else {
+            // The same words said again after the AI spoke are new ones.
+            self.text.push(' ');
+            self.text.push_str(piece.trim());
+        }
+        (self.caller, self.ai) = (talk.caller, talk.ai);
+        &self.text
+    }
 }
 
 /// Where the talk stands ([`crate::appointments::Talk`]). A turn of the

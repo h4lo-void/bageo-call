@@ -871,6 +871,24 @@ const NO_AFTER: &[&str] = &[
 const AFTER_BETWEEN: &[&str] = &["le", "la", "les", "lo", "ihn", "surtout", "bitte", "will ich", "möchte ich", "wollte ich", "wollen wir", "muss ich", "करना", "करनी", "कर"];
 const NO_AFTER_END: &[&str] = &["pas", "nicht", "nid", "nöd", "ned", "net", "niet", "no", "não", "non", "nein"];
 const ONLY: &[&str] = &["nur", "sondern", "mehr", "bitte", "noch", "solo", "so", "sino", "pero", "mas", "seulement", "juste", "mon", "ma", "le", "la", "ce", "alleen", "maar", "solamente", "ma"];
+/// What is not to be changed, and when it is: it may stand between the word and a
+/// no at the end ("verlegen Sie den Termin am Montag nicht"), in German and Dutch
+/// also after the no. Weekdays and numbers go with it.
+const ABOUT_IT: &[&str] = &[
+    "sie", "ihr", "den", "der", "die", "das", "dem", "mein", "meinen", "meine", "unser", "unseren", "unsere", "ihn", "es", "bitte", "am", "um", "im", "vom", "auf", "von", "zum", "fur", "bis", "noch", "doch", "jetzt", "uhr", "morgen", "heute", "termin", "termine", "reservierung", "buchung", "de", "het",
+    "mijn", "onze", "afspraak", "van", "op", "alstublieft", "la", "el", "lo", "mi", "cita", "reserva", "del", "a", "las", "le", "mon", "ma", "rendez", "vous", "du", "o", "minha", "meu", "consulta", "do", "da", "as",
+];
+const ENDS_IN_NO: &[&str] = &["nicht", "nid", "nod", "ned", "kein", "keine", "keinen", "niet", "geen"];
+
+fn about_it(word: &str) -> bool {
+    let numbers = [HOURS_ES, HOURS_PT, HOURS_FR, HOURS_DE];
+    ABOUT_IT.contains(&word)
+        || word.starts_with(|c: char| c.is_ascii_digit())
+        || DAYS.iter().flat_map(|names| names.iter()).any(|d| word.starts_with(d.split(' ').next().unwrap_or(d)))
+        || word.starts_with("maandag")
+        || numbers.iter().any(|list| list[1..].contains(&word))
+}
+
 /// "Can't you cancel it?" asks for it.
 const CAN: &[&str] = &["can't", "cant", "cannot", "couldn't", "pouvez", "peux", "puede", "puedes", "podría", "können", "könnten", "kann", "pode", "poderia", "можете"];
 
@@ -880,7 +898,11 @@ const ZH_BETWEEN: &[&str] = &[
     "要", "想", "是", "用", "必", "需要", "須", "打算", "有", "說", "話", "會", "能", "可以", "幫我", "給我", "請", "把", "它", "再", "真的", "隨便", "全部", "直接", "你", "您", "你們", "是來", "為了", "叫你", "叫", "讓", "我的", "那個", "那筆", "這筆", "預約", "急著",
     "馬上", "完全",
 ];
-const JA_NO: &[&str] = &["ない", "ません", "なく", "なかった", "なし", "せず", "さず", "不要", "やめ", "だめ", "ダメ"];
+/// What a day and an hour are written with, folded.
+const TIME_ZH: &[char] = &[
+    '星', '期', '礼', '拜', '周', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '日', '天', '两', '号', '月', '点', '半', '钟', '上', '下', '午', '早', '晚', '中', '的', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+];
+const JA_NO: &[&str] = &["ない", "ません", "なく", "なかった", "なし", "せず", "さず", "ずに", "不要", "やめ", "だめ", "ダメ"];
 /// "Have to" is made of a no as well.
 const JA_MUST: &[&str] = &["なければ", "なきゃ", "なくちゃ", "なくては", "ないと", "ねば"];
 const JA_BETWEEN: &[&str] = &[
@@ -1079,7 +1101,16 @@ impl Part {
         if !can && !other_verb && r.no.iter().any(|p| ends_with(before, p)) {
             return true;
         }
+        let object = before.iter().rev().take_while(|t| about_it(t)).count();
+        if !can && object > 0 && before[..before.len() - object].last().is_some_and(|t| ENDS_IN_NO.contains(t)) {
+            return true;
+        }
         let mut after = &tokens[to..];
+        // "Verlegen Sie den Termin nicht (auf Montag)".
+        let object = after.iter().take_while(|t| about_it(t)).count();
+        if !can && object > 0 && r.after_end.iter().any(|p| starts_with(&after[object..], p)) && after[object + 1..].iter().all(|t| ONLY.contains(t) || about_it(t)) {
+            return true;
+        }
         loop {
             if r.after.iter().any(|p| starts_with(after, p)) {
                 return true;
@@ -1111,7 +1142,13 @@ impl Part {
                 rest = next;
             }
         }
+        // "別把禮拜一十點的取消": what is changed, or when it is, stands between.
+        let before = ["把", "将"].iter().find_map(|w| before.rfind(w)).map_or(before, |i| &before[..i]);
         let rest = cut_end(before, &g.zh_between);
+        let rest = match rest.trim_end_matches(TIME_ZH) {
+            earlier if ["星期", "礼拜", "周", "点", "号"].iter().any(|w| rest[earlier.len()..].contains(w)) => cut_end(earlier, &g.zh_between),
+            _ => rest,
+        };
         let between = &before[rest.len()..];
         let can = self.asks && g.can.iter().any(|w| between.contains(w.as_str()));
         // "That day won't do, I want to cancel" said without a pause.
@@ -2108,6 +2145,18 @@ mod tests {
         ]);
     }
 
+    /// What is not to be changed, or when it is, may stand between the no and the
+    /// word, and in German and Dutch the no comes last.
+    #[test]
+    fn a_no_counts_across_what_it_is_about() {
+        wants(&[
+            ("別把禮拜一十點的取消", false, false), ("不要禮拜一的取消", false, false), ("别把时间改到星期二", false, false), ("Bitte verlegen Sie den Termin nicht", false, false), ("Bitte verschieben Sie den Termin am Montag um zehn Uhr nicht", false, false),
+            ("Bitte nicht den Termin am Montag absagen", false, false), ("Annuleer de afspraak van maandag alstublieft niet", false, false), ("取り消さずにお願いします", false, false), ("時間は変えずにお願いします", false, false),
+            // The no is to something else.
+            ("我那天不行把禮拜一十點的取消", true, false), ("把別的取消", true, false), ("Bitte absagen ich komme nicht", true, false), ("cancela la cita no puedo ir", true, false), ("absagen nicht verschieben", true, false), ("キャンセルのはずです", true, false),
+        ]);
+    }
+
     /// A house, a job, money or oil is no appointment, nor is a word that only
     /// begins like one of these.
     #[test]
@@ -2128,6 +2177,10 @@ mod tests {
             ("vou mudar de emprego, a consulta fica igual", false, false),
             // The no is to something else.
             ("내일 못 가서 예약 취소하려고요", true, false), ("明日行けないのでキャンセルしたいです", true, false),
+        ]);
+        wants(&[
+            ("Stornieren Sie die Buchung für Mittwoch bitte noch nicht", false, false), ("予約は変更せずにそのままで", false, false), ("拜託別把我們下週三晚上的位子取消", false, false),
+            ("Non posso venire lunedì, annulli l'appuntamento", true, false), ("把禮拜三下午的那個取消，我不去了", true, false), ("Я не смогу в понедельник, отмените запись", true, false),
         ]);
         // Said without a pause, a suggestion, "have to".
         wants(&[

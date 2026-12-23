@@ -1366,6 +1366,13 @@ pub struct Appointment {
     /// [`Self::hung_up`], but the caller had said goodbye: they were not cut off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parted: bool,
+    /// The caller said later on the call that they do not want it after all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned_down: bool,
+    /// Cancelled for the owner's time off ([`crate::closures`]), many at a press:
+    /// one whose caller was not reached is shown to them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off_day: bool,
     /// The other times the caller gave to choose from, when they left the choice
     /// to the owner. Accepting one takes the others off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1728,8 +1735,17 @@ impl Appointment {
 
     /// [`Self::tentative`], or (shop mode off, `everyday`) noted for the owner
     /// without its time being kept.
+    /// What the caller was told goes to the owner is not among them.
     fn loose(&self, everyday: bool) -> bool {
-        self.tentative() || (everyday && self.status == PENDING && !self.settled() && self.unsure_event.is_empty())
+        let open = self.tentative() || (everyday && self.status == PENDING && !self.settled() && self.unsure_event.is_empty());
+        open && !(everyday && self.passed_on())
+    }
+
+    /// Shop mode off: taken down on the call for the owner to decide on, which the
+    /// caller was told, and they did not take it back. However the summary reads
+    /// the call, the owner gets to see it.
+    fn passed_on(&self) -> bool {
+        self.only_asks() && !self.hung_up && !self.turned_down
     }
 
     /// What was asked for `other`, which this takes the place of, unless this
@@ -2317,6 +2333,12 @@ struct Book {
     /// read back), with [`Talk::ai`] then: a yes counts once the AI has spoken
     /// after that and the caller after the AI.
     asked: HashMap<String, u64>,
+    /// The same when a time was first put to them with no other one since.
+    first_asked: HashMap<String, u64>,
+    /// The caller's latest turn, and [`Talk::ai_at_caller`] and when the first one
+    /// began that nothing has come in of.
+    turn_seen: u64,
+    unworded: Option<(u64, tokio::time::Instant)>,
     /// Where the talk stands ([`CallAppointments::note_talk`]).
     talk: Talk,
     /// The time last told free on its own that nothing was set for since; with
@@ -2370,13 +2392,43 @@ fn put_in(talk: &Talk, asked_back: bool) -> u64 {
 /// What the caller said in one turn.
 #[derive(Debug)]
 struct Turn {
-    /// [`Talk::ai_at_caller`] and [`Talk::caller`] when it began.
-    ai: u64,
+    /// [`Talk::caller`] when it began.
     caller: u64,
-    /// What of it is not in `text` any more.
-    before: String,
+    /// The words as they last came in, and all of them so far.
     text: String,
+    said: String,
+    pieces: Vec<Piece>,
 }
+
+/// Words of a [`Turn`] and when they may have been said. Speech-to-text comes in
+/// late, so they can be older than the moment they are here: a yes in them is one
+/// to a question only when no other question can be meant.
+#[derive(Debug)]
+struct Piece {
+    /// [`Talk::ai`] at the earliest they were said, and at the latest.
+    from: u64,
+    ai: u64,
+    /// Where they end in [`Turn::said`].
+    end: usize,
+}
+
+impl Turn {
+    /// The words of the pieces that are `wanted`.
+    fn words(&self, wanted: impl Fn(&Piece) -> bool) -> String {
+        let (mut out, mut start) = (String::new(), 0);
+        for p in &self.pieces {
+            if wanted(p) {
+                out.push_str(&self.said[start..p.end]);
+            }
+            start = p.end;
+        }
+        out.trim().to_string()
+    }
+}
+
+/// Words that come in later than this after their turn began are not waited for:
+/// it was a noise.
+const LATE_WORDS: Duration = Duration::from_secs(8);
 
 /// What the caller said of what the owner wants to know. All empty when the
 /// owner asks for nothing.
@@ -2893,20 +2945,69 @@ impl Book {
 
     /// Keep what the caller has said so far in this turn.
     fn hear(&mut self, text: &str, talk: &Talk) {
-        match self.words.last_mut() {
-            Some(t) if t.caller == talk.caller || t.ai == talk.ai_at_caller => {
-                // Started over in the middle of the turn, or its beginning was cut.
-                if !text.starts_with(&t.text) {
-                    let before = std::mem::take(&mut t.text);
-                    t.before = if t.before.len() > TURN_MAX { before } else { format!("{} {before}", t.before) };
+        self.note_turn(talk);
+        let unworded = self.unworded.take().filter(|(_, at)| at.elapsed() < LATE_WORDS).map(|(ai, _)| ai);
+        let goes_on = |t: &Turn| t.caller == talk.caller || t.pieces.last().is_some_and(|p| p.ai == talk.ai_at_caller);
+        match self.words.last_mut().filter(|t| goes_on(t)) {
+            Some(t) => {
+                if text == t.text {
+                    return;
+                }
+                let last = t.pieces.last().map_or(0, |p| p.ai);
+                match text.strip_prefix(t.text.as_str()) {
+                    Some(new) => t.said.push_str(new),
+                    // Started over in the middle of the turn, or its beginning was cut.
+                    None => {
+                        t.said.push(' ');
+                        t.said.push_str(text);
+                    }
                 }
                 t.text = text.to_string();
+                let end = t.said.len();
+                // The AI spoke since their last words: these may be to what it said.
+                let ai = if t.caller == talk.caller { talk.ai.max(last) } else { last };
+                match t.pieces.last_mut().filter(|p| p.ai == ai) {
+                    Some(p) => p.end = end,
+                    None => t.pieces.push(Piece { from: last, ai, end }),
+                }
             }
-            _ => self.words.push(Turn { ai: talk.ai_at_caller, caller: talk.caller, before: String::new(), text: text.to_string() }),
+            None => {
+                let ai = talk.ai_at_caller;
+                self.words.push(Turn { caller: talk.caller, text: text.to_string(), said: text.to_string(), pieces: vec![Piece { from: unworded.unwrap_or(ai).min(ai), ai, end: text.len() }] });
+            }
+        }
+        if let Some(t) = self.words.last_mut().filter(|t| t.said.len() > TURN_MAX) {
+            let whole = Piece { from: t.pieces[0].from, ai: t.pieces.last().map_or(0, |p| p.ai), end: t.text.len() };
+            t.said = t.text.clone();
+            t.pieces = vec![whole];
         }
         if self.words.len() > WORDS_MAX {
             self.words.remove(0);
         }
+    }
+
+    /// The caller has begun a turn: its words may be a while in coming.
+    fn note_turn(&mut self, talk: &Talk) {
+        if talk.caller > self.turn_seen {
+            self.turn_seen = talk.caller;
+            if self.unworded.is_none_or(|(_, at)| at.elapsed() >= LATE_WORDS) {
+                self.unworded = Some((talk.ai_at_caller, tokio::time::Instant::now()));
+            }
+        }
+    }
+
+    /// The AI is to put `start` to the caller; `again`: only what they say from now
+    /// on is an answer.
+    fn put_to_them(&mut self, start: &str, talk: &Talk, again: bool, asked_back: bool) {
+        let mine = self.put_to.get(start).copied();
+        let alone = mine.is_some_and(|mine| !self.put_to.iter().any(|(other, t)| other != start && *t > mine));
+        if !alone || !self.first_asked.contains_key(start) {
+            self.first_asked.insert(start.to_string(), talk.ai);
+        }
+        if again || !self.asked.contains_key(start) {
+            self.asked.insert(start.to_string(), talk.ai);
+        }
+        self.put_to.insert(start.to_string(), put_in(talk, asked_back));
     }
 
     /// What the caller said since the AI told them of `start`.
@@ -2914,15 +3015,30 @@ impl Book {
         self.asked.get(start).map(|ai| self.said_after(*ai)).unwrap_or_default()
     }
 
-    /// What they said once the AI had spoken after `ai` ([`Talk::ai`] then).
+    /// Of that, what can be an answer to nothing before it.
+    fn since_for_sure(&self, start: &str) -> Vec<String> {
+        let (Some(asked), Some(first)) = (self.asked.get(start), self.first_asked.get(start)) else {
+            return Vec::new();
+        };
+        self.said(|p| p.ai > *asked && p.from > *first)
+    }
+
+    /// What they said once the AI had spoken after `ai` ([`Talk::ai`] then), as
+    /// far as can be told.
     fn said_after(&self, ai: u64) -> Vec<String> {
-        self.words.iter().filter(|t| t.ai > ai).map(|t| format!("{} {}", t.before, t.text).trim().to_string()).collect()
+        self.said(|p| p.ai > ai)
+    }
+
+    fn said(&self, wanted: impl Fn(&Piece) -> bool) -> Vec<String> {
+        self.words.iter().map(|t| t.words(&wanted)).filter(|said| !said.is_empty()).collect()
     }
 
     /// Their words since `ai` agree to cancel the appointment at `start`.
     fn says_cancel(&self, ai: u64, start: &str) -> bool {
-        let said = self.said_after(ai);
-        parse_local(start).is_some_and(|at| crate::agreed::agrees_to_cancel(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, self.talk.lang))
+        let agrees = |said: Vec<String>| {
+            parse_local(start).is_some_and(|at| crate::agreed::agrees_to_cancel(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, self.talk.lang))
+        };
+        agrees(self.said_after(ai)) && agrees(self.said(|p| p.from > ai))
     }
 
     /// The other times the caller was told of.
@@ -2948,8 +3064,15 @@ impl Book {
         let turn = self.put_to.get(start).copied().unwrap_or_default();
         let only = !self.put_to.iter().any(|(other, t)| other != start && *t >= turn);
         let others = self.others(start);
-        let said = self.since(start);
-        crate::agreed::agrees(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, &others, only, self.talk.lang)
+        let agrees = |said: &[String], only: bool| crate::agreed::agrees(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, &others, only, self.talk.lang);
+        agrees(&self.since(start), only) && agrees(&self.since_for_sure(start), only)
+    }
+
+    /// `a` was taken down in the caller's turn `turn`, and they have said since that
+    /// they do not want it.
+    fn turned_down(&self, a: &Appointment, turn: u64) -> bool {
+        let said: Vec<&str> = self.words.iter().filter(|t| t.caller > turn).map(|t| t.said.as_str()).collect();
+        a.only_asks() && parse_local(&a.start).is_some_and(|at| crate::agreed::refuses(&said, at, &self.others(&a.start), self.talk.lang))
     }
 
     /// They were asked about `start` often enough: the owner clears it up.
@@ -3296,14 +3419,14 @@ impl CallAppointments {
 
     /// The session says where the talk stands, as it goes and at the end.
     pub fn note_talk(&self, talk: Talk) {
-        self.book().talk = talk;
+        let mut b = self.book();
+        b.talk = talk;
+        b.note_turn(&talk);
     }
 
     /// `start` was found free and the AI is to tell the caller.
     fn told_free_at(&self, start: &str, talk: &Talk) {
-        let mut b = self.book();
-        b.asked.entry(start.to_string()).or_insert(talk.ai);
-        b.put_to.insert(start.to_string(), put_in(talk, false));
+        self.book().put_to_them(start, talk, false, false);
     }
 
     /// What the calendar answered on a function call the model got the answer
@@ -3340,8 +3463,7 @@ impl CallAppointments {
             b.looked.push((fact, vec![time]));
         }
         for (start, _) in &offered {
-            b.asked.entry(start.clone()).or_insert(talk.ai);
-            b.put_to.insert(start.clone(), put_in(talk, false));
+            b.put_to_them(start, talk, false, false);
         }
         if !offered.is_empty() {
             b.looked.push((Fact::Offered, offered));
@@ -3353,13 +3475,13 @@ impl CallAppointments {
     fn asked(&self, start: &str, talk: &Talk) {
         let mut b = self.book();
         b.recheck_yes(start);
-        b.asked.insert(start.to_string(), talk.ai);
-        b.put_to.insert(start.to_string(), put_in(talk, true));
+        b.put_to_them(start, talk, true, true);
     }
 
     /// The caller has spoken since the AI told them of `start`.
     fn answered(&self, start: &str, talk: &Talk) -> bool {
-        self.book().asked.get(start).is_some_and(|ai| talk.answered_since(*ai))
+        let b = self.book();
+        b.asked.get(start).is_some_and(|ai| talk.answered_since(*ai) || !b.said_after(*ai).is_empty())
     }
 
     /// The model says that the caller agreed to `start`. Their own words have to
@@ -3391,13 +3513,14 @@ impl CallAppointments {
     async fn agreed_to_cancel(&self, prior: &Prior, own: bool, talk: &Talk) -> bool {
         let id = prior.task.id.as_str();
         let (since, last) = {
-            let c = &self.book().changes;
-            let Some(since) = c.cancel_asked_at(id, own).filter(|ai| talk.answered_since(*ai)) else {
+            let b = self.book();
+            let c = &b.changes;
+            let Some(since) = c.cancel_asked_at(id, own).filter(|ai| talk.answered_since(*ai) || !b.said_after(*ai).is_empty()) else {
                 return false;
             };
             (since, c.asks.iter().find(|a| a.task == id && a.to.is_none()).map_or(since, |a| a.again.max(since)))
         };
-        let new = talk.answered_since(last);
+        let new = talk.answered_since(last) || !self.book().said_after(last).is_empty();
         let until = tokio::time::Instant::now() + WORDS_WAIT;
         while new && self.book().said_after(last).is_empty() && tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -3768,7 +3891,15 @@ impl CallAppointments {
     /// both. `said`: their words on the call.
     pub async fn keep_left_open(self: &Arc<Self>, said: &str) {
         let _turn = self.turns.lock().await;
-        self.book().spoken = said.to_string();
+        {
+            let mut b = self.book();
+            b.spoken = said.to_string();
+            let slots: Vec<bool> = b.slots.iter().map(|s| b.turned_down(&s.appt, s.caller_at)).collect();
+            let asked_in = |a: &Appointment| b.put_to.get(&a.start).map_or(0, |t| t / 2);
+            let moves: Vec<bool> = b.changes.requests.iter().map(|r| b.turned_down(&r.appt, asked_in(&r.appt))).collect();
+            b.slots.iter_mut().zip(slots).for_each(|(s, down)| s.appt.turned_down = down);
+            b.changes.requests.iter_mut().zip(moves).for_each(|(r, down)| r.appt.turned_down = down);
+        }
         let Some(s) = self.session() else {
             return;
         };
@@ -3842,7 +3973,7 @@ impl CallAppointments {
                 let at = parse_local(&o.start);
                 let others: Vec<NaiveDateTime> = all.iter().copied().filter(|t| Some(*t) != at).collect();
                 // Not "only" one: a bare yes does not do here.
-                at.is_some_and(|at| crate::agreed::agrees(&b.since(&o.start).iter().map(String::as_str).collect::<Vec<_>>(), at, &others, false, b.talk.lang))
+                at.is_some_and(|at| crate::agreed::agrees(&b.since_for_sure(&o.start).iter().map(String::as_str).collect::<Vec<_>>(), at, &others, false, b.talk.lang))
             };
             let named: Vec<LeftOpen> = open.iter().filter(names).cloned().collect();
             (open, named)
@@ -4022,8 +4153,9 @@ impl CallAppointments {
         }
         let had = {
             let mut b = self.book();
-            let had = b.slots.iter().map(|s| &s.appt).find(|a| a.loose(true)).cloned();
-            self.let_go(&mut b, |a| a.loose(true));
+            let gone = |a: &Appointment| a.loose(true) || (a.only_asks() && times.iter().any(|t| stamp(*t) == a.start));
+            let had = b.slots.iter().map(|s| &s.appt).find(|a| gone(a)).cloned();
+            self.let_go(&mut b, gone);
             had
         };
         s.take_down_choice(times, had.as_ref(), true, now).await;
@@ -4099,7 +4231,7 @@ impl CallAppointments {
             return off;
         }
         self.let_go(&mut self.book(), |a| a.loose(everyday));
-        let open: Vec<String> = self.book().changes.requests.iter().filter(|r| r.appt.tentative()).map(|r| r.task.clone()).collect();
+        let open: Vec<String> = self.book().changes.requests.iter().filter(|r| r.appt.tentative() && !(everyday && r.appt.passed_on())).map(|r| r.task.clone()).collect();
         open.iter().for_each(|task| self.drop_request(task));
         info!("appointment after the call: one waited={}, now {wanted:?} new={} change={}", had.is_some(), to.is_some(), to.is_some_and(|(_, p)| p.is_some()));
         if let Some((at, prior)) = to {
@@ -4126,9 +4258,11 @@ impl CallAppointments {
             let had = mine.or(b.slots.iter().map(|s| &s.appt).find(|a| a.loose(true))).cloned();
             (stays, had, b.slots.iter().any(|s| s.appt.start != start && s.appt.loose(true)))
         };
-        self.let_go(&mut self.book(), |a| a.loose(true) && !(stays && a.start == start));
+        self.let_go(&mut self.book(), |a| (a.loose(true) || (a.only_asks() && a.start == start)) && !(stays && a.start == start));
         if !stays {
-            s.take_down_left(at, true, false, true, None, list, now).await;
+            // Beside what the owner is to see, not in its place.
+            let alone = !self.book().slots.iter().any(|s| s.appt.passed_on());
+            s.take_down_left(at, alone, false, true, None, list, now).await;
             if let Some(had) = &had {
                 self.book().slots.iter_mut().filter(|s| s.appt.start == start).for_each(|s| s.appt.carry(had));
             }
@@ -6516,7 +6650,7 @@ impl ApptSession {
             why => why,
         };
         // A new time they said yes to, or one that is kept, gives way to no less.
-        if before.is_some_and(|a| !a.time_unconfirmed || (a.settled() && !why.is_empty())) {
+        if before.is_some_and(|a| !a.time_unconfirmed || (a.settled() && !why.is_empty()) || (self.everyday && a.passed_on())) {
             return;
         }
         let mut appt = hung_up_at(span, self.mode, why);
@@ -12269,7 +12403,7 @@ impl<'a> Owner<'a> {
         if appt.cancelled.is_empty() || tried {
             return Ok(Ok(()));
         }
-        appt.unasked = true;
+        (appt.unasked, appt.off_day) = (true, true);
         let (word, other) = next_word(&appt);
         if appt.here_span().is_none_or(|s| s.start <= local_now()) {
             let opts = reply_options(self.rt, &task.caller_id, caller_region(self.rt, &appt, &task.serial).as_deref());
@@ -12295,7 +12429,7 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         if let Some(a) = task.appointment.as_mut() {
-            a.unasked = unasked;
+            (a.unasked, a.off_day) = (unasked, unasked);
         }
         if appt.status == DECLINED {
             return Ok(Err(Refusal::AlreadyDecided));
@@ -12357,6 +12491,7 @@ impl<'a> Owner<'a> {
         appt.cancelled.clear();
         appt.was.clear();
         appt.owner_changed = false;
+        appt.off_day = false;
         match reach {
             Reach::Off => {}
             _ if waits => keep_until(&mut appt, booking::hold_until(now, self.rt.appointment_hold_minutes, here.start), now),
@@ -12542,6 +12677,7 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         appt.unasked = unasked;
+        appt.off_day |= unasked && !appt.cancelled.is_empty();
         let opts = reply_options(self.rt, &task.caller_id, caller_region(self.rt, &appt, &task.serial).as_deref());
         if appt.status == PENDING || !opts.allows(way) {
             return Ok(Err(Refusal::BadRequest));
@@ -12856,6 +12992,15 @@ impl<'a> Owner<'a> {
         if !a.details.is_empty() {
             out["details"] = json!(a.details);
         }
+        // Cancelled for time off and the caller still to be reached.
+        let tried = last_notice(a).filter(|n| matches!(Word::parse(&n.kind), Some(Word::Cancelled | Word::Kept)));
+        let untold = match &tried {
+            Some(n) => n.way != Reply::None.as_str() && !told(n) && !matches!(n.result.as_str(), "sending" | "pending"),
+            None => default_reply(&self.rt.appointment_reply, opts) != Reply::None,
+        };
+        if state == "cancelled" && a.off_day && untold && out["can"]["notify"] == true {
+            out["off_untold"] = json!(true);
+        }
         // The clock its times are of; the page says so where the phone's differs.
         if let Some(offset) = a.utc_offset {
             (out["zone"], out["utc_offset"]) = (json!(a.zone), json!(offset));
@@ -12967,7 +13112,9 @@ impl<'a> Owner<'a> {
         }
         // The phone was asked meanwhile, and the owner may have answered.
         let mut decided = false;
-        for (id, _) in of_call.iter().filter(|(id, a)| a.loose(everyday) && stays.as_ref() != Some(id)) {
+        // One at that very time is taken down anew.
+        let again = |a: &Appointment| everyday && a.only_asks() && to.is_some_and(|at| stamp(at) == a.start);
+        for (id, _) in of_call.iter().filter(|(id, a)| (a.loose(everyday) || again(a)) && stays.as_ref() != Some(id)) {
             decided |= !self.let_go_tentative(http, id, everyday).await;
         }
         let mut made = None;
@@ -13024,7 +13171,7 @@ impl<'a> Owner<'a> {
     async fn leave_all_later(&self, http: &Client, link: &CalendarLink, call: &CallRecord, dialogue: &str, times: &[NaiveDateTime], parted: bool, of_call: &[(String, Appointment)], now: NaiveDateTime) -> Option<TaskRecord> {
         let starts: Vec<String> = times.iter().take(MAX_APPOINTMENTS_PER_CALL).map(|t| stamp(*t)).collect();
         let there: Vec<&String> = of_call.iter().filter(|(_, a)| a.status == PENDING && !a.one_of.is_empty()).map(|(_, a)| &a.start).collect();
-        if !of_call.iter().all(|(_, a)| a.loose(true)) || (there.len() == starts.len() && starts.iter().all(|s| there.contains(&s))) {
+        if !of_call.iter().all(|(_, a)| a.loose(true) || a.passed_on()) || (there.len() == starts.len() && starts.iter().all(|s| there.contains(&s))) {
             return None;
         }
         let mut s = ApptSession::for_call(self.rt, &call.caller_id)?;
@@ -13032,7 +13179,7 @@ impl<'a> Owner<'a> {
         s.set_line(call.sim_country.clone(), call.sim_sub_id);
         s.use_calendar(self.rt, &call.serial, link);
         let mut decided = false;
-        for (id, _) in of_call {
+        for (id, _) in of_call.iter().filter(|(_, a)| a.loose(true) || starts.contains(&a.start)) {
             decided |= !self.let_go_tentative(http, id, true).await;
         }
         if decided {
@@ -19378,6 +19525,19 @@ pub(crate) mod calendar_calls {
         w.texts();
         crate::closures::run(&o, &Client::new()).await;
         assert!(w.texts().is_empty());
+        // The time off is ended: that nobody told them is still for the owner to see.
+        assert_eq!(b["off_untold"], json!(true), "{b}");
+        let off = crate::closures::list(&file, today)[0].id.clone();
+        crate::closures::remove(&file, &off, today).unwrap();
+        assert_eq!(o.booking(&id).await["off_untold"], json!(true));
+        w.fine();
+        o.notify(&id, Reply::Sms).await.unwrap().unwrap();
+        assert_eq!(o.booking(&id).await["off_untold"], Value::Null, "told by now");
+        // Cancelled by the owner one by one, they saw at once how it went.
+        let id = w.after("direct", &on(3, 10)).await.id;
+        w.fail("sms", "failed");
+        o.cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
+        assert_eq!(o.booking(&id).await["off_untold"], Value::Null);
     }
 
     impl World {

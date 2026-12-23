@@ -109,6 +109,10 @@ const YES_THAI: &[&str] = &["โอเค", "ตกลง", "ได้ครั�
 const NO_YES_THAI: &[&str] = &["ใช่ไหม", "ได้ไหม", "สะดวกไหม"];
 /// In a clause with "is called" or "shop" it is a name.
 const NAMES_THAI: &[&str] = &["ชื่อ", "ร้าน", "บริษัท"];
+/// Right before it these make it a name, or ask the other one; in "thank you" they
+/// do not.
+const TITLES_THAI: &[&str] = &["คุณ", "นาย", "นางสาว"];
+const THANKS_THAI: &[&str] = &["ขอบคุณ", "ขอบพระคุณ"];
 
 /// What has a yes in it and is none: taken out first.
 const NO_YES: &[&str] = &[
@@ -280,7 +284,7 @@ const ASKS_END: &[&str] = &["嗎", "呢", "ですか", "ますか", "でしょ�
 /// The same without a question mark, which speech-to-text leaves out: how a clause
 /// ends…
 const ASKS_LAST: &[&str] = &[
-    "o que", "o no", "ou pas", "ou quoi", "ou non", "ou não", "oder", "oder was", "oder nicht", "or not", "or what", "mı", "olur mu", "uygun mu", "doğru mu", "oldu mu", "müsait mi", "tamam mi", "क्या", "ba",
+    "o que", "o no", "ou pas", "ou quoi", "ou non", "ou não", "oder", "oder was", "oder nicht", "or not", "or what", "mı", "olur mu", "uygun mu", "doğru mu", "oldu mu", "müsait mi", "tamam mi", "क्या",
 ];
 /// …and what is said of the other one: "¿te vale?", where it would be "me vale".
 const ASKS_YOU: &[&str] = &[
@@ -288,6 +292,8 @@ const ASKS_YOU: &[&str] = &[
     "vous va", "vous irait", "t'irait", "vous convient", "te convient", "vous arrange", "t'arrange", "vous dit", "te dit", "passt dir", "passt ihnen", "passt euch", "geht dir", "kannst du", "können sie", "para você", "pra você", "para vocês", "pra vocês",
     "te serve", "lhe serve", "lhe convém", "você pode", "vocês podem", "ti va", "vi va", "work for you", "works for you", "good for you", "fine for you", "ok for you", "okay for you", "ok with you", "okay with you", "fine with you", "good with you",
     "suit you", "suits you", "are you", "you free", "you available", "you ok", "you okay", "you good",
+    // fil: "ba" asks. By itself it is a Vietnamese three.
+    "lang ba", "po ba", "ka ba", "mo ba", "ba kayo", "ba kay", "pwede ba", "puwede ba", "okay ba", "ok ba", "ayos ba", "tama ba", "kaya ba", "sige ba", "free ba", "available ba", "ito ba", "iyon ba", "yun ba",
 ];
 /// A verb before what it is about, at the end or the beginning of a clause, asks:
 /// "passt das" beside "das passt". Not after "so" or with "mir".
@@ -366,6 +372,8 @@ struct Words {
     without_time: Lists,
     alone: std::collections::HashSet<String>,
     names_thai: Vec<String>,
+    titled_thai: Vec<String>,
+    thanks_thai: Vec<String>,
     parting: Lists,
 }
 
@@ -401,6 +409,8 @@ static WORDS: LazyLock<Words> = LazyLock::new(|| Words {
     without_time: Lists::of(YES_WITHOUT_TIME, &[]),
     alone: words(&[YES_ALONE]),
     names_thai: glued(NAMES_THAI),
+    titled_thai: TITLES_THAI.iter().flat_map(|title| YES_THAI.iter().map(move |yes| fold_compact(&format!("{title}{yes}")))).collect(),
+    thanks_thai: glued(THANKS_THAI),
     parting: Lists::of(PARTING, PARTING_GLUED),
 });
 
@@ -568,7 +578,8 @@ impl Clause {
         }
         let words = self.tokens.iter().filter(|t| !w.light.contains(*t)).count();
         let (_, thai) = w.no_thai.cut("", &self.compact);
-        let name = w.names_thai.iter().any(|n| thai.contains(n.as_str()));
+        let thai = w.thanks_thai.iter().fold(thai, |said, thanks| said.replace(thanks.as_str(), " "));
+        let name = w.names_thai.iter().chain(&w.titled_thai).any(|n| thai.contains(n.as_str()));
         (words <= SHORT_WORDS && w.short.is_in(&spaced, "")) || (!name && w.thai.is_in("", &thai))
     }
 
@@ -724,6 +735,12 @@ pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only:
     false
 }
 
+/// The last they said of `at` in `turns` is that they do not want it.
+pub fn refuses(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    let last = turns.iter().rev().map(|turn| stand(&sentences(turn, at, lang), at, others).0).find(|now| *now != Stand::Open);
+    last == Some(Stand::No)
+}
+
 /// They have taken back a yes to `at` in `turns`, put it off, or gone on to
 /// another time.
 pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
@@ -816,7 +833,7 @@ const CANCEL_NO: &[&str] = &[
     "नहीं", "नही", "मत", "ना", "न",
 ];
 const CANCEL_NO_GLUED: &[&str] = &[
-    "不", "沒", "別", "勿", "甭", "冇", "唔", "未", "毋", "莫", "無", "免", "算了", "いや", "いえ", "ううん", "ない", "ません", "なく", "せず", "さず", "だめ", "ダメ", "なし", "キャンセルをやめ", "キャンセルはやめ", "キャンセルやめ", "はいいです", "はいいよ", "はいいや", "はいいわ",
+    "不", "沒", "別", "勿", "甭", "冇", "唔", "未", "毋", "莫", "無", "免", "算了", "いや", "いえ", "ううん", "ない", "ません", "なく", "せず", "さず", "ずに", "だめ", "ダメ", "なし", "キャンセルをやめ", "キャンセルはやめ", "キャンセルやめ", "はいいです", "はいいよ", "はいいや", "はいいわ",
     "は大丈夫", "は結構", "やっぱりいい", "もういい", "違", "ちがい", "ちがう", "아니", "하지마", "하지말", "지마", "지말", "지않", "말고", "말아", "안해", "안할", "안합", "안하", "취소안", "취소못", "필요없", "싫", "ไม่", "อย่า", "تلغيش", "تلغوش", "لاتلغ", "ماتلغ",
 ];
 
@@ -997,13 +1014,18 @@ mod tests {
             "saya tak boleh", "tak bisa", "tak boleh", "tak nak", "saya tak boleh esok", "sim saya rusak", "sim card ko sira", "ok nee", "ja nee", "tamam mı", "ठीक है क्या", "طيب بس ما أقدر", "ماشي للحمام", "ชื่อโอเคค่ะ", "राम जी",
             // vi: "don't" and "right" differ in one accent.
             "Đừng",
+            // fil: "ba" asks wherever it is. th: after "khun" it is a name.
+            "Okay lang ba sa lunes", "Okay lang po ba sa Lunes ng alas diyes", "คุณตกลงโทรมาค่ะ", "คุณตกลงค่ะ",
         ]);
+        // "Ba" is three in Vietnamese; "khun" is in the Thai "thank you".
+        all(true, &["Vâng, ba giờ được ạ", "Dạ được, thứ ba", "ตกลงค่ะ ขอบคุณค่ะ", "ขอบคุณค่ะ ตกลง"]);
     }
 
     /// The same rules on sentences nobody wrote them for.
     #[test]
     fn a_report_a_question_and_a_no_in_other_words_are_no_yes() {
-        all(false, &["my husband said monday at ten works", "ist montag um zehn ok", "ja, nee, montag geht nicht"]);
+        all(false, &["my husband said monday at ten works", "ist montag um zehn ok", "ja, nee, montag geht nicht", "Free ka ba sa Lunes ng umaga", "คุณสะดวกโทรกลับ"]);
+        all(true, &["Sige po, okay lang sa Lunes", "ได้เลยค่ะ ขอบคุณนะคะ"]);
     }
 
     /// "Ja" and "sim" with something unknown after them are a yes only on a call held
