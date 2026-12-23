@@ -273,6 +273,13 @@ pub struct RuntimeSettings {
     /// it is an AI talking for the owner, and a stalled caller is kept talking.
     #[serde(default = "default_persona_stay_owner")]
     pub persona_stay_owner: bool,
+    /// Answer the phone as a shop does ([`RuntimeSettings::shop`]). Off unless
+    /// the owner turns it on.
+    #[serde(default)]
+    pub shop_mode: bool,
+    /// The shop's name for [`Self::shop_mode`]; may be empty.
+    #[serde(default)]
+    pub shop_name: String,
     /// Facts the AI may answer from (opening hours, address, what to tell
     /// couriers…). Anything not written here it must not make up. Sections
     /// after a `[Contacts only]` / `【僅限聯絡人】` heading are withheld from
@@ -2008,6 +2015,8 @@ impl RuntimeSettings {
             owner_aliases: clean_owner_aliases(&split_list(&env_or("OWNER_ALIASES", "")), &env_or("OWNER_NAME", "")),
             answer_style: sanitize_answer_style(&env_or("ANSWER_STYLE", "assistant")),
             persona_stay_owner: env_bool("PERSONA_STAY_OWNER", default_persona_stay_owner()),
+            shop_mode: env_bool("SHOP_MODE", false),
+            shop_name: env_or("SHOP_NAME", ""),
             knowledge_notes: env_or("KNOWLEDGE_NOTES", ""),
             contact_knowledge_notes: env_or("CONTACT_KNOWLEDGE_NOTES", ""),
             knowledge_contacts_only: env_bool("KNOWLEDGE_CONTACTS_ONLY", false),
@@ -2286,7 +2295,15 @@ impl RuntimeSettings {
             name_fixes: crate::locale::parse_name_fixes(&self.name_corrections),
             home_country: Some(self.home_country.clone()).filter(|c| !c.is_empty()),
             talk_style: self.uses_builtin_prompt().then_some(self.talk_style_level.clamp(1, 5)),
+            shop: self.shop(),
         }
+    }
+
+    /// Shop mode in effect: the shop's name as it goes into a prompt (empty:
+    /// none given). None while it is off, or with the owner's own prompt,
+    /// which says how to talk itself.
+    pub fn shop(&self) -> Option<String> {
+        (self.shop_mode && self.uses_builtin_prompt()).then(|| crate::prompts::shop_label(&self.shop_name))
     }
 
     /// What else than a SIM's own row makes a call speak Cantonese: the voice
@@ -2349,7 +2366,12 @@ impl RuntimeSettings {
             carrier_note: lang == crate::locale::Lang::ZhTw,
             auto_language: self.reply_in_caller_language,
         };
-        crate::prompts::build_with(&ctx, calendar)
+        let prompt = crate::prompts::build_with(&ctx, calendar);
+        match self.shop() {
+            // A call judged sales / scam is not answered as a shop's customer.
+            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, &shop),
+            _ => prompt,
+        }
     }
 
     /// Extra background context appended only when the caller matches a saved
@@ -2589,6 +2611,7 @@ impl RuntimeSettings {
             notify_language,
             sim_languages,
             owner_name,
+            shop_name,
             owner_aliases,
             answer_style,
             knowledge_notes,
@@ -2720,6 +2743,7 @@ impl RuntimeSettings {
             ambience_level,
             reply_in_caller_language,
             persona_stay_owner,
+            shop_mode,
             knowledge_contacts_only,
             calendar_suggest,
             appointment_sms,
@@ -3229,6 +3253,10 @@ struct Overrides {
     answer_style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     persona_stay_owner: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shop_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shop_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     knowledge_notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4624,6 +4652,11 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_string(patch, "owner_name", &mut ov.owner_name);
     if let Some(v) = ov.owner_name.take() {
         ov.owner_name = Some(v.chars().filter(|c| !c.is_control()).take(40).collect());
+    }
+    p_bool(patch, "shop_mode", &mut ov.shop_mode);
+    p_string(patch, "shop_name", &mut ov.shop_name);
+    if let Some(v) = ov.shop_name.take() {
+        ov.shop_name = Some(v.chars().filter(|c| !c.is_control()).take(40).collect());
     }
     p_list(patch, "owner_aliases", &mut ov.owner_aliases);
     if let Some(v) = ov.owner_aliases.take() {
@@ -7036,6 +7069,70 @@ mod tests {
         assert_eq!(old.sim_languages.get("kr"), Some(&SimLang::main("ko")));
         assert_eq!(old.sim_languages.get("br"), Some(&SimLang::main("pt")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shop_mode_is_off_until_turned_on_and_kept() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"language":"zh-TW"}"#).unwrap();
+        let store = SettingsStore::load(base.clone());
+        let old = store.snapshot();
+        assert!(!old.shop_mode && old.shop_name.is_empty() && old.shop().is_none());
+        assert!(!String::from_utf8(store.overrides_json()).unwrap().contains("shop_"));
+        // Cleaned like the owner's name: no line breaks, 40 characters.
+        let name = format!("Sunny\nCafe{}", "x".repeat(60));
+        let on = store.apply_patch(&json!({ "shop_mode": true, "shop_name": name })).unwrap();
+        assert!(on.shop_mode && on.shop_name.starts_with("SunnyCafe") && on.shop_name.chars().count() == 40);
+        let again = SettingsStore::load(base.clone());
+        assert_eq!(again.snapshot().shop_name, on.shop_name);
+        assert_eq!(again.masked_json()["shop_mode"], json!(true));
+        assert_eq!(again.masked_json()["shop_name"], json!(on.shop_name));
+        let backup = String::from_utf8(store.overrides_json()).unwrap();
+        store.apply_patch(&json!({ "shop_mode": false, "shop_name": "" })).unwrap();
+        let back = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(back.shop_mode && back.shop_name == on.shop_name);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shop_mode_only_adds_its_direction_to_answered_calls() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut base = RuntimeSettings::from_base(&Settings::from_env());
+        base.gemini_persona_mode = true;
+        base.gemini_persona_prompt.clear();
+        base.gemini_assistant_prompt.clear();
+        base.shop_mode = false;
+        base.shop_name.clear();
+        for style in ["persona", "assistant"] {
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+                let mut rt = base.clone();
+                rt.answer_style = style.into();
+                let plain = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                // Off: the name alone changes nothing.
+                rt.shop_name = "Sunny「Cafe」{owner}".into();
+                assert_eq!(rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false), plain);
+                assert!(rt.locale_active().shop.is_none());
+                rt.shop_mode = true;
+                assert_eq!(rt.locale_active().shop.as_deref(), Some("SunnyCafeowner"));
+                let block = crate::prompts::with_shop("", lang, "SunnyCafeowner");
+                assert!(block.contains("SunnyCafeowner") && !block.contains('{'), "{lang:?}: {block}");
+                let on = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                assert_eq!(on.replacen(&block, "", 1), plain, "{style} {lang:?}: only the direction is added");
+                assert_ne!(on, plain);
+                assert!(!crate::prompts::with_shop("", lang, "").contains("SunnyCafe"));
+                // Not on a call judged sales / scam.
+                assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains("SunnyCafeowner"));
+                // The owner's own prompt says how to talk itself.
+                rt.gemini_persona_prompt = "My own words.".into();
+                rt.gemini_assistant_prompt = "My own words.".into();
+                assert!(rt.shop().is_none());
+                assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains("SunnyCafeowner"));
+            }
+        }
     }
 
     #[test]

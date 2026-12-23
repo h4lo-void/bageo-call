@@ -1681,6 +1681,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               <div class="ts-ends" aria-hidden="true"><span data-i18n="ts_casual"></span><span data-i18n="ts_formal"></span></div>
               <div class="help" id="tsCustomNote" data-i18n="ts_custom" hidden></div>
             </div>
+            <label class="bsw"><span><b data-i18n="f_shop_mode"></b><small data-i18n="f_shop_mode_h"></small></span><span class="switch icon"><input type="checkbox" id="shopModeOn" data-k="shop_mode" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <div class="bfld" id="shopModeNameField" hidden><label for="shopModeName" data-i18n="f_shop_name"></label>
+              <input type="text" id="shopModeName" data-k="shop_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_shop_name_ph" /></div>
           </div>
         </div>
 
@@ -10188,6 +10191,7 @@ function syncDynamicSettingsUi() {
   const asMe = pickedStyle() === "persona";
   $("tsBox").querySelectorAll(".bts-phone").forEach((el) => { el.style.display = asMe ? "" : "none"; });
   $("tsBox").querySelectorAll(".bts-headset").forEach((el) => { el.style.display = asMe ? "none" : ""; });
+  $("shopModeNameField").hidden = !$("shopModeOn").checked;
   $("abSayField").hidden = !asMe;
   $("abAvoidField").hidden = !asMe;
   $("abAsksField").hidden = asMe;
@@ -10815,7 +10819,7 @@ const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b
 // Settings with the owner's name or notes in them (empty unless the owner wrote them; Bageo checks a
 // few more and says so): such settings are personal data like keys and people.
 const BK_PERSONAL = ["owner_name", "owner_aliases", "owner_status_text", "about_work", "about_say", "about_avoid", "about_parcel",
-  "about_extra", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
+  "about_extra", "shop_name", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
   "name_corrections", "spam_blocklist"];
 const bkFilled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : false);
 function bkPlainRisky(items) {

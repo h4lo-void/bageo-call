@@ -105,7 +105,11 @@ pub(super) fn persona_kick_with_local(
     prompt_lang: crate::locale::Lang,
 ) -> String {
     let active = crate::locale::active();
-    crate::prompts::client_turn(&persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang))
+    let text = match &active.shop {
+        Some(shop) => crate::prompts::kick_open_shop(shop, active.lang, prompt_lang, active.assistant, opening, local, from_abroad, region),
+        None => persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang),
+    };
+    crate::prompts::client_turn(&text)
 }
 
 /// [persona_kick_with_local]'s instruction for the setting's language `lang`
