@@ -1841,6 +1841,7 @@
     "f_appt_hold": "Segurar por",
     "f_appt_remind": "Me lembrar antes",
     "f_appt_horizon": "Até quantos dias",
+    "f_appt_caller_changes": "Quem liga pode cancelar ou mudar",
     "f_appt_calendars": "Agendas",
     "f_appt_cal_write": "Salvar marcações em",
     "f_appt_cal_watch": "Agendas consultadas",

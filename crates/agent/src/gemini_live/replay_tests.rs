@@ -7603,3 +7603,228 @@ async fn replay_calendar_dropped_after_the_write_is_told_in_a_note() {
         assert_eq!(book.outcome().unwrap().unheard, !told, "told={told}");
     }
 }
+
+// ------------------------------------------------------------ an appointment from before the call
+
+/// A caller who has a booking at `start` rings again, the switch on.
+async fn rings_again(start: &str) -> crate::appointments::calendar_calls::World {
+    reset_refused_flags();
+    let w = crate::appointments::calendar_calls::world("rw").await;
+    w.had("direct", start, "Alex").await;
+    w
+}
+
+async fn change_call(w: &crate::appointments::calendar_calls::World) -> (Call, Arc<crate::appointments::CallAppointments>) {
+    let session = w.call_again("direct").await;
+    let book = session.book.clone();
+    let call = Call::start(Opts { persona: true, appointments: Some(session), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    (call, book)
+}
+
+fn cancel_call(id: &str, yes: bool) -> Step {
+    Step::Send(tool_call(id, crate::appointments::MANAGE, json!({ "action": "cancel", "name": "Alex", "confirmed_by_caller": yes })))
+}
+
+/// Up to the caller's answer: they want it cancelled and are asked back.
+fn asked_to_cancel() -> Vec<Step> {
+    let mut s = opened();
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 1),
+        cancel_call("m1", false),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Await("realtimeInput.activityEnd", 2),
+    ]);
+    s
+}
+
+/// Declared only with the switch on; without it the setup is word for word the
+/// same. The prompt never says that there is a booking.
+#[tokio::test]
+async fn replay_change_function_is_declared_with_the_switch() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let w = rings_again(&start).await;
+    let setup = |s| setup_for(Opts { persona: true, appointments: Some(s), ..Opts::default() });
+    let on = setup(w.call_again("direct").await).await;
+    assert_eq!(
+        declared(&on),
+        kinds(&["check_availability:BLOCKING", "propose_appointment:BLOCKING", "manage_booking:BLOCKING", "end_call:NON_BLOCKING"])
+    );
+    let prompt = sent_prompt(&on);
+    assert!(prompt.contains("never mention one yourself") && !prompt.contains(&start[..10]) && !prompt.contains("Alex"), "{prompt}");
+    let off = setup(w.call("direct").await).await;
+    let nobodys = crate::appointments::calendar_calls::world("rw").await;
+    let without = setup(nobodys.call_again("direct").await).await;
+    assert_eq!((sent_prompt(&off), declared(&off)), (sent_prompt(&without), declared(&without)));
+    assert!(!off.to_string().contains("manage_booking"));
+}
+
+/// Asked once, yes, off; the owner learns whether the caller got to hear it.
+#[tokio::test]
+async fn replay_change_cancels_after_the_callers_yes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for told in [true, false] {
+        let w = rings_again(&start).await;
+        let mut s = asked_to_cancel();
+        s.extend([cancel_call("m2", true), Step::Await("toolResponse", 2)]);
+        if told {
+            s.extend([Step::Send(model_audio(1_500)), Step::Send(turn_complete())]);
+        }
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = change_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        assert_eq!(w.cal.lock().unwrap().events.len(), 1, "not before they have answered");
+        answer_after(&call, 800).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+        if told {
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 2_200 * 32).await, "the reply plays");
+        }
+        let (r, force) = call.hang_up().await;
+        report("change_cancels", &fake, &r, force);
+        assert_eq!(answer_of(&fake, 0)["response"]["status"], "confirm_first");
+        let f = answer_of(&fake, 1);
+        assert_eq!((f["response"]["status"].as_str(), f.get("scheduling")), (Some("cancelled"), None), "{f}");
+        assert!(w.cal.lock().unwrap().events.is_empty());
+        let out = w.prior_outcome(&book).await;
+        assert_eq!(out.todo.is_none(), told, "told={told}: {out:?}");
+        assert!(book.outcome().is_none());
+    }
+}
+
+/// The AI asked by itself before it called: the first call does it.
+#[tokio::test]
+async fn replay_change_counts_a_yes_to_the_ais_own_question() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for asked in [true, false] {
+        let w = rings_again(&start).await;
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(json!({ "serverContent": { "inputTranscription": { "text": "I'd like to cancel my appointment, it's Alex." } } })),
+        ]);
+        if asked {
+            s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 2)]);
+        }
+        s.extend([cancel_call("m1", true), Step::Await("toolResponse", 1), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, _book) = change_call(&w).await;
+        if asked {
+            answer_after(&call, 800).await;
+        }
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        let (r, force) = call.hang_up().await;
+        report("change_own_question", &fake, &r, force);
+        let f = answer_of(&fake, 0);
+        assert_eq!(f["response"]["status"], if asked { "cancelled" } else { "confirm_first" }, "{f}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!asked));
+    }
+}
+
+/// They said yes, the AI says it is cancelled and calls nothing: told once in
+/// the pause. Still nothing: it stands and the owner sees which one it is.
+#[tokio::test]
+async fn replay_change_left_open_is_told_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let notes = |fake: &Fake| fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains("is not cancelled, whatever has been said")).count();
+    for listens in [true, false] {
+        let w = rings_again(&start).await;
+        let (told, on_told) = tokio::sync::oneshot::channel();
+        let mut s = asked_to_cancel();
+        s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::AwaitSignal(on_told)]);
+        if listens {
+            s.extend([cancel_call("m2", true), Step::Await("toolResponse", 2)]);
+        }
+        s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = change_call(&w).await;
+        answer_after(&call, 800).await;
+        assert!(wait_until(|| notes(&fake) == 1).await, "the AI is told");
+        told.send(()).unwrap();
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_550 * 32).await);
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        assert_eq!(notes(&fake), 1, "once");
+        let (r, force) = call.hang_up().await;
+        report("change_left_open", &fake, &r, force);
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!listens));
+        let todo = w.prior_outcome(&book).await.todo.unwrap_or_default();
+        assert_eq!(todo.contains("對方要求取消，但沒有執行"), !listens, "{todo}");
+    }
+}
+
+/// end_call with the change still open is put off once.
+#[tokio::test]
+async fn replay_change_end_call_is_put_off_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let end = |id: &str| Step::Send(tool_call(id, crate::end_call::NAME, json!({ "reason": "matter_done" })));
+    let w = rings_again(&start).await;
+    let mut s = asked_to_cancel();
+    s.extend([
+        Step::Send(model_audio(200)),
+        end("e1"),
+        Step::Await("toolResponse", 2),
+        cancel_call("m2", true),
+        Step::Await("toolResponse", 3),
+        Step::Send(model_audio(200)),
+        end("e2"),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, _book) = change_call(&w).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(crate::end_call::MIN_TALK).await;
+    answer_after(&call, 800).await;
+    let (r, force) = call.end_within(Duration::from_secs(25)).await;
+    report("change_end_call", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    let first = answer_of(&fake, 1);
+    assert_eq!(first["response"]["reason"], "change_not_finished", "{first}");
+    assert_eq!(answer_of(&fake, 2)["response"]["status"], "cancelled");
+    assert_eq!(answer_of(&fake, 3)["response"]["status"], "ending");
+    assert!(w.cal.lock().unwrap().events.is_empty());
+}
+
+/// The caller speaks up while it is being cancelled: it stays cancelled, and the
+/// AI is told in the next pause.
+#[tokio::test]
+async fn replay_change_dropped_after_it_was_done_is_told_in_a_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let w = rings_again(&start).await;
+    let (go, on_go) = tokio::sync::oneshot::channel();
+    let (cut, on_cut) = tokio::sync::oneshot::channel();
+    let (done, on_done) = tokio::sync::oneshot::channel();
+    let mut s = asked_to_cancel();
+    s.extend([
+        Step::AwaitSignal(on_go),
+        cancel_call("m2", true),
+        Step::AwaitSignal(on_cut),
+        Step::Send(tool_cancel("m2")),
+        Step::Sync(done),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, _book) = change_call(&w).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    answer_after(&call, 800).await;
+    hold_tools();
+    go.send(()).unwrap();
+    assert!(wait_until(|| w.cal.lock().unwrap().events.is_empty()).await, "deleted");
+    cut.send(()).unwrap();
+    on_done.await.unwrap();
+    release_tools();
+    let note = |fake: &Fake| fake.of(0, "clientContent").into_iter().find(|v| cc_text(v).contains("its answer did not reach you"));
+    assert!(wait_until(|| note(&fake).is_some()).await, "the AI is told");
+    assert!(cc_text(&note(&fake).unwrap()).contains("It is cancelled"));
+    let (r, force) = call.hang_up().await;
+    report("change_dropped_after", &fake, &r, force);
+    assert_eq!(w.cal.lock().unwrap().asked("cancel"), 1);
+}

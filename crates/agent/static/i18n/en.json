@@ -1841,6 +1841,7 @@
     "f_appt_hold": "Hold for",
     "f_appt_remind": "Remind me before",
     "f_appt_horizon": "Book up to",
+    "f_appt_caller_changes": "Callers can cancel or change",
     "f_appt_calendars": "Calendars",
     "f_appt_cal_write": "Add bookings to",
     "f_appt_cal_watch": "Check these",

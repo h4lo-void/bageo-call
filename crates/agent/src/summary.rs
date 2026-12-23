@@ -1487,7 +1487,7 @@ fn add_owner_notes_delivery(lang: Lang, input: &str, notes: &[(&str, bool)]) -> 
 
 /// How a time that came up on a call really stands
 /// ([`crate::appointments::CallAppointments::results`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BookingFact {
     /// In the calendar.
     Booked,
@@ -1502,7 +1502,12 @@ pub enum BookingFact {
     /// It did not work out; nothing is left of it.
     Refused,
     /// Times were asked about and nothing came of it.
+    #[default]
     Nothing,
+    /// Made before the call and moved to this time on it.
+    Moved,
+    /// Made before the call; nothing was done with it.
+    Untouched,
 }
 
 const BOOKING_HEAD_ZH: &str = "【預約結果】";
@@ -1522,7 +1527,20 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
     }
     let zh = lang.is_zh();
     let p = locale::words(lang);
-    let mut section = if zh {
+    // Only appointments from before the call, and nothing the program knows was
+    // asked about them: what the caller wanted is the model's to write.
+    let untouched = results.iter().all(|r| r.fact == BookingFact::Untouched && !r.cancel_asked && r.other.is_empty());
+    let mut section = if untouched && zh {
+        format!(
+            "{BOOKING_HEAD_ZH}（程式紀錄，一定正確。這些是對方之前就約好的，這通電話沒有更動；對話裡說取消了、改好了都不算。對方想取消、改時間或留話時，「{}」要寫明還沒辦，「{}」要寫出是哪一筆、要做什麼；對方沒提到就不用寫）\n",
+            p.s_reply, p.s_todo
+        )
+    } else if untouched {
+        format!(
+            "{BOOKING_HEAD_EN} (the program's own record, always right: the caller made these before this call and nothing was changed on it, whatever the dialogue says was cancelled or moved. If the caller wanted one cancelled or moved, or left word about it, say in \"{}\" that it is not done yet, and in \"{}\" which one it is and what has to be done; if they did not bring one up, leave them out)\n",
+            p.s_reply, p.s_todo
+        )
+    } else if zh {
         format!(
             "{BOOKING_HEAD_ZH}（程式紀錄，一定正確。對話裡說訂好了、取消了，跟這裡不一樣時，以這裡為準。「{}」照這裡寫實際結果；對方要求取消或改時間、但這裡還在的，要寫明沒有辦成。「{}」由程式填，其他要主人做的事寫進「{}」）\n",
             p.s_reply, p.s_todo, p.s_matter
@@ -1549,6 +1567,10 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
             (BookingFact::Refused, false) => "did not work out, neither booked nor kept",
             (BookingFact::Nothing, true) => "這通電話沒有訂下或保留任何時間",
             (BookingFact::Nothing, false) => "no time was booked or kept on this call",
+            (BookingFact::Moved, true) => "之前就約好的，對方改到這個時間，已經改好",
+            (BookingFact::Moved, false) => "made before this call; the caller moved it to this time, and that is done",
+            (BookingFact::Untouched, true) => "對方這通電話之前就有的預約，這通沒有取消也沒有改；對方想動它時，要寫明還沒辦",
+            (BookingFact::Untouched, false) => "made before this call and neither cancelled nor changed on it; if the caller wanted that, say that it is not done",
         };
         section.push_str("- ");
         if !r.when.is_empty() {
@@ -1560,6 +1582,17 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
         }
         if r.cancel_asked {
             section.push_str(if zh { "；對方要求取消，但沒有執行" } else { "; the caller asked to cancel it, which was not done" });
+        }
+        if !r.other.is_empty() {
+            section.push_str(&match (r.fact, zh) {
+                (BookingFact::Moved, true) => format!("；原本是 {}", r.other),
+                (BookingFact::Moved, false) => format!("; it was {}", r.other),
+                (_, true) => format!("；對方想改到 {}，但沒有改成", r.other),
+                (_, false) => format!("; the caller wanted to move it to {}, which was not done", r.other),
+            });
+        }
+        if r.unheard {
+            section.push_str(if zh { "；對方可能沒聽到結果" } else { "; the caller may not have heard that" });
         }
         section.push('\n');
     }
@@ -1574,26 +1607,52 @@ pub fn has_booking_results(input: &str) -> bool {
     input.lines().any(|l| l.starts_with(BOOKING_HEAD_ZH) || l.starts_with(BOOKING_HEAD_EN))
 }
 
+/// What `line` says is to do, when it is a summary's "to do" line.
+fn todo_of(lang: Lang, line: &str) -> Option<&str> {
+    let plain = |s: &str| -> String {
+        let s: String = s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        if lang.is_zh() { crate::zh_convert::to_cn(&s) } else { s }
+    };
+    let (head, rest) = line.split_once([':', '：'])?;
+    (plain(head) == plain(&locale::words(lang).s_todo)).then(|| rest.trim())
+}
+
+/// `summary` with `note` after what its "to do" line says.
+pub fn note_in_todo(lang: Lang, summary: &str, note: &str) -> String {
+    let p = locale::words(lang);
+    let mut noted = false;
+    let mut out: Vec<String> = Vec::new();
+    for l in summary.lines() {
+        let own = todo_of(lang, l).filter(|_| !noted);
+        noted |= own.is_some();
+        out.push(match own {
+            Some("") => format!("{}{}{note}", p.s_todo, p.sep),
+            Some(_) if lang.is_zh() => format!("{l}（{note}）"),
+            Some(_) => format!("{l} ({note})"),
+            None => l.to_string(),
+        });
+    }
+    if !noted {
+        out.push(format!("{}{}{note}", p.s_todo, p.sep));
+    }
+    out.join("\n")
+}
+
 /// `summary` with `todo` as its "to do" line (the last one of a summary). By a
 /// model (`by_model`), what it wrote there goes, with any lines under it;
 /// a stand-in's own (where to read or hear the call) stays after it.
 pub fn with_todo(lang: Lang, summary: &str, todo: &str, by_model: bool) -> String {
     let p = locale::words(lang);
-    let plain = |s: &str| -> String {
-        let s: String = s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
-        if lang.is_zh() { crate::zh_convert::to_cn(&s) } else { s }
-    };
-    let label = plain(&p.s_todo);
     let mut out: Vec<String> = Vec::new();
     let mut lines = summary.lines();
     let mut own = String::new();
     for l in lines.by_ref() {
-        match l.split_once([':', '：']) {
-            Some((head, rest)) if plain(head) == label => {
-                own = rest.trim().to_string();
+        match todo_of(lang, l) {
+            Some(rest) => {
+                own = rest.to_string();
                 break;
             }
-            _ => out.push(l.to_string()),
+            None => out.push(l.to_string()),
         }
     }
     let mut line = format!("{}{}{todo}", p.s_todo, p.sep);
@@ -2109,7 +2168,40 @@ mod tests {
     use super::*;
 
     fn result(fact: BookingFact, when: &str) -> crate::appointments::BookingResult {
-        crate::appointments::BookingResult { fact, when: when.into(), thinks_booked: false, cancel_asked: false }
+        crate::appointments::BookingResult { fact, when: when.into(), ..Default::default() }
+    }
+
+    /// Which bookings the caller has goes with whatever the model wrote.
+    #[test]
+    fn the_callers_bookings_are_noted_in_the_to_do() {
+        for (lang, said, want) in [
+            (Lang::ZhTw, "對方：Alex\n要處理：幫他取消預約", "要處理：幫他取消預約（N）"),
+            (Lang::ZhTw, "對方：Alex\n**要处理**：不用", "**要处理**：不用（N）"),
+            (Lang::En, "Caller: Alex", "To do: N"),
+        ] {
+            let got = note_in_todo(lang, said, "N");
+            let p = locale::words(lang);
+            let want = if lang == Lang::En { format!("{}{}N", p.s_todo, p.sep) } else { want.to_string() };
+            assert_eq!(got.lines().last(), Some(want.as_str()), "{got}");
+            assert!(got.starts_with(said.lines().next().unwrap()), "{got}");
+        }
+    }
+
+    #[test]
+    fn the_summary_is_told_what_became_of_earlier_bookings() {
+        let input = build_summary_input_in(Lang::ZhTw, "0912000001", 60_000, "", "對方：幫我取消\n接聽：已經取消了", "", "");
+        let old = || result(BookingFact::Untouched, "12/28（週一）10:00");
+        // Nothing the program knows was asked: the model names it in the to-do.
+        let got = add_booking_results_in(Lang::ZhTw, &input, &[old()]);
+        assert!(has_booking_results(&got) && got.contains("「要處理」要寫出是哪一筆") && !got.contains("由程式填"), "{got}");
+        let moved = crate::appointments::BookingResult { other: "12/28（週一）10:00".into(), unheard: true, ..result(BookingFact::Moved, "12/29（週二）14:00") };
+        let wanted = crate::appointments::BookingResult { other: "12/30（週三）10:00".into(), ..old() };
+        let got = add_booking_results_in(Lang::ZhTw, &input, &[moved.clone(), wanted]);
+        assert!(got.contains("由程式填"), "{got}");
+        assert!(got.contains("- 12/29（週二）14:00：之前就約好的，對方改到這個時間，已經改好；原本是 12/28（週一）10:00；對方可能沒聽到結果\n"), "{got}");
+        assert!(got.contains("；對方想改到 12/30（週三）10:00，但沒有改成\n"), "{got}");
+        let got = add_booking_results_in(Lang::Fr, &input, &[moved]);
+        assert!(got.contains("the caller moved it to this time, and that is done; it was 12/28（週一）10:00; the caller may not have heard that\n"), "{got}");
     }
 
     /// What was said on the call does not decide what is left to do.

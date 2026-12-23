@@ -39,6 +39,7 @@ crate::prompt_book::prompt_texts! {
     EN_END_CALL_NEXT_2 = "en/end_call_next_2";
     EN_END_CALL_NEXT_3 = "en/end_call_next_3";
     EN_APPOINTMENTS_CAL_END_FIRST = "en/appointments_cal_end_first";
+    EN_APPOINTMENTS_CAL_CHANGE_END_FIRST = "en/appointments_cal_change_end_first";
 }
 
 /// The function's name in the Live setup.
@@ -135,6 +136,8 @@ pub enum Refusal {
     UnansweredQuestion,
     /// A time is kept but not booked, and the caller may think it is.
     BookingOpen,
+    /// The same for a change of an appointment made before the call.
+    ChangeOpen,
 }
 
 impl Refusal {
@@ -144,6 +147,7 @@ impl Refusal {
             Refusal::TooEarly => "too_early",
             Refusal::UnansweredQuestion => "unanswered_question",
             Refusal::BookingOpen => "booking_not_finished",
+            Refusal::ChangeOpen => "change_not_finished",
         }
     }
 
@@ -154,6 +158,7 @@ impl Refusal {
             Refusal::TooEarly => EN_END_CALL_NEXT_2.get(),
             Refusal::UnansweredQuestion => EN_END_CALL_NEXT_3.get(),
             Refusal::BookingOpen => EN_APPOINTMENTS_CAL_END_FIRST.get(),
+            Refusal::ChangeOpen => EN_APPOINTMENTS_CAL_CHANGE_END_FIRST.get(),
         }
     }
 }
@@ -169,9 +174,11 @@ pub struct Check<'a> {
     pub caller_turn: &'a str,
     /// The AI has spoken since the caller's last turn ended.
     pub ai_spoke_since_caller: bool,
-    /// [`crate::appointments::CallAppointments::unfinished`]: true once per time
-    /// kept, so it never holds the line open.
+    /// [`crate::appointments::CallAppointments::open_matter`], a time kept:
+    /// true once per time, so it never holds the line open.
     pub booking_open: bool,
+    /// The same, a change of an appointment made before the call.
+    pub change_open: bool,
 }
 
 /// Whether an end_call counts (the guard rails the model does not decide).
@@ -187,6 +194,9 @@ pub fn judge(c: &Check) -> Result<(), Refusal> {
     }
     if c.booking_open {
         return Err(Refusal::BookingOpen);
+    }
+    if c.change_open {
+        return Err(Refusal::ChangeOpen);
     }
     Ok(())
 }
@@ -479,7 +489,7 @@ mod tests {
     const S: Duration = Duration::from_secs(1);
 
     fn check(turn: &str) -> Check<'_> {
-        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false }
+        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false, change_open: false }
     }
 
     /// A time that is only kept is seen to before the call ends; what already
@@ -489,6 +499,10 @@ mod tests {
         let open = Check { booking_open: true, ai_spoke_since_caller: true, ..check("好，謝謝，再見") };
         assert_eq!(judge(&open), Err(Refusal::BookingOpen));
         assert_eq!(judge(&Check { booking_open: false, ..open }), Ok(()));
+        let change = Check { booking_open: false, change_open: true, ..open };
+        assert_eq!(judge(&change), Err(Refusal::ChangeOpen));
+        let told = response("e", judge(&change), true, true);
+        assert!(told.to_string().contains("manage_booking"), "{told}");
         assert_eq!(judge(&Check { stalling: true, ..open }), Err(Refusal::Stalling));
         assert_eq!(judge(&Check { since_answer: Some(S), ..open }), Err(Refusal::TooEarly));
         assert_eq!(judge(&Check { caller_turn: "¿A qué hora?", ai_spoke_since_caller: false, ..open }), Err(Refusal::UnansweredQuestion));
@@ -953,7 +967,7 @@ mod a6rev_tests {
     const S: Duration = Duration::from_secs(1);
 
     fn check(turn: &str) -> Check<'_> {
-        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false }
+        Check { stalling: false, since_answer: Some(30 * S), caller_turn: turn, ai_spoke_since_caller: false, booking_open: false, change_open: false }
     }
 
     fn view() -> PendingView {
@@ -1048,7 +1062,7 @@ mod a6rev_tests {
         for since in [None, Some(Duration::ZERO), Some(8 * S), Some(3600 * S)] {
             for turn in ["", "bye", "Okay, that's all.", "그럼 이만 끊을게요", "До свидания", "Tchau, obrigado", "Terima kasih, sampai jumpa", "Ciao, grazie"] {
                 for spoke in [false, true] {
-                    let c = Check { stalling: true, since_answer: since, caller_turn: turn, ai_spoke_since_caller: spoke, booking_open: false };
+                    let c = Check { stalling: true, since_answer: since, caller_turn: turn, ai_spoke_since_caller: spoke, booking_open: false, change_open: false };
                     assert_eq!(judge(&c), Err(Refusal::Stalling), "{since:?} {turn} {spoke}");
                 }
             }
