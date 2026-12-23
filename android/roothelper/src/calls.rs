@@ -22,10 +22,12 @@
 //!
 //! `mCallState` is 0 idle, 1 ringing, 2 off the hook. Only that layout is read: the first
 //! line, then one block per SIM numbered from 0 whose first line is its call state, up
-//! to the first line back at the block level. Anything else (another first line, a SIM
-//! out of order, a state that is not 0, 1 or 2, no SIM, no end of the SIM blocks) is
-//! [`CallStatus::Unknown`]; so is output that could not be read whole. A call counts only
-//! while some SIM is off the hook.
+//! to the first line back at the block level. Reading stops there: what follows holds text
+//! other apps chose (the names they registered with, line breaks included) and can be of
+//! any length, so neither its content nor its being cut off matters. Anything else
+//! (another first line, a SIM out of order, a state that is not 0, 1 or 2, no SIM, no end
+//! of the SIM blocks) is [`CallStatus::Unknown`]. A call counts only while some SIM is off
+//! the hook.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -44,14 +46,28 @@ const HEADER: &str = "last known state:";
 const PHONE: &str = "  Phone Id=";
 const STATE: &str = "    mCallState=";
 
+/// The SIM blocks must end within this much of the output.
+pub const HEAD_MAX: usize = 1 << 20;
+
+/// [`status_from_registry`] for the command's raw output, which may be cut off anywhere
+/// past the SIM blocks and may hold anything there, bytes that are not text included.
+pub fn status_from_output(out: &[u8]) -> CallStatus {
+    let head = &out[..out.len().min(HEAD_MAX)];
+    let text = match std::str::from_utf8(head) {
+        Ok(t) => t,
+        Err(e) => std::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or_default(),
+    };
+    status_from_registry(text)
+}
+
 pub fn status_from_registry(text: &str) -> CallStatus {
-    let mut lines = text.lines();
+    // Whole lines only: the start of a cut line could pass for the end of the SIM blocks.
+    let mut lines = text.split_inclusive('\n').map_while(|l| l.strip_suffix('\n'));
     if lines.next() != Some(HEADER) {
         return CallStatus::Unknown;
     }
     let mut phones = 0u32;
     let mut in_call = false;
-    let mut ended = false;
     while let Some(line) = lines.next() {
         if line.is_empty() || line.starts_with("    ") {
             // Inside a SIM's block (or a line of one of its values).
@@ -61,7 +77,7 @@ pub fn status_from_registry(text: &str) -> CallStatus {
             continue;
         }
         if let Some(id) = line.strip_prefix(PHONE) {
-            if ended || id != phones.to_string() {
+            if id != phones.to_string() {
                 return CallStatus::Unknown;
             }
             match lines.next().and_then(|l| l.strip_prefix(STATE)) {
@@ -72,41 +88,45 @@ pub fn status_from_registry(text: &str) -> CallStatus {
             phones += 1;
             continue;
         }
-        if !ended {
-            ended = true;
-            if phones == 0 {
-                return CallStatus::Unknown;
-            }
-        }
-        // After the SIM blocks only another SIM block would matter; none may follow.
+        // The SIM blocks are over.
+        return match (phones, in_call) {
+            (0, _) => CallStatus::Unknown,
+            (_, true) => CallStatus::InCall,
+            (_, false) => CallStatus::NotInCall,
+        };
     }
-    if !ended || phones == 0 {
-        CallStatus::Unknown
-    } else if in_call {
-        CallStatus::InCall
-    } else {
-        CallStatus::NotInCall
-    }
+    CallStatus::Unknown
 }
 
-/// How many checks in a row must find no call before a call counts as over. A check that
-/// could not tell changes nothing.
+/// How many checks must find no call, with none in between that found one, before a call
+/// counts as over.
 pub const END_AFTER: u32 = 2;
+
+/// How many checks in a row that could not tell also count as the end, so that a call
+/// state that stays unreadable cannot keep the streams and changed settings forever. The
+/// helper checks every 2 seconds and a check gives up after 3 to 4: five in a row are 10
+/// seconds when the command fails at once and about 30 when it hangs each time. One to
+/// four are ridden out.
+pub const UNKNOWN_END_AFTER: u32 = 5;
 
 #[derive(Default)]
 pub struct CallEnd {
     misses: u32,
+    unknowns: u32,
 }
 
 impl CallEnd {
     /// Takes one check; true once the call counts as over.
     pub fn observe(&mut self, s: CallStatus) -> bool {
         match s {
-            CallStatus::InCall => self.misses = 0,
-            CallStatus::NotInCall => self.misses += 1,
-            CallStatus::Unknown => {}
+            CallStatus::InCall => *self = CallEnd::default(),
+            CallStatus::NotInCall => {
+                self.misses += 1;
+                self.unknowns = 0;
+            }
+            CallStatus::Unknown => self.unknowns += 1,
         }
-        self.misses >= END_AFTER
+        self.misses >= END_AFTER || self.unknowns >= UNKNOWN_END_AFTER
     }
 }
 
@@ -228,11 +248,85 @@ mod tests {
             dump(&["0"]).replace("    mCallState=0\n    mRingingCallState=0\n", "    mRingingCallState=0\n    mCallState=0\n"),
             // Cut off inside the SIM blocks: their end was never seen.
             "last known state:\n  Phone Id=0\n    mCallState=0\n    mRingingCallState=0\n".to_string(),
-            // A SIM block after the end of the SIM blocks.
-            format!("{}  Phone Id=1\n    mCallState=2\n", dump(&["0"])),
         ] {
             assert_eq!(status_from_registry(&bad), CallStatus::Unknown, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn what_other_apps_registered_does_not_matter() {
+        for (state, want) in [("0", CallStatus::NotInCall), ("2", CallStatus::InCall)] {
+            for tail in [
+                "  Phone Id=\n",
+                "  Phone Id=1\n    mCallState=2\n",
+                "  Phone Id=1\n    mCallState=0\n",
+                "last known state:\n  Phone Id=0\n    mCallState=x\n",
+            ] {
+                let text = format!("{}{tail}", dump(&[state]));
+                assert_eq!(status_from_registry(&text), want, "{state} {tail:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn output_of_any_length_is_read_by_its_opening() {
+        for (states, want) in [(["0", "0"], CallStatus::NotInCall), (["0", "2"], CallStatus::InCall)] {
+            let mut out = dump(&states).into_bytes();
+            while out.len() <= HEAD_MAX + 100_000 {
+                out.extend_from_slice("  {callingPackage=com.example.app tag=名字}\n".as_bytes());
+            }
+            assert_eq!(status_from_output(&out), want);
+            out.truncate(HEAD_MAX);
+            assert_eq!(status_from_output(&out), want, "cut off");
+            out.extend_from_slice(b"\xff\xfe\n");
+            assert_eq!(status_from_output(&out), want, "not text at the end");
+        }
+        // SIM blocks that do not end in time are not guessed at.
+        let endless = format!("last known state:\n  Phone Id=0\n    mCallState=0\n{}  x=1\n", "    a=1\n".repeat(HEAD_MAX / 8));
+        assert_eq!(status_from_output(endless.as_bytes()), CallStatus::Unknown);
+    }
+
+    #[test]
+    fn a_cut_inside_the_sim_blocks_never_hides_a_sim() {
+        let text = dump(&["0", "2"]);
+        let end = text.find("  mCarrierNetworkChangeState=false\n").unwrap() + "  mCarrierNetworkChangeState=false\n".len();
+        for cut in 0..text.len() {
+            let want = if cut < end { CallStatus::Unknown } else { CallStatus::InCall };
+            assert_eq!(status_from_output(&text.as_bytes()[..cut]), want, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn never_knowing_for_long_ends_the_call_but_a_few_failed_checks_do_not() {
+        use CallStatus::*;
+        let mut e = CallEnd::default();
+        for _ in 0..3 {
+            assert!(!e.observe(InCall));
+            for _ in 1..UNKNOWN_END_AFTER {
+                assert!(!e.observe(Unknown), "the call may well go on");
+            }
+        }
+        assert!(e.observe(Unknown));
+        let mut e = CallEnd::default();
+        assert!(!e.observe(NotInCall));
+        for _ in 1..UNKNOWN_END_AFTER {
+            assert!(!e.observe(Unknown));
+        }
+        assert!(e.observe(Unknown));
+    }
+
+    #[test]
+    fn the_watch_ends_a_call_whose_state_stays_unreadable() {
+        use CallStatus::*;
+        let mut seq = vec![InCall, Unknown, Unknown, InCall];
+        seq.extend([Unknown; UNKNOWN_END_AFTER as usize]);
+        let checks = seq.len();
+        let (check, count) = scripted(seq);
+        let (tx, rx) = mpsc::channel();
+        let w = Watch::start(Duration::from_millis(5), check, move || tx.send(()).unwrap()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).expect("the call end is seen");
+        assert_eq!(*count.lock().unwrap(), checks);
+        assert!(w.stop(Duration::from_secs(1)));
     }
 
     #[test]
@@ -246,10 +340,6 @@ mod tests {
         assert!(!e.observe(NotInCall));
         assert!(!e.observe(Unknown));
         assert!(e.observe(NotInCall));
-        let mut e = CallEnd::default();
-        for _ in 0..20 {
-            assert!(!e.observe(Unknown), "never knowing is not an end");
-        }
     }
 
     fn scripted(seq: Vec<CallStatus>) -> (impl FnMut() -> CallStatus + Send + 'static, Arc<Mutex<usize>>) {
