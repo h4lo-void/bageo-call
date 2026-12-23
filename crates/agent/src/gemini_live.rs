@@ -7105,6 +7105,7 @@ pub async fn run_session(
     let mut tool_dropped: std::collections::HashMap<String, Arc<AtomicBool>> = std::collections::HashMap::new();
     let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
     let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
+    let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -7297,6 +7298,9 @@ pub async fn run_session(
             }
         }
 
+        if let Some(a) = appt.as_ref().filter(|a| a.looks_at_calendar()) {
+            a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
+        }
         // An errand: the owner cancelled it, the carrier's recording answered,
         // or a voice menu never brought a person on.
         if let Some(e) = &errand {
@@ -8987,6 +8991,46 @@ pub async fn run_session(
                 }
             }
         }
+        // A time is kept and was to be booked at the caller's yes; they have
+        // spoken since, the AI has answered them and called nothing for it: it
+        // may have taken their yes for the booking. Told once, in this pause.
+        if !stall_on
+            && appt_late.is_empty()
+            && !model_turn_pending
+            && crate::owner_note::may_send(owner_pause)
+            && audio_chunks_out > chunks_at_last_caller_eou
+            && turns_done > turns_at_last_caller_eou
+            && last_tool_turn.is_none_or(|t| t < turns_at_last_caller_eou)
+            && appt_unfinished_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            let open = appt.as_ref().and_then(|a| a.book.unfinished(crate::appointments::Reminder::Pause).map(|start| (a, start)));
+            if let Some((a, start)) = open {
+                let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
+                let payload = in_spoken_language(crate::prompts::client_turn(&a.unfinished_note(&start, &talk)), Some(call_language.spoken()));
+                match send_text_before_deadline(
+                    &mut sink,
+                    payload,
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini appointment not booked note send",
+                )
+                .await
+                {
+                    Ok(()) => {
+                        appt_unfinished_retry_at = None;
+                        a.book.reminded(&start, crate::appointments::Reminder::Pause);
+                        model_turn_pending = true;
+                        reply_clock.disarm();
+                        repeat_guard.clear();
+                        last_activity_at = tokio::time::Instant::now();
+                        info!("Gemini Live appointment kept but not booked: the AI is told serial={serial}");
+                    }
+                    Err(e) => {
+                        appt_unfinished_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                        warn!("Gemini Live appointment not booked note send failed serial={serial}: {e:#}");
+                    }
+                }
+            }
+        }
         // An errand put through to a queue after the other side had talked
         // with the AI: the person who comes on gets the matter again, not the
         // opening (ERRAND_QUEUE_RESTATE_NOTE). Context only, between the AI's turns.
@@ -9200,12 +9244,22 @@ pub async fn run_session(
                                                 "end_call received serial={serial} id={key} reason={reason} talk_s={} ai_spoke={spoke} stall={stall_on}",
                                                 session_start.elapsed().as_secs()
                                             );
+                                            // A time the caller may take for booked is seen to first,
+                                            // once; not while a call for it is under way.
+                                            let open_booking = appt.as_ref().filter(|a| a.looks_at_calendar() && tool_open.is_empty()).and_then(|a| {
+                                                a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
+                                                a.book.unfinished(crate::appointments::Reminder::EndCall).map(|start| (a, start))
+                                            });
                                             let verdict = crate::end_call::judge(&crate::end_call::Check {
                                                 stalling: stall_on || live_is_stall,
                                                 since_answer: first_downlink_at.map(|t| t.elapsed()),
                                                 caller_turn: &caller_turn_text,
                                                 ai_spoke_since_caller: spoke,
+                                                booking_open: open_booking.is_some(),
                                             });
+                                            if let (Err(crate::end_call::Refusal::BookingOpen), Some((a, start))) = (verdict, &open_booking) {
+                                                a.book.reminded(start, crate::appointments::Reminder::EndCall);
+                                            }
                                             match verdict {
                                                 Ok(()) => {
                                                     end_call_pending = Some(crate::end_call::Pending {
@@ -9523,13 +9577,14 @@ pub async fn run_session(
                                         } else {
                                             tool_bg.insert(key.clone());
                                         }
+                                        let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
                                         let tx = tool_tx.clone();
                                         let gen = live_gen;
                                         let dropped = Arc::new(AtomicBool::new(false));
                                         tool_dropped.insert(key.clone(), dropped.clone());
                                         tool_tasks.retain(|h| !h.is_finished());
                                         tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
-                                            let response = a.run_tool_unless(&call, &dropped).await;
+                                            let response = a.run_tool_unless(&call, &dropped, &talk).await;
                                             #[cfg(test)]
                                             replay_tests::hold_tool_answer().await;
                                             let _ = tx.send(ToolEvent::Done(ToolDone {
@@ -12241,6 +12296,9 @@ pub async fn run_session(
             }
         }
     };
+    if let Some(a) = appt.as_ref().filter(|a| a.looks_at_calendar()) {
+        a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
+    }
     finish_session(
         exit,
         SessionFinish {
@@ -12289,6 +12347,19 @@ pub async fn run_session(
         },
     )
     .await
+}
+
+/// Where the talk stands ([`crate::appointments::Talk`]). A turn of the
+/// caller's still open counts: with Gemini deciding when it ends, a function
+/// call can come before our own voice detection has closed it.
+fn talk_now(ai: u64, ai_at_last_caller_turn: u64, caller_turns: u64, caller_talking: bool, call: &crate::lang_lock::CallLanguage) -> crate::appointments::Talk {
+    crate::appointments::Talk {
+        ai,
+        ai_at_caller: if caller_talking { ai } else { ai_at_last_caller_turn },
+        caller: caller_turns + u64::from(caller_talking),
+        // A language without wording of its own: English, said in theirs.
+        lang: Some(call.lang().unwrap_or(crate::locale::Lang::En)),
+    }
 }
 
 /// What the owner told the AI from the phone, next to pass on on `serial`'s
