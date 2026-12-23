@@ -219,12 +219,14 @@ class LiveCallHubTest {
 
     @Test
     fun the_ring_preview_time_sets_when_the_ring_ends() {
-        core.ringPreviewMs = 6_000L
-        core.ingest(ring("lc_p", aiAfter = 3000))
-        assertEquals(now + 6_000L, core.state!!.ringEndsAtMs)
+        core.previewRing = { LiveFrames.previewRingMs(it, null) }
+        core.ingest(ring("lc_p", aiAfter = 1000))
+        assertEquals("at least 3 s", now + 3_000L, core.state!!.ringEndsAtMs)
+        assertEquals(8_000L, LiveFrames.previewRingMs(8_000L, null))
+        assertEquals("the time an older version stored", 6_000L, LiveFrames.previewRingMs(3_000L, 6))
         val off = LiveHubCore { now }
-        off.ingest(ring("lc_q", aiAfter = 3000))
-        assertEquals(now + 3_000L, off.state!!.ringEndsAtMs)
+        off.ingest(ring("lc_q", aiAfter = 1000))
+        assertEquals(now + 1_000L, off.state!!.ringEndsAtMs)
     }
 
     @Test

@@ -47,11 +47,11 @@ class NotifyPolicyTest {
         check(NotifyEvent.SUMMARY, "tray", true, false, "system")
         check(NotifyEvent.ERRAND_RESULT, "banner", true, false, "system")
         check(NotifyEvent.AI_QUESTION, "banner", true, true, "system")
-        check(NotifyEvent.REMINDER, "tray", true, false, "system")
+        check(NotifyEvent.REMINDER, "banner", true, false, "system")
         assertEquals(8, s.events.size)
         assertEquals("auto", s.liveTranslate)
         assertFalse(s.ringPreviewOn)
-        assertEquals(6, s.ringPreviewSecs)
+        assertNull(NotifySettingsStore.oldRingPreviewSecs(MemoryNotifyKv()))
     }
 
     @Test
@@ -279,13 +279,11 @@ class NotifyPolicyTest {
 
         assertTrue(NotifySettingsStore.set(kv, "ring_preview", "on", "true"))
         assertTrue(NotifySettingsStore.load(kv).ringPreviewOn)
-        assertTrue(NotifySettingsStore.set(kv, "ring_preview", "secs", "1"))
-        assertEquals(3, NotifySettingsStore.load(kv).ringPreviewSecs)
-        assertTrue(NotifySettingsStore.set(kv, "ring_preview", "secs", "99"))
-        assertEquals(8, NotifySettingsStore.load(kv).ringPreviewSecs)
-        assertTrue(NotifySettingsStore.set(kv, "ring_preview", "secs", "5"))
-        assertEquals(5, NotifySettingsStore.load(kv).ringPreviewSecs)
-        assertFalse(NotifySettingsStore.set(kv, "ring_preview", "secs", "six"))
+        assertFalse("one ring time, Bageo's own", NotifySettingsStore.set(kv, "ring_preview", "secs", "5"))
+        kv.put("n.ring_preview.secs", "99")
+        assertEquals(8, NotifySettingsStore.oldRingPreviewSecs(kv))
+        NotifySettingsStore.dropOldRingPreviewSecs(kv)
+        assertNull(NotifySettingsStore.oldRingPreviewSecs(kv))
         assertTrue(NotifySettingsStore.set(kv, "live", "translate", "off"))
         assertEquals("off", NotifySettingsStore.load(kv).liveTranslate)
         assertFalse(NotifySettingsStore.set(kv, "live", "translate", "on"))
@@ -302,7 +300,7 @@ class NotifyPolicyTest {
         val s = NotifySettingsStore.load(kv)
         assertEquals("tray", s.events.getValue(NotifyEvent.SUMMARY).style)
         assertTrue(s.events.getValue(NotifyEvent.SUMMARY).on)
-        assertEquals(3, s.ringPreviewSecs)
+        assertEquals(3, NotifySettingsStore.oldRingPreviewSecs(kv))
         assertEquals("auto", s.liveTranslate)
     }
 

@@ -8,14 +8,15 @@ The Settings page is divided into these sections, in order. The row of sections 
 
 1. Basics
 2. How it answers
-3. Sales & scam calls
-4. About you
-5. Blocked-call announcement
-6. Notifications
-7. Summary & calendar
-8. Backup & restore
-9. Check for updates
-10. Advanced
+3. Errands
+4. Sales & scam calls
+5. About you
+6. Blocked-call announcement
+7. Notifications
+8. Summary & calendar
+9. Backup & restore
+10. Check for updates
+11. Advanced
 
 Other console tabs: Calls, SMS, Errands, Contacts (Blacklist, Whitelist, Stall list), and System (phone mode, and more).
 
@@ -89,6 +90,17 @@ Choose whose calls can be put through to you, and when. This does not replace ca
 | Who can be forwarded | **Whitelist**, **Other contacts**, **Numbers not in your contacts** (includes hidden numbers; a stranger saying it is urgent may be a scam, so turn this on only if you need it). People on the Blacklist or the Stall list are never forwarded. |
 
 Before using Don't answer: send to your phone, switch the phone to Normal phone, then dial `**67*your number#` to turn on forward-when-busy. If that is not on, the caller reaches voicemail.
+
+## Errands
+
+What the AI goes by when it calls someone for you. In the phone app, this page also has the notices for its questions and results.
+
+| Setting | What it does |
+|---|---|
+| AI calls: call as | **Your assistant** or **You in person**. Each errand can still pick its own. |
+| Booking name | The name given when a place asks who the booking is for. Blank means none is given. Example: Lee. |
+| Callback number | The number left when a place asks for a callback. Example: `0912345678`. |
+| Per SIM | A name or number for one SIM that should differ from the ones above. A blank field uses the one above. The country is two letters, for example `jp`. |
 
 ## Sales & scam calls
 
@@ -189,10 +201,6 @@ Most people never need the settings here.
 | Setting | What it does |
 |---|---|
 | Language of notifications and summaries | The notices and summaries you read use this language. It does not change the language the AI speaks to callers. The default is the same as Language. |
-| AI calls: call as | **Your assistant** or **You in person**. Each errand can still pick its own. |
-| Booking name | The name given when a place asks who the booking is for. Blank means none is given. Example: Lee. |
-| Callback number | The number left when a place asks for a callback. Example: `0912345678`. |
-| Per SIM | A name or number for one SIM that should differ from the ones above. A blank field uses the one above. The country is two letters, for example `jp`. |
 | If asked, don't say it's an AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
 | Languages for each SIM | Press Add a SIM region. Pick a region and a main language for each SIM, and add up to two more languages. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses the extra language when that region is one of them. The phone app needs to be 1.0 or newer. |
 | Receive texts from the phone | Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |

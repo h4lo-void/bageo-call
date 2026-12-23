@@ -5,7 +5,7 @@
 //! data and the language packs with one press.
 //!
 //! - When: the page asks `GET /api/updates`; it says `due` once the last try
-//!   is a day old (an hour, after one that did not come through), and the
+//!   is an hour old (ten minutes, after one that did not come through), and the
 //!   page then asks `POST /api/updates/check`. No timer, no schedule: with no
 //!   console or app open nothing is asked. With `update_check` off (or
 //!   `BAGEO_NO_UPDATE_CHECK=1`), or no console password yet, nothing is asked
@@ -63,10 +63,10 @@ use crate::update_program::Offer;
 pub(crate) const CACHE_FILE: &str = "update_check.json";
 /// Larger than any cache Bageo writes: one that is, is not read.
 const CACHE_MAX_BYTES: u64 = 256 * 1024;
-/// A check that came through is good for a day.
-const RECHECK_AFTER_SECS: i64 = 24 * 60 * 60;
-/// One that did not is tried again an hour later, on the next opening.
-const RETRY_AFTER_SECS: i64 = 60 * 60;
+/// A check that came through is good for an hour.
+const RECHECK_AFTER_SECS: i64 = 60 * 60;
+/// One that did not is tried again ten minutes later, on the next opening.
+const RETRY_AFTER_SECS: i64 = 10 * 60;
 /// The whole of one check.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -239,8 +239,8 @@ fn save(path: &Path, c: &Cache) {
     }
 }
 
-/// The next opening should check: never tried, a day after one that came
-/// through, an hour after one that did not (or the clock went back).
+/// The next opening should check: never tried, an hour after one that came
+/// through, ten minutes after one that did not (or the clock went back).
 fn due(c: &Cache, now: i64) -> bool {
     if c.tried <= 0 || now < c.tried {
         return true;
@@ -1063,15 +1063,15 @@ mod tests {
         assert_eq!(install_kind().code(), install_kind().code());
     }
 
-    /// A day after a check that came through, an hour after one that did
-    /// not; a clock gone back checks again.
+    /// An hour after a check that came through, ten minutes after one that
+    /// did not; a clock gone back checks again.
     #[test]
-    fn a_check_is_due_once_a_day_and_an_hour_after_a_failure() {
+    fn a_check_is_due_an_hour_later_and_ten_minutes_after_a_failure() {
         let mut c = Cache::default();
         assert!(due(&c, NOW), "never checked");
         c.tried = NOW;
-        assert_eq!(RECHECK_AFTER_SECS, DAY);
-        for (after, want) in [(0, false), (RETRY_AFTER_SECS, false), (DAY - 1, false), (DAY, true), (3 * DAY, true), (-1, true)] {
+        assert_eq!((RECHECK_AFTER_SECS, RETRY_AFTER_SECS), (60 * 60, 10 * 60));
+        for (after, want) in [(0, false), (RETRY_AFTER_SECS, false), (RECHECK_AFTER_SECS - 1, false), (RECHECK_AFTER_SECS, true), (3 * DAY, true), (-1, true)] {
             assert_eq!(due(&c, NOW + after), want, "ok, {after} s later");
         }
         c.failed = true;
@@ -1107,7 +1107,7 @@ mod tests {
         // The same Thai version: nothing for Thai.
         let same = |e: Ext| if e == ext("th") { 2026121301 } else { 0 };
         assert_eq!(ids(&items_of(&c, &rt, &same)), [data_id.as_str(), "lang-ar", "lang-hi"]);
-        // Not due again for a day.
+        // Not due again for an hour.
         let a = answer(&c, &view(InstallKind::Other, Asker::Console, &rt, &installed), true, NOW + RECHECK_AFTER_SECS - 1);
         assert_eq!((a["ok"].as_bool(), a["due"].as_bool(), a["kind"].as_str()), (Some(true), Some(false), Some("other")));
         assert_eq!(answer(&c, &view(InstallKind::Other, Asker::Console, &rt, &installed), true, NOW + RECHECK_AFTER_SECS)["due"], true);
