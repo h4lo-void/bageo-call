@@ -62,6 +62,8 @@ pub struct Words {
     /// `{count}` = how many calls.
     pub n_repeat_title: String,
     pub n_repeat_body: String,
+    /// The program stopped in the middle of a call.
+    pub n_interrupted: String,
     // Post-call summary lines
     pub s_caller: String,
     pub s_matter: String,
@@ -486,15 +488,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "7a1e13a411f5526702256a1514893ba24246b5b355362e8bb6044cbfabe6f33e", 245),
-        ("zh-TW", "f1b7997009d6a570de6cfb8ebdb2f9dc1223a7693b4590e7230384ffbdb29545", 245),
-        ("zh-CN", "70fad61c52a40c75acc588507e733f59cea95ee36641dd84c170e9b91cddd1aa", 245),
-        ("ja", "b3ea8723d49985019ee61a23f50cce864890ab15c586f7de9ce3684c9315992e", 245),
-        ("ko", "603e0e8538c4eec9d0870a5b28b25210b62cbfcaa4b0ffc502a3bc931318d7ee", 245),
-        ("es", "7e95b4e5136ce30f7b7383a29a9ba64687b5996c64a8861184e013ce0b7bcb42", 245),
-        ("fr", "70aae1d7e6e1198625054bf7da0b0156b6209efcc909604c91712b949a53d426", 245),
-        ("de", "fcf0e3352c319531f52ca3ae4629494c5290dcba01695567e4b6a2d7a2b6a27e", 245),
-        ("pt", "1a153e40b6cc4a824c52e20141d6ee40eaca437ef30927e39875868a1bace7a1", 245),
+        ("en", "26a76df7666b2331f65316103f69500d8b032212a32025e0a54f467174ebeb56", 246),
+        ("zh-TW", "890a402e6d252877d839364ce9b6ef56aee848e8408e9dc2ff7d387eefd4f170", 246),
+        ("zh-CN", "60ba178e5502b9ab7e888cb61c522e7dbff6d0af9b128555a882c9c7eae2401b", 246),
+        ("ja", "0d2e0f52d08403f017d472b06632d95381b741b126dca84cee93bb640eec27a7", 246),
+        ("ko", "91ca6a7a1502963b1c53fc1ae844a8d939be47515ca2560cdfd12ba0c2a40e3f", 246),
+        ("es", "bf1f10946d62ae433ce375016745943b670e3c9c6ffa9fa9ec6e336fdf3628a0", 246),
+        ("fr", "33b786cb57fbe411b6b06be08d3d067f46f62415e28f9b194223a63517020232", 246),
+        ("de", "292a13b01426b31b0940532fcb9fd765065d092970f816e50791563d0085b3cd", 246),
+        ("pt", "17820231504703591142cab96d9a17caf327982ef56e8fe75acf5c49c07abf43", 246),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

@@ -29,6 +29,7 @@
     "n_test_body": "알림 설정이 완료되었습니다.",
     "n_repeat_title": "같은 번호에서 연속 전화",
     "n_repeat_body": "{number}에서 1분 안에 {count}통이 더 왔습니다. 알림을 합쳤습니다.",
+    "n_interrupted": "통화 1건이 중단되었습니다",
     "s_caller": "상대",
     "s_matter": "용건",
     "s_reply": "AI 답변",

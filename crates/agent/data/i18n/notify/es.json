@@ -29,6 +29,7 @@
     "n_test_body": "Las notificaciones ya funcionan.",
     "n_repeat_title": "Llamadas repetidas de un mismo número",
     "n_repeat_body": "{number} llamó {count} veces más en 1 minuto. Aviso combinado.",
+    "n_interrupted": "Se ha cortado una llamada",
     "s_caller": "Quién",
     "s_matter": "Asunto",
     "s_reply": "La IA dijo",

@@ -29,6 +29,7 @@
     "n_test_body": "通知設定成功。",
     "n_repeat_title": "同一號碼連續來電",
     "n_repeat_body": "{number} 1 分鐘內又打 {count} 通，已合併通知。",
+    "n_interrupted": "有一通電話被中斷",
     "s_caller": "對方",
     "s_matter": "事情",
     "s_reply": "AI 回覆",

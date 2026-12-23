@@ -29,6 +29,7 @@
     "n_test_body": "Notifications are set up.",
     "n_repeat_title": "Repeated calls from one number",
     "n_repeat_body": "{number} called {count} more times in 1 minute, so the notices were combined.",
+    "n_interrupted": "A call was cut off",
     "s_caller": "Caller",
     "s_matter": "About",
     "s_reply": "AI said",

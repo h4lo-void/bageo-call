@@ -27,6 +27,7 @@
   "n_test_body": {"where": "text of the test notification sent from the settings page", "who": "the owner", "placeholders": []},
   "n_repeat_title": {"where": "title of the notification that bundles repeated calls from one number", "who": "the owner", "placeholders": []},
   "n_repeat_body": {"where": "text of the notification that bundles repeated calls from one number", "who": "the owner", "placeholders": ["{number}", "{count}"]},
+  "n_interrupted": {"where": "title of the notification, and the call record's summary, for a call cut off because Bageo stopped", "who": "the owner", "placeholders": []},
   "s_caller": {"where": "line label in the post-call summary (also named in the summary model prompt)", "who": "the owner", "placeholders": []},
   "s_matter": {"where": "line label in the post-call summary (also named in the summary model prompt)", "who": "the owner", "placeholders": []},
   "s_reply": {"where": "line label in the post-call summary (also named in the summary model prompt)", "who": "the owner", "placeholders": []},

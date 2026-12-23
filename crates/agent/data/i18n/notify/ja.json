@@ -29,6 +29,7 @@
     "n_test_body": "通知の設定ができました。",
     "n_repeat_title": "同じ番号から連続着信",
     "n_repeat_body": "{number} から1分以内にさらに{count}件。通知はまとめました。",
+    "n_interrupted": "通話が 1 件中断されました",
     "s_caller": "相手",
     "s_matter": "用件",
     "s_reply": "AI の返答",
