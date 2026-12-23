@@ -95,6 +95,13 @@ class CalendarOpsTest {
             events[id] = events.getValue(id).copy(startMs = startMs + shiftMs, endMs = endMs + shiftMs)
         }
 
+        /** The provider takes no new description. */
+        var failDescribe = false
+
+        override fun describe(id: Long, description: String) {
+            if (!failDescribe) events[id] = events.getValue(id).copy(description = description)
+        }
+
         override fun delete(id: Long) {
             if (!failDelete) events[id] = events.getValue(id).copy(deleted = true)
         }
@@ -374,6 +381,50 @@ class CalendarOpsTest {
         assertTrue(done.ok)
         assertEquals(done, ops.run(cancel))
         assertEquals("gone", ops.run(cancel.copy(id = "c2")).error)
+    }
+
+    @Test
+    fun describeChangesOnlyTheDescriptionOfItsOwnEvent() {
+        book()
+        val written = store.events.getValue(41)
+        val describe = CalRequest.Describe("d1", "tag-1", "dev:41", "Test caller\nPeople: 4")
+        val done = ops.run(describe)
+        assertTrue(done.ok)
+        assertEquals("dev:41", done.eventId)
+        val described = written.copy(description = "Test caller\nPeople: 4\nBageo ref: tag-1")
+        assertEquals(described, store.events.getValue(41))
+        // Its mark stays, so it can still be moved, found and cancelled.
+        assertTrue(hasMark("", store.events.getValue(41).description, "tag-1"))
+        // Moved by the owner meanwhile: still its own, and the time is left alone.
+        store.events[41] = described.copy(startMs = described.startMs + 60_000L, endMs = described.endMs + 60_000L)
+        assertTrue(ops.run(describe.copy(id = "d2", description = "Test caller")).ok)
+        assertEquals(described.startMs + 60_000L, store.events.getValue(41).startMs)
+        assertEquals(0, store.updates)
+        // Not kept to be sent again: another one says it all.
+        assertEquals(listOf("r1"), ops.replies().map { it.id })
+    }
+
+    @Test
+    fun describeIsRefusedForAnythingElseAndReadBack() {
+        book()
+        val describe = CalRequest.Describe("d1", "tag-1", "dev:41", "Test caller\nPeople: 4")
+        assertEquals("changed", ops.run(describe.copy(tag = "tag-2")).error)
+        assertEquals("gone", ops.run(describe.copy(eventId = "dev:99")).error)
+        assertEquals("bad_request", ops.run(describe.copy(eventId = "41")).error)
+        assertEquals("bad_request", ops.run(describe.copy(tag = "a%b")).error)
+        val marked = store.events.getValue(41)
+        // Not marked by Bageo any more: left alone.
+        store.events[41] = marked.copy(appUri = "", description = "Test")
+        assertEquals("changed", ops.run(describe).error)
+        assertEquals("Test", store.events.getValue(41).description)
+        store.events[41] = marked
+        store.granted = CalAccess(unlocked = true, read = true, write = false)
+        assertEquals("read_only", ops.run(describe).error)
+        store.granted = CalAccess(unlocked = true, read = true, write = true)
+        store.failDescribe = true
+        assertEquals("unverified", ops.run(describe).error)
+        store.events[41] = marked.copy(deleted = true)
+        assertEquals("gone", ops.run(describe).error)
     }
 
     @Test

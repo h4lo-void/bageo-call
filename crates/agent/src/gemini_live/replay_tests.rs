@@ -7618,6 +7618,43 @@ async fn replay_calendar_end_call_is_put_off_once() {
     }
 }
 
+/// The owner wants to know things, and the caller says goodbye instead: booked,
+/// the first end_call ends the call, and no note comes of what was not answered.
+#[tokio::test]
+async fn replay_calendar_end_call_never_waits_for_what_was_asked() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let w = crate::appointments::calendar_calls::world("rw").await;
+    let mut rt = crate::appointments::calendar_calls::settings("direct");
+    rt.appointment_ask = vec!["name".into(), "phone".into(), "people".into()];
+    let mut s = asked_back(&start);
+    s.extend([said_yes(&start), Step::Await("toolResponse", 2), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+    s.push(Step::Await("realtimeInput.activityEnd", 3));
+    s.extend([Step::Send(model_audio(200)), Step::Send(tool_call("e1", crate::end_call::NAME, json!({ "reason": "matter_done" }))), Step::Send(turn_complete())]);
+    let fake = Fake::start(vec![s]).await;
+    let session = w.call_with(&rt, "0912000001").await;
+    let book = session.book.clone();
+    let call = Call::start(Opts { persona: true, appointments: Some(session), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(crate::end_call::MIN_TALK).await;
+    answer_after(&call, 800).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+    answer_after(&call, 1_200).await;
+    let (r, force) = call.end_within(Duration::from_secs(25)).await;
+    report("calendar_asked_and_bye", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert_eq!(answer_of(&fake, 0)["response"]["ask_next"].as_array().map(Vec::len), Some(1));
+    let booked = answer_of(&fake, 1);
+    assert_eq!((booked["response"]["status"].as_str(), booked["response"]["ask_next"].as_array().map(Vec::len)), (Some("booked"), Some(2)), "{booked}");
+    assert_eq!(answer_of(&fake, 2)["response"]["status"], "ending");
+    assert!(fake.of(0, "clientContent").iter().all(|v| !cc_text(v).contains("is kept for the caller but not booked")));
+    let a = book.outcome().unwrap();
+    assert!(a.status == crate::appointments::BOOKED && a.details.is_empty(), "{a:?}");
+}
+
 /// The caller speaks up right after the write: it stands, and the AI is told in
 /// the next pause so it can say so.
 #[tokio::test]

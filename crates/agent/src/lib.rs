@@ -9625,6 +9625,7 @@ fn ai_talk_tg_summary_now(
             Some(book) if !(stalled || judged || ai_failed || ai_silent) => book.check_wish(&caller_words(&live_transcript)).await,
             _ => None,
         };
+        let told = appointment_book.as_ref().filter(|_| !(stalled || judged || ai_failed || ai_silent)).and_then(|b| b.told());
         // The web record (summary + full dialogue) is kept even with notifications off.
         let notify_on = notify_configured(&eff);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
@@ -9740,6 +9741,7 @@ fn ai_talk_tg_summary_now(
             };
             let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
             let input = summary::add_booking_results(&input, &booking_results);
+            let input = summary::add_caller_details(&input, told.as_deref());
             // Every model reads the call as this: the summary, a summary
             // written again later and a calendar suggestion. An errand's
             // errand brief keeps the owner's private values out of it.
@@ -10044,7 +10046,9 @@ fn ai_talk_tg_summary_now(
             if let Some(sub) = call_record.sim_sub_id {
                 control.remember_task_sim(&task.id, &serial, sub).await;
             }
-            if let Some(c) = &spoken_contact {
+            // Another number they left with the appointment is only for the owner to see.
+            let left = |c: &str| task.appointment.as_ref().is_some_and(|a| appointments::is_left_number(a, c));
+            if let Some(c) = spoken_contact.as_ref().filter(|c| !left(&c.contact)) {
                 let patch = TaskPatch {
                     reply_contact: Some(Some(c.contact.clone())),
                     ..Default::default()
@@ -10685,6 +10689,31 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// The other number a caller left goes to the summary and to the owner's
+    /// page, and never becomes the one the task is answered on.
+    #[tokio::test]
+    async fn what_the_caller_left_reaches_the_summary_and_no_call_back() {
+        use crate::appointments::calendar_calls::{agree_with, on, settings, world};
+        for ticked in [true, false] {
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+            let (state, root) = state_with(&w, &url);
+            let mut rt = settings("hold");
+            if ticked {
+                rt.appointment_ask = vec!["phone".into(), "people".into()];
+            }
+            let s = w.call_with(&rt, "0912000001").await;
+            agree_with(&s, &on(2, 10), json!({ "details": { "phone": "0933000222", "people": "4" } })).await;
+            summed_up(&state, &s, "接聽：請問大概幾位？\n對方：四位，請打另一支 0933000222\n", &[]).await;
+            let sent = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+            assert_eq!(sent.contains("【對方留的資料】"), ticked, "{sent}");
+            let task = w.store.list(0).await.remove(0);
+            assert_eq!(task.appointment.as_ref().unwrap().details.len(), if ticked { 2 } else { 0 });
+            assert_eq!(task.reply_contact.as_deref(), Some(if ticked { "+886912000001" } else { "0933000222" }));
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     /// Without the calendar the model is sent what it always was.
     #[tokio::test]
     async fn without_the_calendar_the_summary_is_asked_nothing_more() {
@@ -10752,7 +10781,8 @@ async fn settle_late_wish(state: &AppState, p: &summary_retry::Pending, text: &s
     if let Some(sub) = call.sim_sub_id {
         state.control.remember_task_sim(&task.id, &call.serial, sub).await;
     }
-    let Some(contact) = call.reply_contact.filter(|c| !c.trim().is_empty()) else {
+    let left = |c: &str| task.appointment.as_ref().is_some_and(|a| appointments::is_left_number(a, c));
+    let Some(contact) = call.reply_contact.filter(|c| !c.trim().is_empty() && !left(c)) else {
         return Some(task);
     };
     match state.task_store.patch(&task.id, TaskPatch { reply_contact: Some(Some(contact)), ..Default::default() }).await {

@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 /// How long `busy` and `status` wait for the phone.
 pub const QUERY_WAIT: Duration = Duration::from_secs(3);
-/// How long `book`, `move` and `cancel` wait for the phone.
+/// How long `book`, `move`, `cancel` and `describe` wait for the phone.
 pub const WRITE_WAIT: Duration = Duration::from_secs(5);
 /// A `busy` answer from a phone whose clock is further off than this is not used.
 const CLOCK_SKEW_MAX_MINUTES: i64 = 10;
@@ -156,7 +156,8 @@ pub struct MoveRequest {
     pub force: bool,
 }
 
-/// One event of ours, as we last wrote it: what `cancel` removes and `status` asks about.
+/// One event of ours, as we last wrote it: what `cancel` removes, `status` asks
+/// about and `describe` gives another description.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRef {
     pub tag: String,
@@ -187,6 +188,9 @@ pub enum Op {
     Book,
     Move,
     Cancel,
+    /// Another description for an event of ours; nothing else of it changes.
+    /// Apps from before it answer `bad_request`.
+    Describe,
     Status,
 }
 
@@ -197,6 +201,7 @@ impl Op {
             Self::Book => "book",
             Self::Move => "move",
             Self::Cancel => "cancel",
+            Self::Describe => "describe",
             Self::Status => "status",
         }
     }
@@ -204,7 +209,7 @@ impl Op {
     pub fn wait(self) -> Duration {
         match self {
             Self::Busy | Self::Status => QUERY_WAIT,
-            Self::Book | Self::Move | Self::Cancel => WRITE_WAIT,
+            Self::Book | Self::Move | Self::Cancel | Self::Describe => WRITE_WAIT,
         }
     }
 }
@@ -234,6 +239,7 @@ pub trait CalendarPort {
     fn book(&self, serial: &str, req: &BookRequest) -> impl Future<Output = Result<Written, CalendarError>> + Send;
     fn move_event(&self, serial: &str, req: &MoveRequest) -> impl Future<Output = Result<Written, CalendarError>> + Send;
     fn cancel(&self, serial: &str, event: &EventRef) -> impl Future<Output = Result<(), CalendarError>> + Send;
+    fn describe(&self, serial: &str, event: &EventRef, description: &str) -> impl Future<Output = Result<(), CalendarError>> + Send;
     /// One answer for each of `events`, in their order.
     fn status(
         &self,
@@ -316,6 +322,13 @@ pub fn cancel_request(e: &EventRef) -> Result<Value, CalendarError> {
     ))
 }
 
+pub fn describe_request(e: &EventRef, description: &str) -> Result<Value, CalendarError> {
+    if !event_ok(e) {
+        return Err(CalendarError::BadRequest);
+    }
+    Ok(request(Op::Describe, json!({ "tag": e.tag, "event_id": e.event_id, "description": description })))
+}
+
 pub fn status_request(events: &[EventRef]) -> Result<Value, CalendarError> {
     if events.is_empty() || events.len() > STATUS_MAX || !events.iter().all(event_ok) {
         return Err(CalendarError::BadRequest);
@@ -333,6 +346,7 @@ pub enum Reply {
     Busy(Busy),
     Written(Written),
     Cancelled,
+    Described,
     Status(Vec<EventStatus>),
 }
 
@@ -382,6 +396,7 @@ fn ok_reply(op: Op, msg: &Value) -> Option<Reply> {
             Reply::Written(Written { event_id, now, zone })
         }
         Op::Cancel => Reply::Cancelled,
+        Op::Describe => Reply::Described,
         Op::Status => {
             let list = msg.get("items")?.as_array()?;
             if list.len() > STATUS_MAX {
@@ -599,6 +614,13 @@ mod tests {
         assert_eq!(status_request(&[]), Err(CalendarError::BadRequest));
         let old = EventRef { event_id: "google-id".into(), ..event() };
         assert_eq!(cancel_request(&old), Err(CalendarError::BadRequest));
+        assert_eq!(describe_request(&old, "Test"), Err(CalendarError::BadRequest));
+        assert_eq!(
+            describe_request(&event(), "Test").unwrap(),
+            json!({"type": "calendar_request", "op": "describe", "tag": "tag-1", "event_id": "dev:41", "description": "Test"}),
+            "no time goes along: none can change"
+        );
+        assert_eq!(parse_reply(Op::Describe, &json!({"ok": true, "event_id": "dev:41"})), Ok(Ok(Reply::Described)));
         assert!(book_request(&book()).unwrap().get("reminder_minutes").is_none(), "none asked, nothing sent");
         assert_eq!(book_request(&BookRequest { reminder_minutes: 30, ..book() }).unwrap()["reminder_minutes"], 30);
         let back = BookRequest { span: sp("2030-01-08T11:00", "2030-01-08T11:00"), ..book() };

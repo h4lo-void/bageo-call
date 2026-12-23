@@ -675,7 +675,7 @@ impl ControlRegistry {
             let count = match reply {
                 Reply::Busy(b) => b.busy.len(),
                 Reply::Status(items) => items.len(),
-                Reply::Written(_) | Reply::Cancelled => 1,
+                Reply::Written(_) | Reply::Cancelled | Reply::Described => 1,
             };
             info!(op = op.as_str(), id, count, ms = started.elapsed().as_millis() as u64, "calendar_result");
         })
@@ -1566,6 +1566,11 @@ impl CalendarPort for ControlRegistry {
         let request = phone_calendar::cancel_request(event)?;
         let write = Some((event.tag.clone(), Some(event.event_id.clone()), event.span));
         self.calendar_call(serial, Op::Cancel, request, write).await.map(|_| ())
+    }
+
+    async fn describe(&self, serial: &str, event: &EventRef, description: &str) -> Result<(), CalendarError> {
+        let request = phone_calendar::describe_request(event, description)?;
+        self.calendar_call(serial, Op::Describe, request, None).await.map(|_| ())
     }
 
     async fn status(&self, serial: &str, events: &[EventRef]) -> Result<Vec<EventStatus>, CalendarError> {
