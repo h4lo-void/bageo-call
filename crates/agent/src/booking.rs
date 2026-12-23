@@ -914,17 +914,22 @@ const DAYS: [&[&str]; 7] = [
     &["sunday", "domingo", "dimanche", "sonntag"],
 ];
 
-/// `word` is in `text` and no part of a longer number.
-fn has_number(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
+/// Where `word` is in `text` and no part of a longer number.
+fn numbers<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(word).map(|(at, _)| at).filter(move |at| {
+        let before = text[..*at].chars().next_back();
         !before.is_some_and(|c| {
-            c.is_ascii_digit()
-                || matches!(c, '十' | '열')
+            (c.is_ascii_digit() && word.starts_with(|w: char| w.is_ascii_digit()))
+                || (matches!(c, '十' | '열') && !word.starts_with(['星', '礼', '周', '点']))
                 || (word.starts_with('十') && matches!(c, '二' | '三'))
                 || (word == "一点" && matches!(c, '早' | '晚' | '快' | '慢' | '多' | '少' | '有'))
         })
     })
+}
+
+/// `word` is in `text` and no part of a longer number.
+fn has_number(text: &str, word: &str) -> bool {
+    numbers(text, word).next().is_some()
 }
 
 /// The hour of `at` is in the words, said as a time of day.
@@ -980,13 +985,189 @@ fn names_day(spaced: &str, compact: &str, at: NaiveDateTime) -> (bool, bool) {
         glued.extend(["星期天".into(), "礼拜天".into()]);
     }
     let weekday = glued.iter().any(|w| compact.contains(w)) || DAYS[d].iter().any(|w| spaced.contains(&format!(" {w}")));
-    let n = at.day() as usize;
+    (weekday, names_date(spaced, compact, at.day() as usize))
+}
+
+fn date_zh(n: usize) -> String {
     let tens = ["", "十", "二十", "三十"][n / 10];
-    let zh = if n <= 10 { NUMBERS_ZH[n].to_string() } else { format!("{tens}{}", NUMBERS_ZH[n % 10]) };
+    if n <= 10 { NUMBERS_ZH[n].to_string() } else { format!("{tens}{}", NUMBERS_ZH[n % 10]) }
+}
+
+/// The day `n` of a month is in the words.
+fn names_date(spaced: &str, compact: &str, n: usize) -> bool {
+    let zh = date_zh(n);
     let glued = ["号", "日", "일", "th", "st", "nd", "rd"].map(|end| format!("{n}{end}"));
-    let of_month = glued.iter().chain(&[format!("{zh}号"), format!("{zh}日")]).any(|w| has_number(compact, w))
-        || ["el", "le", "dia"].iter().any(|w| spaced.contains(&format!(" {w} {n} ")));
-    (weekday, of_month)
+    glued.iter().chain(&[format!("{zh}号"), format!("{zh}日")]).any(|w| has_number(compact, w))
+        || ["el", "le", "dia"].iter().any(|w| spaced.contains(&format!(" {w} {n} ")))
+}
+
+/// Parts of the day in the core languages, folded: the ones written onto the
+/// time, and words of their own.
+const PARTS_GLUED: &[(Period, &[&str])] = &[
+    (Period::Morning, &["早上", "上午", "清晨", "一早", "午前", "朝", "오전", "아침"]),
+    (Period::Afternoon, &["下午", "中午", "午后", "昼", "正午", "오후", "점심", "낮"]),
+    (Period::Evening, &["晚上", "傍晚", "夜", "夕方", "晩", "晚", "저녁", "밤", "오후"]),
+];
+const PARTS: &[(Period, &[&str])] = &[
+    (Period::Morning, &["morning", "am", "a", "m", "manana", "matin", "matinee", "vormittag", "vormittags", "morgens", "fruh", "manha"]),
+    (Period::Afternoon, &["afternoon", "pm", "p", "m", "tarde", "midi", "apres", "nachmittag", "nachmittags", "mittag", "mittags", "noon", "mediodia"]),
+    (Period::Evening, &["evening", "night", "tonight", "pm", "p", "m", "tarde", "noche", "soir", "soiree", "abend", "abends", "noite"]),
+];
+const CLOCK_WORDS: &[&str] = &["o", "clock", "oclock", "uhr", "h", "hrs", "heure", "heures", "hora", "horas", "sharp", "punto", "punkt", "pile", "ponto"];
+
+/// Hours and minutes written as digits ("10:30").
+fn clock_times(text: &str) -> Vec<(u32, u32)> {
+    let number = |s: &str| s.parse::<u32>().ok();
+    text.match_indices([':', '：'])
+        .filter_map(|(i, colon)| {
+            let before: String = text[..i].chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+            let after: String = text[i + colon.len()..].chars().take_while(char::is_ascii_digit).collect();
+            Some((number(&before)?, number(&after)?)).filter(|(h, m)| *h < 24 && *m < 60)
+        })
+        .collect()
+}
+
+/// The words name both the day and the hour of `at`: each of them may be that
+/// of another time told, the two together are not.
+pub fn names_day_and_hour(text: &str, at: NaiveDateTime) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    let (weekday, of_month) = names_day(&spaced, &compact, at);
+    (weekday || of_month) && names_hour(text, &spaced, &compact, at)
+}
+
+/// The hour as it is said before 點, 時 and 시, folded.
+fn hours_glued(at: NaiveDateTime) -> Vec<(String, &'static [&'static str])> {
+    let h = at.hour() as usize;
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+    let mut out: Vec<(String, &[&str])> = vec![(h.to_string(), &["点", "时", "시", " 시"]), (NUMBERS_ZH[h12].into(), &["点", "时"]), (HOURS_KO[h12].into(), &["시", " 시"])];
+    if h12 != h {
+        out.push((h12.to_string(), &["点", "时", "시", " 시"]));
+    }
+    if h12 == 2 {
+        out.push(("两".into(), &["点"]));
+    }
+    out
+}
+
+const HALF_GLUED: &[&str] = &["半", " 반", "반", "30分", "三十分", " 30분", "30분", "30", "三十"];
+
+/// The hour of `at`, which is a full one, is said with a half after it.
+fn says_half_past(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
+    let (h, h12) = (at.hour() as usize, if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 });
+    let next = HOURS_DE[h12 % 12 + 1];
+    let glued = hours_glued(at).into_iter().flat_map(|(n, ends)| ends.iter().flat_map(move |e| HALF_GLUED.iter().map({
+        let n = n.clone();
+        move |half| format!("{n}{e}{half}")
+    })));
+    let words = [
+        format!("{} thirty", HOURS_EN[h12]), format!("half past {}", HOURS_EN[h12]), format!("half {}", HOURS_EN[h12]), format!("{} y media", HOURS_ES[h12]),
+        format!("{} e meia", HOURS_PT[h12]), format!("{} heures et demie", HOURS_FR[h12]), format!("{} uhr dreissig", HOURS_DE[h12]), format!("halb {next}"),
+    ];
+    let digits = [h, h12].into_iter().flat_map(|h| [format!("{h}h30"), format!("{h} h 30"), format!("{h} heures 30"), format!("{h} uhr 30"), format!("{h} y media"), format!("{h} e meia")]);
+    glued.into_iter().any(|w| has_number(compact, &w)) || words.into_iter().chain(digits).any(|w| spaced.contains(&format!(" {w} ")))
+}
+
+/// The hour of `at` is said with a part of the day it is not in ("ten at night").
+fn says_other_part(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
+    let h12 = if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 };
+    let fits = |parts: &[(Period, &[&str])], word: &str| parts.iter().any(|(p, list)| list.contains(&word) && p.fits(at.hour()));
+    let glued = PARTS_GLUED.iter().flat_map(|(_, list)| list.iter()).filter(|w| w.chars().count() > 1 && !fits(PARTS_GLUED, **w));
+    let hours: Vec<String> = hours_glued(at).into_iter().flat_map(|(n, ends)| ends.iter().map(move |e| format!("{n}{e}"))).collect();
+    if glued.into_iter().any(|part| hours.iter().any(|h| compact.contains(&format!("{part}{h}")))) {
+        return true;
+    }
+    let late = ["pm", "p m", "at night", "in the evening", "de la noche", "du soir", "abends", "da noite"];
+    let other: &[&str] = if at.hour() < 12 { &late } else { &["am", "a m", "in the morning", "du matin", "morgens"] };
+    let said = [at.hour().to_string(), h12.to_string(), HOURS_EN[h12].into(), HOURS_ES[h12].into(), HOURS_PT[h12].into(), format!("{} heures", HOURS_FR[h12]), format!("{h12} heures"), format!("{h12} uhr")];
+    other.iter().any(|part| said.iter().any(|h| spaced.contains(&format!(" {h} {part} "))) || compact.contains(&format!("{h12}{part}")))
+}
+
+/// The words name a weekday, a day of the month or an hour, and it is not that
+/// of `at`: whatever else they say, they are not (only) about `at`.
+pub fn speaks_of_another(text: &str, at: NaiveDateTime) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    let (weekday, of_month) = names_day(&spaced, &compact, at);
+    if !weekday && (1..7).any(|d| names_day(&spaced, &compact, at + Duration::days(d)).0) {
+        return true;
+    }
+    if !of_month && (1..=31).any(|n| n != at.day() as usize && names_date(&spaced, &compact, n)) {
+        return true;
+    }
+    let clock = clock_times(text);
+    if !clock.is_empty() {
+        return !clock.iter().any(|(h, m)| h % 12 == at.hour() % 12 && *m == at.minute());
+    }
+    if names_hour(text, &spaced, &compact, at) {
+        return (at.minute() == 0 && says_half_past(&spaced, &compact, at)) || says_other_part(&spaced, &compact, at);
+    }
+    (1..12).any(|h| names_hour(text, &spaced, &compact, at + Duration::hours(h)))
+}
+
+/// Folded text in a script without spaces, or Korean, with a space where it
+/// names the weekday, the date, the hour or the part of the day of `at`.
+pub fn cut_time(folded: &str, at: NaiveDateTime) -> String {
+    let d = at.weekday().num_days_from_monday() as usize;
+    let nth = |s: &str| s.chars().nth(d).unwrap_or_default();
+    let mut words: Vec<String> = vec![
+        format!("星期{}", nth(DAYS_ZH)), format!("礼拜{}", nth(DAYS_ZH)), format!("周{}", nth(DAYS_ZH)), format!("{}曜日", nth(DAYS_JA)), format!("{}曜", nth(DAYS_JA)),
+        format!("{}요일", nth(DAYS_KO)),
+    ];
+    if d == 6 {
+        words.extend(["星期天".into(), "礼拜天".into()]);
+    }
+    for n in [at.day().to_string(), date_zh(at.day() as usize)] {
+        for month in [String::new(), format!("{}月", at.month()), format!("{}月", NUMBERS_ZH[at.month() as usize]), format!("{}월 ", at.month()), format!("{}월", at.month())] {
+            words.extend(["号", "日", "일"].map(|end| format!("{month}{n}{end}")));
+        }
+    }
+    let after: &[&str] = match at.minute() {
+        0 => &["", "整", "钟", " 정각"],
+        30 => HALF_GLUED,
+        _ => &[],
+    };
+    for (n, ends) in hours_glued(at) {
+        words.extend(ends.iter().flat_map(|e| after.iter().map(move |a| (e, a))).map(|(e, a)| format!("{n}{e}{a}")));
+        words.push(format!("{n}:{:02}", at.minute()));
+        words.push(format!("{n} {:02}", at.minute()));
+    }
+    words.extend(PARTS_GLUED.iter().filter(|(p, _)| p.fits(at.hour())).flat_map(|(_, list)| list.iter().map(|w| w.to_string())));
+    words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    words.iter().fold(folded.to_string(), |mut text, word| {
+        loop {
+            let found = numbers(&text, word).next();
+            let Some(i) = found else {
+                return text;
+            };
+            text.replace_range(i..i + word.len(), " ");
+        }
+    })
+}
+
+/// The hour of `at` in English, on a clock of twelve.
+pub fn hour_word(at: NaiveDateTime) -> &'static str {
+    HOURS_EN[if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 }]
+}
+
+/// A word of a folded text in a script with spaces that says when `at` is: its
+/// weekday, its hour, its date, its part of the day.
+pub fn is_time_word(word: &str, at: NaiveDateTime) -> bool {
+    let (h, h12) = (at.hour(), if at.hour() % 12 == 0 { 12 } else { at.hour() % 12 });
+    let n = h12 as usize;
+    let digits = word.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let end = &word[digits.len()..];
+    let hour = |s: &str| s == h.to_string() || s == h12.to_string();
+    let half = at.minute() == 30;
+    let weekday = DAYS[at.weekday().num_days_from_monday() as usize].iter().flat_map(|d| d.split(' ')).any(|d| word.strip_prefix(d).is_some_and(|rest| matches!(rest, "" | "s")));
+    let part = |w: &str| PARTS.iter().any(|(p, list)| list.contains(&w) && p.fits(at.hour()));
+    weekday
+        || (hour(digits) && (matches!(end, "" | "h" | "uhr") || part(end)))
+        || (digits == at.day().to_string() && matches!(end, "" | "th" | "st" | "nd" | "rd" | "er" | "o"))
+        || (end.is_empty() && !digits.is_empty() && digits == format!("{:02}", at.minute()))
+        || [HOURS_EN, HOURS_ES, HOURS_PT, HOURS_FR, HOURS_DE].iter().any(|list| list[n] == word)
+        || (half && matches!(word, "half" | "past" | "thirty" | "media" | "demie" | "meia" | "et" | "e" | "y" | "halb"))
+        || (half && word == HOURS_DE[n % 12 + 1])
+        || CLOCK_WORDS.contains(&word)
+        || part(word)
 }
 
 /// The caller's words name the day or the hour of `at`, the appointment they

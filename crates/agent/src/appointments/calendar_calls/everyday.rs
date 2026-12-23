@@ -55,7 +55,7 @@ impl Talked {
 
     /// The AI says something, and the caller this after it.
     fn says(&mut self, text: &str) {
-        exchange(&self.s);
+        turn(&self.s);
         let talk = self.s.book.book().talk;
         self.s.book.heard(text, &talk);
         self.said.push(text.to_string());
@@ -435,7 +435,7 @@ async fn a_move_out_of_the_hours_waits_for_the_owner() {
     let mut rt = everyday("direct");
     rt.appointment_caller_changes = true;
     let s = w.call_with(&rt, CALLER).await;
-    exchange(&s);
+    turn(&s);
     let talk = s.book.book().talk;
     s.book.heard("我禮拜一的預約想改到禮拜二晚上七點", &talk);
     let v = s.run_tool(&call_of(MANAGE, json!({ "action": "reschedule", "new_start": evening }))).await;
@@ -607,7 +607,7 @@ async fn a_shop_still_names_its_hours_and_other_times() {
     let v = c.checks(json!({ "start": at })).await;
     assert!(v["free"] == false && v["reason"] == "outside_hours" && !v["alternatives"].as_array().unwrap().is_empty() && v["hours"].is_array(), "{v}");
     assert_eq!(c.sets(&at, YES()).await["error"], "not_available");
-    assert!(c.s.book.outcomes().is_empty() && !c.s.listens());
+    assert!(c.s.book.outcomes().is_empty() && c.s.listens());
 }
 
 /// "Great, Monday at noon then, see you, bye", and the line is gone before

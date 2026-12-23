@@ -7322,7 +7322,13 @@ fn asked_back(start: &str) -> Vec<Step> {
     s.push(Step::Send(model_audio(400)));
     s.push(Step::Send(turn_complete()));
     s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(heard_yes());
     s
+}
+
+/// What the caller answered, as the service heard it.
+fn heard_yes() -> Step {
+    Step::Send(json!({ "serverContent": { "inputTranscription": { "text": "Yes, please." } } }))
 }
 
 /// The caller answers once `ms` of the AI's voice in all have come.
@@ -7511,6 +7517,7 @@ async fn replay_calendar_books_in_one_call_only_after_the_callers_answer() {
         if answered {
             s.push(Step::Send(turn_complete()));
             s.push(Step::Await("realtimeInput.activityEnd", 2));
+            s.push(heard_yes());
         }
         s.extend([said_yes(&start), Step::Await("toolResponse", 2), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
         let fake = Fake::start(vec![s]).await;
@@ -7905,6 +7912,7 @@ async fn replay_change_a_new_time_set_like_any_other_moves_it() {
             Step::Send(model_audio(400)),
             Step::Send(turn_complete()),
             Step::Await("realtimeInput.activityEnd", 2),
+            heard_yes(),
             said_yes(&new),
             Step::Await("toolResponse", 2),
             Step::Send(model_audio(400)),

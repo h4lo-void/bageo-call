@@ -2250,7 +2250,7 @@ struct Book {
     /// The time last told free on its own that nothing was set for since; with
     /// shop mode off, every time asked about that nothing was set for.
     left_open: Vec<LeftOpen>,
-    /// Shop mode is off: [`Self::words`] are kept, and count.
+    /// Shop mode is off.
     everyday: bool,
     /// [`Changes`] are followed.
     follows_changes: bool,
@@ -2262,6 +2262,9 @@ struct Book {
     /// Times the model said the caller agreed to and their words did not, and
     /// how often.
     doubted: HashMap<String, usize>,
+    /// The time their words agreed to last. Asked something else about it after
+    /// that (whether it is one more), they need not say yes again.
+    agreed: Option<String>,
     /// All the caller said, once the call is over.
     spoken: String,
     /// What the calendar was asked on the call and answered, for the summary.
@@ -2830,6 +2833,20 @@ impl Book {
         self.words.iter().filter(|t| ai.is_some_and(|ai| t.ai > ai)).map(|t| format!("{} {}", t.before, t.text).trim().to_string()).collect()
     }
 
+    /// The other times the caller was told of.
+    fn others(&self, start: &str) -> Vec<NaiveDateTime> {
+        self.put_to.keys().filter(|s| *s != start).filter_map(|s| parse_local(s)).collect()
+    }
+
+    /// A yes to `start` that their words since have taken back is none.
+    fn recheck_yes(&mut self, start: &str) {
+        let said = self.since(start);
+        let said: Vec<&str> = said.iter().map(String::as_str).collect();
+        if parse_local(start).is_none_or(|at| crate::agreed::takes_back(&said, at, &self.others(start))) {
+            self.agreed = self.agreed.take().filter(|a| a != start);
+        }
+    }
+
     /// The caller's words agree to `start`: they name it, or it is the one they
     /// were asked about last and they say yes.
     fn agreed_to(&self, start: &str) -> bool {
@@ -2838,9 +2855,14 @@ impl Book {
         };
         let turn = self.put_to.get(start).copied().unwrap_or_default();
         let only = !self.put_to.iter().any(|(other, t)| other != start && *t >= turn);
-        let others: Vec<NaiveDateTime> = self.put_to.keys().filter(|s| *s != start).filter_map(|s| parse_local(s)).collect();
+        let others = self.others(start);
         let said = self.since(start);
         crate::agreed::agrees(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, &others, only)
+    }
+
+    /// They were asked about `start` often enough: the owner clears it up.
+    fn let_be(&self, start: &str) -> bool {
+        self.doubted.get(start).is_some_and(|n| *n > DOUBTS_MAX)
     }
 
     /// `s` only waits for a yes, and the caller has spoken since they were asked.
@@ -3238,6 +3260,7 @@ impl CallAppointments {
     /// that is an answer.
     fn asked(&self, start: &str, talk: &Talk) {
         let mut b = self.book();
+        b.recheck_yes(start);
         b.asked.insert(start.to_string(), talk.ai);
         b.put_to.insert(start.to_string(), put_in(talk, true));
     }
@@ -3247,13 +3270,10 @@ impl CallAppointments {
         self.book().asked.get(start).is_some_and(|ai| talk.answered_since(*ai))
     }
 
-    /// The model says that the caller agreed to `start`. With shop mode off
-    /// their own words have to say so too ([`crate::agreed`]): the ones that
-    /// answer the AI may still be on their way, so they are waited for a moment.
+    /// The model says that the caller agreed to `start`. Their own words have to
+    /// say so too ([`crate::agreed`]): the ones that answer the AI may still be
+    /// on their way, so they are waited for a moment.
     async fn agreed(&self, start: &str, talk: &Talk) -> bool {
-        if !self.book().everyday {
-            return self.answered(start, talk);
-        }
         if !self.answered(start, talk) {
             return false;
         }
@@ -3262,8 +3282,11 @@ impl CallAppointments {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut b = self.book();
-        let agreed = b.agreed_to(start);
-        if !agreed {
+        b.recheck_yes(start);
+        let agreed = b.agreed_to(start) || b.agreed.as_deref() == Some(start);
+        if agreed {
+            b.agreed = Some(start.to_string());
+        } else {
             *b.doubted.entry(start.to_string()).or_default() += 1;
             info!("appointment start={start} said to be agreed to, but the caller's words do not say so");
         }
@@ -3292,7 +3315,7 @@ impl CallAppointments {
         if b.discarded {
             return None;
         }
-        b.slots.iter().find(|s| b.left_open(s) && !s.reminded[what as usize]).map(|s| s.appt.start.clone())
+        b.slots.iter().find(|s| b.left_open(s) && !b.let_be(&s.appt.start) && !s.reminded[what as usize]).map(|s| s.appt.start.clone())
     }
 
     /// The model was told of [`Self::unfinished`].
@@ -3312,7 +3335,7 @@ impl CallAppointments {
         if b.discarded {
             return None;
         }
-        let open = |a: &&Ask| !a.failed && !a.reminded[what as usize] && a.ai.is_some_and(|ai| b.talk.answered_since(ai));
+        let open = |a: &&Ask| !a.failed && !a.reminded[what as usize] && !a.to.as_ref().is_some_and(|to| b.let_be(to)) && a.ai.is_some_and(|ai| b.talk.answered_since(ai));
         b.changes.asks.iter().find(open).map(|a| OpenMatter::Change { task: a.task.clone(), start: a.start.clone(), to: a.to.clone() })
     }
 
@@ -3336,11 +3359,9 @@ impl CallAppointments {
             return;
         }
         let mut b = self.book();
-        if b.everyday {
-            b.hear(text, talk);
-            if !b.follows_changes {
-                return;
-            }
+        b.hear(text, talk);
+        if !b.follows_changes {
+            return;
         }
         let on_a_time = !b.looked.is_empty() || !b.slots.is_empty();
         b.changes.hear(text, on_a_time, talk);
@@ -3491,6 +3512,7 @@ impl CallAppointments {
         let mut b = self.book();
         self.let_go(&mut b, |a| a.start == start && !on_phone(&a.event_id));
         // Free again later, it is put to the caller anew.
+        b.agreed = b.agreed.take().filter(|a| a != start);
         b.asked.remove(start);
         b.put_to.remove(start);
         b.left_open.retain(|o| o.start != start);
@@ -4189,6 +4211,7 @@ impl CallAppointments {
         // Its event is seen to by the one who calls this.
         b.slots.retain(|s| !gone.contains(&s.appt.tag));
         // Wanted after all, it is asked about anew.
+        b.agreed = None;
         b.asked.remove(&a.start);
         b.put_to.remove(&a.start);
         b.left_open.clear();
@@ -5153,7 +5176,7 @@ impl ApptSession {
 
     /// The caller's words count for appointments ([`CallAppointments::heard`]).
     pub fn listens(&self) -> bool {
-        self.changes_bookings() || (self.everyday && self.looks_at_calendar())
+        self.looks_at_calendar()
     }
 
     /// The setup's `tools` value ([`tool_declarations`]).
@@ -6590,7 +6613,7 @@ impl ApptSession {
             answer["held"] = json!(true);
         }
         // Asked back often enough: the owner clears it up.
-        let let_be = self.book.book().doubted.get(&a.start).is_some_and(|n| *n > DOUBTS_MAX);
+        let let_be = self.book.book().let_be(&a.start);
         let waits_yes = held && !let_be && self.book.waits_yes(&a.tag);
         let earlier = self.book.start_of(&a.replaces);
         let mut tell = match &earlier {
@@ -7113,7 +7136,7 @@ impl ApptSession {
         let gone = dropped.load(Ordering::SeqCst);
         let asked = self.book.answered(&to, talk);
         let mut answered = (sure && asked) || self.book.book().changes.answered(id, Some(&to), talk);
-        if self.everyday && yes && answered {
+        if yes && answered {
             answered = self.book.agreed(&to, talk).await;
         }
         if gone {
@@ -7269,6 +7292,9 @@ impl ApptSession {
         } else {
             self.book.asked(&p.start, &p.talk);
         }
+        // Asked back often enough: the owner clears it up.
+        let let_be = self.book.book().let_be(&p.start);
+        let waits_yes = waits_yes && !let_be;
         if waits_yes {
             self.book.ask_change(prior, Some(&p.start), Some(p.talk.ai), false);
         }
@@ -7284,7 +7310,7 @@ impl ApptSession {
         if held {
             answer["held"] = json!(true);
         }
-        if !p.confirmed {
+        if !p.confirmed && !let_be {
             answer["ask_first"] = json!(true);
             tell = format!("{tell} {}", EN_APPOINTMENTS_CAL_CHANGE_ASK_BACK.fill(&[("when", &say_stamp(&prior.appt.start, lang)), ("example", &read_back_example(lang, p.span.start))]));
         }
@@ -17691,6 +17717,7 @@ pub(crate) mod calendar_calls {
     use crate::phone_calendar::fake_phone::{now_stamp, FakePhone};
     use std::sync::Mutex as StdMutex;
 
+    mod agree;
     mod dates;
     mod everyday;
 
@@ -17931,11 +17958,29 @@ pub(crate) mod calendar_calls {
         s.run_tool(&call_of(PROPOSE, args)).await
     }
 
-    /// The AI says something, and the caller after it.
-    fn exchange(s: &ApptSession) {
+    /// The AI says something, and it is the caller's turn after it.
+    fn turn(s: &ApptSession) {
         let mut b = s.book.book();
         let t = b.talk;
         b.talk = Talk { ai: t.ai + 1, ai_at_caller: t.ai + 1, caller: t.caller + 1, ..t };
+    }
+
+    /// The AI says something, and the caller "yes" after it.
+    fn exchange(s: &ApptSession) {
+        exchange_saying(s, "好");
+    }
+
+    /// The AI says something, and the caller `text` after it.
+    fn exchange_saying(s: &ApptSession, text: &str) {
+        turn(s);
+        let mut b = s.book.book();
+        let talk = b.talk;
+        b.hear(text, &talk);
+    }
+
+    /// How a caller names `start`: its weekday and hour.
+    fn named(start: &str) -> String {
+        say_stamp(start, Lang::ZhTw)
     }
 
     const YES: fn() -> Value = || json!({ "confirmed_by_caller": true });
@@ -20404,7 +20449,7 @@ pub(crate) mod calendar_calls {
         let s = w.call("direct").await;
         let v = check(&s, json!({ "date": on(2, 0)[..10], "period": "morning" })).await;
         let open = starts(&v["openings"]);
-        exchange(&s);
+        exchange_saying(&s, &named(&open[1]));
         assert_eq!(propose(&s, &open[1], YES()).await["status"], "booked", "free_direct_ko");
         assert_eq!(w.events(), vec![open[1].clone()]);
 
@@ -20414,7 +20459,7 @@ pub(crate) mod calendar_calls {
             let s = w.call(accept).await;
             let v = check(&s, json!({ "start": on(2, 10) })).await;
             assert!(v["free"] == false && starts(&v["alternatives"]).contains(&on(2, 9)), "{v}");
-            exchange(&s);
+            exchange_saying(&s, &named(&on(2, 9)));
             let v = propose(&s, &on(2, 9), YES()).await;
             assert!(v["status"] == status && v.get("ask_first").is_none(), "full_change_ja: {v}");
         }
@@ -20430,7 +20475,7 @@ pub(crate) mod calendar_calls {
         }
         let v = propose(&s, &on(2, 14).replace("14:00", "14:45"), YES()).await;
         assert!(v["error"] == "not_available" && starts(&v["alternatives"]).contains(&on(3, 14)), "{v}");
-        exchange(&s);
+        exchange_saying(&s, &named(&on(3, 14)));
         assert_eq!(propose(&s, &on(3, 14), YES()).await["status"], "booked", "change2_vi");
 
         for (i, (talked, listed)) in [(false, true), (true, false)].into_iter().enumerate() {
@@ -21324,7 +21369,7 @@ pub(crate) mod calendar_calls {
             let yes = json!({ "date": day(&on(2, 10)), "time": hour(&on(2, 10)), "confirmed_by_caller": true });
             let s = w.call_again("direct").await;
             // Said to be confirmed right after the wish: nobody has asked.
-            exchange(&s);
+            turn(&s);
             s.book.heard("我要取消禮拜一十點的", &talk_of(&s));
             assert_eq!(manage(&s, "cancel", yes.clone()).await["status"], "confirm_first");
             assert_eq!(manage(&s, "cancel", yes.clone()).await["status"], "confirm_first", "still nobody has answered");
@@ -21334,7 +21379,7 @@ pub(crate) mod calendar_calls {
 
             w.had("direct", &on(3, 10), "Alex").await;
             let s = w.call_again("direct").await;
-            exchange(&s);
+            turn(&s);
             s.book.heard("I need to cancel my appointment", &talk_of(&s));
             exchange(&s);
             let v = manage(&s, "cancel", json!({ "date": day(&on(3, 10)), "time": "10:00", "name": "alex", "confirmed_by_caller": true })).await;
@@ -22313,7 +22358,7 @@ pub(crate) mod calendar_calls {
 
         /// The AI speaks, then the caller says `text`.
         fn says(s: &ApptSession, text: &str) {
-            exchange(s);
+            turn(s);
             s.book.heard(text, &talk_of(s));
         }
 
@@ -22368,7 +22413,8 @@ pub(crate) mod calendar_calls {
                     }
                     let v = check(&s, json!({ "start": on(2, 15) })).await;
                     assert!(v["free"] == false && starts(&v["alternatives"]).contains(&new), "{name}: {v}");
-                    says(&s, takes);
+                    // Two o'clock is open on three days: they say which.
+                    says(&s, &format!("{takes}, {}", say_stamp(&new, Lang::parse(lang))));
                     if lang == "zh-TW" {
                         assert_eq!(check(&s, json!({ "start": new })).await["free"], true);
                         says(&s, "好");
@@ -22465,7 +22511,7 @@ pub(crate) mod calendar_calls {
             let w = world("rw").await;
             let s = w.call_again("direct").await;
             let open = starts(&check(&s, json!({ "date": day(&old) })).await["openings"]).remove(1);
-            exchange(&s);
+            exchange_saying(&s, &named(&open));
             assert_eq!(propose(&s, &open, YES()).await["status"], "booked");
             assert_eq!(over(&w, &s, &unclear()).await.0, vec![open]);
         }
