@@ -131,7 +131,7 @@ fn ahead_here() -> i32 {
 /// nor the store knows its zone.
 async fn older(w: &World, start: &str) -> String {
     let mut t = w.after("direct", start).await;
-    w.store.delete_by_call_ids(&HashSet::from([t.call_id.clone()])).await;
+    w.store.forget(&t.id).await;
     let a = t.appointment.as_mut().unwrap();
     a.zone.clear();
     a.utc_offset = None;

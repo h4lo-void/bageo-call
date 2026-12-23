@@ -166,6 +166,15 @@ impl TaskStore {
         Self::new_in(root, None)
     }
 
+    /// Take one task out, as if it had never been here.
+    #[cfg(test)]
+    pub(crate) async fn forget(&self, id: &str) {
+        let mut idx = self.index.lock().await;
+        if let Some(at) = idx.tasks.iter().position(|t| t.id == id) {
+            self.desk.forget(&idx.tasks.remove(at));
+        }
+    }
+
     /// `home`: the owner's country ([`crate::phone_region::home_region`]), how a
     /// caller's number without a country code reads when no SIM is known.
     pub fn new_in(root: PathBuf, home: Option<String>) -> Arc<Self> {

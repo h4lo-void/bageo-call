@@ -418,6 +418,15 @@ impl ClosingMachine {
         self.late_ai = None;
     }
 
+    /// The AI's answer to the caller's closing words asks them something: the
+    /// call goes on, whatever those words were.
+    pub fn ai_asked(&mut self) {
+        self.late_ai = None;
+        self.caller_closed = false;
+        self.caller_final = false;
+        self.go(ClosingState::Talking, "ai_asked");
+    }
+
     fn judge_ai(&mut self, said: &str, ends_on_closing: bool, late: bool) -> ClosingEvent {
         let closed = ends_on_closing || classify(said).is_some();
         match (closed, self.state) {
@@ -1096,6 +1105,12 @@ fn classify_with(text: &str, extra: &ExtraWords) -> Option<Hit> {
             if kind == Kind::Farewell && lang == "he" && he_unsure_see_you(before, &t[before.len()..]) {
                 return None;
             }
+            if kind == Kind::Farewell && lang == "en" && t[before.len()..].trim_start().starts_with("see y") && crate::locale::wants_to_see(before) {
+                return None;
+            }
+            if kind == Kind::Farewell && t[before.len()..].trim_start() == "baba" && !baba_said_as_bye(text, before) {
+                return None;
+            }
             // 「我們在拜拜」「你不要瞎掰」: 拜拜／掰 as other words are no goodbye.
             if kind == Kind::Farewell {
                 let word = &t[before.len()..];
@@ -1121,6 +1136,15 @@ fn classify_with(text: &str, extra: &ExtraWords) -> Option<Hit> {
 fn he_unsure_see_you(before: &str, word: &str) -> bool {
     word.trim_start().starts_with("נתראה")
         && ["אם", "האם", "לא", "מתי", "איפה", "אולי"].iter().any(|p| ends_with_phrase(before.trim_end(), p).is_some())
+}
+
+/// The Austrian goodbye "Baba" is a word children say and a name too ("Mein Sohn
+/// sagt immer Baba."): a goodbye alone, after a pause ("Okay, baba"), or after
+/// thanks or another closing. `text` as it was said, `before` normalized.
+fn baba_said_as_bye(text: &str, before: &str) -> bool {
+    let lower = text.to_lowercase();
+    let paused = lower.rfind("baba").is_some_and(|i| lower[..i].trim_end().ends_with([',', '.', '!', '?', ';', '-', '–', '—', '…']));
+    before.is_empty() || paused || cue_before(before)
 }
 
 fn id_time_after_bye(t: &str) -> Option<&str> {

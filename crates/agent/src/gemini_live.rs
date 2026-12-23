@@ -812,6 +812,7 @@ mod model;
 pub(crate) mod tools;
 mod lang_plan;
 mod carrier;
+mod scam_ask;
 mod stall;
 use key_ring::{KeyRing, KeyTrouble, Tried};
 use kick::{callback_kick_client_content, send_kick, status_retry_kick_client_content};
@@ -860,8 +861,10 @@ pub(crate) use stall::{
 };
 #[cfg(test)]
 pub(crate) use stall::dialogue_is_sales;
+use scam_ask::{hard_alone, office_names_one, said_hard};
 use stall::{
-    everyday_for_keywords, hits_point_to_sales, ordinary_call, sales_look_open, scenario_look_due, stall_engages, stall_score_add,
+    everyday_for_keywords, hits_point_to_sales, ordinary_call, sales_look_open, scenario_look_due, score_engages, stall_engages,
+    stall_score_add,
 };
 #[cfg(test)]
 use stall::{has_keyword, stall_keyword_weight};
@@ -1867,7 +1870,9 @@ const OLD_CALLER_WRAPS_UP_PARTICLES: &str = "喔哦囉啦呢吧耶齁欸啊喇�
 /// The caller's latest words end the call: a goodbye or a wrap-up phrase at the
 /// very end of what they said (「…謝謝您，好，拜拜。」「好，那就先這樣囉」
 /// 「那也不打擾您了」). Only the end counts — 「先這樣算的話一個月多少？」,
-/// 「就這樣子處理」 and questions (「那就這樣嗎？」) are not farewells.
+/// 「就這樣子處理」 and questions (「那就這樣嗎？」) are not farewells. Nor is a word
+/// that only starts like one (「約個時間再見面」「我想先掛號」, "by EMS"), or the
+/// courtesy at the end of a request (「我想查包裹，麻煩你了」「我想訂位，唔該」).
 pub(crate) fn caller_wraps_up(text: &str) -> bool {
     if crate::locale::caller_wraps_up(text) {
         return true;
@@ -1876,41 +1881,93 @@ pub(crate) fn caller_wraps_up(text: &str) -> bool {
     if tw.trim_end().ends_with(|c: char| c == '？' || c == '?') {
         return false;
     }
-    let t: String = tw.chars().filter(|c| c.is_alphanumeric()).collect();
+    let t = letters_of(&tw);
     let mut t = t.trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
     if t.ends_with('嗎') {
         return false;
     }
+    // Said with nothing asked before it (「那就麻煩你了」), a goodbye of its own.
+    if ["麻煩你了", "麻煩您了"].iter().any(|m| {
+        t.strip_suffix(m).is_some_and(|b| b.is_empty() || ["就", "那", "好", "好的", "再", "都", "嗯", "真的", "ok"].iter().any(|l| b.ends_with(l)))
+    }) {
+        return true;
+    }
     // Thanks after the closing do not count (「好的，那就先這樣，謝謝您」); thanks
     // alone leave nothing to match.
     loop {
-        let bare = crate::locale::strip_trailing_thanks(t).trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
+        let bare = crate::locale::strip_trailing_thanks(t);
+        // Nor does the courtesy after it (「好，那就這樣，麻煩你了」「冇嘢喇，唔該」).
+        let bare = ["麻煩你了", "麻煩您了", "唔該"].iter().find_map(|m| bare.strip_suffix(m)).unwrap_or(bare);
+        let bare = bare.trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
         if bare.len() == t.len() {
             break;
         }
         t = bare;
     }
-    // Marker near the end: at most `slack` characters may follow it, and not a
-    // goodbye said to someone else (「跟阿嬤說掰掰」).
-    let near_end = |m: &str, slack: usize| {
-        t.rfind(m)
-            .is_some_and(|i| t[i + m.len()..].chars().count() <= slack && !bye_to_someone_else(&t[..i]))
+    // Marker near the end: at most `slack` characters may follow it (`goes_on`:
+    // not these, they make it another word), and not a goodbye said to someone
+    // else (「跟阿嬤說掰掰」).
+    let near_end = |m: &str, slack: usize, goes_on: &dyn Fn(&str) -> bool| {
+        t.rfind(m).is_some_and(|i| {
+            let after = &t[i + m.len()..];
+            after.chars().count() <= slack && !goes_on(after) && !bye_to_someone_else(&t[..i])
+        })
     };
+    let starts = |after: &str, list: &str| after.chars().next().is_some_and(|c| list.contains(c));
     // 「掰／拜拜」 count only said as a goodbye (「我們在拜拜」「你不要瞎掰」 are not),
     // and not to someone else (「跟阿嬤說掰掰」).
     if zh_bye_said_to_us(text) {
         return true;
     }
     [
-        "再見", "bye", "先這樣", "就這樣", "沒事了", "沒別的事", "不打擾", "先掛",
+        "沒事了", "沒別的事", "不打擾",
         "結束電話", "再聯絡", "再聯繫", "改天聊", "先不聊", "再跟你聯絡", "再跟您聯絡", "再跟你聯繫",
-        "再跟您聯繫", "改天再聊", "下次再聊", "下次聊", "麻煩你了", "麻煩您了",
-        // Cantonese (a +852 caller): 唔該晒、先咁啦、冇嘢喇.
-        "唔該", "先咁", "冇嘢",
+        "再跟您聯繫", "改天再聊", "下次再聊", "下次聊",
+        // Cantonese (a +852 caller): 唔該晒、冇嘢喇. 「唔該」 alone is "please".
+        "唔該晒", "唔該曬", "唔該哂", "冇嘢",
     ]
     .iter()
-    .any(|m| near_end(m, 2))
-        || ["祝您", "祝你"].iter().any(|m| near_end(m, 7))
+    .any(|m| near_end(m, 2, &|_| false))
+        // 再見面、再見到他、再見過.
+        || near_end("再見", 2, &|after| starts(after, "面到過一個他她"))
+        || near_end("bye", 2, &|after| after.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        // 「那就這樣處理」「先這樣做」: how to do it, not the end.
+        || ["先這樣", "就這樣", "先咁"].iter().any(|m| {
+            near_end(m, 2, &|after| starts(after.trim_start_matches(['子', '樣']), "處做辦弄安決定訂約寫講說用改走算操進繼填放寄給交"))
+        })
+        // 先掛號、先掛急診.
+        || near_end("先掛", 2, &|after| !after.is_empty() && !["了", "斷", "電話", "掉", "唷", "咯", "嘍", "呀"].contains(&after))
+        // 「祝您生活愉快」, not 「我打來是要祝你生日快樂」.
+        || ["祝您", "祝你"].iter().any(|m| {
+            near_end(m, 7, &|after| {
+                after.contains("生日")
+                    || !["順", "愉快", "平安", "健康", "美好", "開心", "好運", "一切", "週末", "周末", "假期", "成功", "幸福", "早日"]
+                        .iter()
+                        .any(|w| after.contains(w))
+            })
+        })
+}
+
+/// Between two words in ASCII letters, in [`letters_of`].
+const WORD_GAP: char = '\u{1}';
+
+/// The letters of `text` run together, words in ASCII letters kept apart
+/// ([`WORD_GAP`]): "by EMS" holds no "bye".
+fn letters_of(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut apart = false;
+    for c in text.chars() {
+        if !c.is_alphanumeric() {
+            apart = true;
+            continue;
+        }
+        if apart && c.is_ascii() && out.chars().next_back().is_some_and(|p| p.is_ascii()) {
+            out.push(WORD_GAP);
+        }
+        out.push(c);
+        apart = false;
+    }
+    out
 }
 
 /// A Chinese 「拜拜／掰掰／掰」 ends `text` as a goodbye ([`crate::closing::zh_bye_ends`]),
@@ -1940,9 +1997,9 @@ fn zh_bye_in(text: &str) -> bool {
 /// 「對對對，我說掰掰」 is a goodbye.
 /// `before`: the caller's words up to the goodbye, letters only.
 fn bye_to_someone_else(before: &str) -> bool {
-    let mut b = before.trim_end_matches(|c: char| c == '掰' || c == '拜');
+    let mut b = before.trim_end_matches(['掰', '拜', WORD_GAP]);
     while let Some(rest) = b.strip_suffix("bye") {
-        b = rest;
+        b = rest.trim_end_matches(WORD_GAP);
     }
     let Some(b) = b.strip_suffix('說').or_else(|| b.strip_suffix('講')) else {
         return false;
@@ -2490,13 +2547,24 @@ fn caller_lines(dialogue: &str) -> String {
 
 /// Words only scammers say were heard in this call: among the keyword hits, as
 /// they came in (`heard_hard`), or anywhere in the caller's side of `transcript`.
+/// Naming the ATM or a code is not one of them ([`scam_ask`]).
+#[cfg(test)]
 fn hard_words_said(hits: &[String], heard_hard: bool, transcript: &Option<Arc<std::sync::Mutex<String>>>) -> bool {
-    hits.iter().any(|h| crate::scam_db::is_hard(h))
-        || heard_hard
-        || transcript
-            .as_ref()
-            .and_then(|b| b.lock().ok().map(|g| caller_said_scam_words(&g)))
-            .unwrap_or(false)
+    hard_words_since(hits, heard_hard, transcript, 0)
+}
+
+/// [`hard_words_said`] in what came after the first `from` bytes of the
+/// transcript (a caller let go: [`StallReview::released_at`]), or an office
+/// naming one of the everyday words there ([`office_names_one`]).
+fn hard_words_since(hits: &[String], heard_hard: bool, transcript: &Option<Arc<std::sync::Mutex<String>>>, from: usize) -> bool {
+    if heard_hard || hits.iter().any(|h| hard_alone(h)) {
+        return true;
+    }
+    let said = transcript
+        .as_ref()
+        .and_then(|b| b.lock().ok().and_then(|g| g.get(from..).map(|t| caller_lines(&merge_dialogue_fragments(t)))))
+        .unwrap_or_default();
+    said_hard(&said) || office_names_one(&said)
 }
 
 /// The model's words so far end on a farewell (「…好，掰掰。」「再見喔」) — the
@@ -2769,10 +2837,14 @@ fn persona_resume_in(lang: crate::locale::Lang) -> String {
 ///   the caller go back to an ordinary call ([`StallVerdictStep::Release`]). A
 ///   check that does not answer can be retried on the next turn. New caller
 ///   details can also prompt another look, within [`CONFIRM_MAX`].
-/// - Words only scammers say anywhere in the caller's side of the call: stalling is
-///   kept, or starts again when a caller who was let go says them; an unsure
-///   "normal" is looked at once more. A sure "normal" still holds in a call that
-///   was never stalled (a bank or a relative warning about codes).
+/// - Words only scammers say anywhere in the caller's side of the call: it takes
+///   two sure "normal" answers in a row to let them go
+///   ([`CONFIRM_SURE_NORMALS`]), stalling starts again when a caller who was let go
+///   says them, and an unsure "normal" is looked at once more. A sure "normal"
+///   still holds in a call that was never stalled (a bank or a relative warning
+///   about codes).
+/// - An everyday word alone (the ATM, a code, a gift card: [`scam_ask`]) asks for
+///   a look and backs its "scam", but never stalls a caller without one.
 const STALL_REVIEW_MAX: u32 = 3;
 const STALL_REVIEW_STEP: u32 = 2;
 /// The keywords trip mid-sentence: the first look may see half the
@@ -2794,8 +2866,12 @@ const CONTENT_TURN_UNITS: usize = 4;
 const CONFIRM_AFTER_TURNS: u32 = 2;
 /// …or after one, when they have said this much since stalling started.
 const CONFIRM_EARLY_UNITS: usize = 12;
-/// Regular checks per call. A caller asking about the AI gets a separate look.
+/// Regular checks per call, and one more when the last one was the first sure
+/// "normal" of the two it takes. A caller asking about the AI gets a separate look.
 const CONFIRM_MAX: u32 = 2;
+/// Sure "normal" answers in a row that let a caller go who said words only
+/// scammers say.
+const CONFIRM_SURE_NORMALS: u32 = 2;
 /// Looks asked again in a call because an everyday call's looks kept failing
 /// (Gemini down): one per caller turn, then no more until more keywords come.
 const EVERYDAY_RETRY_MAX: u32 = 3;
@@ -2836,8 +2912,10 @@ impl EngageWhy {
 struct StallFacts {
     /// The keyword score crossed the line ([`stall_engages`]).
     flagged: bool,
-    /// A keyword only scammers say was heard ([`crate::scam_db::is_hard`]).
+    /// Words only scammers say were heard ([`hard_words_since`]).
     hard_hit: bool,
+    /// The keywords crossed the line only for an everyday word (the ATM, a code).
+    everyday_only: bool,
     /// A saved contact or a number the owner marked safe.
     protected: bool,
     /// The owner marked the number scam / sales (not an earlier automatic verdict).
@@ -2939,6 +3017,12 @@ struct StallReview {
     confirms: u32,
     /// The last check did not answer: ask again after the caller's next turn.
     confirm_again: bool,
+    /// Checks in a row that said a sure "normal" although the caller said words
+    /// only scammers say (see [`CONFIRM_SURE_NORMALS`]).
+    sure_normals: u32,
+    /// The transcript's length when the caller was last let go: words only
+    /// scammers say count from there on.
+    released_at: usize,
     /// The check asked because the caller asked whether it is an AI
     /// ([`StallReview::should_ask_confirm_for_identity`]).
     identity_confirm: bool,
@@ -2973,7 +3057,8 @@ enum StallVerdictStep {
     /// Stalling, and the check says a sure "normal": back to an ordinary call.
     Release,
     /// Stalling, and the check says a sure "normal", but the caller said words only
-    /// scammers say somewhere in the call: it stays a stall, for those words.
+    /// scammers say somewhere in the call: it stays a stall until the next check
+    /// says so too.
     KeepForHardWords,
 }
 
@@ -3081,6 +3166,25 @@ impl StallReview {
     fn note_engaged(&mut self, units: usize) {
         self.stall_turns = 0;
         self.units_at_engage = units;
+        self.sure_normals = 0;
+    }
+
+    /// The caller was let go at `score`, the transcript `at` bytes long: only
+    /// what they say from now on can stall them again.
+    fn note_released(&mut self, score: u32, at: usize) {
+        self.released_at = at;
+        self.normal_at = Some(score);
+        self.everyday_normal = false;
+        self.keyword_rule = false;
+        self.fails_in_row = 0;
+        self.hard_unsure = 0;
+        self.kw_spent = 0;
+        self.sure_normals = 0;
+    }
+
+    /// Regular checks this call may have.
+    fn confirm_cap(&self) -> u32 {
+        CONFIRM_MAX + u32::from(self.sure_normals > 0)
     }
 
     /// Unmistakable scam-only words (`hard: true`) from a caller who is not a
@@ -3099,7 +3203,7 @@ impl StallReview {
     /// turn that adds to the conversation, or retry an unanswered look.
     fn should_ask_confirm(&mut self, units: usize, new_detail: bool) -> bool {
         self.stall_turns += 1;
-        if self.pending || self.no_key || self.why != EngageWhy::Review || self.confirms >= CONFIRM_MAX {
+        if self.pending || self.no_key || self.confirms >= self.confirm_cap() {
             return false;
         }
         let (since, fresh) = if self.confirms == 0 {
@@ -3124,9 +3228,9 @@ impl StallReview {
     /// wrongly gets one more check whether to be let go (a sure "normal" brings
     /// back the normal prompt), whether or not the stalling call admits it
     /// (answering as the owner with `persona_stay_owner` on it does not).
-    /// Once a call, and only when the review judged it.
+    /// Once a call.
     fn should_ask_confirm_for_identity(&mut self, asks: bool) -> bool {
-        if !asks || self.identity_confirm || self.pending || self.no_key || self.why != EngageWhy::Review {
+        if !asks || self.identity_confirm || self.pending || self.no_key {
             return false;
         }
         self.identity_confirm = true;
@@ -3179,19 +3283,27 @@ impl StallReview {
         if origin == LookOrigin::Confirm {
             // No answer (too slow, a server error): asked again after the
             // caller's next turn, or a caller judged wrongly is kept to the end.
-            if review.verdict == Verdict::Unavailable && self.confirms < CONFIRM_MAX {
+            if review.verdict == Verdict::Unavailable && self.confirms < self.confirm_cap() {
                 self.confirm_again = true;
                 return StallVerdictStep::AfterTurn;
             }
-            // Stalling already: only a sure "normal" changes anything, and not
-            // after words only scammers say (a spoofed number asking for a code
-            // can sound ordinary to the look).
+            // Stalling already: only a sure "normal" changes anything, and after
+            // words only scammers say (a spoofed number asking for a code can
+            // sound ordinary to the look) only the second one in a row, the
+            // caller having said more in between.
             if review.verdict != Verdict::Normal || review.confidence != Confidence::High {
+                if review.verdict != Verdict::Unavailable {
+                    self.sure_normals = 0;
+                }
                 return StallVerdictStep::Carry;
             }
             if facts.hard_hit {
-                self.why = EngageWhy::HardWords;
-                return StallVerdictStep::KeepForHardWords;
+                self.sure_normals += 1;
+                if self.sure_normals < CONFIRM_SURE_NORMALS {
+                    self.why = EngageWhy::HardWords;
+                    self.confirm_again = true;
+                    return StallVerdictStep::KeepForHardWords;
+                }
             }
             self.confirm_again = false;
             return StallVerdictStep::Release;
@@ -3210,8 +3322,8 @@ impl StallReview {
             }
             if review.no_key || self.fails_in_row >= STALL_REVIEW_FAIL_MAX {
                 let facts = facts.for_keywords();
-                if facts.ordinary.is_some() && !review.no_key {
-                    // An everyday call: the keywords alone do not stall it, and
+                if (facts.ordinary.is_some() || facts.everyday_only) && !review.no_key {
+                    // An everyday call or word: the keywords alone do not stall it, and
                     // the call is not left to them for good either (a pitch or
                     // Gemini back later still counts). Look again after the
                     // caller's next turn, at most EVERYDAY_RETRY_MAX times;
@@ -3228,7 +3340,7 @@ impl StallReview {
                 }
                 self.keyword_rule = true;
                 self.no_key |= review.no_key;
-                if facts.keywords_back() {
+                if facts.keywords_back() && !facts.everyday_only {
                     self.why = EngageWhy::KeywordRule;
                     return StallVerdictStep::Engage;
                 }
@@ -3309,7 +3421,7 @@ impl StallReview {
                     // Still only who they are: a keyword-flagged call is a scam, as
                     // without the review; an unflagged or everyday one is let be.
                     let keywords = origin == LookOrigin::Keywords || facts.flagged;
-                    if keywords && facts.ordinary.is_none() {
+                    if keywords && facts.ordinary.is_none() && !facts.everyday_only {
                         return StallVerdictStep::Engage;
                     }
                     if keywords {
@@ -6865,6 +6977,12 @@ pub async fn run_session(
     let mut post_arm_at: Option<tokio::time::Instant> = None;
     // Persona: the caller's latest words end the call (bye / wrap-up), see caller_wraps_up.
     let mut caller_end_signal = false;
+    // Their goodbye came in after the AI's last words, with no turn of theirs heard
+    // in between (a short 「掰」「沒事了」): it answers those words, a question among
+    // them too. Not when it is the transcript, come late, of what the AI answered:
+    // it had none of their words then (`ai_had_their_words`).
+    let mut bye_answers_reply = false;
+    let mut ai_had_their_words = false;
     // Persona: Talking → PreClosing → Closing → Hangup, judged from each transcript
     // piece in memory (crate::closing); logs closing_state.
     let mut closing_sm = crate::closing::ClosingMachine::new(closing_lang_opened);
@@ -7433,10 +7551,8 @@ pub async fn run_session(
                         *j = Some(judged.clone());
                     }
                     repeat_guard.clear();
-                    // No appointments with a sales / scam caller.
-                    if let Some(a) = &appt {
-                        a.book.discard();
-                    }
+                    // What was agreed so far stays until the session ends: a caller let
+                    // go again keeps it. Nothing new is agreed meanwhile.
                     // The normal call's wrap-up may have gone out while the call was being
                     // looked at: stalling has its own cap, and with the flag left set its
                     // quiet-line and keep nudges never went and the call ran to the hard cut.
@@ -7530,6 +7646,15 @@ pub async fn run_session(
             if let Some(c) = stall.as_ref() {
                 stall_on = false;
                 stall_engine = None;
+                // What they said before was looked at: only new words count.
+                stall_hits.retain(|h| !hard_alone(h));
+                caller_hard_heard = false;
+                in_tx_window.clear();
+                let said = transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| g.len())).unwrap_or(0);
+                stall_review.note_released(stall_score, said);
+                if let Some(a) = &appt {
+                    a.book.set_reviewed_normal(true);
+                }
                 if let Ok(mut j) = c.judgement.lock() {
                     if let Some(j) = j.as_mut() {
                         j.released = true;
@@ -8390,8 +8515,28 @@ pub async fn run_session(
             );
         } else if fire_wav
             && persona
+            && errand.is_none()
             && !wrap_up_sent
-            // The caller saying bye is leaving — hang up whatever the AI said.
+            && (bye_from_caller || caller_end_signal)
+            && !bye_answers_reply
+            && audio_chunks_out > chunks_at_last_caller_eou
+            && crate::end_call::ends_on_question(&ai_reply_text)
+        {
+            // The words of its question came in only after its turn had ended
+            // (on_turn_complete reads them when they are in time).
+            goodbye_pending = false;
+            bye_from_caller = false;
+            caller_end_signal = false;
+            output_goodbye_at = None;
+            end_reason = SessionEndReason::WsClosed;
+            in_tx_window.clear();
+            closing_sm.ai_asked();
+            info!("Persona closing withdrawn (the AI's answer to it asks something) serial={serial} — wait for the caller's answer");
+        } else if fire_wav
+            && persona
+            && !wrap_up_sent
+            // The caller saying bye is leaving — hang up, unless the AI asked
+            // them something (above).
             && !bye_from_caller
             && !caller_end_signal
             // No STT for the AI's turn yet: trust the closing that armed this.
@@ -9560,10 +9705,11 @@ pub async fn run_session(
                                             }));
                                             continue;
                                         }
-                                        let Some(a) = appt.clone() else {
+                                        // No appointments with a sales / scam caller.
+                                        let Some(a) = appt.clone().filter(|_| !stall_on) else {
                                             // No functions were declared: answer so it does not wait.
                                             warn!(
-                                                "Gemini Live toolCall without appointments serial={serial} name={}",
+                                                "Gemini Live toolCall without appointments serial={serial} name={} stall={stall_on}",
                                                 call.name
                                             );
                                             let msg = crate::appointments::tool_response(
@@ -10313,8 +10459,9 @@ pub async fn run_session(
                                             s = Said(s)
                                         );
                                     }
-                                    if crate::scam_db::has_hard_hit(&in_tx_window) {
-                                        caller_hard_heard = true;
+                                    let hard_now = said_hard(&in_tx_window);
+                                    caller_hard_heard |= hard_now;
+                                    if hard_now || crate::scam_db::has_hard_hit(&in_tx_window) {
                                         if own_matter {
                                             own_matter = false;
                                             stall_score += stall_score_add(&caller_text_all, &mut stall_hits);
@@ -10345,20 +10492,22 @@ pub async fn run_session(
                                     // decides whether the AI starts stalling.
                                     if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) {
                                         stall_score += stall_score_add(&in_tx_window, &mut stall_hits);
-                                        let flagged = stall_engages(stall_score, &stall_hits);
-                                        let hard = stall_hits.iter().any(|h| crate::scam_db::is_hard(h));
+                                        let hard = caller_hard_heard || stall_hits.iter().any(|h| hard_alone(h));
+                                        let flagged = hard || stall_engages(stall_score, &stall_hits);
                                         let protected = review_ctx().protected();
                                         // An everyday call the keywords alone would stall (or that was
-                                        // let be only for being one): is it still one?
+                                        // let be only for being one): is it still one? Only an everyday
+                                        // word heard (the ATM, a code) never stalls one alone.
                                         let everyday = if flagged && !hard && (stall_review.keyword_rule || stall_review.everyday_normal) {
-                                            everyday_for_keywords(
-                                                scenario_router.known(),
-                                                &caller_side(&transcript_out),
-                                                &stall_hits,
-                                                false,
-                                                review_ctx().owner_flagged,
-                                            )
-                                            .is_some()
+                                            !score_engages(stall_score, &stall_hits)
+                                                || everyday_for_keywords(
+                                                    scenario_router.known(),
+                                                    &caller_side(&transcript_out),
+                                                    &stall_hits,
+                                                    false,
+                                                    review_ctx().owner_flagged,
+                                                )
+                                                .is_some()
                                         } else {
                                             false
                                         };
@@ -10414,6 +10563,7 @@ pub async fn run_session(
                                     // Persona: only how the caller's latest words END counts
                                     // (bye / wrap-up); assistant (relay) mode keeps the old window match.
                                     let mut stall_retain_event = false;
+                                    let mut said_farewell = false;
                                     if appt.is_some() && !appt_block_sent && errand.is_none() && crate::appointments::time_talk(s) {
                                         appt_block_due = true;
                                     }
@@ -10449,6 +10599,7 @@ pub async fn run_session(
                                             // Not on the shop's opening (「お忙しいところ失礼いたします」).
                                             None => closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)),
                                         };
+                                        said_farewell = step.as_ref().is_some_and(|st| st.event == crate::closing::ClosingEvent::CallerFarewell);
                                         // Stalling: their pre-closing or bye is the moment for the
                                         // last bait (stall_script's retain stage); nothing hangs up.
                                         let retain_event = step.as_ref().map(|st| st.event).filter(|ev| {
@@ -10529,6 +10680,7 @@ pub async fn run_session(
                                             // Model has not closed yet: wait for its answer.
                                             bye_from_caller = true;
                                         }
+                                        bye_answers_reply = audio_chunks_out > chunks_at_last_caller_eou && (said_farewell || ai_had_their_words);
                                         goodbye_pending = true;
                                         info!(
                                             "Goodbye detected text={s} → hangup serial={serial} source=input (wait model turn / delay)",
@@ -10638,6 +10790,7 @@ pub async fn run_session(
                                         ask_cut_turn = false;
                                         closing_sm.ai_started();
                                         ai_spoke_since_caller = true;
+                                        ai_had_their_words = !caller_words_this_turn.trim().is_empty();
                                         caller_turn_text.clear();
                                         errand_soft_question = None;
                                         soft_gap_sent = false;
@@ -11339,6 +11492,7 @@ pub async fn run_session(
                                         goodbye_pending: &mut goodbye_pending,
                                         bye_from_caller: &mut bye_from_caller,
                                         caller_end_signal: &mut caller_end_signal,
+                                        bye_answers_reply,
                                         output_goodbye_at: &mut output_goodbye_at,
                                         end_reason: &mut end_reason,
                                         closing_sm: &mut closing_sm,
@@ -11741,10 +11895,12 @@ pub async fn run_session(
                 let ctx = review_ctx();
                 // Every verdict reads the whole call: words only scammers say
                 // while stalling (not scored then) are not in the hits.
-                let hard_hit = hard_words_said(&stall_hits, caller_hard_heard, &transcript_out);
+                let hard_hit = hard_words_since(&stall_hits, caller_hard_heard, &transcript_out, stall_review.released_at);
+                let flagged = stall_engages(stall_score, &stall_hits);
                 let facts = StallFacts {
-                    flagged: stall_engages(stall_score, &stall_hits),
+                    flagged,
                     hard_hit,
+                    everyday_only: flagged && !hard_hit && !score_engages(stall_score, &stall_hits),
                     protected: ctx.protected(),
                     owner_flagged: ctx.owner_flagged,
                     ordinary: ordinary_call(scenario_router.known(), &caller_side(&transcript_out), hard_hit, ctx.owner_flagged),
@@ -11778,7 +11934,7 @@ pub async fn run_session(
                             }
                         }
                         info!(
-                            "Persona stall kept serial={serial} talk_s={} — the check found an ordinary call, but the caller said words only scammers say",
+                            "Persona stall kept serial={serial} talk_s={} — the check found an ordinary call, but the caller said words only scammers say: one more check has to agree",
                             session_start.elapsed().as_secs()
                         );
                     }
@@ -12334,6 +12490,10 @@ pub async fn run_session(
     if let Some(a) = appt.as_ref().filter(|a| a.looks_at_calendar()) {
         a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
     }
+    // Still judged a sales / scam caller at the end: nothing they agreed to stands.
+    if let Some(a) = appt.as_ref().filter(|_| stall_on) {
+        a.book.discard();
+    }
     finish_session(
         exit,
         SessionFinish {
@@ -12477,6 +12637,7 @@ struct TurnCompleteCtx<'a> {
     goodbye_pending: &'a mut bool,
     bye_from_caller: &'a mut bool,
     caller_end_signal: &'a mut bool,
+    bye_answers_reply: bool,
     output_goodbye_at: &'a mut Option<tokio::time::Instant>,
     end_reason: &'a mut SessionEndReason,
     closing_sm: &'a mut crate::closing::ClosingMachine,
@@ -12733,6 +12894,25 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             info!(
                 "Persona farewells exchanged after the caller's pre-closing serial={serial} — hang up once our words have played"
             );
+        }
+        // The caller's words closed the call, and the AI's answer to them asks
+        // something (「我想先這樣訂」 → 「好的，請問您貴姓？」): their answer comes first.
+        if *ctx.goodbye_pending
+            && (*ctx.bye_from_caller || *ctx.caller_end_signal)
+            && !ctx.bye_answers_reply
+            && !ctx.wrap_up_sent
+            && !*ctx.post_arm_talk
+            && ctx.audio_chunks_out > ctx.chunks_at_last_caller_eou
+            && crate::end_call::ends_on_question(ctx.turn_out_text)
+        {
+            *ctx.goodbye_pending = false;
+            *ctx.bye_from_caller = false;
+            *ctx.caller_end_signal = false;
+            *ctx.output_goodbye_at = None;
+            *ctx.end_reason = SessionEndReason::WsClosed;
+            ctx.in_tx_window.clear();
+            ctx.closing_sm.ai_asked();
+            info!("Persona closing withdrawn (the AI's answer to it asks something) serial={serial} — wait for the caller's answer");
         }
     }
     let keep = stall_keep_at_turn_end(
@@ -14587,6 +14767,14 @@ mod review_probe_tests;
 #[cfg(test)]
 #[path = "gemini_live/call_language_tests.rs"]
 mod call_language_tests;
+
+#[cfg(test)]
+#[path = "gemini_live/caller_goodbye_tests.rs"]
+mod caller_goodbye_tests;
+
+#[cfg(test)]
+#[path = "gemini_live/scam_ask_tests.rs"]
+mod scam_ask_tests;
 
 #[cfg(test)]
 #[path = "gemini_live/words_pack.rs"]
