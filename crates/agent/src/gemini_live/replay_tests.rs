@@ -7693,7 +7693,7 @@ async fn change_call(w: &crate::appointments::calendar_calls::World) -> (Call, A
 }
 
 fn cancel_call(id: &str, yes: bool) -> Step {
-    Step::Send(tool_call(id, crate::appointments::MANAGE, json!({ "action": "cancel", "name": "Alex", "confirmed_by_caller": yes })))
+    Step::Send(tool_call(id, crate::appointments::MANAGE, json!({ "action": "cancel", "date": &crate::appointments::calendar_calls::on(2, 10)[..10], "time": "10:00", "name": "Alex", "confirmed_by_caller": yes })))
 }
 
 /// Up to the caller's answer: they want it cancelled and are asked back.

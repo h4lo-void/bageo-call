@@ -6330,6 +6330,7 @@ function boDetail(b) {
   if (b.state === "conflict") line(t("bo_err_conflict"), "bad");
   if (b.state === "expired") line(t("bo_expired_h"), "bad");
   if (b.time_unconfirmed) line(t("ap_time_unconfirmed"), "bad");
+  for (const d of Array.isArray(b.doubts) ? b.doubts : []) line(String(d), "bad");
   if (b.unheard) line(t("bo_unheard"), "bad");
   if (calendar && b.state === "not_in_calendar" && b.write_error) line(boWriteWhy(b.write_error), "bad");
   if (told) line(told.text, told.bad ? "bad" : "");

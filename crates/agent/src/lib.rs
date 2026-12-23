@@ -9866,6 +9866,8 @@ fn ai_talk_tg_summary_now(
         let late_sales = says_sales && appointment.is_some();
         // What a call judged during the call had in the calendar is said too.
         let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, stalled || judged || ai_failed);
+        // As the summary was told it stood.
+        let told_to_summary = appointment.clone();
         if late_sales {
             if let Some(a) = appointment.take() {
                 task_store.desk().stand_down(&a);
@@ -9899,7 +9901,8 @@ fn ai_talk_tg_summary_now(
         // caller told "it is cancelled" with the event still there is no "nothing".
         if !booking_results.is_empty() || wish_check.is_some() {
             let set = (!late_sales).then(|| appointments::todo_line(appointment.as_ref(), &void_failed)).flatten();
-            let todo: Vec<String> = set.into_iter().chain(prior.todo).collect();
+            let gone = appointments::taken_off(told_to_summary.as_ref(), appointment.as_ref());
+            let todo: Vec<String> = set.into_iter().chain(prior.todo).chain(gone).collect();
             let note = prior.note.filter(|_| !late_sales);
             let lang = locale::notify_lang();
             let told = |text: &str, by_model: bool| {
@@ -10649,6 +10652,97 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// The summary was told of a time that is let go, or put at another time,
+    /// by what the same summary says: the owner does not read that it is kept,
+    /// at the end of the call or when the summary comes late, and one request is
+    /// all it takes.
+    #[tokio::test]
+    async fn what_is_let_go_after_the_summary_is_not_said_to_be_kept() {
+        use crate::appointments::calendar_calls::{on, told_free_and_answered, world, PHONE};
+        use crate::summary_retry::Redo as _;
+        const SAID: &str = "接聽：喂，你好\n對方：後天下午一點有空嗎\n接聽：有空\n對方：不用了，掰\n";
+        const TOLD: &str = "對方：Alex\n事情：問後天下午一點，已替對方保留 13:00\nAI 回覆：說有空\n要處理：確認 13:00 的預約";
+        let new = on(2, 13);
+        for late in [false, true] {
+            for (wants, start, had) in [("no", String::new(), false), ("yes", on(3, 11), false), ("yes", on(2, 10), true)] {
+                let w = world("rw").await;
+                if had {
+                    w.had("direct", &on(2, 10), "Alex").await;
+                }
+                let answer = format!("{TOLD}\n{}", check_line(wants, &start));
+                let (url, asked) = summary_service(if late { vec![None, Some(answer)] } else { vec![Some(answer)] }).await;
+                let (state, root) = state_with(&w, &url);
+                let s = w.call("hold").await;
+                told_free_and_answered(&s, &new).await;
+                let (call_id, notes) = summed_up(&state, &s, SAID, &[]).await;
+                drop(s);
+                let mut summary = notes.summary;
+                if late {
+                    let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+                    let p = summary_retry::Pending {
+                        call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
+                        stand_in: summary.clone(), notify: true, callback: false, scam: false, sim_country: None,
+                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                    };
+                    let redo = SummaryRedo { state: state.clone() };
+                    let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
+                    for _ in 0..2 {
+                        redo.finish(&p, &text).await;
+                        summary = state.calls.load_notes(&call_id).await.unwrap().summary;
+                    }
+                }
+                let name = format!("late={late} {wants} {start}");
+                assert!(!w.kept().contains(&new), "{name}");
+                let todo = to_do(&summary);
+                assert!(todo.contains("先前記下的") && todo.contains("已經拿掉，沒有保留") && !todo.contains("確認 13:00"), "{name}: {summary}");
+                assert_eq!(todo.contains("預約待你確認"), wants == "yes" && !had, "{name}: {todo}");
+                assert_eq!(todo.contains("原有的預約，沒有更動"), had, "{name}: {todo}");
+                let asked = asked.lock().unwrap();
+                assert_eq!(asked.len(), if late { 2 } else { 1 }, "{name}");
+                let system = asked[0]["messages"][0]["content"].as_str().unwrap();
+                assert!(system.contains("how it stood when the caller hung up"), "{system}");
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+
+    /// The caller could not say which appointment they rang about: the "to do"
+    /// says so and names the ones there are, now and when the summary comes late.
+    #[tokio::test]
+    async fn a_caller_who_cannot_say_which_is_in_the_to_do() {
+        use crate::appointments::calendar_calls::{asked_without_the_day, on, world, PHONE};
+        use crate::summary_retry::Redo as _;
+        const SAID: &str = "接聽：喂，你好\n對方：我是 Alex，想取消預約，忘了是哪一天\n接聽：好，我會轉達\n";
+        const TOLD: &str = "對方：Alex\n事情：想取消預約，不記得日期\nAI 回覆：說會轉達\n要處理：聯絡 Alex";
+        let clear = |todo: &str| todo.matches("對方想查或更動預約，但沒說清楚是哪一筆").count() == 1 && todo.matches("原有的預約，沒有更動").count() == 1;
+        for late in [false, true] {
+            let w = world("rw").await;
+            w.had("direct", &on(2, 10), "Alex").await;
+            let (url, asked) = summary_service(if late { vec![None, Some(TOLD.into())] } else { vec![Some(TOLD.into())] }).await;
+            let (state, root) = state_with(&w, &url);
+            let s = w.call_again("direct").await;
+            asked_without_the_day(&s).await;
+            let (call_id, notes) = summed_up(&state, &s, SAID, &[]).await;
+            drop(s);
+            let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+            assert!(input.contains("沒說清楚是哪一筆，AI 沒有透露任何預約"), "{input}");
+            assert!(clear(&to_do(&notes.summary)), "{}", notes.summary);
+            if late {
+                let p = summary_retry::Pending {
+                    call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
+                    stand_in: notes.summary, notify: true, callback: false, scam: false, sim_country: None,
+                    call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                };
+                let redo = SummaryRedo { state: state.clone() };
+                let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
+                redo.finish(&p, &text).await;
+                let summary = state.calls.load_notes(&call_id).await.unwrap().summary;
+                assert!(clear(&to_do(&summary)) && summary.contains("聯絡 Alex"), "{summary}");
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     /// The calendar off, or no appointments at all: a caller who has one and
     /// speaks of changing it makes no difference to what the model is sent.
     #[tokio::test]
@@ -10719,12 +10813,15 @@ mod late_summary_notice_tests {
 /// A summary written later, with the "to do" of a call that looked at the
 /// calendar as its appointments stand by then ([`appointments::todo_line`]), and
 /// the ones its caller had before it (`prior`: [`SummaryRedo::prior_note`]).
-fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, prior: Option<&str>, by_model: bool) -> String {
+/// `gone`: [`appointments::Owner::taken_off_since`].
+fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, prior: Option<&str>, gone: Option<&str>, by_model: bool) -> String {
     let lang = locale::notify_lang();
     let on_calendar = summary::has_booking_results(&p.input) || summary::booking_check(&p.input).is_some();
-    let text = match appointments::todo_line(appt, &[]).filter(|_| on_calendar) {
-        Some(todo) => summary::with_todo(lang, text, &todo, by_model),
-        None => text.to_string(),
+    let todo: Vec<String> = appointments::todo_line(appt, &[]).into_iter().chain(gone.map(str::to_string)).collect();
+    let text = if on_calendar && !todo.is_empty() {
+        summary::with_todo(lang, text, &todo.join(" / "), by_model)
+    } else {
+        text.to_string()
     };
     match prior {
         Some(note) => summary::note_in_todo(lang, &text, note),
@@ -10777,7 +10874,16 @@ impl SummaryRedo {
             return None;
         }
         let rt = self.state.settings_store.snapshot();
-        appointments::prior_note(&rt, &self.state.task_store, &p.caller, &p.serial, p.contact_region(), &p.call_id).await
+        let note = appointments::prior_note(&rt, &self.state.task_store, &p.caller, &p.serial, p.contact_region(), &p.call_id).await?;
+        // What the end of the call knew of it is on its stand-in.
+        Some(if p.stand_in.contains(&appointments::unnamed_line()) { appointments::unnamed_note(&note) } else { note })
+    }
+
+    /// [`appointments::Owner::taken_off_since`].
+    async fn taken_off(&self, p: &summary_retry::Pending) -> Option<String> {
+        let rt = self.state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &self.state.task_store, calls: &self.state.calls, control: None };
+        owner.taken_off_since(&p.call_id).await
     }
 }
 
@@ -10806,12 +10912,12 @@ impl summary_retry::Redo for SummaryRedo {
         let task = settle_late_wish(state, p, text, &wish.unwrap_or_default()).await;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
-        let prior = self.prior_note(p).await;
+        let (prior, gone) = (self.prior_note(p).await, self.taken_off(p).await);
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
                 let old = std::mem::take(&mut n.summary);
-                let text = &retried_summary(p, text, n.appointment.as_ref(), prior.as_deref(), true);
+                let text = &retried_summary(p, text, n.appointment.as_ref(), prior.as_deref(), gone.as_deref(), true);
                 n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
                 n.source = "model".to_string();
                 n.summary_retry_at = None;
@@ -10882,14 +10988,14 @@ impl summary_retry::Redo for SummaryRedo {
 
     async fn give_up(&self, p: &summary_retry::Pending) {
         let plain = summary::stand_in_summary(&p.caller, &p.input);
-        let prior = self.prior_note(p).await;
+        let (prior, gone) = (self.prior_note(p).await, self.taken_off(p).await);
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let saved = self
             .state
             .calls
             .update_notes(&p.call_id, |n| {
                 if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
-                    n.summary = n.summary.replacen(&p.stand_in, &retried_summary(p, &plain, n.appointment.as_ref(), prior.as_deref(), false), 1);
+                    n.summary = n.summary.replacen(&p.stand_in, &retried_summary(p, &plain, n.appointment.as_ref(), prior.as_deref(), gone.as_deref(), false), 1);
                 }
                 n.source = "fallback".to_string();
                 n.summary_retry_at = None;
