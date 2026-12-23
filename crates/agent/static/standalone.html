@@ -166,6 +166,16 @@ html.kb-up .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar button[aria-current=page] .tab-pill::before{opacity:1;transform:none}
 .tabbar .tab-badge{position:absolute;top:4px;inset-inline-end:calc(50% - 24px);min-width:17px;height:17px;padding-inline:4px;border-radius:999px;background:var(--call-red);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
 .tabbar .tab-dot{position:absolute;top:8px;inset-inline-end:calc(50% - 18px);width:7px;height:7px;border-radius:50%;background:var(--red)}
+.tabbar button[hidden]{display:none}
+/* five tabs: each as wide as its word needs; smaller, then wrapped, only when they do not fit */
+.tabbar.five{display:flex}
+.tabbar.five button{flex:1 1 auto}
+.tabbar.five button>span:not(.tab-pill):not(.tab-badge):not(.tab-dot){white-space:nowrap}
+.tabbar.five .tab-pill{width:48px}
+.tabbar.five.snug button{font-size:10.5px;padding-inline:0}
+.tabbar.five.tight button{flex-basis:0;min-width:0;justify-content:flex-start}
+.tabbar.five.tight button>span:not(.tab-pill):not(.tab-badge):not(.tab-dot){white-space:normal;overflow-wrap:anywhere;hyphens:auto}
+.tabbar.five.tight .tab-pill{width:100%;max-width:48px}
 @media (orientation:landscape) and (max-height:520px){
   :root{--tab-h:44px;--top-h:44px}
   .tabbar button{flex-direction:row;gap:6px;font-size:12px}
@@ -486,6 +496,25 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .appt-msg{font-size:14px;white-space:pre-wrap;margin-top:6px}
 .appt-msg.bad{color:var(--red)}
 .appt-one+.appt-one{margin-top:12px;padding-top:12px;border-top:.5px solid var(--line)}
+
+/* ---------- bookings tab ---------- */
+.bo-slots{display:flex;flex-wrap:wrap;gap:8px}
+.bo-slot{padding:6px 12px;border-radius:999px;background:var(--fill);font-size:14px}
+.bo-empty{margin-top:28px;color:var(--muted);text-align:center;font-size:15px}
+.bo-day{margin:14px 0 2px;font-size:13px;font-weight:600;color:var(--muted)}
+.bo-item{padding-block:6px 10px;border-bottom:.5px solid var(--line)}
+.bo-head{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:48px;padding:6px 0;border:0;background:transparent;color:var(--text);font:inherit;text-align:start;cursor:pointer;overflow-wrap:anywhere}
+.bo-when{font-weight:600;font-size:16px}
+.bo-who{font-size:15px}
+.bo-what{font-size:14px;color:var(--muted)}
+.bo-tags{display:flex;flex-wrap:wrap;gap:2px 10px}
+.bo-tags .tag{white-space:normal}
+.bo-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.bo-more{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
+.bo-more p{margin-top:4px}
+.bo-more .bfld{margin-top:8px}
+.bo-msg{margin-top:6px;font-size:14px}
+.bo-msg.bad{color:var(--red)}
 
 /* ---------- settings menu ---------- */
 /* Android 16 settings: each group is a rounded block, its rows split by thin gaps */
@@ -1031,6 +1060,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <button type="button" class="icon-btn" id="hdrRefresh" data-i18n-aria="refresh">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.2 12a7.2 7.2 0 1 1-2.1-5.1M19.4 4.6v3.8h-3.8"/></svg>
     </button>
+    <button type="button" class="icon-btn" id="hdrBoSet" hidden>
+      <span data-i18n="bo_settings"></span>
+    </button>
     <button type="button" class="icon-btn" id="hdrMore" hidden>
       <span data-i18n="d_more"></span>
     </button>
@@ -1361,6 +1393,25 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       <span class="switch icon"><input type="checkbox" id="chkStarredWl" checked /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
     </label>
     </div>
+  </section>
+
+  <!-- ======================= BOOKINGS (only while booking calls is on) ======================= -->
+  <section id="view-bookings" data-view="bookings" hidden>
+    <div class="bo-free" id="boFree" hidden>
+      <h2 class="gl" data-i18n="bo_next_free"></h2>
+      <div class="bo-slots" id="boSlots"></div>
+    </div>
+    <div class="banner warn" id="boCalNote" role="status" hidden>
+      <span class="grow" id="boCalText"></span>
+      <span class="banner-acts"><button type="button" class="link" id="boCalBtn" hidden></button></span>
+    </div>
+    <div class="banner bad" id="boErr" role="alert" hidden>
+      <span class="grow" id="boErrText"></span>
+      <button type="button" class="link" id="boRetry" data-i18n="retry"></button>
+    </div>
+    <p class="note" id="boLoading" hidden><span class="spin"></span></p>
+    <p class="bo-empty" id="boEmpty" hidden></p>
+    <div id="boList"></div>
   </section>
 
   <!-- ======================= TAB 4: SETTINGS (GROUPED MENU + SUB-PAGES) ======================= -->
@@ -1867,7 +1918,17 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               </div>
             </div>
             <div id="apptReplyBox">
-              <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <!-- With the calendar checked, the switch and the reply way are asked as one question -->
+              <div class="bfld" id="apptTellField" hidden>
+                <label for="apptTell" data-i18n="appt_tell"></label>
+                <div class="field border suffix">
+                  <select id="apptTell">
+                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ap_reply_sms"></option><option value="call" data-i18n="appt_tell_call"></option>
+                  </select>
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                </div>
+              </div>
+              <label class="bsw" id="apptSmsRow"><span><b id="apptSmsText" data-i18n="f_appt_sms"></b><small id="apptSmsHelp" data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
               <div class="bfld" id="apptReplyField">
                 <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
                 <div class="field border suffix">
@@ -2154,6 +2215,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <span class="tab-pill"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a2.8 2.8 0 0 1 2.8 2.8v5.2a2.8 2.8 0 0 1-5.6 0V6.3A2.8 2.8 0 0 1 12 3.5zM6 11.2a6 6 0 0 0 12 0M12 17.2v3.3"/></svg></span>
     <span data-i18n="tab_errands"></span>
   </button>
+  <button type="button" data-tab="bookings" hidden>
+    <span class="tab-pill"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 6h13a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6zM4 10.5h16M8.5 3.8v4M15.5 3.8v4M9 15l2 2 4-4"/></svg></span>
+    <span data-i18n="tab_bookings"></span>
+    <span class="tab-badge" id="navBoBadge" hidden></span>
+  </button>
   <button type="button" data-tab="contacts">
     <span class="tab-pill"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6zM4.8 20.2c.7-3.6 3.6-5.9 7.2-5.9s6.5 2.3 7.2 5.9"/></svg></span>
     <span data-i18n="tab_contacts"></span>
@@ -2203,6 +2269,27 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 <!-- /batch4:live -->
 
 <div class="beer" id="sheets">
+<!-- A booking: cancel, another time, restore or tell the caller -->
+<dialog id="boDlg" class="bottom" aria-labelledby="boDlgTitle">
+  <form method="dialog" id="boDlgForm" novalidate>
+    <h2 id="boDlgTitle"></h2>
+    <p id="boDlgBody"></p>
+    <div class="bfld" id="boDlgWhen" hidden>
+      <label for="boDlgStart" data-i18n="er_move"></label>
+      <input type="datetime-local" id="boDlgStart" required />
+    </div>
+    <div class="bfld">
+      <label for="boDlgWay" data-i18n="ap_reply"></label>
+      <div class="field border suffix"><select id="boDlgWay"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
+    </div>
+    <div class="dlg-err" id="boDlgErr" role="alert" hidden></div>
+    <div class="dlg-btns">
+      <button type="button" class="btn" id="boDlgCancel" data-i18n="cancel"></button>
+      <button type="submit" class="btn primary" id="boDlgOk"></button>
+    </div>
+  </form>
+</dialog>
+
 <!-- One call: the less common actions -->
 <dialog id="moreDlg" class="bottom acts" aria-labelledby="moreDlgT">
   <form method="dialog">
@@ -3282,6 +3369,8 @@ function setLang(l) {
   renderCalls();
   if (detail.call) renderDetail();
   renderAppts();
+  boRender();
+  boFit();
   relabelSettings();
   if ($("f-ambience_kind")) ambPvSync();
   renderErrands();
@@ -3296,7 +3385,7 @@ function setLang(l) {
 }
 
 // ---------------------------------------------------------------- Navigation & App Header
-const TABS = ["calls", "errands", "contacts", "settings"];
+const TABS = ["calls", "errands", "bookings", "contacts", "settings"];
 const SUBPAGES = {
   basics: "m_sg_basics",
   imp: "m_sg_imp",
@@ -3409,7 +3498,7 @@ function renderHeader() {
   const sub = inDetail || inSubpage;
   document.body.classList.toggle("subpage-open", sub);
   $("appBack").hidden = !sub;
-  $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
+  $("appBackLabel").textContent = sub ? t((inDetail ? boFrom : backTo) === "bookings" ? "tab_bookings" : inDetail || backTo ? "tab_calls" : "tab_settings") : "";
 
   let title = "", isNumber = false;
   if (inDetail) {
@@ -3430,7 +3519,8 @@ function renderHeader() {
   }
   $("pageTitle").hidden = !sub && !homeTitled;
 
-  $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
+  $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands" && view !== "bookings");
+  $("hdrBoSet").hidden = sub || view !== "bookings";
   $("hdrSearch").hidden = sub || view !== "calls";
   if ($("upPill")) $("upPill").hidden = sub || !(Array.isArray(upState.items) && upState.items.length);
   const canCallBack = inDetail && detail.call && String(detail.call.caller_id || "").trim().length > 0;
@@ -3517,7 +3607,7 @@ function showTab(name, sub) {
   if (prevView === "settings" && prevSub && (name !== "settings" || sub !== prevSub)) {
     saveCurrentSettings(false, true);
   }
-  view = TABS.includes(name) ? name : "calls";
+  view = TABS.includes(name) && !(name === "bookings" && S && !boMode()) ? name : "calls";
   settingsSub = view === "settings" && sub && SUBPAGES[sub] ? sub : "";
   if (!settingsSub) backTo = "";
 
@@ -3540,6 +3630,8 @@ function showTab(name, sub) {
 
   if (view === "contacts") loadContacts();
   if (view === "errands") { loadErrands(); erRenderSimField(); }
+  if (view === "bookings") { boRender(); loadAppts(); }
+  boWatch();
   renderHeader();
   if (prevView !== view) requestAnimationFrame(placeTabLines);
 }
@@ -3556,6 +3648,7 @@ function route() {
     return;
   }
   if (detail.id) closeDetail();
+  boFrom = "";
   const [name, sub] = raw.split("/");
   if (name === "system") { showTab("settings", "adv"); return; }
   showTab(TABS.includes(name) ? name : "calls", sub || "");
@@ -3599,14 +3692,14 @@ $("setMenu").addEventListener("click", (e) => {
   setHash("settings/" + b.dataset.sub);
 });
 function goBackOne() {
-  if (view === "calls" && detail.id) setHash("calls");
+  if (view === "calls" && detail.id) setHash(boFrom || "calls");
   else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
   else if (view === "settings" && settingsSub) setHash("settings");
   else setHash("calls");
 }
 $("appBack").addEventListener("click", () => {
   haptic("tap");
-  if (view === "calls" && detail.id) setHash("calls");
+  if (view === "calls" && detail.id) setHash(boFrom || "calls");
   else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
   else if (view === "settings" && settingsSub) setHash("settings");
   else setHash("calls");
@@ -3615,7 +3708,9 @@ $("hdrRefresh").addEventListener("click", () => {
   haptic("tap");
   if (view === "calls") { pollLive(); refreshCalls(); }
   else if (view === "errands") loadErrands();
+  else if (view === "bookings") loadAppts();
 });
+$("hdrBoSet").addEventListener("click", () => { haptic("tap"); boOpenSettings(); });
 $("hdrCallback").addEventListener("click", () => {
   const num = detail.call && String(detail.call.caller_id || "").trim();
   if (num) openNativePhone(num);
@@ -5557,17 +5652,21 @@ function apptBlock(callId, ap, named) {
 let apptSeq = 0;
 async function loadAppts() {
   const seq = ++apptSeq;
+  const booked = loadBookings();
   try {
     const d = await api("/tasks");
     if (seq !== apptSeq) return;
     apptTasks = (d.tasks || []).filter((tk) => tk && tk.appointment);
     renderAppts();
+    boRender();
     if (detail.call && detail.notes && detail.notes.appointment) renderDetail();
   } catch (_) {}
+  await booked;
 }
 function renderAppts() {
-  const pending = apptPending();
-  const done = apptTasks.filter((tk) => apptShown.has(tk.id) && tk.appointment.status !== "pending");
+  // With booking calls on they are on their own tab.
+  const pending = boMode() ? [] : apptPending();
+  const done = boMode() ? [] : apptTasks.filter((tk) => apptShown.has(tk.id) && tk.appointment.status !== "pending");
   const list = [...pending, ...done];
   $("apptBox").hidden = !list.length;
   $("apptTitle").textContent = t("ap_panel") + (pending.length ? " (" + pending.length + ")" : "");
@@ -5627,6 +5726,393 @@ async function retrySms(id) {
   await loadAppts();
   if (detail.id) loadDetail(detail.id);
 }
+
+// ---------------------------------------------------------------- Bookings tab
+// GET /bookings is the whole page. Names, reasons and messages are the caller's words:
+// they only ever go in as text.
+let boData = null;
+let boError = "";
+let boSeq = 0;
+let boSig = "";
+let boWaiting = false;
+let boWatching = false;
+let boFrom = "";          // "bookings" while a call opened from here is shown
+let boPastOpen = false;
+const boBusy = new Set();
+const boOpen = new Set();
+const boNote = new Map();   // id -> why the last action did not go through
+const boForce = new Map();  // "action:id" -> the time it was refused for
+const boReply = new Map();
+const boMode = () => !!S && S.appointment_mode === "confirm";
+const BO_WAIT = ["pending", "conflict", "expired", "change"];
+const BO_PAST = ["declined", "cancelled", "past"];
+const BO_STATE = {
+  pending: "d_appt_pending", conflict: "bo_st_conflict", expired: "bo_st_expired", change: "bo_st_change",
+  confirmed: "d_appt_confirmed", not_in_calendar: "bo_st_not_in_cal", booked: "bo_st_booked",
+  declined: "d_appt_declined", cancelled: "er_st_cancelled", past: "bo_st_past",
+};
+const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "changed", "gone"];
+const boIso = (s) => "\u2068" + s + "\u2069";
+const boErrText = (code) => code === "network" ? t("err_network") : BO_ERRORS.includes(code) ? t("bo_err_" + code) : t("err_try_again");
+const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] === "function" ? window.BageoAndroid : null);
+function boGroup(b) {
+  if (BO_WAIT.includes(b.state)) return "wait";
+  // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
+  if (b.cancelled_by === "calendar" && !b.notice && b.can && b.can.notify) return "wait";
+  return BO_PAST.includes(b.state) ? "past" : "next";
+}
+function boFull(stamp) {
+  const d = parseStamp(stamp);
+  return d ? new Intl.DateTimeFormat(loc(), { weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d) : String(stamp || "");
+}
+function boRange(b, withDay) {
+  const s = parseStamp(b.start), e = parseStamp(b.end);
+  if (!s) return String(b.start || "");
+  const o = { hour: "2-digit", minute: "2-digit" };
+  if (withDay) Object.assign(o, { weekday: "short", month: "numeric", day: "numeric" });
+  const f = new Intl.DateTimeFormat(loc(), o);
+  if (!e || e <= s) return f.format(s);
+  try { return f.formatRange(s, e); } catch (_) { return f.format(s) + " – " + f.format(e); }
+}
+function boFit() {
+  const bar = $("tabBar");
+  bar.classList.remove("snug", "tight");
+  if (!bar.classList.contains("five")) return;
+  const over = () => bar.scrollWidth > bar.clientWidth + 1;
+  if (over()) bar.classList.add("snug");
+  if (over()) bar.classList.add("tight");
+}
+addEventListener("resize", boFit);
+// The settings changed: the tab comes and goes with "booking calls".
+function boSync() {
+  const tab = document.querySelector('#tabBar button[data-tab="bookings"]');
+  const on = boMode();
+  const was = !tab.hidden;
+  tab.hidden = !on;
+  $("tabBar").classList.toggle("five", on);
+  boFit();
+  if (on !== was) {
+    requestAnimationFrame(placeTabLines);
+    if (!on) boData = null;
+    renderAppts();
+    if (on) loadAppts();
+    else if (view === "bookings") setHash("calls", true);
+  } else if (on && boData && (boData.calendar === "off") === !!S.appointment_calendar) loadBookings();
+  boWatch();
+}
+function boWatch() {
+  const on = view === "bookings" && boMode() && !!S.appointment_calendar;
+  if (on === boWatching) return;
+  boWatching = on;
+  const b = boBridge("watchCalendar");
+  if (b) b.watchCalendar(on);
+}
+function boReload() {
+  if (view === "bookings") loadBookings();
+}
+window.__onBageoCalendarChanged = boReload;
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") boReload(); });
+async function loadBookings() {
+  if (!boMode()) return;
+  const seq = ++boSeq;
+  try {
+    const d = await api("/bookings");
+    if (seq !== boSeq) return;
+    if (!d || d.ok === false || !Array.isArray(d.bookings)) throw new ApiError(t("err_try_again"), 200);
+    boData = d;
+    boError = "";
+  } catch (e) {
+    if (seq !== boSeq) return;
+    boError = e.message;
+  }
+  boRender();
+}
+function boOpenSettings() {
+  backTo = "bookings";
+  setHash("settings/phone");
+}
+function boRenderTop() {
+  const cal = boData ? boData.calendar : "off";
+  const free = boData && Array.isArray(boData.next_free) ? boData.next_free : [];
+  const look = cal === "ok" || cal === "readonly";
+  $("boFree").hidden = !look;
+  const slots = clear($("boSlots"));
+  if (look) {
+    for (const s of free.slice(0, 3)) slots.append(h("span", { class: "bo-slot" }, h("bdi", { text: boFull(s) })));
+    if (!free.length) slots.append(h("span", { class: "note", text: t("bo_no_free") }));
+  }
+  const phone = boBridge("getCalendarStateJson");
+  let key = "", act = "";
+  if (cal === "readonly") {
+    key = "appt_cal_readonly";
+    const state = phone ? apptNative(() => phone.getCalendarStateJson()) : null;
+    act = state && !state.write ? "allow" : "set";
+  } else if (cal === "no_permission") {
+    key = phone ? "appt_cal_need" : "appt_cal_phone";
+    act = phone ? "allow" : "";
+  } else if (cal === "no_calendar") { key = "appt_cal_none"; act = "set"; }
+  else if (cal === "offline") key = "bo_err_offline";
+  else if (cal === "error") { key = "appt_cal_err"; act = "set"; }
+  $("boCalNote").hidden = !key;
+  if (key) $("boCalText").textContent = t(key);
+  const btn = $("boCalBtn");
+  btn.hidden = !act;
+  btn.dataset.act = act;
+  if (act) btn.textContent = t(act === "allow" ? "m_btn_allow" : "m_btn_set");
+}
+// What telling the caller came to.
+function boNotice(n) {
+  if (!n || !n.way) return null;
+  const r = String(n.result || "");
+  if (n.way === "none") return { text: t("ap_res_none") };
+  if (["sending", "pending"].includes(r)) return { text: t("ap_working") };
+  if (n.way === "sms") {
+    if (r === "sent" || r === "ok") return { text: t("ap_res_sms_sent_short") };
+    if (r === "no_number") return { text: t("ap_res_sms_none"), bad: true };
+    return { text: t("ap_res_sms_failed", { why: tCode("sms_c_", r) }), bad: true };
+  }
+  const k = r === "ok" || r === "sent" ? "done" : hasText("ap_call_" + r) ? r : "failed";
+  return { text: t("ap_call_" + k), bad: !["queued", "dialing", "connected", "answered", "done"].includes(k) };
+}
+function boReplyPick(b) {
+  const r = b.reply || {};
+  const pick = boReply.get(b.id) || b.reply_default || "none";
+  return (pick === "sms" && !r.sms) || (pick === "call" && !r.call) ? "none" : pick;
+}
+function boFillWays(sel, b, pick) {
+  const r = b.reply || {};
+  clear(sel);
+  for (const [v, ok] of [["sms", !!r.sms], ["call", !!r.call], ["none", true]]) {
+    sel.append(h("option", { value: v, disabled: !ok, text: t("ap_reply_" + v) + (ok ? "" : " " + t("ap_reply_cant")) }));
+  }
+  sel.value = pick;
+}
+function boButton(b, act, label, onclick, cls) {
+  return h("button", { type: "button", class: "btn sm " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label });
+}
+function boTags(b) {
+  const out = [];
+  const tag = (key, cls) => out.push(h("span", { class: "tag " + (cls || ""), text: t(key) }));
+  const state = b.state === "pending" && b.hold_until ? "bo_st_hold"
+    : b.state === "not_in_calendar" && boData.calendar === "off" ? "d_appt_confirmed" : BO_STATE[b.state] || "d_appt_pending";
+  tag(state, BO_WAIT.includes(b.state) || b.state === "not_in_calendar" ? "warn" : BO_PAST.includes(b.state) ? "" : "accent");
+  if (b.owner_changed) tag("bo_owner_changed", "warn");
+  if (b.cancelled_by === "calendar") tag("bo_cal_deleted", "warn");
+  else if (b.cancelled_by === "caller") tag("bo_by_caller", "warn");
+  return out;
+}
+function boMore(b) {
+  const can = b.can || {};
+  const calendar = boData.calendar !== "off";
+  const box = h("div", { class: "bo-more" });
+  const line = (text, cls) => box.append(h("p", { class: cls || "", text }));
+  if (b.number) box.append(h("p", {}, h("bdi", { dir: "ltr", text: b.number })));
+  if (b.replaces_start) line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
+  if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
+  if (b.state === "expired") line(t("bo_expired_h"), "bo-msg bad");
+  if (b.state === "conflict") line(t("bo_err_conflict"), "bo-msg bad");
+  if (b.time_unconfirmed) line(t("ap_time_unconfirmed"), "bo-msg bad");
+  if (b.unheard) line(t("bo_unheard"), "bo-msg bad");
+  const notes = Array.isArray(b.caller_notes) ? b.caller_notes.filter(Boolean) : [];
+  if (notes.length) {
+    line(t("bo_notes"), "bo-day");
+    for (const n of notes) box.append(h("p", { dir: "auto", text: String(n) }));
+  }
+  const told = boNotice(b.notice);
+  if (told) line(told.text, "bo-msg" + (told.bad ? " bad" : ""));
+  if (can.accept || can.decline) {
+    const sel = h("select", { id: "boReply-" + b.id, dataset: { fk: "reply:" + b.id }, disabled: boBusy.has(b.id), onchange: (e) => boReply.set(b.id, e.target.value) });
+    boFillWays(sel, b, boReplyPick(b));
+    box.append(h("div", { class: "bfld" }, h("label", { for: sel.id, text: t("ap_reply") }), sel));
+  }
+  const acts = h("div", { class: "bo-acts" });
+  if (can.move) acts.append(boButton(b, "move", t("er_move"), () => boAsk(b, "move")));
+  if (can.restore) acts.append(boButton(b, "restore", t("bk_btn_restore"), () => boAsk(b, "restore")));
+  if (calendar && can.write_calendar) acts.append(boButton(b, "write-calendar", t("bo_rewrite"), () => boAct(b, "write-calendar", {})));
+  if (calendar && b.state === "not_in_calendar") {
+    const tk = apptTasks.find((x) => x.id === b.id);
+    if (tk && tk.calendar_links) acts.append(calButton(tk.calendar_links, `/tasks/${encodeURIComponent(b.id)}/event.ics`));
+  }
+  if (can.notify) acts.append(boButton(b, "notify", t("bo_tell"), () => boAsk(b, "notify")));
+  if (b.number) acts.append(boButton(b, "call", t("m_callback"), () => openNativePhone(String(b.number))));
+  if (calendar && can.open_calendar && b.event_id && boBridge("openCalendarEvent")) {
+    acts.append(boButton(b, "view", t("bo_view_cal"), () => {
+      const said = window.BageoAndroid.openCalendarEvent(String(b.event_id));
+      if (said !== "ok") toast(t(said === "no_app" ? "bo_no_cal_app" : "err_try_again"), true);
+    }));
+  }
+  if (b.call_id) acts.append(boButton(b, "open-call", t("ap_open_call"), () => { boFrom = "bookings"; setHash("call=" + encodeURIComponent(b.call_id)); }));
+  if (can.cancel) acts.append(boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger"));
+  box.append(acts);
+  return box;
+}
+function boItem(b, group) {
+  const open = boOpen.has(b.id);
+  const can = b.can || {};
+  const name = String(b.name || "").trim();
+  const who = name || String(b.number || "").trim();
+  const item = h("div", { class: "bo-item", dataset: { bo: b.id } });
+  item.append(h("button", {
+    type: "button", class: "bo-head", "aria-expanded": String(open), dataset: { fk: "head:" + b.id },
+    onclick: () => { if (!boOpen.delete(b.id)) boOpen.add(b.id); boRender(); },
+  },
+    h("span", { class: "bo-when" }, h("bdi", { text: boRange(b, group !== "next") })),
+    h("span", { class: "bo-who" }, h("bdi", { dir: name ? "auto" : who ? "ltr" : "auto", text: who || t("hidden_number") })),
+    b.title ? h("span", { class: "bo-what" }, h("bdi", { text: b.title })) : null,
+    h("span", { class: "bo-tags" }, boTags(b))));
+  if (group === "wait" && (can.accept || can.decline)) {
+    item.append(h("div", { class: "bo-acts" },
+      can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary") : null,
+      can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline")) : null));
+  }
+  if (boBusy.has(b.id)) item.append(h("p", { class: "bo-msg" }, h("span", { class: "spin sm" }), " " + t("ap_working")));
+  else if (boNote.has(b.id)) item.append(h("p", { class: "bo-msg bad", role: "alert", text: boNote.get(b.id) }));
+  if (open) item.append(boMore(b));
+  return item;
+}
+function boRender() {
+  const list = boData && boMode() ? boData.bookings : [];
+  const waiting = list.filter((b) => boGroup(b) === "wait").length;
+  $("navBoBadge").hidden = !waiting;
+  $("navBoBadge").textContent = String(waiting);
+  if (view !== "bookings") return;
+  const sig = JSON.stringify([boData, boError, lang, S && S.appointment_accept, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
+  if (sig === boSig) return;
+  const host = $("boList");
+  const focused = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
+  // An open drop-down is not pulled from under the finger.
+  if (focused && focused.tagName === "SELECT") {
+    if (!boWaiting) focused.addEventListener("blur", () => { boWaiting = false; setTimeout(boRender, 0); }, { once: true });
+    boWaiting = true;
+    return;
+  }
+  boSig = sig;
+  const focusKey = focused ? focused.dataset.fk : "";
+  const anchor = Array.from(host.querySelectorAll("[data-bo]")).find((el) => el.getBoundingClientRect().bottom > 80 && el.offsetParent);
+  const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
+  boRenderTop();
+  $("boErr").hidden = !boError;
+  $("boErrText").textContent = boError;
+  $("boLoading").hidden = !!boData || !!boError;
+  $("boEmpty").hidden = !boData || !!list.length;
+  if (boData && !list.length) {
+    $("boEmpty").textContent = t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct");
+  }
+  clear(host);
+  const at = (b) => { const d = parseStamp(b.start); return d ? d.getTime() : 0; };
+  const of = (group) => list.filter((b) => boGroup(b) === group).sort((a, b) => group === "past" ? at(b) - at(a) : at(a) - at(b));
+  const wait = of("wait"), next = of("next"), past = of("past");
+  if (wait.length) host.append(h("h2", { class: "gl", text: t("bo_sec_wait") }), ...wait.map((b) => boItem(b, "wait")));
+  if (next.length) {
+    host.append(h("h2", { class: "gl", text: t("bo_sec_next") }));
+    const day = new Intl.DateTimeFormat(loc(), { weekday: "long", month: "long", day: "numeric" });
+    let last = "";
+    for (const b of next) {
+      const d = parseStamp(b.start);
+      const label = d ? day.format(d) : "";
+      if (label !== last) host.append(h("h3", { class: "bo-day", text: label }));
+      last = label;
+      host.append(boItem(b, "next"));
+    }
+  }
+  if (past.length) {
+    const fold = h("details", { class: "fold", id: "boPast", open: boPastOpen },
+      h("summary", { dataset: { fk: "past" } }, h("span", { text: t("bo_sec_past") + " (" + past.length + ")" })),
+      ...past.map((b) => boItem(b, "past")));
+    fold.addEventListener("toggle", () => { boPastOpen = fold.open; });
+    host.append(fold);
+  }
+  if (focusKey) {
+    const again = Array.from(host.querySelectorAll("[data-fk]")).find((el) => el.dataset.fk === focusKey);
+    if (again) again.focus({ preventScroll: true });
+  }
+  if (anchor) {
+    const now = Array.from(host.querySelectorAll("[data-bo]")).find((el) => el.dataset.bo === anchor.dataset.bo);
+    if (now && now.offsetParent) window.scrollBy(0, now.getBoundingClientRect().top - anchorTop);
+  }
+}
+// One action at a time per booking. Nothing on the page changes until Bageo says so.
+async function boAct(b, action, body) {
+  const id = b.id;
+  if (boBusy.has(id)) return null;
+  haptic("tap");
+  boBusy.add(id);
+  boNote.delete(id);
+  boRender();
+  const enc = encodeURIComponent(id);
+  const path = action === "accept" ? `/tasks/${enc}/confirm` : action === "decline" ? `/tasks/${enc}/ignore` : `/appointments/${enc}/${action}`;
+  const key = action + ":" + id;
+  const when = String(body.start || b.start || "");
+  // The second press on a taken time books it all the same.
+  if (boForce.get(key) === when || (action === "accept" && b.state === "conflict")) body = { ...body, force: true };
+  let code = null;
+  try {
+    const d = await api(path, jsonBody("POST", body));
+    if (d && d.ok === false) code = String(d.error || "");
+  } catch (e) {
+    code = String((e.data && e.data.error) || (e.status === 0 ? "network" : ""));
+  }
+  boBusy.delete(id);
+  if (code === "conflict") boForce.set(key, when);
+  else boForce.delete(key);
+  if (code !== null) boNote.set(id, boErrText(code));
+  boRender();
+  await loadAppts();
+  refreshCalls({ keep: true });
+  return { code };
+}
+function boDecide(b, action) {
+  return boAct(b, action, { reply: boReplyPick(b) });
+}
+let boSheet = null;
+function boAsk(b, action) {
+  const d = $("boDlg");
+  if (typeof d.showModal !== "function" || boBusy.has(b.id)) return;
+  applyI18n(d);
+  boSheet = { b, action, sending: false };
+  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell" }[action];
+  $("boDlgTitle").textContent = t(title);
+  const body = action === "cancel" && b.in_calendar && boData.calendar !== "off" ? t("bo_cancel_cal") : "";
+  $("boDlgBody").textContent = body;
+  $("boDlgBody").hidden = !body;
+  $("boDlgWhen").hidden = action !== "move";
+  $("boDlgStart").value = String(b.start || "").slice(0, 16);
+  boFillWays($("boDlgWay"), b, boReplyPick(b));
+  $("boDlgErr").hidden = true;
+  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bk_btn_restore", notify: "bo_tell" }[action]);
+  $("boDlgOk").className = "btn " + (action === "cancel" ? "danger" : "primary");
+  $("boDlgOk").disabled = false;
+  d.showModal();
+}
+$("boDlgCancel").addEventListener("click", () => $("boDlg").close());
+$("boDlgForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const sheet = boSheet;
+  if (!sheet || sheet.sending) return;
+  const err = (text) => { $("boDlgErr").textContent = text; $("boDlgErr").hidden = !text; };
+  const way = $("boDlgWay").value;
+  const body = sheet.action === "notify" ? { way } : { reply: way };
+  if (sheet.action === "move") {
+    body.start = $("boDlgStart").value.slice(0, 16);
+    if (!parseStamp(body.start)) { $("boDlgStart").reportValidity(); return; }
+  }
+  sheet.sending = true;
+  $("boDlgOk").disabled = true;
+  err("");
+  const out = await boAct(sheet.b, sheet.action, body);
+  sheet.sending = false;
+  if (boSheet !== sheet || !$("boDlg").open) return;
+  $("boDlgOk").disabled = false;
+  if (!out) return;
+  if (out.code === null) $("boDlg").close();
+  else err(boErrText(out.code));
+});
+$("boRetry").addEventListener("click", () => loadAppts());
+$("boCalBtn").addEventListener("click", () => {
+  if ($("boCalBtn").dataset.act === "set") { boOpenSettings(); return; }
+  const b = boBridge("requestCalendarPermission");
+  if (b) b.requestCalendarPermission();
+});
 
 // Calendar
 const CAL_APPS = ["google", "outlook", "office365", "apple", "yahoo", "ics"];
@@ -6917,6 +7403,7 @@ let serverS = null;
 function setServerSettings(s) {
   S = s || {};
   serverS = JSON.parse(JSON.stringify(S));
+  boSync();
 }
 // Fields of a saved change that Bageo's reply does not have: a Bageo without that setting
 // took the change but did not keep it.
@@ -8955,7 +9442,7 @@ function apptCalRefresh() {
   }
   $("apptCalPick").hidden = !cals.length;
 }
-window.__onBageoCalendarPermission = () => apptCalSync();
+window.__onBageoCalendarPermission = () => { apptCalSync(); boReload(); };
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") apptCalSync();
 });
@@ -8983,6 +9470,19 @@ $("f-appointment_mode").addEventListener("change", () => {
   const state = b ? apptNative(() => b.getCalendarStateJson()) || {} : null;
   if (state && !(state.read && state.write)) b.requestCalendarPermission();
   apptCalRefresh();
+});
+// Stored as the switch and the reply way; only a pick here writes them.
+$("apptTell").addEventListener("input", (e) => e.stopPropagation());
+$("apptTell").addEventListener("change", (e) => {
+  e.stopPropagation();
+  if (populating) return;
+  const v = $("apptTell").value;
+  const sms = $("apptSmsRow").querySelector("input");
+  const reply = $("f-appointment_reply");
+  haptic("toggle");
+  if (v !== "call" && !sms.checked) { sms.checked = true; queueFieldAutoSave(sms, true); }
+  if (reply.value !== v) { reply.value = v; queueFieldAutoSave(reply, true); }
+  syncDynamicSettingsUi();
 });
 function apptHoursChanged() {
   apptHoursEdited = true;
@@ -9243,7 +9743,18 @@ function syncDynamicSettingsUi() {
   $("f-persona_stall_max_min").closest(".bfld").style.opacity = stallOn ? "" : ".5";
   // Texting off: only the AI call-back is left, so the choice between text and call goes away.
   const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
-  $("apptReplyField").hidden = !apptSms || (apptCal && apptAccept === "direct");
+  // With the calendar checked: one question, "how to tell the caller", over the two settings.
+  // Booking at once leaves only "text them once booked".
+  const booksAtOnce = apptCal && apptAccept === "direct";
+  const oneQuestion = apptCal && !booksAtOnce;
+  $("apptTellField").hidden = !oneQuestion;
+  const way = $("f-appointment_reply").value;
+  $("apptTell").value = !apptSms ? "call" : way === "sms" || way === "call" ? way : "auto";
+  $("apptSmsRow").hidden = oneQuestion;
+  $("apptSmsText").dataset.i18n = booksAtOnce ? "appt_booked_sms" : "f_appt_sms";
+  $("apptSmsText").textContent = t($("apptSmsText").dataset.i18n);
+  $("apptSmsHelp").hidden = booksAtOnce;
+  $("apptReplyField").hidden = !apptSms || apptCal;
   $("apptReplyHelp").hidden = $("f-appointment_reply").value !== "auto";
   renderImportant();
   tsRender(false);
@@ -10867,9 +11378,9 @@ $("exLangDlg").addEventListener("close", lpRender);
   // The screen below is the one going back lands on: a settings page opened from the calls home
   // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: "" };
+    if (view === "settings" && settingsSub && (backTo === "calls" || backTo === "bookings")) return { top: $("setForm"), under: $("view-" + backTo), underTitle: "" };
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
-    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: "" };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: boFrom ? $("view-bookings") : $("callsHome"), underTitle: "" };
     return null;
   }
   function targets() {
@@ -11005,7 +11516,7 @@ setInterval(() => {
   if (ticks % 2 === 0) followSystemTheme();
   if (live.count) tickLiveClock();
   if (ticks % 4 === 0) pollLive();
-  if (ticks % 30 === 0 && view === "calls") loadAppts();
+  if (ticks % 30 === 0 && (view === "calls" || view === "bookings")) loadAppts();
   if (view === "errands") {
     erTicks++;
     paintVerdicts();
@@ -11021,7 +11532,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") trResumed();
 });
 // Back from downloading a translation language: try the lines left again.
-window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); apptCalSync(); };
+window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); apptCalSync(); boReload(); };
 function trResumed() {
   if (detail.trBack && detail.id) {
     detail.trBack = false;
@@ -11069,11 +11580,11 @@ window.__bageoHandleBack = function () {
       return true;
     }
     if (view === "calls" && detail.id) {
-      setHash("calls");
+      setHash(boFrom || "calls");
       return true;
     }
     if (view === "settings" && settingsSub) {
-      setHash("settings");
+      setHash(backTo === "bookings" ? backTo : "settings");
       return true;
     }
     if (view !== "calls") {

@@ -203,7 +203,7 @@ internal data class CalReply(
     val ok: Boolean get() = error == null
 }
 
-private class CalFailure(val code: String) : Exception()
+private class CalFailure(val code: String, val eventId: String? = null) : Exception()
 
 private val LOCAL_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm").withResolverStyle(ResolverStyle.STRICT)
@@ -353,7 +353,7 @@ internal class CalendarOps(
                 is CalRequest.Invalid -> CalReply(id, "bad_request")
             }
         } catch (e: CalFailure) {
-            CalReply(id, e.code)
+            CalReply(id, e.code, eventId = e.eventId)
         } catch (_: SecurityException) {
             CalReply(id, "no_permission")
         } catch (_: Exception) {
@@ -429,7 +429,8 @@ internal class CalendarOps(
         } catch (_: Exception) {
             false
         }
-        if (!ok) throw CalFailure("unverified")
+        // With the id, so that what was written can still be deleted later.
+        if (!ok) throw CalFailure("unverified", eventIdOf(eventId))
     }
 
     private fun written(id: String, eventId: Long, zone: ZoneId) =
@@ -519,7 +520,7 @@ internal class CalendarOps(
         } catch (_: Exception) {
             false
         }
-        if (!gone) throw CalFailure("unverified")
+        if (!gone) throw CalFailure("unverified", eventIdOf(eventId))
         return CalReply(r.id)
     }
 

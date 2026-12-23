@@ -247,7 +247,17 @@ class CalendarOpsTest {
     @Test
     fun readBackThatDiffersIsUnverified() {
         store.shiftMs = 60_000L
-        assertEquals("unverified", book().error)
+        val reply = book()
+        assertEquals("unverified", reply.error)
+        // The event is there, so its id goes along for a later delete; a resend keeps it.
+        assertEquals("dev:41", reply.eventId)
+        assertEquals("dev:41", ops.replies().single().eventId)
+    }
+
+    @Test
+    fun onlyAFailedReadBackCarriesTheId() {
+        store.occurrences += occurrence("2030-01-08T10:00", "2030-01-08T11:00")
+        assertNull(book().eventId)
     }
 
     @Test
@@ -286,7 +296,9 @@ class CalendarOpsTest {
         assertEquals("bad_request", ops.run(stale.copy(id = "m6", eventId = "41")).error)
         store.shiftMs = 60_000L
         val on = stale.copy(id = "m7", oldStart = "2030-01-08T10:30", oldEnd = "2030-01-08T11:30")
-        assertEquals("unverified", ops.run(on).error)
+        val moved = ops.run(on)
+        assertEquals("unverified", moved.error)
+        assertEquals("dev:41", moved.eventId)
     }
 
     @Test
@@ -294,7 +306,9 @@ class CalendarOpsTest {
         book()
         val cancel = CalRequest.Cancel("c1", "tag-1", "dev:41", "2030-01-08T10:00", "2030-01-08T11:00")
         store.failDelete = true
-        assertEquals("unverified", ops.run(cancel).error)
+        val kept = ops.run(cancel)
+        assertEquals("unverified", kept.error)
+        assertEquals("dev:41", kept.eventId)
         store.failDelete = false
         // Not marked by Bageo any more: left alone.
         val marked = store.events.getValue(41)
