@@ -1266,7 +1266,7 @@ mod tests {
         let t = use_gz(&gz(builtin().version + 1, |v| {
             v["langs"]["th"]["speech"].as_object_mut().unwrap().remove("hello");
             let s = v["langs"]["it"]["notify"]["strings"].as_object_mut().unwrap();
-            let keys: Vec<String> = s.keys().take(10).cloned().collect();
+            let keys: Vec<String> = s.keys().take(20).cloned().collect();
             for k in keys {
                 s.remove(&k);
             }

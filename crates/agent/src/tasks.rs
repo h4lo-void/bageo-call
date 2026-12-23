@@ -335,7 +335,13 @@ impl TaskStore {
         }
         task.summary = normalize_task_text(&task.summary);
         task.transcript = normalize_task_text(&task.transcript);
+        if let Some(a) = task.appointment.as_mut() {
+            a.note_agreed(None, Utc::now().timestamp());
+        }
         self.persist(&task).await?;
+        if task.appointment.is_some() {
+            crate::reminders::changed();
+        }
         info!(
             "task create id={} call_id={} status={:?}",
             task.id, task.call_id, task.status
@@ -376,7 +382,14 @@ impl TaskStore {
             idx.tasks.insert(0, loaded);
             0
         };
+        let before = idx.tasks[pos].appointment.clone();
         f(&mut idx.tasks[pos]);
+        if let Some(a) = idx.tasks[pos].appointment.as_mut() {
+            a.note_agreed(before.as_ref(), Utc::now().timestamp());
+        }
+        if before != idx.tasks[pos].appointment {
+            crate::reminders::changed();
+        }
         idx.tasks[pos].updated_at = now_rfc3339();
         let updated = idx.tasks[pos].clone();
         self.desk.sync(&updated);
@@ -430,6 +443,18 @@ impl TaskStore {
             }
             if let Some(v) = patch.appointment {
                 task.appointment = Some(v);
+            }
+        })
+        .await
+    }
+
+    /// Note the reminder of the time `start` and how it went; `sent`: a text
+    /// left the phone then (unix seconds).
+    pub(crate) async fn set_reminder(&self, id: &str, start: &str, result: &str, sent: Option<i64>) -> Result<TaskRecord> {
+        self.mutate(id, |task| {
+            if let Some(a) = task.appointment.as_mut() {
+                (a.reminded_for, a.reminder) = (start.to_string(), result.to_string());
+                a.sent_at.extend(sent);
             }
         })
         .await

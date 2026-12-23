@@ -1974,6 +1974,15 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
+              <label class="bsw"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptRemindBox" hidden>
+                <span class="lbl" id="lbl-appt-remind" data-i18n="f_appt_remind_before"></span>
+                <div class="inline bk-dur" id="f-appointment_remind_minutes" data-k="appointment_remind_minutes" data-t="dur" data-min="60" data-max="10080" role="group" aria-labelledby="lbl-appt-remind">
+                  <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
+                  <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
+                </div>
+                <div class="field-err" role="alert" hidden></div>
+              </div>
             </div>
           </details>
         </div>
@@ -6213,6 +6222,7 @@ function boDetail(b) {
   if (b.unheard) line(t("bo_unheard"), "bad");
   if (calendar && b.state === "not_in_calendar" && b.write_error) line(boWriteWhy(b.write_error), "bad");
   if (told) line(told.text, told.bad ? "bad" : "");
+  if (b.reminder) line(t("bo_remind_" + b.reminder), b.reminder === "missed" || b.reminder === "unknown" ? "bad" : "");
   if (b.cancelled_by === "caller") line(t("bo_by_caller"));
   if (b.replaces_start && b.state !== "change") line(t("bo_was", { time: boIso(boFull(b.replaces_start)) }));
   if (b.state === "pending" && b.hold_until) line(t("bo_hold_until", { time: boIso(boFull(b.hold_until)) }));
@@ -9697,7 +9707,8 @@ function apptDurText(minutes) {
 // What keeps a booking time from being saved: { box (where it is said), at, text } or null.
 // Nothing while the calendar settings are not shown.
 function apptProblem(el) {
-  if ($("f-appointment_mode").value !== "calendar") return null;
+  // The reminder's time counts whenever its switch is on, with or without the calendar.
+  if (el.id === "f-appointment_remind_minutes" ? !$("apptRemindOn").checked : $("f-appointment_mode").value !== "calendar") return null;
   if (el.dataset.t === "hours") return apptHoursEdited ? apptHoursProblem() : null;
   if (apptDurValue(el) !== null) return null;
   return {

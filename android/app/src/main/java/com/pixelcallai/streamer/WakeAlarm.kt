@@ -20,6 +20,9 @@ import java.io.File
  * to see a time added since. While the app runs, each new time sets the alarm again at
  * once ([watch]).
  *
+ * In normal phone mode the alarm starts the service only for a reminder text to a caller
+ * (`remind_ms` in the same file), and it stops again once that has gone.
+ *
  * Exact alarms are used when Android allows them; otherwise an inexact alarm, set early
  * enough that Android's allowed delay still lands it before the time ([triggerAt]).
  */
@@ -48,6 +51,26 @@ object WakeAlarm {
      */
     internal fun parseWakeAt(text: String): Long? =
         AT_MS.find(text)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
+
+    private val REMIND_MS = Regex("\"remind_ms\"\\s*:\\s*(\\d{1,18})\\s*[,}]")
+
+    /** The time of the next reminder text in [WAKE_FILE], or null when there is none. */
+    internal fun parseRemindAt(text: String): Long? =
+        REMIND_MS.find(text)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
+
+    /** The reminder's time when it is due at this wake (the app is up [LEAD_MS] before it). */
+    internal fun reminderDue(now: Long, wakeText: String?): Long? =
+        wakeText?.let(::parseRemindAt)?.takeIf { it <= now + LEAD_MS + MIN_STEP_MS }
+
+    /** [reminderDue] of the file as it is now. */
+    fun reminderDue(ctx: Context): Long? = reminderDue(System.currentTimeMillis(), readWakeFile(ctx))
+
+    private fun readWakeFile(ctx: Context): String? = try {
+        wakeFile(ctx.applicationContext).takeIf { it.isFile }?.readText(Charsets.UTF_8)
+    } catch (e: Exception) {
+        Log.w(TAG, "wake time not read: ${e.message}")
+        null
+    }
 
     /**
      * When the next alarm goes off, `now` and `due` in ms since 1970 (`due` null: nothing due).
@@ -113,12 +136,7 @@ object WakeAlarm {
         if (!BuildConfig.STANDALONE) return
         val app = ctx.applicationContext
         val am = app.getSystemService(AlarmManager::class.java) ?: return
-        val text = try {
-            wakeFile(app).takeIf { it.isFile }?.readText(Charsets.UTF_8)
-        } catch (e: Exception) {
-            Log.w(TAG, "wake time not read: ${e.message}")
-            null
-        }
+        val text = readWakeFile(app)
         val due = text?.let(::parseWakeAt)
         val exact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) am.canScheduleExactAlarms() else true
         val now = System.currentTimeMillis()
