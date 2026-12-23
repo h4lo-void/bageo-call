@@ -100,7 +100,7 @@ class LiveContractTest {
     fun defaults_match_the_decided_table() {
         val table = NotifyDefaults.table()
         assertEquals("false", table["n.ring_preview.on"])
-        assertEquals("6", table["n.ring_preview.secs"])
+        assertFalse(table.containsKey("n.ring_preview.secs"))
         assertEquals(6, LiveFrames.clampRingPreviewSecs(6))
         assertEquals(3, LiveFrames.clampRingPreviewSecs(1))
         assertEquals(8, LiveFrames.clampRingPreviewSecs(99))
@@ -112,7 +112,7 @@ class LiveContractTest {
         assertEquals("on", table["n.summary.sound"])
         assertEquals("banner", table["n.errand_result.style"])
         assertEquals("banner", table["n.ai_question.style"])
-        assertEquals("tray", table["n.reminder.style"])
+        assertEquals("banner", table["n.reminder.style"])
         assertEquals("auto", table["n.live.translate"])
         assertFalse(table.containsKey("n.island.vendor"))
         assertFalse(LiveFrames.OWNER_NOTE_BLOCKED_DURING_STALL)
