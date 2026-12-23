@@ -108,6 +108,9 @@
     "ap_retry_sms": "重傳簡訊",
     "ap_sms_from": "用哪支手機傳",
     "ap_sms_from_call": "{phone}（接這通的手機）",
+    "sms_c_paid_number": "付費、加值或服務號碼",
+    "sms_c_abroad": "國外號碼不自動傳",
+    "sms_c_limit": "通知次數太多了",
     "sms_c_offline": "手機沒連線",
     "sms_c_old_app": "手機 App 太舊",
     "sms_c_timeout": "手機沒有回應",
@@ -155,6 +158,7 @@
     "ap_call_done": "AI 回電已結束",
     "ap_call_no_answer": "AI 回電未接聽",
     "ap_call_cut": "AI 回電中途斷線",
+    "ap_call_limit": "通知太多次了，請自己聯絡對方。",
     "ap_call_failed": "AI 回電撥不出去",
     "ap_call_no_phone": "無法回電：沒有手機連線",
     "ap_call_send_failed": "無法回電：手機沒收到",
@@ -1905,6 +1909,8 @@
     "bo_add": "新增到行事曆",
     "bo_more_n": "還有 {n} 筆",
     "bo_not_told": "對方沒收到通知",
+    "bo_err_too_many": "通知太多次了，請自己聯絡對方。",
+    "bo_err_too_soon": "剛通知過，1 分鐘後再試。",
     "bo_err_calendar_error": "行事曆沒有收下，請再試一次。"
   }
 }

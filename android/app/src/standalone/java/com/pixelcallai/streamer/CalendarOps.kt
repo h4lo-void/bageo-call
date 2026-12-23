@@ -313,6 +313,11 @@ internal fun refLine(tag: String): String = "Bageo ref: $tag"
 internal fun hasMark(appUri: String, description: String, tag: String): Boolean =
     tag.isNotEmpty() && (appUri == appUri(tag) || description.lineSequence().any { it.trim() == refLine(tag) })
 
+/** An event Bageo wrote: noted when it was written or seen, or carrying its mark. */
+internal fun isOwnEvent(e: CalEvent?, noted: Boolean): Boolean =
+    noted || (e != null && (e.appUri.startsWith(appUri("")) && e.appUri.length > appUri("").length ||
+        e.description.lineSequence().any { it.trim().startsWith(refLine("")) }))
+
 internal fun withRefLine(description: String, tag: String): String = when {
     description.lineSequence().any { it.trim() == refLine(tag) } -> description
     description.isBlank() -> refLine(tag)

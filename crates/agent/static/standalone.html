@@ -5762,7 +5762,10 @@ async function retrySms(id) {
   apptResult = null;
   renderAppts();
   try { await api("/appointments/" + encodeURIComponent(id) + "/retry-sms", jsonBody("POST", {})); }
-  catch (e) { apptResult = { id, text: e.message }; }
+  catch (e) {
+    const code = String((e.data && e.data.code) || "");
+    apptResult = { id, text: BO_ERRORS.includes(code) ? boErrText(code) : e.message };
+  }
   finally { apptBusy.delete(id); }
   await loadAppts();
   if (detail.id) loadDetail(detail.id);
@@ -5795,7 +5798,7 @@ const boMode = () => !!S && !boHidden() && S.appointment_mode === "confirm";
 let boWasHidden = false;
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
-const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "no_calendar", "changed", "gone", "calendar_error"];
+const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "no_calendar", "changed", "gone", "calendar_error", "too_many", "too_soon"];
 const boIso = (s) => "\u2068" + s + "\u2069";
 const boErrText = (code) => code === "network" ? t("err_network") : code === "no_calendar" ? t("appt_cal_none") : BO_ERRORS.includes(code) ? t("bo_err_" + code) : t("err_try_again");
 // Why a booking is not in the calendar (`write_error`).
@@ -5804,7 +5807,7 @@ const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] 
 function boGroup(b) {
   if (BO_WAIT.includes(b.state)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
-  if (b.cancelled_by === "calendar" && !b.notice && b.can && b.can.notify) return "wait";
+  if (b.cancelled_by === "calendar" && b.can && b.can.notify) return "wait";
   return BO_PAST.includes(b.state) ? "past" : "next";
 }
 function boFull(stamp) {

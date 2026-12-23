@@ -108,6 +108,9 @@
     "ap_retry_sms": "문자 다시 보내기",
     "ap_sms_from": "보낼 휴대폰",
     "ap_sms_from_call": "{phone} (이 전화를 받은 휴대폰)",
+    "sms_c_paid_number": "유료 또는 서비스 번호",
+    "sms_c_abroad": "해외 번호는 자동으로 보내지 않음",
+    "sms_c_limit": "너무 여러 번 알림",
     "sms_c_offline": "휴대폰이 연결되어 있지 않음",
     "sms_c_old_app": "휴대폰 앱이 오래됨",
     "sms_c_timeout": "휴대폰이 응답하지 않음",
@@ -155,6 +158,7 @@
     "ap_call_done": "AI 회신이 끝났습니다",
     "ap_call_no_answer": "AI 회신에 받지 않음",
     "ap_call_cut": "AI의 회신 전화가 중간에 끊겼습니다",
+    "ap_call_limit": "너무 여러 번 알렸습니다. 직접 연락해 주세요.",
     "ap_call_failed": "AI가 전화를 걸지 못했습니다",
     "ap_call_no_phone": "회신 불가: 연결된 휴대폰 없음",
     "ap_call_send_failed": "회신 불가: 휴대폰이 받지 못함",
@@ -1905,6 +1909,8 @@
     "bo_add": "캘린더에 추가",
     "bo_more_n": "{n}건 더 보기",
     "bo_not_told": "상대에게 안 전해짐",
+    "bo_err_too_many": "너무 여러 번 알렸습니다. 직접 연락해 주세요.",
+    "bo_err_too_soon": "방금 보냈습니다. 1분 뒤에 다시 시도하세요.",
     "bo_err_calendar_error": "캘린더에 저장되지 않았습니다. 다시 시도하세요."
   }
 }

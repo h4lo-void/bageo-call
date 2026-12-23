@@ -108,6 +108,9 @@
     "ap_retry_sms": "Renvoyer le SMS",
     "ap_sms_from": "Envoyer depuis",
     "ap_sms_from_call": "{phone} (a pris l'appel)",
+    "sms_c_paid_number": "numéro payant ou de service",
+    "sms_c_abroad": "numéro étranger, pas d'envoi automatique",
+    "sms_c_limit": "trop d'envois",
     "sms_c_offline": "le téléphone n'est pas connecté",
     "sms_c_old_app": "l'application du téléphone est trop ancienne",
     "sms_c_timeout": "le téléphone n'a pas répondu",
@@ -155,6 +158,7 @@
     "ap_call_done": "Le rappel est terminé",
     "ap_call_no_answer": "Rappel sans réponse",
     "ap_call_cut": "Le rappel de l'IA a été coupé",
+    "ap_call_limit": "Trop d'envois. Contactez la personne vous-même.",
     "ap_call_failed": "L'IA n'a pas pu passer l'appel",
     "ap_call_no_phone": "Pas de rappel : aucun téléphone connecté",
     "ap_call_send_failed": "Pas de rappel : le téléphone ne l'a pas reçu",
@@ -1905,6 +1909,8 @@
     "bo_add": "Ajouter à l’agenda",
     "bo_more_n": "{n} de plus",
     "bo_not_told": "Appelant non prévenu",
+    "bo_err_too_many": "Trop d'envois. Contactez la personne vous-même.",
+    "bo_err_too_soon": "Envoyé à l'instant. Réessayez dans une minute.",
     "bo_err_calendar_error": "L’agenda ne l’a pas enregistré. Réessayez."
   }
 }

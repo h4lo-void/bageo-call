@@ -4262,6 +4262,11 @@ async fn appointment_retry_sms(
             info!(task_id = id.as_str(), sms = sms.as_str(), "appointment sms retried");
             Json(json!({"ok": sms == "sent", "sms": sms, "message": line})).into_response()
         }
+        Ok(crate::appointments::RetrySms::Limited { sms, why }) => (
+            StatusCode::CONFLICT,
+            Json(json!({"ok": false, "sms": sms, "code": why.code(), "error": crate::appointments::refusal_text(why, None)})),
+        )
+            .into_response(),
         Ok(crate::appointments::RetrySms::NotAllowed { sms }) => (
             StatusCode::CONFLICT,
             Json(json!({
@@ -7840,6 +7845,8 @@ pub(crate) mod tests {
             .settings_store
             .apply_patch(&json!({
                 "appointment_mode": "confirm", "appointment_calendar": true, "appointment_accept": "hold", "appointment_sms": false,
+                // The number has no country code: read by this, not by what other tests noted.
+                "home_country": "tw",
                 "appointment_hours": [{"days": "1234567", "from": "09:00", "to": "15:00"}],
             }))
             .unwrap();

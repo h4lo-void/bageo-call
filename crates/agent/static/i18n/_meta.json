@@ -319,6 +319,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "ap_call_limit": {
+    "where": "a label or sentence in the console. English: Told too many times. Contact them yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ap_call_failed": {
     "where": "a label or sentence in the console. English: The AI's call-back couldn't be placed",
     "who": "the owner",
@@ -463,6 +468,31 @@
   },
   "ap_res_yes_sent": {
     "where": "a label or sentence in the console. English: Accepted, text sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_paid_number": {
+    "where": "a label or sentence in the console. English: paid or service number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_abroad": {
+    "where": "a label or sentence in the console. English: number abroad, not texted automatically",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_limit": {
+    "where": "a label or sentence in the console. English: told too many times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_too_many": {
+    "where": "a label or sentence in the console. English: Told too many times. Contact them yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_too_soon": {
+    "where": "a label or sentence in the console. English: Just sent. Try again in a minute.",
     "who": "the owner",
     "placeholders": []
   },

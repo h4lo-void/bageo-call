@@ -108,6 +108,9 @@
     "ap_retry_sms": "Reenviar o SMS",
     "ap_sms_from": "Enviar de",
     "ap_sms_from_call": "{phone} (atendeu a ligação)",
+    "sms_c_paid_number": "número pago ou de serviço",
+    "sms_c_abroad": "número estrangeiro, sem envio automático",
+    "sms_c_limit": "avisos demais",
     "sms_c_offline": "o telefone não está conectado",
     "sms_c_old_app": "o app do telefone é antigo demais",
     "sms_c_timeout": "o celular não respondeu",
@@ -155,6 +158,7 @@
     "ap_call_done": "A ligação de volta terminou",
     "ap_call_no_answer": "A IA ligou e ninguém atendeu",
     "ap_call_cut": "A ligação da IA caiu",
+    "ap_call_limit": "Avisos demais. Entre em contato você mesmo.",
     "ap_call_failed": "A IA não conseguiu ligar",
     "ap_call_no_phone": "Sem retorno: nenhum celular conectado",
     "ap_call_send_failed": "Sem retorno: o celular não recebeu",
@@ -1905,6 +1909,8 @@
     "bo_add": "Adicionar ao calendário",
     "bo_more_n": "Mais {n}",
     "bo_not_told": "Sem aviso",
+    "bo_err_too_many": "Avisos demais. Entre em contato você mesmo.",
+    "bo_err_too_soon": "Acabou de ser enviado. Tente em um minuto.",
     "bo_err_calendar_error": "O calendário não guardou. Tente de novo."
   }
 }
