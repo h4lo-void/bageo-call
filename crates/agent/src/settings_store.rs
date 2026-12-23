@@ -3295,6 +3295,9 @@ struct Overrides {
     appointment_calendar: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_ui: Option<bool>,
+    /// `appointment_mode` as it was when `appointment_ui` was switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_mode_hidden: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_accept: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4729,6 +4732,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.calendar_app.take() {
         ov.calendar_app = Some(crate::calendar::sanitize_app(&v));
     }
+    let (mode_before, ui_before) = (ov.appointment_mode.clone(), ov.appointment_ui != Some(false));
     p_string(patch, "appointment_mode", &mut ov.appointment_mode);
     if let Some(v) = ov.appointment_mode.take() {
         ov.appointment_mode = Some(sanitize_appointment_mode(&v));
@@ -4754,6 +4758,17 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
         && ov.appointment_ui == Some(false)
     {
         ov.appointment_ui = Some(true);
+    }
+    // The switch off and on again brings back how bookings were taken.
+    let ui = ov.appointment_ui != Some(false);
+    if ui_before && !ui {
+        ov.appointment_mode_hidden = mode_before.filter(|m| m != "off");
+    } else if !ui_before && ui {
+        if let Some(kept) = ov.appointment_mode_hidden.take() {
+            if patch.get("appointment_mode").is_none() {
+                ov.appointment_mode = Some(kept);
+            }
+        }
     }
     p_string(patch, "appointment_accept", &mut ov.appointment_accept);
     if let Some(v) = ov.appointment_accept.take() {
@@ -6350,7 +6365,21 @@ mod tests {
         assert!(!loaded.apply_patch(&json!({ "appointment_mode": "off" })).unwrap().appointment_ui);
         assert!(!loaded.apply_patch(&json!({ "appointment_sms": true })).unwrap().appointment_ui);
         assert!(loaded.apply_patch(&json!({ "appointment_mode": "confirm" })).unwrap().appointment_ui);
-        assert_eq!(shown["appointment_accept"], "hold");
+        // The switch off and on again: the way bookings were taken comes back.
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        let back = SettingsStore::load(base.clone()).apply_patch(&json!({ "appointment_ui": true })).unwrap();
+        assert_eq!((back.appointment_ui, back.appointment_mode.as_str()), (true, "confirm"));
+        // It was off before: it stays off.
+        let other = SettingsStore::load(base.clone());
+        other.apply_patch(&json!({ "appointment_mode": "off" })).unwrap();
+        other.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert_eq!(other.apply_patch(&json!({ "appointment_ui": true })).unwrap().appointment_mode, "off");
+        loaded.apply_patch(&json!({ "appointment_mode": "confirm" })).unwrap();
+        // Telling nobody is a way of its own.
+        assert_eq!(other.apply_patch(&json!({ "appointment_reply": " None " })).unwrap().appointment_reply, "none");
+        assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_reply, "none");
+        other.apply_patch(&json!({ "appointment_reply": "auto" })).unwrap();        assert_eq!(shown["appointment_accept"], "hold");
         assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
         assert_eq!(shown["appointment_hold_minutes"], 2880);
 

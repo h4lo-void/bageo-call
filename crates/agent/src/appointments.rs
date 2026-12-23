@@ -866,23 +866,26 @@ pub fn reply_options(rt: &RuntimeSettings, caller_id: &str, region: Option<&str>
 /// mobile), else a call (a landline, a toll-free or foreign number that takes
 /// no texts), else nobody (a hidden number); `sms` / `call` = only that one,
 /// else nobody. `sms` that cannot go (texts switched off, or a number that
-/// takes none) falls back to a call when the number may be called.
+/// takes none) falls back to a call when the number may be called. `none` =
+/// nobody, ever.
 pub fn default_reply(setting: &str, opts: ReplyOptions) -> Reply {
     let pick = |way: Reply| if opts.allows(way) { way } else { Reply::None };
     match setting.trim().to_ascii_lowercase().as_str() {
         "sms" if opts.sms => Reply::Sms,
         "sms" => pick(Reply::Call),
         "call" => pick(Reply::Call),
+        "none" => Reply::None,
         _ if opts.sms => Reply::Sms,
         _ => pick(Reply::Call),
     }
 }
 
-/// Setting `appointment_reply`: `auto` (default), `sms` or `call`.
+/// Setting `appointment_reply`: `auto` (default), `sms`, `call` or `none`.
 pub fn sanitize_reply_setting(s: &str) -> String {
     match s.trim().to_ascii_lowercase().as_str() {
         "sms" => "sms",
         "call" => "call",
+        "none" => "none",
         _ => "auto",
     }
     .to_string()
@@ -7685,6 +7688,8 @@ struct ReplyWords {
     hidden: &'static str,
     /// Nobody was told (the owner's choice).
     none: &'static str,
+    /// Nobody will be told (setting `appointment_reply`).
+    quiet: &'static str,
     /// The call-back is being placed; `{}` = the number.
     dialing: &'static str,
     /// It could not be placed; `{}` = why.
@@ -7696,26 +7701,27 @@ struct ReplyWords {
 }
 
 fn reply_words(lang: Lang) -> ReplyWords {
-    let w = |label, call_will, hidden, none, dialing, not_placed, no_phone, send_failed| ReplyWords {
+    let w = |label, call_will, hidden, none, quiet, dialing, not_placed, no_phone, send_failed| ReplyWords {
         label,
         call_will,
         hidden,
         none,
+        quiet,
         dialing,
         not_placed,
         no_phone,
         send_failed,
     };
     match lang {
-        Lang::ZhTw => w("回覆方式", "按同意或不同意後，AI 會打電話告訴對方", "未顯示號碼，沒辦法通知對方", "沒有通知對方", "AI 正在回電給 {}", "AI 沒有回電：{}", "沒有可以撥號的手機連線", "手機沒收到撥號指令"),
-        Lang::ZhCn => w("回复方式", "按同意或不同意后，AI 会打电话告诉对方", "未显示号码，没办法通知对方", "没有通知对方", "AI 正在回拨给 {}", "AI 没有回拨：{}", "没有可以拨号的手机连接", "手机没收到拨号指令"),
-        Lang::En | Lang::Ext(_) => w("Reply", "the AI calls them back once you tap Accept or Decline", "hidden number: the caller can't be told", "the caller was not told", "The AI is calling {} back", "No call-back: {}", "no phone is connected to place the call", "the phone did not get the request to call"),
-        Lang::Ja => w("返事の方法", "承諾またはお断りの後、AI が電話で伝えます", "非通知のため相手に伝えられません", "相手には伝えていません", "AI が {} に折り返し電話しています", "折り返し電話をかけていません：{}", "電話をかけられるスマホが接続されていません", "スマホに発信の指示が届きませんでした"),
-        Lang::Ko => w("회신 방법", "수락하거나 거절하면 AI가 전화로 알려 줍니다", "발신번호 표시 제한이라 알릴 수 없습니다", "상대에게 알리지 않았습니다", "AI가 {}에게 다시 전화하는 중입니다", "다시 전화하지 않았습니다: {}", "전화를 걸 수 있는 휴대폰이 연결되어 있지 않음", "휴대폰이 발신 요청을 받지 못함"),
-        Lang::Es => w("Respuesta", "la IA le llama para decírselo cuando aceptes o rechaces", "número oculto: no se le puede avisar", "no se avisó a quien llamó", "La IA está llamando a {}", "No se devolvió la llamada: {}", "no hay ningún teléfono conectado para llamar", "el teléfono no recibió la orden de llamar"),
-        Lang::Fr => w("Réponse", "l'IA rappelle cette personne quand vous acceptez ou refusez", "numéro masqué : impossible de prévenir l'appelant", "l'appelant n'a pas été prévenu", "L'IA rappelle le {}", "Pas de rappel : {}", "aucun téléphone connecté pour appeler", "le téléphone n'a pas reçu la demande d'appel"),
-        Lang::De => w("Antwort", "die KI ruft zurück, sobald du zusagst oder absagst", "unterdrückte Nummer: der Anrufer kann nicht benachrichtigt werden", "der Anrufer wurde nicht benachrichtigt", "Die KI ruft {} zurück", "Kein Rückruf: {}", "kein Telefon verbunden, das anrufen kann", "das Telefon hat den Anrufauftrag nicht bekommen"),
-        Lang::Pt => w("Resposta", "a IA liga de volta quando você aceitar ou recusar", "número oculto: não dá para avisar", "quem ligou não foi avisado", "A IA está ligando para {}", "Sem retorno de ligação: {}", "nenhum telefone conectado para ligar", "o telefone não recebeu o pedido de ligação"),
+        Lang::ZhTw => w("回覆方式", "按同意或不同意後，AI 會打電話告訴對方", "未顯示號碼，沒辦法通知對方", "沒有通知對方", "不會通知對方", "AI 正在回電給 {}", "AI 沒有回電：{}", "沒有可以撥號的手機連線", "手機沒收到撥號指令"),
+        Lang::ZhCn => w("回复方式", "按同意或不同意后，AI 会打电话告诉对方", "未显示号码，没办法通知对方", "没有通知对方", "不会通知对方", "AI 正在回拨给 {}", "AI 没有回拨：{}", "没有可以拨号的手机连接", "手机没收到拨号指令"),
+        Lang::En | Lang::Ext(_) => w("Reply", "the AI calls them back once you tap Accept or Decline", "hidden number: the caller can't be told", "the caller was not told", "the caller won't be told", "The AI is calling {} back", "No call-back: {}", "no phone is connected to place the call", "the phone did not get the request to call"),
+        Lang::Ja => w("返事の方法", "承諾またはお断りの後、AI が電話で伝えます", "非通知のため相手に伝えられません", "相手には伝えていません", "相手には伝えません", "AI が {} に折り返し電話しています", "折り返し電話をかけていません：{}", "電話をかけられるスマホが接続されていません", "スマホに発信の指示が届きませんでした"),
+        Lang::Ko => w("회신 방법", "수락하거나 거절하면 AI가 전화로 알려 줍니다", "발신번호 표시 제한이라 알릴 수 없습니다", "상대에게 알리지 않았습니다", "상대에게 알리지 않습니다", "AI가 {}에게 다시 전화하는 중입니다", "다시 전화하지 않았습니다: {}", "전화를 걸 수 있는 휴대폰이 연결되어 있지 않음", "휴대폰이 발신 요청을 받지 못함"),
+        Lang::Es => w("Respuesta", "la IA le llama para decírselo cuando aceptes o rechaces", "número oculto: no se le puede avisar", "no se avisó a quien llamó", "no se avisará a quien llamó", "La IA está llamando a {}", "No se devolvió la llamada: {}", "no hay ningún teléfono conectado para llamar", "el teléfono no recibió la orden de llamar"),
+        Lang::Fr => w("Réponse", "l'IA rappelle cette personne quand vous acceptez ou refusez", "numéro masqué : impossible de prévenir l'appelant", "l'appelant n'a pas été prévenu", "l'appelant ne sera pas prévenu", "L'IA rappelle le {}", "Pas de rappel : {}", "aucun téléphone connecté pour appeler", "le téléphone n'a pas reçu la demande d'appel"),
+        Lang::De => w("Antwort", "die KI ruft zurück, sobald du zusagst oder absagst", "unterdrückte Nummer: der Anrufer kann nicht benachrichtigt werden", "der Anrufer wurde nicht benachrichtigt", "der Anrufer wird nicht benachrichtigt", "Die KI ruft {} zurück", "Kein Rückruf: {}", "kein Telefon verbunden, das anrufen kann", "das Telefon hat den Anrufauftrag nicht bekommen"),
+        Lang::Pt => w("Resposta", "a IA liga de volta quando você aceitar ou recusar", "número oculto: não dá para avisar", "quem ligou não foi avisado", "quem ligou não será avisado", "A IA está ligando para {}", "Sem retorno de ligação: {}", "nenhum telefone conectado para ligar", "o telefone não recebeu o pedido de ligação"),
     }
 }
 
@@ -9925,6 +9931,7 @@ pub fn card_text(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, li
             Reply::Sms => format!("{}{sep}{}", p.ap_sms, p.ap_sms_will),
             Reply::Call => format!("{}{sep}{}", w.label, w.call_will),
             Reply::None if !callable(&task.caller_id) => format!("{}{sep}{}", w.label, w.hidden),
+            Reply::None if rt.appointment_reply == "none" => format!("{}{sep}{}", w.label, w.quiet),
             Reply::None if !rt.appointment_sms => format!("{}{sep}{}", p.ap_sms, p.ap_sms_off),
             Reply::None => format!("{}{sep}{}", p.ap_sms, p.ap_sms_cannot),
         });
@@ -10268,7 +10275,7 @@ impl Decision {
 /// A paid number that nothing else reaches goes the way of a text, which is
 /// then not sent and says why ([`text_caller`]).
 fn note_blocked(rt: &RuntimeSettings, caller_id: &str, region: Option<&str>, asked: Option<Reply>, way: Reply) -> Reply {
-    if way == Reply::None && asked != Some(Reply::None) && rt.appointment_sms && paid_number(caller_id, region) {
+    if way == Reply::None && asked != Some(Reply::None) && rt.appointment_reply != "none" && rt.appointment_sms && paid_number(caller_id, region) {
         Reply::Sms
     } else {
         way
@@ -13228,6 +13235,31 @@ mod tests {
         assert_eq!((sanitize_reply_setting(" Call "), sanitize_reply_setting("x")), ("call".to_string(), "auto".to_string()));
     }
 
+    #[tokio::test]
+    async fn the_setting_can_be_to_tell_nobody() {
+        let (root, store, calls) = stores();
+        let mut rt = plain_settings();
+        rt.appointment_sms = true;
+        rt.appointment_reply = sanitize_reply_setting("none");
+        assert_eq!(rt.appointment_reply, "none");
+        for number in ["0912345678", "0225550123", "0204-123456", ""] {
+            assert_eq!(default_reply(&rt.appointment_reply, reply_options(&rt, number, Some("tw"))), Reply::None, "{number}");
+        }
+        assert_eq!(note_blocked(&rt, "0204-123456", Some("tw"), None, Reply::None), Reply::None);
+        let a = appt(&later(2, 15), &later(2, 16), "鐪嬫埧");
+        let control = ControlRegistry::default();
+        let t = store.create(TaskRecord { id: String::new(), ..task_for("0912345678", &a) }).await.unwrap();
+        let (_, card) = card_text(&rt, &t, t.appointment.as_ref().unwrap(), "");
+        assert!(card.contains("涓嶆渻閫氱煡灏嶆柟"), "{card}");
+        let (task, _, _) = owner(&rt, "", &store, &calls, Some(&control)).decide(&t.id, true, None, None).await.unwrap();
+        let got = task.appointment.unwrap();
+        assert_eq!((got.reply.as_str(), got.sms.as_str(), got.call.as_str()), ("none", "", ""));
+        // One booking can still be told another way.
+        let t = store.create(TaskRecord { id: String::new(), ..task_for("0225550123", &a) }).await.unwrap();
+        let (task, _, _) = owner(&rt, "", &store, &calls, Some(&control)).decide(&t.id, true, Some(Reply::Call), None).await.unwrap();
+        assert_eq!(task.appointment.unwrap().reply, "call");
+        let _ = std::fs::remove_dir_all(&root);
+    }
     #[tokio::test]
     async fn the_owner_picks_how_the_caller_is_told() {
         let (root, store, calls) = stores();
