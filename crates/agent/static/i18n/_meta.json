@@ -6988,7 +6988,12 @@
     "placeholders": []
   },
   "ts_custom": {
-    "where": "a label or sentence in the console. English: Your own prompt is in use, so the talk style and shop mode are not applied.",
+    "where": "a label or sentence in the console. English: Your own prompt is in use, so the talk style is not applied.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ts_custom_shop": {
+    "where": "Phone app, Settings > Speaking, under Talk style when the owner's own prompt is in use. English: Your own prompt is in use, so the talk style and shop mode are not applied.",
     "who": "the owner",
     "placeholders": []
   },
