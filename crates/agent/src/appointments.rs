@@ -505,6 +505,43 @@ fn next_seq() -> u64 {
     SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Something the caller was asked for when booking (setting `appointment_ask`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail {
+    /// `phone`, `people`, `note` or `custom`.
+    pub key: String,
+    /// The owner's name for a `custom` item, as it was then; else empty.
+    #[serde(default)]
+    pub label: String,
+    pub value: String,
+}
+
+/// Details a notification or card lists.
+const NOTICE_DETAILS_MAX: usize = 3;
+
+/// `item: value`, one line each, for the first `max` of the details.
+fn detail_lines(appt: &Appointment, max: usize) -> Vec<String> {
+    if appt.details.is_empty() {
+        return Vec::new();
+    }
+    let p = texts();
+    let clean = |s: &str, n: usize| clean_text(Some(&Value::from(s)), n);
+    appt.details
+        .iter()
+        .filter_map(|d| {
+            let value = clean(&d.value, 80);
+            let label = match d.key.as_str() {
+                "phone" => p.ap_d_phone.to_string(),
+                "people" => p.ap_d_people.to_string(),
+                "note" => p.ap_d_note.to_string(),
+                _ => clean(&d.label, 20),
+            };
+            (!value.is_empty() && !label.is_empty()).then(|| format!("{label}{}{value}", p.sep))
+        })
+        .take(max)
+        .collect()
+}
+
 /// A time agreed with a caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appointment {
@@ -516,6 +553,9 @@ pub struct Appointment {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub caller_name: String,
+    /// What else the caller was asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<Detail>,
     /// `confirm` or `auto`: how the call took it.
     pub mode: String,
     /// [`PENDING`], [`BOOKED`], [`CONFIRMED`] or [`DECLINED`].
@@ -2438,6 +2478,7 @@ pub fn event_description(caller_id: &str, appt: &Appointment) -> String {
     if !appt.title.trim().is_empty() {
         parts.push(format!("{}{sep}{}", p.ap_what, appt.title.trim()));
     }
+    parts.extend(detail_lines(appt, usize::MAX));
     parts.push("Bageo".to_string());
     parts.join("\n")
 }
@@ -3558,7 +3599,11 @@ fn keep_until(appt: &mut Appointment, until: NaiveDateTime, now: NaiveDateTime) 
 /// The phone's own notification the moment an appointment is in the calendar.
 fn notice_booked(caller_id: &str, appt: &Appointment) {
     let who = if appt.caller_name.trim().is_empty() { display_caller(caller_id) } else { appt.caller_name.trim().into() };
-    let body = format!("{} {who}", appt.when(locale::notify_lang()));
+    let mut body = format!("{} {who}", appt.when(locale::notify_lang()));
+    for line in detail_lines(appt, NOTICE_DETAILS_MAX) {
+        body.push('\n');
+        body.push_str(&line);
+    }
     #[cfg(test)]
     BOOKED_NOTICES.lock().unwrap().push((appt.tag.clone(), body.clone()));
     crate::live_feed::local_task_notice("reminder", "", "", caller_id, &texts().ap_booked, &body, "bookings");
@@ -6420,6 +6465,10 @@ fn summary_line_one(appt: &Appointment, link: &str) -> String {
         s.push_str(" — ");
         s.push_str(&web);
     }
+    for line in detail_lines(appt, NOTICE_DETAILS_MAX) {
+        s.push('\n');
+        s.push_str(&line);
+    }
     if appt.time_unconfirmed {
         s.push_str("\n");
         s.push_str(&p.ap_time_unconfirmed);
@@ -6517,6 +6566,7 @@ pub fn card_text(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, li
     if !appt.title.trim().is_empty() {
         lines.push(format!("{}{sep}{}", p.ap_what, appt.title.trim()));
     }
+    lines.extend(detail_lines(appt, NOTICE_DETAILS_MAX));
     if !appt.caller_name.trim().is_empty() {
         lines.push(format!("{}{sep}{}", p.ap_name, appt.caller_name.trim()));
     }
@@ -8221,7 +8271,7 @@ impl<'a> Owner<'a> {
         };
         let contact = crate::contacts::lookup(&task.caller_id, region.as_deref()).map(|c| c.name);
         let writes = calendar_on(self.rt) && phone == Some(Capability::ReadWrite);
-        Some(json!({
+        let mut out = json!({
             "id": task.id,
             "start": a.start,
             "end": a.end,
@@ -8253,7 +8303,11 @@ impl<'a> Owner<'a> {
                 "notify": to_come && (opts.sms || opts.call) && to_tell(a),
                 "open_calendar": in_calendar && phone.is_some(),
             },
-        }))
+        });
+        if !a.details.is_empty() {
+            out["details"] = json!(a.details);
+        }
+        Some(out)
     }
 
     /// The times kept for callers: the owner is reminded once before one ends,
@@ -10664,6 +10718,38 @@ mod tests {
         assert!(hidden_off.contains("未顯示號碼，沒辦法通知對方"), "{hidden_off}");
         rt.appointment_reply = "call".into();
         assert!(card_text(&rt, &task, &a, "").1.contains("AI 會打電話告訴對方"));
+    }
+
+    #[test]
+    fn booking_details_show_in_notices_and_leave_them_alone_when_empty() {
+        let rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        let plain = appt("2026-11-14T15:00", "2026-11-14T16:00", "看房");
+        let old = serde_json::to_value(&plain).unwrap();
+        assert!(old.get("details").is_none(), "{old}");
+        assert!(serde_json::from_value::<Appointment>(old).unwrap().details.is_empty());
+
+        let detail = |key: &str, label: &str, value: &str| Detail { key: key.into(), label: label.into(), value: value.into() };
+        let mut a = plain.clone();
+        a.details = vec![
+            detail("phone", "", "0912345678"),
+            detail("people", "", "3\n假的一行\u{202e}"),
+            detail("custom", "車牌", "ABC-1234"),
+            detail("note", "", "會帶小狗"),
+        ];
+        let task = task_for("0912345678", &a);
+        let body = card_text(&rt, &task, &a, "").1;
+        assert!(body.contains("事由：看房\n聯絡電話：0912345678\n人數：3假的一行\n車牌：ABC-1234"), "{body}");
+        assert!(!body.contains("會帶小狗") && !body.contains('\u{202e}'), "{body}");
+        let line = summary_line(&a, "");
+        assert!(line.contains("\n聯絡電話：0912345678\n") && !line.contains("會帶小狗"), "{line}");
+        let entry = event_description("0912345678", &a);
+        assert!(entry.contains("\n注意事項：會帶小狗\nBageo") || entry.contains("\n要注意的事：會帶小狗\nBageo"), "{entry}");
+
+        let read: Appointment = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+        assert_eq!(read, a);
+        let without = card_text(&rt, &task_for("0912345678", &plain), &plain, "").1;
+        assert!(!without.contains("聯絡電話"), "{without}");
+        assert_eq!(event_description("0912345678", &plain).lines().count(), 3);
     }
 
     #[test]

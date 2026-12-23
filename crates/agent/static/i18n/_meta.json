@@ -9869,6 +9869,81 @@
     "who": "the owner",
     "placeholders": []
   },
+  "appt_ask": {
+    "where": "Booking settings: the row and the sheet title. English: What to ask",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_none": {
+    "where": "Right side of that row when nothing is asked. English: Nothing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_name": {
+    "where": "Item the AI asks a caller who books. English: Name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_phone": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_people": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Party size",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_purpose": {
+    "where": "Item the AI asks a caller who books: what the visit is for. English: What it's for",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_note": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Please note",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_add_ph": {
+    "where": "Placeholder of the box to type the owner's own item. English: Add your own",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_add": {
+    "where": "Button that adds the owner's own item. English: Add",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_safe": {
+    "where": "One line under the list: what is never asked. English: No card numbers, passwords or codes are asked.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_empty": {
+    "where": "Error when Add is pressed with an empty box. English: Type something first",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_dup": {
+    "where": "Error when the item is already there. English: Already on the list",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_ask_long": {
+    "where": "Error when the item is too long. English: Up to {n} characters",
+    "who": "the owner",
+    "placeholders": ["{n}"]
+  },
+  "appt_ask_del": {
+    "where": "Screen reader name of the remove button; {x} = the item. English: Remove {x}",
+    "who": "the owner",
+    "placeholders": ["{x}"]
+  },
+  "appt_ask_sep": {
+    "where": "Between a label and its value in an opened booking (colon). English: : ",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_keep": {
     "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
     "who": "the owner",
