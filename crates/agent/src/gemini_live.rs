@@ -861,7 +861,7 @@ pub(crate) use stall::{
 };
 #[cfg(test)]
 pub(crate) use stall::dialogue_is_sales;
-use scam_ask::{hard_alone, office_names_one, said_hard};
+use scam_ask::{asking_part, hard_alone, office_names_one, said_hard, soft_asks, times_named};
 use stall::{
     everyday_for_keywords, hits_point_to_sales, ordinary_call, sales_look_open, scenario_look_due, score_engages, stall_engages,
     stall_score_add,
@@ -2553,6 +2553,23 @@ fn hard_words_since(hits: &[String], heard_hard: bool, transcript: &Option<Arc<s
     said_hard(&said) || office_names_one(&said)
 }
 
+/// How often the caller has asked politely for a thing only scammers ask for
+/// ([`soft_asks`]) and named one ([`times_named`]). Counts, not places in the
+/// transcript: speech-to-text puts late words of the caller's in before the
+/// AI's answer to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct CallerAsks {
+    soft: usize,
+    named: usize,
+}
+
+/// [`CallerAsks`] of the call so far; `window`: the caller's latest words, when
+/// there is no transcript.
+fn caller_asks(transcript: &Option<Arc<std::sync::Mutex<String>>>, window: &str) -> CallerAsks {
+    let side = if transcript.is_some() { caller_side(transcript) } else { window.to_string() };
+    CallerAsks { soft: soft_asks(&side), named: times_named(&side) }
+}
+
 /// The model's words so far end on a farewell (「…好，掰掰。」「再見喔」) — the
 /// moment its streaming transcript shows one. Stricter than
 /// [`turn_ends_with_closing`]: no 「先這樣」, which also opens a sentence. Thanks
@@ -2831,11 +2848,20 @@ fn persona_resume_in(lang: crate::locale::Lang) -> String {
 ///   about codes).
 /// - An everyday word alone (the ATM, a code, a gift card: [`scam_ask`]) asks for
 ///   a look and backs its "scam", but never stalls a caller without one.
+/// - A polite ask for one of those things, or one spread over sentences
+///   ([`soft_asks`]): looked at at once, whatever was looked at before
+///   ([`StallReview::should_ask_for_ask`]). Only a sure "normal" lets it be: no
+///   answer or an unsure one stalls the caller.
+/// - A caller who asked for one outright and was let go: naming one again asks for
+///   a look too, and asking outright stalls them at once.
 const STALL_REVIEW_MAX: u32 = 3;
 const STALL_REVIEW_STEP: u32 = 2;
 /// The keywords trip mid-sentence: the first look may see half the
 /// introduction, the next one the whole of it, a third the caller's matter.
 const STALL_REVIEW_EARLY_MAX: u32 = 4;
+/// …of a caller who asked for one of a scammer's things, or says they are the
+/// police or a bank and named one.
+const STALL_REVIEW_EARLY_MAX_ASKED: u32 = 2;
 /// Failed looks in a row before the keywords decide alone.
 const STALL_REVIEW_FAIL_MAX: u32 = 2;
 /// Looks at a call no keyword flagged.
@@ -2900,6 +2926,12 @@ struct StallFacts {
     flagged: bool,
     /// Words only scammers say were heard ([`hard_words_since`]).
     hard_hit: bool,
+    /// A polite ask no look has let be yet ([`soft_asks`]).
+    soft_ask: bool,
+    /// The caller asked outright, was let go, and named one of the things again.
+    named_again: bool,
+    /// One of the two came after what the look read.
+    ask_unseen: bool,
     /// The keywords crossed the line only for an everyday word (the ATM, a code).
     everyday_only: bool,
     /// A saved contact or a number the owner marked safe.
@@ -3009,6 +3041,13 @@ struct StallReview {
     /// The transcript's length when the caller was last let go: words only
     /// scammers say count from there on.
     released_at: usize,
+    /// The caller asked outright for what only scammers ask for, at some point
+    /// of the call: once let go, naming such a thing gets them looked at again.
+    asked_outright: bool,
+    /// Their asks up to the last sure "normal" or release: only more count.
+    asks_let_be: CallerAsks,
+    /// Their asks in what the last look read.
+    asks_read: CallerAsks,
     /// The check asked because the caller asked whether it is an AI
     /// ([`StallReview::should_ask_confirm_for_identity`]).
     identity_confirm: bool,
@@ -3057,6 +3096,34 @@ impl StallReview {
         if self.normal_at.is_some_and(|at| score < at + STALL_REVIEW_STEP) {
             return false;
         }
+        self.start(LookOrigin::Keywords);
+        true
+    }
+
+    /// `asks` holds more than `seen`: a polite ask, or (asked outright and let
+    /// go before) one of the things named again.
+    fn more_asked(&self, asks: CallerAsks, seen: CallerAsks) -> (bool, bool) {
+        (asks.soft > seen.soft, self.asked_outright && self.released_at > 0 && asks.named > seen.named)
+    }
+
+    /// [`Self::more_asked`] since a look last let the caller be, for [`StallFacts`]:
+    /// the polite ask, the thing named again, and whether the look under way
+    /// did not read it.
+    fn standing_asks(&self, asks: CallerAsks) -> (bool, bool, bool) {
+        let (soft, named) = self.more_asked(asks, self.asks_let_be);
+        let (soft_since, named_since) = self.more_asked(asks, self.asks_read);
+        (soft, named, (soft && soft_since) || (named && named_since))
+    }
+
+    /// The caller has asked (`asks`) in words no look has read: look now, past
+    /// the caps and in place of a look put off to the end of their turn. While a
+    /// look is under way its answer sees to it ([`StallFacts::ask_unseen`]).
+    fn should_ask_for_ask(&mut self, asks: CallerAsks) -> bool {
+        let (soft, named, unseen) = self.standing_asks(asks);
+        if !(soft || named) || !unseen || self.pending || self.no_key {
+            return false;
+        }
+        self.after_turn = None;
         self.start(LookOrigin::Keywords);
         true
     }
@@ -3155,10 +3222,13 @@ impl StallReview {
         self.sure_normals = 0;
     }
 
-    /// The caller was let go at `score`, the transcript `at` bytes long: only
-    /// what they say from now on can stall them again.
-    fn note_released(&mut self, score: u32, at: usize) {
+    /// The caller was let go at `score`, the transcript `at` bytes long and
+    /// `asks` in it: only what they say from now on can stall them again.
+    fn note_released(&mut self, score: u32, at: usize, asks: CallerAsks) {
         self.released_at = at;
+        self.asks_let_be = asks;
+        self.asks_read = asks;
+        self.early = 0;
         self.normal_at = Some(score);
         self.everyday_normal = false;
         self.keyword_rule = false;
@@ -3260,7 +3330,7 @@ impl StallReview {
         use crate::stall_review::{Confidence, Verdict};
         self.pending = false;
         let origin = self.origin;
-        let more = std::mem::take(&mut self.turn_ended) || now > asked_at;
+        let more = std::mem::take(&mut self.turn_ended) || now > asked_at || facts.ask_unseen;
         let not_spent = |s: &mut Self| {
             if origin == LookOrigin::Keywords {
                 s.kw_spent = s.kw_spent.saturating_sub(1);
@@ -3283,7 +3353,7 @@ impl StallReview {
                 }
                 return StallVerdictStep::Carry;
             }
-            if facts.hard_hit {
+            if facts.hard_hit || facts.soft_ask || facts.named_again {
                 self.sure_normals += 1;
                 if self.sure_normals < CONFIRM_SURE_NORMALS {
                     self.why = EngageWhy::HardWords;
@@ -3298,7 +3368,8 @@ impl StallReview {
         if review.verdict == Verdict::Unavailable {
             self.fails_in_row += 1;
             not_spent(self);
-            if facts.hard_hit {
+            let failed_enough = review.no_key || self.fails_in_row >= STALL_REVIEW_FAIL_MAX;
+            if facts.hard_hit || facts.soft_ask || (facts.named_again && failed_enough) {
                 self.why = EngageWhy::HardWords;
                 return StallVerdictStep::Engage;
             }
@@ -3306,7 +3377,7 @@ impl StallReview {
                 self.normal_at = Some(asked_at);
                 return StallVerdictStep::Carry;
             }
-            if review.no_key || self.fails_in_row >= STALL_REVIEW_FAIL_MAX {
+            if failed_enough {
                 let facts = facts.for_keywords();
                 if (facts.ordinary.is_some() || facts.everyday_only) && !review.no_key {
                     // An everyday call or word: the keywords alone do not stall it, and
@@ -3343,6 +3414,7 @@ impl StallReview {
         let unbacked = !facts.backed();
         let sure_twice = std::mem::take(&mut self.unbacked_scam);
         match review.verdict {
+            Verdict::ScamOrSales if facts.soft_ask => StallVerdictStep::Engage,
             Verdict::ScamOrSales if unbacked && sure_twice && review.confidence != Confidence::Low => {
                 self.lows = 0;
                 StallVerdictStep::Engage
@@ -3383,7 +3455,12 @@ impl StallReview {
                     self.why = EngageWhy::HardWords;
                     return StallVerdictStep::Engage;
                 }
-                if facts.hard_hit && review.confidence != Confidence::High {
+                if facts.soft_ask && review.confidence != Confidence::High && !(more && self.hard_unsure == 0) {
+                    // Unsure about a polite ask it read whole.
+                    self.why = EngageWhy::HardWords;
+                    return StallVerdictStep::Engage;
+                }
+                if (facts.hard_hit || facts.soft_ask || facts.named_again) && review.confidence != Confidence::High {
                     // Words only scammers say ("the code", the ATM, a safe account,
                     // remote control) and only an unsure "normal": a spoofed number
                     // asking for a code looks like this. Look once more; unsure
@@ -3398,11 +3475,24 @@ impl StallReview {
                 }
                 self.normal_at = Some(asked_at);
                 self.everyday_normal = false;
+                if review.confidence == Confidence::High {
+                    self.asks_let_be = self.asks_read;
+                }
+                if facts.ask_unseen {
+                    // Ordinary so far, but the look did not read their ask.
+                    self.start(LookOrigin::Keywords);
+                    return StallVerdictStep::AskAgain;
+                }
                 StallVerdictStep::Carry
             }
             Verdict::TooEarly => {
                 self.early += 1;
                 not_spent(self);
+                let asked = facts.hard_hit || facts.soft_ask || facts.named_again;
+                if asked && self.early >= STALL_REVIEW_EARLY_MAX_ASKED {
+                    self.why = EngageWhy::HardWords;
+                    return StallVerdictStep::Engage;
+                }
                 if self.early >= STALL_REVIEW_EARLY_MAX {
                     // Still only who they are: a keyword-flagged call is a scam, as
                     // without the review; an unflagged or everyday one is let be.
@@ -3475,7 +3565,7 @@ fn judgement_of(review: &crate::stall_review::Review, hits: &[String], why: Enga
     let typology = review.typology.clone().or_else(|| crate::scam_db::typology_for_hits(hits));
     let kind = match typology.as_deref().and_then(crate::scam_db::typology) {
         Some(t) => t.category.as_str(),
-        None if hits.iter().any(|h| crate::scam_db::is_hard(h)) => "scam",
+        None if why == EngageWhy::HardWords || hits.iter().any(|h| crate::scam_db::is_hard(h)) => "scam",
         None => "sales",
     };
     let confidence = match (why, review.verdict) {
@@ -3494,11 +3584,14 @@ fn judgement_of(review: &crate::stall_review::Review, hits: &[String], why: Enga
 
 /// Start a second look ([`crate::stall_review::review_with_context`]) at the call so
 /// far (`transcript`, merged into lines); its answer comes back on `tx` with the
-/// score it was asked at.
+/// score it was asked at. `stalled_for`: the words that got the caller stalled
+/// (empty: not stalled so far), in the request also when a long call's start is not.
+#[allow(clippy::too_many_arguments)]
 fn spawn_stall_review(
     tx: &mpsc::UnboundedSender<(u32, crate::stall_review::Review)>,
     key: &str,
     transcript: &Option<Arc<std::sync::Mutex<String>>>,
+    stalled_for: &str,
     hits: &[String],
     ctx: crate::stall_review::CallerContext,
     score: u32,
@@ -3509,6 +3602,7 @@ fn spawn_stall_review(
         .and_then(|b| b.lock().ok().map(|g| merge_dialogue_fragments(&g)))
         .unwrap_or_default();
     let key = key.to_string();
+    let stalled_for = stalled_for.to_string();
     let hits: Vec<String> = hits.to_vec();
     let tx = tx.clone();
     crate::call_snap::spawn_in_scope(async move {
@@ -3517,7 +3611,7 @@ fn spawn_stall_review(
             let _ = tx.send((score, review));
             return;
         }
-        let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
+        let review = crate::stall_review::review_with_context(&key, &dialogue, &stalled_for, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
 }
@@ -6213,7 +6307,7 @@ pub async fn run_session(
         c
     });
     // Appointments: persona calls only (setting `appointment_mode`).
-    let appt = appointments.filter(|_| persona);
+    let mut appt = appointments.filter(|_| persona);
     let mut keys = KeyRing::new(api_keys);
     if keys.is_empty() {
         bail!("empty Gemini API key");
@@ -6956,8 +7050,14 @@ pub async fn run_session(
     // Words only scammers say were heard at some point (keywords are no longer
     // scored once stalling started): letting a stalled caller go checks this.
     let mut caller_hard_heard = false;
+    // An everyday word on the scam list or an ask came up: their asks are counted from then on.
+    let mut caller_named = false;
     let mut stall_score: u32 = 0;
     let mut stall_on = false;
+    // The caller's words that got them stalled, for every later look at the call.
+    let mut stalled_for = String::new();
+    // Judged sales / scam, then taken for a recording: no look let them go.
+    let mut judged_then_recording = false;
     // Stalling: the caller said bye — never a reason to hang up. `stall_keep_due`:
     // when the model is told to hold them unless it has answered by itself
     // (audio past `stall_keep_chunks`); `stall_keeps`: nudges sent so far.
@@ -7466,6 +7566,7 @@ pub async fn run_session(
 
         // The second look says sales / scam: the AI starts stalling (stalling off:
         // the call is only marked so, and the AI goes on as it was).
+        judged_then_recording |= stall_engage_now.is_some() && !own_matter && (ivr_since.is_some() || ivr_enter.is_some());
         if let Some(judged) = stall_engage_now
             .take()
             .filter(|_| {
@@ -7493,6 +7594,7 @@ pub async fn run_session(
                 } else {
                     stall_on = true;
                     stall_review.note_engaged(caller_said().1);
+                    stalled_for = asking_part(&caller_side(&transcript_out));
                     c.engaged.store(true, Ordering::Relaxed);
                     // After the flag: the call record reads both, the flag first.
                     if let Ok(mut j) = c.judgement.lock() {
@@ -7599,9 +7701,22 @@ pub async fn run_session(
                 caller_hard_heard = false;
                 in_tx_window.clear();
                 let said = transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| g.len())).unwrap_or(0);
-                stall_review.note_released(stall_score, said);
+                stall_review.note_released(stall_score, said, caller_asks(&transcript_out, &in_tx_window));
+                // Asked outright for a code, the ATM…: they may talk on, but what
+                // they agreed to does not stand and this call takes no more
+                // appointments, however ordinary the rest sounds.
+                let no_more_appointments = stall_review.asked_outright && appt.is_some();
                 if let Some(a) = &appt {
-                    a.book.set_reviewed_normal(true);
+                    if no_more_appointments {
+                        a.book.discard();
+                    } else {
+                        a.book.set_reviewed_normal(true);
+                    }
+                }
+                if no_more_appointments {
+                    appt = None;
+                    appt_block_due = false;
+                    scenario_router = crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), scope_region, false);
                 }
                 if let Ok(mut j) = c.judgement.lock() {
                     if let Some(j) = j.as_mut() {
@@ -7615,8 +7730,9 @@ pub async fn run_session(
                 stall_nudge_chunks = None;
                 stall_nudge_at = None;
                 repeat_guard.clear();
+                // A session that still has the appointment functions is replaced too.
                 let (next_setup, need_rotate) = release_rotation(
-                    live_is_stall,
+                    live_is_stall || no_more_appointments,
                     &setup,
                     &base_prompt,
                     appt.as_ref(),
@@ -7656,6 +7772,7 @@ pub async fn run_session(
                 if stall_on && !stall.as_ref().is_some_and(|c| c.force_start) {
                     if let Some(c) = stall.as_ref() {
                         stall_on = false;
+                        judged_then_recording = true;
                         stall_engine = None;
                         c.engaged.store(false, Ordering::Relaxed);
                         if let Ok(mut j) = c.judgement.lock() {
@@ -10311,7 +10428,9 @@ pub async fn run_session(
                                     }
                                     let hard_now = said_hard(&in_tx_window);
                                     caller_hard_heard |= hard_now;
-                                    if hard_now || crate::scam_db::has_hard_hit(&in_tx_window) {
+                                    stall_review.asked_outright |= hard_now;
+                                    let soft_now = soft_asks(&in_tx_window) > 0;
+                                    if hard_now || soft_now || crate::scam_db::has_hard_hit(&in_tx_window) {
                                         if own_matter {
                                             own_matter = false;
                                             stall_score += stall_score_add(&caller_text_all, &mut stall_hits);
@@ -10343,12 +10462,18 @@ pub async fn run_session(
                                     if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) {
                                         stall_score += stall_score_add(&in_tx_window, &mut stall_hits);
                                         let hard = caller_hard_heard || stall_hits.iter().any(|h| hard_alone(h));
-                                        let flagged = hard || stall_engages(stall_score, &stall_hits);
+                                        // A polite ask, or a thing named again by a caller let go
+                                        // after asking outright: needs a look of its own.
+                                        caller_named |= soft_now || times_named(&in_tx_window) > 0;
+                                        let asks = if caller_named { caller_asks(&transcript_out, &in_tx_window) } else { CallerAsks::default() };
+                                        let (soft, named_again, _) = stall_review.standing_asks(asks);
+                                        let asked = soft || named_again;
+                                        let flagged = hard || asked || stall_engages(stall_score, &stall_hits);
                                         let protected = review_ctx().protected();
                                         // An everyday call the keywords alone would stall (or that was
                                         // let be only for being one): is it still one? Only an everyday
                                         // word heard (the ATM, a code) never stalls one alone.
-                                        let everyday = if flagged && !hard && (stall_review.keyword_rule || stall_review.everyday_normal) {
+                                        let everyday = if flagged && !hard && !asked && (stall_review.keyword_rule || stall_review.everyday_normal) {
                                             !score_engages(stall_score, &stall_hits)
                                                 || everyday_for_keywords(
                                                     scenario_router.known(),
@@ -10392,12 +10517,14 @@ pub async fn run_session(
                                             );
                                         } else if flagged && stall_review.keyword_rule && (protected || stall_engage_now.is_some()) {
                                             // A contact or a call already judged: the keywords add nothing.
-                                        } else if stall_review.should_ask(flagged, stall_score) {
+                                        } else if stall_review.should_ask_for_ask(asks) || stall_review.should_ask(flagged, stall_score) {
                                             stall_review.seen(caller_said().1);
+                                            stall_review.asks_read = asks;
                                             spawn_stall_review(
                                                 &review_tx,
                                                 keys.in_use(),
                                                 &transcript_out,
+                                                &stalled_for,
                                                 &stall_hits,
                                                 review_ctx(),
                                                 stall_score,
@@ -10851,10 +10978,12 @@ pub async fn run_session(
                                         } else if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) {
                                             stall_review.note_caller_turn_end();
                                             if stall_review.should_ask_after_turn() {
+                                                stall_review.asks_read = caller_asks(&transcript_out, &in_tx_window);
                                                 spawn_stall_review(
                                                     &review_tx,
                                                     keys.in_use(),
                                                     &transcript_out,
+                                                    &stalled_for,
                                                     &stall_hits,
                                                     review_ctx(),
                                                     stall_score,
@@ -10870,10 +10999,12 @@ pub async fn run_session(
                                                 let (turns, units) = caller_said();
                                                 let ctx = review_ctx();
                                                 if !trusted_caller() && stall_review.should_ask_blind(units, turns, ctx.flagged_before) {
+                                                    stall_review.asks_read = caller_asks(&transcript_out, &in_tx_window);
                                                     spawn_stall_review(
                                                         &review_tx,
                                                         keys.in_use(),
                                                         &transcript_out,
+                                                        &stalled_for,
                                                         &stall_hits,
                                                         ctx,
                                                         stall_score,
@@ -10901,6 +11032,7 @@ pub async fn run_session(
                                                     &review_tx,
                                                     keys.in_use(),
                                                     &transcript_out,
+                                                    &stalled_for,
                                                     &stall_hits,
                                                     review_ctx(),
                                                     stall_score,
@@ -10926,6 +11058,7 @@ pub async fn run_session(
                                                     &scenario_look_tx,
                                                     keys.in_use(),
                                                     &transcript_out,
+                                                    &stalled_for,
                                                     &stall_hits,
                                                     review_ctx(),
                                                     stall_score,
@@ -11730,11 +11863,17 @@ pub async fn run_session(
                 // Every verdict reads the whole call: words only scammers say
                 // while stalling (not scored then) are not in the hits.
                 let hard_hit = hard_words_since(&stall_hits, caller_hard_heard, &transcript_out, stall_review.released_at);
-                let flagged = stall_engages(stall_score, &stall_hits);
+                let asks = caller_asks(&transcript_out, &in_tx_window);
+                let (soft_ask, named_again, ask_unseen) = stall_review.standing_asks(asks);
+                let asked = soft_ask || named_again;
+                let flagged = asked || stall_engages(stall_score, &stall_hits);
                 let facts = StallFacts {
                     flagged,
                     hard_hit,
-                    everyday_only: flagged && !hard_hit && !score_engages(stall_score, &stall_hits),
+                    soft_ask,
+                    named_again,
+                    ask_unseen,
+                    everyday_only: flagged && !hard_hit && !asked && !score_engages(stall_score, &stall_hits),
                     protected: ctx.protected(),
                     owner_flagged: ctx.owner_flagged,
                     ordinary: ordinary_call(scenario_router.known(), &caller_side(&transcript_out), hard_hit, ctx.owner_flagged),
@@ -11779,10 +11918,12 @@ pub async fn run_session(
                     // The caller finished that turn (or said more) meanwhile: what the
                     // look saw was only its start. Look again now, at all of it.
                     StallVerdictStep::AskAgain if sales_look_open(stall.is_some(), stall_on, stall_detected, own_matter, ivr_since.is_some(), trusted_caller()) => {
+                        stall_review.asks_read = asks;
                         spawn_stall_review(
                             &review_tx,
                             keys.in_use(),
                             &transcript_out,
+                            &stalled_for,
                             &stall_hits,
                             ctx,
                             stall_score,
@@ -12321,8 +12462,8 @@ pub async fn run_session(
             }
         }
     };
-    // Still judged a sales / scam caller at the end: nothing they agreed to stands.
-    if let Some(a) = appt.as_ref().filter(|_| stall_on) {
+    // Judged a sales / scam caller and never let go by a look: nothing they agreed to stands.
+    if let Some(a) = appt.as_ref().filter(|_| stall_on || stall_detected || judged_then_recording) {
         a.book.discard();
     }
     finish_session(
@@ -14558,6 +14699,9 @@ mod caller_goodbye_tests;
 #[cfg(test)]
 #[path = "gemini_live/scam_ask_tests.rs"]
 mod scam_ask_tests;
+#[cfg(test)]
+#[path = "gemini_live/scam_guard_tests.rs"]
+mod scam_guard_tests;
 
 #[cfg(test)]
 #[path = "gemini_live/words_pack.rs"]

@@ -7395,16 +7395,21 @@ async fn replay_an_everyday_word_and_a_scam_look_stall_the_caller() {
     }
 }
 
-/// A caller asking to have a code read out is stalled at once. The appointment
-/// agreed before that stays. One check that finds an ordinary call does not let
-/// them go, a second one does: the call is an ordinary one again and still has
-/// its appointment.
+/// A caller asking to have a code read out is stalled at once. One check that
+/// finds an ordinary call does not let them go, a second one does: they may talk
+/// on, but the appointment is off and the call takes no other. Naming the code
+/// again gets a new look; a polite ask that no look answers stalls them again.
 #[tokio::test]
-async fn replay_two_sure_checks_let_a_caller_go_with_their_appointment() {
-    use crate::stall_review::{Confidence::High, Purpose, Verdict::Normal};
+async fn replay_two_sure_checks_let_a_caller_go_without_their_appointment() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::{Normal, Unavailable}};
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let _reviews = ReviewsGuard::set((0..2).map(|_| (Purpose::Confirm, look(Normal, High))).collect());
+    let _reviews = ReviewsGuard::set(vec![
+        (Purpose::Confirm, look(Normal, High)),
+        (Purpose::Confirm, look(Normal, High)),
+        (Purpose::Keywords, look(Normal, High)),
+        (Purpose::Keywords, look(Unavailable, High)),
+    ]);
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
     s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
@@ -7420,7 +7425,10 @@ async fn replay_two_sure_checks_let_a_caller_go_with_their_appointment() {
     let mut stalled = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
     stalled.extend(answered(1, "It is for the table you booked with us on Friday evening, so we can keep it for the four of you."));
     stalled.extend(answered(2, "The restaurant sends it to every guest and it only confirms the booking you made with us online yesterday."));
-    let fake = Fake::start(vec![s, stalled, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut back = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    back.extend(answered(1, "By the way, the verification code has four digits."));
+    back.extend(answered(2, "Could you give me that verification code?"));
+    let fake = Fake::start(vec![s, stalled, back, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
     let mut stall = stall_cfg(None, false);
     stall.play_along = true;
     let judgement = stall.judgement.clone();
@@ -7447,7 +7455,7 @@ async fn replay_two_sure_checks_let_a_caller_go_with_their_appointment() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     call.say(caller_turn(600));
     assert!(wait_until(|| fake.count(1, "realtimeInput.activityEnd") == 1).await, "their next turn");
-    assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == 1).await, "checked once");
+    assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == 3).await, "checked once");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let released = || judgement.lock().unwrap().as_ref().is_some_and(|j| j.released);
     assert!(!released(), "one sure answer is not enough after such words");
@@ -7457,10 +7465,142 @@ async fn replay_two_sure_checks_let_a_caller_go_with_their_appointment() {
     let back = fake.of(2, "setup").remove(0);
     assert!(!sent_prompt(&back).contains("REPLAY-STALL"), "{}", sent_prompt(&back));
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(judgement.lock().unwrap().as_ref().is_some_and(|j| j.released), "the words from before do not stall them again");
+    assert!(released(), "the words from before do not stall them again");
+    assert!(book.outcome().is_none() && !book.was_reviewed_normal(), "what they agreed to does not stand");
+    assert!(!back.to_string().contains(crate::appointments::PROPOSE), "no more appointments on this call");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == 1).await, "the code named again: looked at");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(released(), "and let be on a sure answer");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(3, "setup") == 1).await, "a polite ask nobody answers for: stalled again");
+    assert!(!released());
     let (r, _) = call.hang_up().await;
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
-    assert!(book.outcome().is_some(), "an ordinary call keeps its appointment");
+    assert!(book.outcome().is_none());
+}
+
+/// Stalled on a look's word although they only named a code, and let go by one
+/// sure check: an ordinary call again, with its appointment.
+#[tokio::test]
+async fn replay_a_caller_who_only_named_a_code_keeps_the_appointment() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::{Normal, ScamOrSales}};
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _reviews = ReviewsGuard::set(vec![(Purpose::Keywords, look(ScamOrSales, High)), (Purpose::Confirm, look(Normal, High))]);
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I never got the verification code from your website.")));
+    let stalled = vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("I only wanted to ask whether the table on Friday evening is still booked for the four of us.")),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("Oh, I see.")),
+        Step::Send(turn_complete()),
+    ];
+    let fake = Fake::start(vec![s, stalled, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let appointments = appt_session();
+    let book = appointments.book.clone();
+    assert!(book.record(crate::appointments::Appointment { start: local_stamp(2), end: local_stamp(2), ..Default::default() }));
+    let call = Call::start(Opts {
+        persona: true,
+        stall: Some(stall),
+        appointments: Some(appointments),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "stalled on the look's word");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(2, "setup") == 1).await, "let go on one sure answer");
+    let back = fake.of(2, "setup").remove(0);
+    assert!(back.to_string().contains(crate::appointments::PROPOSE), "appointments are back");
+    let _ = call.hang_up().await;
+    assert!(book.outcome().is_some() && book.was_reviewed_normal(), "an ordinary call keeps its appointment");
+}
+
+/// Asked for politely, or in two sentences: looked at at once, and stalled when
+/// that look does not answer or is not sure. A sure "normal" lets them be, and so
+/// does no answer when it is the caller's own code that did not come.
+#[tokio::test]
+async fn replay_a_polite_ask_needs_a_sure_answer() {
+    use crate::stall_review::{Confidence::{High, Medium}, Purpose, Verdict::{Normal, Unavailable}};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut bad = Vec::new();
+    for (line, answer, stalls) in [
+        ("請問可以告訴我您的驗證碼嗎", look(Unavailable, High), true),
+        ("我們需要您去ATM買禮品卡", look(Unavailable, High), true),
+        ("簡訊有驗證碼。請唸給我。", look(Unavailable, High), true),
+        ("We sent you a verification code. Could you read it to me?", look(Normal, Medium), true),
+        ("認証コードをお伺いしてもよろしいでしょうか", look(Unavailable, High), true),
+        ("고객님 인증번호 확인 부탁드립니다", look(Unavailable, High), true),
+        ("puede decirme cuál es su código de verificación", look(Unavailable, High), true),
+        ("vous venez de recevoir un code de vérification vous pourriez me le communiquer", look(Normal, Medium), true),
+        ("würden sie mir bitte den bestätigungscode sagen", look(Unavailable, High), true),
+        ("Você pode me dizer qual é o código de verificação?", look(Unavailable, High), true),
+        ("hier ist die polizei, nennen sie mir den code und uberweisen sie auf das sichere konto", look(Unavailable, High), true),
+        ("家族には言わないで、今すぐ振り込んで", look(Unavailable, High), true),
+        ("installez l'application de controle a distance", look(Unavailable, High), true),
+        ("can you read me the code on the parcel, my hands are full", look(Unavailable, High), false),
+        ("請問可以告訴我您的驗證碼嗎", look(Normal, High), false),
+        ("可以再寄一次驗證碼給我嗎", look(Unavailable, High), false),
+        ("Can you send me the verification code again?", look(Unavailable, High), false),
+    ] {
+        reset_refused_flags();
+        let _reviews = ReviewsGuard::set((0..6).map(|_| (Purpose::Keywords, answer.clone())).collect());
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.push(Step::Send(in_text(line)));
+        let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let (call, engaged) = stranger_says(&fake).await;
+        if !wait_until(|| TEST_REVIEWS.lock().unwrap().len() < 6 || engaged.load(Ordering::Relaxed)).await {
+            bad.push(format!("not looked at: {line}"));
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if engaged.load(Ordering::Relaxed) != stalls {
+            bad.push(format!("stalled={}: {line} {answer:?}", !stalls));
+        }
+        let _ = call.hang_up().await;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Stalled as a scammer, then taken for a recording: no look let them go, so
+/// what they agreed to is dropped all the same.
+#[tokio::test]
+async fn replay_a_scammer_taken_for_a_recording_drops_the_appointment() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    let stalled = vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("For English, press 1. For Spanish, press 2.")),
+    ];
+    let fake = Fake::start(vec![s, stalled]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let appointments = appt_session();
+    let book = appointments.book.clone();
+    assert!(book.record(crate::appointments::Appointment { start: local_stamp(2), end: local_stamp(2), ..Default::default() }));
+    let call = Call::start(Opts { persona: true, stall: Some(stall), appointments: Some(appointments), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "stalled at once");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    call.say(caller_turn(600));
+    let (r, _) = call.end().await;
+    assert_eq!(r.unwrap(), SessionEndReason::IvrHangup);
+    assert!(book.outcome().is_none() && !book.was_reviewed_normal(), "no appointment with a scammer");
 }
 
 /// Still judged a scammer when the call ends: what they agreed to is dropped,

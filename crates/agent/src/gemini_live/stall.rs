@@ -3,7 +3,7 @@
 
 //! Pure sales / scam stall judgment: keyword score and the checks that do not touch I/O.
 
-use super::scam_ask::{asks_like_a_scammer, everyday_word, office_names_one, said_hard};
+use super::scam_ask::{asks_like_a_scammer, everyday_word, office_names_one, said_hard, soft_asks};
 use super::{
     caller_lines, merge_dialogue_fragments, BLIND_FIRST_TURNS, BLIND_FIRST_UNITS, STALL_SCORE_THRESHOLD, STALL_STRONG_WEIGHT,
 };
@@ -72,7 +72,7 @@ pub(super) fn score_engages(score: u32, hits: &[String]) -> bool {
 /// sales / scam stalling — e.g. a bank calling back about a report made at a
 /// branch, where 信用卡／轉帳 would otherwise score as a pitch.
 pub(crate) fn looks_like_own_matter(caller_text: &str) -> bool {
-    crate::scam_db::own_matter(caller_text) && !asks_like_a_scammer(caller_text)
+    crate::scam_db::own_matter(caller_text) && !asks_like_a_scammer(caller_text) && soft_asks(caller_text) == 0
 }
 
 /// After the call: the caller was following up on the owner's own matter
@@ -100,7 +100,7 @@ pub(crate) fn dialogue_is_sales_for(dialogue: &str, owner_flagged: bool) -> bool
     }
     let mut hits = Vec::new();
     let score = stall_score_add(&caller, &mut hits);
-    let hard = said_hard(&caller) || office_names_one(&caller);
+    let hard = said_hard(&caller) || office_names_one(&caller) || soft_asks(&caller) > 0;
     // One everyday word (the ATM, a gift card) alone makes no scam call.
     if !hard && !score_engages(score, &hits) && !(owner_flagged && stall_engages(score, &hits)) {
         return false;
@@ -173,7 +173,7 @@ pub(super) fn ordinary_call(
     hard_hit: bool,
     owner_flagged: bool,
 ) -> Option<crate::scenario::Scenario> {
-    if hard_hit || owner_flagged || said_hard(caller) || office_names_one(caller) {
+    if hard_hit || owner_flagged || said_hard(caller) || office_names_one(caller) || soft_asks(caller) > 0 {
         return None;
     }
     crate::scenario::ordinary(known, caller)

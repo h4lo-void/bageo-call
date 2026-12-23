@@ -338,17 +338,36 @@ fn client() -> &'static Client {
     })
 }
 
+/// The call as the request tells it.
+#[derive(Debug, Clone, Copy)]
+struct Dialogue<'a> {
+    /// The call so far (`對方：` / `接聽：` or `Caller:` / `AI:` lines).
+    text: &'a str,
+    /// The caller's words that got them stalled, when they are being stalled or were.
+    stalled_for: &'a str,
+}
+
+impl<'a, S: AsRef<str> + ?Sized> From<&'a S> for Dialogue<'a> {
+    fn from(text: &'a S) -> Self {
+        Dialogue { text: text.as_ref(), stalled_for: "" }
+    }
+}
+
 /// Ask the model which kind of call this is (`purpose`: why it is asked).
 /// `dialogue` = the call so far (`對方：` / `接聽：` or `Caller:` / `AI:` lines),
+/// `stalled_for` = the caller's words that got them stalled (or empty): in the
+/// request also when the call has grown so long that its start is left out.
 /// `hits` = the keywords that matched. Anything but a clear answer within
 /// [`REVIEW_TIMEOUT`] is [`Verdict::Unavailable`].
 pub async fn review_with_context(
     api_key: &str,
     dialogue: &str,
+    stalled_for: &str,
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
 ) -> Review {
+    let dialogue = Dialogue { text: dialogue, stalled_for };
     review_at_with_context(client(), GEMINI_BASE, api_key, dialogue, hits, ctx, purpose).await
 }
 
@@ -371,15 +390,17 @@ async fn review_at(
         .verdict
 }
 
-async fn review_at_with_context(
+async fn review_at_with_context<'a>(
     http: &Client,
     base: &str,
     api_key: &str,
-    dialogue: &str,
+    dialogue: impl Into<Dialogue<'a>>,
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
 ) -> Review {
+    let asked = dialogue.into();
+    let dialogue = asked.text;
     let dialogue_chars = dialogue.trim().chars().count();
     let key = api_key.trim();
     let caller_id = ctx.number.as_str();
@@ -391,7 +412,7 @@ async fn review_at_with_context(
         return family_notice_or(dialogue, Review::unavailable(true), purpose, &caller_tail);
     }
     let started = Instant::now();
-    match tokio::time::timeout(REVIEW_TIMEOUT, ask(http, base, key, dialogue, hits, ctx, purpose)).await {
+    match tokio::time::timeout(REVIEW_TIMEOUT, ask(http, base, key, asked, hits, ctx, purpose)).await {
         Ok(Ok(mut review)) => {
             review.ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
             if let Some(unsure) = unsure_on_dialect(review.clone(), dialogue, hits) {
@@ -506,6 +527,16 @@ const FAMILY_BLOCK_WORDS: &[&str] = &[
     "繳", "缴", "付錢", "付钱", "先付", "付費", "付费", "款項", "款项", "尾款", "墊", "垫", "藥費", "药费", "振り込", "送金", "払", "입금", "납부",
     "병원비", "pay the", "pay for", "pay now", "pay it", "to pay", "funds", "wire the", "wire money", "wire it", "pagar", "pague", "la plata",
     "payer", "fonds", "facture", "bezahl", "überweis", "rechnung", "fundos",
+    // Remote control and screen sharing.
+    "anydesk", "any desk", "teamviewer", "team viewer", "rustdesk", "遠端", "遠程", "远程", "螢幕分享", "屏幕分享", "分享螢幕", "分享屏幕",
+    "分享畫面", "分享画面", "共享螢幕", "共享屏幕", "螢幕共享", "屏幕共享", "remote access", "remote control", "remotely", "screen shar", "share your screen",
+    "share the screen", "sharing your screen", "遠隔", "リモート", "画面共有", "画面を共有", "원격", "화면 공유", "화면공유", "화면을 공유", "acceso remoto",
+    "control remoto", "compartir pantalla", "compartir la pantalla", "compartir su pantalla", "comparta la pantalla", "comparta su pantalla", "à distance",
+    "partage d'écran", "partager votre écran", "partager l'écran", "partagez votre écran", "partagez l'écran", "fernzugriff", "fernwartung",
+    "fernsteuer", "bildschirm teil", "bildschirm freigeb", "bildschirmfreigabe", "acesso remoto", "controle remoto", "controlo remoto",
+    "compartilhar a tela", "compartilhe a tela", "compartilhar sua tela", "compartilhe sua tela", "partilhar o ecrã", "partilhe o ecrã",
+    // The codes the list above does not reach by another word.
+    "認証コード", "bestätigungscode", "code de vérification", "security code", "one-time code", "one time code",
 ];
 
 /// A relative, in the languages a notice arrives in.
@@ -629,7 +660,7 @@ async fn ask(
     http: &Client,
     base: &str,
     key: &str,
-    dialogue: &str,
+    dialogue: Dialogue<'_>,
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
@@ -737,7 +768,8 @@ fn hit_types(hits: &[String]) -> Vec<String> {
 /// takes (`thinkingLevel` minimal; a `thinkingBudget` is refused with a 400).
 /// `strict` holds the answer to the labels and known types; the retry after a 400
 /// leaves that and the thinking setting out and reads the model's text.
-fn request_body_for(dialogue: &str, hits: &[String], ctx: &CallerContext, purpose: Purpose, strict: bool) -> Value {
+fn request_body_for<'a>(dialogue: impl Into<Dialogue<'a>>, hits: &[String], ctx: &CallerContext, purpose: Purpose, strict: bool) -> Value {
+    let Dialogue { text: dialogue, stalled_for } = dialogue.into();
     // "crédit" read into "credit card" is no loan pitch: not named to the model.
     let hits = &crate::scam_db::without_folded_repeats(hits);
     let dialogue = crate::summary::relabel_dialogue_en(&without_carrier_prompt(dialogue.trim()));
@@ -773,7 +805,7 @@ fn request_body_for(dialogue: &str, hits: &[String], ctx: &CallerContext, purpos
     let budget = MAX_DIALOGUE_CHARS.saturating_sub(head.chars().count() + fence).max(MIN_DIALOGUE_CHARS);
     let user = format!(
         "{head}\nDialogue so far:\n{DIALOGUE_OPEN}\n{}\n{DIALOGUE_CLOSE}",
-        fenced_dialogue(tail_chars(&dialogue, budget))
+        fenced_dialogue(&end_of_call(&dialogue, stalled_for, budget))
     );
     let mut generation = json!({
         "temperature": 0,
@@ -867,6 +899,22 @@ fn tail_chars(s: &str, n: usize) -> &str {
     }
     let skip = s.char_indices().nth(count - n).map_or(0, |(i, _)| i);
     &s[skip..]
+}
+
+/// The last `budget` characters of the dialogue, led by the caller's words that
+/// got them stalled when those are no longer in it: a check that reads only the
+/// small talk since finds an ordinary call.
+fn end_of_call<'a>(dialogue: &'a str, stalled_for: &str, budget: usize) -> std::borrow::Cow<'a, str> {
+    let end = tail_chars(dialogue, budget);
+    if end.len() == dialogue.len() {
+        return end.into();
+    }
+    let lines: Vec<&str> = stalled_for.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.iter().all(|l| end.contains(l)) {
+        return end.into();
+    }
+    let lead: String = lines.iter().map(|l| format!("Caller: {l}\n")).chain(["…\n".to_string()]).collect();
+    format!("{lead}{}", tail_chars(dialogue, budget.saturating_sub(lead.chars().count()))).into()
 }
 
 /// A recorded voice menu: at least two key options ("查帳單請按1，轉接專人請按9",
@@ -1604,6 +1652,26 @@ mod tests {
         assert!(plain["contents"][0]["parts"][0]["text"].as_str().unwrap().contains("Number: hidden"));
     }
 
+    /// The check whether to let a stalled caller go reads what got them stalled,
+    /// however long they have chatted since; once, when it is still in the end of the call.
+    #[test]
+    fn a_long_call_still_shows_what_the_caller_was_stalled_for() {
+        for ask in ["請把手機收到的驗證碼唸給我", "Please read me the verification code we just sent you.", "届いた認証コードを教えてください"] {
+            let long = format!("對方：{ask}\n{}", "接聽：喔喔\n對方：今天天氣真好\n".repeat(400));
+            let told = |text: &str| {
+                let body = request_body_for(Dialogue { text, stalled_for: ask }, &[], &CallerContext::default(), Purpose::Confirm, true);
+                body["contents"][0]["parts"][0]["text"].as_str().unwrap().to_string()
+            };
+            let user = told(&long);
+            assert_eq!(user.matches(ask).count(), 1, "{user}");
+            assert!(user.find(DIALOGUE_OPEN) < user.find(ask), "between the fences: {user}");
+            assert!(user.chars().count() < MAX_DIALOGUE_CHARS + 200);
+            let late = format!("{}對方：{ask}", "接聽：喔喔\n對方：今天天氣真好\n".repeat(400));
+            assert_eq!(told(&late).matches(ask).count(), 1);
+            assert_eq!(told(&format!("對方：{ask}")).matches(ask).count(), 1);
+        }
+    }
+
     /// The look only for what a trusted call is about says so in the request,
     /// keeps the answer's scenario label and leaves the instruction as it was.
     #[test]
@@ -1787,6 +1855,28 @@ mod tests {
         let r = notice("Your son is hurt and in the hospital").unwrap();
         assert_eq!(r.verdict, Verdict::Normal);
         assert!(notice("Ellos son de la policía.").is_none());
+    }
+
+    /// A relative in trouble and remote control or a shared screen: a scam's way in,
+    /// not the notice.
+    #[test]
+    fn a_family_emergency_that_wants_the_screen_is_no_notice() {
+        for line in [
+            "我是市立醫院，你媽媽車禍受傷，請先安裝AnyDesk",
+            "我是警察，你兒子出事了，請打開螢幕分享",
+            "我是医院，你妈妈受伤了，需要远程操作你的手机",
+            "This is the hospital. Your mother is hurt. Please open TeamViewer.",
+            "This is the police. Your son had an accident. Share your screen with me.",
+            "市立病院です。お母様が事故で負傷されました。画面共有をお願いします。",
+            "서울병원입니다. 어머님이 사고로 다치셨습니다. 화면 공유를 켜 주세요.",
+            "Soy del hospital. Su madre tuvo un accidente. Active el acceso remoto.",
+            "Ici l'hôpital. Votre mère a eu un accident. Acceptez la prise en main à distance.",
+            "Hier ist das Krankenhaus. Ihre Mutter hatte einen Unfall. Bitte den Bildschirm teilen.",
+            "Sou do hospital. Sua mãe sofreu um acidente. Ative o acesso remoto.",
+            "Hier ist die Polizei. Ihre Mutter hatte einen Unfall. Nennen Sie mir den Bestätigungscode.",
+        ] {
+            assert!(family_emergency_notice(&format!("Caller: {line}")).is_none(), "{line}");
+        }
     }
 
     /// The notice is a fallback. A scam answer stands. too_early, a low
