@@ -7321,7 +7321,14 @@ fn asked_back(start: &str) -> Vec<Step> {
     s.push(Step::Await("toolResponse", 1));
     s.push(Step::Send(model_audio(400)));
     s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
     s
+}
+
+/// The caller answers once `ms` of the AI's voice in all have come.
+async fn answer_after(call: &Call, ms: u64) {
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= (ms - 50) * 32).await, "{ms} ms of the AI's voice");
+    call.say(caller_turn(600));
 }
 
 fn said_yes(start: &str) -> Step {
@@ -7371,6 +7378,7 @@ async fn replay_calendar_booked_is_said_or_marked_unheard() {
         }
         let fake = Fake::start(vec![s]).await;
         let (call, book) = calendar_call(&w).await;
+        answer_after(&call, 800).await;
         assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "both proposals are answered");
         if told {
             assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 2_400 * 32).await, "the reply plays");
@@ -7401,6 +7409,7 @@ async fn replay_calendar_dropped_before_the_write_writes_nothing() {
     let fake = Fake::start(vec![s]).await;
     let (call, book) = calendar_call(&w).await;
     assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    answer_after(&call, 800).await;
     let looks = w.cal.lock().unwrap().asked("busy");
     w.cal.lock().unwrap().fail.insert("busy", "silent");
     go.send(()).unwrap();
@@ -7415,10 +7424,129 @@ async fn replay_calendar_dropped_before_the_write_writes_nothing() {
     report("calendar_dropped_before", &fake, &r, force);
     assert_eq!(w.cal.lock().unwrap().asked("book"), 0);
     assert_eq!(fake.count(0, "toolResponse"), 1, "a dropped call gets no answer");
-    // The time still reaches the owner, as one the caller never settled.
+    // The time stays kept and reaches the owner, who is told that the caller
+    // may think it is booked.
     book.seal_unconfirmed();
     let a = book.outcome().unwrap();
-    assert!(a.time_unconfirmed && a.hold_until.is_empty() && a.start == start, "{a:?}");
+    assert!(a.time_unconfirmed && !a.hold_until.is_empty() && a.thinks_booked && a.start == start, "{a:?}");
+}
+
+fn check_free(start: &str) -> Vec<Step> {
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": start }))));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(model_audio(400)));
+    s
+}
+
+fn answer_of(fake: &Fake, n: usize) -> Value {
+    fake.of(0, "toolResponse")[n]["toolResponse"]["functionResponses"][0].clone()
+}
+
+/// Told free, the AI asks, the caller answers: one call books it. The same call
+/// before the caller has answered only keeps the time.
+#[tokio::test]
+async fn replay_calendar_books_in_one_call_only_after_the_callers_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for answered in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = check_free(&start);
+        if answered {
+            s.push(Step::Send(turn_complete()));
+            s.push(Step::Await("realtimeInput.activityEnd", 2));
+        }
+        s.extend([said_yes(&start), Step::Await("toolResponse", 2), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        if answered {
+            answer_after(&call, 800).await;
+        }
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_150 * 32).await);
+        let (r, force) = call.hang_up().await;
+        report("calendar_one_call", &fake, &r, force);
+        let f = answer_of(&fake, 1);
+        assert_eq!(f["response"]["status"], if answered { "booked" } else { "pending_owner_confirmation" }, "{f}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(answered));
+        let a = book.outcome().unwrap();
+        assert_eq!((a.hold_until.is_empty(), a.time_unconfirmed, a.thinks_booked), (answered, !answered, false), "{a:?}");
+    }
+}
+
+/// The caller has answered, the AI replies and calls nothing: it is told once,
+/// in the pause, that nothing is booked. It still calls nothing: the owner
+/// learns that the caller may think it is.
+#[tokio::test]
+async fn replay_calendar_left_open_is_told_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let notes = |fake: &Fake| fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains("is kept for the caller but not booked")).collect::<Vec<_>>();
+    for listens in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let (told, on_told) = tokio::sync::oneshot::channel();
+        let mut s = asked_back(&start);
+        s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::AwaitSignal(on_told)]);
+        if listens {
+            s.extend([said_yes(&start), Step::Await("toolResponse", 2)]);
+        }
+        s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        answer_after(&call, 800).await;
+        assert!(wait_until(|| notes(&fake).len() == 1).await, "the AI is told");
+        let note = notes(&fake).remove(0);
+        assert_eq!(note["clientContent"]["turnComplete"], true, "it is to act on it now: {note}");
+        assert!(cc_text(&note).contains(&start), "{note}");
+        told.send(()).unwrap();
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_550 * 32).await);
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        assert_eq!(notes(&fake).len(), 1, "once");
+        let (r, force) = call.hang_up().await;
+        report("calendar_left_open", &fake, &r, force);
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(listens));
+        let a = book.outcome().unwrap();
+        assert_eq!((a.status == crate::appointments::BOOKED, a.thinks_booked), (listens, !listens), "{a:?}");
+    }
+}
+
+/// end_call with a time left open: put off once, and the next one ends the
+/// call, whether or not the model saw to the booking.
+#[tokio::test]
+async fn replay_calendar_end_call_is_put_off_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let end = |id: &str| Step::Send(tool_call(id, crate::end_call::NAME, json!({ "reason": "matter_done" })));
+    for listens in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = asked_back(&start);
+        s.extend([Step::Send(model_audio(200)), end("e1"), Step::Await("toolResponse", 2)]);
+        if listens {
+            s.extend([said_yes(&start), Step::Await("toolResponse", 3)]);
+        }
+        s.extend([Step::Send(model_audio(200)), end("e2"), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        // Past the first seconds, in which no end_call counts.
+        tokio::time::sleep(crate::end_call::MIN_TALK).await;
+        answer_after(&call, 800).await;
+        let (r, force) = call.end_within(Duration::from_secs(25)).await;
+        report("calendar_end_call", &fake, &r, force);
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "listens={listens}: the line closes");
+        assert!(force);
+        let first = answer_of(&fake, 1);
+        assert_eq!((first["response"]["status"].as_str(), first["response"]["reason"].as_str()), (Some("not_ended"), Some("booking_not_finished")), "{first}");
+        let last = answer_of(&fake, if listens { 3 } else { 2 });
+        assert_eq!(last["response"]["status"], "ending", "{last}");
+        let a = book.outcome().unwrap();
+        assert_eq!((a.status == crate::appointments::BOOKED, a.thinks_booked), (listens, !listens), "{a:?}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(listens));
+    }
 }
 
 /// The caller speaks up right after the write: it stands, and the AI is told in
@@ -7451,6 +7579,7 @@ async fn replay_calendar_dropped_after_the_write_is_told_in_a_note() {
         let fake = Fake::start(vec![s]).await;
         let (call, book) = calendar_call(&w).await;
         assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        answer_after(&call, 800).await;
         hold_tools();
         go.send(()).unwrap();
         assert!(wait_until(|| w.cal.lock().unwrap().events.len() == 1).await, "written");
