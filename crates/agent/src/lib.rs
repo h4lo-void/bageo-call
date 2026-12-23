@@ -9515,6 +9515,10 @@ fn ai_talk_tg_summary_now(
         let (agreed, mut voided) = match &appointment_book {
             Some(book) => {
                 book.settled(appointments::TOOL_WAIT).await;
+                // They said yes and were gone before the AI could set it.
+                if !(stalled || judged || ai_failed || ai_silent) {
+                    book.keep_left_open().await;
+                }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
                 book.seal_unconfirmed();
                 book.close()
@@ -9543,6 +9547,12 @@ fn ai_talk_tg_summary_now(
             Some(book) if !(stalled || judged || ai_failed) => book.results(&void_failed),
             _ => Vec::new(),
         };
+        // Nothing was set on the call itself: the summary is asked what the caller wanted.
+        let wish_check = appointment_book
+            .as_ref()
+            .filter(|_| !(stalled || judged || ai_failed || ai_silent))
+            .and_then(|book| book.check_wish())
+            .map(|gone| summary::BookingCheck { ended: chrono::Local::now().naive_local(), gone });
         // The web record (summary + full dialogue) is kept even with notifications off.
         let notify_on = notify_configured(&eff);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
@@ -9690,6 +9700,12 @@ fn ai_talk_tg_summary_now(
         // The summary service's quota ran out: when the summary is tried again
         // (not for a stalled sales / scam call, whose stand-in already says what it was).
         let mut quota_back: Option<chrono::DateTime<chrono::Utc>> = None;
+        // The question goes to the summary alone, now or later.
+        let summary_input = match &wish_check {
+            Some(check) if !transcript.trim().is_empty() => summary::add_booking_check(&transcript, check),
+            _ => transcript.clone(),
+        };
+        let mut wish: Option<summary::BookingWish> = None;
 
         let mut body = if !transcript.trim().is_empty() {
             if summary::summary_endpoint(&eff).is_some() {
@@ -9698,10 +9714,11 @@ fn ai_talk_tg_summary_now(
                     transcript.chars().count()
                 );
                 source = "llm_summary";
-                let s = summary::summarize_full(&http, &eff, &caller, &transcript, trusted, !stalled).await;
+                let s = summary::summarize_full(&http, &eff, &caller, &summary_input, trusted, !stalled).await;
                 if !stalled {
                     quota_back = s.quota_back;
                 }
+                wish = s.wish;
                 s.text
             } else {
                 warn!("ai talk summary skipped serial={serial}: no summary service (set a Gemini key or another OpenAI-compatible service)");
@@ -9765,15 +9782,16 @@ fn ai_talk_tg_summary_now(
         // up on the owner's own matter never is. Like a call judged during the
         // call: no card, what it put in the calendar is deleted, and the
         // summary says so. Calls without an appointment are left as they were.
-        let late_sales = !stalled
+        let says_sales = !stalled
             && !trusted
             && !judged
-            && appointment.is_some()
+            && (appointment.is_some() || wish.is_some())
             && !gemini_live::dialogue_own_matter(&live_full)
             && (summary::summary_says_sales(locale::notify_lang(), &body)
                 || (note_source != "model"
                     && !appointment_book.as_ref().is_some_and(|b| b.was_reviewed_normal())
                     && gemini_live::dialogue_is_sales_for(&live_full, owner_flagged)));
+        let late_sales = says_sales && appointment.is_some();
         // What a call judged during the call had in the calendar is said too.
         let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, stalled || judged || ai_failed);
         if late_sales {
@@ -9791,9 +9809,20 @@ fn ai_talk_tg_summary_now(
             }
         }
 
+        // What the caller wanted, for a call that set nothing: kept for them after
+        // all, or what was kept when they hung up let go.
+        if let (Some(book), Some(wish), false) = (&appointment_book, &wish, says_sales) {
+            if book.settle_wish(wish).await {
+                appointment = book.outcome();
+                if let Some(a) = appointment.as_mut() {
+                    appointments::note_callback_language(a, &live_full, locale::current());
+                }
+            }
+        }
+
         // What is left to do is the program's to say, not read from the call: a
         // caller told "it is cancelled" with the event still there is no "nothing".
-        if !booking_results.is_empty() && !late_sales {
+        if (!booking_results.is_empty() || wish_check.is_some()) && !late_sales {
             if let Some(todo) = appointments::todo_line(appointment.as_ref(), &void_failed) {
                 let lang = locale::notify_lang();
                 if quota_stand_in.is_empty() {
@@ -9887,7 +9916,7 @@ fn ai_talk_tg_summary_now(
                         call_id: call_id.clone(),
                         caller: caller.clone(),
                         serial: serial.clone(),
-                        input: transcript.clone(),
+                        input: summary_input.clone(),
                         trusted,
                         stand_in: quota_stand_in,
                         notify: !errand_call,
@@ -10218,6 +10247,200 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// A summary service that answers with each of `answers` in turn (`None`:
+    /// its daily quota is used up), and what it was asked.
+    async fn summary_service(answers: Vec<Option<String>>) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+        let asked: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+        let (seen, left) = (asked.clone(), Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(answers))));
+        let app = axum::Router::new().fallback(move |body: String| {
+            seen.lock().unwrap().push(serde_json::from_str(&body).unwrap());
+            let answer = left.lock().unwrap().pop_front().flatten();
+            async move {
+                match answer {
+                    Some(text) => (axum::http::StatusCode::OK, axum::Json(json!({"choices": [{"message": {"content": text}}]}))),
+                    None => (
+                        axum::http::StatusCode::TOO_MANY_REQUESTS,
+                        axum::Json(json!({"error": {"code": 429, "details": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}})),
+                    ),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (url, asked)
+    }
+
+    /// This Bageo with the phone and the tasks of `w`.
+    fn state_with(w: &crate::appointments::calendar_calls::World, url: &str) -> (AppState, std::path::PathBuf) {
+        let (mut state, root) = health_access_tests::make_test_app_state("hang-up");
+        state.control = Arc::new(w.reg.clone());
+        state.task_store = w.store.clone();
+        let patch = json!({
+            "summary_api_base": url, "summary_model": "test-model", "calendar_suggest": false,
+            "appointment_mode": "confirm", "appointment_calendar": true, "appointment_accept": "hold", "appointment_sms": false,
+            "appointment_hours": [{"days": "1234567", "from": "09:00", "to": "15:00"}],
+        });
+        state.settings_store.apply_patch(&patch).unwrap();
+        (state, root)
+    }
+
+    /// A call that ended after `said`, summed up: its notes.
+    async fn summed_up(state: &AppState, s: &appointments::ApptSession, said: &str, events: &[&str]) -> (String, calls::CallNotes) {
+        let call = state.calls.start(crate::appointments::calendar_calls::PHONE, "0912000001", 16_000, "active").await.unwrap();
+        let mut record = state.calls.finalize(call, "ended").await;
+        record.tts_bytes = 1;
+        record.events.extend(events.iter().map(|e| e.to_string()));
+        let said = Arc::new(std::sync::Mutex::new(said.to_string()));
+        ai_talk_tg_summary_now(state, &record, said, Some(s.book.clone()), call_snap::for_this_call());
+        for _ in 0..200 {
+            if let Some(notes) = state.calls.load_notes(&record.id).await {
+                // The tasks are made right after the notes are saved.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                return (record.id, notes);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("no notes");
+    }
+
+    fn check_line(wants: &str, start: &str) -> String {
+        let day = chrono::NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M").map(|t| t.format("%A").to_string()).unwrap_or_default();
+        format!("BOOKING_CHECK {}", json!({"wants": wants, "start": start, "weekday": day}))
+    }
+
+    const ONESHOT: &str = "接聽：喂，你好\n對方：我是 Alex，後天早上十點想找王先生開會，就這樣，掰掰\n";
+    const WRITTEN: &str = "對方：Alex\n事情：後天早上十點想開會\nAI 回覆：只接起來，還沒回答對方就掛斷\n要處理：不用";
+
+    /// Everything in one breath and gone (oneshot): the calendar is looked at
+    /// after the call, the time kept, and the program's line never shows.
+    #[tokio::test]
+    async fn a_time_said_in_one_breath_is_kept_after_the_call() {
+        use crate::appointments::calendar_calls::{on, world};
+        for taken in [false, true] {
+            let w = world("rw").await;
+            if taken {
+                w.cal.lock().unwrap().busy.push((on(2, 9), on(2, 12)));
+            }
+            let (url, asked) = summary_service(vec![Some(format!("{WRITTEN}\n{}", check_line("yes", &on(2, 10))))]).await;
+            let (state, root) = state_with(&w, &url);
+            let s = w.call("hold").await;
+            let (_, notes) = summed_up(&state, &s, ONESHOT, &[]).await;
+            let last = notes.summary.lines().last().unwrap().to_string();
+            assert!(last.starts_with("要處理：預約待你確認：") && last.contains("對方沒講完就掛斷"), "{}", notes.summary);
+            assert_eq!(last.contains("沒有保留：這個時段已經有安排"), taken, "{last}");
+            assert!(!notes.summary.contains("BOOKING_CHECK"), "{}", notes.summary);
+            let tasks = w.store.list(0).await;
+            assert_eq!(tasks.len(), 1);
+            let a = tasks[0].appointment.as_ref().unwrap();
+            assert_eq!((a.start.clone(), a.hold_until.is_empty(), a.hung_up, a.time_unconfirmed), (on(2, 10), taken, true, true));
+            assert!(w.cal.lock().unwrap().events.is_empty(), "never written into the calendar");
+            let asked = asked.lock().unwrap()[0]["messages"].clone();
+            let (system, user) = (asked[0]["content"].as_str().unwrap(), asked[1]["content"].as_str().unwrap());
+            assert!(system.contains("[Appointment check]") && system.contains(&chrono::Local::now().format("%Y-%m-%d").to_string()), "{system}");
+            assert!(user.contains("No time was looked up"), "{user}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// The same words from someone selling, or on a call that was stalled:
+    /// nothing is kept, whatever the model wrote of a time.
+    #[tokio::test]
+    async fn no_time_is_kept_for_a_sales_call() {
+        use crate::appointments::calendar_calls::{on, world};
+        const PITCH: &str = "對方：業務\n事情：推銷電話：客戶管理軟體\nAI 回覆：還沒回答\n要處理：不用";
+        for (events, checked) in [(vec![], false), (vec![], true), (vec!["persona_stall_spam"], true)] {
+            let w = world("rw").await;
+            let (url, _) = summary_service(vec![Some(format!("{PITCH}\n{}", check_line("yes", &on(2, 10))))]).await;
+            let (state, root) = state_with(&w, &url);
+            let s = w.call("hold").await;
+            if checked {
+                crate::appointments::calendar_calls::told_free_and_answered(&s, &on(2, 10)).await;
+            }
+            let (_, notes) = summed_up(&state, &s, ONESHOT, &events).await;
+            assert!(w.store.list(0).await.is_empty() && notes.appointment.is_none(), "{events:?} {checked}: {notes:?}");
+            assert!(w.kept().is_empty(), "{events:?} {checked}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// The quota is out at the end of the call. What was kept at the hang-up is
+    /// a task at once; the summary written later goes the same way, and again
+    /// if it is run twice, without a second task.
+    #[tokio::test]
+    async fn a_late_summary_settles_the_time_once() {
+        use crate::appointments::calendar_calls::{on, told_free_and_answered, world};
+        use crate::summary_retry::Redo as _;
+        // (kept at the hang-up, wants, their time, what stands after it)
+        for (kept, wants, hour, stands) in [
+            (false, "yes", 10, Some(10)),
+            (true, "yes", 10, Some(10)),
+            (true, "yes", 13, Some(13)),
+            (true, "no", 0, None),
+            (true, "unclear", 0, Some(10)),
+            // The model left the line out; a pitch all the same.
+            (true, "", 0, Some(10)),
+            (true, "sales", 0, None),
+        ] {
+            let w = world("rw").await;
+            let start = if wants == "yes" { on(2, hour) } else { String::new() };
+            let late = match wants {
+                "" => WRITTEN.to_string(),
+                "sales" => WRITTEN.replace("事情：", "事情：推銷電話："),
+                _ => format!("{WRITTEN}\n{}", check_line(wants, &start)),
+            };
+            let (url, asked) = summary_service(vec![None, Some(late)]).await;
+            let (state, root) = state_with(&w, &url);
+            let s = w.call("hold").await;
+            if kept {
+                told_free_and_answered(&s, &on(2, 10)).await;
+            }
+            let (call_id, notes) = summed_up(&state, &s, ONESHOT, &[]).await;
+            drop(s);
+            assert_eq!((w.store.list(0).await.len(), w.kept().len()), (usize::from(kept), usize::from(kept)), "{wants} {hour}");
+            let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+            let p = summary_retry::Pending {
+                call_id: call_id.clone(), caller: "0912000001".into(), serial: crate::appointments::calendar_calls::PHONE.into(), input, trusted: false,
+                stand_in: notes.summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+            };
+            let redo = SummaryRedo { state: state.clone() };
+            let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
+            for _ in 0..2 {
+                redo.finish(&p, &text).await;
+                let live: Vec<String> = w.store.list(0).await.into_iter().filter_map(|t| t.appointment).filter(|a| a.status == "pending").map(|a| a.start).collect();
+                let want: Vec<String> = stands.iter().map(|h| on(2, *h)).collect();
+                assert_eq!((live, w.kept()), (want.clone(), want), "{kept} {wants} {hour}");
+            }
+            let summary = state.calls.load_notes(&call_id).await.unwrap().summary;
+            assert!(!summary.contains("BOOKING_CHECK") && summary.contains("對方：Alex"), "{summary}");
+            assert_eq!(summary.contains("要處理：預約待你確認"), stands.is_some(), "{summary}");
+            assert!(w.cal.lock().unwrap().texts.is_empty(), "the caller is told nothing");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// Without the calendar the model is sent what it always was.
+    #[tokio::test]
+    async fn without_the_calendar_the_summary_is_asked_nothing_more() {
+        use crate::appointments::calendar_calls::{settings, world};
+        let w = world("rw").await;
+        let (url, asked) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+        let (state, root) = state_with(&w, &url);
+        let mut off = settings("hold");
+        off.appointment_calendar = false;
+        let s = appointments::ApptSession::for_call(&off, "0912000001").unwrap();
+        let (_, notes) = summed_up(&state, &s, ONESHOT, &[]).await;
+        assert_eq!(notes.summary, WRITTEN);
+        let asked = asked.lock().unwrap()[0].clone();
+        let active = locale::active();
+        assert_eq!(asked["messages"][0]["content"], summary::summary_system_prompt(active.notify_lang, &active.owner, &active.owner_aliases));
+        let user = asked["messages"][1]["content"].as_str().unwrap();
+        assert!(!user.contains("[Appointment check]") && !user.contains("【預約結果】"), "{user}");
+        assert_eq!(asked["max_tokens"], 400);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn the_notice_sim_is_this_calls_sim_else_the_phones_last() {
         assert_eq!(notice_sim_from(Some("us".into()), Some("tw".into())).as_deref(), Some("us"));
@@ -10231,9 +10454,40 @@ mod late_summary_notice_tests {
 /// A summary written later, with the "to do" of a call that looked at the
 /// calendar as its appointments stand by then ([`appointments::todo_line`]).
 fn retried_summary(p: &summary_retry::Pending, text: &str, appt: Option<&appointments::Appointment>, by_model: bool) -> String {
-    match appointments::todo_line(appt, &[]).filter(|_| summary::has_booking_results(&p.input)) {
+    let on_calendar = summary::has_booking_results(&p.input) || summary::booking_check(&p.input).is_some();
+    match appointments::todo_line(appt, &[]).filter(|_| on_calendar) {
         Some(todo) => summary::with_todo(locale::notify_lang(), text, &todo, by_model),
         None => text.to_string(),
+    }
+}
+
+/// What the caller of a call without an appointment wanted, as its late summary
+/// (`text`) says: done on the call's tasks as at the end of a call
+/// ([`appointments::Owner::settle_wish`]). A summary that calls it sales / scam
+/// lets go of what was kept when they hung up.
+async fn settle_late_wish(state: &AppState, p: &summary_retry::Pending, text: &str, wish: &summary::BookingWish) -> Option<tasks::TaskRecord> {
+    let check = summary::booking_check(&p.input).filter(|_| !p.scam && !p.callback)?;
+    let call = state.calls.get(&p.call_id).await?;
+    let dialogue = summary::stored_labels(&p.input);
+    let sales = !p.trusted && summary::summary_says_sales(locale::notify_lang(), text) && !gemini_live::dialogue_own_matter(&dialogue);
+    let no = summary::BookingWish { wants: "no".into(), ..Default::default() };
+    let rt = state.settings_store.snapshot();
+    let console = settings_store::effective_console_url(&rt.effective(&state.settings));
+    let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+    let link = calendar_link(state, state.control.calendar_capability(&call.serial).await);
+    let task = owner.settle_wish(&state.http, &link, &call, &dialogue, if sales { &no } else { wish }, &check.gone).await?;
+    if let Some(sub) = call.sim_sub_id {
+        state.control.remember_task_sim(&task.id, &call.serial, sub).await;
+    }
+    let Some(contact) = call.reply_contact.filter(|c| !c.trim().is_empty()) else {
+        return Some(task);
+    };
+    match state.task_store.patch(&task.id, TaskPatch { reply_contact: Some(Some(contact)), ..Default::default() }).await {
+        Ok(t) => Some(t),
+        Err(e) => {
+            warn!("task reply contact patch failed id={}: {e:#}", task.id);
+            Some(task)
+        }
     }
 }
 
@@ -10255,7 +10509,7 @@ impl summary_retry::Redo for SummaryRedo {
         }
         let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &p.input, p.trusted, true).await;
         match (s.answered, s.quota_back) {
-            (true, _) => summary_retry::Attempt::Done(s.text),
+            (true, _) => summary_retry::Attempt::Done(summary::with_wish(&s.text, s.wish.as_ref())),
             (false, Some(at)) => summary_retry::Attempt::Quota(at),
             (false, None) => summary_retry::Attempt::Failed,
         }
@@ -10263,6 +10517,9 @@ impl summary_retry::Redo for SummaryRedo {
 
     async fn finish(&self, p: &summary_retry::Pending, text: &str) {
         let state = &self.state;
+        let (text, wish) = summary::split_wish(text);
+        let text = text.as_str();
+        let task = settle_late_wish(state, p, text, &wish.unwrap_or_default()).await;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
         let saved = state
@@ -10292,7 +10549,13 @@ impl summary_retry::Redo for SummaryRedo {
         if !p.notify {
             return;
         }
-        let eff = state.settings_store.snapshot().effective(&state.settings);
+        let rt = state.settings_store.snapshot();
+        let eff = rt.effective(&state.settings);
+        if let Some(task) = &task {
+            let console = settings_store::effective_console_url(&eff);
+            let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+            appointments::after_summary(&state.http, &owner, task, &notify::call_detail_url(&eff, &p.call_id)).await;
+        }
         let lang = locale::notify_lang();
         let when = summary::local_stamp(lang, p.call_at);
         let mut body = locale::fill_in(lang, &locale::words(lang).s_late_summary, &[("time", &when)]);

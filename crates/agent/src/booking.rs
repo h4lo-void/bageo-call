@@ -134,6 +134,11 @@ impl Rules {
     fn last_day(&self, now: NaiveDateTime) -> NaiveDate {
         now.date() + Duration::days(i64::from(self.horizon_days))
     }
+
+    /// `date` is not past the last day that can be booked.
+    pub fn reaches(&self, date: NaiveDate, now: NaiveDateTime) -> bool {
+        date <= self.last_day(now)
+    }
 }
 
 /// From `start` up to, not including, `end`.

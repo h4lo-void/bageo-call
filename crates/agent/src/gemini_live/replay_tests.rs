@@ -7425,7 +7425,7 @@ async fn replay_calendar_dropped_before_the_write_writes_nothing() {
     assert_eq!(w.cal.lock().unwrap().asked("book"), 0);
     assert_eq!(fake.count(0, "toolResponse"), 1, "a dropped call gets no answer");
     // The time stays kept and reaches the owner, who is told that the caller
-    // may think it is booked.
+    // has no definite answer yet.
     book.seal_unconfirmed();
     let a = book.outcome().unwrap();
     assert!(a.time_unconfirmed && !a.hold_until.is_empty() && a.thinks_booked && a.start == start, "{a:?}");
@@ -7476,9 +7476,39 @@ async fn replay_calendar_books_in_one_call_only_after_the_callers_answer() {
     }
 }
 
+/// "Yes, bye", and the line is gone before the AI can call anything: the time
+/// it had just asked them about is kept, and nothing is written. Gone without
+/// another word: nothing is.
+#[tokio::test]
+async fn replay_calendar_yes_and_bye_keeps_the_time() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for speaks in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = check_free(&start);
+        s.push(Step::Send(turn_complete()));
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = calendar_call(&w).await;
+        if speaks {
+            answer_after(&call, 800).await;
+            assert!(wait_until(|| fake.count(0, "realtimeInput.activityStart") == 2).await, "they are heard");
+        } else {
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 750 * 32).await);
+        }
+        let (r, force) = call.hang_up().await;
+        report("calendar_yes_and_bye", &fake, &r, force);
+        assert_eq!(fake.count(0, "toolResponse"), 1, "nothing was set on the call");
+        book.keep_left_open().await;
+        assert_eq!(w.kept(), if speaks { vec![start.clone()] } else { vec![] }, "speaks={speaks}");
+        assert_eq!(book.outcome().is_some_and(|a| a.hung_up && a.time_unconfirmed), speaks);
+        assert_eq!(w.cal.lock().unwrap().asked("book"), 0);
+    }
+}
+
 /// The caller has answered, the AI replies and calls nothing: it is told once,
 /// in the pause, that nothing is booked. It still calls nothing: the owner
-/// learns that the caller may think it is.
+/// learns that the caller waits for a definite answer.
 #[tokio::test]
 async fn replay_calendar_left_open_is_told_once() {
     let _one = ONE_AT_A_TIME.lock().await;
