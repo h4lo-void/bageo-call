@@ -372,8 +372,8 @@ async fn the_owners_limit_from_their_words_reaches_the_check_and_not_the_call() 
 
 /// "Only ask", "no limit", "at most 50 flyers": no money limit is made up,
 /// an errand that only asks lets the AI decide nothing (an action the model
-/// names from words the owner never said is dropped), and how many is said
-/// on the call.
+/// names from words the owner never said is dropped), and a most of how many
+/// stays off the call.
 #[tokio::test]
 async fn only_asking_no_limit_and_a_quantity_are_no_money_limit() {
     let _on = universal::testing::may_decide();
@@ -404,7 +404,8 @@ async fn only_asking_no_limit_and_a_quantity_are_no_money_limit() {
     let b = made(&rig, &base, "us", flyers).await;
     assert!(!b.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. })), "{:?}", b.limits);
     assert!(b.limits.iter().any(|l| matches!(l.kind, LimitRule::Quantity { max: Some(50), .. })), "{:?}", b.limits);
-    assert!(b.outbound_context().task.contains("50 flyers"), "how many is said: {}", b.outbound_context().task);
+    let said = b.outbound_context().task;
+    assert!(said.contains("flyers") && !said.contains("50"), "a most is the owner's own: {said}");
 
     let b = made(&rig, &base, "es", any).await;
     assert!(b.limits.is_empty() && b.allowed_actions == vec!["pedir una cita".to_string()], "{b:?}");

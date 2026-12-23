@@ -339,7 +339,6 @@ async fn no_read_no_dial_and_the_owner_is_told() {
         assert_eq!(next_json(&mut ph, Duration::from_millis(300)).await, None, "{way} {grab}: nothing goes to the phone");
         let told = || tests::NOTICES.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|x| **x == id).count();
         let e = rig.store.get(&id).unwrap();
-        assert!(e.dialed_at.is_empty(), "{way} {grab}: no dial counted");
         if grab {
             assert!(e.status == QUEUED && !e.redial_at.is_empty() && told() == 0, "redial until answered tries again: {e:?}");
             rig.store.update(&id, |e| {
@@ -385,6 +384,162 @@ async fn only_a_plain_yes_to_the_offer_is_a_yes() {
     let q = hooks.proposal_question(&ask, &p).expect("a question");
     let heard = hooks.proposal_answer(&q, &p, &json!({"answer": q.accept.clone()}));
     assert_eq!(heard["decision"], "owner_approved", "{heard}");
+}
+
+/// How many exactly, what size and how it is picked up are what the call is
+/// for, in eleven languages: the call says them also where the model left
+/// them out of its wording (it lists them as limits). The price does not go.
+#[tokio::test]
+async fn details_exactly_what_the_owner_wants_reaches_the_call() {
+    // The language, the SIM's country, the words, how many, the size, how it is picked up, the price, the model's wording.
+    let cases: [(&str, &str, &str, &str, &str, &str, &str, &str); 11] = [
+        ("zh-TW", "tw", "幫我訂 2 盒綜合餅乾禮盒，八吋的，自取，最多九百元", "2 盒", "八吋", "自取", "最多九百元", "幫我訂綜合餅乾禮盒"),
+        ("zh-CN", "cn", "帮我订 3 盒饼干礼盒，大盒的，自取，最多九百块", "3 盒", "大盒的", "自取", "最多九百块", "帮我订饼干礼盒，自取"),
+        ("en", "us", "Order two boxes of cookies, eight inch, for pickup, fifty dollars at most", "two boxes", "eight inch", "for pickup", "fifty dollars at most", "Order cookies"),
+        ("ja", "jp", "クッキーを2箱注文してください。大きいサイズ、店頭受け取りで。五千円まで", "2箱", "大きいサイズ", "店頭受け取り", "五千円まで", "クッキーを注文してください。店頭受け取りで。"),
+        ("ko", "kr", "쿠키 2상자 주문해 주세요. 큰 사이즈, 직접 수령, 오만 원까지", "2상자", "큰 사이즈", "직접 수령", "오만 원까지", "쿠키 주문해 주세요."),
+        ("es", "es", "Encarga dos cajas de galletas, tamaño grande, para recoger, cincuenta euros como mucho", "dos cajas", "tamaño grande", "para recoger", "cincuenta euros como mucho", "Encarga galletas para recoger"),
+        ("fr", "fr", "Commande deux boîtes de biscuits, grande taille, à emporter, cinquante euros maximum", "deux boîtes", "grande taille", "à emporter", "cinquante euros maximum", "Commande des biscuits, grande taille"),
+        ("de", "de", "Bestell zwei Dosen Kekse, große Größe, zur Abholung, höchstens fünfzig Euro", "zwei Dosen", "große Größe", "zur Abholung", "höchstens fünfzig Euro", "Bestell Kekse"),
+        ("pt", "br", "Peça duas caixas de biscoitos, tamanho grande, para retirar, no máximo cinquenta reais", "duas caixas", "tamanho grande", "para retirar", "no máximo cinquenta reais", "Peça biscoitos para retirar"),
+        ("vi", "vn", "Đặt hai hộp bánh quy, cỡ lớn, tự đến lấy, tối đa năm trăm nghìn đồng", "hai hộp", "cỡ lớn", "tự đến lấy", "tối đa năm trăm nghìn đồng", "Đặt bánh quy"),
+        ("ar", "ae", "اطلب علبتين من البسكويت، حجم كبير، للاستلام من المحل، بحد أقصى خمسين درهمًا", "علبتين", "حجم كبير", "للاستلام من المحل", "بحد أقصى خمسين درهمًا", "اطلب البسكويت"),
+    ];
+    for (code, sim, task, count, size, pickup, price, public) in cases {
+        let n = if count.contains('3') { 3 } else { 2 };
+        let read = json!({
+            "limits": [
+                {"kind": "quantity", "source": count, "exact": n, "min": null, "max": null, "unit": ""},
+                {"kind": "text", "source": size, "rule": "size"},
+                {"kind": "text", "source": pickup, "rule": "pickup"},
+                {"kind": "money", "source": price, "amount": "50", "currency": "", "currency_words": "", "scope": "total", "strict": false},
+            ],
+            "actions": [], "leave": [], "hidden": [price], "public_task": public,
+        });
+        let base = super::terms_tests::terms_model(vec![(task.to_string(), read)]).await;
+        let rig = Rig::new();
+        let body = json!({"number": number_for(sim), "task": task, "abroad_ok": true});
+        let e = crate::preflight::with_model_base(&base, async { create_with(&rig.env("none", sim), &body).await }).await.unwrap_or_else(|r| panic!("{code}: {}", r.code));
+        let heard = rig.brief(&e.id).outbound_context().task;
+        for detail in [count, size, pickup] {
+            assert!(heard.contains(detail), "{code}: {detail} is gone: {heard}");
+        }
+        assert!(!heard.contains(price), "{code}: {heard}");
+        asks_only(&rig, &e.id, sim, &[price], code).await;
+    }
+}
+
+/// A number the model drops without a word of it comes back; a most of how
+/// many stays off the call, what is counted does not; two pieces ("兩塊") are
+/// no price.
+#[tokio::test]
+async fn details_a_dropped_number_comes_back_and_a_most_stays_hidden() {
+    let dropped = "幫我訂明天晚上 7 點 4 位，靠窗";
+    let most = "Order at most 40 flyers from the print shop";
+    let pieces = "幫我訂兩塊起司蛋糕，明天自取";
+    let read = |limits: Value, public: &str| json!({"limits": limits, "actions": [], "leave": [], "hidden": [], "public_task": public});
+    let base = super::terms_tests::terms_model(vec![
+        (dropped.into(), read(json!([]), "幫我訂明天晚上 7 點，靠窗")),
+        (most.into(), read(json!([{"kind": "quantity", "source": "at most 40 flyers", "exact": null, "min": null, "max": 40, "unit": "flyers"}]), most)),
+        (pieces.into(), read(json!([{"kind": "quantity", "source": "兩塊", "exact": 2, "min": null, "max": null, "unit": "塊"}]), "幫我訂起司蛋糕，明天自取")),
+    ])
+    .await;
+    let heard = |sim: &'static str, task: &'static str| {
+        let base = base.clone();
+        async move {
+            let rig = Rig::new();
+            let body = json!({"number": number_for(sim), "task": task, "abroad_ok": true});
+            let e = crate::preflight::with_model_base(&base, async { create_with(&rig.env("none", sim), &body).await }).await.unwrap_or_else(|r| panic!("{task}: {}", r.code));
+            rig.brief(&e.id).outbound_context().task
+        }
+    };
+    let said = heard("tw", dropped).await;
+    assert!(said.contains("4 位") && said.contains("7 點"), "{said}");
+    let said = heard("us", most).await;
+    assert!(!said.contains("40") && !said.contains("at most") && said.contains("flyers"), "{said}");
+    let said = heard("tw", pieces).await;
+    assert!(said.contains("兩塊起司蛋糕"), "{said}");
+}
+
+/// The offer's question: a long name is cut between words, the price, how
+/// many and when never, and the choice the owner presses is the program's own
+/// yes, also once it is cut to a button's length.
+#[tokio::test]
+async fn details_a_long_offer_keeps_its_terms_and_its_yes() {
+    let rig = Rig::new();
+    let id = "ask-only-long";
+    rig.store.insert(Errand { id: id.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(saved_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call(id, "");
+    for action in ["order two mixed cookie gift boxes for self-pickup tomorrow afternoon at the shop", "預訂兩盒綜合餅乾禮盒並於明天下午三點整到店自取請幫忙保留到四點以前謝謝您的幫忙", "Παραγγελία δύο κουτιών με ανάμεικτα μπισκότα για παραλαβή αύριο"] {
+        let args = json!({"action": action, "total_minor": 5500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-24T15:00"});
+        let (v, p) = hooks.check_proposal(&args).await.expect("a brief");
+        let ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
+        let q = hooks.proposal_question(&ask, &p).expect("a question");
+        for choice in [&q.accept, &q.decline] {
+            assert_eq!(&choice_text(choice), choice, "it fits a button whole");
+            assert!(choice.ends_with("USD 55.00 · ×2 · 2026-12-24 15:00"), "{choice}");
+        }
+        let name = q.accept.split(" · ").next().unwrap().trim_end_matches('…');
+        let cut = name.rsplit([':', '：']).next().unwrap().trim();
+        let after = action.strip_prefix(cut).unwrap_or_else(|| panic!("{cut} is not the start of {action}"));
+        assert!(after.is_empty() || !action.contains(' ') || after.starts_with(' '), "cut inside a word: {cut}|{after}");
+    }
+}
+
+/// What the call is told: never that there is no budget; while the owner is
+/// asked, nothing that sounds like a yes; after their yes, nothing more than
+/// what they said yes to.
+#[test]
+fn details_the_call_is_told_to_make_nothing_up() {
+    let script = saved_brief().six_sentence_prompt_block("Hi");
+    assert!(script.contains("never say there is one or there is none"), "{script}");
+    let waiting = still_asking_context(false, Lang::En, &["Two boxes for 55?"]);
+    assert!(!waiting.contains("one or two words only (like okay"), "{waiting}");
+    assert!(waiting.contains("heard as a yes") && waiting.contains("must not go in yet"), "{waiting}");
+    let yes = universal::owner_reply_for_live(&saved_brief(), &universal::OwnerReply::Approved);
+    assert!(yes["instruction"].as_str().is_some_and(|i| i.contains("only what was agreed")), "{yes}");
+    // A whole sentence that it is not decided is never cut at its first words.
+    for line in ["I'm still waiting for Mr. Wang's answer, so nothing is decided yet.", "還在等王先生的回覆，這筆還沒有決定，請先不要登記。", "Sigo esperando su respuesta, un momento, todavía no está decidido.", "まだお返事を待っているところで、決まっておりません。"] {
+        for end in line.char_indices().map(|(i, c)| i + c.len_utf8()) {
+            assert!(!waiting_turn_overrun(&line[..end]), "{}", &line[..end]);
+        }
+    }
+}
+
+/// "Redial until answered" with the model down: each look counts as a dial,
+/// so the per-minute cap holds it as it does any redial.
+#[tokio::test]
+async fn details_a_model_out_of_reach_keeps_the_redials_pace() {
+    let down = crate::preflight::failing_model("500").await;
+    let rig = Rig::new();
+    let serial = "pixel-ask-pace";
+    let (sink, _ph) = phone_socket().await;
+    rig.control.register_client(serial.into(), sink).await;
+    let env = rig.env(serial, "us");
+    let now = now_stamp();
+    rig.store.insert(Errand {
+        id: "ask-pace".into(),
+        number: crate::phone_region::routing_example("us"),
+        task: TASK.into(),
+        identity: "assistant".into(),
+        attempts: 1,
+        phone_asked: serial.into(),
+        sub_id_asked: Some(1),
+        sim_country: "us".into(),
+        abroad_ok: true,
+        status: SCHEDULED.into(),
+        scheduled_at: now.clone(),
+        grab_since: now.clone(),
+        redial: true,
+        grab_min: 30,
+        dialed_at: vec![now; plan::GRAB.per_minute_cap - 1],
+        brief: Some(saved_brief()),
+        ..Default::default()
+    });
+    crate::preflight::with_model_base(&down, due(&env)).await;
+    let e = rig.store.get("ask-pace").unwrap();
+    let next = chrono::DateTime::parse_from_rfc3339(&e.redial_at).unwrap_or_else(|_| panic!("{e:?}"));
+    assert!(next.signed_duration_since(chrono::Local::now()).num_seconds() > 30, "the cap holds it: {}", e.redial_at);
 }
 
 /// What the call's functions tell the AI: no offer is its own to accept.
