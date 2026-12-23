@@ -148,7 +148,7 @@ pub fn shown(rt: &RuntimeSettings, task: &TaskRecord, a: &Appointment, to_come: 
     if a.reminded_for == a.start {
         match a.reminder.as_str() {
             "sent" => return "sent",
-            "unknown" => return "unknown",
+            "unknown" | "sending" => return "unknown",
             "missed" => return "missed",
             "offline" if !to_come => return "missed",
             _ => {}
@@ -219,6 +219,16 @@ async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTi
     let local_now = now.with_timezone(tz).naive_local();
     for task in &tasks {
         let Some(a) = task.appointment.as_ref() else { continue };
+        // The program stopped mid-send: whether it went is not known, and it is
+        // not sent again. Noted first, so the owner is told once.
+        if a.reminder == "sending" && !a.reminded_for.is_empty() {
+            if let Err(e) = owner.store.set_reminder(&task.id, &a.reminded_for, "unknown", None).await {
+                warn!("appointment reminder not noted task_id={}: {e:#}", task.id);
+            } else if a.reminded_for == a.start {
+                owner.tell_not_reminded(http, &task.id, true).await;
+            }
+            continue;
+        }
         if !a.stands() || !a.cancelled.is_empty() || !a.moved_to.is_empty() || a.owner_changed {
             continue;
         }
@@ -226,7 +236,8 @@ async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTi
         if tried && a.reminder != "offline" {
             continue;
         }
-        let Some(start) = local_of(&a.start).and_then(|t| instant(tz, t)) else { continue };
+        // The instant it was agreed for, wherever the phone is now.
+        let Some(start) = local_of(&a.start).and_then(|t| a.instant(t).or_else(|| instant(tz, t))) else { continue };
         if now - start > chrono::Duration::days(1) || !appointments::can_remind(owner.rt, task, a) {
             continue;
         }
@@ -341,6 +352,8 @@ mod tests {
                 end: format!("{}30", &start[..14]),
                 status: CONFIRMED.into(),
                 sim_country: Some("tw".into()),
+                zone: "Asia/Taipei".into(),
+                utc_offset: Some(8 * 3600),
                 agreed_for: start.into(),
                 agreed_at: at(agreed).timestamp(),
                 ..Default::default()
@@ -565,15 +578,51 @@ mod tests {
         let c = case().await;
         let id = c.booked("2030-03-09T10:00", "2030-03-01T10:00").await;
         let west = FixedOffset::west_opt(5 * 3600).unwrap();
-        // The same wall-clock times in the new zone.
         let there = |s: &str| instant(&west, local_of(s).unwrap()).unwrap();
-        let next = c.run_in(&west, there("2030-03-08T09:00")).await;
-        assert_eq!(next.look, Some(there("2030-03-08T10:00")));
-        c.run_in(&west, there("2030-03-08T10:00")).await;
-        assert_eq!(c.texts().len(), 1);
+        // A day before 10:00 at +8 is 21:00 here: the evening before the night.
+        let next = c.run_in(&west, there("2030-03-07T19:00")).await;
+        assert_eq!(next.look, Some(there("2030-03-07T20:00")));
+        c.run_in(&west, there("2030-03-07T20:00")).await;
+        let texts = c.texts();
+        assert_eq!(texts.len(), 1);
+        let a = c.appt(&id).await;
+        assert_eq!(texts[0], appointments::remind_text(appointments::callback_lang(&a), "", &a), "the time as agreed");
         c.run("2030-03-08T10:00").await;
         assert!(c.texts().is_empty());
         assert_eq!(c.appt(&id).await.reminder, "sent");
+    }
+
+    #[tokio::test]
+    async fn it_goes_by_the_instant_agreed_after_the_phone_changes_zone() {
+        let c = case().await;
+        // Agreed where clocks are an hour ahead of where the phone is now.
+        let mut a = serde_json::to_value(Appointment::default()).unwrap();
+        for (k, v) in [("start", "2030-03-09T10:00"), ("end", "2030-03-09T11:00"), ("status", CONFIRMED), ("sim_country", "tw"), ("zone", "Asia/Tokyo")] {
+            a[k] = v.into();
+        }
+        a["utc_offset"] = (9 * 3600).into();
+        let mut task = crate::tasks::draft_from_voicemail("call", PHONE, MOBILE, "", Default::default(), None, false);
+        task.appointment = Some(serde_json::from_value(a).unwrap());
+        c.w.store.create(task).await.unwrap();
+        let next = c.run("2030-03-08T08:30").await;
+        assert_eq!(next.look, Some(at("2030-03-08T09:00")));
+        c.run("2030-03-08T09:00").await;
+        assert_eq!(c.texts().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_cut_off_mid_send_is_not_sent_again_and_the_owner_is_told_once() {
+        let c = case().await;
+        let id = c.with(MOBILE, "2030-03-09T10:00", "2030-03-01T10:00", |a| {
+            (a.reminded_for, a.reminder) = (a.start.clone(), "sending".into())
+        })
+        .await;
+        let told = || appointments::NOTICED.lock().unwrap().iter().filter(|t| **t == id).count();
+        let task = c.w.store.get(&id).await.unwrap();
+        assert_eq!(shown(&c.rt, &task, task.appointment.as_ref().unwrap(), true), "unknown");
+        c.run("2030-03-08T10:05").await;
+        c.run("2030-03-08T10:06").await;
+        assert_eq!((c.texts().len(), told(), c.appt(&id).await.reminder.as_str()), (0, 1, "unknown"));
     }
 
     #[tokio::test]

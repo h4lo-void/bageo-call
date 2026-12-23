@@ -13,7 +13,8 @@ import java.time.temporal.ChronoUnit
 
 /*
  * The rules of the phone's calendar, without Android: [PhoneCalendar] gives them the provider
- * as a [CalendarStore]. All times on the wire are the phone's local `YYYY-MM-DDTHH:MM`.
+ * as a [CalendarStore]. All times on the wire are local `YYYY-MM-DDTHH:MM`: of the zone the
+ * request names for them, else (writing) the phone's or (reading) the event's own.
  */
 
 /** `calendar` in the hello and in `status`. */
@@ -99,6 +100,8 @@ internal data class CalEvent(
     val allDay: Boolean,
     val recurring: Boolean,
     val calendarId: Long,
+    /** The zone it was written in; empty = not known. */
+    val zone: String = "",
 )
 
 internal data class CalNewEvent(
@@ -145,7 +148,7 @@ internal interface CalendarStore {
     fun remind(id: Long, minutes: Int)
 }
 
-internal data class CalItem(val tag: String, val eventId: String, val start: String, val end: String)
+internal data class CalItem(val tag: String, val eventId: String, val start: String, val end: String, val zone: String = "")
 
 internal data class CalItemState(
     val tag: String,
@@ -154,6 +157,9 @@ internal data class CalItemState(
     val state: String,
     val start: String,
     val end: String,
+    /** Of a moved one: the zone [start] is in, and its offset from UTC there, in seconds. */
+    val zone: String = "",
+    val utcOffset: Int? = null,
 )
 
 internal sealed class CalRequest {
@@ -172,6 +178,7 @@ internal sealed class CalRequest {
         val description: String,
         /** 0 = no reminder. */
         val reminderMinutes: Int = 0,
+        val zone: String = "",
     ) : CalRequest()
 
     data class Move(
@@ -184,6 +191,10 @@ internal sealed class CalRequest {
         val end: String,
         val buffer: Int,
         val force: Boolean,
+        /** Of [oldStart] and [oldEnd]. */
+        val zone: String = "",
+        /** Of [start] and [end]; empty = as [zone]. */
+        val newZone: String = "",
     ) : CalRequest()
 
     data class Cancel(
@@ -192,6 +203,7 @@ internal sealed class CalRequest {
         val eventId: String,
         val start: String,
         val end: String,
+        val zone: String = "",
     ) : CalRequest()
 
     data class Describe(
@@ -215,6 +227,8 @@ internal data class CalReply(
     val now: String? = null,
     val zone: String? = null,
     val items: List<CalItemState>? = null,
+    /** Of a written event: the offset from UTC at its start, in the zone it was written in. */
+    val utcOffset: Int? = null,
 ) {
     val ok: Boolean get() = error == null
 }
@@ -239,6 +253,18 @@ internal fun instantOf(local: LocalDateTime, zone: ZoneId): Long? {
     if (zone.rules.getValidOffsets(local).isEmpty()) return null
     return local.atZone(zone).toInstant().toEpochMilli()
 }
+
+internal fun zoneOf(id: String): ZoneId? = if (id.isEmpty()) {
+    null
+} else {
+    try {
+        ZoneId.of(id)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun offsetAt(ms: Long, zone: ZoneId): Int = zone.rules.getOffset(Instant.ofEpochMilli(ms)).totalSeconds
 
 /** The instant of a `YYYY-MM-DDTHH:MM` to show; a time the clocks jump over moves past the jump. */
 internal fun stampMillis(stamp: String, zone: ZoneId): Long? =
@@ -459,8 +485,25 @@ internal class CalendarOps(
         if (!ok) throw CalFailure("unverified", eventIdOf(eventId))
     }
 
-    private fun written(id: String, eventId: Long, zone: ZoneId) =
-        CalReply(id, eventId = eventIdOf(eventId), now = formatLocal(localOf(nowMs(), zone)), zone = zone.id)
+    private fun written(id: String, eventId: Long, startMs: Long, at: ZoneId): CalReply {
+        val here = zone()
+        return CalReply(
+            id,
+            eventId = eventIdOf(eventId),
+            now = formatLocal(localOf(nowMs(), here)),
+            zone = here.id,
+            utcOffset = offsetAt(startMs, at),
+        )
+    }
+
+    /** The zone the times of an event of ours are read in. */
+    private fun zoneFor(asked: String, e: CalEvent): ZoneId = zoneOf(asked) ?: zoneOf(e.zone) ?: zone()
+
+    /** [requireFree] for instants: busy times are looked up in the phone's zone now. */
+    private fun requireFreeAt(startMs: Long, endMs: Long, buffer: Int, exclude: Long?) {
+        val here = zone()
+        requireFree(formatLocal(localOf(startMs, here)), formatLocal(localOf(endMs, here)), buffer, exclude, here)
+    }
 
     private fun busy(r: CalRequest.Busy): CalReply {
         requireAccess(write = false)
@@ -478,7 +521,7 @@ internal class CalendarOps(
     private fun book(r: CalRequest.Book): CalReply {
         requireAccess(write = true)
         if (!TAG_SHAPE.matches(r.tag)) throw CalFailure("bad_request")
-        val zone = zone()
+        val zone = zoneOf(r.zone) ?: zone()
         val (startMs, endMs) = instants(r.start, r.end, zone)
         // The same tag sent again: the event is there, never write a second one.
         val earlier = store.findByTag(r.tag).filter { !it.deleted && hasMark(it.appUri, it.description, r.tag) }
@@ -486,13 +529,13 @@ internal class CalendarOps(
             val same = earlier.firstOrNull { isAt(it, r.start, r.end, zone) } ?: throw CalFailure("changed")
             verify(same.id, r.tag, r.start, r.end, zone)
             store.rememberCalendar(same.id, same.calendarId)
-            return written(r.id, same.id, zone)
+            return written(r.id, same.id, startMs, zone)
         }
         val all = store.calendars()
         val chosen = store.chosenWrite()
         val target = writeCalendar(all, chosen)
             ?: throw CalFailure(if (chosen == null && all.isNotEmpty()) "read_only" else "no_calendar")
-        if (!r.force) requireFree(r.start, r.end, r.buffer, null, zone)
+        if (!r.force) requireFreeAt(startMs, endMs, r.buffer, null)
         val eventId = store.insert(
             CalNewEvent(
                 calendarId = target.id,
@@ -513,7 +556,7 @@ internal class CalendarOps(
             } catch (_: Exception) {
             }
         }
-        return written(r.id, eventId, zone)
+        return written(r.id, eventId, startMs, zone)
     }
 
     /** The event Bageo may change: still there and carrying its mark. */
@@ -528,17 +571,18 @@ internal class CalendarOps(
         requireAccess(write = true)
         val eventId = parseEventId(r.eventId) ?: throw CalFailure("bad_request")
         if (!TAG_SHAPE.matches(r.tag)) throw CalFailure("bad_request")
-        val zone = zone()
-        val (startMs, endMs) = instants(r.start, r.end, zone)
         val e = ownEvent(eventId, r.tag)
+        val before = zoneFor(r.zone, e)
+        val zone = zoneOf(r.newZone) ?: before
+        val (startMs, endMs) = instants(r.start, r.end, zone)
         store.rememberCalendar(eventId, e.calendarId)
         // Already there (a repeat after a restart).
-        if (isAt(e, r.start, r.end, zone)) return written(r.id, eventId, zone)
-        if (!isAt(e, r.oldStart, r.oldEnd, zone)) throw CalFailure("changed")
-        if (!r.force) requireFree(r.start, r.end, r.buffer, eventId, zone)
+        if (isAt(e, r.start, r.end, zone)) return written(r.id, eventId, startMs, zone)
+        if (!isAt(e, r.oldStart, r.oldEnd, before)) throw CalFailure("changed")
+        if (!r.force) requireFreeAt(startMs, endMs, r.buffer, eventId)
         store.update(eventId, startMs, endMs, zone.id)
         verify(eventId, r.tag, r.start, r.end, zone)
-        return written(r.id, eventId, zone)
+        return written(r.id, eventId, startMs, zone)
     }
 
     private fun cancel(r: CalRequest.Cancel): CalReply {
@@ -546,7 +590,7 @@ internal class CalendarOps(
         val eventId = parseEventId(r.eventId) ?: throw CalFailure("bad_request")
         if (!TAG_SHAPE.matches(r.tag)) throw CalFailure("bad_request")
         val e = ownEvent(eventId, r.tag)
-        if (!isAt(e, r.start, r.end, zone())) throw CalFailure("changed")
+        if (!isAt(e, r.start, r.end, zoneFor(r.zone, e))) throw CalFailure("changed")
         store.delete(eventId)
         val gone = try {
             store.event(eventId)?.deleted != false
@@ -582,11 +626,10 @@ internal class CalendarOps(
         val chosen = store.chosenWrite()
         val present = all.filter { it.synced }.map { it.id }.toSet()
         if (all.isEmpty() || (chosen != null && chosen !in present)) throw CalFailure("no_calendar")
-        val zone = zone()
-        return CalReply(r.id, items = r.items.map { itemState(it, present, zone) })
+        return CalReply(r.id, items = r.items.map { itemState(it, present) })
     }
 
-    private fun itemState(item: CalItem, present: Set<Long>, zone: ZoneId): CalItemState {
+    private fun itemState(item: CalItem, present: Set<Long>): CalItemState {
         fun answer(state: String, start: String = item.start, end: String = item.end) =
             CalItemState(item.tag, item.eventId, state, start, end)
         val eventId = parseEventId(item.eventId) ?: return answer("unknown")
@@ -602,6 +645,7 @@ internal class CalendarOps(
                 !hasMark(e.appUri, e.description, item.tag) || e.allDay || e.recurring -> answer("unknown")
                 else -> {
                     store.rememberCalendar(eventId, e.calendarId)
+                    val zone = zoneFor(item.zone, e)
                     val start = localOf(e.startMs, zone)
                     val end = localOf(e.endMs, zone)
                     when {
@@ -609,6 +653,7 @@ internal class CalendarOps(
                         // The agent takes no times that end where they start (to the minute).
                         formatLocal(start) >= formatLocal(end) -> answer("unknown")
                         else -> answer("moved", formatLocal(start), formatLocal(end))
+                            .copy(zone = zone.id, utcOffset = offsetAt(e.startMs, zone))
                     }
                 }
             }

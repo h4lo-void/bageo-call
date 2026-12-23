@@ -2731,6 +2731,8 @@ mod tests {
             new: sp("2030-01-08T12:00", "2030-01-08T13:00"),
             buffer: 0,
             force: false,
+            zone: String::new(),
+            new_zone: String::new(),
         };
         assert!(reg.move_event("pixel-1", &moved).await.is_ok());
         assert_eq!(reg.cancel("pixel-1", &event()).await, Ok(()));

@@ -3,7 +3,8 @@
 //! parsing) and [`CalendarPort`]; [`crate::callback::ControlRegistry`] carries
 //! it, only to phones whose hello or status says `calendar`.
 //!
-//! Times are the phone's local time, `YYYY-MM-DDTHH:MM`; event ids `dev:<number>`.
+//! Times are local, `YYYY-MM-DDTHH:MM`, of the zone a request names for them,
+//! else the phone's; event ids `dev:<number>`.
 //! A reply that does not read as its op's answer is refused whole: a calendar
 //! that could not be read must never look like a free one.
 
@@ -131,6 +132,8 @@ pub struct Written {
     pub event_id: String,
     pub now: NaiveDateTime,
     pub zone: String,
+    /// The offset from UTC, seconds, at the start in the zone it was written in.
+    pub utc_offset: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +147,8 @@ pub struct BookRequest {
     pub description: String,
     /// The phone reminds its owner this long before; 0: no reminder.
     pub reminder_minutes: u32,
+    /// The zone `span` is in; empty: the phone's.
+    pub zone: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +159,9 @@ pub struct MoveRequest {
     pub new: Span,
     pub buffer: u32,
     pub force: bool,
+    /// The zones `old` and `new` are in; empty: the event's own, and `zone`.
+    pub zone: String,
+    pub new_zone: String,
 }
 
 /// One event of ours, as we last wrote it: what `cancel` removes, `status` asks
@@ -163,6 +171,8 @@ pub struct EventRef {
     pub tag: String,
     pub event_id: String,
     pub span: Span,
+    /// The zone `span` is in; empty: the event's own.
+    pub zone: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +190,10 @@ pub struct EventStatus {
     pub tag: String,
     pub event_id: String,
     pub state: EventState,
+    /// Of a moved one: the zone of its new time and the offset from UTC there
+    /// (empty, None: the phone does not say).
+    pub zone: String,
+    pub utc_offset: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +275,16 @@ fn span_ok(s: Span) -> bool {
     s.end > s.start
 }
 
+fn named(body: &mut Value, key: &str, zone: &str) {
+    if !zone.is_empty() {
+        body[key] = json!(zone);
+    }
+}
+
+fn utc_offset(msg: &Value) -> Option<i32> {
+    msg.get("utc_offset")?.as_i64().filter(|s| s.abs() < 24 * 3600).map(|s| s as i32)
+}
+
 fn event_ok(e: &EventRef) -> bool {
     !e.tag.is_empty() && event_id_ok(&e.event_id) && span_ok(e.span)
 }
@@ -294,6 +318,7 @@ pub fn book_request(r: &BookRequest) -> Result<Value, CalendarError> {
     if r.reminder_minutes > 0 {
         body["reminder_minutes"] = json!(r.reminder_minutes);
     }
+    named(&mut body, "zone", &r.zone);
     Ok(request(Op::Book, body))
 }
 
@@ -301,25 +326,28 @@ pub fn move_request(r: &MoveRequest) -> Result<Value, CalendarError> {
     if r.tag.is_empty() || !event_id_ok(&r.event_id) || !span_ok(r.old) || !span_ok(r.new) {
         return Err(CalendarError::BadRequest);
     }
-    Ok(request(
-        Op::Move,
-        json!({
-            "tag": r.tag, "event_id": r.event_id,
-            "old_start": stamp(r.old.start), "old_end": stamp(r.old.end),
-            "start": stamp(r.new.start), "end": stamp(r.new.end),
-            "buffer": r.buffer, "force": r.force,
-        }),
-    ))
+    let mut body = json!({
+        "tag": r.tag, "event_id": r.event_id,
+        "old_start": stamp(r.old.start), "old_end": stamp(r.old.end),
+        "start": stamp(r.new.start), "end": stamp(r.new.end),
+        "buffer": r.buffer, "force": r.force,
+    });
+    named(&mut body, "zone", &r.zone);
+    named(&mut body, "new_zone", &r.new_zone);
+    Ok(request(Op::Move, body))
+}
+
+fn event_body(e: &EventRef) -> Value {
+    let mut body = json!({ "tag": e.tag, "event_id": e.event_id, "start": stamp(e.span.start), "end": stamp(e.span.end) });
+    named(&mut body, "zone", &e.zone);
+    body
 }
 
 pub fn cancel_request(e: &EventRef) -> Result<Value, CalendarError> {
     if !event_ok(e) {
         return Err(CalendarError::BadRequest);
     }
-    Ok(request(
-        Op::Cancel,
-        json!({ "tag": e.tag, "event_id": e.event_id, "start": stamp(e.span.start), "end": stamp(e.span.end) }),
-    ))
+    Ok(request(Op::Cancel, event_body(e)))
 }
 
 pub fn describe_request(e: &EventRef, description: &str) -> Result<Value, CalendarError> {
@@ -333,10 +361,7 @@ pub fn status_request(events: &[EventRef]) -> Result<Value, CalendarError> {
     if events.is_empty() || events.len() > STATUS_MAX || !events.iter().all(event_ok) {
         return Err(CalendarError::BadRequest);
     }
-    let items: Vec<Value> = events
-        .iter()
-        .map(|e| json!({ "tag": e.tag, "event_id": e.event_id, "start": stamp(e.span.start), "end": stamp(e.span.end) }))
-        .collect();
+    let items: Vec<Value> = events.iter().map(event_body).collect();
     Ok(request(Op::Status, json!({ "items": items })))
 }
 
@@ -393,7 +418,7 @@ fn ok_reply(op: Op, msg: &Value) -> Option<Reply> {
         Op::Book | Op::Move => {
             let event_id = msg.get("event_id")?.as_str().filter(|id| event_id_ok(id))?.to_string();
             let (now, zone) = now_and_zone(msg)?;
-            Reply::Written(Written { event_id, now, zone })
+            Reply::Written(Written { event_id, now, zone, utc_offset: utc_offset(msg) })
         }
         Op::Cancel => Reply::Cancelled,
         Op::Describe => Reply::Described,
@@ -419,6 +444,8 @@ fn ok_reply(op: Op, msg: &Value) -> Option<Reply> {
                         tag: item.get("tag")?.as_str()?.to_string(),
                         event_id: item.get("event_id")?.as_str()?.to_string(),
                         state,
+                        zone: item.get("zone").and_then(Value::as_str).filter(|z| z.len() <= 64).unwrap_or_default().to_string(),
+                        utc_offset: utc_offset(item),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -494,7 +521,7 @@ pub(crate) mod fake_phone {
     }
 
     pub(crate) fn event() -> EventRef {
-        EventRef { tag: "tag-1".into(), event_id: "dev:41".into(), span: sp("2030-01-08T10:00", "2030-01-08T11:00") }
+        EventRef { tag: "tag-1".into(), event_id: "dev:41".into(), span: sp("2030-01-08T10:00", "2030-01-08T11:00"), zone: String::new() }
     }
 
     pub(crate) fn book() -> BookRequest {
@@ -506,6 +533,7 @@ pub(crate) mod fake_phone {
             title: "Test".into(),
             description: "Example".into(),
             reminder_minutes: 0,
+            zone: String::new(),
         }
     }
 
@@ -622,6 +650,8 @@ mod tests {
             new: sp("2030-01-08T12:00", "2030-01-08T13:00"),
             buffer: 0,
             force: true,
+            zone: String::new(),
+            new_zone: String::new(),
         })
         .unwrap();
         assert_eq!((v["old_start"].as_str(), v["start"].as_str()), (Some("2030-01-08T10:00"), Some("2030-01-08T12:00")));
