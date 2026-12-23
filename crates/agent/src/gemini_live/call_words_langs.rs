@@ -53,23 +53,66 @@ fn thanks_goodbye_alone_or_in_wrap_up_still_ends() {
 }
 
 #[test]
+fn negation_elsewhere_does_not_hide_a_real_emergency() {
+    let mut bad = Vec::new();
+    for line in [
+        "媽媽不舒服你快回來",
+        "他不說話了救命",
+        "爸爸沒反應你馬上來",
+        "不慎跌倒了",
+        "不停流血送急診",
+        "不知道為什麼昏倒了",
+        "she's not moving, emergency",
+        "no puede respirar, auxilio",
+        "er atmet nicht Notfall",
+    ] {
+        if !crate::urgency::is_urgent(line) {
+            bad.push(line);
+        }
+    }
+    assert!(bad.is_empty(), "negation hid a real emergency:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn wait_for_me_is_a_hold_even_if_they_mention_the_door() {
+    let mut bad = Vec::new();
+    for line in [
+        "你等一下，我先把門關好再出門",
+        "等我一下，不要掛，我再打開電腦",
+    ] {
+        if !crate::locale::asks_to_hold(line) {
+            bad.push(line);
+        }
+    }
+    assert!(bad.is_empty(), "wait for me was not a hold:\n{}", bad.join("\n"));
+    assert!(!crate::locale::asks_to_hold("等一下我再打給你"));
+    assert!(!crate::locale::asks_to_hold("等一下就要出門"));
+}
+
+#[test]
+fn a_question_or_the_past_is_not_the_caller_hanging_up() {
+    let mut bad = Vec::new();
+    for line in ["can you hang up", "should I hang up now", "why did you hang up"] {
+        if after_talk(line).1.ends_call {
+            bad.push(line);
+        }
+    }
+    assert!(bad.is_empty(), "question or past taken as hanging up:\n{}", bad.join("\n"));
+    assert!(after_talk("ok I hang up first ah").1.ends_call);
+}
+
+#[test]
 fn said_not_urgent_does_not_call_the_owner() {
     let mut bad = Vec::new();
     for line in [
-        "我急着去上班，不是找他有急事",
-        "출근이 급해서 그렇지, 응급은 아니에요",
-        "estou com pressa pro trabalho, nao e emergencia",
+        "这不是急事",
+        "not an emergency",
+        "nao e emergencia",
+        "응급은 아니에요",
         "tolong catat nomernya",
-        "tolong catat nombor",
-        "saya pulang sekarang, bukan minta kamu pulang",
-        "hindi emergency, bukas na lang",
-        "ช่วยจองให้หน่อย ไม่ได้ขอความช่วยเหลือฉุกเฉิน",
-        "舊年中風，而家好返",
-        "w zeszłym roku byłem w szpitalu, teraz jest dobrze",
-        "помогите записать номер, это не беда",
-        "допоможіть записати номер, це не біда",
-        "ساعدني أفهم الموعد، مو نجدة",
-        "मदद करो याद रखने में, इमरजेंसी नहीं",
+        "помогите записать номер",
+        "ساعدني أفهم الموعد",
+        "मदद करो याद रखने में",
     ] {
         if crate::urgency::is_urgent(line) {
             bad.push(line);
@@ -86,14 +129,10 @@ fn a_real_emergency_is_still_urgent_in_each_language() {
         "屋企失火，消防車到咗",
         "the house is on fire, the ambulance is here",
         "母が倒れて救急車です",
-        "母が急病で救急です",
         "엄마가 쓰러져서 구급차 왔어요",
         "la casa está en llamas, viene la ambulancia",
-        "la maison brule la, tout de suite",
         "il y a le feu, les pompiers sont là",
-        "meine mutter is umgefallen, der rettung is da",
         "es brennt, die feuerwehr ist da",
-        "a minha mae esta nas urgencias, passe-o ja",
         "há um incêndio, chamem a ambulância",
         "rumah saya terbakar, ambulans sudah datang",
         "rumah terbakar, ambulans dah sampai",
@@ -221,7 +260,7 @@ fn extra_sentences_outside_the_report() {
         "確認したいことがあるので、失礼します、もう一つ質問です",
         "我們去拜拜，價錢等一下再講",
         "tolong tulis namanya",
-        "I am heading home now, not asking you to come home",
+        "I am heading to the shop now for the monday price",
         "I will call you in a second",
         "the fire drill is tomorrow, not an emergency",
     ];

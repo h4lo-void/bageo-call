@@ -1066,6 +1066,10 @@ pub fn asks_to_hold(text: &str) -> bool {
     if explicit_stay_on(text) {
         return true;
     }
+    // 「你等一下」「等我一下」 asks us to stay, even if they also shut a door.
+    if asks_us_to_wait(text) && !says_they_will_hang_up(text) {
+        return true;
+    }
     // "I'll call you in a moment" / "I'm about to leave" is not "please wait".
     if hold_is_callback_or_leaving(text) {
         return false;
@@ -1176,11 +1180,25 @@ fn explicit_stay_on(text: &str) -> bool {
 
 /// The speaker will call back, or is about to leave: a "one moment" in that line
 /// is when they will do it, not a request to keep the line open.
+fn asks_us_to_wait(text: &str) -> bool {
+    let t: String = crate::zh_tw::norm(text).chars().filter(|c| !c.is_whitespace()).collect();
+    t.contains("等我") || t.contains("你等一下") || t.contains("您等一下")
+}
+
+fn says_they_will_hang_up(text: &str) -> bool {
+    let t: String = crate::zh_tw::norm(text).chars().filter(|c| !c.is_whitespace()).collect();
+    t.contains("掛電話") || t.contains("挂电话") || t.contains("我先掛") || t.contains("我先挂") || t.contains("我掛了") || t.contains("我挂了")
+}
+
 fn hold_is_callback_or_leaving(text: &str) -> bool {
+    // 「等我一下，我再打開電腦」 is a hold: 再打開 is not 再打給你.
+    if asks_us_to_wait(text) && !says_they_will_hang_up(text) {
+        return false;
+    }
     let folded = hold_fold(text);
     const MARKS: &[&str] = &[
         "te llamo", "te llame", "i will call", "i'll call", "ill call", "call you back",
-        "再打", "かけ直", "折り返", "je rappelle", "je vous rappelle", "ich rufe",
+        "再打給", "再打给", "再打電話", "再打电话", "かけ直", "折り返", "je rappelle", "je vous rappelle", "ich rufe",
         "volto a ligar", "ligo depois", "出かける", "出門", "要出门", "要出門",
         "me voy", "je pars", "vou sair", "going out",
     ];
@@ -1267,16 +1285,30 @@ fn farewell_then_new_topic(text: &str) -> bool {
 
 /// Hang-up verbs said as the end of the call, not "don't hang up".
 fn hangup_verb(text: &str) -> bool {
+    // A question or the past is not the caller hanging up now.
+    if text.trim_end().ends_with(['?', '？']) {
+        return false;
+    }
+    let ws = word_list(&fold_latin_accents(text));
+    let padded = format!(" {} ", ws.join(" "));
+    if padded.contains(" can you ")
+        || padded.contains(" could you ")
+        || padded.contains(" should i ")
+        || padded.contains(" would you ")
+        || padded.contains(" why ")
+        || padded.contains(" did ")
+        || ws.iter().any(|w| w == "hung" || w == "disconnected")
+    {
+        return false;
+    }
     let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
     if compact.contains("切っていい")
         && !compact.contains("切らない")
         && !compact.contains("ですか")
         && !compact.contains("ますか")
-        && !text.trim_end().ends_with(['?', '？'])
     {
         return true;
     }
-    let ws = word_list(&fold_latin_accents(text));
     let neg = |i: usize| i > 0 && ["don't", "dont", "not", "never", "no", "nicht", "non"].contains(&ws[i - 1].as_str());
     if let Some(i) = ws.iter().rposition(|w| w == "disconnect" || w == "disconnects") {
         if ws.len() - i - 1 <= 2 && !neg(i) {
