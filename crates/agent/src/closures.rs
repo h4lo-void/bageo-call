@@ -241,7 +241,10 @@ async fn settle(owner: &Owner<'_>, http: &Client, path: &Path, task_id: &str, fr
                 return false;
             }
             if let Some(way) = booking["reply_default"].as_str().and_then(Reply::parse).filter(|w| *w != Reply::None) {
-                if let Err(e) = owner.notify_unasked(task_id, way).await {
+                // Its time is over by now: noted as not told, for the owner to see.
+                let past = start_of(&appt.start).map(|s| appt.here(s)).is_none_or(|s| s <= chrono::Local::now().naive_local());
+                let told = if past { owner.tell_cancelled(task_id).await.map(|_| ()) } else { owner.notify_unasked(task_id, way).await.map(|_| ()) };
+                if let Err(e) = told {
                     warn!("time off: caller not told task_id={task_id}: {e:#}");
                 }
             }

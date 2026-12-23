@@ -171,7 +171,7 @@ pub struct EventRef {
     pub tag: String,
     pub event_id: String,
     pub span: Span,
-    /// The zone `span` is in; empty: the event's own.
+    /// The zone `span` is in; empty: the event's own, which `status` tells.
     pub zone: String,
 }
 
@@ -190,8 +190,8 @@ pub struct EventStatus {
     pub tag: String,
     pub event_id: String,
     pub state: EventState,
-    /// Of a moved one: the zone of its new time and the offset from UTC there
-    /// (empty, None: the phone does not say).
+    /// Of one that is there: the zone its times are read in and the offset from
+    /// UTC at its start (empty, None: the phone does not say).
     pub zone: String,
     pub utc_offset: Option<i32>,
 }
@@ -281,8 +281,102 @@ fn named(body: &mut Value, key: &str, zone: &str) {
     }
 }
 
+/// One no clock on earth has is as good as none.
 fn utc_offset(msg: &Value) -> Option<i32> {
-    msg.get("utc_offset")?.as_i64().filter(|s| s.abs() < 24 * 3600).map(|s| s as i32)
+    msg.get("utc_offset")?.as_i64().filter(|s| (-12 * 3600..=14 * 3600).contains(s)).map(|s| s as i32)
+}
+
+/// The offsets from UTC, in seconds, a clock of `zone` that reads `at` may have:
+/// two where it is being changed. Empty: the zone is not known here.
+pub fn offsets_of(zone: &str, at: NaiveDateTime) -> Vec<i32> {
+    use chrono::{LocalResult, TimeZone};
+    // These changed their clocks in 2026; a phone with older zone data has the earlier ones.
+    const LATELY: [&str; 3] = ["America/Vancouver", "America/Edmonton", "America/Winnipeg"];
+    if let Some(offset) = fixed_offset(zone) {
+        return vec![offset];
+    }
+    if iana_time_zone::get_timezone().is_ok_and(|here| here == zone) {
+        let of = |t: NaiveDateTime| match chrono::Local.offset_from_local_datetime(&t) {
+            LocalResult::Single(o) => vec![o.local_minus_utc()],
+            LocalResult::Ambiguous(a, b) => vec![a.local_minus_utc(), b.local_minus_utc()],
+            LocalResult::None => Vec::new(),
+        };
+        let list = of(at);
+        // A time the clock jumps over.
+        return if list.is_empty() { of(at + chrono::Duration::hours(1)) } else { list };
+    }
+    let rule = crate::tz_rules::rule_by_zone(zone).filter(|_| !LATELY.contains(&zone));
+    rule.and_then(|r| rule_offsets(r.rule, at)).unwrap_or_default()
+}
+
+/// The offset of a zone that is named by it ("UTC", "GMT+08:00", "Etc/GMT-8").
+fn fixed_offset(zone: &str) -> Option<i32> {
+    let name = zone.strip_prefix("Etc/").unwrap_or(zone);
+    if matches!(name, "UTC" | "GMT" | "UCT" | "UT" | "Z" | "Zulu" | "Universal" | "Greenwich" | "GMT0") {
+        return Some(0);
+    }
+    let number = ["UTC", "GMT", "UT", ""].iter().find_map(|p| name.strip_prefix(p).filter(|n| n.starts_with(['+', '-'])))?;
+    let east = clock_offset(number)?;
+    // "Etc/GMT-8" is eight hours ahead.
+    Some(if zone.starts_with("Etc/") { -east } else { east })
+}
+
+/// "8", "-3:30", "+08:00" in seconds.
+fn clock_offset(s: &str) -> Option<i32> {
+    let (minus, s) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let mut seconds = 0;
+    for (part, unit) in s.split(':').zip([3600, 60, 1]) {
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        seconds += part.parse::<i32>().ok()? * unit;
+    }
+    Some(if minus { -seconds } else { seconds })
+}
+
+/// [`offsets_of`] by a POSIX rule ("EST5EDT,M3.2.0,M11.1.0").
+fn rule_offsets(rule: &str, at: NaiveDateTime) -> Option<Vec<i32>> {
+    use chrono::Datelike;
+    // A name, then the offset west of UTC, and what is left.
+    fn clock(s: &str) -> Option<(&str, &str)> {
+        let name = match s.strip_prefix('<') {
+            Some(rest) => rest.find('>')? + 2,
+            None => s.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(s.len()),
+        };
+        let end = s[name..].find(|c: char| c.is_ascii_alphabetic() || c == '<').map_or(s.len(), |i| name + i);
+        Some((&s[name..end], &s[end..]))
+    }
+    // "M3.2.0/2": the second Sunday of March at two.
+    let change = |s: &str| -> Option<NaiveDateTime> {
+        let (day, time) = s.split_once('/').unwrap_or((s, "2"));
+        let mut n = day.strip_prefix('M')?.split('.').map(|n| n.parse::<u8>().ok());
+        let (month, week, weekday) = (n.next()??, n.next()??, n.next()??);
+        let weekday = chrono::Weekday::try_from((weekday + 6) % 7).ok()?;
+        let nth = |week| chrono::NaiveDate::from_weekday_of_month_opt(at.year(), month.into(), weekday, week);
+        // The fifth is the last, if there is no fifth.
+        let date = nth(week).or_else(|| nth(4).filter(|_| week == 5))?;
+        Some(date.and_time(chrono::NaiveTime::MIN) + chrono::Duration::seconds(clock_offset(time)?.into()))
+    };
+    let mut parts = rule.split(',');
+    let (west, rest) = clock(parts.next()?)?;
+    let standard = -clock_offset(west)?;
+    if rest.is_empty() {
+        return Some(vec![standard]);
+    }
+    let (west, _) = clock(rest)?;
+    let summer = if west.is_empty() { standard + 3600 } else { -clock_offset(west)? };
+    let (from, to) = (change(parts.next()?)?, change(parts.next()?)?);
+    let near = |t: NaiveDateTime| (at - t).num_minutes().abs() <= 120;
+    let in_summer = if from < to { from <= at && at < to } else { from <= at || at < to };
+    Some(match (near(from) || near(to), in_summer) {
+        (true, true) => vec![summer, standard],
+        (true, false) => vec![standard, summer],
+        (false, true) => vec![summer],
+        (false, false) => vec![standard],
+    })
 }
 
 fn event_ok(e: &EventRef) -> bool {
@@ -440,12 +534,18 @@ fn ok_reply(op: Op, msg: &Value) -> Option<Reply> {
                         "unknown" => EventState::Unknown,
                         _ => return None,
                     };
+                    let zone = item.get("zone").and_then(Value::as_str).filter(|z| z.len() <= 64).unwrap_or_default();
+                    // The offset has to be one of that zone's.
+                    let fits = |o: &i32| {
+                        let known = time(item.get("start")).map(|t| offsets_of(zone, t)).unwrap_or_default();
+                        known.is_empty() || known.contains(o)
+                    };
                     Some(EventStatus {
                         tag: item.get("tag")?.as_str()?.to_string(),
                         event_id: item.get("event_id")?.as_str()?.to_string(),
                         state,
-                        zone: item.get("zone").and_then(Value::as_str).filter(|z| z.len() <= 64).unwrap_or_default().to_string(),
-                        utc_offset: utc_offset(item),
+                        zone: zone.to_string(),
+                        utc_offset: utc_offset(item).filter(fits),
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -712,6 +812,57 @@ mod tests {
             parse_reply(Op::Book, &json!({"ok": false, "error": "timeout"})),
             Ok(Err(CalendarError::ProviderError))
         );
+    }
+
+    #[test]
+    fn an_offset_no_clock_of_that_zone_has_is_none() {
+        let hours = |zone: &str, at: &str| offsets_of(zone, t(at)).into_iter().map(|s| f64::from(s) / 3600.0).collect::<Vec<_>>();
+        for (zone, at, want) in [
+            ("UTC", "2030-01-08T10:00", vec![0.0]),
+            ("Etc/GMT-8", "2030-01-08T10:00", vec![8.0]),
+            ("GMT+08:00", "2030-01-08T10:00", vec![8.0]),
+            ("-03:30", "2030-01-08T10:00", vec![-3.5]),
+            ("Asia/Taipei", "2030-07-08T10:00", vec![8.0]),
+            ("Asia/Kolkata", "2030-07-08T10:00", vec![5.5]),
+            ("Europe/Berlin", "2030-01-08T10:00", vec![1.0]),
+            ("Europe/Berlin", "2030-07-08T10:00", vec![2.0]),
+            ("America/New_York", "2030-03-09T10:00", vec![-5.0]),
+            ("America/New_York", "2030-03-11T10:00", vec![-4.0]),
+            // The hour the clock is put back is there twice.
+            ("America/New_York", "2030-11-03T01:30", vec![-4.0, -5.0]),
+            // Summer in the south goes over the new year.
+            ("Australia/Sydney", "2030-01-08T10:00", vec![11.0]),
+            ("Australia/Sydney", "2030-07-08T10:00", vec![10.0]),
+            ("Etc/Abroad", "2030-01-08T10:00", vec![]),
+            ("", "2030-01-08T10:00", vec![]),
+        ] {
+            assert_eq!(hours(zone, at), want, "{zone} {at}");
+        }
+        let state = |zone: &str, offset: Value| {
+            let item = json!({ "tag": "t", "event_id": "dev:1", "state": "same", "start": "2030-01-08T10:00", "end": "2030-01-08T11:00", "zone": zone, "utc_offset": offset });
+            match parse_reply(Op::Status, &json!({ "ok": true, "items": [item] })).unwrap().unwrap() {
+                Reply::Status(items) => items[0].utc_offset,
+                other => panic!("{other:?}"),
+            }
+        };
+        for (zone, offset, want) in [
+            ("Asia/Taipei", json!(28_800), Some(28_800)),
+            ("Asia/Taipei", json!(-18_000), None),
+            ("Asia/Taipei", json!(32_400), None),
+            ("America/New_York", json!(-14_400), None),
+            // Of a zone not known here only what no clock has is refused.
+            ("Etc/Abroad", json!(50_400), Some(50_400)),
+            ("Etc/Abroad", json!(-43_200), Some(-43_200)),
+            ("Etc/Abroad", json!(50_401), None),
+            ("Etc/Abroad", json!(-46_800), None),
+            ("Etc/Abroad", json!(82_800), None),
+            ("Etc/Abroad", json!("8"), None),
+        ] {
+            assert_eq!(state(zone, offset.clone()), want, "{zone} {offset}");
+        }
+        let written = json!({ "ok": true, "event_id": "dev:1", "now": "2030-01-08T10:00", "zone": "Asia/Taipei", "utc_offset": 80_000 });
+        let Reply::Written(w) = parse_reply(Op::Book, &written).unwrap().unwrap() else { panic!() };
+        assert_eq!(w.utc_offset, None);
     }
 
     #[test]

@@ -157,7 +157,7 @@ internal data class CalItemState(
     val state: String,
     val start: String,
     val end: String,
-    /** Of a moved one: the zone [start] is in, and its offset from UTC there, in seconds. */
+    /** Of one that is there: the zone [start] is in, and its offset from UTC there, in seconds. */
     val zone: String = "",
     val utcOffset: Int? = null,
 )
@@ -496,7 +496,11 @@ internal class CalendarOps(
         )
     }
 
-    /** The zone the times of an event of ours are read in. */
+    /**
+     * The zone the times of an event of ours are read in. A request without one is of a record
+     * from before zones were kept: its times are of the event's own zone, wherever the phone is
+     * now, and the agent takes that zone over from the answer to `status`.
+     */
     private fun zoneFor(asked: String, e: CalEvent): ZoneId = zoneOf(asked) ?: zoneOf(e.zone) ?: zone()
 
     /** [requireFree] for instants: busy times are looked up in the phone's zone now. */
@@ -649,7 +653,9 @@ internal class CalendarOps(
                     val start = localOf(e.startMs, zone)
                     val end = localOf(e.endMs, zone)
                     when {
-                        isAt(e, item.start, item.end, zone) -> answer("same")
+                        // With the zone it was read in: an older record of the agent's has none.
+                        isAt(e, item.start, item.end, zone) ->
+                            answer("same").copy(zone = zone.id, utcOffset = offsetAt(e.startMs, zone))
                         // The agent takes no times that end where they start (to the minute).
                         formatLocal(start) >= formatLocal(end) -> answer("unknown")
                         else -> answer("moved", formatLocal(start), formatLocal(end))

@@ -6160,6 +6160,22 @@ const boShort = (stamp) => {
   const d = parseStamp(stamp);
   return d ? new Intl.DateTimeFormat(loc(), { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d) : String(stamp || "");
 };
+// Agreed on another clock than this phone's now: which one ("GMT+8"). Else nothing.
+function boZone(b) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(b.start || ""));
+  if (!m || typeof b.utc_offset !== "number") return "";
+  const at = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - b.utc_offset * 1000);
+  if (at.getTimezoneOffset() * -60 === b.utc_offset) return "";
+  const h = b.utc_offset / 3600;
+  // An older WebView may not know the first name, or the zone.
+  for (const timeZone of [b.zone, `Etc/GMT${h > 0 ? "-" : "+"}${Math.abs(h)}`]) for (const timeZoneName of ["shortOffset", "short"]) {
+    try {
+      const part = timeZone && new Intl.DateTimeFormat(loc(), { timeZone, timeZoneName }).formatToParts(at).find((p) => p.type === "timeZoneName");
+      if (part) return part.value;
+    } catch (_) { /* the next one */ }
+  }
+  return "";
+}
 const boDaysAway = (d) => Math.round((dayStart(d) - dayStart(new Date())) / 86400000);
 function boDayHead(d) {
   const away = boDaysAway(d);
@@ -6442,7 +6458,7 @@ function boRow(b, group) {
   const can = b.can || {};
   const name = String(b.name || "").trim();
   const d = parseStamp(b.start);
-  const when = group === "next" && d ? boTime(d) : boShort(b.start);
+  const when = [group === "next" && d ? boTime(d) : boShort(b.start), boZone(b)].filter(Boolean).join(" ");
   // The second line, as in the calls list: the mark, then what for. A move gives the old time first instead.
   const moving = b.state === "change" && !!b.replaces_start;
   const sub = [];
