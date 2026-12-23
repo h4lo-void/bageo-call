@@ -3,6 +3,8 @@
   "lang": "es",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
+    "shop_hello": "{shop}, ¿dígame? ¿En qué puedo ayudarle?",
+    "shop_hello_plain": "Hola, ¿en qué puedo ayudarle?",
     "short_text_language": "Habla en español coloquial, como se habla de verdad por teléfono.",
     "short_text_hold": "Dinero, transferencias, contratos, contraseñas, códigos, datos personales, verse, fecha o ir: no aceptes nada; esquívalo.",
     "short_text_hold_cal": "Dinero, transferencias, contratos, contraseñas, códigos, datos personales o ir: no aceptes nada; esquívalo. Verse y la fecha: solo según responda la reserva.",

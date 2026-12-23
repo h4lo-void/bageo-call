@@ -3,6 +3,8 @@
   "lang": "de",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
+    "shop_hello": "{shop}, guten Tag, was kann ich für Sie tun?",
+    "shop_hello_plain": "Guten Tag, was kann ich für Sie tun?",
     "short_text_language": "Sprich alltägliches, gesprochenes Deutsch wie am Telefon.",
     "short_text_hold": "Geld, Überweisungen, Verträge, Passwörter, Codes, persönliche Daten, Treffen, Termine oder hinzugehen: stimm nichts davon zu, weich freundlich aus.",
     "short_text_hold_cal": "Geld, Überweisungen, Verträge, Passwörter, Codes, persönliche Daten oder hinzugehen: stimm nichts davon zu, weich freundlich aus. Treffen und Termine: nur so, wie die Buchung antwortet.",
