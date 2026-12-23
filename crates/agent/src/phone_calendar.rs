@@ -57,7 +57,9 @@ pub enum CalendarError {
     Gone,
     Changed,
     BadTime,
-    Unverified,
+    /// Written, but what was read back is not what was asked for; the number of
+    /// the event when the phone says it (it may still be in the calendar).
+    Unverified(Option<u64>),
     BadRequest,
     /// No control connection from that phone (or it dropped before answering).
     Offline,
@@ -69,7 +71,8 @@ pub enum CalendarError {
 
 impl CalendarError {
     /// A phone's `error` code; one not known reads as `provider_error`.
-    fn from_phone(code: &str) -> Self {
+    /// `event`: the event it names.
+    fn from_phone(code: &str, event: Option<u64>) -> Self {
         match code {
             "no_permission" => Self::NoPermission,
             "read_only" => Self::ReadOnly,
@@ -79,7 +82,7 @@ impl CalendarError {
             "gone" => Self::Gone,
             "changed" => Self::Changed,
             "bad_time" => Self::BadTime,
-            "unverified" => Self::Unverified,
+            "unverified" => Self::Unverified(event),
             "bad_request" => Self::BadRequest,
             _ => Self::ProviderError,
         }
@@ -96,11 +99,19 @@ impl CalendarError {
             Self::Gone => "gone",
             Self::Changed => "changed",
             Self::BadTime => "bad_time",
-            Self::Unverified => "unverified",
+            Self::Unverified(_) => "unverified",
             Self::BadRequest => "bad_request",
             Self::Offline => "offline",
             Self::Unsupported => "unsupported",
             Self::Timeout => "timeout",
+        }
+    }
+
+    /// The id of the event an `unverified` write left behind, if known.
+    pub fn left_event(self) -> Option<String> {
+        match self {
+            Self::Unverified(event) => event.map(|n| format!("dev:{n}")),
+            _ => None,
         }
     }
 }
@@ -404,7 +415,8 @@ pub fn parse_reply(op: Op, msg: &Value) -> Result<Result<Reply, CalendarError>, 
         Some(true) => ok_reply(op, msg).map(Ok).ok_or(Malformed),
         Some(false) => {
             let code = msg.get("error").and_then(Value::as_str).ok_or(Malformed)?;
-            Ok(Err(CalendarError::from_phone(code)))
+            let event = msg.get("event_id").and_then(Value::as_str).filter(|id| event_id_ok(id));
+            Ok(Err(CalendarError::from_phone(code, event.and_then(|id| id[4..].parse().ok()))))
         }
         None => Err(Malformed),
     }
@@ -507,7 +519,8 @@ pub(crate) mod fake_phone {
     impl FakePhone {
         /// `calendar`: the hello's value (`rw`, `r`, `none`), None for an older app.
         /// `answer` sees each request; what it returns goes back under the
-        /// request's `id`. None leaves it to the test ([`Self::reply`]).
+        /// request's `id`. None leaves it to the test ([`Self::reply`]). A
+        /// `send_sms` is one too, answered with a `send_sms_result`.
         pub(crate) async fn connect(
             reg: &ControlRegistry,
             serial: &str,
@@ -524,8 +537,14 @@ pub(crate) mod fake_phone {
                 while let Some(req) = next_json(&mut end, Duration::from_secs(120)).await {
                     let reply = answer(&req);
                     let id = req["id"].clone();
+                    let sms = req["type"] == "send_sms";
                     let _ = tx.send(req);
-                    if let Some(mut reply) = reply {
+                    if let (true, Some(reply)) = (sms, &reply) {
+                        let mut reply = reply.clone();
+                        reply["type"] = json!("send_sms_result");
+                        reply["id"] = id;
+                        reg_in.handle_sms_result(&reply).await;
+                    } else if let Some(mut reply) = reply {
                         reply["type"] = json!("calendar_result");
                         reply["id"] = id;
                         reg_in.handle_calendar_result(&from, &reply).await;
@@ -611,6 +630,11 @@ mod tests {
             parse_reply(Op::Book, &json!({"ok": false, "error": "taken"})),
             Ok(Err(CalendarError::Taken))
         );
+        // An event it could not check: named by newer apps, never by its name alone.
+        for (event, left) in [(json!("dev:41"), Some("dev:41")), (json!("41"), None), (json!(null), None)] {
+            let e = parse_reply(Op::Book, &json!({"ok": false, "error": "unverified", "event_id": event})).unwrap().unwrap_err();
+            assert_eq!((e.code(), e.left_event().as_deref()), ("unverified", left));
+        }
         assert_eq!(
             parse_reply(Op::Book, &json!({"ok": false, "error": "timeout"})),
             Ok(Err(CalendarError::ProviderError))

@@ -2244,10 +2244,12 @@ pub async fn send_text_alert(
     deliver(http, settings, &msg).await
 }
 
-/// Send a pending appointment card with one-tap Accept / Decline buttons/links
-/// to all enabled non-Telegram notification channels (Telegram uses its own
-/// interactive inline callback card via `tg_inbound::send_task_card_labeled`).
-pub async fn notify_pending_appointment_non_tg(
+/// Send an appointment's card with one-tap links to all enabled non-Telegram
+/// notification channels (Telegram uses its own interactive inline callback
+/// card via `tg_inbound::send_task_card_labeled`): Accept / Decline, or only
+/// Cancel for one booked on the call (`booked`).
+#[allow(clippy::too_many_arguments)]
+pub async fn notify_appointment_non_tg(
     http: &Client,
     rt: &crate::settings_store::RuntimeSettings,
     task_id: &str,
@@ -2255,6 +2257,7 @@ pub async fn notify_pending_appointment_non_tg(
     title: &str,
     body: &str,
     link: &str,
+    booked: bool,
 ) -> bool {
     if !rt.call_notify {
         return false;
@@ -2283,31 +2286,7 @@ pub async fn notify_pending_appointment_non_tg(
     if non_tg.is_empty() {
         return false;
     }
-    let p = locale::notify_words();
-    let console = card_console_url(rt, &Settings::from_env());
-    let confirm_url = crate::calendar::quick_action_url(&console, "confirm_task", task_id, "");
-    let ignore_url = crate::calendar::quick_action_url(&console, "ignore_task", task_id, "");
-    let mut actions = Vec::new();
-    let mut full_body = format!("{title}\n{body}");
-    if !confirm_url.is_empty() && !ignore_url.is_empty() {
-        actions.push(NotifyAction { label: p.ap_confirm.to_string(), url: confirm_url.clone() });
-        actions.push(NotifyAction { label: p.ap_decline.to_string(), url: ignore_url.clone() });
-        full_body.push_str(&format!("\n\n{}: {confirm_url}\n{}: {ignore_url}", p.ap_confirm, p.ap_decline));
-    }
-    let msg = Message {
-        event: "appointment_pending".to_string(),
-        title: locale::for_owner(&sanitize_notify_text(title, 200)),
-        body: locale::for_owner(&sanitize_notify_text(&full_body, 3500)),
-        html: None,
-        data: json!({
-            "task_id": task_id,
-            "caller_id": caller_id.trim(),
-            "confirm_url": confirm_url,
-            "ignore_url": ignore_url,
-        }),
-        link: (!link.trim().is_empty()).then(|| link.trim().to_string()),
-        actions,
-    };
+    let msg = appointment_message(&card_console_url(rt, &Settings::from_env()), task_id, caller_id, title, body, link, booked);
     let sends = non_tg.iter().map(|ch| {
         let msg = &msg;
         async move {
@@ -2337,6 +2316,38 @@ pub async fn notify_pending_appointment_non_tg(
         }
     }
     any
+}
+
+fn appointment_message(console: &str, task_id: &str, caller_id: &str, title: &str, body: &str, link: &str, booked: bool) -> Message {
+    let p = locale::notify_words();
+    let mut data = json!({ "task_id": task_id, "caller_id": caller_id.trim() });
+    let mut actions = Vec::new();
+    let buttons = if booked {
+        vec![("cancel_task", "cancel_url", &p.ap_cancel)]
+    } else {
+        vec![("confirm_task", "confirm_url", &p.ap_confirm), ("ignore_task", "ignore_url", &p.ap_decline)]
+    };
+    for (op, key, label) in buttons {
+        let url = crate::calendar::quick_action_url(console, op, task_id, "");
+        data[key] = json!(url);
+        if !url.is_empty() {
+            actions.push(NotifyAction { label: label.to_string(), url });
+        }
+    }
+    let mut full_body = format!("{title}\n{body}");
+    if !actions.is_empty() {
+        let links: Vec<String> = actions.iter().map(|a| format!("{}: {}", a.label, a.url)).collect();
+        full_body.push_str(&format!("\n\n{}", links.join("\n")));
+    }
+    Message {
+        event: if booked { "appointment_booked" } else { "appointment_pending" }.to_string(),
+        title: locale::for_owner(&sanitize_notify_text(title, 200)),
+        body: locale::for_owner(&sanitize_notify_text(&full_body, 3500)),
+        html: None,
+        data,
+        link: (!link.trim().is_empty()).then(|| link.trim().to_string()),
+        actions,
+    }
 }
 
 /// The console's address for the links on a card: the one typed in the
@@ -3821,6 +3832,23 @@ mod tests {
         // Other errors lose theirs too.
         let plain = scrub_error(anyhow::anyhow!("failed for tok_abcdef123456"), &c);
         assert_eq!(format!("{plain:#}"), "failed for ***");
+    }
+
+    #[test]
+    fn an_appointment_s_links_are_accept_and_decline_or_only_cancel() {
+        let p = locale::notify_words();
+        let of = |booked: bool| appointment_message("https://calls.example.org/", "t1", " 0912000001 ", "T", "B", "https://x/", booked);
+        let m = of(false);
+        assert_eq!(m.event, "appointment_pending");
+        assert_eq!(m.actions.iter().map(|a| a.label.clone()).collect::<Vec<_>>(), vec![p.ap_confirm.clone(), p.ap_decline.clone()]);
+        assert!(m.data["confirm_url"].as_str().unwrap().contains("op=confirm_task") && m.data["ignore_url"].as_str().unwrap().contains("op=ignore_task"));
+        assert_eq!(m.data["caller_id"], "0912000001");
+        let m = of(true);
+        assert_eq!((m.event.as_str(), m.actions.len(), m.actions[0].label.as_str()), ("appointment_booked", 1, p.ap_cancel.as_str()));
+        assert!(m.actions[0].url.contains("op=cancel_task") && m.body.contains(&m.actions[0].url), "{}", m.body);
+        assert!(m.data.get("confirm_url").is_none());
+        // No address other devices can open: no links.
+        assert!(appointment_message("", "t1", "", "T", "B", "", false).actions.is_empty());
     }
 
     #[test]
