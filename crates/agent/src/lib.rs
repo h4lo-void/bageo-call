@@ -1576,7 +1576,10 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 let late = state.control.next_late_calendar_write().await;
                 let state = state.clone();
                 tokio::spawn(async move {
-                    appointments::on_late_write(&state.task_store, &state.calls, state.control.as_ref(), late).await;
+                    let booked = appointments::on_late_write(&state.task_store, &state.calls, state.control.as_ref(), late).await;
+                    if let Some(task) = booked {
+                        appointments::tell_late_booking(&state.http, &state.settings_store.snapshot(), &task).await;
+                    }
                 });
             }
         });
@@ -1820,18 +1823,23 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                         // The call's page for "Add to calendar" while no calendar is chosen.
                         let console = settings_store::effective_console_url(&rt.effective(&base));
                         tokio::spawn(async move {
-                            let text = match appointments::decide(
-                                &rt,
-                                &console,
-                                &task_store,
-                                &calls,
-                                Some(control.as_ref()),
-                                &action.task_id,
-                                action.confirm,
-                            )
-                            .await
-                            {
-                                Ok((_, text)) => text,
+                            let owner = appointments::Owner {
+                                rt: &rt,
+                                console: &console,
+                                store: &task_store,
+                                calls: &calls,
+                                control: Some(control.as_ref()),
+                            };
+                            let press = if action.cancel {
+                                appointments::Press::Cancel
+                            } else if action.confirm {
+                                appointments::Press::Accept
+                            } else {
+                                appointments::Press::Decline
+                            };
+                            let text = match appointments::press_on_card(&http, &owner, &action.task_id, press).await {
+                                Ok(Some(text)) => text,
+                                Ok(None) => return,
                                 Err(e) => {
                                     warn!(
                                         "tg appointment decision failed task_id={}: {e:#}",
@@ -1855,6 +1863,10 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                                 );
                             }
                         });
+                        continue;
+                    }
+                    // An appointment's button, and the appointment is gone.
+                    if action.cancel {
                         continue;
                     }
                     let result_text = if action.confirm {
@@ -9733,10 +9745,7 @@ fn ai_talk_tg_summary_now(
                     && !appointment_book.as_ref().is_some_and(|b| b.was_reviewed_normal())
                     && gemini_live::dialogue_is_sales_for(&live_full, owner_flagged)));
         // What a call judged during the call had in the calendar is said too.
-        let mut sales_voided: Vec<appointments::Earlier> = voided
-            .into_iter()
-            .filter(|e| (stalled || judged) && appointments::on_phone(&e.event_id) && void_failed.iter().all(|f| f.event_id != e.event_id))
-            .collect();
+        let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, stalled || judged || ai_failed);
         if late_sales {
             if let Some(a) = appointment.take() {
                 task_store.desk().stand_down(&a);
@@ -9943,8 +9952,10 @@ fn ai_talk_tg_summary_now(
             info!("ai talk tg summary skipped (notify not configured) serial={serial} — notes on web only");
         }
         let rt = settings_store.snapshot();
+        let console = settings_store::effective_console_url(&rt.effective(&settings));
+        let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
         for task in appointment_tasks {
-            appointments::after_summary(&http, &rt, &task_store, &task, &detail_url).await;
+            appointments::after_summary(&http, &owner, &task, &detail_url).await;
         }
         if let Some(task_id) = &callback_task {
             let ctx = appointments::CallbackCtx {

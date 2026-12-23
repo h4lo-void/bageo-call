@@ -1309,6 +1309,45 @@ pub fn parse_decision_body(body: &[u8]) -> Result<Option<crate::appointments::Re
     }
 }
 
+/// The body of a change on the bookings page ([`parse_change_body`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChangeBody {
+    /// [`parse_decision_body`].
+    pub reply: Option<crate::appointments::Reply>,
+    /// Go on although the time is taken.
+    pub force: bool,
+    /// The new time (`move`).
+    pub start: String,
+    /// How to tell the caller (`notify`).
+    pub way: Option<crate::appointments::Reply>,
+}
+
+/// `{"reply"?, "force"?, "start"?, "way"?}`; empty is `{}`. Err: a field of
+/// another type or an unknown way (`bad_request`).
+pub fn parse_change_body(body: &[u8]) -> Result<ChangeBody, &'static str> {
+    let reply = parse_decision_body(body)?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ChangeBody::default());
+    }
+    let v: Value = serde_json::from_slice(body).map_err(|_| "bad_request")?;
+    let force = match &v["force"] {
+        Value::Null => false,
+        Value::Bool(force) => *force,
+        _ => return Err("bad_request"),
+    };
+    let start = match &v["start"] {
+        Value::Null => String::new(),
+        Value::String(start) => start.trim().to_string(),
+        _ => return Err("bad_request"),
+    };
+    let way = match &v["way"] {
+        Value::Null => None,
+        Value::String(way) => Some(crate::appointments::Reply::parse(way).ok_or("bad_request")?),
+        _ => return Err("bad_request"),
+    };
+    Ok(ChangeBody { reply, force, start, way })
+}
+
 /// CSV export of the filtered call list (same query params as `/api/list`).
 /// Ignores UI pagination: returns up to 2000 matching rows (newest first).
 async fn export_csv(
@@ -4086,12 +4125,12 @@ async fn tasks_confirm(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid task id");
     }
-    let reply = match parse_decision_body(&body) {
-        Ok(r) => r,
-        Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\"}"),
+    let change = match parse_change_body(&body) {
+        Ok(change) => change,
+        Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\", \"force\": true}"),
     };
     let rt = state.settings_store.snapshot();
-    if let Some(r) = appointment_decision(&state, &rt, &id, true, reply).await {
+    if let Some(r) = appointment_decision(&state, &rt, &id, true, change).await {
         return r;
     }
     match on_confirm(
@@ -4124,12 +4163,12 @@ async fn tasks_ignore(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid task id");
     }
-    let reply = match parse_decision_body(&body) {
-        Ok(r) => r,
+    let change = match parse_change_body(&body) {
+        Ok(change) => change,
         Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\"}"),
     };
     let rt = state.settings_store.snapshot();
-    if let Some(r) = appointment_decision(&state, &rt, &id, false, reply).await {
+    if let Some(r) = appointment_decision(&state, &rt, &id, false, change).await {
         return r;
     }
     match on_ignore(&state.task_store, &id).await {
@@ -4238,39 +4277,121 @@ async fn appointment_retry_sms(
 }
 
 /// An appointment task (the AI took it on a call) is confirmed or declined by
-/// [`crate::appointments::decide_from_web`] (the caller told the way `reply`
+/// [`crate::appointments::decide_on_page`] (the caller told the way `reply`
 /// says, else the default; the Telegram card's buttons taken off); None for
-/// any other task.
+/// any other task. With the phone's calendar a decision may not go through
+/// ([`change_refused`]).
 async fn appointment_decision(
     state: &CallsState,
     rt: &crate::settings_store::RuntimeSettings,
     id: &str,
     confirm: bool,
-    reply: Option<crate::appointments::Reply>,
+    change: ChangeBody,
 ) -> Option<Response> {
+    use crate::appointments::{Decision, Refusal};
     let task = state.task_store.get(id).await?;
     task.appointment.as_ref()?;
     let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
-    Some(
-        match crate::appointments::decide_from_web(
-            &state.http,
-            rt,
-            &console,
-            &state.task_store,
-            &state.store,
-            Some(state.control.as_ref()),
-            id,
-            confirm,
-            reply,
-        )
-        .await
-        {
-            Ok((task, message)) => {
-                Json(json!({"ok": true, "task": task_json(&task, rt), "message": message})).into_response()
-            }
-            Err(e) => fulfill_err_response(e),
-        },
-    )
+    let owner = appointment_owner(state, rt, &console);
+    let done = crate::appointments::decide_on_page(&state.http, &owner, id, confirm, change.reply, Some(change.force)).await;
+    Some(match done {
+        Ok((task, message, Decision::Refused(why))) => change_refused(&owner, id, why, &message, Some(task_json(&task, rt))).await,
+        Ok((task, message, Decision::Already)) if rt.appointment_calendar => {
+            change_refused(&owner, id, Refusal::AlreadyDecided, &message, Some(task_json(&task, rt))).await
+        }
+        Ok((task, message, _)) => {
+            let booking = owner.booking(id).await;
+            Json(json!({"ok": true, "task": task_json(&task, rt), "message": message, "notice": notice_of(&booking), "booking": booking})).into_response()
+        }
+        Err(e) => fulfill_err_response(e),
+    })
+}
+
+fn appointment_owner<'a>(state: &'a CallsState, rt: &'a crate::settings_store::RuntimeSettings, console: &'a str) -> crate::appointments::Owner<'a> {
+    crate::appointments::Owner {
+        rt,
+        console,
+        store: &state.task_store,
+        calls: &state.store,
+        control: Some(state.control.as_ref()),
+    }
+}
+
+/// `{way, result}` of a booking's last word to its caller.
+fn notice_of(booking: &Value) -> Value {
+    match &booking["notice"] {
+        Value::Null => json!({ "way": "none", "result": "" }),
+        n => json!({ "way": n["way"], "result": n["result"] }),
+    }
+}
+
+/// A change that did not happen: `{ok: false, error: <code>}` with what to tell
+/// the owner and the booking as it is.
+async fn change_refused(owner: &crate::appointments::Owner<'_>, id: &str, why: crate::appointments::Refusal, message: &str, task: Option<Value>) -> Response {
+    use crate::appointments::Refusal;
+    let status = match why {
+        Refusal::NotFound => StatusCode::NOT_FOUND,
+        Refusal::BadRequest => StatusCode::BAD_REQUEST,
+        _ => StatusCode::CONFLICT,
+    };
+    let mut body = json!({"ok": false, "error": why.code(), "code": why.code(), "message": message, "booking": owner.booking(id).await});
+    if let Some(task) = task {
+        body["task"] = task;
+    }
+    (status, Json(body)).into_response()
+}
+
+/// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify}`:
+/// `{ok: true, booking, notice}`, or [`change_refused`].
+async fn appointment_change(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Path((id, action)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::appointments::Refusal;
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    // JSON only, like a decision: other web pages cannot cancel a booking or
+    // text a caller from a browser on the network.
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if !task_id_safe(&id) {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "invalid task id");
+    }
+    let Ok(change) = parse_change_body(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let rt = state.settings_store.snapshot();
+    let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
+    let owner = appointment_owner(&state, &rt, &console);
+    let done = match (action.as_str(), change.way) {
+        ("cancel", _) => owner.cancel(&id, "owner", change.reply).await,
+        ("restore", _) => owner.restore(&id, change.reply, change.force).await,
+        ("move", _) => owner.move_to(&id, &change.start, change.reply, change.force).await,
+        ("write-calendar", _) => owner.write_calendar(&id, change.force).await,
+        ("notify", Some(way)) => owner.notify(&id, way).await,
+        ("notify", None) => Ok(Err(Refusal::BadRequest)),
+        _ => return api_error(StatusCode::NOT_FOUND, "not_found", "not found"),
+    };
+    match done {
+        Ok(Ok(change)) => {
+            crate::appointments::follow_change(&state.http, &rt, &change);
+            let booking = owner.booking(&id).await;
+            // Writing it into the calendar tells nobody.
+            let notice = if action == "write-calendar" { notice_of(&Value::Null) } else { notice_of(&booking) };
+            Json(json!({"ok": true, "message": change.text, "notice": notice, "booking": booking})).into_response()
+        }
+        Ok(Err(why)) => {
+            let appt = state.task_store.get(&id).await.and_then(|t| t.appointment);
+            let message = crate::appointments::refusal_text(why, appt.as_ref());
+            change_refused(&owner, &id, why, &message, None).await
+        }
+        Err(e) => fulfill_err_response(e),
+    }
 }
 
 /// A record made since streamed recording: its tracks are FLAC, each sealed when
@@ -4905,8 +5026,12 @@ async fn quick_action_run(
         let p = crate::locale::words(lang);
         let name = q.name.as_deref().unwrap_or("").trim();
         let detail = match op {
-            "confirm_task" | "ignore_task" => {
-                let label = if op == "confirm_task" { &p.ap_confirm } else { &p.ap_decline };
+            "confirm_task" | "ignore_task" | "cancel_task" => {
+                let label = match op {
+                    "confirm_task" => &p.ap_confirm,
+                    "cancel_task" => &p.ap_cancel,
+                    _ => &p.ap_decline,
+                };
                 let about = match state.task_store.get(target).await {
                     Some(t) => t.summary.lines().next().unwrap_or("").chars().take(200).collect::<String>(),
                     None => String::new(),
@@ -4988,7 +5113,7 @@ async fn quick_action_run(
     let w = crate::control::words::for_lang(lang);
     let rt = state.settings_store.snapshot();
     match op {
-        "confirm_task" | "ignore_task" => {
+        "confirm_task" | "ignore_task" | "cancel_task" => {
             if !task_id_safe(target) {
                 return reply_out(false, &crate::control::words::fmt(w.not_found, &[target]), target);
             }
@@ -4996,29 +5121,23 @@ async fn quick_action_run(
             let p = crate::locale::words(lang);
             if let Some(task) = state.task_store.get(target).await {
                 if task.appointment.is_some() {
+                    use crate::appointments::Press;
                     let console =
                         crate::settings_store::effective_console_url(&rt.effective(&state.settings));
-                    return match crate::appointments::decide_from_web(
-                        &state.http,
-                        &rt,
-                        &console,
-                        &state.task_store,
-                        &state.store,
-                        Some(state.control.as_ref()),
-                        target,
-                        confirm,
-                        None,
-                    )
-                    .await
-                    {
-                        Ok((_, msg)) => reply_out(
-                            true,
-                            if confirm { &p.ap_confirm } else { &p.ap_decline },
-                            &msg,
-                        ),
+                    let owner = appointment_owner(&state, &rt, &console);
+                    let (press, label) = match op {
+                        "confirm_task" => (Press::Accept, &p.ap_confirm),
+                        "cancel_task" => (Press::Cancel, &p.ap_cancel),
+                        _ => (Press::Decline, &p.ap_decline),
+                    };
+                    return match crate::appointments::press_on_link(&state.http, &owner, target, press).await {
+                        Ok((done, msg)) => reply_out(done, label, &msg),
                         Err(e) => reply_out(false, &crate::control::words::fmt(w.failed, &[""]), &format!("{e:#}")),
                     };
                 }
+            }
+            if op == "cancel_task" {
+                return reply_out(false, &crate::control::words::fmt(w.not_found, &[target]), target);
             }
             let res = if confirm {
                 on_confirm(
@@ -5883,6 +6002,15 @@ pub(crate) mod tests {
         assert_eq!(parse_decision_body(br#"{"reply": "call"}"#), Ok(Some(Reply::Call)));
         assert_eq!(parse_decision_body(br#"{"reply": " SMS "}"#), Ok(Some(Reply::Sms)));
         assert_eq!(parse_decision_body(br#"{"reply": "none"}"#), Ok(Some(Reply::None)));
+        // The bookings page's changes: the same, and what else each takes.
+        assert_eq!(parse_change_body(b" "), Ok(ChangeBody::default()));
+        assert_eq!(
+            parse_change_body(br#"{"reply": "sms", "force": true, "start": " 2030-01-08T10:00 ", "way": "call"}"#),
+            Ok(ChangeBody { reply: Some(Reply::Sms), force: true, start: "2030-01-08T10:00".into(), way: Some(Reply::Call) })
+        );
+        for bad in [&br#"{"force": "yes"}"#[..], br#"{"start": 5}"#, br#"{"way": "fax"}"#, br#"{"reply": "fax"}"#, b"[]", b"x"] {
+            assert_eq!(parse_change_body(bad), Err("bad_request"), "{:?}", String::from_utf8_lossy(bad));
+        }
         for bad in [&br#"{"reply": "fax"}"#[..], br#"{"reply": 1}"#, b"[]", b"reply=call"] {
             assert_eq!(parse_decision_body(bad), Err("bad_request"), "{:?}", String::from_utf8_lossy(bad));
         }
@@ -8917,6 +9045,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/tasks/{id}/ignore", post(tasks_ignore))
         .route("/api/tasks/{id}/event.ics", get(task_event_ics))
         .route("/api/appointments/{id}/retry-sms", post(appointment_retry_sms))
+        .route("/api/appointments/{id}/{action}", post(appointment_change))
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
         .merge(crate::backup::router())

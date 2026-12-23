@@ -145,7 +145,7 @@ pub struct Span {
 
 impl Span {
     /// Touching spans do not overlap.
-    fn overlaps(&self, other: &Span) -> bool {
+    pub fn overlaps(&self, other: &Span) -> bool {
         self.start < other.end && other.start < self.end
     }
 }

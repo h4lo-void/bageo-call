@@ -209,6 +209,38 @@ pub struct Words {
     pub ap_web_console: String,
     /// Label of the web link on the Telegram card.
     pub ap_web_label: String,
+    // With the phone's calendar.
+    /// In the calendar since the call.
+    pub ap_booked: String,
+    /// The button on a booked appointment's card.
+    pub ap_cancel: String,
+    pub ap_cancelled: String,
+    pub ap_restored: String,
+    pub ap_moved: String,
+    /// The caller wants another time; `{}` = the one it has.
+    pub ap_change_from: String,
+    /// The call ended before the AI could say that it is booked.
+    pub ap_unheard: String,
+    /// It got into the calendar after the caller was told it waits.
+    pub ap_untold: String,
+    // Why a button did nothing.
+    pub ap_busy_again: String,
+    pub ap_open_app: String,
+    pub ap_not_in_calendar: String,
+    /// The owner changed the event in the calendar; `{}` = when and what.
+    pub ap_event_edited: String,
+    pub ap_change_failed: String,
+    pub ap_past: String,
+    /// Before a time kept for a caller is let go; `{}` = the time.
+    pub ap_hold_ending: String,
+    /// The event of a call that does not count was deleted; `{}` = when and what.
+    pub ap_voided: String,
+    // Texts to the caller; `{}` = the time.
+    pub ap_sms_cancelled: String,
+    pub ap_sms_moved: String,
+    /// `{new}` = the time that does not work, `{old}` = the one that stands.
+    pub ap_sms_kept: String,
+    pub ap_sms_restored: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
@@ -443,18 +475,19 @@ mod tests {
     /// `n_fit_` texts about a phone's call audio, then `s_quota_wait` and
     /// `s_late_summary` for a summary that waits for the quota, five
     /// `n_errand_ask_` labels for questions during a call, and the 49
-    /// `n_live_` words of the phone app's live call screens. Update the hashes
-    /// here when changing the files.
+    /// `n_live_` words of the phone app's live call screens, then the 20 `ap_`
+    /// ones for appointments in the phone's calendar. Update the hashes here
+    /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "56c22c0995d99d563c79d0baf0655162e49b83127e74cd87aeffba8454b46f98", 218),
-        ("zh-TW", "560700ee7c075747154a86484bf810d6cb997240aaa60da82d9b79e3a0ae7435", 218),
-        ("zh-CN", "81cef01563ed1379408fc87831daf656328f53aa6561f0ecbc7ed660fc3b26d4", 218),
-        ("ja", "55747728bdee531d37773dad3c13958bdb5cd6157573e7fccdb534bbf0beb653", 218),
-        ("ko", "9f01743320e2e96b74c8cfa4dc795d6cb86984a43bc8919e680b7755debbc80a", 218),
-        ("es", "1584a18396d799338c65c86cacd7b7dd8edc9fd5c1e06c766b15c13659a6fef1", 218),
-        ("fr", "622197f599c03f1be6da1dff36a8aecb7e110ebaec676f58d4f5d116d97af166", 218),
-        ("de", "c62e27486f6cf08f77d4030d0ea7de93f0beda7cab147e7748273274acbd99e3", 218),
-        ("pt", "847a6b4103cc6bfa88f6a91f2f27a722628d9a40a471060d180db1c313c13905", 218),
+        ("en", "4fc09513aa71a5bb0eeb0a74e56a60a6f6537184fe24e3451b97ffb56edd48c7", 238),
+        ("zh-TW", "90f9b728c9e08c48bb043c27c07313a3fdda6502a88d0bc4fe357af793db245f", 238),
+        ("zh-CN", "a1c09d8eea2e6053d08b393275851be915ebbe472fc72ba82cd523d7e5607371", 238),
+        ("ja", "f8aa1160b4e6a94ec76a7f618bad1f56f55bd1b487cd896cada8cb9ac86bb570", 238),
+        ("ko", "8c64cb412621ede79e6ac3caf3dca50573422cfe05dfbc9ca83c1bd25cbc4da4", 238),
+        ("es", "446c9248bb18e285646b0b135550330bff27b0a6515963175542761c13ad0c1e", 238),
+        ("fr", "2652dcd05e1fbb792b5fc41c0301a56cbe905c4810839650185398e2101c66ea", 238),
+        ("de", "77c2e8d2854012d1d09e18dc35475c0267e3270aa8a22ca273ac3fa3b380ab9c", 238),
+        ("pt", "3a153e5c468d3dc71aeff5228e191495e8e9c2e4e22c3d988533806ac35c0ed4", 238),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

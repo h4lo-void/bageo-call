@@ -590,6 +590,24 @@ impl ControlRegistry {
         self.calendar_caps.lock().await.get(&picked?).copied()
     }
 
+    /// The phone for `serial` is connected (under its own serial or its main app's).
+    pub async fn is_connected(&self, serial: &str) -> bool {
+        let clients = self.clients.lock().await;
+        control_serials(serial).iter().any(|s| clients.contains_key(s))
+    }
+
+    /// The connected phones whose app has the calendar, and what each may do
+    /// with it, by serial.
+    pub async fn calendar_phones(&self) -> Vec<(String, Capability)> {
+        let mut out = Vec::new();
+        for serial in self.connected_serials().await {
+            if let Some(cap) = self.calendar_capability(&serial).await {
+                out.push((serial, cap));
+            }
+        }
+        out
+    }
+
     /// Send `request` (no `id` yet) to the phone for `serial` and wait for its
     /// answer. `write`: what to remember of a `book`, `move` or `cancel`.
     async fn calendar_call(
