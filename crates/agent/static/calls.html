@@ -933,8 +933,8 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 #sheets dialog:not(.bottom){padding:0;overflow:hidden;inset-block-start:50%;max-block-size:calc(100vh - 32px);max-block-size:calc(100dvh - 32px);transform:translate(-50%,calc(-50% - 4rem))}
 #sheets dialog:not(.bottom):is([open],.active){transform:translate(-50%,-50%)}
 #sheets dialog:not(.bottom)>form{max-block-size:calc(100vh - 34px);max-block-size:calc(100dvh - 34px);overflow-y:auto;overscroll-behavior:contain}
-#sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end}
-#sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
+#sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end;flex-wrap:wrap}
+#sheets dialog .dlg-btns>button{flex:0 1 auto;min-block-size:40px;max-inline-size:100%;padding-inline:20px;white-space:normal;overflow-wrap:anywhere;text-align:center}
 .beer .btn{border-radius:999px}
 .beer .btn.primary{border-color:transparent}
 .beer .ex-list{background:transparent;border-color:var(--outline-variant)}
@@ -4310,7 +4310,9 @@ $("btnBlock").addEventListener("click", async () => {
   if (!num) return;
   const known = contactOf(c);
   if (known && known.kind === "blacklist") return toast(t("d_blocked_already", { num }));
-  const reason = await ask({ title: t("d_block_title", { num }), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
+  // Blocking moves a Whitelist or Stall list contact onto the Blacklist. Say which list first.
+  const leave = known && (known.kind === "whitelist" || known.kind === "stall") ? t(known.kind === "whitelist" ? "d_block_leave_wl" : "d_block_leave_stall") : "";
+  const reason = await ask({ title: t("d_block_title", { num }), body: leave, label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
   if (reason == null) return;
   try {
     // On the Blacklist in Contacts: the contact with this number, else a new one.
@@ -6398,6 +6400,7 @@ function populate() {
   pkLoad();
   // The environment's bot can take commands only when it is set up.
   $("tgEnvCtl").hidden = !(S.telegram_bot_token_set && String(S.telegram_chat_id || "").trim());
+  syncLiveSwitch();
 }
 // Everything on the Settings view whose text is made in code (called on a
 // language switch too; it must not lose what is typed but not saved).
@@ -7652,7 +7655,19 @@ function upApplyState(d) {
   for (const k of [...upHowIds]) if (!keep.has(k)) upHowIds.delete(k);
   for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
   upState = { kind: String(d.kind || ""), items: next };
+  syncLiveSwitch();
   upRender();
+}
+// Phone standalone always writes AI answering back on. The same install kind
+// /updates already reports: hide the switch there. Computer and Docker keep it.
+function syncLiveSwitch() {
+  const el = document.querySelector('#setForm [data-k="gemini_live_enabled"]');
+  const row = el && el.closest("label.bsw");
+  if (!row) return;
+  const hide = upState.kind === "phone_standalone";
+  row.hidden = hide;
+  const hr = row.previousElementSibling;
+  if (hr && hr.classList.contains("hr")) hr.hidden = hide;
 }
 async function upRefresh() {
   try {

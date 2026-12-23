@@ -1758,6 +1758,16 @@
       "{num}"
     ]
   },
+  "d_block_leave_stall": {
+    "where": "confirmation when blocking a Stall list number. English: Leaves “Stall list”.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_block_leave_wl": {
+    "where": "confirmation when blocking a Whitelist number. English: Leaves “Whitelist”.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_block_ok": {
     "where": "a label or sentence in the console. English: Add to Blacklist",
     "who": "the owner",
@@ -3984,7 +3994,7 @@
     "placeholders": []
   },
   "f_stall_h": {
-    "where": "a label or sentence in the console. English: Gives nothing and agrees to nothing. Off: declines and hangs up.",
+    "where": "a label or sentence in the console. English: Off: declines and hangs up. “Stall list” still talks.",
     "who": "the owner",
     "placeholders": []
   },
