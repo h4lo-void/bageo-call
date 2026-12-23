@@ -16,4 +16,8 @@ object PhoneCalendar {
     fun handle(ctx: Context, obj: JSONObject, reply: (JSONObject) -> Unit) {}
 
     fun replay(reply: (JSONObject) -> Unit) {}
+
+    fun openAt(ctx: Context, stamp: String): String = "no_app"
+
+    fun newEvent(ctx: Context, stamp: String): String = "no_app"
 }

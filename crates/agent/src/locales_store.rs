@@ -1641,7 +1641,8 @@ mod tests {
         let notify_raw = std::fs::read_to_string(dir.join("data/i18n/notify/_meta.json")).unwrap();
         let console_raw = std::fs::read_to_string(dir.join("static/i18n/_meta.json")).unwrap();
 
-        assert!(CONSOLE_META.len() < 40_000, "CONSOLE_META too large: {} bytes", CONSOLE_META.len());
+        // 48,000 since the booking features added their texts.
+        assert!(CONSOLE_META.len() < 48_000, "CONSOLE_META too large: {} bytes", CONSOLE_META.len());
         assert!(CONSOLE_META.len() * 4 < console_raw.len(), "CONSOLE_META {} vs {}", CONSOLE_META.len(), console_raw.len());
         assert!(NOTIFY_META.len() * 4 < notify_raw.len(), "NOTIFY_META {} vs {}", NOTIFY_META.len(), notify_raw.len());
 

@@ -416,6 +416,10 @@ pub struct RuntimeSettings {
     /// Look in the phone's calendar for appointments ([`crate::booking`]).
     #[serde(default)]
     pub appointment_calendar: bool,
+    /// The phone app shows bookings (its tab and settings row). Turning it
+    /// off there also sets `appointment_mode` to `off`.
+    #[serde(default = "default_true")]
+    pub appointment_ui: bool,
     /// What a free time gets: `hold` (default, the owner accepts), `direct` or
     /// `direct_contacts`.
     #[serde(default = "default_appointment_accept")]
@@ -1996,6 +2000,7 @@ impl RuntimeSettings {
             appointment_sms: env_bool("APPOINTMENT_SMS", false),
             appointment_reply: crate::appointments::sanitize_reply_setting(&env_or("APPOINTMENT_REPLY", "auto")),
             appointment_calendar: false,
+            appointment_ui: true,
             appointment_accept: default_appointment_accept(),
             appointment_hours: crate::booking::default_hours(),
             appointment_minutes: default_appointment_minutes(),
@@ -2759,6 +2764,9 @@ impl RuntimeSettings {
         let held = crate::backup::parse_items(&backup_items_of(ov)).unwrap_or_else(|| crate::backup::DEFAULT_ITEMS.to_vec());
         self.backup_items = held.iter().map(|s| s.to_string()).collect();
         self.backup_include_calls = held.contains(&"calls");
+        if let Some(v) = ov.appointment_ui {
+            self.appointment_ui = v;
+        }
         if let Some(v) = ov.sms_receive {
             self.sms_receive = v;
         }
@@ -3239,6 +3247,8 @@ struct Overrides {
     appointment_reply: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_calendar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ui: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_accept: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_appointment_hours")]
@@ -4679,6 +4689,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
         ov.appointment_reply = Some(crate::appointments::sanitize_reply_setting(&v));
     }
     p_bool(patch, "appointment_calendar", &mut ov.appointment_calendar);
+    p_bool(patch, "appointment_ui", &mut ov.appointment_ui);
     p_string(patch, "appointment_accept", &mut ov.appointment_accept);
     if let Some(v) = ov.appointment_accept.take() {
         ov.appointment_accept = Some(sanitize_appointment_accept(&v));
@@ -6237,6 +6248,18 @@ mod tests {
         assert_eq!(rt.appointment_hours, crate::booking::default_hours());
         let shown = store.masked_json();
         assert_eq!(shown["appointment_calendar"], false);
+        assert!(rt.appointment_ui && shown["appointment_ui"] == true);
+        // Hiding bookings is kept in the file; the other booking settings stay.
+        let off = store.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert!(!off.appointment_ui && off.appointment_mode == "off");
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["appointment_ui"], false);
+        let loaded = SettingsStore::load(base.clone());
+        assert!(!loaded.snapshot().appointment_ui);
+        assert_eq!(loaded.masked_json()["appointment_ui"], false);
+        // A value that is no switch changes nothing.
+        assert!(!loaded.apply_patch(&json!({ "appointment_ui": "yes please" })).unwrap().appointment_ui);
+        assert!(loaded.apply_patch(&json!({ "appointment_ui": true, "appointment_mode": "confirm" })).unwrap().appointment_ui);
         assert_eq!(shown["appointment_accept"], "hold");
         assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
         assert_eq!(shown["appointment_hold_minutes"], 2880);

@@ -247,7 +247,28 @@ class CalendarOpsTest {
     @Test
     fun readBackThatDiffersIsUnverified() {
         store.shiftMs = 60_000L
-        assertEquals("unverified", book().error)
+        val reply = book()
+        assertEquals("unverified", reply.error)
+        // The event is there, so its id goes along for a later delete; a resend keeps it.
+        assertEquals("dev:41", reply.eventId)
+        assertEquals("dev:41", ops.replies().single().eventId)
+    }
+
+    @Test
+    fun aTimeToShowIsReadOrRefused() {
+        assertEquals(ms("2030-01-07T09:12"), stampMillis("2030-01-07T09:12", utc))
+        for (bad in listOf("", "2030-01-07", "2030-02-30T09:00", "tomorrow", "2030-01-07T09:12Z")) {
+            assertNull(stampMillis(bad, utc))
+        }
+        // Skipped by the clocks: still shown, at the time after the jump.
+        val berlin = java.time.ZoneId.of("Europe/Berlin")
+        assertEquals(stampMillis("2030-03-31T03:30", berlin), stampMillis("2030-03-31T02:30", berlin))
+    }
+
+    @Test
+    fun onlyAFailedReadBackCarriesTheId() {
+        store.occurrences += occurrence("2030-01-08T10:00", "2030-01-08T11:00")
+        assertNull(book().eventId)
     }
 
     @Test
@@ -286,7 +307,9 @@ class CalendarOpsTest {
         assertEquals("bad_request", ops.run(stale.copy(id = "m6", eventId = "41")).error)
         store.shiftMs = 60_000L
         val on = stale.copy(id = "m7", oldStart = "2030-01-08T10:30", oldEnd = "2030-01-08T11:30")
-        assertEquals("unverified", ops.run(on).error)
+        val moved = ops.run(on)
+        assertEquals("unverified", moved.error)
+        assertEquals("dev:41", moved.eventId)
     }
 
     @Test
@@ -294,7 +317,9 @@ class CalendarOpsTest {
         book()
         val cancel = CalRequest.Cancel("c1", "tag-1", "dev:41", "2030-01-08T10:00", "2030-01-08T11:00")
         store.failDelete = true
-        assertEquals("unverified", ops.run(cancel).error)
+        val kept = ops.run(cancel)
+        assertEquals("unverified", kept.error)
+        assertEquals("dev:41", kept.eventId)
         store.failDelete = false
         // Not marked by Bageo any more: left alone.
         val marked = store.events.getValue(41)

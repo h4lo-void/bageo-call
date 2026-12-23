@@ -203,7 +203,7 @@ internal data class CalReply(
     val ok: Boolean get() = error == null
 }
 
-private class CalFailure(val code: String) : Exception()
+private class CalFailure(val code: String, val eventId: String? = null) : Exception()
 
 private val LOCAL_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm").withResolverStyle(ResolverStyle.STRICT)
@@ -223,6 +223,10 @@ internal fun instantOf(local: LocalDateTime, zone: ZoneId): Long? {
     if (zone.rules.getValidOffsets(local).isEmpty()) return null
     return local.atZone(zone).toInstant().toEpochMilli()
 }
+
+/** The instant of a `YYYY-MM-DDTHH:MM` to show; a time the clocks jump over moves past the jump. */
+internal fun stampMillis(stamp: String, zone: ZoneId): Long? =
+    parseLocal(stamp)?.let { instantOf(it, zone) ?: it.atZone(zone).toInstant().toEpochMilli() }
 
 /** `dev:<number>`, the id of an event on this phone; null for anything else. */
 internal fun parseEventId(text: String): Long? =
@@ -353,7 +357,7 @@ internal class CalendarOps(
                 is CalRequest.Invalid -> CalReply(id, "bad_request")
             }
         } catch (e: CalFailure) {
-            CalReply(id, e.code)
+            CalReply(id, e.code, eventId = e.eventId)
         } catch (_: SecurityException) {
             CalReply(id, "no_permission")
         } catch (_: Exception) {
@@ -429,7 +433,8 @@ internal class CalendarOps(
         } catch (_: Exception) {
             false
         }
-        if (!ok) throw CalFailure("unverified")
+        // With the id, so that what was written can still be deleted later.
+        if (!ok) throw CalFailure("unverified", eventIdOf(eventId))
     }
 
     private fun written(id: String, eventId: Long, zone: ZoneId) =
@@ -519,7 +524,7 @@ internal class CalendarOps(
         } catch (_: Exception) {
             false
         }
-        if (!gone) throw CalFailure("unverified")
+        if (!gone) throw CalFailure("unverified", eventIdOf(eventId))
         return CalReply(r.id)
     }
 

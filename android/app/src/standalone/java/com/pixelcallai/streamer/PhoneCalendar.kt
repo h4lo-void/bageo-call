@@ -23,6 +23,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.ZoneId
 import java.util.concurrent.Executors
 
 /**
@@ -308,6 +309,32 @@ object PhoneCalendar {
         }
     }
 
+    /** The calendar app at a day and time: `ok`, `bad_request` or `no_app`. */
+    fun openAt(ctx: Context, stamp: String): String {
+        val at = stampMillis(stamp, ZoneId.systemDefault()) ?: return "bad_request"
+        val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").also { ContentUris.appendId(it, at) }
+        return start(ctx, Intent(Intent.ACTION_VIEW, uri.build()))
+    }
+
+    /** The calendar app's own "new event", an hour from [stamp]; nothing is written by Bageo. */
+    fun newEvent(ctx: Context, stamp: String): String {
+        val at = stampMillis(stamp, ZoneId.systemDefault()) ?: return "bad_request"
+        return start(
+            ctx,
+            Intent(Intent.ACTION_INSERT, Events.CONTENT_URI)
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, at)
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, at + HOUR_MS),
+        )
+    }
+
+    private fun start(ctx: Context, intent: Intent): String = try {
+        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        "ok"
+    } catch (_: Exception) {
+        "no_app"
+    }
+
+    private const val HOUR_MS = 3_600_000L
     private const val MAX_STATUS_ITEMS = 200
 
     private class Store(private val ctx: Context) : CalendarStore {

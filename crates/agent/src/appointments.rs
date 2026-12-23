@@ -2883,7 +2883,7 @@ fn notice_booked(caller_id: &str, appt: &Appointment) {
     let body = format!("{} {who}", appt.when(locale::notify_lang()));
     #[cfg(test)]
     BOOKED_NOTICES.lock().unwrap().push((appt.tag.clone(), body.clone()));
-    crate::live_feed::local_task_notice("reminder", "", "", caller_id, &texts().ap_booked, &body, "calls");
+    crate::live_feed::local_task_notice("reminder", "", "", caller_id, &texts().ap_booked, &body, "bookings");
 }
 
 /// What [`notice_booked`] said: the appointment's tag and the text.
@@ -5813,7 +5813,7 @@ pub async fn after_summary(http: &Client, owner: &Owner<'_>, task: &TaskRecord, 
 }
 
 fn local_notice(task: &TaskRecord, title: &str, body: &str) {
-    crate::live_feed::local_task_notice("reminder", &task.call_id, &task.id, &task.caller_id, title, body, "calls");
+    crate::live_feed::local_task_notice("reminder", &task.call_id, &task.id, &task.caller_id, title, body, "bookings");
 }
 
 /// Tell the owner about `task`'s appointment: on the phone itself and on every

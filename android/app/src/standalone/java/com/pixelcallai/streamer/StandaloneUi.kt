@@ -1137,6 +1137,13 @@ class StandaloneUi(private val activity: Activity) {
         @JavascriptInterface
         fun openCalendarEvent(eventId: String): String = PhoneCalendar.openEvent(activity, eventId)
 
+        /** `time`: the phone's local `YYYY-MM-DDTHH:MM`; answers as [openCalendarEvent]. */
+        @JavascriptInterface
+        fun openCalendarAt(time: String): String = PhoneCalendar.openAt(activity, time)
+
+        @JavascriptInterface
+        fun newCalendarEvent(time: String): String = PhoneCalendar.newEvent(activity, time)
+
         /** While on, changes arrive as `window.__onBageoCalendarChanged()`. */
         @JavascriptInterface
         fun watchCalendar(on: Boolean) {

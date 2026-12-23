@@ -9473,7 +9473,7 @@
     "placeholders": []
   },
   "f_appt_note_h": {
-    "where": "a label or sentence in the console. English: Decide under “To do” on the Calls page or in the notification.",
+    "where": "a label or sentence in the console. English: Decide on the “Bookings” tab or in the notification.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9622,6 +9622,294 @@
   },
   "f_appt_cal_only": {
     "where": "a label or sentence in the console. English: Calendar checking works only in the standalone phone app",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "tab_bookings": {
+    "where": "Bookings tab of the phone app. English: Bookings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_settings": {
+    "where": "Bookings tab of the phone app. English: Booking settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_next_free": {
+    "where": "Bookings tab of the phone app. English: Next open times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_sec_wait": {
+    "where": "Bookings tab of the phone app. English: Needs you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_sec_past": {
+    "where": "Bookings tab of the phone app. English: Past and cancelled",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_cal": {
+    "where": "Bookings tab of the phone app. English: When someone calls to book, the AI checks your calendar and lists it here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_direct": {
+    "where": "Bookings tab of the phone app. English: Open times are booked into your calendar and listed here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_note": {
+    "where": "Bookings tab of the phone app. English: When someone calls to book, the AI takes a note for you to decide here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_conflict": {
+    "where": "Bookings tab of the phone app. English: Time conflict",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_expired": {
+    "where": "Bookings tab of the phone app. English: Hold ended",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_change": {
+    "where": "Bookings tab of the phone app. English: Wants a new time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_not_in_cal": {
+    "where": "Bookings tab of the phone app. English: Not in calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_owner_changed": {
+    "where": "Bookings tab of the phone app. English: Time changed by you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cal_deleted": {
+    "where": "Bookings tab of the phone app. English: Deleted in your calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_by_caller": {
+    "where": "Bookings tab of the phone app. English: Cancelled by the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_expired_h": {
+    "where": "Bookings tab of the phone app. English: The caller hasn't heard back yet",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_unheard": {
+    "where": "Bookings tab of the phone app. English: The caller may not have heard it was booked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_was": {
+    "where": "Bookings tab: the earlier time of a booking the caller wants to move; {time} is a date and time. English: Was {time}",
+    "who": "the owner",
+    "placeholders": [
+      "{time}"
+    ]
+  },
+  "bo_hold_until": {
+    "where": "Bookings tab: until when a held time is kept; {time} is a date and time. English: Held until {time}",
+    "who": "the owner",
+    "placeholders": [
+      "{time}"
+    ]
+  },
+  "bo_notes": {
+    "where": "Bookings tab of the phone app. English: Caller's message",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel": {
+    "where": "Bookings tab of the phone app. English: Cancel booking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel_q": {
+    "where": "Bookings tab of the phone app. English: Cancel this booking?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel_cal": {
+    "where": "Bookings tab of the phone app. English: Removes it from your calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_restore_q": {
+    "where": "Bookings tab of the phone app. English: Restore this booking?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_rewrite": {
+    "where": "Bookings tab of the phone app. English: Add again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_tell": {
+    "where": "Bookings tab of the phone app. English: Tell the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_cal": {
+    "where": "Bookings tab of the phone app. English: View in calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_no_cal_app": {
+    "where": "Bookings tab of the phone app. English: No calendar app can open it",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_conflict": {
+    "where": "Bookings tab of the phone app. English: This time is taken. Press again to book anyway.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_already_decided": {
+    "where": "Bookings tab of the phone app. English: This one was already handled.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_not_found": {
+    "where": "Bookings tab of the phone app. English: This booking is no longer there.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_past": {
+    "where": "Bookings tab of the phone app. English: That time has passed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_outside_rules": {
+    "where": "Bookings tab of the phone app. English: Outside your booking hours. Pick another time.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_offline": {
+    "where": "Bookings tab of the phone app. English: Open Bageo on the phone, then try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_no_permission": {
+    "where": "Bookings tab of the phone app. English: Allow calendar access, then try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_read_only": {
+    "where": "Bookings tab of the phone app. English: Your calendar is read-only.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_changed": {
+    "where": "Bookings tab of the phone app. English: This event was edited. Check it yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_gone": {
+    "where": "Bookings tab of the phone app. English: The event is no longer in your calendar.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_tell": {
+    "where": "Booking settings in the phone app. English: How to tell the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_tell_call": {
+    "where": "Booking settings in the phone app. English: AI phone call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_booked_sms": {
+    "where": "Booking settings in the phone app. English: Text the caller once booked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_keep": {
+    "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_restore": {
+    "where": "Bookings tab of the phone app. English: Restore",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_call": {
+    "where": "Bookings tab of the phone app. English: Call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_go_set": {
+    "where": "Bookings tab of the phone app. English: Open settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_retell": {
+    "where": "Bookings tab of the phone app. English: Tell them again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_new_time": {
+    "where": "Bookings tab of the phone app. English: New time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ui_h": {
+    "where": "Phone app, Advanced: the line under the Bookings switch. English: Off: bookings are hidden and the AI takes none.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_q": {
+    "where": "Confirmation before turning bookings off. English: Turn off bookings?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_b": {
+    "where": "Confirmation before turning bookings off; {n} is how many are waiting or still to come. English: Bookings still open: {n}. Calendar events stay.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_off_unknown": {
+    "where": "Confirmation before turning bookings off. English: Events already in your calendar stay.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_ok": {
+    "where": "Confirmation before turning bookings off. English: Turn off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_add": {
+    "where": "Bookings tab: screen reader name of the + button, which opens the calendar app's new event. English: Add to calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_more_n": {
+    "where": "Bookings tab: a button showing the other waiting bookings; {n} is how many. English: {n} more",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_not_told": {
+    "where": "Bookings tab: a short mark on a booking whose message did not reach the caller. English: Caller not told",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_calendar_error": {
+    "where": "Bookings tab: the calendar did not take a change. English: The calendar didn't take it. Try again.",
     "who": "the owner",
     "placeholders": []
   }
