@@ -91,6 +91,7 @@ mod phone_link;
 mod emergency_pause;
 mod phone_region;
 mod phone_wake;
+mod reminders;
 mod phone_wifi;
 mod place_habits;
 mod secret_seal;
@@ -1607,6 +1608,29 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // The reminder texts to callers, when the owner turned them on.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut plan = reminders::Plan::default();
+            loop {
+                let rt = state.settings_store.snapshot();
+                let console = settings_store::effective_console_url(&rt.effective(&state.settings));
+                let owner = appointments::Owner {
+                    rt: &rt,
+                    console: &console,
+                    store: &state.task_store,
+                    calls: &state.calls,
+                    control: Some(state.control.as_ref()),
+                };
+                plan.tick(&owner, &state.http, &chrono::Local, chrono::Utc::now()).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(reminders::LOOK_EVERY) => {}
+                    _ = reminders::woken() => {}
+                }
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
@@ -1624,6 +1648,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                     &config::data_dir(),
                     state.errands.next_due(),
                     appointments::callback_waiting(),
+                    reminders::wake_at(),
                     chrono::Utc::now(),
                 );
             }

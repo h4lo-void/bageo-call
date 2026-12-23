@@ -9754,6 +9754,41 @@
       "{time}"
     ]
   },
+  "f_appt_remind": {
+    "where": "a label or sentence in the console. English: Text callers a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_h": {
+    "where": "a label or sentence in the console. English: Sent from your number; may cost money",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_before": {
+    "where": "a label or sentence in the console. English: How long before",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_sent": {
+    "where": "a label or sentence in the console. English: Reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_missed": {
+    "where": "a label or sentence in the console. English: Not reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_unknown": {
+    "where": "a label or sentence in the console. English: Reminder may not have been sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_cannot": {
+    "where": "a label or sentence in the console. English: Can't text a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_notes": {
     "where": "Bookings tab of the phone app. English: Caller's message",
     "who": "the owner",

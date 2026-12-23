@@ -637,6 +637,18 @@ pub struct Appointment {
     /// day's ([`SENDS_PER_DAY`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent_at: Vec<i64>,
+    /// The start the appointment was agreed for and when, unix seconds
+    /// ([`Appointment::note_agreed`]): no reminder for one agreed too late.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agreed_for: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub agreed_at: i64,
+    /// The start a reminder text was last tried for, and how it went
+    /// ([`crate::reminders`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reminded_for: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reminder: String,
     /// Texts and call-backs the owner sent again since the last change of it
     /// ([`RESENDS_MAX`]), and when the last of them went.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -737,6 +749,8 @@ pub enum Word {
     Kept,
     /// It stands after all.
     Restored,
+    /// It is coming up (the reminder text only; never a [`Notice`]).
+    Remind,
 }
 
 impl Word {
@@ -750,6 +764,7 @@ impl Word {
             Word::Moved => "moved",
             Word::Kept => "kept",
             Word::Restored => "restored",
+            Word::Remind => "remind",
         }
     }
 
@@ -890,8 +905,24 @@ impl Appointment {
         }
     }
 
+    /// Kept by the store on every save: when this time was agreed, and the
+    /// reminder of it, which a write of an older copy must not take away.
+    pub(crate) fn note_agreed(&mut self, before: Option<&Appointment>, now: i64) {
+        if let Some(b) = before {
+            if b.agreed_for == self.start && self.agreed_for != self.start {
+                (self.agreed_for, self.agreed_at) = (b.agreed_for.clone(), b.agreed_at);
+            }
+            if self.reminded_for.is_empty() || (b.reminded_for == self.start && self.reminded_for != self.start) {
+                (self.reminded_for, self.reminder) = (b.reminded_for.clone(), b.reminder.clone());
+            }
+        }
+        if self.stands() && self.agreed_for != self.start {
+            (self.agreed_for, self.agreed_at) = (self.start.clone(), now);
+        }
+    }
+
     /// Accepted or booked, not cancelled since.
-    fn stands(&self) -> bool {
+    pub(crate) fn stands(&self) -> bool {
         matches!(self.status.as_str(), CONFIRMED | BOOKED)
     }
 
@@ -4051,6 +4082,7 @@ pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> Stri
         Word::Cancelled => locale::fill(&p.ap_sms_cancelled, &when),
         Word::Moved => locale::fill(&p.ap_sms_moved, &when),
         Word::Restored => locale::fill(&p.ap_sms_restored, &when),
+        Word::Remind => locale::fill(&p.ap_sms_remind, &when),
         Word::Kept => locale::fill_in(lang, &p.ap_sms_kept, &[("new", when.as_str()), ("old", other_text(lang, appt).as_str())]),
     };
     format!("{hi}{body}")
@@ -4289,6 +4321,18 @@ async fn text_caller(
     appt: &Appointment,
     serial: Option<&str>,
 ) -> (String, String) {
+    text_caller_saying(rt, control, task, appt, serial, caller_text(rt, appt, appt.word())).await
+}
+
+/// [`text_caller`] with these words.
+async fn text_caller_saying(
+    rt: &RuntimeSettings,
+    control: Option<&ControlRegistry>,
+    task: &TaskRecord,
+    appt: &Appointment,
+    serial: Option<&str>,
+    text: String,
+) -> (String, String) {
     let p = texts();
     let region = caller_region(rt, appt, &task.serial);
     if paid_number(&task.caller_id, region.as_deref()) {
@@ -4306,7 +4350,6 @@ async fn text_caller(
         .unwrap_or(task.serial.as_str());
     // The SIM that took the call; another phone sends from its own default.
     let sub_id = if phone == task.serial { appt.sim_sub_id } else { None };
-    let text = caller_text(rt, appt, appt.word());
     let out = control.send_sms_on(phone, sub_id, &task.id, &to, &text, SMS_RESULT_WAIT).await;
     info!(
         "appointment sms task_id={} serial={phone} sub_id={sub_id:?} outcome={out:?}",
@@ -8206,6 +8249,7 @@ impl<'a> Owner<'a> {
             "notice": last_notice(a).map(|n| json!({ "kind": n.kind, "way": n.way, "result": n.result })),
             "cancelled_by": a.cancelled,
             "write_error": a.write_error,
+            "reminder": crate::reminders::shown(self.rt, task, a, to_come),
             "can": {
                 "accept": waits && to_come,
                 "decline": waits && to_come,
@@ -8399,6 +8443,99 @@ pub async fn retry_sms(
     update_call_notes(calls, &task.call_id, &appt).await;
     info!("appointment sms sent again task_id={task_id} serial={serial:?} sms={code}");
     Ok(RetrySms::Tried { sms: code, line, task })
+}
+
+// ---------------------------------------------------------------------------
+// The reminder text ([`crate::reminders`])
+// ---------------------------------------------------------------------------
+
+/// A reminder may be texted to this caller: a mobile of the country of the SIM
+/// that took the call, not a number that costs money.
+pub(crate) fn can_remind(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment) -> bool {
+    let region = caller_region(rt, appt, &task.serial);
+    let region = region.as_deref();
+    !paid_number(&task.caller_id, region) && same_country(&task.caller_id, region) && sms_number_on(&task.caller_id, region).is_some()
+}
+
+/// A change of time of `task_id` waits for the owner: when it lets go
+/// (None: it does not; the far future: not before the owner answers).
+pub(crate) fn change_waits(tasks: &[TaskRecord], task_id: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    tasks
+        .iter()
+        .filter_map(|t| t.appointment.as_ref())
+        .filter(|a| a.status == PENDING && !a.replaces.is_empty() && parse_local(&a.start).is_some_and(|s| s > now))
+        .filter(|a| earlier_of(tasks, a).iter().any(|t| t.id == task_id))
+        .map(|a| parse_local(&a.hold_until).unwrap_or(NaiveDateTime::MAX))
+        .filter(|until| *until > now)
+        .max()
+}
+
+/// How a try to send the reminder ended.
+pub(crate) enum Reminded {
+    /// Another change of the appointment is under way, or it is not the one
+    /// asked about any more: nothing was done.
+    Later,
+    /// What [`Appointment::reminder`] says now.
+    Done(String),
+}
+
+impl<'a> Owner<'a> {
+    /// Text the caller of `task_id` that the time `start` is coming, once: it
+    /// is noted before it goes out, so a restart does not send it twice.
+    pub(crate) async fn remind_caller(&self, task_id: &str, start: &str, now: i64) -> Result<Reminded> {
+        let Ok((claim, task, mut appt)) = self.take(task_id).await else {
+            return Ok(Reminded::Later);
+        };
+        let tried = appt.reminded_for == start && appt.reminder != "offline";
+        if !appt.stands() || !appt.cancelled.is_empty() || appt.owner_changed || appt.start != start || tried {
+            return Ok(Reminded::Later);
+        }
+        // Changed or deleted in the calendar: the owner's to deal with. A
+        // calendar that cannot be read: the time on the task counts.
+        let calendar_changed = match (self.control, Earlier::written(&appt).and_then(|e| event_ref(&e))) {
+            (Some(control), Some(event)) => matches!(
+                where_is(control, &task.serial, &event).await,
+                Some(EventState::Moved(_) | EventState::Deleted)
+            ),
+            _ => false,
+        };
+        if calendar_changed || send_limit(&appt, Reply::Sms, false, now).is_some() {
+            self.store.set_reminder(task_id, start, "missed", None).await?;
+            return Ok(Reminded::Done("missed".to_string()));
+        }
+        self.store.set_reminder(task_id, start, "unknown", None).await?;
+        drop(claim);
+        let lang = callback_lang(&appt);
+        let text = sms_text(lang, &self.rt.owner_name, &appt, Word::Remind);
+        let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, text).await;
+        note_sent(&mut appt, Reply::Sms, false, &code, now);
+        let went = appt.sent_at.last().copied().filter(|t| *t == now);
+        let result = match code.as_str() {
+            "sent" => "sent",
+            "offline" | "busy" => "offline",
+            "timeout" | "exception" => "unknown",
+            _ => "missed",
+        };
+        info!("appointment reminder task_id={task_id} sms={code}");
+        self.store.set_reminder(task_id, start, result, went).await?;
+        Ok(Reminded::Done(result.to_string()))
+    }
+
+    /// Tell the owner, once, that the caller was not (or may not have been)
+    /// reminded.
+    pub(crate) async fn tell_not_reminded(&self, http: &Client, task_id: &str, unknown: bool) {
+        let Some(task) = self.store.get(task_id).await else {
+            return;
+        };
+        let Some(appt) = task.appointment.clone() else {
+            return;
+        };
+        let p = texts();
+        let words = if unknown { &p.ap_remind_unknown } else { &p.ap_remind_missed };
+        let title = locale::fill(words, &appt.start_text(locale::notify_lang()));
+        let (_, body) = card_of(self.rt, self.store, &task, &appt, "", None).await;
+        tell_owner(http, self.rt, &task, &title, &body).await;
+    }
 }
 
 /// After the call: the events of appointments that no longer stand (a sales /

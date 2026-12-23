@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.PowerManager
 import android.os.SystemClock
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
@@ -222,6 +223,10 @@ class CallAudioService : Service() {
         }
     }
 
+    /** Until when (elapsed realtime) a normal phone stays connected for a reminder text; 0: not. */
+    @Volatile private var remindUntil = 0L
+    private var remindLock: PowerManager.WakeLock? = null
+
     /** Standalone normal phone with the console not on screen: the service has nothing to do. */
     private fun isStandaloneQuietNormal(): Boolean =
         BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this) && !consoleLinkWanted()
@@ -248,6 +253,47 @@ class CallAudioService : Service() {
         registerPhoneCallbacks()
         startControlClient()
         Log.i(TAG, "standalone normal phone: console on screen, control connected, calls untouched")
+    }
+
+    /**
+     * Standalone normal phone, woken for a reminder text: the agent and the control
+     * connection until the texts have gone, then the service stops. Calls are left alone:
+     * no phone callbacks, and a dial the agent asks for is refused ([handlePlaceCall]).
+     */
+    private fun openRemindLink(dueAt: Long) {
+        enterForeground()
+        if (remindLock == null) {
+            remindLock = getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bageo:reminder")
+                ?.apply { setReferenceCounted(false) }
+        }
+        keepRemindLink((dueAt - System.currentTimeMillis()).coerceIn(0L, WakeAlarm.LEAD_MS + WakeAlarm.MIN_STEP_MS))
+        startControlClient()
+        Log.i(TAG, "standalone normal phone: connected for a reminder text, calls left alone")
+    }
+
+    /** Any thread: stay connected for [REMIND_LINGER_MS] after `waitMs` from now. */
+    private fun keepRemindLink(waitMs: Long = 0L) {
+        val delay = waitMs + REMIND_LINGER_MS
+        remindUntil = maxOf(remindUntil, SystemClock.elapsedRealtime() + delay)
+        val left = remindUntil - SystemClock.elapsedRealtime()
+        remindLock?.acquire(left + REMIND_LINGER_MS)
+        mainHandler.removeCallbacks(remindLinkEnd)
+        mainHandler.postDelayed(remindLinkEnd, left)
+    }
+
+    private val remindLinkEnd = Runnable { closeRemindLink() }
+
+    private fun closeRemindLink() {
+        remindUntil = 0L
+        remindLock?.let { if (it.isHeld) it.release() }
+        // In use for something else by now: that decides when the service ends.
+        if (Prefs.isAiCallEnabled(this) || consoleLinkWanted() || PhoneModeManager.isSwitchingTo(Prefs.PHONE_MODE_AI)) return
+        stopControlClient()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        stopSelf()
+        Log.i(TAG, "standalone normal phone: reminder done, service stopped")
     }
 
     private val consoleLinkCheck = Runnable { closeConsoleLinkIfUnused() }
@@ -329,6 +375,8 @@ class CallAudioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        // A normal phone sending a reminder text: a plain start does not end that early.
+        if (remindUntil > 0L && isPlainStart(action) && isStandaloneQuietNormal()) return START_NOT_STICKY
         if (BuildConfig.STANDALONE && action != ACTION_STOP && !Prefs.isAiCallEnabled(this)) {
             // The phone may have become an AI phone behind the app's back (the module's
             // script run by hand): follow it before a normal phone stops here (quick reads only).
@@ -470,6 +518,13 @@ class CallAudioService : Service() {
             }
             ACTION_CONSOLE_VISIBLE -> {
                 if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) openConsoleLink() else armWatcher()
+            }
+            ACTION_REMIND -> {
+                if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) {
+                    openRemindLink(intent.getLongExtra(EXTRA_REMIND_AT, 0L))
+                    return START_NOT_STICKY
+                }
+                armWatcher()
             }
             else -> armWatcher()
         }
@@ -2400,7 +2455,10 @@ class CallAudioService : Service() {
             "set_mode" -> handleSetMode(obj)
             "uplink_fit" -> handleUplinkFit(obj)
             "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
-            "send_sms" -> smsSender?.handle(obj)
+            "send_sms" -> {
+                if (remindUntil > 0L) mainHandler.post { if (remindUntil > 0L) keepRemindLink() }
+                smsSender?.handle(obj)
+            }
             // Not queued when the connection is down: replay() covers what has to arrive.
             "calendar_request" -> PhoneCalendar.handle(this, obj) { msg ->
                 controlClient?.sendJson(msg)
@@ -2697,6 +2755,11 @@ class CallAudioService : Service() {
         // on the call); the phone stays a normal phone and nothing is muted.
         val normalPhoneLink = BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this) && consoleLinkWanted()
         if (!Prefs.isAiCallEnabled(this) && !normalPhoneLink) {
+            // Connected for a reminder text only: the agent keeps its dial for later.
+            if (remindUntil > 0L) {
+                fail("busy")
+                return
+            }
             fail("ai_call_disabled")
             return
         }
@@ -3444,6 +3507,8 @@ class CallAudioService : Service() {
         stopLocalRingtone()
         mainHandler.removeCallbacks(emergencyPauseOver)
         mainHandler.removeCallbacks(consoleLinkCheck)
+        mainHandler.removeCallbacks(remindLinkEnd)
+        remindLock?.let { if (it.isHeld) it.release() }
         mainHandler.removeCallbacks(calendarRefresh)
         if (instance === this) instance = null
         // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
@@ -4534,6 +4599,10 @@ class CallAudioService : Service() {
         const val ACTION_SWITCH_TO_NORMAL = "com.pixelcallai.streamer.SWITCH_TO_NORMAL"
         /** Standalone normal phone: the console came on screen ([onConsoleVisible]). */
         const val ACTION_CONSOLE_VISIBLE = "com.pixelcallai.streamer.CONSOLE_VISIBLE"
+        const val ACTION_REMIND = "com.pixelcallai.streamer.REMIND"
+        const val EXTRA_REMIND_AT = "remind_at_ms"
+        /** Kept this long after the reminder's time, and after each text asked for. */
+        private const val REMIND_LINGER_MS = 90_000L
         const val EXTRA_URGENT_ID = "urgent_id"
         /** The call a call-screen or notice button acts on (its instance); that call only. */
         const val EXTRA_BUTTON_CALL = "button_call_instance"

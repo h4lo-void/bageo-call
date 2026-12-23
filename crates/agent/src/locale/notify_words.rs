@@ -238,6 +238,9 @@ pub struct Words {
     // Texts to the caller; `{}` = the time.
     pub ap_sms_cancelled: String,
     pub ap_sms_moved: String,
+    pub ap_sms_remind: String,
+    pub ap_remind_missed: String,
+    pub ap_remind_unknown: String,
     /// `{new}` = the time that does not work, `{old}` = the one that stands.
     pub ap_sms_kept: String,
     pub ap_sms_restored: String,
