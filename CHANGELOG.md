@@ -1,3 +1,32 @@
+# Bageo v2.7.6
+
+## AI errands · AI 代打 · AI 代打
+
+- **The AI asks you before it agrees.** It no longer agrees to a price or an order on its own. During the call, it agrees to one offer only after you say yes to that one. The card says so. Asked about a budget, it does not say whether you have one.
+- **AI 會先問你才答應。** 它不再自己答應價錢或訂單。通話中你同意那一個，它才答應那一個。確認卡會寫清楚。被問預算時，不會說你有沒有上限。
+- **AI 会先问你才答应。** 它不再自己答应价钱或订单。通话中你同意那一个，它才答应那一个。确认卡会写清楚。被问预算时，不会说你有没有上限。
+- **What you wrote is what it says.** How many, the size, pickup and the time are said as you wrote them. "2 boxes" used to be left unsaid. The result separates what you agreed to from what the other side added later. The same question is not asked twice. If the other side keeps repeating the same thing, the AI says goodbye and hangs up.
+- **你寫的會照著說。** 數量、尺寸、取貨方式和時間會照你寫的說；以前「2 盒」可能沒被說出來。結果會分開你同意的，和對方後來加的。同一個問題不會問兩次。對方一直重複時，會道別並掛斷。
+- **你写的会照着说。** 数量、尺寸、取货方式和时间会照你写的说；以前「2 盒」可能没被说出来。结果会分开你同意的，和对方后来加的。同一个问题不会问两次。对方一直重复时，会道别并挂断。
+- **It does not dial if it cannot read your conditions.** If the AI model cannot be reached, or your conditions cannot be read, nothing is dialed, and you are told.
+- **讀不到條件就不撥。** 連不到 AI 模型，或讀不到你的條件時，不會撥號，並告訴你。
+- **读不到条件就不拨。** 连不到 AI 模型，或读不到你的条件时，不会拨号，并告诉你。
+
+## Answering calls · 接聽 · 接听
+
+- **Everyday words are not a scam by themselves.** Mentioning an ATM, a verification code or a gift card no longer treats the call as a scam at once. A polite ask for a code, or someone pretending to be the police and asking for a transfer, is caught better, in many languages. A call that really asks you to read out a code can no longer book a time.
+- **一般提到這些，不會馬上當成詐騙。** 提到 ATM、驗證碼或禮品卡，不會馬上被當成詐騙。客氣要驗證碼，或假警察要轉帳，擋得更好，多種語言都改過。真的要你念驗證碼的電話，不能再約時間。
+- **一般提到这些，不会马上当成诈骗。** 提到 ATM、验证码或礼品卡，不会马上被当成诈骗。客气要验证码，或假警察要转账，挡得更好，多种语言都改过。真的要你念验证码的电话，不能再约时间。
+- **Still talking is not goodbye.** If the other person is still asking, or still has something to say, the call is not hung up as a goodbye. "Wait a moment" and "don't hang up" are understood in many languages.
+- **還在說話就不會掛。** 對方還在問事情，或還有話要說時，不會被當成道別而掛掉。「等我一下」「不要掛」多種語言都聽得懂。
+- **还在说话就不会挂。** 对方还在问事情，或还有话要说时，不会被当成道别而挂掉。「等我一下」「不要挂」多种语言都听得懂。
+
+## A call cut off · 通話中斷 · 通话中断
+
+- **The next open finishes a cut-off call.** If Bageo is closed or stops during a call, the next open closes that call, recovers the recording and what was said, and tells you.
+- **下次開啟會把中斷的那通收尾。** 通話中 Bageo 被關掉或當機時，下次開啟會把那通收尾，救回錄音和已講的內容，並通知你。
+- **下次开启会把中断的那通收尾。** 通话中 Bageo 被关掉或中断时，下次开启会把那通收尾，救回录音和已讲的内容，并通知你。
+
 # Bageo v2.7.5
 
 ## AI errands · AI 代打 · AI 代打
