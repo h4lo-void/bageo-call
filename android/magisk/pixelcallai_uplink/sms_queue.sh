@@ -23,13 +23,24 @@ FALLBACK_LABEL=u:object_r:radio_data_file:s0
 
 # Whether the folder this script is in really is $1. `env pwd`, not the shell's own pwd:
 # Android's shell looks its remembered path up again instead of asking the kernel, and
-# that path may lead somewhere else by then.
-in_folder() { [ "$(env pwd -P 2>/dev/null)" = "$1" ]; }
+# that path may lead somewhere else by then. Always yes on a phone that cannot tell.
+in_folder() { [ -z "$CAN_TELL" ] || [ "$(env pwd -P 2>/dev/null)" = "$1" ]; }
 
 # The real path of the cache folder. Its last two names (the phone app's data folder and
-# cache) must be real folders; what is above them belongs to the system.
+# cache) must be real folders; what is above them belongs to the system. That is also where
+# it shows whether this phone can tell at all: radio cannot make it fail there, as it could
+# in a folder of its own by deleting it.
 ABOVE=${BASE%/*/*}
-REAL=$(cd "$ABOVE" 2>/dev/null && env pwd -P 2>/dev/null)${BASE#"$ABOVE"}
+CAN_TELL=1
+REAL=$(cd "$ABOVE" 2>/dev/null && env pwd -P 2>/dev/null)
+case "$REAL" in
+  /*) ;;
+  *)
+    # Texts must not be lost over it: the folders are set up all the same.
+    CAN_TELL=
+    log -t pixelcallai_uplink "sms_queue.sh: pwd does not work here, folders set up the old way, unchecked" 2>/dev/null || true ;;
+esac
+REAL=$REAL${BASE#"$ABOVE"}
 if ! cd "$BASE" 2>/dev/null || ! in_folder "$REAL"; then
   log -t pixelcallai_uplink "sms_queue.sh: the cache folder is not where it should be, skipped" 2>/dev/null || true
   exit 0
@@ -40,6 +51,17 @@ case "$label" in
   u:object_r:*) ;;
   *) label=$FALLBACK_LABEL ;;
 esac
+
+# Whether file $1 is one root left here: root's, and with no other name. radio can put a
+# second name (a hard link) of a file elsewhere in its folder, and that file is not to
+# change hands. Yes when stat cannot tell, so a text is not lost over it.
+left_by_root() {
+  set -- $(stat -c '%u %h' "$1" 2>/dev/null)
+  case "$1:$2" in
+    0:1|:*|*:|*[!0-9:]*) return 0 ;;
+  esac
+  return 1
+}
 
 # In a subshell of its own, so the script itself stays in the cache folder.
 fix_folder() (
@@ -59,8 +81,10 @@ fix_folder() (
     [ -e "$f" ] || [ -L "$f" ] || continue
     [ -L "$f" ] && continue
     [ -f "$f" ] || continue
-    chown -h "$OWNER" "$f" 2>/dev/null
+    left_by_root "$f" || continue
+    # The owner last: a file this was cut short on is still root's at the next boot.
     chcon -h "$label" "$f" 2>/dev/null
+    chown -h "$OWNER" "$f" 2>/dev/null
   done
   exit 0
 )

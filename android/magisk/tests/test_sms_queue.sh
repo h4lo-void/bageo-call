@@ -21,7 +21,8 @@ TMP=$(cd "$TMP" && /bin/pwd -P)
 
 # Every fake command is a step. With $TMP/swap (lines: which step, `stay` or `back`, the
 # folder, where the link leads) the folder is moved aside and a link put in its place just
-# before that step; `back` undoes it before the next one. Files are written down by where
+# before that step; `back` undoes it before the next one, `gone` deletes the folder instead
+# of moving it (pwd then fails for a script that is in it). Files are written down by where
 # they really are, whatever path the script used.
 cat > "$TMP/fake.sh" <<'FAKE'
 T=$1; name=$2; shift 2
@@ -30,7 +31,7 @@ echo "$step" > "$T/step"
 if [ -f "$T/swap" ]; then
   { read -r at; read -r how; read -r what; read -r to; } < "$T/swap"
   if [ "$step" -eq "$at" ]; then
-    if [ -e "$what" ]; then mv "$what" "$what.real"; fi
+    if [ "$how" = gone ]; then /bin/rm -rf "$what"; elif [ -e "$what" ]; then mv "$what" "$what.real"; fi
     ln -s "$to" "$what"
     echo "$name" > "$T/swapped"
   elif [ "$how" = back ] && [ "$step" -eq $((at + 1)) ] && [ -L "$what" ]; then
@@ -46,10 +47,22 @@ place() {
     echo "$(cd -P "$(dirname "$1")" && /bin/pwd -P)/$(basename "$1")"
   fi
 }
+# $T/no_pwd: what is wrong with pwd on this phone (fails, or prints nothing). Files belong
+# to root unless their name starts with "radio-"; $T/no_stat: stat fails for files.
 case "$name" in
-  pwd) exec /bin/pwd "$@" ;;
+  pwd)
+    if [ -f "$T/no_pwd" ]; then [ "$(cat "$T/no_pwd")" = empty ]; exit; fi
+    exec /bin/pwd "$@" ;;
   log) echo "log $*" >> "$T/calls"; exit 0 ;;
-  stat) echo "stat $*" >> "$T/calls"; [ -f "$T/label" ] && cat "$T/label"; exit 0 ;;
+  stat)
+    if [ "$2" = '%u %h' ]; then
+      [ ! -f "$T/no_stat" ] || exit 1
+      case "$3" in */radio-*) uid=1001 ;; *) uid=0 ;; esac
+      set -- $(ls -ldn "$3")
+      echo "$uid $2"
+      exit 0
+    fi
+    echo "stat $*" >> "$T/calls"; [ -f "$T/label" ] && cat "$T/label"; exit 0 ;;
 esac
 opts=
 while [ $# -gt 1 ]; do opts="$opts $1"; shift; done
@@ -143,7 +156,7 @@ check "case5 no chown" '! grep -q "^chown" "$TMP/calls"'
 # Nothing elsewhere may be handed over, relabelled, made or removed, and the queued text
 # stays.
 echo "u:object_r:radio_data_file:s0" > "$TMP/label"
-swap_run() { # step, stay|back, folder ("" is the cache folder itself)
+swap_run() { # step, stay|back|gone, folder ("" is the cache folder itself)
   rm -rf "$TMP/case6" "$TMP/swapped"
   BASE=$TMP/case6/cache
   for d in "$BASE" "$TMP/case6/elsewhere"; do
@@ -160,7 +173,7 @@ swap_run() { # step, stay|back, folder ("" is the cache folder itself)
   rm -f "$TMP/swap"
 }
 for folder in "" pixel-sms-push pixel-sms-seen; do
-  for how in stay back; do
+  for how in stay back gone; do
     n=1
     swap_run "$n" "$how" "$folder"
     while [ -f "$TMP/swapped" ] && [ "$n" -lt 100 ]; do
@@ -168,7 +181,7 @@ for folder in "" pixel-sms-push pixel-sms-seen; do
       check "$at: exits 0" '[ $rc -eq 0 ]'
       check "$at: $(grep -m 1 elsewhere "$TMP/calls")" '! grep -q elsewhere "$TMP/calls"'
       check "$at: elsewhere as it was" '[ "$(ls -lR "$TMP/case6/elsewhere")" = "$before" ]'
-      check "$at: queued text kept" '[ "$(find "$TMP/case6" -name file | wc -l | tr -d " ")" = 6 ]'
+      [ "$how" = gone ] || check "$at: queued text kept" '[ "$(find "$TMP/case6" -name file | wc -l | tr -d " ")" = 6 ]'
       n=$((n + 1))
       swap_run "$n" "$how" "$folder"
     done
@@ -178,6 +191,68 @@ done
 # And without a swap the same folders are all handed over.
 check "case6 no swap: folder and text owner" 'called "chown -h 1001:1001 $BASE/pixel-sms-push" && called "chown -h 1001:1001 $BASE/pixel-sms-push/file"'
 check "case6 no swap: folder and text label" 'called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-seen" && called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-seen/file"'
+
+# 7. A phone where `env pwd -P` does not work (no env, pwd fails, pwd prints nothing): the
+# folders are set up all the same, a root-made one and a missing one, and the log says so.
+for broken in env fail empty; do
+  BASE=$TMP/case7-$broken/cache
+  mkdir -p "$BASE/pixel-sms-push"
+  chmod 755 "$BASE/pixel-sms-push"
+  echo TEST > "$BASE/pixel-sms-push/text"
+  if [ "$broken" = env ]; then
+    printf '#!/bin/sh\nexit 127\n' > "$TMP/bin/env"
+    chmod 755 "$TMP/bin/env"
+  else
+    echo "$broken" > "$TMP/no_pwd"
+  fi
+  run
+  rc=$?
+  rm -f "$TMP/bin/env" "$TMP/no_pwd"
+  check "case7 $broken: exits 0" '[ $rc -eq 0 ]'
+  check "case7 $broken: push mode" '[ "$(mode "$BASE/pixel-sms-push")" = "drwx--S---" ]'
+  check "case7 $broken: seen made" '[ "$(mode "$BASE/pixel-sms-seen")" = "drwx--S---" ]'
+  check "case7 $broken: owners" 'called "chown -h 1001:1001 $BASE/pixel-sms-push" && called "chown -h 1001:1001 $BASE/pixel-sms-seen"'
+  check "case7 $broken: labels" 'called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-push" && called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-seen"'
+  check "case7 $broken: text handed over" 'called "chown -h 1001:1001 $BASE/pixel-sms-push/text"'
+  check "case7 $broken: said so" 'called "log -t pixelcallai_uplink sms_queue.sh: pwd does not work here, folders set up the old way, unchecked"'
+  check "case7 $broken: folders ready" 'called "log -t pixelcallai_uplink sms_queue.sh: folders ready: pixel-sms-push pixel-sms-seen"'
+done
+
+# 8. pwd works and says the cache folder is somewhere else (the folder above it is a link):
+# nothing is touched.
+BASE=$TMP/case8/app/cache
+mkdir -p "$TMP/case8/elsewhere/cache/pixel-sms-push"
+chmod 755 "$TMP/case8/elsewhere/cache/pixel-sms-push"
+ln -s "$TMP/case8/elsewhere" "$TMP/case8/app"
+run
+rc=$?
+check "case8 exits 0" '[ $rc -eq 0 ]'
+check "case8 nothing handed over" '! grep -Eq "^(chown|chmod|chcon|mkdir|rm) " "$TMP/calls"'
+check "case8 folder as it was" '[ "$(mode "$TMP/case8/elsewhere/cache/pixel-sms-push")" = "drwxr-xr-x" ]'
+check "case8 said so" 'called "log -t pixelcallai_uplink sms_queue.sh: the cache folder is not where it should be, skipped"'
+
+# 9. Of the files in a queue folder only root's own go to radio: not a second name of a
+# file elsewhere, not a file that is radio's already. Where stat cannot tell, all do.
+BASE=$TMP/case9/cache
+Q=$BASE/pixel-sms-push
+mkdir -p "$Q"
+echo keep > "$TMP/case9/other"
+ln "$TMP/case9/other" "$Q/linked"
+echo TEST > "$Q/radio-text"
+echo TEST > "$Q/root-text"
+echo TEST > "$Q/.root-hidden"
+run
+check "case9 hard link left alone" '! grep -q "/linked$" "$TMP/calls"'
+check "case9 radio's file left alone" '! grep -q "/radio-text$" "$TMP/calls"'
+for f in root-text .root-hidden; do
+  check "case9 $f owner" 'called "chown -h 1001:1001 $Q/$f"'
+  check "case9 $f label" 'called "chcon -h u:object_r:radio_data_file:s0 $Q/$f"'
+done
+: > "$TMP/no_stat"
+run
+rm -f "$TMP/no_stat"
+check "case9 no stat: root's file owner" 'called "chown -h 1001:1001 $Q/root-text"'
+check "case9 no stat: root's file label" 'called "chcon -h u:object_r:radio_data_file:s0 $Q/root-text"'
 
 echo "sms_queue.sh: $pass passed, $fails failed"
 [ "$fails" -eq 0 ]
