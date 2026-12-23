@@ -796,7 +796,7 @@ fn says(said: &str, word: &str) -> bool {
 
 /// Forms of the Arabic "cancel", as whole words: the article and "tomorrow" or
 /// "lunch" begin with the same two letters.
-fn arabic_cancel(said: &str) -> bool {
+pub fn arabic_cancel(said: &str) -> bool {
     const ENDINGS: &[&str] = &[
         "", "اء", "اءه", "اءها", "اءهم", "اءك", "اؤه", "اؤها", "ائه", "ائها", "ائهم", "ائك", "ي", "يه", "يها", "يهم", "يني", "يت", "يته", "يتها", "يتم", "ينا", "يلي",
         "يلو", "وا", "وه", "و", "ه", "ها", "اه", "اها",
@@ -857,6 +857,12 @@ pub fn wants_move(text: &str) -> bool {
     wants_change(text) || MOVE_WORDS.iter().any(|w| says(&said, w))
 }
 
+/// [`wants_move`] without the words for cancelling.
+pub fn speaks_of_moving(text: &str) -> bool {
+    let said = on_change(text);
+    CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| says(&said, w))
+}
+
 /// Said by itself, this can only be about the time of an appointment.
 const MOVES_ONE: &[&str] = &["改期", "改時間", "改個時間", "改到", "改約", "改預約", "延期", "reschedul", "change the time", "remarcar"];
 /// An appointment they have, or in some languages any.
@@ -869,8 +875,7 @@ const THEIRS: &[&str] = &[
 /// words. "Change" alone may be about anything ([`wants_move`]).
 pub fn asks_to_move(text: &str) -> bool {
     let said = on_change(text);
-    let moves = CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| says(&said, w));
-    MOVES_ONE.iter().any(|w| says(&said, w)) || (moves && has_words(&said, THEIRS))
+    MOVES_ONE.iter().any(|w| says(&said, w)) || (speaks_of_moving(text) && has_words(&said, THEIRS))
 }
 
 /// Words of a caller who wants one more appointment beside the ones they have.

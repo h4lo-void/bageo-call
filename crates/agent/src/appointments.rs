@@ -2450,7 +2450,11 @@ struct Ask {
     /// [`Talk::ai`] when the AI was to ask them back: a yes counts once they
     /// have spoken after its question. None: it never got to hear that.
     ai: Option<u64>,
-    /// It was tried and did not work.
+    /// The same for the last time it was to ask, and how often since the first
+    /// the model took for a yes to cancelling what their words do not bear out.
+    again: u64,
+    doubts: usize,
+    /// It was tried and did not work, or they were asked often enough.
     failed: bool,
     reminded: [bool; 2],
     /// The time told free that was left open when they last asked to cancel: not
@@ -2542,10 +2546,16 @@ impl Changes {
         self.asked_at(task, to).is_some_and(|ai| talk.answered_since(ai))
     }
 
-    /// The caller has said yes to cancelling: since they were asked or, when
-    /// the AI asked of its own accord, since they first spoke of a change.
-    fn agreed_to_cancel(&self, task: &str, talk: &Talk) -> bool {
-        self.asked_at(task, None).or(self.raised).is_some_and(|ai| talk.answered_since(ai))
+    /// From when on ([`Talk::ai`]) their words answer whether to cancel: since
+    /// they were asked or, when the AI asked of its own accord (`own`), since they
+    /// first spoke of it.
+    fn cancel_asked_at(&self, task: &str, own: bool) -> Option<u64> {
+        self.asked_at(task, None).or(self.raised.filter(|_| own))
+    }
+
+    /// They were asked whether to cancel it often enough: the owner clears it up.
+    fn cancel_let_be(&self, task: &str) -> bool {
+        self.asks.iter().any(|a| a.task == task && a.to.is_none() && a.doubts > DOUBTS_MAX)
     }
 
     fn asked_at(&self, task: &str, to: Option<&str>) -> Option<u64> {
@@ -2901,8 +2911,18 @@ impl Book {
 
     /// What the caller said since the AI told them of `start`.
     fn since(&self, start: &str) -> Vec<String> {
-        let ai = self.asked.get(start).copied();
-        self.words.iter().filter(|t| ai.is_some_and(|ai| t.ai > ai)).map(|t| format!("{} {}", t.before, t.text).trim().to_string()).collect()
+        self.asked.get(start).map(|ai| self.said_after(*ai)).unwrap_or_default()
+    }
+
+    /// What they said once the AI had spoken after `ai` ([`Talk::ai`] then).
+    fn said_after(&self, ai: u64) -> Vec<String> {
+        self.words.iter().filter(|t| t.ai > ai).map(|t| format!("{} {}", t.before, t.text).trim().to_string()).collect()
+    }
+
+    /// Their words since `ai` agree to cancel the appointment at `start`.
+    fn says_cancel(&self, ai: u64, start: &str) -> bool {
+        let said = self.said_after(ai);
+        parse_local(start).is_some_and(|at| crate::agreed::agrees_to_cancel(&said.iter().map(String::as_str).collect::<Vec<_>>(), at))
     }
 
     /// The other times the caller was told of.
@@ -3365,6 +3385,34 @@ impl CallAppointments {
         agreed
     }
 
+    /// The model says that the caller agreed to cancel `prior`: their own words
+    /// have to say so, as for a time ([`Self::agreed`]). `own`: a question of the
+    /// AI's own counts too ([`Changes::cancel_asked_at`]).
+    async fn agreed_to_cancel(&self, prior: &Prior, own: bool, talk: &Talk) -> bool {
+        let id = prior.task.id.as_str();
+        let (since, last) = {
+            let c = &self.book().changes;
+            let Some(since) = c.cancel_asked_at(id, own).filter(|ai| talk.answered_since(*ai)) else {
+                return false;
+            };
+            (since, c.asks.iter().find(|a| a.task == id && a.to.is_none()).map_or(since, |a| a.again.max(since)))
+        };
+        let new = talk.answered_since(last);
+        let until = tokio::time::Instant::now() + WORDS_WAIT;
+        while new && self.book().said_after(last).is_empty() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut b = self.book();
+        let agreed = b.says_cancel(since, &prior.appt.start);
+        if !agreed {
+            info!("appointment task_id={id} said to be cancelled by its caller, but their words do not say so");
+            if let Some(a) = b.changes.ask_of(id, None).filter(|_| new) {
+                a.doubts += 1;
+            }
+        }
+        agreed
+    }
+
     /// How the appointment `tag` stands once it is put: `uncertain`,
     /// `waits_yes` as in [`Slot`].
     fn settle(&self, tag: &str, uncertain: bool, waits_yes: bool, talk: &Talk) {
@@ -3464,6 +3512,7 @@ impl CallAppointments {
         c.asks.retain(|a| a.task != prior.task.id || a.to.as_deref() == to);
         if let Some(a) = c.ask_of(&prior.task.id, to) {
             a.ai = a.ai.or(asked);
+            a.again = asked.unwrap_or(a.again);
             a.failed = failed;
             a.over = over;
             return;
@@ -3474,6 +3523,8 @@ impl CallAppointments {
             end: prior.appt.end.clone(),
             to: to.map(str::to_string),
             ai: asked,
+            again: asked.unwrap_or_default(),
+            doubts: 0,
             failed,
             reminded: [false; 2],
             over,
@@ -3928,8 +3979,9 @@ impl CallAppointments {
         let asked = || b.changes.asks.iter().filter(|a| a.to.is_none());
         let off = b.changes.done.iter().map(|d| &d.start).chain(asked().map(|a| &a.start));
         let gone = b.withdrawn.iter().map(|(start, _)| start).chain(off).cloned().collect();
-        // Asked whether to cancel it, and answered: the summary may say how.
-        let cancel = asked().filter(|a| !a.failed && a.ai.is_some_and(|ai| b.talk.answered_since(ai))).map(|a| a.start.clone()).collect();
+        // Asked whether to cancel it, and their words say yes: done when the
+        // summary read it so too.
+        let cancel = asked().filter(|a| !a.failed && a.ai.is_some_and(|ai| b.talk.answered_since(ai) && b.says_cancel(ai, &a.start))).map(|a| a.start.clone()).collect();
         let everyday = s.everyday.then(|| crate::summary::EverydayCheck { set: !nothing_set, parted: crate::agreed::took_leave(&b.spoken), missing });
         Some(crate::summary::BookingCheck { ended: now, gone, change, beside, cancel, everyday })
     }
@@ -7094,19 +7146,21 @@ impl ApptSession {
 
     /// `cancel`: off at once when the caller has said yes, with every change of
     /// it that waits. The owner is told and can restore it. `sure`: that it is
-    /// this one is clear, so a yes to a question of the AI's own counts.
+    /// this one is clear, so a yes to a question of the AI's own counts. Asked
+    /// often enough without a clear yes, it stands and is the owner's to clear up.
     async fn cancel_prior(&self, cal: &CallCalendar, prior: &Prior, yes: bool, sure: bool, dropped: &AtomicBool, talk: &Talk) -> Value {
-        let id = prior.task.id.as_str();
+        let agreed = yes && self.book.agreed_to_cancel(prior, sure, talk).await;
         let gone = dropped.load(Ordering::SeqCst);
-        let agreed = yes && {
-            let b = self.book.book();
-            if sure { b.changes.agreed_to_cancel(id, talk) } else { b.changes.answered(id, None, talk) }
-        };
         if !agreed || gone {
+            let let_be = self.book.book().changes.cancel_let_be(&prior.task.id);
             // Dropped by the model: it never hears the question.
-            self.book.ask_change(prior, None, (!agreed && !gone).then_some(talk.ai), false);
+            self.book.ask_change(prior, None, (!agreed && !gone && !let_be).then_some(talk.ai), let_be);
             if gone {
                 return json!({ "error": "cancelled" });
+            }
+            if let_be {
+                let tell = self.about(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE, prior, talk);
+                return self.change_answer(json!({ "status": "not_done" }), &prior.appt.start, tell, talk);
             }
             let ask = self.about(&EN_APPOINTMENTS_CAL_CHANGE_ASK_CANCEL, prior, talk);
             return self.change_answer(json!({ "status": "confirm_first" }), &prior.appt.start, ask, talk);
@@ -22716,21 +22770,23 @@ pub(crate) mod calendar_calls {
             assert_eq!(notices(&s).len(), 1);
 
             // m_bye_en, m_first_es: yes and gone. All three have to be there.
-            for (name, answered, wanted, cancelled) in [
-                ("m_bye_en", true, off.clone(), true),
-                ("they said nothing more", false, off.clone(), false),
-                ("the summary is not sure", true, unclear(), false),
-                ("the summary names another", true, crate::summary::BookingWish { cancels: on(3, 10), ..unclear() }, false),
-                ("they want it moved", true, crate::summary::BookingWish { cancels: old.clone(), moves: old.clone(), ..wish("yes", &on(2, 13)) }, false),
-                ("they leave it", true, crate::summary::BookingWish { cancels: old.clone(), ..wish("yes", &old) }, false),
+            let yes = "Yes, cancel it. Bye.";
+            for (name, answer, wanted, cancelled) in [
+                ("m_bye_en", yes, off.clone(), true),
+                ("they said nothing more", "", off.clone(), false),
+                ("they said no yes", "It's Alex Lee. Bye.", off.clone(), false),
+                ("the summary is not sure", yes, unclear(), false),
+                ("the summary names another", yes, crate::summary::BookingWish { cancels: on(3, 10), ..unclear() }, false),
+                ("they want it moved", yes, crate::summary::BookingWish { cancels: old.clone(), moves: old.clone(), ..wish("yes", &on(2, 13)) }, false),
+                ("they leave it", yes, crate::summary::BookingWish { cancels: old.clone(), ..wish("yes", &old) }, false),
             ] {
                 let w = world("rw").await;
                 let t = w.had("direct", &old, "Alex").await;
                 let s = w.call_again("direct").await;
                 says(&s, "I need to cancel my appointment on Monday at ten");
                 assert_eq!(manage(&s, "cancel", ask("Alex")).await["status"], "confirm_first");
-                if answered {
-                    says(&s, "Yes, cancel it. Bye.");
+                if !answer.is_empty() {
+                    says(&s, answer);
                 }
                 let (booked, _, todo) = over(&w, &s, &wanted).await;
                 assert_eq!(booked.is_empty(), cancelled, "{name}: {todo}");

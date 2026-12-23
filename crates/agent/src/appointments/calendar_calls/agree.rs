@@ -115,6 +115,141 @@ async fn a_move_takes_a_yes_too_and_is_not_asked_for_ever() {
     assert_eq!(w.events(), vec![new]);
 }
 
+/// Someone who has an appointment on `at` calls again.
+async fn calls_again(w: &World, shop: bool, accept: &str, at: &str) -> ApptSession {
+    w.had("direct", at, "Alex").await;
+    let mut rt = settings(accept);
+    rt.appointment_caller_changes = true;
+    rt.shop_mode = shop;
+    w.call_with(&rt, CALLER).await
+}
+
+async fn cancels(s: &ApptSession, yes: bool) -> Value {
+    s.run_tool(&call_of(MANAGE, json!({ "action": "cancel", "confirmed_by_caller": yes }))).await
+}
+
+/// Asked whether to cancel the one they have, they said something else.
+#[tokio::test]
+async fn what_is_no_yes_cancels_nothing_in_either_mode() {
+    let at = monday();
+    let mut wrong = Vec::new();
+    for shop in [false, true] {
+        for (accept, text) in [
+            ("direct", "我叫陳小美"), ("direct", "等一下"), ("direct", "不是那一筆"), ("hold", "嗯"), ("direct", "不要取消"), ("direct", "好，不要取消"), ("direct", "對，先不用取消"), ("hold", "好，留著吧"), ("direct", "取消要錢嗎？"),
+            ("direct", "My name is Alex Lee"), ("direct", "Hold on"), ("direct", "Not that one"), ("direct", "Don't cancel it"), ("hold", "Yes, please don't cancel"), ("direct", "Okay, keep it"),
+            ("direct", "田中です"), ("direct", "ちょっと待ってください"), ("direct", "キャンセルしないでください"), ("direct", "はい、キャンセルしないで"),
+            ("direct", "김민수입니다"), ("direct", "잠깐만요"), ("direct", "취소하지 마세요"), ("direct", "네, 취소하지 말아 주세요"),
+            ("direct", "Soy Juan Pérez"), ("direct", "Un momento"), ("direct", "No la cancele"), ("direct", "Sí, pero no cancele nada"),
+            ("direct", "C'est Claire Martin"), ("direct", "Attendez"), ("direct", "N'annulez pas"), ("direct", "Oui, ne l'annulez pas"),
+            ("direct", "Hier ist Max Mustermann"), ("direct", "Moment bitte"), ("direct", "Nicht absagen"), ("direct", "Ja, aber bitte nicht absagen"),
+            ("direct", "Aqui é a Ana Souza"), ("direct", "Espere um momento"), ("direct", "Não cancele"), ("direct", "Sim, mas não cancele"),
+            ("direct", "Em là Huy"), ("direct", "Đừng hủy"), ("direct", "لا تلغي الموعد"), ("direct", "Не отменяйте"),
+        ] {
+            let w = world("rw").await;
+            let s = calls_again(&w, shop, accept, &at).await;
+            assert_eq!(cancels(&s, false).await["status"], "confirm_first");
+            says(&s, text);
+            let v = cancels(&s, true).await;
+            if v["status"] != "confirm_first" || w.events() != vec![at.clone()] {
+                wrong.push(format!("shop={shop} {accept} {text}: {}", v["status"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not asked once more: {wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_clear_yes_cancels_at_once_in_either_mode() {
+    let at = monday();
+    let mut wrong = Vec::new();
+    for shop in [false, true] {
+        for (accept, text) in [
+            ("direct", "對，取消"), ("hold", "好"), ("direct", "取消"), ("direct", "不好意思，幫我取消"), ("direct", "Yes, cancel it"), ("hold", "Cancel, please"), ("direct", "はい、キャンセルでお願いします"), ("direct", "キャンセルしてください"),
+            ("direct", "네, 취소해 주세요"), ("direct", "취소할게요"), ("direct", "Sí, cancélela"), ("direct", "Cancele la cita, por favor"), ("direct", "Oui, annulez"), ("direct", "Annulez-le, s'il vous plaît"),
+            ("direct", "Ja, bitte absagen"), ("direct", "Bitte stornieren"), ("direct", "Sim, pode cancelar"), ("direct", "Cancela, por favor"), ("direct", "Vâng, hủy đi ạ"), ("direct", "نعم، ألغِ الموعد"), ("direct", "Да, отмените"),
+        ] {
+            let w = world("rw").await;
+            let s = calls_again(&w, shop, accept, &at).await;
+            assert_eq!(cancels(&s, false).await["status"], "confirm_first");
+            says(&s, text);
+            let v = cancels(&s, true).await;
+            if v["status"] != "cancelled" || !w.events().is_empty() {
+                wrong.push(format!("shop={shop} {accept} {text}: {}", v["status"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not cancelled: {wrong:#?}");
+}
+
+/// The AI asked by itself: a name is no yes to that either.
+#[tokio::test]
+async fn a_question_of_the_ais_own_takes_a_yes_too() {
+    let at = monday();
+    for (text, off) in [("我叫陳小美", false), ("好，取消", true)] {
+        let w = world("rw").await;
+        let s = calls_again(&w, false, "direct", &at).await;
+        says(&s, "我要取消預約");
+        says(&s, text);
+        let v = cancels(&s, true).await;
+        assert_eq!((v["status"].as_str(), w.events().is_empty()), (Some(if off { "cancelled" } else { "confirm_first" }), off), "{text}: {v}");
+    }
+}
+
+/// Asked again twice and still no clear yes: it stands and is the owner's to
+/// clear up, also when the summary takes it for a wish to cancel. A plain yes
+/// after that still counts.
+#[tokio::test]
+async fn a_cancel_is_not_asked_about_for_ever() {
+    let at = monday();
+    for later in [false, true] {
+        let w = world("rw").await;
+        let s = calls_again(&w, true, "direct", &at).await;
+        assert_eq!(cancels(&s, false).await["status"], "confirm_first");
+        for status in ["confirm_first", "confirm_first", "not_done"] {
+            says(&s, "我叫陳小美");
+            // Sent twice for one answer: that is no second one.
+            for _ in 0..2 {
+                let v = cancels(&s, true).await;
+                assert_eq!((v["status"].as_str(), w.events()), (Some(status), vec![at.clone()]), "{v}");
+            }
+        }
+        says(&s, "嗯");
+        let talk = s.book.book().talk;
+        s.book.note_talk(talk);
+        assert_eq!(s.book.open_matter(Reminder::Pause), None);
+        if later {
+            says(&s, "好，取消");
+            assert_eq!(cancels(&s, true).await["status"], "cancelled");
+            continue;
+        }
+        assert!(s.book.check_wish("").await.unwrap().cancel.is_empty(), "nothing the summary could settle");
+        assert!(w.prior_outcome(&s.book).await.todo.unwrap().contains("對方要求取消，但沒有執行"));
+        assert_eq!(w.events(), vec![at.clone()]);
+    }
+}
+
+/// The question about a new time names each date once at most: the new one in
+/// full, the one they have only when it has not come up.
+#[tokio::test]
+async fn a_move_is_asked_about_in_one_short_question() {
+    let (old, new) = (monday(), monday().replace("T10", "T13"));
+    for accept in ["direct", "hold"] {
+        let w = world("rw").await;
+        let s = calls_again(&w, false, accept, &old).await;
+        let to = |yes: bool| json!({ "action": "reschedule", "new_start": new, "confirmed_by_caller": yes });
+        let v = s.run_tool(&call_of(MANAGE, to(false))).await;
+        let tell = v["tell_caller"].as_str().unwrap();
+        let times = |start: &str| tell.matches(&say_stamp(start, Lang::ZhTw)).count();
+        assert_eq!((&v["ask_first"], times(&new)), (&json!(true), 1), "{accept}: the new time in full: {tell}");
+        assert!(tell.contains("only if it has not come up") && tell.contains("in full, once") && !tell.contains("Say both"), "{accept}: {tell}");
+        says(&s, "好");
+        let v = s.run_tool(&call_of(MANAGE, to(true))).await;
+        let tell = v["tell_caller"].as_str().unwrap();
+        assert_eq!(v["status"], if accept == "direct" { "moved" } else { "pending_owner_confirmation" });
+        assert!(tell.contains("without the dates") && v.get("ask_first").is_none(), "{accept}: they have just agreed to it: {tell}");
+    }
+}
+
 /// Of several times told, the one they name is taken, without a word for yes; a
 /// bare yes is about none of them.
 #[tokio::test]

@@ -7794,7 +7794,7 @@ fn cancel_call(id: &str, yes: bool) -> Step {
     Step::Send(tool_call(id, crate::appointments::MANAGE, json!({ "action": "cancel", "date": &crate::appointments::calendar_calls::on(2, 10)[..10], "time": "10:00", "name": "Alex", "confirmed_by_caller": yes })))
 }
 
-/// Up to the caller's answer: they want it cancelled and are asked back.
+/// Up to the caller's yes: they want it cancelled and are asked back.
 fn asked_to_cancel() -> Vec<Step> {
     let mut s = opened();
     s.extend([
@@ -7804,6 +7804,7 @@ fn asked_to_cancel() -> Vec<Step> {
         Step::Send(model_audio(400)),
         Step::Send(turn_complete()),
         Step::Await("realtimeInput.activityEnd", 2),
+        heard_yes(),
     ]);
     s
 }
@@ -7876,7 +7877,7 @@ async fn replay_change_counts_a_yes_to_the_ais_own_question() {
             Step::Send(json!({ "serverContent": { "inputTranscription": { "text": "I'd like to cancel my appointment, it's Alex." } } })),
         ]);
         if asked {
-            s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 2)]);
+            s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 2), heard_yes()]);
         }
         s.extend([cancel_call("m1", true), Step::Await("toolResponse", 1), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
         let fake = Fake::start(vec![s]).await;

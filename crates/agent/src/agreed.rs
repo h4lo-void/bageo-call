@@ -601,6 +601,226 @@ pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime]) -
     })
 }
 
+// ----- a yes to cancelling
+
+/// Words that ask for a cancellation, in scripts with spaces. Forms that tell of
+/// one ("cancelled", "cancellation") are not among them.
+const CANCEL: &[&str] = &[
+    "cancel", "canceling", "cancelling", "cancelar", "cancelarla", "cancelarlo", "cancela", "cancele", "cancelen", "cancelo", "cancelamos", "cancelemos", "cancélala", "cancélalo", "cancélela", "cancélelo", "anular", "anularla", "anularlo",
+    "anula", "anule", "anúlala", "anúlalo", "anúlela", "anúlelo", "annuler", "annulez", "annule", "annulons", "absagen", "abzusagen", "absage", "stornieren", "storniere", "storno", "canceln", "desmarcar", "desmarca", "desmarque", "desmarco",
+    // it, nl, pl, ru, uk
+    "annullare", "annulla", "annulli", "annullala", "annullalo", "disdire", "disdici", "disdica", "cancellare", "cancella", "cancelli", "annuleren", "annuleer", "odwołać", "odwołaj", "odwołuję", "anulować", "anuluj",
+    "отменить", "отмените", "отмени", "отменяйте", "отменяй", "отменяем", "отменяю", "отменим", "отмена", "отмену", "скасувати", "скасуйте",
+    // vi (see `CANCEL_VI`), id, tr, ar beside `booking::arabic_cancel`, hi
+    "hủy", "batalkan", "batal", "dibatalkan", "membatalkan", "iptal", "تلغي", "تلغيه", "تلغيها", "تلغوا", "نلغي", "نلغيه", "نلغيها", "रद्द",
+];
+const CANCEL_GLUED: &[&str] = &["取消", "キャンセル", "取り消し", "取り消す", "取り消して", "取消し", "取りやめ", "取り止め", "ยกเลิก", "cancel"];
+
+/// What the Korean 취소 ends in when it asks for one.
+const CANCEL_KO: &[&str] = &[
+    "", "요", "해", "해요", "해줘", "해줘요", "해주세요", "해주십시오", "해주실래요", "해주시겠어요", "할게", "할게요", "할께요", "할래", "할래요", "하겠습니다", "합니다", "하고", "하고싶어요", "하고싶습니다", "하려고", "하려고요", "하려고합니다",
+    "해야", "해야해요", "해야돼요", "해야겠어요", "하죠", "하자", "로", "를", "는", "부탁드려요", "부탁드립니다", "부탁해요", "시켜", "시켜줘", "시켜주세요", "맞아요", "예요", "이에요", "입니다",
+];
+
+/// Vietnamese words that lose their meaning with their accents: as they fold, and
+/// the only spelling that is not a no, a "wait" or somebody's name. "Đừng"
+/// (don't) folds to the same as "đúng" (right), "hủy" (cancel) to the name Huy.
+const VI_FOLDS: &[(&str, &[&str])] = &[("dung", &["đúng"]), ("cho", &["cho"]), ("doi", &["đổi", "đôi", "đời"])];
+const CANCEL_VI: &[&str] = &["hủy", "huỷ"];
+
+/// What goes with it and adds nothing, beside [`LIGHT`] and the words for yes.
+const CANCEL_LIGHT: &[&str] = &[
+    "my", "our", "want", "need", "like", "have", "must", "let", "let's", "i'd", "you'll", "i've", "we'd", "we'll", "go", "ahead", "appointment", "booking", "reservation", "visit", "slot", "now", "again", "sorry", "afraid", "off", "kindly", "mind",
+    "altogether", "completely",
+    "quiero", "quisiera", "querría", "necesito", "tengo", "deseo", "cita", "reserva", "turno", "ahora", "mismo", "puede", "puedes", "podría", "podrías", "les", "perdón", "disculpe", "disculpa", "siento", "lamento", "mejor", "así",
+    "veux", "voudrais", "voudrait", "souhaite", "souhaiterais", "aimerais", "dois", "faut", "rendez-vous", "rdv", "réservation", "pouvez", "pourriez", "peux", "svp", "désolé", "désolée", "bien", "sûr", "ma", "mon", "notre",
+    "möchte", "will", "wollen", "wollte", "würde", "muss", "müssen", "mein", "meinen", "meine", "reservierung", "buchung", "sie", "ihn", "es", "können", "könnten", "kannst", "könntest", "du", "entschuldigung", "leider", "tut", "leid", "lieber",
+    "quero", "queria", "gostaria", "preciso", "tenho", "desejo", "consulta", "agendamento", "marcação", "horário", "pode", "poderia", "podia", "você", "meu", "minha", "nosso", "nossa", "desculpe", "desculpa", "vou", "vamos", "eu", "lá",
+    // ko
+    "예약", "예약을", "예약은", "예약도", "그거", "그것", "그걸", "그냥", "꼭", "제", "내", "싶어요", "싶습니다", "싶은데요", "싶은데", "줘", "줘요", "주십시오", "주시겠어요", "주실래요", "주실", "수", "있나요", "있을까요", "해주시겠어요", "부탁", "부탁드려요",
+    "부탁드립니다", "죄송합니다", "죄송해요", "죄송하지만", "죄송한데", "미안해요", "하고", "해야", "돼요", "합니다", "할래요", "그렇게", "지금", "전부", "바로", "맞아요", "좋아요",
+    // it, nl, pl, ru, uk
+    "vorrei", "voglio", "devo", "appuntamento", "prenotazione", "favore", "può", "potrebbe", "wil", "ik", "mijn", "de", "het", "afspraak", "alstublieft", "alsjeblieft", "kunt", "u", "proszę", "chcę", "wizytę", "wizyta", "to",
+    "пожалуйста", "запись", "записи", "встречу", "бронь", "прием", "хочу", "хотел", "хотела", "хотели", "бы", "нужно", "надо", "давайте", "давай", "можно", "можете", "могли", "вы", "мне", "мою", "эту", "это", "ее", "его", "я", "прошу", "просто",
+    "все", "спасибо", "извините", "простите", "тогда", "лучше", "ну", "точно", "будь", "ласка", "запис", "так",
+    // vi, id, tr
+    "dạ", "ạ", "ừ", "lịch", "hẹn", "cuộc", "buổi", "giúp", "giùm", "dùm", "hộ", "cho", "em", "anh", "chị", "cô", "chú", "bác", "con", "cháu", "nhé", "nha", "đi", "luôn", "rồi", "đó", "này", "muốn", "cần", "xin", "làm", "ơn", "cảm", "nhờ",
+    "bạn", "tôi", "mình", "với", "ơi", "đặt", "chỗ", "phải", "là", "thì", "saja", "aja", "tolong", "janji", "janjinya", "ya", "mau", "ingin", "mohon", "itu", "edin", "et", "edelim", "ediyorum", "etmek", "istiyorum", "lütfen", "olsun",
+    "randevu", "randevumu", "randevuyu",
+    // ar, hi
+    "من", "فضلك", "لو", "سمحت", "سمحتي", "رجاء", "أرجوك", "الموعد", "موعدي", "موعد", "الحجز", "حجزي", "أريد", "أبغى", "ابي", "بدي", "عايز", "عايزة", "عاوز", "أيوه", "شكرا", "هذا", "ذلك", "هو", "خلاص", "يا", "أن", "ممكن", "يمكنك", "كر", "कर",
+    "दीजिए", "दो", "दें", "करें", "करना", "है", "चाहता", "चाहती", "हूँ", "हूं", "मैं", "कृपया", "अपॉइंटमेंट", "बुकिंग",
+];
+const CANCEL_LIGHT_GLUED: &[&str] = &[
+    "想要", "想", "要", "幫我", "幫忙", "幫", "給我", "請你", "請您", "請", "麻煩你", "麻煩您", "麻煩", "你們", "你", "您", "直接", "先", "全部", "預約", "這筆", "那筆", "這一筆", "那一筆", "這一個", "那一個", "這場", "那場", "這一場", "那一場", "這次", "那次", "訂位",
+    "約", "掉", "一下", "把", "它", "將", "確認", "行", "必須", "需要", "決定", "還是", "原本", "原來", "說", "謝謝", "感謝", "多謝", "辛苦了", "再見", "拜拜", "掰掰", "不好意思", "對不起", "抱歉", "能否", "能", "嗎", "呢", "啦",
+    "してください", "して下さい", "してほしい", "して欲しい", "しておいて", "しといて", "してもらえ", "していただけ", "して頂け", "もらえ", "いただけ", "頂け", "くれ", "ますか", "ませんか", "ないでしょうか", "ますでしょうか", "ください", "下さい", "して", "したい", "する",
+    "させていただきます", "させていただき", "させて", "いただきます", "いただき", "お願いできますか", "んですけど", "んですが", "のですが", "んです", "すみません", "すいません", "申し訳ありません", "申し訳ございません", "ありがとう", "一旦", "とりあえず", "やっぱり", "やはり",
+    "今回", "もう", "けど",
+    "ได้", "เลย", "ครับ", "ค่ะ", "คะ", "นะ", "นัด", "ช่วย", "ให้", "หน่อย", "ขอ", "ด้วย", "ต้องการ", "อยาก", "การจอง", "จอง", "ใช่", "ตกลง", "โอเค", "ผม", "ฉัน", "ดิฉัน",
+];
+
+/// Asked as a question, still the wish: "could you cancel it?" "Does that cost
+/// anything?" is not.
+const REQUESTS: &[&str] = &[
+    "can you", "could you", "would you", "will you", "please", "puede", "puedes", "podría", "podrías", "por favor", "pouvez-vous", "pourriez-vous", "vous pouvez", "vous pourriez", "tu peux", "s'il vous plaît", "können sie", "könnten sie", "kannst du",
+    "könntest du", "bitte", "pode", "poderia", "podia", "можете", "могли бы", "пожалуйста", "ممكن", "يمكنك", "من فضلك",
+];
+const REQUESTS_GLUED: &[&str] = &["幫我", "幫忙", "麻煩", "請你", "請您", "もらえ", "いただけ", "頂け", "くれ", "ください", "下さい", "お願いでき", "주시겠", "주실래", "주실수", "줄래"];
+
+/// What has a no in it and is none, beside [`YES_WITH_NO`].
+const CANCEL_NO_NO_GLUED: &[&str] = &[
+    "不好意思", "對不起", "對不住", "不客氣", "不用客氣", "不用謝", "不要緊", "不錯", "沒關係", "沒什麼問題", "沒啥問題", "無問題", "唔好意思", "唔該", "唔緊要", "すみません", "すいません", "申し訳ありません", "申し訳ございません", "申し訳ない", "構いません", "かまいません", "間違いございません",
+    "もらえませんか", "もらえないでしょうか", "いただけませんか", "いただけないでしょうか", "頂けませんか", "頂けないでしょうか", "くれませんか", "문제없",
+];
+
+/// Any no. One of these beside a word for cancelling is never a yes: taken for one,
+/// "don't cancel it" costs an appointment.
+const CANCEL_NO: &[&str] = &[
+    "no", "nope", "nah", "not", "never", "cannot", "can't", "won't", "don't", "dont", "didn't", "doesn't", "isn't", "wouldn't", "shouldn't", "couldn't", "haven't", "nothing", "none", "neither", "without", "stop", "avoid", "rather than", "instead of", "if", "unless",
+    "nunca", "jamás", "tampoco", "nada", "ninguna", "ninguno", "nenhum", "nenhuma", "rien", "aucun", "aucune", "sin", "en vez", "en lugar", "non", "pas", "jamais", "ne", "n", "sans", "au lieu", "nein", "nee", "nö", "nicht", "nichts", "nie", "niemals", "kein", "keine", "keinen", "keinesfalls", "ohne", "statt", "wenn", "falls",
+    "não", "nem", "sem", "em vez", "안", "못", "아뇨", "아냐", "niet", "geen", "nechci", "нет", "не", "ни", "нельзя", "никогда", "ні", "όχι", "δεν", "μην", "μη", "לא", "אל", "בלי", "không", "chưa", "chẳng", "chả", "khỏi", "tidak", "nggak",
+    "enggak", "gak", "tak usah", "tak perlu", "tak jadi", "bukan", "belum", "jangan", "hindi", "huwag", "wag", "hayır", "değil", "etme", "etmeyin", "etmeyelim", "istemiyorum", "yok", "olmaz", "لا", "ولا", "مش", "موش", "مو", "ليس", "ما", "لم", "لن", "بدون", "بلا", "بلاش", "كلا",
+    "नहीं", "नही", "मत", "ना", "न",
+];
+const CANCEL_NO_GLUED: &[&str] = &[
+    "不", "沒", "別", "勿", "甭", "冇", "唔", "未", "毋", "莫", "無", "免", "算了", "いや", "いえ", "ううん", "ない", "ません", "なく", "せず", "さず", "だめ", "ダメ", "なし", "キャンセルをやめ", "キャンセルはやめ", "キャンセルやめ", "はいいです", "はいいよ", "はいいや", "はいいわ",
+    "は大丈夫", "は結構", "やっぱりいい", "もういい", "違", "ちがい", "ちがう", "아니", "하지마", "하지말", "지마", "지말", "지않", "말고", "말아", "안해", "안할", "안합", "안하", "취소안", "취소못", "필요없", "싫", "ไม่", "อย่า", "تلغيش", "تلغوش", "لاتلغ", "ماتلغ",
+];
+
+/// They want to have it after all, mean another one, or are not done yet.
+const NOT_OFF: &[&str] = &[
+    // They keep it. Some of it is a yes to a time.
+    "keep", "leave it", "leave that", "leave as", "as it is", "as planned", "stay", "stays", "stand", "stands", "still on", "still want", "still coming", "i'll be there", "be there", "i'll come", "we'll come", "i will come", "i'm coming", "we're coming",
+    "i can make it", "see you then", "see you there", "i'll take it", "i'll take that", "book it", "book that", "book me in", "count me in", "free", "available",
+    "déjala", "déjalo", "déjela", "déjelo", "dejarla", "dejarlo", "dejar", "mantener", "mantenerla", "mantenga", "mantén", "mantenla", "conservar", "se queda", "quede", "voy a ir", "iré", "asistiré", "ahí estaré", "allí estaré", "libre", "disponible",
+    "laissez", "laisse", "laisser", "gardez", "garde", "garder", "maintenir", "maintenez", "conserver", "je viens", "je viendrai", "je serai là", "dispo",
+    "stehen", "lassen", "lass", "behalten", "behalte", "bleibt", "bleiben", "ich komme", "wir kommen", "bin dabei", "frei", "deixa", "deixe", "deixar", "manter", "mantém", "mantenha", "conservar", "vou sim", "vou comparecer", "vou aparecer", "estarei", "livre",
+    "disponível", "pode marcar", "pode agendar", "posso", "lascia", "lasciala", "tenere", "mantenere", "vengo", "оставьте", "оставь", "оставим", "оставить", "сохраните", "приду", "придем", "приедем", "буду", "giữ", "để nguyên", "vẫn đến", "vẫn đi",
+    "sẽ đến", "tetap", "biarkan", "kalsın", "geleceğim", "اتركه", "اتركها", "خليه", "خليها", "أبق", "أبقي", "أبقه", "احتفظ", "سأحضر", "سآتي", "không sao", "tidak apa-apa",
+    // Another one.
+    "wrong", "mistake", "the other", "other one", "another one", "different one", "other appointment", "other booking", "second one", "la otra", "el otro", "otra cita", "otra reserva", "equivocado", "equivocada", "l'autre", "un autre", "autre rendez-vous", "erreur",
+    "andere", "anderen", "anderer", "anderes", "falsch", "falsche", "falschen", "a outra", "o outro", "outra consulta", "outra reserva", "errado", "errada", "другой", "другую", "другое", "другая", "ошиблись", "khác", "nhầm", "الآخر", "الثاني", "غلط",
+    // Wait.
+    "wait", "hold on", "hang on", "hold off", "one moment", "one second", "one sec", "just a moment", "just a minute", "just a second", "just a sec", "give me a", "espera", "espere", "espérate", "un momento", "un segundo", "un minuto", "un instante",
+    "attendez", "attends", "un instant", "un moment", "une seconde", "une minute", "warte", "warten", "moment", "augenblick", "sekunde", "um momento", "um minuto", "um segundo", "um instante", "peraí", "calma", "aspetta", "aspetti", "un attimo", "wacht",
+    "poczekaj", "chwila", "chwileczkę", "подожди", "подождите", "погоди", "погодите", "минуту", "минутку", "секунду", "khoan", "tunggu", "sebentar", "bekle", "bekleyin", "bir dakika", "انتظر", "انتظري", "لحظة", "دقيقة", "ثانية", "استنى", "रुको", "रुकिए",
+];
+const NOT_OFF_GLUED: &[&str] = &[
+    "留著", "留住", "保留", "維持", "照舊", "照常", "照原", "照約", "放著", "會去", "會到", "會過去", "去得了", "能去", "要去", "有空", "得閒", "就約", "就訂", "就定", "到時見", "到時候見", "そのまま", "残し", "維持", "キープ", "伺い", "伺う", "行きます", "行く", "行けます", "いけます",
+    "参ります", "予定通り", "予定どおり", "空いて", "都合いい", "都合がいい", "그대로", "유지", "놔두", "놔둬", "두세요", "둘게", "남겨", "갈게", "갈수", "가겠", "갑니다", "เก็บไว้", "เหมือนเดิม", "จะไป",
+    "另一", "另外一", "另外那", "另外的", "其他", "其它", "第二", "第三", "換一", "搞錯", "弄錯", "講錯", "錯了", "別の", "他の", "ほかの", "もう一つ", "もう一件", "다른", "틀렸", "틀려", "잘못",
+    "等一下", "等等", "等下", "稍等", "先等", "慢著", "且慢", "等我", "一會", "待って", "待った", "お待ち", "少々", "잠깐", "잠시", "기다려", "เดี๋ยว", "รอก่อน", "รอสักครู่",
+];
+
+/// By itself it may as well mean "no thanks".
+const EITHER_WAY_GLUED: &[&str] = &["大丈夫", "いい", "結構", "괜찮"];
+
+struct CancelWords {
+    said: std::collections::HashSet<String>,
+    said_glued: Vec<String>,
+    known: std::collections::HashSet<String>,
+    known_glued: Vec<String>,
+    requests: Lists,
+    no_no: Lists,
+    no: Lists,
+    not_off: Lists,
+    either_way: Vec<String>,
+}
+
+static CANCEL_WORDS: LazyLock<CancelWords> = LazyLock::new(|| {
+    let answers: Vec<&str> = ANSWERS.iter().flat_map(|(_, list)| list.iter().copied()).collect();
+    CancelWords {
+        said: words(&[CANCEL]),
+        said_glued: glued(CANCEL_GLUED),
+        known: words(&[CANCEL_LIGHT, LIGHT, LEAD, YES_LIGHT, YES_FIRST, YES_SHORT]),
+        known_glued: glued(&[CANCEL_GLUED, CANCEL_LIGHT_GLUED, FILLERS, PARTICLES, &answers].concat()),
+        requests: Lists::of(REQUESTS, REQUESTS_GLUED),
+        no_no: Lists::of(NO_NO, CANCEL_NO_NO_GLUED),
+        no: Lists::of(CANCEL_NO, CANCEL_NO_GLUED),
+        not_off: Lists::of(NOT_OFF, NOT_OFF_GLUED),
+        either_way: glued(EITHER_WAY_GLUED),
+    }
+});
+
+impl Clause {
+    /// It asks to cancel, and there is nothing in it that is not known: "cancel
+    /// my appointment, please", not "the cancellation fee".
+    fn cancels(&self) -> bool {
+        let w = &*CANCEL_WORDS;
+        let thai = self.compact.chars().any(|c| matches!(c as u32, 0x0E00..=0x0E7F)).then(|| [self.compact.clone()]);
+        if let Some(pieces) = self.pieces.as_deref().or(thai.as_ref().map(|t| &t[..])) {
+            return pieces.iter().all(|p| all_of(p, &[&w.known_glued])) && w.said_glued.iter().any(|c| pieces.iter().any(|p| p.contains(c.as_str())));
+        }
+        let list: Vec<&str> = self.spaced.split_whitespace().collect();
+        // "Si cancelo", not "sí, cancelo".
+        if list.len() > 1 && list[0] == "si" && !self.says_si() {
+            return false;
+        }
+        let vi = || self.text.to_lowercase().split_whitespace().any(|t| CANCEL_VI.iter().any(|c| t.trim_matches(|c: char| !c.is_alphanumeric()) == *c));
+        // "Sagen Sie ihn ab".
+        let apart = |t: &str| t == "ab" && list.iter().any(|v| matches!(*v, "sag" | "sage" | "sagen"));
+        let said = |t: &str| {
+            (w.said.contains(t) && (t != "huy" || vi())) || crate::booking::arabic_cancel(t) || t.strip_prefix("취소").is_some_and(|end| CANCEL_KO.contains(&end)) || apart(t)
+        };
+        let known = |t: &str| w.known.contains(t) || (matches!(t, "sag" | "sage" | "sagen") && list.contains(&"ab"));
+        self.tokens.iter().any(|t| said(t)) && self.tokens.iter().all(|t| said(t) || known(t))
+    }
+}
+
+/// Whether one turn of the caller's agrees to cancel the appointment at `at`;
+/// None: it says nothing on it. Unlike a time, which may be refused and agreed to
+/// in one breath, a single no, "wait" or word of another one is enough against it.
+fn agrees_off(turn: &str, at: NaiveDateTime) -> Option<bool> {
+    let w = &*CANCEL_WORDS;
+    let (spaced, compact) = (fold_spaced(turn), fold_compact(turn));
+    if WORDS.later.is_in(&spaced, &compact) || w.not_off.is_in(&spaced, &compact) {
+        return Some(false);
+    }
+    let lower = turn.to_lowercase();
+    let misread = |t: &str| {
+        let folded = fold_compact(t);
+        VI_FOLDS.iter().any(|(fold, spelled)| folded == *fold && !t.is_ascii() && !spelled.contains(&t))
+    };
+    if lower.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation()).any(misread) {
+        return Some(false);
+    }
+    let (spaced, compact) = WORDS.with_no.cut(&spaced, &compact);
+    let (spaced, compact) = w.no_no.cut(&spaced, &compact);
+    if w.no.is_in(&spaced, &compact) || crate::booking::speaks_of_moving(turn) || speaks_of_another(turn, at) {
+        return Some(false);
+    }
+    let mut yes = false;
+    for s in sentences(turn, at) {
+        let cancels = s.clauses.iter().any(Clause::cancels);
+        if s.asks {
+            if cancels && w.requests.is_in(&fold_spaced(s.text), &fold_compact(s.text)) {
+                yes = true;
+            } else if crate::booking::wants_cancel(s.text) {
+                return Some(false);
+            }
+            continue;
+        }
+        for c in &s.clauses {
+            if c.cancels() {
+                yes = true;
+            } else if c.is_but() {
+                return Some(false);
+            } else if begins(&c.compact, &w.either_way).is_none() {
+                yes |= c.says_yes();
+            }
+        }
+    }
+    yes.then_some(true)
+}
+
+/// The caller agreed to cancel the appointment at `at` that they have. `turns`:
+/// what they said since they were asked, the first first; the latest turn that
+/// says anything on it decides. To ask for it again ("cancel it, please") is a yes.
+pub fn agrees_to_cancel(turns: &[&str], at: NaiveDateTime) -> bool {
+    turns.iter().rev().find_map(|turn| agrees_off(turn, at)).unwrap_or(false)
+}
+
 /// `said`, all of the caller's words, ends with a goodbye: they were done, not
 /// cut off.
 pub fn took_leave(said: &str) -> bool {
@@ -733,6 +953,58 @@ mod tests {
         assert!(!agrees(&["好", "可以改到十一點嗎？"], at(7, 10), &[], true), "asking for another time takes it back");
         assert!(agrees(&["對", "陳小美"], at(7, 10), &[], true), "a name after it takes nothing back");
         assert!(!agrees(&[], at(7, 10), &[], true));
+    }
+
+    fn off(want: bool, texts: &[&str]) {
+        let wrong: Vec<&&str> = texts.iter().filter(|t| agrees_to_cancel(&[t], at(7, 10)) != want).collect();
+        assert!(wrong.is_empty(), "not {want}: {wrong:#?}");
+    }
+
+    /// Asked whether to cancel: yes, or the wish said again.
+    #[test]
+    fn a_yes_to_cancelling_counts_at_once() {
+        off(true, &[
+            "好", "對", "對，取消", "對對對", "是的，取消", "取消", "取消。", "取消吧", "取消掉", "幫我取消", "麻煩幫我取消", "那就取消好了", "還是取消好了", "我要取消", "對，我要取消禮拜一十點的", "取消那筆預約，謝謝", "不好意思，幫我取消", "對不起，我要取消", "沒錯，取消", "沒問題，取消吧", "可以幫我取消嗎？", "好的，取消，改天再約",
+            "我想取消，我叫陳小美", "嗯，取消", "OK，取消", "幫我 cancel 掉", "係呀，取消", "对，取消吧",
+            "Yes", "Yes, cancel it", "yes cancel it", "Cancel please", "Cancel it, please.", "Please cancel it", "Yes, please cancel my haircut", "I'd like to cancel", "I want to cancel my appointment", "Yeah, go ahead and cancel", "Sure", "That's right, cancel it", "Can you cancel it, please?", "Sorry, yes, cancel it",
+            "Cancel Monday at ten", "No problem, cancel it",
+            "はい", "はい、キャンセルで", "キャンセルしてください", "キャンセルお願いします", "キャンセルでお願いします", "はい、お願いします", "予約をキャンセルしたいです", "キャンセルしたいんですけど", "すみません、キャンセルで", "そうです、取り消してください", "キャンセルしてもらえますか？", "キャンセルしていただけませんか？", "はい、間違いないです",
+            "네", "네, 취소해 주세요", "취소할게요", "취소요", "네 취소 부탁드려요", "예약 취소하고 싶어요", "죄송하지만 취소할게요", "취소해 주시겠어요?", "안녕하세요, 네, 취소해 주세요",
+            "Sí", "Sí, cancélela", "Cancele la cita, por favor", "Quiero cancelar", "Cancelar, por favor", "Sí, por favor", "¿Puede cancelarla?", "Perdón, sí, cancélala",
+            "Oui", "Oui, annulez", "Annulez-le, s'il vous plaît", "Je voudrais annuler", "Oui, je veux annuler le rendez-vous", "C'est ça, annulez", "Vous pouvez l'annuler, s'il vous plaît ?", "Désolé, oui, annulez",
+            "Ja", "Ja, absagen", "Bitte absagen", "Ja, bitte stornieren", "Ich möchte den Termin absagen", "Sagen Sie ihn bitte ab", "Genau, absagen bitte", "Können Sie den Termin bitte absagen?",
+            "Sim", "Sim, pode cancelar", "Cancela, por favor", "Quero cancelar", "Pode cancelar, por favor", "Isso, cancela", "Você pode cancelar?", "Desculpa, sim, cancela",
+            "Vâng", "Đúng rồi, hủy đi", "Hủy giúp em nhé", "Dạ vâng, huỷ lịch hẹn ạ", "نعم", "نعم، ألغِ الموعد", "أريد إلغاء الموعد من فضلك", "Да", "Да, отмените", "Отмените, пожалуйста", "Я хочу отменить запись",
+            "Sì, annulla", "Evet, iptal edin", "Iya, batalkan saja", "Tak, proszę odwołać", "ยกเลิกเลยครับ",
+        ]);
+    }
+
+    /// Anything else, and above all a no with the word in it, is asked about again.
+    #[test]
+    fn what_is_no_yes_to_cancelling_is_none() {
+        off(false, &[
+            "我叫陳小美", "等一下", "好，等一下", "不是那一筆", "對，但不是那一筆", "不要取消", "不要", "別取消", "先不要取消", "好，不要取消", "對，不用取消了", "沒有要取消", "我沒有說要取消", "對，不是要取消", "嗯", "喂", "取消要錢嗎？", "取消的話會怎樣", "你們取消費用多少", "要取消嗎？", "好，留著吧", "我那天會去",
+            "對，我有空", "為什麼要取消", "誰說要取消的", "好像要取消", "取消另一筆", "好，取消禮拜二的", "好，改到禮拜二", "對，我要改時間", "我想一下", "我不去了，取消", "唔好取消", "冇話要取消", "好，還是保留好了", "0900 000 123", "请不要取消",
+            "It's Alex Lee", "Wait", "Okay, hold on", "Not that one", "Yes, the other one", "Don't cancel it", "Don't cancel", "Yes, but don't cancel it", "Please do not cancel", "No, cancel nothing", "Yes, I'll be there", "Yes, keep it", "Okay, leave it", "What's the cancellation fee?", "The cancellation fee",
+            "I never said cancel", "Yes, cancel nothing", "I don't want to cancel", "Why cancel", "Who said to cancel", "Yes, hold off on cancelling", "Can I cancel later?", "Cancel?", "Yes, move it to Tuesday", "Let me check", "Mm-hmm", "Yes, I'm free then",
+            "田中です", "ちょっと待ってください", "キャンセルしないで", "キャンセルしないでください", "はい、キャンセルしないでください", "キャンセルはしません", "キャンセルじゃないです", "キャンセルはいいです", "はい、キャンセルせずにお願いします", "大丈夫です", "いいです", "違います", "はい、そのままで", "はい、行きます", "キャンセルですか？",
+            "別の予約です", "キャンセル料はかかりますか", "ちょっと考えます",
+            "김민수입니다", "잠깐만요", "취소하지 마세요", "네, 취소하지 마세요", "취소 안 해요", "취소 말고 변경이요", "아니요, 취소요", "그거 아니에요", "네, 그대로 두세요", "네, 갈게요", "괜찮아요", "취소하면 돈 내나요?", "취소 수수료가 있어요",
+            "Soy Juan Pérez", "Un momento", "Sí, espere", "No es esa", "No la cancele", "No cancelar", "Sí, no la cancele", "Sí, déjela", "Sí, ahí estaré", "¿Cobran por cancelar?", "La otra", "Sí, pero la otra cita", "Si cancelo me cobran",
+            "C'est Claire Martin", "Attendez", "Oui, un instant", "Pas celui-là", "N'annulez pas", "Ne pas annuler", "Oui, ne l'annulez pas", "Oui, gardez-le", "Oui, je viendrai", "L'autre rendez-vous", "Ça coûte combien d'annuler ?",
+            "Hier ist Max Mustermann", "Moment", "Ja, Moment", "Nicht den", "Nicht absagen", "Bitte nicht absagen", "Ja, nicht absagen", "Ja, ich komme", "Ja, lassen Sie ihn stehen", "Den anderen", "Kostet das Absagen etwas?", "Sagen Sie ihn nicht ab",
+            "Aqui é a Ana Souza", "Espere", "Sim, um momento", "Não é essa", "Não cancele", "Sim, não cancele", "Sim, pode deixar", "Sim, mantenha", "A outra consulta", "Cancelar tem custo?",
+            "Em là Huy", "Huy ạ", "Chờ chút", "Vâng, đợi em", "Đừng hủy", "Đừng", "Vâng, đừng hủy", "Không hủy", "Không phải lịch đó", "Vâng, giữ nguyên nhé", "Hủy có mất phí không?",
+            "أنا أحمد", "لحظة", "لا تلغي الموعد", "نعم، لا تلغي", "مش هذا", "نعم، اتركه", "هل الإلغاء مجاني؟", "Меня зовут Анна", "Подождите", "Не отменяйте", "Да, не отменяйте", "Не эту", "Да, оставьте", "Отмена платная?",
+            "Sì, non annullare", "Evet, iptal etmeyin", "Iya, jangan dibatalkan", "Nie odwołuj", "อย่ายกเลิก", "", "...",
+        ]);
+    }
+
+    #[test]
+    fn the_last_word_on_cancelling_counts() {
+        let agreed = |turns: &[&str]| agrees_to_cancel(turns, at(7, 10));
+        assert!(agreed(&["我叫陳小美", "對，取消"]) && agreed(&["不要取消", "好啦，取消"]) && agreed(&["Yes, cancel it", "It's Alex Lee"]));
+        assert!(!agreed(&["好", "等一下，先不要取消"]) && !agreed(&["Yes", "Wait, don't cancel"]) && !agreed(&["不是那一筆", "我叫陳小美"]) && !agreed(&[]));
     }
 
     #[test]
