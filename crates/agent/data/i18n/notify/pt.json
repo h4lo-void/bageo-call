@@ -29,6 +29,7 @@
     "n_test_body": "As notificações estão prontas.",
     "n_repeat_title": "Chamadas repetidas do mesmo número",
     "n_repeat_body": "{number} ligou mais {count} vezes em 1 minuto. Aviso combinado.",
+    "n_interrupted": "Uma chamada foi interrompida",
     "s_caller": "Quem",
     "s_matter": "Assunto",
     "s_reply": "A IA disse",

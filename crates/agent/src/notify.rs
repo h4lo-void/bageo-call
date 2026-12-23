@@ -1894,6 +1894,32 @@ fn ring_message(event: &str, title: &str, caller_id: &str, serial: &str) -> Mess
         )
 }
 
+/// The program stopped in the middle of a call: number, phone and when it
+/// came. Returns false only when channels are set and none took it, so it can
+/// be tried again.
+pub async fn notify_interrupted_call(http: &Client, settings: &Settings, call: &crate::calls::CallRecord) -> bool {
+    if !notify_configured(settings) {
+        return true;
+    }
+    let p = locale::notify_words();
+    let caller = display_or_hidden(&call.caller_id);
+    let device = device_label(&call.serial);
+    let when = chrono::DateTime::parse_from_rfc3339(&call.started_at)
+        .map(|t| locale::date_time(locale::notify_lang(), &t.with_timezone(&Local).naive_local()))
+        .unwrap_or_default();
+    let msg = Card::new(&p.n_interrupted)
+        .code(&p.n_number, &caller)
+        .row(&p.n_phone, &device)
+        .row(&p.n_time, &when)
+        .tail(&call_detail_line(settings, &call.id))
+        .message(
+            "interrupted",
+            format!("{} {caller}", p.n_interrupted),
+            json!({ "caller_id": call.caller_id.trim(), "device": device, "time": when }),
+        );
+    deliver(http, settings, &msg).await
+}
+
 /// How long one number's call notifications are counted together.
 const REPEAT_WINDOW: Duration = Duration::from_secs(60);
 /// Notifications of one kind for one number allowed per [`REPEAT_WINDOW`].

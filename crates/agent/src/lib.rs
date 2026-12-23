@@ -710,6 +710,20 @@ impl CallReattachRegistry {
         entry.parked.take()
     }
 
+    /// Every call held, parked or on a connection: for a program that is stopping.
+    async fn drain(&self) -> Vec<ActiveCall> {
+        let entries: Vec<ReattachEntry> = self.entries.lock().await.drain().map(|(_, e)| e).collect();
+        let mut calls = Vec::new();
+        for entry in entries {
+            if let Some(call) = entry.parked {
+                calls.push(call);
+            } else if let Some(slot) = entry.live_slot {
+                calls.extend(slot.lock().await.take());
+            }
+        }
+        calls
+    }
+
     async fn forget(&self, serial: &str, caller: &str, call_id: &str) {
         let key = Self::key(serial, caller);
         let mut entries = self.entries.lock().await;
@@ -1262,6 +1276,7 @@ pub async fn cli_main() -> Result<()> {
 
     let auto = settings.host_auto;
     let calls_at_exit = calls_state.clone();
+    let at_stop = state.clone();
     // Every mode is behind the password check for other devices (lan::guard).
     let app = build_app(state, calls_state, remote, auto);
     // Automatic: every address.
@@ -1282,6 +1297,19 @@ pub async fn cli_main() -> Result<()> {
     } else {
         info!("web console: http://{}:{}/", if listen.ip().is_unspecified() { "localhost".to_string() } else { listen.ip().to_string() }, listen.port());
     }
+    // Only now that this is the one copy running (the port is ours).
+    recover_interrupted_calls(&at_stop);
+    tokio::spawn(async move {
+        stop_signal().await;
+        info!("stopping: keeping the calls going on");
+        // Kept alive until the exit: a call dropped here would take its spool with it.
+        let keep = keep_calls_for_restart(&at_stop);
+        tokio::pin!(keep);
+        if tokio::time::timeout(STOP_WAIT, &mut keep).await.is_err() {
+            warn!("stopping without all calls kept: it took too long");
+        }
+        std::process::exit(0);
+    });
     // Bageo closing for its own update: every way in (the console, port 80,
     // the phones' Wi-Fi entry) keeps listening until the moment Bageo ends
     // (update_program::gone), so that a call that begins meanwhile reaches
@@ -1300,6 +1328,92 @@ pub async fn cli_main() -> Result<()> {
     // Bageo ends for its update: the program exits next (above).
     std::future::pending::<()>().await;
     Ok(())
+}
+
+/// How long stopping waits for the calls going on to be written to disk.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How often the words of a call going on are kept on disk.
+const TRANSCRIPT_SAVE_EVERY: Duration = Duration::from_secs(5);
+/// Waits before each try to tell the owner of an interrupted call (the network
+/// may not be up yet right after the machine started).
+const INTERRUPT_NOTICE_TRIES: [u64; 4] = [0, 30, 120, 600];
+
+/// Ends when the program is asked to stop: SIGTERM or Ctrl+C; on Windows also
+/// the console closing and the computer shutting down.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows;
+        let (Ok(mut c), Ok(mut brk), Ok(mut close), Ok(mut down)) =
+            (windows::ctrl_c(), windows::ctrl_break(), windows::ctrl_close(), windows::ctrl_shutdown())
+        else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = c.recv() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+            _ = down.recv() => {}
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::future::pending::<()>().await
+}
+
+/// The program is stopping: every call going on goes to disk, for
+/// [`recover_interrupted_calls`] at the next start.
+async fn keep_calls_for_restart(state: &AppState) {
+    for call in state.call_reattach.drain().await {
+        state.calls.keep_for_restart(call).await;
+    }
+}
+
+/// The calls the last run was stopped in the middle of: their recordings are
+/// sealed, and the owner is told of each once, with a summary of what was said.
+/// In the background.
+fn recover_interrupted_calls(state: &AppState) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        for call in state.calls.interrupted().await {
+            let mut words = state.calls.recover_recording(&call.id).await;
+            // Read again: it has its recording now.
+            let Some(call) = state.calls.get(&call.id).await else {
+                continue;
+            };
+            if call.events.iter().any(|e| e == calls::INTERRUPT_TOLD_EVENT) {
+                continue;
+            }
+            if let Some(words) = words.take().filter(|w| !w.trim().is_empty()) {
+                let mut heard = call.clone();
+                // The words are kept, so they reached the caller.
+                heard.tts_bytes = heard.tts_bytes.max(1);
+                let words = Arc::new(std::sync::Mutex::new(words));
+                spawn_ai_talk_tg_summary(&state, &heard, words, None, call_snap::for_this_call());
+            }
+            let state = state.clone();
+            tokio::spawn(async move {
+                for wait in INTERRUPT_NOTICE_TRIES {
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                    let settings = state.settings_store.snapshot().effective(&state.settings);
+                    if notify::notify_interrupted_call(&state.http, &settings, &call).await {
+                        state.calls.mark_interrupt_told(&call.id).await;
+                        break;
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Initialize shared Bageo stores, assets, background workers, and HTTP/WS state.
@@ -1404,6 +1518,16 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
         settings.calls_record,
         settings.calls_record_tts,
     );
+    {
+        let calls = calls.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(TRANSCRIPT_SAVE_EVERY);
+            loop {
+                tick.tick().await;
+                calls.save_transcripts().await;
+            }
+        });
+    }
     let task_store = TaskStore::new(PathBuf::from(&settings.calls_data_dir).join("tasks"));
     // The key phones use over Wi-Fi, kept next to the call records (phone_wifi).
     phone_wifi::init(std::path::Path::new(&settings.calls_data_dir));
@@ -9443,7 +9567,8 @@ fn ai_talk_tg_summary_now(
             );
         }
         // The web record (summary + full dialogue) is kept even with notifications off.
-        let notify_on = notify_configured(&eff);
+        // An interrupted call has its own notice; the summary is only kept.
+        let notify_on = notify_configured(&eff) && !call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
 
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
@@ -16745,6 +16870,74 @@ mod call_flow_b_tests {
         start_voicemail_intro(&sink, &state, &serial, &phase, &busy, &slot);
         assert_eq!(*phase.lock().unwrap(), IvrPhase::VoicemailIntro);
         assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_millis(50)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod interrupted_call_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    /// A webhook that keeps every message it gets.
+    async fn webhook() -> (String, Arc<StdMutex<Vec<String>>>) {
+        let got: Arc<StdMutex<Vec<String>>> = Default::default();
+        let kept = got.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |body: String| {
+                kept.lock().unwrap().push(body);
+                async {}
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (url, got)
+    }
+
+    /// Until the index on disk has all `told` marks.
+    async fn settle(dir: &std::path::Path, told: usize) {
+        for _ in 0..1000 {
+            let index = std::fs::read_to_string(dir.join("index.json")).unwrap_or_default();
+            if index.matches(calls::INTERRUPT_TOLD_EVENT).count() == told {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("interrupted calls not dealt with");
+    }
+
+    /// Two phones on a call at the stop, one number hidden: one notice each,
+    /// once, however often it starts again; none for a call over a day old.
+    #[tokio::test]
+    async fn each_interrupted_call_is_told_once() {
+        let (url, got) = webhook().await;
+        let (mut state, root) = crate::health_access_tests::make_test_app_state("interrupted");
+        state.settings.notify_webhook_url = url;
+        let dir = root.join("calls");
+        for (serial, caller) in [("pixel-1", "+15555550100"), ("pixel-2", "")] {
+            let slot: ActiveCallSlot = Default::default();
+            assert_eq!(ensure_active_call(&state, &slot, serial, caller, 16_000, "active").await, EnsureCall::Started);
+        }
+        let mut old = state.calls.start("pixel-3", "+15555550199", 16_000, "active").await.unwrap();
+        old.started_at = "2020-01-01T00:00:00Z".into();
+        keep_calls_for_restart(&state).await;
+        state.calls.keep_for_restart(old).await;
+
+        state.calls = CallStore::new(dir.clone(), true, false);
+        recover_interrupted_calls(&state);
+        settle(&dir, 3).await;
+        let sent = got.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent.iter().any(|m| m.contains("+15555550100")));
+        assert!(sent.iter().any(|m| m.contains(&locale::notify_words().n_hidden)));
+        assert!(sent.iter().all(|m| m.contains("interrupted") && !m.contains("+15555550199")));
+
+        state.calls = CallStore::new(dir, true, false);
+        recover_interrupted_calls(&state);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(got.lock().unwrap().len(), 2, "once");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
