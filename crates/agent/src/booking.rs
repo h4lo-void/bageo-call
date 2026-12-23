@@ -11,7 +11,8 @@ use crate::settings_store::RuntimeSettings;
 
 /// Kept between now and a booking while `appointment_min_notice_minutes` is 0.
 pub const DEFAULT_NOTICE_MINUTES: u32 = 30;
-/// Holds and upcoming bookings one caller number may have at a time.
+/// Holds, upcoming bookings and requests that wait for the owner one caller
+/// number may have at a time.
 pub const MAX_PER_NUMBER: usize = 3;
 /// Times offered at once.
 pub const MAX_OPTIONS: usize = 3;
@@ -557,28 +558,30 @@ impl Holds {
         self.0.iter().find(|h| h.tag == tag).map(|h| h.number.clone())
     }
 
-    /// Whether `number` already has [`MAX_PER_NUMBER`] holds and upcoming
-    /// bookings; `booked`: (tag, number, time) of the bookings. A tag counts
-    /// once, the ones in `except` not at all.
+    /// The tags of what `number` has to come: its holds and what is its of
+    /// `others`, (tag, number, time) of the bookings and of the requests that
+    /// wait for the owner without a hold. None of those in `except`.
+    pub fn tags_of(
+        &self,
+        others: &[(String, Option<String>, Span)],
+        number: Option<&str>,
+        except: &[String],
+        now: NaiveDateTime,
+    ) -> BTreeSet<String> {
+        let held = self.active(now, None).filter(|h| h.number.as_deref() == number).map(|h| &h.tag);
+        let other = others.iter().filter(|(_, n, span)| n.as_deref() == number && span.end > now).map(|(tag, ..)| tag);
+        held.chain(other).filter(|tag| !except.contains(tag)).cloned().collect()
+    }
+
+    /// Whether `number` already has [`MAX_PER_NUMBER`] of them ([`Self::tags_of`]).
     pub fn at_limit(
         &self,
-        booked: &[(String, Option<String>, Span)],
+        others: &[(String, Option<String>, Span)],
         number: Option<&str>,
         except: &[String],
         now: NaiveDateTime,
     ) -> bool {
-        let mut tags: BTreeSet<&str> = self
-            .active(now, None)
-            .filter(|h| h.number.as_deref() == number && !except.contains(&h.tag))
-            .map(|h| h.tag.as_str())
-            .collect();
-        tags.extend(
-            booked
-                .iter()
-                .filter(|(tag, n, span)| n.as_deref() == number && span.end > now && !except.contains(tag))
-                .map(|(tag, _, _)| tag.as_str()),
-        );
-        tags.len() >= MAX_PER_NUMBER
+        self.tags_of(others, number, except, now).len() >= MAX_PER_NUMBER
     }
 }
 

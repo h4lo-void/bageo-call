@@ -130,7 +130,9 @@ class CalendarOpsTest {
         ).items!!.single()
         // With the zone on the record, and without one (an older record).
         assertEquals("same", state("Asia/Taipei").state)
-        assertEquals("same", state("").state)
+        val older = state("")
+        assertEquals(listOf("same", "2030-01-08T10:00", "Asia/Taipei"), listOf(older.state, older.start, older.zone))
+        assertEquals(8 * 3600, older.utcOffset)
         // The owner moves it: seen, and said in the zone it was agreed in.
         val id = event.removePrefix("dev:").toLong()
         val e = store.events.getValue(id)
@@ -138,6 +140,14 @@ class CalendarOpsTest {
         val moved = state("Asia/Taipei")
         assertEquals(listOf("moved", "2030-01-08T11:00", "Asia/Taipei"), listOf(moved.state, moved.start, moved.zone))
         assertEquals(8 * 3600, moved.utcOffset)
+        store.events[id] = e
+        // Moved without a zone, as an older record is: both times are of the event's zone.
+        val shifted = travelled.run(
+            CalRequest.Move("m1", "tag-1", event, "2030-01-08T10:00", "2030-01-08T11:00", "2030-01-08T13:00", "2030-01-08T14:00", 0, false),
+        )
+        assertNull(shifted.error)
+        assertEquals(8 * 3600, shifted.utcOffset)
+        assertEquals(ms("2030-01-08T13:00", ZoneId.of("Asia/Taipei")), store.events.getValue(id).startMs)
         store.events[id] = e
         assertNull(travelled.run(CalRequest.Cancel("c1", "tag-1", event, "2030-01-08T10:00", "2030-01-08T11:00")).error)
     }

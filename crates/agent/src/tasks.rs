@@ -215,7 +215,7 @@ impl TaskStore {
     }
 
     /// Remove task metadata older than the call retention window, keeping any
-    /// unfinished tasks or appointments whose scheduled date has not yet aged out.
+    /// appointments whose scheduled date has not yet aged out, answered or not.
     pub async fn purge_expired(&self, retention_days: u32) {
         let days = i64::from(retention_days.clamp(1, 3650));
         let cutoff = Utc::now() - Duration::days(days);
@@ -262,15 +262,13 @@ impl TaskStore {
         retention_days: i64,
     ) -> bool {
         if let Some(appt) = task.appointment.as_ref() {
-            if appt.status == crate::appointments::PENDING {
-                return true;
-            }
             let start = chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M")
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M:%S"));
-            if let Ok(dt) = start {
-                if dt + Duration::days(retention_days) > local_now {
-                    return true;
-                }
+            match start {
+                Ok(dt) if appt.here(dt) + Duration::days(retention_days) > local_now => return true,
+                // One that waits for the owner goes once its time is that long past.
+                Err(_) if appt.status == crate::appointments::PENDING => return true,
+                _ => {}
             }
         }
         let stamp = if task.updated_at.trim().is_empty() {
@@ -724,7 +722,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn purge_expired_keeps_pending_and_future_appointments() {
+    async fn purge_expired_goes_by_the_time_of_an_appointment_answered_or_not() {
         let root = temp_tasks_root();
         let store = TaskStore::new(root.clone());
         let old_ts = (Utc::now() - Duration::days(20)).to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -746,7 +744,15 @@ mod tests {
             ..Default::default()
         });
         let pending_id = pending_appt.id.clone();
+        let mut pending_future = pending_appt.clone();
+        pending_future.id = "pending-future".to_string();
+        pending_future.appointment.as_mut().unwrap().start = future_start.clone();
+        let mut pending_unread = pending_appt.clone();
+        pending_unread.id = "pending-unread".to_string();
+        pending_unread.appointment.as_mut().unwrap().start = "next week".to_string();
         store.create(pending_appt).await.unwrap();
+        store.create(pending_future).await.unwrap();
+        store.create(pending_unread).await.unwrap();
 
         let mut future_confirmed = draft_from_voicemail("c2", "s1", "0900000002", "", ReplyMethod::Phone, None, false);
         future_confirmed.created_at = old_ts.clone();
@@ -776,7 +782,9 @@ mod tests {
 
         store.purge_expired(15).await;
 
-        assert!(store.get(&pending_id).await.is_some(), "pending appointment must not be purged");
+        assert!(store.get(&pending_id).await.is_none(), "a pending one goes once its time is long past");
+        assert!(store.get("pending-future").await.is_some(), "a pending one to come must not be purged");
+        assert!(store.get("pending-unread").await.is_some(), "nor one whose time cannot be read");
         assert!(store.get(&future_id).await.is_some(), "future confirmed appointment must not be purged");
         assert!(store.get(&ignored_id).await.is_none(), "old declined appointment should be purged");
         let _ = fs::remove_dir_all(root);

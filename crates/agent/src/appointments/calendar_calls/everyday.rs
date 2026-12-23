@@ -196,7 +196,8 @@ async fn dinner() {
     assert_eq!(end.starts(), vec![at]);
 }
 
-/// Told when grandma's birthday dinner is: a message, nothing to accept.
+/// Told when grandma's birthday dinner is: a message, nothing to accept. Where
+/// the AI took it down for the owner all the same it stays, theirs to dismiss.
 #[tokio::test]
 async fn grandma() {
     let at = next(Weekday::Sun, 18);
@@ -214,14 +215,14 @@ async fn grandma() {
         for looked in [false, true] {
             let mut c = Talked::new(&everyday("hold")).await;
             c.says(line);
-            // A model that takes the date for an appointment changes nothing.
             if looked {
                 c.sets(&at, json!({ "confirmed_by_caller": true, "title": "Dinner" })).await;
                 c.says(line);
             }
             let end = c.ends(Some(tells(&at))).await;
             c.nothing_is_set(name);
-            assert!(end.left.is_empty() && end.todo.is_empty(), "{name} {looked}: {:?}", end.left);
+            let left = if looked { vec![at.clone()] } else { vec![] };
+            assert_eq!((end.starts(), end.todo.is_empty()), (left, !looked), "{name} {looked}: {:?}", end.left);
         }
     }
 }

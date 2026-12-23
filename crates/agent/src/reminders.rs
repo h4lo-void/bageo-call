@@ -215,8 +215,15 @@ impl Next {
 /// Send what is due `now`; `tz`: the phone's time zone.
 async fn pass<Z: TimeZone>(owner: &Owner<'_>, http: &Client, tz: &Z, now: DateTime<Utc>, since: DateTime<Utc>) -> Next {
     let mut next = Next::default();
-    let tasks = owner.store.list(0).await;
+    let mut tasks = owner.store.list(0).await;
     let local_now = now.with_timezone(tz).naive_local();
+    // An older record does not say its zone: its event does, before anything is
+    // reckoned by it.
+    let to_come = |a: &Appointment| local_of(&a.start).is_some_and(|s| s + chrono::Duration::hours(appointments::ZONES_APART) > local_now);
+    if tasks.iter().filter_map(|t| t.appointment.as_ref()).any(|a| a.stands() && a.zone_unknown() && to_come(a)) {
+        owner.follow_calendar().await;
+        tasks = owner.store.list(0).await;
+    }
     for task in &tasks {
         let Some(a) = task.appointment.as_ref() else { continue };
         // The program stopped mid-send: whether it went is not known, and it is
@@ -606,6 +613,34 @@ mod tests {
         c.w.store.create(task).await.unwrap();
         let next = c.run("2030-03-08T08:30").await;
         assert_eq!(next.look, Some(at("2030-03-08T09:00")));
+        c.run("2030-03-08T09:00").await;
+        assert_eq!(c.texts().len(), 1);
+    }
+
+    /// The same for a record from before zones were kept: its event has it.
+    #[tokio::test]
+    async fn an_older_record_goes_by_the_zone_of_its_event() {
+        let c = case().await;
+        let mut task = crate::tasks::draft_from_voicemail("call", PHONE, MOBILE, "", Default::default(), None, false);
+        task.id = "older".into();
+        task.appointment = Some(Appointment {
+            start: "2030-03-09T10:00".into(),
+            end: "2030-03-09T11:00".into(),
+            status: BOOKED.into(),
+            sim_country: Some("tw".into()),
+            tag: "older".into(),
+            event_id: "dev:1".into(),
+            ..Default::default()
+        });
+        {
+            let mut cal = c.w.cal.lock().unwrap();
+            cal.events.push(("older".into(), 1, "2030-03-09T10:00".into(), "2030-03-09T11:00".into()));
+            cal.zone = Some(("Asia/Tokyo".into(), 9 * 3600));
+        }
+        c.w.store.merge(vec![task]).await.unwrap();
+        let next = c.run("2030-03-08T08:30").await;
+        assert_eq!(next.look, Some(at("2030-03-08T09:00")));
+        assert_eq!((c.appt("older").await.zone.as_str(), c.appt("older").await.utc_offset), ("Asia/Tokyo", Some(9 * 3600)));
         c.run("2030-03-08T09:00").await;
         assert_eq!(c.texts().len(), 1);
     }
