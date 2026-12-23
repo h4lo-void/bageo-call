@@ -317,6 +317,8 @@ Twelve routes match "Backup & restore" in the console. Files stay on your comput
 
 With no console password set, a download is possible only on the computer running Bageo.
 
+On Windows, a network path in `backup_dir` (such as `\\nas\backups`) can be set only on the computer running Bageo. From another device it gets 400 `backup_dir_network`. Sending back the path already saved is fine.
+
 Errands in a backup leave out the details given only for that errand (address, birthday, ID number); a restore cannot bring them back.
 
 ## Local data

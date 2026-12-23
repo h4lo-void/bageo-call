@@ -1205,6 +1205,7 @@
     "bk_tg_commands_off": "已关掉 Telegram 的「允许在这个聊天室下指令」：备份来源的设备可能还在用同一个机器人。要在这台手机下指令，请到「通知渠道」重新打开。",
     "bk_done_apply": "已还原，原来的设置另存成 {name}。",
     "bk_done_restart": "请重新打开 Bageo 以应用全部设置。",
+    "err_backup_dir_network": "网络文件夹只能在运行 Bageo 的电脑上设置。",
     "err_backup_dir_unwritable": "文件夹无法写入，请改填完整路径。",
     "bk_err_busy": "正在备份或还原，请稍后再试。",
     "bk_err_disk_full": "磁盘空间不足，请腾出空间。",

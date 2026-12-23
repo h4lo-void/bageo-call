@@ -3009,6 +3009,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "err_backup_dir_network": {
+    "where": "an error the console shows. English: Network folders can only be set on the computer running Bageo.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "err_backup_dir_unwritable": {
     "where": "an error the console shows. English: Can't write there. Enter another full path.",
     "who": "the owner",

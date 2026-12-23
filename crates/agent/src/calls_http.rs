@@ -2046,9 +2046,10 @@ async fn settings_put(
             ),
         );
     }
-    // A backup folder this computer cannot write in, or a backup password that
-    // does not work, is not saved.
-    if let Some(refused) = crate::backup::check_settings_patch(&patch, &state.settings_store.snapshot()) {
+    // A backup folder this computer cannot write in, a network one another
+    // device picked, or a backup password that does not work, is not saved.
+    let here = crate::backup::may_set_network_dir(&ext, &headers);
+    if let Some(refused) = crate::backup::check_settings_patch(&patch, &state.settings_store.snapshot(), here) {
         return refused;
     }
     let days_before = state.settings_store.snapshot().retention_days;
@@ -7205,6 +7206,21 @@ pub(crate) mod tests {
         let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
         assert_eq!(got["code"], json!("mcp_token_too_short"));
         assert!(open.settings_store.snapshot().mcp_token.is_empty(), "nothing saved");
+    }
+
+    /// Without a peer address the request is another device's. Elsewhere than
+    /// on Windows `\\host\share` is no full path and never was taken.
+    #[tokio::test]
+    async fn settings_put_refuses_a_network_backup_folder_from_another_device() {
+        let pw = "net-dir-pw-1";
+        let mut state = recent_state("net-dir");
+        state.settings.calls_ui_token = pw.into();
+        let patch = json!({"backup_dir": r"\\192.0.2.10\backups", "owner_name": "Sam Example"});
+        let r = settings_put(State(state.clone()), sms_json_headers(Some(pw)), Query(TokenQuery { token: None }), Extensions::new(), Json(patch)).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(code_of(r).await, if cfg!(windows) { "backup_dir_network" } else { "backup_dir_unwritable" });
+        let rt = state.settings_store.snapshot();
+        assert!(rt.backup_dir.is_empty() && rt.owner_name != "Sam Example", "nothing saved");
     }
 
     /// A local address that takes one HTTP request and answers 200; the task
