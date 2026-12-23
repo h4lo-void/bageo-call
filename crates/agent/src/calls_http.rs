@@ -4109,13 +4109,15 @@ async fn tasks_list(
         return unauthorized();
     }
     let rt = state.settings_store.snapshot();
-    let tasks: Vec<Value> = state
-        .task_store
-        .list(200)
-        .await
-        .iter()
-        .map(|t| task_json(t, &rt))
-        .collect();
+    let mut tasks = Vec::new();
+    for t in state.task_store.list(200).await {
+        let mut v = task_json(&t, &rt);
+        // An appointment kept after its call was deleted: no page to open.
+        if t.appointment.is_some() && state.store.get(&t.call_id).await.is_none() {
+            v["call_gone"] = json!(true);
+        }
+        tasks.push(v);
+    }
     Json(json!({"ok": true, "tasks": tasks})).into_response()
 }
 
@@ -4364,7 +4366,13 @@ async fn bookings_list(State(state): State<CallsState>, headers: HeaderMap, Quer
         return unauthorized();
     }
     let rt = state.settings_store.snapshot();
-    Json(appointment_owner(&state, &rt, "").bookings().await).into_response()
+    let mut list = appointment_owner(&state, &rt, "").bookings().await;
+    for b in list["bookings"].as_array_mut().into_iter().flatten() {
+        if state.store.get(b["call_id"].as_str().unwrap_or_default()).await.is_none() {
+            b["call_id"] = json!("");
+        }
+    }
+    Json(list).into_response()
 }
 
 /// The days off as the bookings page shows them; `pending`: appointments still
@@ -7274,6 +7282,37 @@ pub(crate) mod tests {
         let r6 = finished("0900000666").await;
         let r = call_delete(State(state.clone()), sms_headers(None), q(), Extensions::new(), Path(r6.id.clone())).await;
         assert_eq!(r.status(), StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_appointment_outlives_its_call_and_points_at_none() {
+        let root = std::env::temp_dir().join(format!("bageo-calldel-appt-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let mut c = state.store.start("pixel-test-1", "0900000111", 16000, "active").await.unwrap();
+        c.write_uplink(&vec![11u8; 3200]);
+        let call = state.store.finalize(c, "ended").await;
+        let mut task = crate::tasks::draft_from_voicemail(&call.id, "pixel-test-1", "0900000111", "", crate::tasks::ReplyMethod::None, None, false);
+        task.intent = crate::tasks::TaskIntent::Appointment;
+        task.appointment = Some(crate::appointments::Appointment {
+            start: crate::appointments::calendar_calls::on(2, 10),
+            status: crate::appointments::PENDING.into(),
+            ..Default::default()
+        });
+        let id = state.task_store.create(task).await.unwrap().id;
+        let q = || Query(TokenQuery { token: None });
+        let shown = |state: CallsState| async move {
+            let tasks = recent_json(tasks_list(State(state.clone()), sms_headers(None), Query(TokenQuery { token: None })).await).await;
+            let bookings = recent_json(bookings_list(State(state), sms_headers(None), Query(TokenQuery { token: None })).await).await;
+            (tasks["tasks"][0]["call_gone"].clone(), bookings["bookings"][0]["call_id"].clone())
+        };
+        assert_eq!(shown(state.clone()).await, (Value::Null, json!(call.id)));
+
+        let r = call_delete(State(state.clone()), sms_headers(None), q(), Extensions::new(), Path(call.id.clone())).await;
+        assert_eq!(recent_json(r).await["tasks_deleted"], 0);
+        assert!(state.task_store.get(&id).await.is_some());
+        assert_eq!(shown(state.clone()).await, (json!(true), json!("")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

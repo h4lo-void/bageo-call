@@ -261,17 +261,8 @@ impl TaskStore {
         local_now: chrono::NaiveDateTime,
         retention_days: i64,
     ) -> bool {
-        if let Some(appt) = task.appointment.as_ref() {
-            if appt.status == crate::appointments::PENDING {
-                return true;
-            }
-            let start = chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M")
-                .or_else(|_| chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M:%S"));
-            if let Ok(dt) = start {
-                if dt + Duration::days(retention_days) > local_now {
-                    return true;
-                }
-            }
+        if task.appointment.as_ref().is_some_and(|a| Self::still_wanted(a, local_now, retention_days)) {
+            return true;
         }
         let stamp = if task.updated_at.trim().is_empty() {
             &task.created_at
@@ -283,8 +274,21 @@ impl TaskStore {
             .unwrap_or(false)
     }
 
+    /// An appointment that waits for the owner, or whose time is not `grace_days`
+    /// past yet: it outlives its call.
+    fn still_wanted(appt: &crate::appointments::Appointment, local_now: chrono::NaiveDateTime, grace_days: i64) -> bool {
+        if appt.status == crate::appointments::PENDING {
+            return true;
+        }
+        chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M")
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M:%S"))
+            .is_ok_and(|start| start + Duration::days(grace_days) > local_now)
+    }
+
     /// Delete every task belonging to any of `call_ids` (used when call history
-    /// is deleted from the console). Returns the number of removed tasks.
+    /// is deleted from the console). An appointment to come or waiting for the
+    /// owner stays, without what was said on the call. Returns the number of
+    /// removed tasks.
     pub async fn delete_by_call_ids(
         &self,
         call_ids: &std::collections::HashSet<String>,
@@ -292,19 +296,30 @@ impl TaskStore {
         if call_ids.is_empty() {
             return 0;
         }
+        let local_now = chrono::Local::now().naive_local();
         let mut removed = Vec::new();
         {
             let mut idx = self.index.lock().await;
-            idx.tasks.retain(|task| {
-                if call_ids.contains(&task.call_id) {
-                    self.desk.forget(task);
-                    removed.push(task.id.clone());
-                    false
-                } else {
-                    true
+            let mut stripped = false;
+            idx.tasks.retain_mut(|task| {
+                if !call_ids.contains(&task.call_id) {
+                    return true;
                 }
+                if task.appointment.as_ref().is_some_and(|a| Self::still_wanted(a, local_now, 0)) {
+                    task.summary.clear();
+                    task.transcript.clear();
+                    task.voicemail_path = None;
+                    stripped = true;
+                    if let Err(e) = save_task_file(&self.root, task) {
+                        warn!("task save after call delete failed: {e:#}");
+                    }
+                    return true;
+                }
+                self.desk.forget(task);
+                removed.push(task.id.clone());
+                false
             });
-            if !removed.is_empty() {
+            if stripped || !removed.is_empty() {
                 if let Err(e) = save_index(&self.root, &idx) {
                     warn!("task index save after call delete failed: {e:#}");
                 }
@@ -779,6 +794,43 @@ mod tests {
         assert!(store.get(&pending_id).await.is_some(), "pending appointment must not be purged");
         assert!(store.get(&future_id).await.is_some(), "future confirmed appointment must not be purged");
         assert!(store.get(&ignored_id).await.is_none(), "old declined appointment should be purged");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_call_keeps_the_appointments_to_come_without_what_was_said() {
+        let root = temp_tasks_root();
+        let store = TaskStore::new(root.clone());
+        let at = |days: i64| (chrono::Local::now().naive_local() + Duration::days(days)).format("%Y-%m-%dT%H:%M").to_string();
+        let mut ids = Vec::new();
+        for (n, appt) in [
+            Some((crate::appointments::PENDING, at(-20))),
+            Some((crate::appointments::CONFIRMED, at(3))),
+            Some((crate::appointments::CONFIRMED, at(-1))),
+            None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut t = draft_from_voicemail("c-del", "s1", "0900000001", "2026-08-01/c-del_vm.wav", ReplyMethod::Phone, None, false);
+            t.summary = format!("summary {n}");
+            t.transcript = format!("transcript {n}");
+            t.appointment = appt.map(|(status, start)| crate::appointments::Appointment { start, status: status.into(), ..Default::default() });
+            ids.push(store.create(t).await.unwrap().id);
+        }
+
+        let removed = store.delete_by_call_ids(&std::collections::HashSet::from(["c-del".to_string()])).await;
+
+        assert_eq!(removed, 2, "a past appointment and a message go");
+        let again = TaskStore::new(root.clone());
+        for s in [&store, &again] {
+            for id in &ids[..2] {
+                let t = s.get(id).await.expect("an appointment to come stays");
+                assert_eq!((t.summary.as_str(), t.transcript.as_str(), t.voicemail_path), ("", "", None));
+                assert_eq!(t.call_id, "c-del");
+            }
+            assert!(s.get(&ids[2]).await.is_none() && s.get(&ids[3]).await.is_none());
+        }
         let _ = fs::remove_dir_all(root);
     }
 
