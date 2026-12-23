@@ -447,6 +447,49 @@ async fn a_move_out_of_the_hours_waits_for_the_owner() {
     assert!(left.len() == 1 && left[0].start == evening && left[0].change_from == mon && left[0].hold_until.is_empty(), "{left:?}");
 }
 
+/// The caller was told that the owner gets to hear of a time out of the hours. A
+/// summary that reads the call wrong, at once or later, does not take that back;
+/// the caller's own no does.
+#[tokio::test]
+async fn what_was_passed_on_is_not_lost_to_a_wrong_summary() {
+    let (sat, sun) = (next(Weekday::Sat, 10), next(Weekday::Sun, 18));
+    let no = json!({ "wants": "no", "about": "asks" });
+    for later in [false, true] {
+        for (last, wish, want) in [
+            ("好，謝謝，掰掰。", no.clone(), vec![&sat]),
+            ("好，謝謝，掰掰。", asks(&sun), vec![&sat, &sun]),
+            ("好，謝謝，掰掰。", asks_which(&[&sat, &sun]), vec![&sat, &sun]),
+            ("好，謝謝，掰掰。", tells(&sat), vec![&sat]),
+            ("算了，禮拜六不要了，謝謝，掰掰。", no.clone(), vec![]),
+        ] {
+            let name = format!("later={later} {last} {wish}");
+            let mut c = Talked::new(&everyday("hold")).await;
+            c.says("禮拜六早上十點可以載我去醫院嗎？");
+            left_to_the_owner(&name, &c.checks(json!({ "start": sat })).await);
+            c.says("對，禮拜六十點。");
+            assert_eq!(c.sets(&sat, json!({ "confirmed_by_caller": true, "title": "Hospital" })).await["status"], "pending_owner_confirmation");
+            c.says(last);
+            let mut left: Vec<String> = c.ends((!later).then(|| wish.clone())).await.starts();
+            if later {
+                let check = c.s.book.check_wish("").await.unwrap();
+                c.w.tasks_of(&c.s, CALLER).await;
+                let (rt, calls) = (everyday("hold"), c.w.calls());
+                let call = calls.get(&c.w.store.list(0).await[0].call_id).await.unwrap();
+                let link = CalendarLink { phone: c.w.reg.calendar_capability(PHONE).await, port: c.w.reg.clone(), store: c.w.store.clone(), calls: c.w.calls(), http: Client::new() };
+                let (_, wish) = crate::summary::split_wish(&format!("note\nBOOKING_CHECK {wish}"));
+                for _ in 0..2 {
+                    c.w.owner(&rt, &calls).settle_wish(&Client::new(), &link, &call, "", wish.as_ref().unwrap(), &check).await;
+                }
+                left = c.w.store.list(0).await.into_iter().filter_map(|t| t.appointment).filter(|a| a.status == PENDING).map(|a| a.start).collect();
+            }
+            left.sort();
+            let mut want: Vec<String> = want.into_iter().cloned().collect();
+            want.sort();
+            assert_eq!(left, want, "{name}");
+        }
+    }
+}
+
 /// The summary came later (its quota had run out): the same on the tasks.
 #[tokio::test]
 async fn a_late_summary_settles_an_everyday_call_the_same_way() {

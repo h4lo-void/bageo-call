@@ -228,6 +228,65 @@ async fn a_cancel_is_not_asked_about_for_ever() {
     }
 }
 
+/// Where the talk stands, and the caller's words as they come in at that point.
+fn at_point(s: &ApptSession, ai: u64, ai_at_caller: u64, caller: u64, words: &str) {
+    let talk = Talk { ai, ai_at_caller, caller, lang: None };
+    s.book.note_talk(talk);
+    if !words.is_empty() {
+        s.book.heard(words, &talk);
+    }
+}
+
+/// The words of an answer come in once the caller has begun with the next one: they
+/// are no yes to what was asked in between. Asked again, a yes counts.
+#[tokio::test]
+async fn a_yes_that_comes_in_late_is_no_answer_to_the_next_question() {
+    let at = monday();
+    for cancel in [false, true] {
+        let w = world("rw").await;
+        let s = if cancel { calls_again(&w, false, "direct", &at).await } else { w.call("direct").await };
+        // "Shall I look for a time?" The caller says "好"; nothing of it is in yet.
+        at_point(&s, 4, 4, 1, "");
+        at_point(&s, 4, 4, 1, "");
+        let first = if cancel { cancels(&s, false).await } else { propose(&s, &at, json!({})).await };
+        assert!(first["ask_first"] == true || first["status"] == "confirm_first", "{first}");
+        at_point(&s, 9, 4, 1, "");
+        // They answer the question about the time with their name.
+        at_point(&s, 9, 9, 2, "");
+        at_point(&s, 9, 9, 2, "好");
+        at_point(&s, 9, 9, 2, "好 我叫陳小美");
+        let v = if cancel { cancels(&s, true).await } else { propose(&s, &at, YES()).await };
+        assert!(v["ask_first"] == true || v["status"] == "confirm_first", "cancel={cancel}: {v}");
+        assert_eq!(w.events().len(), usize::from(cancel));
+        at_point(&s, 14, 14, 3, "好");
+        let v = if cancel { cancels(&s, true).await } else { propose(&s, &at, YES()).await };
+        assert_eq!(v["status"], if cancel { "cancelled" } else { "booked" }, "{v}");
+    }
+}
+
+/// A yes said while the AI speaks, too soft to count as a turn: asked once more at
+/// most, never over and over.
+#[tokio::test]
+async fn a_yes_over_the_ais_voice_is_not_asked_for_again_and_again() {
+    let at = monday();
+    for cancel in [false, true] {
+        let w = world("rw").await;
+        let s = if cancel { calls_again(&w, false, "direct", &at).await } else { w.call("direct").await };
+        at_point(&s, 4, 4, 1, "不好意思，我想問禮拜一十點");
+        if cancel { cancels(&s, false).await } else { propose(&s, &at, json!({})).await };
+        let mut asked = 0;
+        for (ai, words) in [(9, "不好意思，我想問禮拜一十點 好"), (14, "不好意思，我想問禮拜一十點 好 好"), (19, "不好意思，我想問禮拜一十點 好 好 好")] {
+            at_point(&s, ai, 4, 1, words);
+            let v = if cancel { cancels(&s, true).await } else { propose(&s, &at, YES()).await };
+            if v["status"] == "booked" || v["status"] == "cancelled" {
+                break;
+            }
+            asked += 1;
+        }
+        assert!(asked <= 1, "cancel={cancel}: asked again {asked} times");
+    }
+}
+
 /// "Don't cancel it, just move it": it is moved, and a cancellation the model asks
 /// for all the same is not made.
 #[tokio::test]

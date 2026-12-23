@@ -6014,10 +6014,11 @@ const boErrText = (code) => code === "network" ? t("err_network") : code === "no
 // Why a booking is not in the calendar (`write_error`).
 const boWriteWhy = (code) => boErrText(["no_permission", "read_only", "no_calendar", "offline"].includes(code) ? code : ["timeout", "locked"].includes(code) ? "offline" : "calendar_error");
 const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] === "function" ? window.BageoAndroid : null);
-// Cancelled for time off and the caller not reached: it must not sit folded away.
+// Cancelled for time off and the caller not reached: it must not sit folded away, nor once the time off
+// is over or ended (`off_untold`; without it, as an older agent says it, only while that lasts).
 const boOffDay = (b) => String(b.start || "").slice(0, 10);
-const boOffFailed = (b) => b.state === "cancelled" && !!(b.can && b.can.notify) && !!(boNotice(b.notice) || {}).bad
-  && ((boData && boData.closures) || []).some((c) => boOffDay(b) >= c.from && boOffDay(b) <= c.to);
+const boOffFailed = (b) => b.state === "cancelled" && !!(b.can && b.can.notify) && (!!b.off_untold || !!(boNotice(b.notice) || {}).bad
+  && ((boData && boData.closures) || []).some((c) => boOffDay(b) >= c.from && boOffDay(b) <= c.to));
 function boGroup(b) {
   if (BO_WAIT.includes(b.state) || boOffFailed(b)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
@@ -6168,15 +6169,13 @@ function boZone(b) {
   if (!m || typeof b.utc_offset !== "number") return "";
   const at = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - b.utc_offset * 1000);
   if (at.getTimezoneOffset() * -60 === b.utc_offset) return "";
-  const h = b.utc_offset / 3600;
-  // An older WebView may not know the first name, or the zone.
-  for (const timeZone of [b.zone, `Etc/GMT${h > 0 ? "-" : "+"}${Math.abs(h)}`]) for (const timeZoneName of ["shortOffset", "short"]) {
-    try {
-      const part = timeZone && new Intl.DateTimeFormat(loc(), { timeZone, timeZoneName }).formatToParts(at).find((p) => p.type === "timeZoneName");
-      if (part) return part.value;
-    } catch (_) { /* the next one */ }
-  }
-  return "";
+  // An older WebView may know neither the name nor the zone, and has no zone of half an hour by its offset.
+  try {
+    const part = b.zone && new Intl.DateTimeFormat(loc(), { timeZone: b.zone, timeZoneName: "shortOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName");
+    if (part) return part.value;
+  } catch (_) { /* by hand */ }
+  const min = Math.round(Math.abs(b.utc_offset) / 60), rest = min % 60;
+  return "GMT" + (min ? (b.utc_offset < 0 ? "-" : "+") + Math.floor(min / 60) + (rest ? ":" + String(rest).padStart(2, "0") : "") : "");
 }
 const boDaysAway = (d) => Math.round((dayStart(d) - dayStart(new Date())) / 86400000);
 function boDayHead(d) {

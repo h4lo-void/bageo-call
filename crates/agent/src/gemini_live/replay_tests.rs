@@ -7317,6 +7317,7 @@ fn universal_errand_tools_declare_check_proposal() {
 fn asked_back(start: &str) -> Vec<Step> {
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I'd like a haircut.")));
     s.push(Step::Send(tool_call("p1", crate::appointments::PROPOSE, json!({ "start": start, "title": "Haircut", "confirmed_by_caller": false }))));
     s.push(Step::Await("toolResponse", 1));
     s.push(Step::Send(model_audio(400)));
@@ -7398,6 +7399,40 @@ async fn replay_calendar_booked_is_said_or_marked_unheard() {
         assert_eq!(w.cal.lock().unwrap().events.len(), 1);
         assert_eq!(book.outcome().unwrap().unheard, !told, "told={told}");
     }
+}
+
+/// "Yes" to the question before comes in while the AI already asks about the time,
+/// and to that the caller only says a name: nothing is booked.
+#[tokio::test]
+async fn replay_calendar_late_words_are_no_yes_to_the_next_question() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    reset_refused_flags();
+    let w = crate::appointments::calendar_calls::world("rw").await;
+    let mut s = opened();
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(tool_call("p1", crate::appointments::PROPOSE, json!({ "start": start, "title": "Haircut", "confirmed_by_caller": false }))),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(in_text("Yes.")),
+        Step::Send(turn_complete()),
+        Step::Await("realtimeInput.activityEnd", 2),
+        Step::Send(in_text("My name is Alex.")),
+        said_yes(&start),
+        Step::Await("toolResponse", 2),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, _book) = calendar_call(&w).await;
+    answer_after(&call, 800).await;
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+    let (r, force) = call.hang_up().await;
+    report("calendar_late_words", &fake, &r, force);
+    let f = answer_of(&fake, 1);
+    assert_eq!(f["response"]["ask_first"], true, "{f}");
+    assert!(w.cal.lock().unwrap().events.is_empty());
 }
 
 /// The caller speaks up before anything is written: nothing is.
@@ -7494,6 +7529,7 @@ async fn replay_calendar_picked_up_after_midnight_counts_from_the_new_day() {
 fn check_free(start: &str) -> Vec<Step> {
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Is that time free?")));
     s.push(Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": start }))));
     s.push(Step::Await("toolResponse", 1));
     s.push(Step::Send(model_audio(400)));
@@ -7799,6 +7835,7 @@ fn asked_to_cancel() -> Vec<Step> {
     let mut s = opened();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("It's about my appointment.")),
         cancel_call("m1", false),
         Step::Await("toolResponse", 1),
         Step::Send(model_audio(400)),
