@@ -3,6 +3,7 @@
 
 //! Pure sales / scam stall judgment: keyword score and the checks that do not touch I/O.
 
+use super::scam_ask::{asks_like_a_scammer, everyday_word, office_names_one, said_hard};
 use super::{
     caller_lines, merge_dialogue_fragments, BLIND_FIRST_TURNS, BLIND_FIRST_UNITS, STALL_SCORE_THRESHOLD, STALL_STRONG_WEIGHT,
 };
@@ -53,13 +54,17 @@ pub(super) fn stall_keyword_weight(kw: &str) -> u32 {
     crate::scam_db::keyword(kw).map_or(0, |h| h.weight)
 }
 
-/// Enough distinct keywords (at least one a clear sales/scam word), or any
-/// scam-only demand (`hard: true`: OTP, ATM steps, safe account, screen sharing,
-/// marketplace escrow verification).
+/// The keywords ask for a second look: enough of them ([`score_engages`]), or
+/// any scam-only one (`hard: true`: OTP, ATM steps, safe account, screen sharing,
+/// marketplace escrow verification), an everyday word among those
+/// ([`everyday_word`]) included.
 pub(super) fn stall_engages(score: u32, hits: &[String]) -> bool {
-    hits.iter().any(|h| crate::scam_db::is_hard(h))
-        || (score >= STALL_SCORE_THRESHOLD
-            && hits.iter().any(|h| stall_keyword_weight(h) >= STALL_STRONG_WEIGHT))
+    hits.iter().any(|h| crate::scam_db::is_hard(h) || everyday_word(h)) || score_engages(score, hits)
+}
+
+/// Enough distinct keywords, at least one a clear sales/scam word.
+pub(super) fn score_engages(score: u32, hits: &[String]) -> bool {
+    score >= STALL_SCORE_THRESHOLD && hits.iter().any(|h| stall_keyword_weight(h) >= STALL_STRONG_WEIGHT)
 }
 
 /// Caller follows up on the owner's own matter (a complaint, an investigation
@@ -67,7 +72,7 @@ pub(super) fn stall_engages(score: u32, hits: &[String]) -> bool {
 /// sales / scam stalling — e.g. a bank calling back about a report made at a
 /// branch, where 信用卡／轉帳 would otherwise score as a pitch.
 pub(crate) fn looks_like_own_matter(caller_text: &str) -> bool {
-    crate::scam_db::own_matter(caller_text)
+    crate::scam_db::own_matter(caller_text) && !asks_like_a_scammer(caller_text)
 }
 
 /// After the call: the caller was following up on the owner's own matter
@@ -95,10 +100,11 @@ pub(crate) fn dialogue_is_sales_for(dialogue: &str, owner_flagged: bool) -> bool
     }
     let mut hits = Vec::new();
     let score = stall_score_add(&caller, &mut hits);
-    if !stall_engages(score, &hits) {
+    let hard = said_hard(&caller) || office_names_one(&caller);
+    // One everyday word (the ATM, a gift card) alone makes no scam call.
+    if !hard && !score_engages(score, &hits) && !(owner_flagged && stall_engages(score, &hits)) {
         return false;
     }
-    let hard = hits.iter().any(|h| crate::scam_db::is_hard(h));
     everyday_for_keywords(None, &caller, &hits, hard, owner_flagged).is_none()
 }
 
@@ -128,8 +134,11 @@ pub(super) fn everyday_for_keywords(
 /// `transcript`: the session's raw transcript; only the caller's (對方) lines
 /// count, the AI saying "I can't give you a code" does not. Keywords are no
 /// longer scored once stalling started, so this is how words said later count.
+/// Any such word, an everyday one too: whether an urgent call may dial the
+/// owner goes by this, and is better refused than dialed for a scammer.
 pub(crate) fn caller_said_scam_words(transcript: &str) -> bool {
-    crate::scam_db::has_hard_hit(&caller_lines(&merge_dialogue_fragments(transcript)))
+    let caller = caller_lines(&merge_dialogue_fragments(transcript));
+    crate::scam_db::has_hard_hit(&caller) || asks_like_a_scammer(&caller)
 }
 
 /// After the call: the caller's words in `transcript` (the session's raw
@@ -139,7 +148,7 @@ pub(crate) fn caller_said_scam_words(transcript: &str) -> bool {
 /// another number says 「是我」 / "it's me" too.
 pub(crate) fn caller_words_back_a_scam(transcript: &str) -> bool {
     let caller = caller_lines(&merge_dialogue_fragments(transcript));
-    if crate::scam_db::has_hard_hit(&caller) {
+    if crate::scam_db::has_hard_hit(&caller) || asks_like_a_scammer(&caller) {
         return true;
     }
     let mut hits = Vec::new();
@@ -164,7 +173,7 @@ pub(super) fn ordinary_call(
     hard_hit: bool,
     owner_flagged: bool,
 ) -> Option<crate::scenario::Scenario> {
-    if hard_hit || owner_flagged || crate::scam_db::has_hard_hit(caller) {
+    if hard_hit || owner_flagged || said_hard(caller) || office_names_one(caller) {
         return None;
     }
     crate::scenario::ordinary(known, caller)

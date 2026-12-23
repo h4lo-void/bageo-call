@@ -7310,3 +7310,184 @@ fn universal_errand_tools_declare_check_proposal() {
     assert!(fns[0]["description"].as_str().is_some_and(|d| d.contains("only they know")), "{}", fns[0]);
     assert_eq!(fns[1]["behavior"], "BLOCKING");
 }
+
+// ------------------------------------------------------------ everyday words and scam words
+
+fn look(verdict: crate::stall_review::Verdict, confidence: crate::stall_review::Confidence) -> crate::stall_review::Review {
+    crate::stall_review::Review { confidence, ..crate::stall_review::Review::of(verdict) }
+}
+
+/// A stranger's call with stalling on, up to just after their first words
+/// (`line`) came in: the call, and whether it is being stalled.
+async fn stranger_says(fake: &Fake) -> (Call, Arc<AtomicBool>) {
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let engaged = stall.engaged.clone();
+    let call = Call::start(Opts {
+        persona: true,
+        stall: Some(stall),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the caller's turn ends");
+    (call, engaged)
+}
+
+/// Ordinary callers who name the ATM, a code, a voucher, a gift card or the
+/// insurance office: looked at a second time, and not stalled when that look
+/// finds an ordinary call.
+#[tokio::test]
+async fn replay_everyday_words_are_looked_at_before_anyone_is_stalled() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::Normal};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut bad = Vec::new();
+    for line in [
+        "我剛剛用ATM轉帳給你了",
+        "老闆，貨款我等一下去ATM轉給你",
+        "我在你們網站註冊，可是一直收不到驗證碼",
+        "你好我是會計事務所，上個月的傳票我整理好了",
+        "我的信用卡被鎖卡了，可以改用匯款嗎",
+        "請問你們有賣禮品卡嗎",
+        "健保署說我的健保卡可以換新的，請問要帶什麼",
+        "Hi, do you sell gift cards?",
+        "I never got the verification code from your website.",
+        "Can I pay at the ATM and send you the receipt?",
+        "電子マネーは使えますか",
+        "暗証番号を忘れてしまったのですが",
+    ] {
+        reset_refused_flags();
+        let _reviews = ReviewsGuard::set((0..4).map(|_| (Purpose::Keywords, look(Normal, High))).collect());
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.push(Step::Send(in_text(line)));
+        let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let (call, engaged) = stranger_says(&fake).await;
+        let looked = wait_until(|| TEST_REVIEWS.lock().unwrap().len() < 4 || engaged.load(Ordering::Relaxed)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if engaged.load(Ordering::Relaxed) {
+            bad.push(format!("stalled: {line}"));
+        } else if !looked {
+            bad.push(format!("not looked at: {line}"));
+        }
+        let _ = call.hang_up().await;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The same words from someone the look takes for a scammer: stalled on that
+/// one answer, a likely one too.
+#[tokio::test]
+async fn replay_an_everyday_word_and_a_scam_look_stall_the_caller() {
+    use crate::stall_review::{Confidence::Medium, Purpose, Verdict::ScamOrSales};
+    let _one = ONE_AT_A_TIME.lock().await;
+    for line in ["您好，這裡是健保署，您的健保卡要鎖卡了", "Hello, this is about a gift card.", "暗証番号の件でお電話しました"] {
+        reset_refused_flags();
+        let _reviews = ReviewsGuard::set(vec![(Purpose::Keywords, look(ScamOrSales, Medium))]);
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.push(Step::Send(in_text(line)));
+        let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+        let (call, engaged) = stranger_says(&fake).await;
+        assert!(wait_until(|| engaged.load(Ordering::Relaxed)).await, "stalled: {line}");
+        let _ = call.hang_up().await;
+    }
+}
+
+/// A caller asking to have a code read out is stalled at once. The appointment
+/// agreed before that stays. One check that finds an ordinary call does not let
+/// them go, a second one does: the call is an ordinary one again and still has
+/// its appointment.
+#[tokio::test]
+async fn replay_two_sure_checks_let_a_caller_go_with_their_appointment() {
+    use crate::stall_review::{Confidence::High, Purpose, Verdict::Normal};
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _reviews = ReviewsGuard::set((0..2).map(|_| (Purpose::Confirm, look(Normal, High))).collect());
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    let answered = |n: usize, said: &str| {
+        vec![
+            Step::Await("realtimeInput.activityEnd", n),
+            Step::Send(in_text(said)),
+            Step::Send(model_audio(200)),
+            Step::Send(out_text("Oh, I see.")),
+            Step::Send(turn_complete()),
+        ]
+    };
+    let mut stalled = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    stalled.extend(answered(1, "It is for the table you booked with us on Friday evening, so we can keep it for the four of you."));
+    stalled.extend(answered(2, "The restaurant sends it to every guest and it only confirms the booking you made with us online yesterday."));
+    let fake = Fake::start(vec![s, stalled, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let judgement = stall.judgement.clone();
+    let appointments = appt_session();
+    let book = appointments.book.clone();
+    assert!(book.record(crate::appointments::Appointment {
+        start: local_stamp(2),
+        end: local_stamp(2),
+        title: "Haircut".into(),
+        status: crate::appointments::PENDING.into(),
+        ..Default::default()
+    }));
+    let call = Call::start(Opts {
+        persona: true,
+        stall: Some(stall),
+        appointments: Some(appointments),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "stalled at once");
+    assert!(book.outcome().is_some(), "the appointment stays while the call is only being stalled");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "realtimeInput.activityEnd") == 1).await, "their next turn");
+    assert!(wait_until(|| TEST_REVIEWS.lock().unwrap().len() == 1).await, "checked once");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let released = || judgement.lock().unwrap().as_ref().is_some_and(|j| j.released);
+    assert!(!released(), "one sure answer is not enough after such words");
+    call.say(caller_turn(600));
+    assert!(wait_until(released).await, "let go on the second sure answer");
+    assert!(wait_until(|| fake.count(2, "setup") == 1).await, "back on the normal prompt");
+    let back = fake.of(2, "setup").remove(0);
+    assert!(!sent_prompt(&back).contains("REPLAY-STALL"), "{}", sent_prompt(&back));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(judgement.lock().unwrap().as_ref().is_some_and(|j| j.released), "the words from before do not stall them again");
+    let (r, _) = call.hang_up().await;
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(book.outcome().is_some(), "an ordinary call keeps its appointment");
+}
+
+/// Still judged a scammer when the call ends: what they agreed to is dropped,
+/// and what it put in the calendar is listed to be deleted.
+#[tokio::test]
+async fn replay_a_call_stalled_to_its_end_drops_the_appointment() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let appointments = appt_session();
+    let book = appointments.book.clone();
+    assert!(book.record(crate::appointments::Appointment {
+        start: local_stamp(2),
+        end: local_stamp(2),
+        event_id: "event-1".into(),
+        ..Default::default()
+    }));
+    let call = Call::start(Opts { persona: true, stall: Some(stall), appointments: Some(appointments), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "stalled at once");
+    let _ = call.hang_up().await;
+    assert!(book.outcome().is_none(), "no appointment with a scammer");
+    assert_eq!(book.voided().len(), 1, "its calendar event is deleted after the call");
+}
