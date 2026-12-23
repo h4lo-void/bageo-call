@@ -1904,6 +1904,11 @@
     "bo_call": "Appeler",
     "bo_go_set": "Ouvrir les réglages",
     "bo_retell": "Prévenir à nouveau",
-    "bo_new_time": "Nouvel horaire"
+    "bo_new_time": "Nouvel horaire",
+    "f_appt_ui_h": "Désactivé : rien n’est affiché et l’IA ne prend aucun rendez-vous.",
+    "bo_off_q": "Désactiver les rendez-vous ?",
+    "bo_off_b": "Rendez-vous restants : {n}. Ceux de votre agenda sont conservés.",
+    "bo_off_unknown": "Les événements déjà dans votre agenda sont conservés.",
+    "bo_off_ok": "Désactiver"
   }
 }

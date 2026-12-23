@@ -9905,5 +9905,32 @@
     "where": "Bookings tab of the phone app. English: New time",
     "who": "the owner",
     "placeholders": []
+  },
+  "f_appt_ui_h": {
+    "where": "Phone app, Advanced: the line under the Bookings switch. English: Off: bookings are hidden and the AI takes none.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_q": {
+    "where": "Confirmation before turning bookings off. English: Turn off bookings?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_b": {
+    "where": "Confirmation before turning bookings off; {n} is how many are waiting or still to come. English: Bookings still open: {n}. Calendar events stay.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_off_unknown": {
+    "where": "Confirmation before turning bookings off. English: Events already in your calendar stay.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_ok": {
+    "where": "Confirmation before turning bookings off. English: Turn off",
+    "who": "the owner",
+    "placeholders": []
   }
 }

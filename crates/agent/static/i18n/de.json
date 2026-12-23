@@ -1904,6 +1904,11 @@
     "bo_call": "Anrufen",
     "bo_go_set": "Einstellungen öffnen",
     "bo_retell": "Erneut informieren",
-    "bo_new_time": "Neue Zeit"
+    "bo_new_time": "Neue Zeit",
+    "f_appt_ui_h": "Aus: Termine werden ausgeblendet und die KI nimmt keine an.",
+    "bo_off_q": "Termine ausschalten?",
+    "bo_off_b": "Offene Termine: {n}. Kalendereinträge bleiben erhalten.",
+    "bo_off_unknown": "Einträge in deinem Kalender bleiben erhalten.",
+    "bo_off_ok": "Ausschalten"
   }
 }

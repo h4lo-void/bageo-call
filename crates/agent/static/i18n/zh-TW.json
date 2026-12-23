@@ -1904,6 +1904,11 @@
     "bo_call": "打給對方",
     "bo_go_set": "去設定",
     "bo_retell": "再通知一次",
-    "bo_new_time": "新時間"
+    "bo_new_time": "新時間",
+    "f_appt_ui_h": "關閉後不顯示預約，AI 也不接受預約。",
+    "bo_off_q": "關閉預約？",
+    "bo_off_b": "還有 {n} 筆預約。已寫進行事曆的不會刪。",
+    "bo_off_unknown": "已寫進行事曆的預約不會刪。",
+    "bo_off_ok": "關閉預約"
   }
 }

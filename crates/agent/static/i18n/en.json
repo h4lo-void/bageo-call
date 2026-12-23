@@ -1904,6 +1904,11 @@
     "bo_call": "Call",
     "bo_go_set": "Open settings",
     "bo_retell": "Tell them again",
-    "bo_new_time": "New time"
+    "bo_new_time": "New time",
+    "f_appt_ui_h": "Off: bookings are hidden and the AI takes none.",
+    "bo_off_q": "Turn off bookings?",
+    "bo_off_b": "Bookings still open: {n}. Calendar events stay.",
+    "bo_off_unknown": "Events already in your calendar stay.",
+    "bo_off_ok": "Turn off"
   }
 }

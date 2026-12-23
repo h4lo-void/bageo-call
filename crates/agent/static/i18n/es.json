@@ -1904,6 +1904,11 @@
     "bo_call": "Llamar",
     "bo_go_set": "Abrir ajustes",
     "bo_retell": "Avisar otra vez",
-    "bo_new_time": "Nueva hora"
+    "bo_new_time": "Nueva hora",
+    "f_appt_ui_h": "Desactivado: no se muestran y la IA no acepta citas.",
+    "bo_off_q": "¿Desactivar las citas?",
+    "bo_off_b": "Citas pendientes: {n}. Los eventos del calendario se quedan.",
+    "bo_off_unknown": "Los eventos ya anotados en tu calendario se quedan.",
+    "bo_off_ok": "Desactivar"
   }
 }

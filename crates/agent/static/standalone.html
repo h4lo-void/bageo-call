@@ -977,7 +977,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
 body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 }
 /* Over the shared look (beer-ui.css): what is this page's own */
-/* bookings: section titles start where the rows do */
+/* bookings: section titles start where the rows do; a row of the settings home can be hidden */
+.beer .list.bgroup>button[hidden]{display:none}
 #view-bookings .gl{margin-inline:0}
 .beer .links>.link{--primary:var(--text);flex:1 1 auto;justify-content:center;min-inline-size:0;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:999px;background:var(--fill);color:var(--text);overflow-wrap:anywhere}
 .beer .links>.link:active{background:var(--fill2)}
@@ -1943,7 +1944,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
               </div>
             </div>
-            <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             </div>
           </details>
         </div>
@@ -2026,6 +2026,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           </div>
           <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
         </details>
+
+        <div class="beer">
+          <div class="bcard">
+            <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          </div>
+        </div>
       </div>
 
       <!-- Subpage: look, app icon, languages, backup and packs -->
@@ -2111,6 +2117,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <div class="bcard">
           <h3 class="gl" data-i18n="m_perms_card"></h3>
           <div id="advPermsList"></div>
+        </div>
+
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="tab_bookings"></b><small data-i18n="f_appt_ui_h"></small></span><span class="switch icon"><input type="checkbox" id="apptUiSwitch" checked /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
         </div>
 
         <div class="bcard">
@@ -3008,7 +3018,7 @@ function openDialog(o) {
     $("dlgErr").hidden = !o.error;
     $("dlgOk").textContent = o.ok || t("ok");
     $("dlgOk").className = "btn " + (o.danger ? "danger" : "primary");
-    $("dlgCancel").textContent = t("cancel");
+    $("dlgCancel").textContent = o.cancel || t("cancel");
     // Only something to read: one button.
     $("dlgCancel").hidden = !!o.info;
     let done = false;
@@ -3513,8 +3523,8 @@ function renderHeader() {
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
-  const homeTitled = view === "settings" && !sub;
-  if (homeTitled) title = t("tab_settings");
+  const homeTitled = (view === "settings" || view === "bookings") && !sub;
+  if (homeTitled) title = t("tab_" + view);
   // A number reads left to right in every language.
   for (const el of [$("appTitle"), $("pageTitle")]) {
     if (isNumber) clear(el).append(h("bdi", { dir: "ltr", text: title }));
@@ -3611,7 +3621,7 @@ function showTab(name, sub) {
     saveCurrentSettings(false, true);
   }
   view = TABS.includes(name) && !(name === "bookings" && S && !boMode()) ? name : "calls";
-  settingsSub = view === "settings" && sub && SUBPAGES[sub] ? sub : "";
+  settingsSub = view === "settings" && sub && SUBPAGES[sub] && !(sub === "phone" && boHidden()) ? sub : "";
   if (!settingsSub) backTo = "";
 
   document.querySelectorAll("[data-view]").forEach((sec) => { sec.hidden = sec.dataset.view !== view; });
@@ -4103,7 +4113,7 @@ function buildMissingChecks() {
   if (!callPermsOk(ch)) {
     list.push({ ok: false, block: true, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
   }
-  if (S && S.appointment_sms && ch.sms_ok === false) {
+  if (S && S.appointment_sms && S.appointment_ui !== false && ch.sms_ok === false) {
     list.push({ ok: false, title: t("m_chk_sms"), desc: t("m_chk_sms_d"), act: "sms", btn: t("m_btn_allow") });
   }
   if (ch.dnd_ok === false) {
@@ -5668,8 +5678,9 @@ async function loadAppts() {
 }
 function renderAppts() {
   // With booking calls on they are on their own tab.
-  const pending = boMode() ? [] : apptPending();
-  const done = boMode() ? [] : apptTasks.filter((tk) => apptShown.has(tk.id) && tk.appointment.status !== "pending");
+  const away = boMode() || boHidden();
+  const pending = away ? [] : apptPending();
+  const done = away ? [] : apptTasks.filter((tk) => apptShown.has(tk.id) && tk.appointment.status !== "pending");
   const list = [...pending, ...done];
   $("apptBox").hidden = !list.length;
   $("apptTitle").textContent = t("ap_panel") + (pending.length ? " (" + pending.length + ")" : "");
@@ -5746,7 +5757,10 @@ const boOpen = new Set();
 const boNote = new Map();   // id -> why the last action did not go through
 const boForce = new Map();  // "action:id" -> the time it was refused for
 const boReply = new Map();
-const boMode = () => !!S && S.appointment_mode === "confirm";
+// "Bookings" switched off under Advanced: no tab, no settings row, nothing listed.
+const boHidden = () => !!S && S.appointment_ui === false;
+const boMode = () => !!S && !boHidden() && S.appointment_mode === "confirm";
+let boWasHidden = false;
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
 const BO_STATE = {
@@ -5794,15 +5808,54 @@ function boSync() {
   tab.hidden = !on;
   $("tabBar").classList.toggle("five", on);
   boFit();
-  if (on !== was) {
+  const hidden = boHidden();
+  document.querySelector('#setMenu button[data-sub="phone"]').hidden = hidden;
+  $("apptUiSwitch").checked = !hidden;
+  if (on !== was || hidden !== boWasHidden) {
+    boWasHidden = hidden;
     requestAnimationFrame(placeTabLines);
     if (!on) boData = null;
     renderAppts();
-    if (on) loadAppts();
-    else if (view === "bookings") setHash("calls", true);
+    if (on && on !== was) loadAppts();
   } else if (on && boData && (boData.calendar === "off") === !!S.appointment_calendar) loadBookings();
+  // A link or a tapped notice can point at a page that is not there.
+  if (!on && view === "bookings") setHash("calls", true);
+  if (hidden && view === "settings" && location.hash === "#settings/phone") setHash("settings", true);
   boWatch();
 }
+// Switching bookings off asks first while some are waiting or still to come (or cannot be counted).
+async function boAskOff() {
+  let n = null;
+  try {
+    const d = await api("/bookings");
+    if (Array.isArray(d.bookings)) n = d.bookings.filter((b) => boGroup(b) !== "past").length;
+  } catch (_) {}
+  if (n === 0) return true;
+  return !!(await ask({ title: t("bo_off_q"), body: n === null ? t("bo_off_unknown") : t("bo_off_b", { n }), ok: t("bo_off_ok"), cancel: t("bo_keep"), danger: true }));
+}
+$("apptUiSwitch").addEventListener("input", (e) => e.stopPropagation());
+$("apptUiSwitch").addEventListener("change", async (e) => {
+  e.stopPropagation();
+  if (populating || !S) return;
+  const box = $("apptUiSwitch");
+  const on = box.checked;
+  haptic("toggle");
+  box.disabled = true;
+  if (!on && !(await boAskOff())) { box.checked = true; box.disabled = false; return; }
+  // Off also stops the AI from taking bookings; the rest of the booking settings stay.
+  const mode = $("f-appointment_mode");
+  const was = mode.value;
+  const patch = { appointment_ui: on };
+  if (!on) { patch.appointment_mode = "off"; mode.value = "off"; }
+  if (!(await savePatch(patch, true))) {
+    delete pendingPatch.appointment_ui;
+    delete pendingPatch.appointment_mode;
+    mode.value = was;
+  }
+  box.disabled = false;
+  syncDynamicSettingsUi();
+  boSync();
+});
 function boWatch() {
   const on = view === "bookings" && boMode() && !!S.appointment_calendar;
   if (on === boWatching) return;
@@ -11391,9 +11444,9 @@ $("exLangDlg").addEventListener("close", lpRender);
   // The screen below is the one going back lands on: a settings page opened from the calls home
   // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub && (backTo === "calls" || backTo === "bookings")) return { top: $("setForm"), under: $("view-" + backTo), underTitle: "" };
+    if (view === "settings" && settingsSub && (backTo === "calls" || backTo === "bookings")) return { top: $("setForm"), under: $("view-" + backTo), underTitle: backTo === "bookings" ? t("tab_bookings") : "" };
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
-    if (view === "calls" && detail.id) return { top: $("detailView"), under: boFrom ? $("view-bookings") : $("callsHome"), underTitle: "" };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: boFrom ? $("view-bookings") : $("callsHome"), underTitle: boFrom ? t("tab_bookings") : "" };
     return null;
   }
   function targets() {

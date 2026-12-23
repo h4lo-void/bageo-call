@@ -1904,6 +1904,11 @@
     "bo_call": "Ligar",
     "bo_go_set": "Abrir definições",
     "bo_retell": "Avisar de novo",
-    "bo_new_time": "Novo horário"
+    "bo_new_time": "Novo horário",
+    "f_appt_ui_h": "Desligado: nada é mostrado e a IA não aceita reservas.",
+    "bo_off_q": "Desligar as reservas?",
+    "bo_off_b": "Reservas em aberto: {n}. Os eventos do calendário ficam.",
+    "bo_off_unknown": "Os eventos já no seu calendário ficam.",
+    "bo_off_ok": "Desligar"
   }
 }

@@ -1904,6 +1904,11 @@
     "bo_call": "打给对方",
     "bo_go_set": "去设置",
     "bo_retell": "再通知一次",
-    "bo_new_time": "新时间"
+    "bo_new_time": "新时间",
+    "f_appt_ui_h": "关闭后不显示预约，AI 也不接受预约。",
+    "bo_off_q": "关闭预约？",
+    "bo_off_b": "还有 {n} 条预约。已写进日历的不会删。",
+    "bo_off_unknown": "已写进日历的预约不会删。",
+    "bo_off_ok": "关闭预约"
   }
 }
