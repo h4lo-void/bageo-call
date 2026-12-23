@@ -2146,8 +2146,9 @@ async fn notify_test(
     else {
         return api_error(StatusCode::BAD_REQUEST, "unknown_channel", "unknown channel kind");
     };
-    // Bageo connects to the address and says what came back: a new one takes
-    // the console password itself, as saving it does (`settings_put`).
+    // Bageo connects to the address and says what came back: a new one, or
+    // another token, takes the console password itself, as saving it does
+    // (`settings_put`).
     if !crate::notify::goes_where_stored(&rt.notify_channels, &channel)
         && !crate::lan::in_app(&ext)
         && !password_ok_parts(&state.settings, &headers, query.token.as_deref())
@@ -7280,7 +7281,7 @@ pub(crate) mod tests {
         let pw = "notify-test-pw-1";
         let mut state = recent_state("notify-test-pw");
         state.settings.calls_ui_token = pw.into();
-        let (own, at_own) = take_one_request().await;
+        let (own, mut at_own) = take_one_request().await;
         state
             .settings_store
             .apply_patch(&json!({"notify_channels": [{"id": "w1", "kind": "webhook", "url": own, "token": "test-fake-token-1"}]}))
@@ -7304,6 +7305,13 @@ pub(crate) mod tests {
                 "no request reached the new address"
             );
         }
+        // The saved address with another token: refused as well, nothing sent.
+        let r = channel_test_as(&state, sign_in_cookie_only(pw), Extensions::new(), row("w1", "")).await;
+        assert_eq!((r.status(), code_of(r).await.as_str()), (StatusCode::FORBIDDEN, "current_password"));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), &mut at_own).await.is_err(),
+            "no request with the other token"
+        );
         // Not signed in at all: as before.
         let r = channel_test_as(&state, HeaderMap::new(), Extensions::new(), row("w1", "")).await;
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
@@ -7323,6 +7331,17 @@ pub(crate) mod tests {
             assert_eq!(status, StatusCode::OK, "{text}");
             assert!(at_other.await.unwrap().starts_with("POST /hook"));
         }
+
+        // A Telegram token that would change the address is not sent, password or not.
+        let odd = crate::notify::Channel {
+            kind: "telegram".into(),
+            token: "123:ABC/../x?".into(),
+            target: "42".into(),
+            ..Default::default()
+        };
+        let r = channel_test_as(&state, sms_json_headers(Some(pw)), Extensions::new(), odd).await;
+        let v: Value = serde_json::from_str(&body_text(r).await).unwrap();
+        assert_eq!((v["code"].as_str(), v["field"].as_str()), (Some("bad_value"), Some("token")), "{v}");
     }
 
     #[tokio::test]
