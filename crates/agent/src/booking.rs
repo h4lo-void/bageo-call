@@ -387,6 +387,23 @@ pub fn alternatives_read(
     options(r, want, day, period, busy, holds, closed, now, last)
 }
 
+/// The first [`MAX_OPTIONS`] times that can be booked and do not overlap each
+/// other, from the days `busy` covers (up to `read_to`).
+pub fn next_openings(r: &Rules, read_to: NaiveDateTime, busy: &[Span], holds: &[Span], closed: &[Span], now: NaiveDateTime) -> Vec<Span> {
+    let last = (read_to.date() - Duration::days(1)).min(r.last_day(now));
+    let mut out: Vec<Span> = Vec::new();
+    let mut date = now.date();
+    while out.len() < MAX_OPTIONS && date <= last {
+        for s in openings(r, date, busy, holds, closed, now) {
+            if out.len() < MAX_OPTIONS && out.last().is_none_or(|l| l.end <= s.start) {
+                out.push(s);
+            }
+        }
+        date += Duration::days(1);
+    }
+    out
+}
+
 /// What to read from the calendar next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
@@ -453,6 +470,36 @@ pub struct Hold {
 /// `start` when that comes first.
 pub fn hold_until(now: NaiveDateTime, hold_minutes: u32, start: NaiveDateTime) -> NaiveDateTime {
     start.min(now + Duration::minutes(i64::from(hold_minutes)))
+}
+
+/// How long before a hold ends the owner is reminded of it; half its time when
+/// it lasts less than twice that.
+const REMIND_BEFORE_MINUTES: i64 = 120;
+/// No reminder from this hour on, up to [`DAY_FROM_HOUR`].
+const NIGHT_FROM_HOUR: u32 = 21;
+const DAY_FROM_HOUR: u32 = 8;
+/// One that would fall in the night goes out at this hour before it, or at
+/// [`DAY_FROM_HOUR`] after it.
+const EVENING_HOUR: u32 = 20;
+
+pub fn at_night(t: NaiveDateTime) -> bool {
+    t.hour() >= NIGHT_FROM_HOUR || t.hour() < DAY_FROM_HOUR
+}
+
+/// When to remind the owner of a hold made `now` that ends at `until`. None: no
+/// time by day is left before it ends.
+pub fn remind_at(now: NaiveDateTime, until: NaiveDateTime) -> Option<NaiveDateTime> {
+    let before = Duration::minutes(REMIND_BEFORE_MINUTES);
+    let length = until - now;
+    let at = if length < before * 2 { now + length / 2 } else { until - before };
+    let at = at.with_second(0)?;
+    if !at_night(at) {
+        return (at > now && at < until).then_some(at);
+    }
+    let evening = if at.hour() >= NIGHT_FROM_HOUR { at.date() } else { at.date() - Duration::days(1) };
+    let mut near = [evening.and_hms_opt(EVENING_HOUR, 0, 0)?, (evening + Duration::days(1)).and_hms_opt(DAY_FROM_HOUR, 0, 0)?];
+    near.sort_by_key(|t| (*t - at).num_seconds().abs());
+    near.into_iter().find(|t| *t > now && *t < until)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -725,6 +772,36 @@ mod tests {
         holds.put(hold("b", None, 7));
         holds.release("b");
         assert!(holds.spans(now(), None).is_empty());
+    }
+
+    #[test]
+    fn a_reminder_goes_out_once_by_day_before_the_hold_ends() {
+        // Two hours before the end; half the time of a short hold.
+        assert_eq!(remind_at(at(4, 12, 0), at(6, 12, 0)), Some(at(6, 10, 0)));
+        assert_eq!(remind_at(at(4, 12, 0), at(4, 15, 0)), Some(at(4, 13, 30)));
+        assert_eq!(remind_at(at(4, 12, 0), at(4, 16, 0)), Some(at(4, 14, 0)));
+        // At night: the evening before or the morning after, whichever is nearer.
+        assert_eq!(remind_at(at(4, 12, 0), at(5, 23, 30)), Some(at(5, 20, 0)));
+        assert_eq!(remind_at(at(4, 12, 0), at(6, 9, 0)), Some(at(6, 8, 0)));
+        // The nearer one is after the end, or before the hold was made.
+        assert_eq!(remind_at(at(4, 12, 0), at(6, 7, 30)), Some(at(5, 20, 0)));
+        assert_eq!(remind_at(at(4, 21, 30), at(5, 9, 0)), Some(at(5, 8, 0)));
+        // Neither fits.
+        assert_eq!(remind_at(at(4, 21, 30), at(5, 7, 0)), None);
+        assert!(at_night(at(4, 21, 0)) && at_night(at(4, 7, 59)) && !at_night(at(4, 8, 0)) && !at_night(at(4, 20, 59)));
+    }
+
+    #[test]
+    fn the_next_openings_are_the_first_free_times_one_after_the_other() {
+        let r = rules();
+        let busy = [span(7, (10, 0), (14, 0))];
+        let got = next_openings(&r, at(14, 0, 0), &busy, &[], &[], now());
+        assert_eq!(starts(&got), vec![at(4, 9, 0), at(4, 10, 0), at(4, 11, 0)]);
+        assert!(got.iter().all(|s| matches!(check(&r, s.start, &busy, now()), Verdict::Free(_))));
+        // Over the weekend, around what is taken or held, no further than was read.
+        let late = at(4, 14, 0);
+        assert_eq!(starts(&next_openings(&r, at(14, 0, 0), &busy, &[], &[], late)), vec![at(7, 9, 0), at(7, 14, 0), at(8, 9, 0)]);
+        assert_eq!(starts(&next_openings(&r, at(8, 0, 0), &busy, &[hour(7, 9, 0)], &[], late)), vec![at(7, 14, 0)]);
     }
 
     #[test]

@@ -4341,6 +4341,15 @@ async fn change_refused(owner: &crate::appointments::Owner<'_>, id: &str, why: c
     (status, Json(body)).into_response()
 }
 
+/// The bookings page's list ([`crate::appointments::Owner::bookings`]).
+async fn bookings_list(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    let rt = state.settings_store.snapshot();
+    Json(appointment_owner(&state, &rt, "").bookings().await).into_response()
+}
+
 /// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify}`:
 /// `{ok: true, booking, notice}`, or [`change_refused`].
 async fn appointment_change(
@@ -7816,6 +7825,102 @@ pub(crate) mod tests {
         format!("http://127.0.0.1:{port}")
     }
 
+    /// The bookings page over HTTP, against a phone with a calendar: the
+    /// answers' shape, the console password and JSON on every change.
+    #[tokio::test]
+    async fn bookings_are_listed_and_changed_over_http() {
+        use crate::appointments::{calendar_calls as cal, Appointment, PENDING};
+        let w = cal::world("rw").await;
+        let root = std::env::temp_dir().join(format!("bageo-bookings-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = quick_state(&root);
+        state.control = Arc::new(w.reg.clone());
+        state.settings.calls_ui_token = "bookings-pw".into();
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "appointment_mode": "confirm", "appointment_calendar": true, "appointment_accept": "hold", "appointment_sms": false,
+                "appointment_hours": [{"days": "1234567", "from": "09:00", "to": "15:00"}],
+            }))
+            .unwrap();
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let post = |path: String, body: Value| {
+            let (client, base) = (client.clone(), base.clone());
+            async move {
+                let r = client.post(format!("{base}{path}")).bearer_auth("bookings-pw").json(&body).send().await.unwrap();
+                (r.status().as_u16(), r.json::<Value>().await.unwrap())
+            }
+        };
+        let appt = Appointment { start: cal::on(2, 10), end: cal::on(2, 11), title: "Haircut".into(), caller_name: "Alex".into(), status: PENDING.into(), tag: "tag-http".into(), hold_until: cal::on(1, 10), ..Default::default() };
+        let mut task = crate::tasks::draft_from_voicemail("call-http", cal::PHONE, "0912000001", "", crate::tasks::ReplyMethod::None, None, false);
+        task.intent = crate::tasks::TaskIntent::Appointment;
+        task.appointment = Some(appt);
+        let id = state.task_store.create(task).await.unwrap().id;
+
+        // Signed in, and JSON.
+        assert_eq!(client.get(format!("{base}/api/bookings")).send().await.unwrap().status().as_u16(), 401);
+        for action in ["cancel", "restore", "move", "write-calendar", "notify"] {
+            let url = format!("{base}/api/appointments/{id}/{action}");
+            assert_eq!(client.post(&url).json(&json!({})).send().await.unwrap().status().as_u16(), 401, "{action}");
+            assert_eq!(client.post(&url).bearer_auth("bookings-pw").send().await.unwrap().status().as_u16(), 400, "{action}");
+            let (status, v) = post(format!("/api/appointments/{id}/{action}"), json!({"reply": "fax"})).await;
+            assert_eq!((status, &v["ok"], v["code"].as_str()), (400, &json!(false), Some("bad_request")), "{action}");
+            let (status, v) = post(format!("/api/appointments/no-such/{action}"), json!({"start": cal::on(3, 10), "way": "sms"})).await;
+            assert_eq!((status, v["error"].as_str()), (404, Some("not_found")), "{action}");
+        }
+        assert_eq!(post(format!("/api/appointments/{id}/burn"), json!({})).await.0, 404);
+
+        let list: Value = client.get(format!("{base}/api/bookings")).bearer_auth("bookings-pw").send().await.unwrap().json().await.unwrap();
+        assert_eq!((&list["ok"], &list["calendar"], list["next_free"].as_array().unwrap().len()), (&json!(true), &json!("ok"), 3), "{list}");
+        let b = &list["bookings"][0];
+        for key in [
+            "id", "start", "end", "title", "name", "number", "state", "call_id", "reply", "reply_default", "hold_until", "replaces_start", "in_calendar", "event_id",
+            "owner_changed", "time_unconfirmed", "unheard", "caller_notes", "notice", "cancelled_by", "can",
+        ] {
+            assert!(b.get(key).is_some(), "{key}: {b}");
+        }
+        assert_eq!((b["id"].as_str(), b["name"].as_str(), b["state"].as_str(), &b["notice"]), (Some(id.as_str()), Some("Alex"), Some("pending"), &Value::Null));
+        assert_eq!(b["reply"], json!({"sms": false, "call": true}));
+
+        // Taken: nothing changes until it is sent with `force`.
+        w.cal.lock().unwrap().busy.push((cal::on(2, 10), cal::on(2, 11)));
+        for _ in 0..2 {
+            let (status, v) = post(format!("/api/tasks/{id}/confirm"), json!({"reply": "none"})).await;
+            assert_eq!((status, &v["ok"], v["error"].as_str(), v["booking"]["state"].as_str()), (409, &json!(false), Some("conflict"), Some("conflict")), "{v}");
+        }
+        let (status, v) = post(format!("/api/tasks/{id}/confirm"), json!({"reply": "none", "force": true})).await;
+        assert_eq!((status, &v["ok"], v["booking"]["state"].as_str(), &v["notice"]), (200, &json!(true), Some("confirmed"), &json!({"way": "none", "result": ""})), "{v}");
+        assert!(v["task"]["appointment"].is_object() && v["message"].is_string(), "what the console has read so far");
+        assert_eq!(post(format!("/api/tasks/{id}/confirm"), json!({})).await.1["error"], "already_decided");
+
+        let (_, v) = post(format!("/api/appointments/{id}/move"), json!({"start": cal::on(2, 12), "reply": "none"})).await;
+        assert_eq!((&v["ok"], &v["booking"]["start"]), (&json!(true), &json!(cal::on(2, 12))), "{v}");
+        let (_, v) = post(format!("/api/appointments/{id}/cancel"), json!({"reply": "none"})).await;
+        assert_eq!((&v["ok"], v["booking"]["state"].as_str(), v["booking"]["cancelled_by"].as_str()), (&json!(true), Some("cancelled"), Some("owner")), "{v}");
+        assert!(w.cal.lock().unwrap().events.is_empty());
+        let (status, v) = post(format!("/api/appointments/{id}/cancel"), json!({})).await;
+        assert_eq!((status, v["error"].as_str()), (409, Some("already_decided")));
+        let (_, v) = post(format!("/api/appointments/{id}/restore"), json!({"reply": "none"})).await;
+        assert_eq!((&v["ok"], v["booking"]["state"].as_str()), (&json!(true), Some("confirmed")), "{v}");
+        assert_eq!(post(format!("/api/appointments/{id}/write-calendar"), json!({})).await.1["error"], "already_decided");
+        // No phone to dial: said so on the booking, not as a failure of the change.
+        let (_, v) = post(format!("/api/appointments/{id}/notify"), json!({"way": "sms"})).await;
+        assert_eq!(v["error"], "bad_request", "texts are off: {v}");
+
+        // The one-tap links: the second of two presses finds it done.
+        let raw = Some(format!("op=cancel_task&target={id}&exp=1&sig=x"));
+        let press = |method| quick_action_run(state.clone(), method, HeaderMap::new(), raw.clone(), quick_query("cancel_task", &id), crate::calendar::QuickLink::Valid, None);
+        let page = body_text(press(axum::http::Method::GET).await).await;
+        assert!(page.contains("<form") && page.contains(&*crate::locale::notify_words().ap_cancel), "{page}");
+        assert_eq!(press(axum::http::Method::POST).await.status(), StatusCode::OK);
+        assert!(w.cal.lock().unwrap().events.is_empty());
+        let again = press(axum::http::Method::POST).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        assert!(body_text(again).await.contains(&*crate::locale::notify_words().ap_already));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn the_forwarder_reports_a_phones_sms_hook_and_the_phone_list_shows_it() {
         let root = std::env::temp_dir().join(format!("bageo-hook-{}", uuid::Uuid::new_v4().simple()));
@@ -9046,6 +9151,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/tasks/{id}/event.ics", get(task_event_ics))
         .route("/api/appointments/{id}/retry-sms", post(appointment_retry_sms))
         .route("/api/appointments/{id}/{action}", post(appointment_change))
+        .route("/api/bookings", get(bookings_list))
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
         .merge(crate::backup::router())

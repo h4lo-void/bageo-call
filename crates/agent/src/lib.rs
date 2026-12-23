@@ -1584,6 +1584,26 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // Times kept for callers: the owner is reminded before one ends.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(appointments::HOLDS_EVERY);
+            loop {
+                tick.tick().await;
+                let rt = state.settings_store.snapshot();
+                let console = settings_store::effective_console_url(&rt.effective(&state.settings));
+                let owner = appointments::Owner {
+                    rt: &rt,
+                    console: &console,
+                    store: &state.task_store,
+                    calls: &state.calls,
+                    control: Some(state.control.as_ref()),
+                };
+                owner.tend_holds(&state.http, chrono::Local::now().naive_local()).await;
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
