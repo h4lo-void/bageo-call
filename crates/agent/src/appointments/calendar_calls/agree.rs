@@ -228,6 +228,25 @@ async fn a_cancel_is_not_asked_about_for_ever() {
     }
 }
 
+/// "Don't cancel it, just move it": it is moved, and a cancellation the model asks
+/// for all the same is not made.
+#[tokio::test]
+async fn not_to_be_cancelled_but_moved_is_moved() {
+    let (old, new) = (monday(), monday().replace("T10", "T13"));
+    for text in ["不取消，只是要把時間改到下午一點", "dont cancel, just move it to one", "キャンセルはしないで、時間だけ変えて", "취소하지 말고 시간만 바꿔 주세요"] {
+        let w = world("rw").await;
+        let s = calls_again(&w, false, "direct", &old).await;
+        says(&s, text);
+        assert!(s.book.book().changes.raised.is_none(), "{text}: no wish to cancel");
+        says(&s, "好");
+        assert_eq!((cancels(&s, true).await["status"].as_str(), w.events()), (Some("confirm_first"), vec![old.clone()]), "{text}");
+        let to = |yes: bool| json!({ "action": "reschedule", "new_start": new, "confirmed_by_caller": yes });
+        assert_eq!(s.run_tool(&call_of(MANAGE, to(false))).await["ask_first"], true, "{text}");
+        says(&s, "好");
+        assert_eq!((s.run_tool(&call_of(MANAGE, to(true))).await["status"].as_str(), w.events()), (Some("moved"), vec![new.clone()]), "{text}");
+    }
+}
+
 /// The question about a new time names each date once at most: the new one in
 /// full, the one they have only when it has not come up.
 #[tokio::test]

@@ -17,20 +17,33 @@ use std::sync::LazyLock;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
 use crate::booking::{cut_time, is_time_word, names_day_and_hour, same_hour, speaks_of, speaks_of_another, wants_move};
+use crate::locale::Lang;
 use crate::urgency::{fold_compact, fold_spaced};
 
 /// Yes when a clause begins with it, whatever follows.
 const YES_FIRST: &[&str] = &[
-    "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "all right", "alright", "absolutely", "definitely", "certainly", "exactly", "oui", "ouais", "ja", "jawohl", "jep", "genau",
-    "sim", "네", "넵", "네네", "예", "예예", "응", "응응", "그래", "그래요", "오케이",
+    "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "all right", "alright", "absolutely", "definitely", "certainly", "exactly", "oui", "ouais", "jawohl", "jep", "genau",
+    "haan ji", "haan haan", "theek hai", "thik hai", "órale", "네", "넵", "네네", "예", "예예", "응", "응응", "그래", "그래요", "오케이",
 ];
+
+/// The same, but in one language only: elsewhere it is a card in a phone or
+/// somebody's name. On a call held in another language, or one that is not known,
+/// nothing unknown may follow.
+const YES_FIRST_IN: &[(&str, Lang)] = &[("ja", Lang::De), ("sim", Lang::Pt)];
+/// After one of these it is no yes in any language: "Ja speaking", "SIM card".
+const NAMED: &[&str] = &["said", "says", "told", "asked", "here", "speaking", "calling", "called", "from", "san", "wants", "card", "kart", "karte", "kaart", "karta", "kort"];
+
+/// Somebody else's words: "Ja said ten is fine", "my wife says sounds good".
+const REPORTS: &[&str] = &["said", "says", "told", "thinks", "sagt", "sagte", "gesagt", "meint", "meinte", "dice", "dijo", "dicen", "dit", "disse", "diz", "falou", "zei", "zegt", "detto"];
+const REPORTS_WITH: &[&str] = &["has", "had", "have", "hat", "ha", "a", "just", "already", "heeft"];
+const SELF: &[&str] = &["i", "we", "ich", "wir", "je", "j", "nous", "on", "yo", "eu", "ai", "as", "wie", "habe", "hab", "ho", "ik"];
 
 /// 네 that is "your".
 const YOUR: &[&str] = &["네 친구", "네 이름", "네 전화", "네 번호"];
 
 /// Said before the answer itself.
 const LEAD: &[&str] = &[
-    "oh", "ah", "um", "uh", "er", "eh", "hm", "hmm", "mm", "well", "so", "and", "then", "bueno", "pues", "ay", "ben", "bah", "euh", "alors", "et", "ach", "also", "na", "ahm", "und", "dann", "bom", "entao", "e",
+    "oh", "ah", "um", "uh", "er", "eh", "hm", "hmm", "mm", "jo", "joa", "well", "so", "and", "then", "bueno", "pues", "ay", "ben", "bah", "euh", "alors", "et", "ach", "also", "na", "ahm", "und", "dann", "bom", "entao", "e",
     "아", "어", "음", "그럼", "그러면", "저", "저기", "저는", "그",
 ];
 
@@ -39,7 +52,7 @@ const YES: &[&str] = &[
     // en
     "perfect", "sounds good", "sounds great", "sounds fine", "of course", "go ahead", "please do", "book it", "book that", "book me in", "see you then", "that's it", "that's the one", "works for me",
     "works for us", "works for him", "works for her", "good for me", "fine by me", "fine with me", "ok with me", "i can make it", "i can do that", "i'll be there", "i'll take it", "i'll take that", "let's do it",
-    "let's do that", "let's go with that", "that'll work", "that will work", "that works", "count me in",
+    "let's do that", "let's go with that", "that'll work", "that will work", "that works", "count me in", "can lah",
     // es
     "perfecto", "de acuerdo", "está bien", "me va bien", "me viene bien", "me sirve", "me queda bien", "me parece bien", "me parece perfecto", "por supuesto", "así es", "eso es", "claro que sí", "ahí estaré", "allí estaré",
     // fr
@@ -48,14 +61,22 @@ const YES: &[&str] = &[
     "in ordnung", "einverstanden", "passt mir", "das passt", "passt gut", "alles klar", "geht klar", "klingt gut", "hört sich gut an", "so machen wir", "machen wir so", "perfekt", "abgemacht", "auf jeden fall", "sehr gerne",
     "das stimmt", "ich bestätige", "natürlich", "selbstverständlich", "bin dabei", "das geht",
     // pt
-    "isso mesmo", "tudo bem", "muito bem", "pode ser", "pode marcar", "pode agendar", "pode confirmar", "perfeito", "combinado", "está bem", "tá bem", "tá bom", "está bom", "está ótimo", "com certeza", "de acordo", "tudo certo", "fica bom", "fica ótimo",
+    "isso mesmo", "tudo bem", "muito bem", "pode marcar", "pode agendar", "pode confirmar", "perfeito", "combinado", "está bem", "tá bem", "tá bom", "está bom", "está ótimo", "com certeza", "de acordo", "tudo certo", "fica bom", "fica ótimo",
     "claro que sim", "serve para mim", "para mim serve", "confirmo", "estarei lá",
 ];
+
+/// Yes by itself, and with the time as much a question.
+const YES_WITHOUT_TIME: &[&str] = &["pode ser"];
+
+/// Yes when nothing unknown goes with it: "ماشي" is "going" as well, "जी" comes
+/// after a name.
+const YES_ALONE: &[&str] = &["ماشي", "जी"];
 
 /// Yes with a "no" in it; taken out before a no is looked for.
 const YES_WITH_NO: &[&str] = &[
     "no problem", "no problem at all", "not a problem", "not a problem at all", "why not", "no doubt", "sin problema", "ningún problema", "no hay problema", "no hay ningún problema", "por qué no", "pas de problème", "aucun problème", "sans problème",
     "pas de souci", "pourquoi pas", "kein problem", "gar kein problem", "warum nicht", "sem problema", "não tem problema", "nenhum problema", "por que não", "non c'è problema", "nessun problema", "нет проблем", "без проблем", "không vấn đề gì", "không sao",
+    "gak masalah", "nggak masalah", "tak masalah", "tak ada masalah", "ما في مشكلة", "ما فيه مشكلة", "कोई बात नहीं", "कोई दिक्कत नहीं", "कोई समस्या नहीं", "sorun değil", "sorun yok", "problem yok", "немає проблем", "без проблем",
     "tidak masalah", "tidak apa-apa", "لا مشكلة", "문제 없어요", "문제없어요", "문제 없습니다", "문제없습니다", "geen probleem", "nie ma problemu",
 ];
 const YES_WITH_NO_GLUED: &[&str] = &["沒問題", "沒有問題", "沒有什麼問題", "沒啥問題", "沒錯", "冇問題", "問題ない", "問題ありません", "問題ございません", "間違いない", "間違いありません", "ไม่มีปัญหา"];
@@ -64,27 +85,30 @@ const YES_WITH_NO_GLUED: &[&str] = &["沒問題", "沒有問題", "沒有什麼�
 const YES_LIGHT: &[&str] = &[
     "right", "correct", "great", "fine", "good", "works", "work", "excellent", "lovely", "brilliant", "wonderful", "cool", "confirmed", "confirm", "free", "available", "convenient", "deal", "super", "sure", "ok", "okay",
     "vale", "claro", "correcto", "exacto", "exactamente", "genial", "listo", "adelante", "conforme", "estupendo", "dale", "confirmado", "bien", "disponible", "libre", "sirve", "queda", "va",
-    "exact", "exactement", "impeccable", "nickel", "entendu", "dispo", "convient", "marche", "ok", "gern", "gerne", "gut", "passt", "richtig", "stimmt", "klar", "prima", "freilich", "bestätigt", "frei", "toll", "geht",
+    "exact", "exactement", "impeccable", "nickel", "entendu", "dispo", "convient", "marche", "ok", "gern", "gerne", "gut", "passt", "basst", "richtig", "stimmt", "klar", "prima", "freilich", "bestätigt", "frei", "toll", "geht", "geit",
     "isso", "certo", "ótimo", "beleza", "fechado", "exato", "livre", "disponível", "posso",
 ];
 
 /// Yes in other languages and Korean: only in a clause of a few words, there is
-/// no telling what else a longer one says.
+/// no telling what else a longer one says. A word that says no in another language
+/// is not here: Polish "tak" is a Malay "not", Czech "ano" a Filipino "what?".
 const YES_SHORT: &[&str] = &[
     // ko
     "좋아", "좋아요", "좋습니다", "좋죠", "좋네요", "맞아", "맞아요", "맞습니다", "괜찮아", "괜찮아요", "괜찮습니다", "괜찮을 것 같아요", "물론", "물론이죠", "당연하지", "당연하죠", "돼요", "됩니다", "알겠습니다", "알겠어요", "그럼요", "그렇게 해",
     "그렇게 해요", "그렇게 해 주세요", "그렇게 해주세요", "그렇게 할게요", "가능해요", "가능합니다", "그걸로 해 주세요", "그걸로 해주세요", "부탁드려요", "부탁드립니다",
     // it, nl, sv, pl, cs, ru, uk, el, he
-    "va bene", "perfetto", "esatto", "ottimo", "giusto", "certo", "certamente", "volentieri", "akkoord", "klopt", "goed", "graag", "tak", "dobrze", "pasuje", "zgoda", "jasne", "ano", "dobře", "да", "хорошо", "подходит", "ладно",
+    "va bene", "perfetto", "esatto", "ottimo", "giusto", "certo", "certamente", "volentieri", "akkoord", "klopt", "goed", "graag", "dobrze", "pasuje", "zgoda", "jasne", "dobře", "да", "хорошо", "подходит", "ладно",
     "конечно", "верно", "правильно", "отлично", "договорились", "согласен", "согласна", "добре", "гаразд", "ναι", "εντάξει", "כן", "בסדר",
     // vi, id, ms, fil, tr, ar, hi
     "vâng", "được", "đồng ý", "đúng rồi", "đúng", "chốt", "nhất trí", "iya", "boleh", "baik", "setuju", "betul", "oke", "benar", "cocok", "sige", "opo", "evet", "tamam", "olur", "uygun", "doğru", "kesinlikle", "نعم", "ايوه",
-    "أيوة", "تمام", "موافق", "حسنا", "أكيد", "صحيح", "ماشي", "طيب", "بالتأكيد", "हाँ", "हां", "जी", "ठीक", "सही", "बिल्कुल",
+    "أيوة", "تمام", "موافق", "حسنا", "أكيد", "صحيح", "طيب", "بالتأكيد", "हाँ", "हां", "ठीक", "सही", "बिल्कुल",
 ];
 const SHORT_WORDS: usize = 4;
 
 const YES_THAI: &[&str] = &["โอเค", "ตกลง", "ได้ครับ", "ได้ค่ะ", "ได้เลย", "ใช่", "ถูกต้อง", "สะดวก"];
 const NO_YES_THAI: &[&str] = &["ใช่ไหม", "ได้ไหม", "สะดวกไหม"];
+/// In a clause with "is called" or "shop" it is a name.
+const NAMES_THAI: &[&str] = &["ชื่อ", "ร้าน", "บริษัท"];
 
 /// What has a yes in it and is none: taken out first.
 const NO_YES: &[&str] = &[
@@ -96,7 +120,7 @@ const NO_YES: &[&str] = &[
 /// Words that add nothing to an answer.
 const LIGHT: &[&str] = &[
     // en
-    "a", "the", "it", "it's", "that", "that's", "this", "is", "was", "be", "will", "would", "would be", "could", "can", "do", "does", "i", "i'm", "i'll", "me", "us", "you", "him", "her", "we", "we're", "for", "to", "with", "by", "at", "in", "on", "of", "and",
+    "lah", "ji", "a", "the", "it", "it's", "that", "that's", "this", "is", "was", "be", "will", "would", "would be", "could", "can", "do", "does", "i", "i'm", "i'll", "me", "us", "you", "him", "her", "we", "we're", "for", "to", "with", "by", "at", "in", "on", "of", "and",
     "so", "then", "just", "all", "very", "really", "pretty", "quite", "thanks", "thank", "please", "oh", "ah", "um", "uh", "hmm", "well", "yes", "yeah", "looks", "looking", "sounds", "seems", "time", "day", "one", "next", "actually", "much",
     // es
     "el", "la", "los", "las", "lo", "un", "una", "al", "de", "del", "en", "por", "para", "mí", "mi", "me", "nos", "es", "está", "sería", "muy", "todo", "eso", "ese", "esa", "este", "y", "sí", "pues", "bueno", "gracias", "muchas", "favor", "señor",
@@ -104,7 +128,7 @@ const LIGHT: &[&str] = &[
     // fr
     "le", "les", "l", "une", "à", "au", "du", "d", "moi", "nous", "vous", "c", "ce", "cela", "ça", "est", "serait", "sera", "te", "t", "s", "il", "plaît", "merci", "beaucoup", "très", "tout", "et", "alors", "donc", "oui", "heure", "jour", "je", "j", "suis", "prochain", "stp",
     // de
-    "der", "die", "das", "den", "dem", "ein", "eine", "ist", "wäre", "wird", "mir", "mich", "uns", "für", "bei", "mit", "um", "am", "im", "an", "und", "dann", "doch", "auch", "mal", "also", "sehr", "ganz", "alles", "danke", "bitte", "vielen", "dank", "schon",
+    "jo", "des", "der", "die", "das", "den", "dem", "ein", "eine", "ist", "wäre", "wird", "mir", "mich", "uns", "für", "bei", "mit", "um", "am", "im", "an", "und", "dann", "doch", "auch", "mal", "also", "sehr", "ganz", "alles", "danke", "bitte", "vielen", "dank", "schon",
     "ja", "ich", "bin", "wir", "uhrzeit", "zeit", "termin", "tag", "nächsten", "kommenden", "wurde",
     // pt
     "o", "os", "as", "um", "uma", "do", "da", "em", "no", "na", "mim", "nós", "e", "esta", "seria", "fica", "muito", "tudo", "isso", "esse", "essa", "então", "sim", "obrigado", "obrigada", "senhor", "senhora", "feira", "aqui",
@@ -122,7 +146,7 @@ const TAKES_GLUED: &[&str] = &["選", "挑", "比較好", "比較方便", "好�
 /// What goes with an answer in Chinese and Japanese and adds nothing to it.
 const FILLERS: &[&str] = &[
     "嗯", "恩", "呃", "喔", "哦", "噢", "啊", "阿", "欸", "唉", "哎", "那麼", "那", "就", "也", "都", "還", "應該", "我覺得", "我想", "這樣子", "這樣", "這個時間", "那個時間", "這時間", "那時間", "這個時段", "那個時段", "這個", "那個", "時間上", "時間", "時段",
-    "那天", "當天", "其實", "隨便", "很", "太", "蠻", "滿", "我這邊", "我這裡", "我們", "我", "再", "是", "下個", "這", "下", "本", "的", "月",
+    "那天", "當天", "其實", "隨便", "很", "太", "蠻", "滿", "我這邊", "我這裡", "我們", "我會在", "我會到", "我在", "我到", "我", "再", "是", "下個", "這", "下", "本", "的", "月",
     "あの", "あー", "まあ", "じゃあ", "じゃ", "その時間", "この時間", "その日", "それなら", "それ", "その", "これ", "私", "僕", "俺", "こちら", "予約", "時間", "全然", "なら", "から", "は", "が", "に", "も", "と", "の", "で", "を",
 ];
 const PARTICLES: &[&str] = &[
@@ -162,7 +186,7 @@ const GOES_ON: &[&str] = &[
 const GOES_ON_ASKING: &[&str] = &["請", "幫我", "安排", "登記", "預約", "你幫", "您幫"];
 
 /// Begins like an answer and is none.
-const NO_ANSWER: &[&str] = &["對了", "我很好", "我好", "そうですね", "そうですか", "そうか", "いいえ", "いいですか", "大丈夫ですか", "大丈夫じゃ", "大丈夫でしょうか", "ええと", "ええっと", "うんと", "うーん", "はいり", "はいる", "はいっ", "それでは", "それでも"];
+const NO_ANSWER: &[&str] = &["對了", "我很好", "我好", "そうですね", "そうですか", "そうか", "いいえ", "いいですか", "大丈夫ですか", "大丈夫じゃ", "大丈夫でしょうか", "ええと", "ええっと", "うんと", "うーん", "はいり", "はいる", "はいっ", "はいさん", "それでは", "それでも"];
 
 /// They will see, or do not know yet: no yes, whatever else is in it.
 const LATER: &[&str] = &[
@@ -210,17 +234,31 @@ const NO_GLUED: &[&str] = &[
     "行けな", "行けませ", "行かな", "できな", "できませ", "難し", "厳し", "もう結構", "もういい", "キャンセル", "別の日", "別の時間", "違います", "違う", "ちがいます", "ちがう", "출근", "근무", "출장", "회의가", "회의있", "회의해", "바빠", "바쁘", "바쁜", "바쁠", "안돼", "안됩", "안될", "약속이있", "약속있",
     "일이있", "일정이있", "시간이없", "시간없", "수업", "불가능", "어려울", "어려워", "어렵", "힘들", "곤란", "취소", "다른시간", "다른날", "못가", "못해", "ไม่", "ติดธุระ", "ติดประชุม", "ติดงาน", "ยุ่ง",
 ];
+/// "No" and "not" beyond [`NO`], where a clause with one never says yes. Malay
+/// "tak" is a no only before what is not so: by itself it may be a Polish yes.
+const NOT: &[&str] = &[
+    "nid", "nöd", "ned", "net", "nüt", "nee", "niets", "nessuno", "niente", "nic", "tak boleh", "tak bisa", "tak nak", "tak mau", "tak mahu", "tak dapat", "tak jadi", "tak usah", "tak perlu", "tak payah", "tak sempat", "tak setuju", "tak sesuai", "tak ada",
+    "tak ok", "tak pasti", "tak tahu", "tak free", "tak kan", "tak akan", "tak batal", "kagak", "enggak", "gak", "jangan", "huwag", "wag", "ayaw", "di pwede", "di ako", "di ko", "ما", "مو", "مب", "ماني", "لم", "لن", "بدون", "नहीं", "मत", "ना", "न",
+    "değilim", "değiliz", "gelemem", "gelemiyorum", "yapamam", "istemem", "istemiyorum", "uymaz", "khỏi", "نه", "نخیر", "نیست", "نمی",
+];
+const NOT_GLUED: &[&str] = &["唔", "冇", "อย่า", "ห้าม"];
+/// "In the", in Portuguese, before a place: no "no".
+const NO_PLACE: &[&str] = &[
+    "correio", "banco", "centro", "escritório", "hotel", "restaurante", "hospital", "shopping", "salão", "café", "bar", "parque", "local", "lugar", "prédio", "trabalho", "consultório", "endereço", "clube", "mercado", "aeroporto", "metrô", "metro", "carro",
+    "telefone", "estúdio", "ateliê", "térreo", "andar",
+];
+
 /// A clause that begins with it says no.
 const NO_FIRST_GLUED: &[&str] = &["いや", "いえ", "不", "唔"];
 
 /// What has a no in it and is none: taken out first.
 const NO_NO: &[&str] = &["no sábado", "no domingo", "no dia", "no horário", "no mesmo", "no próximo", "no fim", "no nosso", "no meu", "no período", "no início", "안 바빠요", "안 바빠"];
 const NO_NO_GLUED: &[&str] = &[
-    "不好意思", "不客氣", "不用客氣", "不用謝", "不錯", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事情再", "有事打", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "お忙し", "忙しくな", "予定が空い", "ご無理",
+    "不好意思", "不客氣", "不用客氣", "不用謝", "不錯", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事情再", "有事打", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "唔好意思", "唔使客氣", "お忙し", "忙しくな", "予定が空い", "ご無理",
 ];
 
 /// "Yes, but …": what comes after it is a condition.
-const BUT: &[&str] = &["but", "although", "except", "however", "pero", "aunque", "mais", "sauf", "aber", "allerdings", "nur", "mas", "porém", "근데", "그런데", "하지만", "но", "ma", "nhưng", "tapi", "ama", "لكن", "लेकिन"];
+const BUT: &[&str] = &["but", "although", "except", "however", "pero", "aunque", "mais", "sauf", "aber", "allerdings", "nur", "mas", "porém", "근데", "그런데", "하지만", "но", "ma", "nhưng", "tapi", "tetapi", "ama", "maar", "ale", "però", "لكن", "بس", "लेकिन"];
 const BUT_GLUED: &[&str] = &["但是", "但", "可是", "不過", "只是", "還是", "不然", "でも", "ただ", "けど"];
 
 /// Goodbyes of people who do not come to the end of a sentence with one: read in
@@ -238,7 +276,27 @@ const PARTING_GLUED: &[&str] = &[
 ];
 
 /// A sentence that asks: its end, and "or not" anywhere.
-const ASKS_END: &[&str] = &["嗎", "呢", "ですか", "ますか", "でしょうか", "ませんか", "까", "까요", "나요"];
+const ASKS_END: &[&str] = &["嗎", "呢", "ですか", "ますか", "でしょうか", "ませんか", "까", "까요", "나요", "ไหม", "ไหมคะ", "ไหมครับ", "มั้ย", "มั้ยคะ", "มั้ยครับ", "หรือเปล่า", "รึเปล่า"];
+/// The same without a question mark, which speech-to-text leaves out: how a clause
+/// ends…
+const ASKS_LAST: &[&str] = &[
+    "o que", "o no", "ou pas", "ou quoi", "ou non", "ou não", "oder", "oder was", "oder nicht", "or not", "or what", "mı", "olur mu", "uygun mu", "doğru mu", "oldu mu", "müsait mi", "tamam mi", "क्या", "ba",
+];
+/// …and what is said of the other one: "¿te vale?", where it would be "me vale".
+const ASKS_YOU: &[&str] = &[
+    "te vale", "le vale", "les vale", "os vale", "te va", "le va", "les va", "os va", "te viene", "le viene", "les viene", "os viene", "te sirve", "le sirve", "te queda", "le queda", "te parece", "le parece", "os parece", "te conviene", "le conviene",
+    "vous va", "vous irait", "t'irait", "vous convient", "te convient", "vous arrange", "t'arrange", "vous dit", "te dit", "passt dir", "passt ihnen", "passt euch", "geht dir", "kannst du", "können sie", "para você", "pra você", "para vocês", "pra vocês",
+    "te serve", "lhe serve", "lhe convém", "você pode", "vocês podem", "ti va", "vi va", "work for you", "works for you", "good for you", "fine for you", "ok for you", "okay for you", "ok with you", "okay with you", "fine with you", "good with you",
+    "suit you", "suits you", "are you", "you free", "you available", "you ok", "you okay", "you good",
+];
+/// A verb before what it is about, at the end or the beginning of a clause, asks:
+/// "passt das" beside "das passt". Not after "so" or with "mir".
+const ASKS_TURNED: &[&str] = &["passt das", "passt es", "passt des", "geht das", "geht es", "geht des", "ginge das", "ginge es", "klappt das", "klappt es", "past dat", "kan dat", "lukt dat", "gaat dat"];
+const TURNED_BY: &[&str] = &["so", "dann", "da", "jetzt", "ja", "doch"];
+const OF_ME: &[&str] = &["mir", "mich", "uns", "mij"];
+/// "Is Monday…", "can you…", "ist das…". Folded.
+const ASKS_FIRST: &[&str] = &["is", "are", "does", "did", "can", "could", "would", "will", "shall", "should", "was", "ist", "sind", "ware", "kann", "konnen", "darf", "est", "kan", "mag"];
+const ASKS_SECOND: &[&str] = &["it", "that", "this", "we", "you", "i", "he", "she", "they", "there", "the", "my", "das", "es", "des", "ich", "wir", "sie", "du", "ce", "dat", "het", "ik"];
 const ASKS_GLUED: &[&str] = &["好不好", "可不可以", "行不行", "對不對", "是不是", "能不能", "要不要", "方不方便", "會不會", "有沒有"];
 
 struct Lists {
@@ -302,6 +360,12 @@ struct Words {
     no_answer: Vec<String>,
     asks_end: Vec<String>,
     asks: Vec<String>,
+    asks_last: Lists,
+    asks_you: Lists,
+    asks_turned: Lists,
+    without_time: Lists,
+    alone: std::collections::HashSet<String>,
+    names_thai: Vec<String>,
     parting: Lists,
 }
 
@@ -314,8 +378,8 @@ static WORDS: LazyLock<Words> = LazyLock::new(|| Words {
     no_thai: Lists::of(&[], NO_YES_THAI),
     no_yes: Lists::of(NO_YES, &[]),
     later: Lists::of(LATER, LATER_GLUED),
-    no: Lists::of(NO, NO_GLUED),
-    no_no: Lists::of(NO_NO, NO_NO_GLUED),
+    no: Lists::of(&[NO, NOT].concat(), &[NO_GLUED, NOT_GLUED].concat()),
+    no_no: no_no(NO_NO_GLUED),
     no_first: glued(NO_FIRST_GLUED),
     but: Lists::of(BUT, BUT_GLUED),
     lead: words(&[LEAD]),
@@ -331,8 +395,21 @@ static WORDS: LazyLock<Words> = LazyLock::new(|| Words {
     no_answer: glued(NO_ANSWER),
     asks_end: glued(ASKS_END),
     asks: glued(ASKS_GLUED),
+    asks_last: Lists::of(ASKS_LAST, &[]),
+    asks_you: Lists::of(ASKS_YOU, &[]),
+    asks_turned: Lists::of(ASKS_TURNED, &[]),
+    without_time: Lists::of(YES_WITHOUT_TIME, &[]),
+    alone: words(&[YES_ALONE]),
+    names_thai: glued(NAMES_THAI),
     parting: Lists::of(PARTING, PARTING_GLUED),
 });
+
+/// [`NO_NO`], "no" before a [`NO_PLACE`], and `glued`.
+fn no_no(glued: &[&str]) -> Lists {
+    let places: Vec<String> = NO_PLACE.iter().map(|w| format!("no {w}")).collect();
+    let words: Vec<&str> = NO_NO.iter().copied().chain(places.iter().map(String::as_str)).collect();
+    Lists::of(&words, glued)
+}
 
 fn begins<'a>(text: &'a str, list: &[String]) -> Option<&'a str> {
     list.iter().find_map(|w| text.strip_prefix(w.as_str()))
@@ -381,6 +458,20 @@ fn may_follow(tail: &str, head: &str, after: After) -> bool {
     tail.is_empty() || begins(tail, &w.goes_on).is_some() || (after == After::Reply && begins(tail, &w.goes_on_asking).is_some()) || answers(tail)
 }
 
+/// The clause tells what somebody else said, and no yes of the caller's stands
+/// before that ("yes, she said Monday is fine").
+fn reported(list: &[&str]) -> bool {
+    let Some(at) = list.iter().position(|t| REPORTS.contains(t)) else {
+        return false;
+    };
+    let mut who = &list[..at];
+    while who.len() > 1 && REPORTS_WITH.contains(&who[who.len() - 1]) {
+        who = &who[..who.len() - 1];
+    }
+    let yes = |t: &&str| *t != "a" && (YES_FIRST.contains(t) || YES_FIRST_IN.iter().any(|(y, _)| y == t));
+    !who.iter().any(|t| SELF.contains(t)) && !who.split_last().is_some_and(|(_, before)| before.iter().any(yes))
+}
+
 /// What stands between two commas.
 struct Clause {
     text: String,
@@ -391,10 +482,11 @@ struct Clause {
     pieces: Option<Vec<String>>,
     /// The words without the time, in the others.
     tokens: Vec<String>,
+    lang: Option<Lang>,
 }
 
 impl Clause {
-    fn new(text: &str, at: NaiveDateTime) -> Self {
+    fn new(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> Self {
         let (spaced, compact) = (fold_spaced(text), fold_compact(text));
         let hangul = compact.chars().any(|c| matches!(c as u32, 0x1100..=0x11FF | 0xAC00..=0xD7A3));
         let cjk = !hangul && compact.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF));
@@ -416,7 +508,7 @@ impl Clause {
         });
         let rest = if hangul { cut_time(&spaced, at) } else { spaced.clone() };
         let tokens = rest.split_whitespace().filter(|w| hangul || !is_time_word(w, at)).map(str::to_string).collect();
-        Self { text: text.to_string(), spaced, compact, pieces, tokens }
+        Self { text: text.to_string(), spaced, compact, pieces, tokens, lang }
     }
 
     fn says_no(&self) -> bool {
@@ -424,7 +516,8 @@ impl Clause {
         let (spaced, compact) = w.with_no.cut(&self.spaced, &self.compact);
         let (spaced, compact) = w.no_no.cut(&spaced, &compact);
         let first = self.pieces.is_some() && compact.split(' ').next().is_some_and(|c| begins(c, &w.no_first).is_some());
-        first || w.no.is_in(&spaced, &compact)
+        // "Đừng" (don't) folds to the same as "đúng" (right).
+        first || self.text.to_lowercase().contains("đừng") || w.no.is_in(&spaced, &compact)
     }
 
     /// It begins with "but".
@@ -450,20 +543,55 @@ impl Clause {
         while list.len() > 1 && w.lead.contains(list[0]) {
             list.remove(0);
         }
+        if reported(&list) {
+            return false;
+        }
         let from = format!(" {} ", list.join(" "));
         let first = w.first.words.iter().any(|y| from.starts_with(y.as_str())) && !YOUR.iter().any(|y| from.trim_start().starts_with(y));
-        if first || w.yes.is_in(&spaced, "") || self.says_si() {
+        let untimed = w.without_time.is_in(&spaced, "") && self.tokens.len() == self.spaced.split_whitespace().count();
+        if first || untimed || w.yes.is_in(&spaced, "") || self.says_si() {
             return true;
         }
         let of_the_time = |t: &&str| self.tokens.iter().all(|k| k != t);
         let light = |t: &str| w.light.contains(t) || of_the_time(&t);
+        let nothing_else = |list: &[&str]| list.iter().all(|t| light(t) || w.yes_light.contains(*t) || w.alone.contains(*t));
+        let own = list.first().and_then(|t| YES_FIRST_IN.iter().find(|(yes, _)| yes == t));
+        if own.is_some_and(|(_, lang)| !list.get(1).is_some_and(|t| NAMED.contains(t)) && (self.lang == Some(*lang) || nothing_else(&list[1..]))) {
+            return true;
+        }
+        if list.iter().any(|t| w.alone.contains(*t)) && nothing_else(&list) {
+            return true;
+        }
         let rest: Vec<&str> = list.iter().copied().filter(|t| !light(t) || w.yes_light.contains(*t)).collect();
         if !rest.is_empty() && rest.iter().all(|t| w.yes_light.contains(*t)) && rest.iter().any(|t| !w.light.contains(*t)) {
             return true;
         }
         let words = self.tokens.iter().filter(|t| !w.light.contains(*t)).count();
         let (_, thai) = w.no_thai.cut("", &self.compact);
-        (words <= SHORT_WORDS && w.short.is_in(&spaced, "")) || w.thai.is_in("", &thai)
+        let name = w.names_thai.iter().any(|n| thai.contains(n.as_str()));
+        (words <= SHORT_WORDS && w.short.is_in(&spaced, "")) || (!name && w.thai.is_in("", &thai))
+    }
+
+    /// It asks, whether or not there is a question mark: speech-to-text often
+    /// leaves that out.
+    fn asks_back(&self, at: NaiveDateTime) -> bool {
+        let w = &*WORDS;
+        let spaced = self.spaced.as_str();
+        if w.asks_last.words.iter().any(|p| spaced.ends_with(p.as_str())) || w.asks_you.is_in(spaced, "") {
+            return true;
+        }
+        let mut list: Vec<&str> = spaced.split_whitespace().collect();
+        let turned = w.asks_turned.words.iter().any(|p| {
+            let before = spaced.strip_suffix(p.as_str()).map(|b| b.split_whitespace().next_back().unwrap_or_default());
+            before.is_some_and(|b| !TURNED_BY.contains(&b)) || spaced.starts_with(p.as_str())
+        });
+        if turned && !list.iter().any(|t| OF_ME.contains(t)) {
+            return true;
+        }
+        while list.len() > 1 && w.lead.contains(list[0]) {
+            list.remove(0);
+        }
+        self.pieces.is_none() && list.len() > 1 && ASKS_FIRST.contains(&list[0]) && (ASKS_SECOND.contains(&list[1]) || is_time_word(list[1], at))
     }
 
     /// "Sí" and "si" ("if") fold to the same.
@@ -502,13 +630,17 @@ struct Sentence<'a> {
     clauses: Vec<Clause>,
 }
 
-fn sentences(text: &str, at: NaiveDateTime) -> Vec<Sentence<'_>> {
+fn sentences(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> Vec<Sentence<'_>> {
     text.split_inclusive(['.', '!', '?', '。', '！', '？', '؟', '।', '…', '\n', ';', '；'])
         .filter(|s| s.chars().any(char::is_alphanumeric))
         .map(|s| {
             let compact = fold_compact(s);
             let asks = s.trim_end().ends_with(['?', '？', '؟']) || WORDS.asks_end.iter().any(|w| compact.ends_with(w.as_str())) || WORDS.asks.iter().any(|w| compact.contains(w.as_str()));
-            let clauses = s.split([',', '，', '、', '،']).filter(|c| c.chars().any(char::is_alphanumeric)).map(|c| Clause::new(c, at)).collect();
+            let clauses = s.split([',', '，', '、', '،']).filter(|c| c.chars().any(char::is_alphanumeric)).map(|c| Clause::new(c, at, lang)).collect::<Vec<_>>();
+            // "Yes, can you put me down": what was said before that stands.
+            let favor = |c: &Clause| ["can you", "could you", "would you", "will you"].iter().any(|w| c.spaced.contains(&format!(" {w} ")));
+            let settles = |c: &Clause| c.says_yes() || (c.tokens.len() < c.spaced.split_whitespace().count() && c.is_only_time(false));
+            let asks = asks || clauses.iter().enumerate().any(|(i, c)| c.asks_back(at) && !(favor(c) && clauses[..i].iter().any(settles)));
             Sentence { text: s, asks, clauses }
         })
         .collect()
@@ -576,12 +708,12 @@ fn stand(said: &[Sentence], at: NaiveDateTime, others: &[NaiveDateTime]) -> (Sta
 /// were asked about last, so a bare yes is about it; else they have to name it.
 /// The time without a yes is one only when there are several to choose from, or
 /// when it is all they say.
-pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only: bool) -> bool {
+pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only: bool, lang: Option<Lang>) -> bool {
     for turn in turns.iter().rev() {
         if WORDS.later.is_in(&fold_spaced(turn), &fold_compact(turn)) {
             return false;
         }
-        match stand(&sentences(turn, at), at, others) {
+        match stand(&sentences(turn, at, lang), at, others) {
             (Stand::Yes { named }, another) => return named || (only && !another),
             (Stand::No, _) => return false,
             // Another time, and nothing on this one.
@@ -594,9 +726,9 @@ pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only:
 
 /// They have taken back a yes to `at` in `turns`, put it off, or gone on to
 /// another time.
-pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime]) -> bool {
+pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     turns.iter().any(|turn| {
-        let (now, another) = stand(&sentences(turn, at), at, others);
+        let (now, another) = stand(&sentences(turn, at, lang), at, others);
         WORDS.later.is_in(&fold_spaced(turn), &fold_compact(turn)) || now == Stand::No || (another && now != Stand::Yes { named: true })
     })
 }
@@ -733,11 +865,11 @@ static CANCEL_WORDS: LazyLock<CancelWords> = LazyLock::new(|| {
     CancelWords {
         said: words(&[CANCEL]),
         said_glued: glued(CANCEL_GLUED),
-        known: words(&[CANCEL_LIGHT, LIGHT, LEAD, YES_LIGHT, YES_FIRST, YES_SHORT]),
+        known: words(&[CANCEL_LIGHT, LIGHT, LEAD, YES_LIGHT, YES_FIRST, YES_SHORT, YES_ALONE]),
         known_glued: glued(&[CANCEL_GLUED, CANCEL_LIGHT_GLUED, FILLERS, PARTICLES, &answers].concat()),
         requests: Lists::of(REQUESTS, REQUESTS_GLUED),
-        no_no: Lists::of(NO_NO, CANCEL_NO_NO_GLUED),
-        no: Lists::of(CANCEL_NO, CANCEL_NO_GLUED),
+        no_no: no_no(CANCEL_NO_NO_GLUED),
+        no: Lists::of(&[CANCEL_NO, NOT].concat(), &[CANCEL_NO_GLUED, NOT_GLUED].concat()),
         not_off: Lists::of(NOT_OFF, NOT_OFF_GLUED),
         either_way: glued(EITHER_WAY_GLUED),
     }
@@ -771,7 +903,7 @@ impl Clause {
 /// Whether one turn of the caller's agrees to cancel the appointment at `at`;
 /// None: it says nothing on it. Unlike a time, which may be refused and agreed to
 /// in one breath, a single no, "wait" or word of another one is enough against it.
-fn agrees_off(turn: &str, at: NaiveDateTime) -> Option<bool> {
+fn agrees_off(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> Option<bool> {
     let w = &*CANCEL_WORDS;
     let (spaced, compact) = (fold_spaced(turn), fold_compact(turn));
     if WORDS.later.is_in(&spaced, &compact) || w.not_off.is_in(&spaced, &compact) {
@@ -791,7 +923,7 @@ fn agrees_off(turn: &str, at: NaiveDateTime) -> Option<bool> {
         return Some(false);
     }
     let mut yes = false;
-    for s in sentences(turn, at) {
+    for s in sentences(turn, at, lang) {
         let cancels = s.clauses.iter().any(Clause::cancels);
         if s.asks {
             if cancels && w.requests.is_in(&fold_spaced(s.text), &fold_compact(s.text)) {
@@ -817,8 +949,8 @@ fn agrees_off(turn: &str, at: NaiveDateTime) -> Option<bool> {
 /// The caller agreed to cancel the appointment at `at` that they have. `turns`:
 /// what they said since they were asked, the first first; the latest turn that
 /// says anything on it decides. To ask for it again ("cancel it, please") is a yes.
-pub fn agrees_to_cancel(turns: &[&str], at: NaiveDateTime) -> bool {
-    turns.iter().rev().find_map(|turn| agrees_off(turn, at)).unwrap_or(false)
+pub fn agrees_to_cancel(turns: &[&str], at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    turns.iter().rev().find_map(|turn| agrees_off(turn, at, lang)).unwrap_or(false)
 }
 
 /// `said`, all of the caller's words, ends with a goodbye: they were done, not
@@ -837,6 +969,15 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2030, 1, day).unwrap().and_hms_opt(hour, 0, 0).unwrap()
     }
 
+    /// On a call whose language is not known.
+    fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only: bool) -> bool {
+        super::agrees(turns, at, others, only, None)
+    }
+
+    fn agrees_to_cancel(turns: &[&str], at: NaiveDateTime) -> bool {
+        super::agrees_to_cancel(turns, at, None)
+    }
+
     fn yes(text: &str) -> bool {
         agrees(&[text], at(7, 10), &[], true)
     }
@@ -844,6 +985,47 @@ mod tests {
     fn all(want: bool, texts: &[&str]) {
         let wrong: Vec<&&str> = texts.iter().filter(|t| yes(t) != want).collect();
         assert!(wrong.is_empty(), "not {want}: {wrong:#?}");
+    }
+
+    /// Refused, asked back, told of somebody else, or a word that is a yes only in
+    /// another language.
+    #[test]
+    fn a_no_a_question_or_another_language_is_no_yes() {
+        all(false, &[
+            "das passt nid, mantig", "Ja said monday at ten is fine", "montag um zehn, passt das", "el lunes a las diez te vale", "el lunes a las diez o que", "lundi a dix heures, ca vous va", "segunda as dez pode ser",
+            // id, ms, fil, nl, tr, hi, ar, th
+            "saya tak boleh", "tak bisa", "tak boleh", "tak nak", "saya tak boleh esok", "sim saya rusak", "sim card ko sira", "ok nee", "ja nee", "tamam mı", "ठीक है क्या", "طيب بس ما أقدر", "ماشي للحمام", "ชื่อโอเคค่ะ", "राम जी",
+            // vi: "don't" and "right" differ in one accent.
+            "Đừng",
+        ]);
+    }
+
+    /// The same rules on sentences nobody wrote them for.
+    #[test]
+    fn a_report_a_question_and_a_no_in_other_words_are_no_yes() {
+        all(false, &["my husband said monday at ten works", "ist montag um zehn ok", "ja, nee, montag geht nicht"]);
+    }
+
+    /// "Ja" and "sim" with something unknown after them are a yes only on a call held
+    /// in that language; a card or a name is none there either.
+    #[test]
+    fn a_yes_of_one_language_counts_on_a_call_in_it() {
+        let said = |text: &str, lang| super::agrees(&[text], at(7, 10), &[], true, lang);
+        for (text, own) in [("Ja ich komm vorbei", Lang::De), ("Sim a gente se fala", Lang::Pt)] {
+            assert!(said(text, Some(own)), "{text}");
+            for other in [None, Some(Lang::En), Some(Lang::ZhTw), Some(Lang::Es)] {
+                assert!(!said(text, other), "{text} {other:?}");
+            }
+        }
+        for lang in [None, Some(Lang::Pt), Some(Lang::De), Some(Lang::En)] {
+            assert!(said("Ja", lang) && said("Sim, por favor", lang) && said("Ja, bitte", lang));
+            assert!(!said("sim card ko sira", lang) && !said("Ja said monday at ten is fine", lang) && !said("ja nee", lang) && !said("tak", lang), "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn a_yes_in_the_words_of_a_region_is_one() {
+        all(true, &["haan ji monday ten o clock is fine", "can lah monday ten confirm", "jo, des passt", "jo, das geit", "orale, el siete a las diez", "sim, pode ser no correio as dez", "嗯，十点我在", "Yes, can you put me down for that", "Yes, my wife said monday is fine", "Pode ser", "ماشي", "जी", "जी हाँ"]);
     }
 
     #[test]

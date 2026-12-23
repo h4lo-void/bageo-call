@@ -2922,7 +2922,7 @@ impl Book {
     /// Their words since `ai` agree to cancel the appointment at `start`.
     fn says_cancel(&self, ai: u64, start: &str) -> bool {
         let said = self.said_after(ai);
-        parse_local(start).is_some_and(|at| crate::agreed::agrees_to_cancel(&said.iter().map(String::as_str).collect::<Vec<_>>(), at))
+        parse_local(start).is_some_and(|at| crate::agreed::agrees_to_cancel(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, self.talk.lang))
     }
 
     /// The other times the caller was told of.
@@ -2934,7 +2934,7 @@ impl Book {
     fn recheck_yes(&mut self, start: &str) {
         let said = self.since(start);
         let said: Vec<&str> = said.iter().map(String::as_str).collect();
-        if parse_local(start).is_none_or(|at| crate::agreed::takes_back(&said, at, &self.others(start))) {
+        if parse_local(start).is_none_or(|at| crate::agreed::takes_back(&said, at, &self.others(start), self.talk.lang)) {
             self.agreed = self.agreed.take().filter(|a| a != start);
         }
     }
@@ -2949,7 +2949,7 @@ impl Book {
         let only = !self.put_to.iter().any(|(other, t)| other != start && *t >= turn);
         let others = self.others(start);
         let said = self.since(start);
-        crate::agreed::agrees(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, &others, only)
+        crate::agreed::agrees(&said.iter().map(String::as_str).collect::<Vec<_>>(), at, &others, only, self.talk.lang)
     }
 
     /// They were asked about `start` often enough: the owner clears it up.
@@ -3842,7 +3842,7 @@ impl CallAppointments {
                 let at = parse_local(&o.start);
                 let others: Vec<NaiveDateTime> = all.iter().copied().filter(|t| Some(*t) != at).collect();
                 // Not "only" one: a bare yes does not do here.
-                at.is_some_and(|at| crate::agreed::agrees(&b.since(&o.start).iter().map(String::as_str).collect::<Vec<_>>(), at, &others, false))
+                at.is_some_and(|at| crate::agreed::agrees(&b.since(&o.start).iter().map(String::as_str).collect::<Vec<_>>(), at, &others, false, b.talk.lang))
             };
             let named: Vec<LeftOpen> = open.iter().filter(names).cloned().collect();
             (open, named)

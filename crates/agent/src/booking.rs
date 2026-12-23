@@ -1,7 +1,8 @@
 //! Booking rules: which times a caller may be offered. No I/O and no clock —
 //! busy times and `now` are passed in, all in the phone's local time.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::LazyLock;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
@@ -746,20 +747,29 @@ pub fn fitting(known: &[Known], said: &Said<'_>) -> Vec<usize> {
     left
 }
 
-/// Words of a caller who wants something cancelled ([`says`]; Arabic by
+/// Words of a caller who wants something cancelled ([`wishes`]; Arabic by
 /// [`arabic_cancel`]). One not on the list only costs a question more.
 const CANCEL_WORDS: &[&str] = &[
-    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "call off", "calloff", "anular", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
+    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "call off", "calloff", "anul", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
     "huy lich", "huylich", "huy hen", "huyhen", "batal", "रद्द", "iptal", "odwol",
 ];
 
-/// German stems that also sit inside a compound ("Terminabsage").
+/// German stems that also sit inside a compound ("Terminabsage"), and what may
+/// come after them: a "Verleger" is a publisher.
 const IN_A_WORD: &[&str] = &["absag", "stornier", "verschieb", "verschob", "verleg", "umbuchen", "andern"];
+const GERMAN_ENDS: &[&str] = &["", "e", "en", "t", "st", "et", "est", "te", "ten", "ter", "ene", "enen", "end", "ung", "ungen"];
 /// Stems that take a prefix, in Indonesian, and the prefixes.
 const PREFIXED: &[&str] = &["batal", "ubah"];
 const PREFIXES: &[&str] = &["di", "mem", "pem", "me", "ter", "meng", "mer", "ber", "peng", "per"];
-/// Before "reporter" they make it the English or French noun, not French "postpone".
-const NOUN_BEFORE: &[&str] = &["a", "an", "the", "this", "that", "our", "your", "news", "un", "am", "im"];
+/// "Reporter" is French for "postpone" only where a verb stands or before what is
+/// postponed; else it is somebody's job.
+const VERB_AFTER: &[&str] = &[
+    "de", "d", "pour", "faut", "veux", "veut", "voudrais", "voudrait", "souhaite", "aimerais", "peux", "peut", "pouvez", "pourriez", "pouvons", "dois", "doit", "devons", "vais", "allons", "faire", "vous",
+];
+const VERB_BEFORE: &[&str] = &["le", "la", "les", "l", "mon", "ma", "mes", "notre", "votre", "au", "aux", "ce", "cet", "cette"];
+const NOUN_BEFORE: &[&str] = &["a", "an", "the", "this", "that", "our", "your", "news", "un", "am", "im", "suis", "est", "comme"];
+/// Longer words that begin like one of ours and mean something else.
+const ANOTHER_WORD: &[&str] = &["movers", "movement", "deplacement", "отменн"];
 
 /// Folded, with single spaces, and Latin words set off from another script.
 fn words_of(text: &str) -> String {
@@ -775,71 +785,403 @@ fn words_of(text: &str) -> String {
     out
 }
 
-/// `said` ([`words_of`]) holds `word`. A Latin word counts from the start of a
-/// word (endings follow it), never from the middle of one; other scripts are
-/// looked for anywhere, spaces aside.
-fn says(said: &str, word: &str) -> bool {
-    let folded = crate::urgency::fold_spaced(word);
-    let word = folded.trim();
-    if !word.is_ascii() {
-        let compact: String = said.chars().filter(|c| !c.is_whitespace()).collect();
-        return compact.contains(&crate::urgency::fold_compact(word));
-    }
-    let list: Vec<&str> = said.split_whitespace().collect();
-    if word == "reporter" {
-        return (0..list.len()).any(|i| list[i] == word && !(i > 0 && NOUN_BEFORE.contains(&list[i - 1])));
-    }
-    said.contains(&format!(" {word}"))
-        || (IN_A_WORD.contains(&word) && list.iter().any(|w| w.contains(word)))
-        || (PREFIXED.contains(&word) && list.iter().any(|w| PREFIXES.iter().any(|p| w.strip_prefix(p).is_some_and(|rest| rest.starts_with(word)))))
-}
-
-/// Forms of the Arabic "cancel", as whole words: the article and "tomorrow" or
+/// Forms of the Arabic "cancel", as a whole word: the article and "tomorrow" or
 /// "lunch" begin with the same two letters.
-pub fn arabic_cancel(said: &str) -> bool {
+pub fn arabic_cancel(word: &str) -> bool {
     const ENDINGS: &[&str] = &[
         "", "اء", "اءه", "اءها", "اءهم", "اءك", "اؤه", "اؤها", "ائه", "ائها", "ائهم", "ائك", "ي", "يه", "يها", "يهم", "يني", "يت", "يته", "يتها", "يتم", "ينا", "يلي",
         "يلو", "وا", "وه", "و", "ه", "ها", "اه", "اها",
     ];
-    said.split_whitespace().any(|word| {
-        let word = word.strip_prefix(['و', 'ف']).unwrap_or(word);
-        ["", "بال", "لل", "ال", "ل", "ب", "س"].iter().any(|before| {
-            let rest = word.strip_prefix(before).and_then(|w| w.strip_prefix("الغ"));
-            // "بالغ" is "adult".
-            rest.is_some_and(|rest| ENDINGS.contains(&rest) && !(*before == "ب" && rest.is_empty()))
-        })
+    let word = word.strip_prefix(['و', 'ف']).unwrap_or(word);
+    ["", "بال", "لل", "ال", "ل", "ب", "س"].iter().any(|before| {
+        let rest = word.strip_prefix(before).and_then(|w| w.strip_prefix("الغ"));
+        // "بالغ" is "adult".
+        rest.is_some_and(|rest| ENDINGS.contains(&rest) && !(*before == "ب" && rest.is_empty()))
     })
 }
 
 /// The same for something moved.
 const CHANGE_WORDS: &[&str] = &[
     "改期", "改时间", "改到", "改约", "改预约", "改一下", "改个时间", "延期", "変更", "ずらし", "변경", "바꾸", "바꿔", "옮기", "미루", "reschedul", "move", "change", "cambiar", "deplac", "decaler",
-    "reporter", "verschieb", "verleg", "remarcar", "mudar", "spostar", "rimandar", "перенес", "เลื่อน", "doi lich", "doilich", "doi gio", "doigio", "ubah", "تاجيل", "تغيير", "बदल", "ertele",
+    "reporter", "reportez", "reportons", "verschieb", "verleg", "remarcar", "mudar", "spostar", "rimandar", "перенес", "เลื่อน", "doi lich", "doilich", "doi gio", "doigio", "ubah", "تاجيل", "تغيير", "बदल", "ertele",
     "przeloz",
 ];
 
-/// Things people book that read like a wish for another time.
-const NOT_A_CHANGE: &[&str] = &["oil change", "tire change", "tyre change", "exchange", "remove", "removal", "cambio de aceite", "troca de óleo", "オイル交換"];
+/// Things people say or book with one of these words in them that are about
+/// something else. Cut out first.
+const NOT_A_CHANGE: &[&str] = &[
+    "oil change", "oil changes", "tire change", "tire changes", "tyre change", "tyre changes", "address change", "exchange", "exchanges", "exchanged", "exchanging", "remove", "removed", "removing", "removal", "オイル交換", "キャンセル待ち", "キャンセルリスト", "取消線", "취소선", "취소표", "cancellation list", "noise canceling", "noise cancelling",
+    // Money and the like.
+    "tipo de cambio", "tasa de cambio", "casa de cambio", "en cambio", "a cambio", "cambio de moneda", "cambio de divisas", "taxa de câmbio", "taux de change", "bureau de change", "small change", "spare change", "keep the change", "climate change",
+    "geld wechseln", "reifen wechseln", "öl wechseln",
+    // To another home.
+    "moved in", "moving in", "moved out", "moving out", "move out", "moved away", "moving away", "moved here", "me mudar",
+    // A suggestion, or what happens else: no refusal.
+    "why don't you", "why don't we", "why not", "por qué no", "por que não", "pourquoi ne pas", "warum nicht", "if not", "si no", "wenn nicht", "falls nicht", "se não", "不然",
+    "可不可以", "可唔可以", "能不能", "要不要", "是不是", "好不好", "行不行", "會不會", "想不想", "有沒有", "得唔得", "特別", "個別", "分別", "告別", "級別", "性別",
+];
+/// What "move" and "change" have to do with when it is no time, after
+/// [`BEFORE_THINGS`]; in Hindi and Arabic it may stand before them.
+const THINGS: &[&str] = &[
+    "house", "home", "apartment", "flat", "city", "town", "abroad", "address", "clothes", "shoes", "job", "jobs", "oil", "tire", "tires", "tyre", "tyres", "battery", "diaper", "company", "truck", "van",
+    "casa", "piso", "departamento", "apartamento", "ciudad", "dirección", "ropa", "trabajo", "aceite", "llantas", "ruedas", "maison", "appartement", "travail", "adresse", "huile", "pneu", "pneus", "cidade", "endereço", "emprego", "roupa",
+    "óleo", "olio", "gomme", "indirizzo", "lavoro", "vestiti", "масло", "квартиру", "زيت", "الزيت", "البيت", "العنوان", "الملابس", "तेल", "टायर", "कपड़े", "घर", "पता", "oli", "rumah", "alamat",
+];
+const BEFORE_THINGS: &[&str] = &["to", "a", "an", "the", "my", "our", "your", "new", "into", "another", "of", "de", "del", "di", "d", "da", "do", "l", "la", "le", "el", "il", "un", "una", "uma", "une", "mi", "ma", "mon", "o", "para", "nova", "nueva"];
+const MAY_BE_THINGS: &[&str] = &["mov", "chang", "cambi", "mud", "troc", "ubah", "تغيير", "बदल", "перенес"];
 
-/// The words of `text` that may speak of a change.
-fn on_change(text: &str) -> String {
-    NOT_A_CHANGE.iter().fold(words_of(text), |said, w| {
-        let folded = crate::urgency::fold_spaced(w);
-        match folded.trim() {
-            w if w.is_ascii() => said.replace(&format!(" {w}"), " "),
-            w => said.replace(w, " "),
+/// "改到" with a place after it and no time.
+const TO_A_PLACE: &[&str] = &["改到", "改在", "換到", "移到", "挪到", "調到"];
+const PLACES: &[&str] = &["家", "樓", "門口", "店", "公司", "路", "街", "站", "那邊", "這邊", "地方", "地址", "院", "校", "餐廳", "大廳", "停車"];
+const TIMES: &[&str] = &["點", "星期", "禮拜", "週", "號", "月", "天", "日", "上午", "下午", "中午", "早上", "晚", "下次", "時", "之後", "以後", "年"];
+
+/// A no right before the word, and what may stand between: "I'm not calling to
+/// cancel", but "I can't come, cancel it". Folded phrases, the longest first.
+struct Refusals {
+    no: Vec<Vec<String>>,
+    between: Vec<Vec<String>>,
+    /// Between a no and an infinitive only: "no quiero cancelar", not "no quiero,
+    /// cancela" said without a pause.
+    between_verb: Vec<Vec<String>>,
+    /// The same with "cancelled".
+    between_done: Vec<Vec<String>>,
+    /// After the word, and what may stand between.
+    after: Vec<Vec<String>>,
+    after_between: Vec<Vec<String>>,
+    /// After it, when that is the end or goes on with [`ONLY`].
+    after_end: Vec<Vec<String>>,
+}
+
+const NO_WORDS: &[&str] = &[
+    "not", "no", "never", "don't", "dont", "won't", "wont", "didn't", "didnt", "doesn't", "doesnt", "can't", "cant", "cannot", "couldn't", "wouldn't", "shouldn't", "haven't", "isn't", "without", "nunca", "sin", "tampoco", "não", "nem", "sem", "num",
+    "ne", "n", "pas", "sans", "jamais", "nicht", "nie", "kein", "keine", "keinen", "ohne", "nid", "nöd", "ned", "net", "non", "niet", "geen", "не", "ні", "без", "không", "chưa", "khỏi", "chẳng", "jangan", "tidak", "nggak", "enggak", "gak", "tak", "bukan",
+    "belum", "huwag", "wag", "hindi", "huwag i", "huwag mag", "wag i", "hindi i", "لا", "لم", "لن", "مش", "مو", "ما", "ليس", "بدون", "मत", "नहीं", "न",
+];
+const BETWEEN: &[&str] = &[
+    "want to", "wanna", "want you to", "want me to", "need to", "need you to", "have to", "going to", "gonna", "trying to", "calling to", "here to", "planning to", "asking to", "asking you to", "like to", "mean to", "meant to", "wish to", "supposed to", "told you to",
+    "saying to", "ever", "really", "actually", "la", "lo", "las", "los", "me", "nos", "le", "les", "se", "te", "l", "voy a", "vamos a", "vaya a", "es para", "es", "era para", "llamo para", "llamaba para", "para", "hace falta", "hay que", "tiene que",
+    "tienes que", "quiero que", "é para", "era para", "pra", "é pra", "o", "a", "quero que", "liguei para", "ligando para", "estou", "pour", "de", "d", "besoin", "envie", "venu", "zu", "den termin", "meinen termin", "termin", "mehr", "extra", "gleich", "ganz",
+    "te", "willen", "надо", "нужно", "хочу", "буду", "стоит", "собираюсь", "muốn", "cần", "phải", "có", "là", "định", "usah", "perlu", "mau", "ingin", "nak", "untuk", "chcę", "trzeba", "أريد", "أبغى", "أبي", "بدي", "عايز", "أن", "داعي", "رح",
+];
+const BETWEEN_VERB: &[&str] = &["quiero", "quisiera", "deseo", "necesito", "pienso", "pretendo", "quero", "queria", "preciso", "precisa", "vou", "vai", "vamos", "veux", "voudrais", "souhaite", "vais", "faut", "voglio", "vorrei", "devo"];
+const BETWEEN_DONE: &[&str] = &["want it", "want that", "want this", "want them", "want my appointment", "be", "been"];
+const NO_AFTER: &[&str] = &[
+    "मत", "नहीं", "नही", "न", "etme", "etmeyin", "etmeyiniz", "etmeyelim", "etmem", "etmiyorum", "etmiyoruz", "değil", "yok", "istemiyorum", "etmek istemiyorum", "не надо", "не нужно", "не буду", "не хочу", "не стоит", "не будем", "не треба",
+];
+const AFTER_BETWEEN: &[&str] = &["le", "la", "les", "lo", "ihn", "surtout", "bitte", "will ich", "möchte ich", "wollte ich", "wollen wir", "muss ich", "करना", "करनी", "कर"];
+const NO_AFTER_END: &[&str] = &["pas", "nicht", "nid", "nöd", "ned", "net", "niet", "no", "não", "non", "nein"];
+const ONLY: &[&str] = &["nur", "sondern", "mehr", "bitte", "noch", "solo", "so", "sino", "pero", "mas", "seulement", "juste", "mon", "ma", "le", "la", "ce", "alleen", "maar", "solamente", "ma"];
+/// "Can't you cancel it?" asks for it.
+const CAN: &[&str] = &["can't", "cant", "cannot", "couldn't", "pouvez", "peux", "puede", "puedes", "podría", "können", "könnten", "kann", "pode", "poderia", "можете"];
+
+/// The same in scripts without spaces, and in Korean.
+const ZH_NO: &[&str] = &["不", "別", "沒", "勿", "甭", "唔", "唔好", "唔使", "冇", "莫", "毋"];
+const ZH_BETWEEN: &[&str] = &[
+    "要", "想", "是", "用", "必", "需要", "須", "打算", "有", "說", "話", "會", "能", "可以", "幫我", "給我", "請", "把", "它", "再", "真的", "隨便", "全部", "直接", "你", "您", "你們", "是來", "為了", "叫你", "叫", "讓", "我的", "那個", "那筆", "這筆", "預約", "急著",
+    "馬上", "完全",
+];
+const JA_NO: &[&str] = &["ない", "ません", "なく", "なかった", "なし", "せず", "さず", "不要", "やめ", "だめ", "ダメ"];
+/// "Have to" is made of a no as well.
+const JA_MUST: &[&str] = &["なければ", "なきゃ", "なくちゃ", "なくては", "ないと", "ねば"];
+const JA_BETWEEN: &[&str] = &[
+    "は", "を", "も", "が", "の", "に", "し", "す", "さ", "ら", "する", "した", "したい", "したく", "しよう", "じゃ", "では", "で", "とか", "なんて", "つもり", "わけ", "話", "必要", "こと", "あり", "いら", "いり", "という", "って",
+];
+const KO_NO: &[&str] = &["지마", "지말", "지는마", "지않", "지는않", "지도않", "말고", "말구", "아니", "아닌", "아닙", "없", "싫"];
+const KO_BETWEEN: &[&str] = &["는", "은", "를", "을", "도", "가", "이", "하", "한", "할", "하는", "하려는", "하려고", "하고싶", "고싶", "게", "건", "거", "것", "생각", "필요", "계획", "마음", "일", "한다는", "단"];
+const TH_NO: &[&str] = &["ไม่", "อย่า", "ห้าม"];
+const TH_BETWEEN: &[&str] = &["ต้อง", "จะ", "ได้จะ", "อยาก", "ให้", "ใช่", "ขอ", "ต้องการ", "ควร"];
+/// Before a word it is a name: "ชื่อเลื่อน".
+const TH_NAMES: &[&str] = &["ชื่อ", "ร้าน", "คุณ", "นาย", "น้อง"];
+const TH_THINGS: &[&str] = &["ตำแหน่ง", "ขั้น", "ชั้น", "ยศ", "รถ"];
+
+fn phrases(lists: &[&[&str]]) -> Vec<Vec<String>> {
+    let mut v: Vec<Vec<String>> = lists.iter().flat_map(|l| l.iter()).map(|w| crate::urgency::fold_spaced(w).split_whitespace().map(str::to_string).collect()).collect();
+    v.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    v
+}
+
+fn compacts(list: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = list.iter().map(|w| crate::urgency::fold_compact(w)).collect();
+    v.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    v
+}
+
+struct Glued {
+    zh_no: Vec<String>,
+    zh_between: Vec<String>,
+    can: Vec<String>,
+    ja_no: Vec<String>,
+    ja_must: Vec<String>,
+    ja_between: Vec<String>,
+    places: Vec<String>,
+    times: Vec<String>,
+    to_a_place: Vec<String>,
+}
+
+static REFUSALS: LazyLock<Refusals> = LazyLock::new(|| Refusals {
+    no: phrases(&[NO_WORDS]),
+    between: phrases(&[BETWEEN]),
+    between_verb: phrases(&[BETWEEN_VERB]),
+    between_done: phrases(&[BETWEEN_DONE]),
+    after: phrases(&[NO_AFTER]),
+    after_between: phrases(&[AFTER_BETWEEN]),
+    after_end: phrases(&[NO_AFTER_END]),
+});
+static GLUED: LazyLock<Glued> = LazyLock::new(|| Glued {
+    zh_no: compacts(ZH_NO),
+    zh_between: compacts(ZH_BETWEEN),
+    can: compacts(&["能", "可以"]),
+    ja_no: compacts(JA_NO),
+    ja_must: compacts(JA_MUST),
+    ja_between: compacts(JA_BETWEEN),
+    places: compacts(PLACES),
+    times: compacts(TIMES),
+    to_a_place: compacts(TO_A_PLACE),
+});
+static SAYINGS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut v: Vec<String> = NOT_A_CHANGE.iter().map(|w| crate::urgency::fold_spaced(w).trim().to_string()).collect();
+    v.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    v
+});
+static OF_THINGS: LazyLock<(HashSet<String>, HashSet<String>)> = LazyLock::new(|| {
+    let set = |list: &[&str]| list.iter().map(|w| crate::urgency::fold_compact(w)).collect();
+    (set(THINGS), set(BEFORE_THINGS))
+});
+
+fn ends_with(said: &[&str], phrase: &[String]) -> bool {
+    said.len() >= phrase.len() && said[said.len() - phrase.len()..].iter().zip(phrase).all(|(a, b)| a == b)
+}
+
+fn starts_with(said: &[&str], phrase: &[String]) -> bool {
+    said.len() >= phrase.len() && said.iter().zip(phrase).all(|(a, b)| a == b)
+}
+
+/// `text` without any number of `list` at its end.
+fn cut_end<'a>(mut text: &'a str, list: &[String]) -> &'a str {
+    while let Some(rest) = list.iter().find_map(|w| text.strip_suffix(w.as_str())) {
+        text = rest;
+    }
+    text
+}
+
+fn cut_start<'a>(mut text: &'a str, list: &[&str]) -> &'a str {
+    while let Some(rest) = list.iter().find_map(|w| text.strip_prefix(w)) {
+        text = rest;
+    }
+    text
+}
+
+/// What stands between two commas, folded, without [`NOT_A_CHANGE`].
+struct Part {
+    said: String,
+    compact: String,
+    asks: bool,
+}
+
+fn parts(text: &str) -> Vec<Part> {
+    text.split_inclusive([',', '，', '、', '،', '.', '。', '!', '！', '?', '？', '؟', '।', '…', ';', '；', '\n'])
+        .filter(|p| p.chars().any(char::is_alphanumeric))
+        .map(|p| {
+            // "Đừng" (don't) folds to the same as "đúng" (right).
+            let said = words_of(&p.to_lowercase().replace("đừng", "không"));
+            let said = SAYINGS.iter().fold(said, |said, w| if w.is_ascii() { said.replace(&format!(" {w} "), " | ") } else { said.replace(w.as_str(), " | ") });
+            let compact: String = said.chars().filter(|c| !c.is_whitespace()).collect();
+            let compact = SAYINGS.iter().filter(|w| !w.is_ascii()).fold(compact, |said, w| said.replace(w.as_str(), "|"));
+            let asks = p.trim_end().ends_with(['?', '？', '؟']) || compact.ends_with(['吗', 'か', '까']);
+            Part { said, compact, asks }
+        })
+        .collect()
+}
+
+fn is_in(c: char, ranges: &[std::ops::RangeInclusive<u32>]) -> bool {
+    ranges.iter().any(|r| r.contains(&(c as u32)))
+}
+
+const KANA: &[std::ops::RangeInclusive<u32>] = &[0x3040..=0x30FF];
+const HANGUL: &[std::ops::RangeInclusive<u32>] = &[0x1100..=0x11FF, 0xAC00..=0xD7A3];
+const THAI: &[std::ops::RangeInclusive<u32>] = &[0x0E00..=0x0E7F];
+const HAN: &[std::ops::RangeInclusive<u32>] = &[0x3040..=0x30FF, 0x3400..=0x9FFF, 0xF900..=0xFAFF];
+
+impl Part {
+    /// It holds `word`, not after or before a no, and not about something that is
+    /// no appointment. A Latin word counts from the start of a word (endings
+    /// follow it), never from the middle of one.
+    fn wishes(&self, tokens: &[&str], word: &str) -> bool {
+        let folded = crate::urgency::fold_spaced(word);
+        let word = folded.trim();
+        let first = word.chars().next().unwrap_or(' ');
+        if is_in(first, HANGUL) {
+            return tokens.iter().enumerate().any(|(i, t)| t.find(word).is_some_and(|at| !self.refused_ko(tokens, i, at, word)));
         }
+        let glued = |refused: &dyn Fn(&str, &str) -> bool| {
+            let word = crate::urgency::fold_compact(word);
+            self.compact.match_indices(word.as_str()).any(|(i, _)| !refused(&self.compact[..i], &self.compact[i + word.len()..]))
+        };
+        if is_in(first, THAI) {
+            return glued(&|before, after| {
+                let names = TH_NAMES.iter().any(|w| before.ends_with(w));
+                let mut before = before;
+                while let Some(rest) = TH_BETWEEN.iter().find_map(|w| before.strip_suffix(w)) {
+                    before = rest;
+                }
+                names || TH_THINGS.iter().any(|w| after.starts_with(w)) || TH_NO.iter().any(|w| before.ends_with(w))
+            });
+        }
+        if is_in(first, HAN) {
+            let g = &*GLUED;
+            let to_place = g.to_a_place.iter().any(|w| w.as_str() == word);
+            return glued(&|before, after| {
+                let has = |list: &[String]| list.iter().any(|w| after.contains(w.as_str()));
+                (to_place && has(&g.places) && !has(&g.times) && !after.chars().any(|c| c.is_ascii_digit())) || self.refused_han(before, after)
+            });
+        }
+        self.hits(tokens, word).into_iter().any(|(from, to)| !self.refused(tokens, from, to) && !about_a_thing(tokens, from, to))
+    }
+
+    /// Where `word` is among `tokens`: from, and to before.
+    fn hits(&self, tokens: &[&str], word: &str) -> Vec<(usize, usize)> {
+        let list: Vec<&str> = word.split_whitespace().collect();
+        let (last, head) = list.split_last().unwrap_or((&"", &[]));
+        let fits = |t: &str| {
+            if ANOTHER_WORD.iter().any(|w| t.starts_with(w)) {
+                return false;
+            }
+            if IN_A_WORD.contains(&word) {
+                return t.split_once(word).is_some_and(|(before, end)| GERMAN_ENDS.contains(&end) && !before.ends_with('w'));
+            }
+            let prefixed = PREFIXED.contains(&word) && PREFIXES.iter().any(|p| t.strip_prefix(p).is_some_and(|rest| rest.starts_with(word)));
+            prefixed || if last.is_ascii() { t.starts_with(last) } else { t.contains(last) }
+        };
+        (0..tokens.len())
+            .filter(|i| i + list.len() <= tokens.len() && tokens[*i..].iter().zip(head).all(|(a, b)| a == b) && fits(tokens[i + head.len()]))
+            .filter(|i| word != "reporter" || postpones(tokens, *i))
+            .map(|i| (i, i + list.len()))
+            .collect()
+    }
+
+    fn refused(&self, tokens: &[&str], from: usize, to: usize) -> bool {
+        let r = &*REFUSALS;
+        let hit = tokens[to - 1];
+        let verb = ["r", "re", "rla", "rlo", "rlas", "rlos"].iter().any(|end| hit.ends_with(end));
+        let done = hit.ends_with("ed");
+        let mut before = &tokens[..from];
+        loop {
+            let more: [&[Vec<String>]; 2] = [if verb { &r.between_verb[..] } else { &[] }, if done { &r.between_done[..] } else { &[] }];
+            let Some(phrase) = r.between.iter().chain(more.into_iter().flatten()).find(|p| ends_with(before, p)) else {
+                break;
+            };
+            before = &before[..before.len() - phrase.len()];
+        }
+        let can = self.asks && CAN.iter().any(|w| crate::urgency::fold_spaced(w).split_whitespace().all(|w| tokens.contains(&w)));
+        // "Je viens pas, annulez" said without a pause; and "tak" is a yes in Polish.
+        let polish = || ["odwol", "anul", "przeloz"].iter().any(|w| hit.starts_with(w));
+        let other_verb = (matches!(before.last(), Some(&"pas" | &"non")) && hit.ends_with("ez")) || (before.last() == Some(&"tak") && polish());
+        if !can && !other_verb && r.no.iter().any(|p| ends_with(before, p)) {
+            return true;
+        }
+        let mut after = &tokens[to..];
+        loop {
+            if r.after.iter().any(|p| starts_with(after, p)) {
+                return true;
+            }
+            if r.after_end.iter().any(|p| starts_with(after, p) && after.get(p.len()).is_none_or(|next| ONLY.contains(next))) {
+                return !can;
+            }
+            let Some(phrase) = r.after_between.iter().find(|p| starts_with(after, p)) else {
+                return false;
+            };
+            after = &after[phrase.len()..];
+        }
+    }
+
+    fn refused_han(&self, before: &str, after: &str) -> bool {
+        let g = &*GLUED;
+        let begins = |text: &str, list: &[String]| list.iter().any(|w| text.starts_with(w.as_str()));
+        if self.compact.chars().any(|c| is_in(c, KANA)) {
+            let between: Vec<&str> = g.ja_between.iter().map(String::as_str).collect();
+            let mut rest = after;
+            loop {
+                if begins(rest, &g.ja_no) {
+                    // "Shall we change it?"
+                    return !begins(rest, &g.ja_must) && !(self.asks && rest.starts_with("ません"));
+                }
+                let Some(next) = between.iter().find_map(|w| rest.strip_prefix(w)) else {
+                    return false;
+                };
+                rest = next;
+            }
+        }
+        let rest = cut_end(before, &g.zh_between);
+        let between = &before[rest.len()..];
+        let can = self.asks && g.can.iter().any(|w| between.contains(w.as_str()));
+        // "That day won't do, I want to cancel" said without a pause.
+        let apart = g.can.iter().any(|w| between.contains(&format!("{w}要")));
+        !can && !apart && g.zh_no.iter().any(|w| rest.ends_with(w.as_str()))
+    }
+
+    /// `word` is in the token `i`, at the byte `at` of it.
+    fn refused_ko(&self, tokens: &[&str], i: usize, at: usize, word: &str) -> bool {
+        let no = |t: &str| t == "안" || (t == "못" && !self.asks);
+        if (at == 0 && i > 0 && no(tokens[i - 1])) || (at > 0 && no(&tokens[i][..at])) {
+            return true;
+        }
+        let rest = format!("{}{}", &tokens[i][at + word.len()..], tokens[i + 1..].concat());
+        // "취소 안 할래요"; not "취소 안 돼요?" nor "취소 안내".
+        let noun = cut_start(&rest, &["는", "은", "를", "도"]);
+        if noun.strip_prefix('안').is_some_and(|r| !["되", "돼", "될", "됩", "내"].iter().any(|w| r.starts_with(w))) || (noun.starts_with('못') && !self.asks) {
+            return true;
+        }
+        let mut rest = rest.as_str();
+        loop {
+            if KO_NO.iter().any(|w| rest.starts_with(w)) {
+                return true;
+            }
+            let Some(next) = KO_BETWEEN.iter().filter_map(|w| rest.strip_prefix(w)).min_by_key(|r| r.len()) else {
+                return false;
+            };
+            rest = next;
+        }
+    }
+}
+
+/// "Reporter" at `i` is the French verb.
+fn postpones(tokens: &[&str], i: usize) -> bool {
+    let before = i.checked_sub(1).map(|i| tokens[i]);
+    if tokens[i] != "reporter" || before.is_some_and(|w| NOUN_BEFORE.contains(&w)) {
+        return false;
+    }
+    before.is_some_and(|w| VERB_AFTER.contains(&w) || (i > 1 && matches!(w, "le" | "la" | "les"))) || tokens.get(i + 1).is_some_and(|w| VERB_BEFORE.contains(w))
+}
+
+/// A house is moved to, oil is changed: no time.
+fn about_a_thing(tokens: &[&str], from: usize, to: usize) -> bool {
+    let (things, between) = &*OF_THINGS;
+    if !MAY_BE_THINGS.iter().any(|w| tokens[to - 1].contains(w)) {
+        return false;
+    }
+    let after = tokens[to..].iter().find(|t| !between.contains(**t));
+    let before = from.checked_sub(1).map(|i| tokens[i]).filter(|t| !t.is_ascii());
+    after.copied().into_iter().chain(before).any(|t| things.contains(t))
+}
+
+/// The caller's words hold one of `words` as something they want.
+fn wishes(text: &str, words: &[&str]) -> bool {
+    parts(text).iter().any(|p| {
+        let tokens: Vec<&str> = p.said.split_whitespace().collect();
+        words.iter().any(|w| p.wishes(&tokens, w))
     })
 }
 
 pub fn wants_cancel(text: &str) -> bool {
-    let said = on_change(text);
-    arabic_cancel(&said) || CANCEL_WORDS.iter().any(|w| says(&said, w))
+    let arabic = |p: &Part| {
+        let tokens: Vec<&str> = p.said.split_whitespace().collect();
+        (0..tokens.len()).any(|i| arabic_cancel(tokens[i]) && !p.refused(&tokens, i, i + 1))
+    };
+    parts(text).iter().any(arabic) || wishes(text, CANCEL_WORDS)
 }
 
 pub fn wants_change(text: &str) -> bool {
-    let said = on_change(text);
-    wants_cancel(text) || CHANGE_WORDS.iter().any(|w| says(&said, w))
+    wants_cancel(text) || wishes(text, CHANGE_WORDS)
 }
 
 /// More ways to ask for another time. Too loose for [`wants_change`]: "make it two
@@ -848,19 +1190,17 @@ const MOVE_WORDS: &[&str] = &[
     "改成", "改早", "改晚", "改為", "改在", "換到", "換成", "換時間", "挪到", "挪成", "移到", "調到", "調整時間", "延後", "延到", "推遲", "変え", "移して", "移したい", "遅らせ", "早めて",
     "振り替え", "바꿀", "옮길", "옮겨", "연기", "당겨", "늦춰", "instead", "push it", "push my", "push back", "push that", "postpone", "switch it", "switch my",
     "another time", "different time", "cambio", "cambia", "aplaz", "pospon", "mover", "muev", "adelantar", "retras", "repouss", "avancer", "autre heure",
-    "ändern", "verschob", "wechseln", "umbuchen", "andere zeit", "trocar", "adiar", "alterar", "antecipar", "passar para", "outro horário",
+    "ändern", "verschob", "wechseln", "umbuchen", "andere zeit", "trocar", "adiar", "alterar", "antecipar", "passar para", "outro horário", "muda o", "muda a", "muda para", "muda pra", "mude o", "mude a", "mude para",
 ];
 
 /// The caller's words may be about another time for an appointment they have.
 pub fn wants_move(text: &str) -> bool {
-    let said = on_change(text);
-    wants_change(text) || MOVE_WORDS.iter().any(|w| says(&said, w))
+    wants_cancel(text) || speaks_of_moving(text)
 }
 
 /// [`wants_move`] without the words for cancelling.
 pub fn speaks_of_moving(text: &str) -> bool {
-    let said = on_change(text);
-    CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| says(&said, w))
+    wishes(text, CHANGE_WORDS) || wishes(text, MOVE_WORDS)
 }
 
 /// Said by itself, this can only be about the time of an appointment.
@@ -874,8 +1214,7 @@ const THEIRS: &[&str] = &[
 /// The caller asks for another time for an appointment they have, in so many
 /// words. "Change" alone may be about anything ([`wants_move`]).
 pub fn asks_to_move(text: &str) -> bool {
-    let said = on_change(text);
-    MOVES_ONE.iter().any(|w| says(&said, w)) || (speaks_of_moving(text) && has_words(&said, THEIRS))
+    wishes(text, MOVES_ONE) || (speaks_of_moving(text) && has_words(text, THEIRS))
 }
 
 /// Words of a caller who wants one more appointment beside the ones they have.
@@ -947,6 +1286,10 @@ fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> boo
     if [h, h12].iter().any(|h| has_number(text, &format!("{h}:{:02}", at.minute()))) {
         return true;
     }
+    let in_words = found(spaced, &IN_WORDS.hours);
+    if [h, h12].iter().any(|h| in_words.contains(h)) {
+        return true;
+    }
     let mut glued = vec![format!("{}点", NUMBERS_ZH[h12]), format!("{}时", NUMBERS_ZH[h12]), format!("{}시", HOURS_KO[h12])];
     if h12 == 2 {
         glued.push("两点".into());
@@ -966,7 +1309,6 @@ fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> boo
         format!("las {}", HOURS_ES[h12]),
         format!("as {}", HOURS_PT[h12]),
         format!("das {}", HOURS_PT[h12]),
-        format!("{} heures", HOURS_FR[h12]),
         format!("{} uhr", HOURS_DE[h12]),
         format!("um {}", HOURS_DE[h12]),
     ];
@@ -1007,6 +1349,93 @@ fn names_date(spaced: &str, compact: &str, n: usize) -> bool {
     let glued = ["号", "日", "일", "th", "st", "nd", "rd"].map(|end| format!("{n}{end}"));
     glued.iter().chain(&[format!("{zh}号"), format!("{zh}日")]).any(|w| has_number(compact, w))
         || ["el", "le", "dia"].iter().any(|w| spaced.contains(&format!(" {w} {n} ")))
+        || found(spaced, &IN_WORDS.days).contains(&n)
+}
+
+const DAYS_FR: [&str; 31] = [
+    "", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "dix sept", "dix huit", "dix neuf", "vingt", "vingt et un", "vingt deux", "vingt trois", "vingt quatre", "vingt cinq", "vingt six",
+    "vingt sept", "vingt huit", "vingt neuf", "trente", "trente et un",
+];
+const DAYS_ES: [&str; 31] = [
+    "", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco",
+    "veintiseis", "veintisiete", "veintiocho", "veintinueve", "treinta", "treinta y uno",
+];
+const DAYS_PT: [&str; 31] = [
+    "primeiro", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "catorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte", "vinte e um", "vinte e dois", "vinte e tres", "vinte e quatro",
+    "vinte e cinco", "vinte e seis", "vinte e sete", "vinte e oito", "vinte e nove", "trinta", "trinta e um",
+];
+const DAYS_DE: [&str; 31] = [
+    "erste", "zweite", "dritte", "vierte", "funfte", "sechste", "siebte", "achte", "neunte", "zehnte", "elfte", "zwolfte", "dreizehnte", "vierzehnte", "funfzehnte", "sechzehnte", "siebzehnte", "achtzehnte", "neunzehnte", "zwanzigste", "einundzwanzigste",
+    "zweiundzwanzigste", "dreiundzwanzigste", "vierundzwanzigste", "funfundzwanzigste", "sechsundzwanzigste", "siebenundzwanzigste", "achtundzwanzigste", "neunundzwanzigste", "dreissigste", "einunddreissigste",
+];
+const DAYS_EN: [&str; 31] = [
+    "", "", "", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty first", "twenty second", "twenty third",
+    "twenty fourth", "twenty fifth", "twenty sixth", "twenty seventh", "twenty eighth", "twenty ninth", "thirtieth", "thirty first",
+];
+/// From one in the afternoon on, as a clock of 24 hours has them.
+const LATE_FR: [&str; 11] = ["treize", "quatorze", "quinze", "seize", "dix sept", "dix huit", "dix neuf", "vingt", "vingt et une", "vingt deux", "vingt trois"];
+const LATE_ES: [&str; 11] = ["trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuna", "veintidos", "veintitres"];
+const LATE_PT: [&str; 11] = ["treze", "catorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte", "vinte e uma", "vinte e duas", "vinte e tres"];
+const LATE_DE: [&str; 11] = ["dreizehn", "vierzehn", "funfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn", "zwanzig", "einundzwanzig", "zweiundzwanzig", "dreiundzwanzig"];
+
+/// Days of the month and hours said in words, as folded phrases. No day or hour
+/// has the number 99: "um zwanzig nach" is minutes.
+struct InWords {
+    days: HashMap<String, usize>,
+    hours: HashMap<String, usize>,
+    /// The words of a day alone, for [`is_time_word`].
+    of_day: Vec<HashSet<String>>,
+}
+
+static IN_WORDS: LazyLock<InWords> = LazyLock::new(|| {
+    let (mut days, mut hours, mut of_day) = (HashMap::new(), HashMap::new(), vec![HashSet::new(); 32]);
+    for n in 1..=31 {
+        let i = n - 1;
+        let mut add = |before: &[&str], word: &str| {
+            if word.is_empty() {
+                return;
+            }
+            days.extend(before.iter().map(|b| (format!("{b} {word}"), n)));
+            of_day[n].extend(word.split(' ').map(str::to_string));
+        };
+        add(&["le"], DAYS_FR[i]);
+        add(&["el"], DAYS_ES[i]);
+        add(&["dia"], DAYS_PT[i]);
+        add(&["the"], DAYS_EN[i]);
+        // "Der erste" may be the first one of anything.
+        add(if n > 3 { &["der", "am", "den", "dem", "zum", "vom"] } else { &["am"] }, DAYS_DE[i]);
+        add(if n > 3 { &["der", "am", "den", "dem", "zum", "vom"] } else { &["am"] }, &format!("{}n", DAYS_DE[i]));
+    }
+    for (h, word) in HOURS_FR.iter().enumerate().skip(1) {
+        hours.insert(format!("{word} heures"), h);
+    }
+    for i in 0..11 {
+        let h = i + 13;
+        hours.extend([format!("{} heures", LATE_FR[i]), format!("las {}", LATE_ES[i]), format!("as {}", LATE_PT[i]), format!("{} uhr", LATE_DE[i]), format!("um {}", LATE_DE[i]), format!("um {} uhr", LATE_DE[i])].map(|w| (w, h)));
+        hours.extend(["nach", "vor", "minuten"].map(|w| (format!("um {} {w}", LATE_DE[i]), 99)));
+    }
+    InWords { days, hours, of_day }
+});
+
+/// The numbers of the phrases of `map` in the words; of two that begin at the same
+/// word the longer one ("le dix sept"). "The fifth floor" is no day.
+fn found(spaced: &str, map: &HashMap<String, usize>) -> Vec<usize> {
+    const NO_DAY: &[&str] = &["floor", "stock", "etage", "piso", "andar", "person", "street", "avenue"];
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < list.len() {
+        let hit = (2..=5).rev().filter(|n| i + n <= list.len()).find_map(|n| map.get(&list[i..i + n].join(" ")).map(|v| (n, *v)));
+        match hit {
+            Some((n, v)) => {
+                if !list.get(i + n).is_some_and(|w| NO_DAY.contains(w)) {
+                    out.push(v);
+                }
+                i += n;
+            }
+            None => i += 1,
+        }
+    }
+    out
 }
 
 /// Parts of the day in the core languages, folded: the ones written onto the
@@ -1105,6 +1534,11 @@ pub fn speaks_of_another(text: &str, at: NaiveDateTime) -> bool {
     if !clock.is_empty() {
         return !clock.iter().any(|(h, m)| h % 12 == at.hour() % 12 && *m == at.minute());
     }
+    // "Um zwanzig Uhr" is no ten o'clock in the morning.
+    let late: Vec<usize> = found(&spaced, &IN_WORDS.hours).into_iter().filter(|h| (13..24).contains(h)).collect();
+    if !late.is_empty() && !late.contains(&(at.hour() as usize)) {
+        return true;
+    }
     if names_hour(text, &spaced, &compact, at) {
         return (at.minute() == 0 && says_half_past(&spaced, &compact, at)) || says_other_part(&spaced, &compact, at);
     }
@@ -1172,6 +1606,8 @@ pub fn is_time_word(word: &str, at: NaiveDateTime) -> bool {
         || (digits == at.day().to_string() && matches!(end, "" | "th" | "st" | "nd" | "rd" | "er" | "o"))
         || (end.is_empty() && !digits.is_empty() && digits == format!("{:02}", at.minute()))
         || [HOURS_EN, HOURS_ES, HOURS_PT, HOURS_FR, HOURS_DE].iter().any(|list| list[n] == word)
+        || (h > 12 && [LATE_FR, LATE_ES, LATE_PT, LATE_DE].iter().any(|list| list[h as usize - 13].split(' ').any(|w| w == word)))
+        || IN_WORDS.of_day[at.day() as usize].contains(word)
         || (half && matches!(word, "half" | "past" | "thirty" | "media" | "demie" | "meia" | "et" | "e" | "y" | "halb"))
         || (half && word == HOURS_DE[n % 12 + 1])
         || CLOCK_WORDS.contains(&word)
@@ -1616,10 +2052,10 @@ mod tests {
             assert!(asks_to_move(text) && wants_move(text), "{text}");
         }
         // It may be: not enough to touch what they have.
-        for text in ["Can I change it to one?", "We want to move house next month", "三時に変更で", "可以換到一點嗎", "I want to cancel my appointment", "我要取消預約"] {
+        for text in ["Can I change it to one?", "三時に変更で", "可以換到一點嗎", "I want to cancel my appointment", "我要取消預約"] {
             assert!(!asks_to_move(text) && wants_move(text), "{text}");
         }
-        for text in ["I'd like to book my appointment for an oil change", "Quiero una cita para un cambio de aceite", "可以約一點嗎", "予約したいのですが"] {
+        for text in ["I'd like to book my appointment for an oil change", "Quiero una cita para un cambio de aceite", "We want to move house next month", "可以約一點嗎", "予約したいのですが"] {
             assert!(!asks_to_move(text) && !wants_move(text), "{text}");
         }
     }
@@ -1643,6 +2079,70 @@ mod tests {
         }
         // Too loose to count a yes to cancelling from.
         assert!(!wants_change("我想改成一點") && !wants_change("make it one instead"));
+    }
+
+    /// The caller wants it cancelled, wants another time, in each of `rows`.
+    fn wants(rows: &[(&str, bool, bool)]) {
+        let wrong: Vec<String> = rows
+            .iter()
+            .filter(|(text, off, moved)| wants_cancel(text) != *off || (wants_move(text) && !wants_cancel(text)) != *moved)
+            .map(|(text, ..)| format!("{text}: cancel={} move={}", wants_cancel(text), wants_move(text)))
+            .collect();
+        assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), rows.len());
+    }
+
+    /// A no before or after the word takes it back, in every language; what else
+    /// is said in the sentence still counts.
+    #[test]
+    fn a_no_to_cancelling_or_moving_is_no_wish_for_it() {
+        wants(&[
+            ("不取消，只是要把時間改到星期二", false, true), ("好好先生打電話來，不是要取消", false, false), ("不取消，只是要把时间改到周二", false, true), ("郝先生打电话来，不是要取消", false, false),
+            ("dont cancel, just move it to tuesday", false, true), ("no canceles, solo cambiala al martes", false, true), ("ne l'annulez pas, reportez-le seulement", false, true), ("nicht absagen, nur verschieben", false, true),
+            ("キャンセルはしないで、時間だけ変えて", false, true), ("キャンセル待ちです、取り消さないで", false, false), ("취소하지 말고 시간만 바꿔 주세요", false, true), ("영화 보러 가요, 약속은 안 바꿔요", false, false),
+            ("취소선 그어요, 예약은 그대로", false, false), ("nao cancela, so muda o horario", false, true), ("nao e para cancelar, e so um oi", false, false),
+            // yue, th, id, ms, fil, ru, tr, it, nl, hi, pl, ar
+            ("先唔好取消，我再確認", false, false), ("อย่ายกเลิก ฉันยังไป", false, false), ("jangan dibatalkan, saya tetap datang", false, false), ("jangan batal, saya tetap datang", false, false),
+            ("huwag i-cancel, pupunta pa rin ako", false, false), ("не отменяйте, я приду", false, false), ("iptal etme, geleceğim", false, false), ("non annullare, vengo lo stesso", false, false),
+            ("niet annuleren, ik kom toch", false, false), ("रद्द मत करना, मैं आऊँगा", false, false), ("nie odwołuj, i tak przyjdę", false, false), ("لا تغيير، نفس الوقت", false, false),
+            ("मत बदलना, वही समय ठीक है", false, false), ("non cambiare, va bene così", false, false),
+        ]);
+    }
+
+    /// A house, a job, money or oil is no appointment, nor is a word that only
+    /// begins like one of these.
+    #[test]
+    fn what_moves_or_changes_has_to_be_the_appointment() {
+        wants(&[
+            ("我改到你家樓下等，不是改時間", false, false), ("我改到你家楼下等，不是改时间", false, false), ("I moved house, monday at ten still stands", false, false), ("Reporter Lin calling about the monday slot", false, false),
+            ("el tipo de cambio esta mal, no es la cita", false, false), ("mon deplacement est lundi, ce n'est pas un report", false, false), ("je suis reporter, j'appelle pour lundi", false, false), ("der verleger ruft am montag an", false, false),
+            ("เลื่อนตำแหน่งที่ทำงาน ไม่เกี่ยวกับนัด", false, false), ("ชื่อเลื่อน ไม่ใช่ขอเลื่อนนัด", false, false), ("суп отменный, это не отмена записи", false, false), ("بعد الغداء مو إلغاء", false, false),
+            ("तेल बदलना है गाड़ी का, अपॉइंटमेंट नहीं", false, false), ("cambio olio, non dell'appuntamento", false, false),
+        ]);
+    }
+
+    /// The same rules on sentences nobody wrote them for.
+    #[test]
+    fn a_no_is_heard_only_where_it_belongs() {
+        wants(&[
+            ("我沒有說要取消，我是問能不能帶朋友", false, false), ("I'm not calling to cancel, can we push it back an hour", false, true), ("Ich möchte den Termin gar nicht stornieren", false, false), ("On ne change rien, gardez l'heure", false, false),
+            ("vou mudar de emprego, a consulta fica igual", false, false),
+            // The no is to something else.
+            ("내일 못 가서 예약 취소하려고요", true, false), ("明日行けないのでキャンセルしたいです", true, false),
+        ]);
+        // Said without a pause, a suggestion, "have to".
+        wants(&[
+            ("我不能去了要取消", true, false), ("不好意思我要取消", true, false), ("那天不可以要取消", true, false), ("能不能幫我取消", true, false), ("I can't come please cancel it", true, false), ("no please cancel it", true, false),
+            ("why don't you cancel it", true, false), ("Can't you cancel it?", true, false), ("no puedo ir cancela la cita", true, false), ("não vou cancela por favor", true, false), ("je viens pas annulez", true, false),
+            ("キャンセルしなければなりません", true, false), ("취소 안 돼요?", true, false), ("tak, odwołać wizytę", true, false), ("Je voudrais reporter mon rendez-vous", false, true), ("改到我家樓下禮拜三", false, true),
+        ]);
+    }
+
+    /// Spelled in one with its pronoun; a day and an hour past noon in words.
+    #[test]
+    fn a_cancellation_and_another_time_are_heard_in_words() {
+        wants(&[("anulala por favor", true, false)]);
+        let wrong: Vec<&str> = ["der achte um zwanzig", "le huit a vingt heures"].into_iter().filter(|text| !speaks_of_another(text, at(7, 10, 0))).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]
