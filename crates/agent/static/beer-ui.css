@@ -111,7 +111,7 @@
   .beer :is(.bsw,.bfld,.bcard>div,.nset-sub,.dlg-head,.banner-acts,.choice,.opts){border-radius:0}
   .beer .bsw{display:flex;align-items:center;gap:16px;min-block-size:64px;margin:0;padding-block:12px;padding-inline:0;border:0;background:transparent;cursor:pointer;color:var(--on-surface);font-size:16px}
   .beer :is(.bsw,.bfld)+:is(.bsw,.bfld),.beer .bcard>div>.bsw:first-child,.beer :is(.choice,.opts)+:is(.bsw,.bfld),.beer :is(.bsw,.bfld)+:is(.choice,.opts){border-block-start:1px solid var(--b-divider)}
-  .beer .bcard>div:first-child>.bsw:first-child,.beer .bcard>.bsw:first-child,.beer .bcard>.bfld:first-child{border-block-start:0}
+  .beer .bcard>div:first-child>.bsw:first-child,.beer .bcard>.bsw:first-child,.beer .bcard>.bsw[hidden]:first-child+.bsw,.beer .bcard>.bfld:first-child{border-block-start:0}
   .beer .bsw>span:first-child{flex:1 1 auto;min-inline-size:0}
   .beer .bsw b{display:block;font-weight:400;font-size:16px;line-height:1.4}
   .beer .bsw small{display:block;margin-block-start:2px;color:var(--on-surface-variant);font-size:14px;line-height:1.4}

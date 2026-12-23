@@ -32,8 +32,8 @@ internal class LiveHubCore(private val clock: () -> Long) {
     var uiLabels: UiLabels? = null
         private set
 
-    /** Ring time when the ring preview is on (ms), null when it is off. Set before each [ingest]. */
-    var ringPreviewMs: Long? = null
+    /** Ring time with the ring preview on (ms), from Bageo's own; null when it is off. Set before each [ingest]. */
+    var previewRing: ((Long) -> Long)? = null
 
     /** The state on screen came from the replay file, not from a call: no Telecom guard, actions are simulated. */
     var replay: Boolean = false
@@ -361,7 +361,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
         s.phase == LivePhase.RINGING && now > s.ringEndsAtMs + RING_GRACE_MS
 
     private fun ringState(r: LiveEvent.Ring, now: Long, ringInstance: Long): LiveState {
-        val ringMs = ringPreviewMs ?: r.aiAfterMs
+        val ringMs = previewRing?.invoke(r.aiAfterMs) ?: r.aiAfterMs
         return LiveState(
             call = r.call,
             recordId = null,

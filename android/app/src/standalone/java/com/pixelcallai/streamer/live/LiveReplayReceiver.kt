@@ -84,7 +84,7 @@ class LiveReplayReceiver : BroadcastReceiver() {
 
     /** The preview's ring time when it is shown, else the agent's (`ai_after_ms`). */
     private fun ringMsOf(line: String, preview: Boolean): Long {
-        if (preview) return LiveFrames.RING_PREVIEW_SECS_DEFAULT * 1000L
+        if (preview) return LiveFrames.RING_PREVIEW_SECS_REPLAY * 1000L
         val o = LiveJson.parse(line) as? LiveJson.Obj ?: return 0L
         return (o.map["ai_after_ms"] as? LiveJson.Num)?.raw?.toLongOrNull() ?: 0L
     }

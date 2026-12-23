@@ -1668,9 +1668,8 @@ class CallAudioService : Service() {
     }
 
     /**
-     * Ring until the AI answers: [agentDelayMs] from the agent, or the ring preview's time while
-     * the preview shows this call ([LiveCallHub.ringMs], looked at again as the ring goes on, since
-     * the preview's ring comes moments after `answer_plan`). "Let AI answer" ends it at once.
+     * Ring until the AI answers: [agentDelayMs] from the agent, a little longer when the ring preview
+     * is on and that is too short to see it ([LiveCallHub.ringMs]). "Let AI answer" ends it at once.
      */
     private suspend fun waitBeforeAnswer(ringAt: Long, agentDelayMs: Long) {
         val now = answerNowSignal

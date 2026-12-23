@@ -354,6 +354,7 @@ fn the_hard_lines_of_every_language_are_locked() {
                 || key.contains("ai_disclosure")
                 || key.starts_with("contacts_caller_block")
                 || key == "short_text_hold"
+                || key == "short_text_hold_cal"
                 || key == "sys"
             {
                 seen += 1;
@@ -361,7 +362,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 28);
+    assert_eq!(seen, 40);
 }
 
 // ---- the download ------------------------------------------------------------------------------
