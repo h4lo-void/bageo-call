@@ -570,6 +570,173 @@ impl Holds {
     }
 }
 
+// ---- A caller's own booking, found by what they say of it ----
+
+/// How the name a caller gives fits the one a booking was left under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameFit {
+    No,
+    /// A part of it: a family name alone, a first name alone.
+    Part,
+    Full,
+}
+
+/// Forms of address that are a word of their own, folded as
+/// [`crate::urgency::fold_spaced`] does.
+const TITLE_WORDS: &[&str] = &[
+    "mr", "mrs", "ms", "miss", "mx", "dr", "sir", "madam", "doctor", "prof", "professor", "sr", "sra", "srta", "senor", "senora", "senorita",
+    "don", "dona", "mme", "mlle", "monsieur", "madame", "mademoiselle", "herr", "frau", "senhor", "senhora", "sig", "signor", "signore",
+    "signora", "pak", "bu", "bapak", "ibu", "anh", "chi", "ong", "ba", "bay", "bayan", "pan", "pani", "shri", "श्री", "श्रीमती", "जी", "господин",
+    "госпожа", "السيد", "السيده", "الاستاذ", "الاستاذه",
+];
+
+/// Forms of address written onto the name, simplified and in katakana.
+const TITLE_ENDS: &[&str] = &[
+    "先生", "小姐", "女士", "太太", "老师", "医生", "医师", "经理", "老板", "同学", "律师", "教授", "主任", "师傅", "阿姨", "叔叔", "大哥", "大姐",
+    "サン", "サマ", "様", "样", "氏", "クン", "チャン", "선생님", "고객님", "님", "씨",
+];
+
+const TITLE_STARTS: &[&str] = &["คุณ"];
+
+/// Written without spaces between words.
+fn is_glued(s: &str) -> bool {
+    s.chars().any(|c| c as u32 >= 0x2E80 || matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF))
+}
+
+/// The words of a name without forms of address; none when nothing else is left.
+fn name_words(name: &str) -> Vec<String> {
+    let katakana = |c: char| match c {
+        '\u{3041}'..='\u{3096}' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
+        _ => c,
+    };
+    let bare = |word: &str| -> String {
+        let mut w: String = word.chars().map(katakana).collect();
+        while let Some(rest) = TITLE_ENDS.iter().find_map(|t| w.strip_suffix(t)).or_else(|| TITLE_STARTS.iter().find_map(|t| w.strip_prefix(t))) {
+            w = rest.to_string();
+        }
+        // 小陳, 老王: the family name.
+        match w.chars().collect::<Vec<_>>()[..] {
+            ['小' | '老' | '阿', family] if is_glued(&family.to_string()) => family.to_string(),
+            _ => w,
+        }
+    };
+    let words: Vec<String> = crate::urgency::fold_spaced(name).split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+    let known: Vec<String> = words.iter().filter(|w| !TITLE_WORDS.contains(&w.as_str())).cloned().collect();
+    // A first name can read like a form of address ("Don").
+    let known = if known.is_empty() { words } else { known };
+    let initial = |w: &String| w.len() == 1;
+    if known.iter().all(initial) {
+        known
+    } else {
+        known.into_iter().filter(|w| !initial(w)).collect()
+    }
+}
+
+/// Upper and lower case, traditional and simplified, accents, spaces and forms
+/// of address make no difference.
+pub fn name_fit(said: &str, left: &str) -> NameFit {
+    let (a, b) = (name_words(said), name_words(left));
+    if a.is_empty() || b.is_empty() {
+        return NameFit::No;
+    }
+    let (whole_a, whole_b) = (a.concat(), b.concat());
+    let same_words = a.len() == b.len() && a.iter().all(|w| b.contains(w)) && b.iter().all(|w| a.contains(w));
+    if whole_a == whole_b || same_words {
+        return if whole_a.chars().count() == 1 { NameFit::Part } else { NameFit::Full };
+    }
+    let (short, long) = if whole_a.chars().count() < whole_b.chars().count() { (&whole_a, &whole_b) } else { (&whole_b, &whole_a) };
+    if is_glued(short) && is_glued(long) && (long.starts_with(short.as_str()) || long.ends_with(short.as_str())) {
+        return NameFit::Part;
+    }
+    let (few, many) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+    if few.iter().all(|w| many.contains(w)) && few.iter().any(|w| w.chars().count() > 1) {
+        NameFit::Part
+    } else {
+        NameFit::No
+    }
+}
+
+/// What can tell one of a number's bookings from the others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Its time, and any other it is known by (a change asked for, the time
+    /// before a move).
+    pub starts: Vec<NaiveDateTime>,
+    /// The name it was left under; may be empty.
+    pub name: String,
+}
+
+/// What the caller said of theirs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said<'a> {
+    pub date: Option<NaiveDate>,
+    /// Too easy to guess: only tells apart what the day or the name fits.
+    pub time: Option<NaiveTime>,
+    pub name: &'a str,
+}
+
+impl Said<'_> {
+    /// A day or a name was said.
+    pub fn tells(&self) -> bool {
+        self.date.is_some() || !name_words(self.name).is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    One(usize),
+    /// More than one may be meant, or only a time was said.
+    NeedMore,
+    Nothing,
+}
+
+/// The booking of `known` the caller means. All they said has to fit: the day,
+/// and the name unless the booking has none. A part of a name is enough only
+/// when the number has a single booking.
+pub fn find(known: &[Known], said: &Said<'_>) -> Found {
+    if !said.tells() {
+        return Found::NeedMore;
+    }
+    let named = !name_words(said.name).is_empty();
+    let fits: Vec<(usize, NameFit)> = known
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| said.date.is_none_or(|d| k.starts.iter().any(|s| s.date() == d)))
+        .filter_map(|(i, k)| match name_fit(said.name, &k.name) {
+            _ if !named => Some((i, NameFit::Full)),
+            NameFit::No if said.date.is_some() && name_words(&k.name).is_empty() => Some((i, NameFit::Full)),
+            NameFit::No => None,
+            fit => Some((i, fit)),
+        })
+        .collect();
+    // A clock time may be twelve hours off: "ten" for ten at night.
+    let at = |i: usize| {
+        said.time.is_some_and(|t| known[i].starts.iter().any(|s| s.minute() == t.minute() && s.hour() % 12 == t.hour() % 12))
+    };
+    let timed: Vec<(usize, NameFit)> = fits.iter().copied().filter(|(i, _)| at(*i)).collect();
+    let fits = if timed.is_empty() { fits } else { timed };
+    let full: Vec<(usize, NameFit)> = fits.iter().copied().filter(|(_, f)| *f == NameFit::Full).collect();
+    match (if full.is_empty() { &fits } else { &full }).as_slice() {
+        [] => Found::Nothing,
+        [(i, fit)] if *fit == NameFit::Full || said.date.is_some() || known.len() == 1 => Found::One(*i),
+        _ => Found::NeedMore,
+    }
+}
+
+/// Words of a caller who wants something cancelled or moved, folded and without
+/// spaces. One not on the list only costs a question more.
+const CHANGE_WORDS: &[&str] = &[
+    "取消", "改期", "改时间", "改到", "改约", "延期", "不去了", "キャンセル", "取り消", "取りやめ", "変更", "ずらし", "취소", "변경", "바꾸", "바꿔", "옮기", "미루",
+    "cancel", "reschedul", "calloff", "move", "change", "anular", "cambiar", "annul", "deplac", "decaler", "reporter", "absag", "stornier",
+    "verschieb", "verleg", "desmarc", "remarcar", "mudar", "disdi", "spostar", "rimandar", "отмен", "перенес", "ยกเลิก", "เลื่อน", "huylich",
+    "huyhen", "doilich", "doigio", "batal", "ubah", "الغ", "تاجيل", "تغيير", "रद्द", "बदल", "iptal", "ertele", "odwol", "przeloz",
+];
+
+pub fn wants_change(text: &str) -> bool {
+    let said = crate::urgency::fold_compact(text);
+    CHANGE_WORDS.iter().any(|w| said.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,6 +1012,89 @@ mod tests {
             holds.put(hold(tag, None, 10));
         }
         assert!(holds.at_limit(&[], None, &[], now()));
+    }
+
+    #[test]
+    fn a_name_fits_however_it_is_said_but_not_loosely() {
+        use NameFit::{Full, No, Part};
+        for (said, left, fit) in [
+            ("陳大文", "陈大文", Full),
+            ("陳大文先生", "陳 大文", Full),
+            ("Mr. ALEX Chen", "alex chen", Full),
+            ("Chen, Alex", "Alex Chen", Full),
+            ("José García", "jose garcia", Full),
+            ("たなか様", "タナカさん", Full),
+            ("김민수 씨", "김민수", Full),
+            ("คุณสมชาย", "สมชาย", Full),
+            ("Señora López", "Lopez", Full),
+            ("Nguyễn Văn An", "nguyen van an", Full),
+            ("господин Иванов", "Иванов", Full),
+            ("Don", "don", Full),
+            // Only a part of it.
+            ("陳先生", "陳大文", Part),
+            ("陳小姐", "陳先生", Part),
+            ("小陳", "陳大文", Part),
+            ("大文", "陳大文", Part),
+            ("민수", "김민수", Part),
+            ("Alex", "Alex Chen", Part),
+            ("Mr Chen", "Alex Chen", Part),
+            // Another one, or none at all.
+            ("林大文", "陳大文", No),
+            ("陳大明", "陳大文", No),
+            ("Al", "Alex", No),
+            ("Alexander", "Alex", No),
+            ("A", "Alex A", No),
+            ("先生", "陳大文", No),
+            ("", "", No),
+            ("Alex", "", No),
+        ] {
+            assert_eq!(name_fit(said, left), fit, "{said} / {left}");
+            assert_eq!(name_fit(left, said), fit, "{left} / {said}");
+        }
+    }
+
+    #[test]
+    fn a_booking_is_found_by_its_day_or_its_name_and_never_by_the_hour() {
+        let known = |start: NaiveDateTime, name: &str| Known { starts: vec![start], name: name.into() };
+        let hour = |h| NaiveTime::from_hms_opt(h, 0, 0);
+        let said = |d: Option<u32>, time, name| Said { date: d.map(date), time, name };
+        let one = [known(at(7, 10, 0), "陳大文")];
+        assert_eq!(find(&one, &said(Some(7), None, "")), Found::One(0));
+        assert_eq!(find(&one, &said(None, None, "陳先生")), Found::One(0), "a family name is enough for the only one");
+        assert_eq!(find(&one, &said(None, hour(10), "")), Found::NeedMore, "the hour alone tells nothing");
+        assert_eq!(find(&one, &said(None, hour(10), "先生")), Found::NeedMore);
+        assert_eq!(find(&one, &said(Some(8), None, "")), Found::Nothing);
+        assert_eq!(find(&one, &said(Some(8), hour(10), "陳大文")), Found::Nothing, "a wrong day is wrong, whatever else fits");
+        assert_eq!(find(&one, &said(Some(7), None, "林大文")), Found::Nothing);
+        assert_eq!(find(&one, &said(Some(7), hour(11), "")), Found::One(0), "the hour is not held against them");
+        assert_eq!(find(&[], &said(Some(7), None, "陳大文")), Found::Nothing);
+        // Left without a name: the day finds it, a name alone does not.
+        let nameless = [known(at(7, 10, 0), "")];
+        assert_eq!(find(&nameless, &said(Some(7), None, "Alex")), Found::One(0));
+        assert_eq!(find(&nameless, &said(None, None, "Alex")), Found::Nothing);
+
+        let many = [known(at(7, 10, 0), "陳大文"), known(at(7, 14, 0), "陳小美"), known(at(9, 10, 0), "陳大文")];
+        assert_eq!(find(&many, &said(None, None, "陳先生")), Found::NeedMore, "a family name with several: which day");
+        assert_eq!(find(&many, &said(None, None, "陳小姐")), Found::NeedMore);
+        assert_eq!(find(&many, &said(None, None, "陳小美")), Found::One(1));
+        assert_eq!(find(&many, &said(None, None, "陳大文")), Found::NeedMore);
+        assert_eq!(find(&many, &said(Some(7), None, "")), Found::NeedMore);
+        assert_eq!(find(&many, &said(Some(7), hour(2), "")), Found::One(1), "two o'clock for 14:00");
+        assert_eq!(find(&many, &said(Some(7), None, "陳大文")), Found::One(0));
+        assert_eq!(find(&many, &said(Some(9), None, "陳")), Found::One(2));
+        assert_eq!(find(&many, &said(None, hour(10), "")), Found::NeedMore);
+    }
+
+    #[test]
+    fn words_of_a_change_are_heard_in_many_languages() {
+        for text in [
+            "我要取消禮拜一十點的", "想改時間", "予約をキャンセルしたいのですが", "예약 취소하려고요", "I'd like to cancel Monday's", "can we reschedule",
+            "Quiero anular la cita", "je voudrais annuler", "Ich möchte absagen", "quero desmarcar", "vorrei disdire", "хочу отменить запись", "ขอยกเลิกนัด",
+            "tôi muốn hủy lịch", "mau batalkan janji", "أريد إلغاء الموعد", "अपॉइंटमेंट रद्द करना है", "randevumu iptal", "chcę odwołać wizytę",
+        ] {
+            assert!(wants_change(text), "{text}");
+        }
+        assert!(!wants_change("請問王先生在嗎") && !wants_change("Hello, is this the office?"));
     }
 
     #[test]
