@@ -441,7 +441,7 @@ mod tests {
     async fn an_unclear_send_is_not_repeated() {
         let c = case().await;
         let id = c.booked("2030-03-09T10:00", "2030-03-01T10:00").await;
-        c.w.cal.lock().unwrap().fail.insert("sms", "exception");
+        c.w.cal.lock().unwrap().fail.insert("sms", "timeout");
         c.run("2030-03-08T10:00").await;
         assert_eq!((c.texts().len(), c.appt(&id).await.reminder.as_str()), (1, "unknown"));
         c.w.cal.lock().unwrap().fail.clear();
