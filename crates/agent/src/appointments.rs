@@ -16254,6 +16254,9 @@ pub(crate) mod calendar_calls {
             let f = s.declarations(true, true)[0]["functionDeclarations"][2].clone();
             assert_eq!((f["name"].as_str(), f["behavior"].as_str()), (Some(MANAGE), Some("BLOCKING")));
             assert!(s.declarations(true, false)[0]["functionDeclarations"][2].get("behavior").is_none());
+            // A short word while it really looks is fine; making them wait, or saying so without the call, is not.
+            let what = f["description"].as_str().unwrap();
+            assert!(what.contains("one short phrase at most, never without the call") && what.contains("never ask them to wait"), "{what}");
             // The rules say never to bring one up, and nothing says that there is one.
             for lang in locale::ALL {
                 let mut s = w.call_again("direct").await;
