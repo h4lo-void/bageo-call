@@ -5807,7 +5807,9 @@ const boBridge = (fn) => (window.BageoAndroid && typeof window.BageoAndroid[fn] 
 function boGroup(b) {
   if (BO_WAIT.includes(b.state)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
-  if (b.cancelled_by === "calendar" && b.can && b.can.notify) return "wait";
+  // "Tell nobody" is an answer too.
+  const settled = b.notice && b.notice.kind === "cancelled" && b.notice.way === "none";
+  if (b.cancelled_by === "calendar" && b.can && b.can.notify && !settled) return "wait";
   return BO_PAST.includes(b.state) ? "past" : "next";
 }
 function boFull(stamp) {

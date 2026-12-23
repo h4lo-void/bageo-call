@@ -295,7 +295,13 @@ object PhoneCalendar {
             null
         }
         if (!isOwnEvent(event, n in Prefs.calendarEvents(ctx))) return "bad_request"
-        return start(ctx, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(Events.CONTENT_URI, n)))
+        val intent = Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(Events.CONTENT_URI, n))
+        // Some calendar apps show a wrong date without these.
+        event?.let {
+            intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, it.startMs)
+            intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, it.endMs)
+        }
+        return start(ctx, intent)
     }
 
     /** The calendar app at a day and time: `ok`, `bad_request` or `no_app`. */
