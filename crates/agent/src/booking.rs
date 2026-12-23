@@ -710,7 +710,7 @@ mod tests {
         let got = alternatives(&r, Some(at(7, 10, 0)), None, None, &[], &[], &off, now());
         assert_eq!(starts(&got), vec![at(8, 10, 0), at(9, 10, 0), at(10, 10, 0)]);
         let got = next_openings(&r, at(14, 0, 0), &[], &[], &off, now());
-        assert!(got.iter().all(|s| s.start >= at(8, 0, 0)), "{got:?}");
+        assert!(!got.is_empty() && got.iter().all(|s| !s.overlaps(&off[0])), "{got:?}");
     }
 
     #[test]
