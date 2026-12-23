@@ -111,6 +111,9 @@ internal data class CalNewEvent(
     val appUri: String,
 )
 
+/** A reminder no longer than a week before; anything else is none. */
+internal const val MAX_REMINDER_MIN = 7 * 24 * 60
+
 internal data class CalAccess(val unlocked: Boolean, val read: Boolean, val write: Boolean)
 
 /**
@@ -136,6 +139,8 @@ internal interface CalendarStore {
     fun insert(event: CalNewEvent): Long?
     fun update(id: Long, startMs: Long, endMs: Long, zone: String)
     fun delete(id: Long)
+    /** A system reminder [minutes] before the event. */
+    fun remind(id: Long, minutes: Int)
 }
 
 internal data class CalItem(val tag: String, val eventId: String, val start: String, val end: String)
@@ -163,6 +168,8 @@ internal sealed class CalRequest {
         val force: Boolean,
         val title: String,
         val description: String,
+        /** 0 = no reminder. */
+        val reminderMinutes: Int = 0,
     ) : CalRequest()
 
     data class Move(
@@ -489,6 +496,13 @@ internal class CalendarOps(
         ) ?: throw CalFailure("provider_error")
         store.rememberCalendar(eventId, target.id)
         verify(eventId, r.tag, r.start, r.end, zone)
+        if (r.reminderMinutes in 1..MAX_REMINDER_MIN) {
+            // The booking is written: a reminder that fails does not undo it.
+            try {
+                store.remind(eventId, r.reminderMinutes)
+            } catch (_: Exception) {
+            }
+        }
         return written(r.id, eventId, zone)
     }
 

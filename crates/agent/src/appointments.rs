@@ -1036,6 +1036,8 @@ pub struct Desk {
     /// When each number's calls looked at the calendar in the last day
     /// ([`MAX_CHECKS_PER_DAY`]); hidden numbers count together. In memory only.
     looks: std::sync::Mutex<HashMap<Option<String>, Vec<NaiveDateTime>>>,
+    /// The file of the days off ([`crate::closures`]).
+    closures: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -1070,6 +1072,15 @@ impl Desk {
     /// `home`: [`crate::phone_region::home_region`], when it is known.
     pub fn new(home: Option<String>) -> Self {
         Self { home: std::sync::Mutex::new(home), ..Self::default() }
+    }
+
+    pub fn set_closures(&self, file: std::path::PathBuf) {
+        let _ = self.closures.set(file);
+    }
+
+    /// What no caller can book, as it is now.
+    fn closed(&self) -> Vec<booking::Span> {
+        self.closures.get().map_or_else(Vec::new, |f| crate::closures::spans(f, chrono::Local::now().date_naive()))
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -2478,6 +2489,8 @@ struct CallCalendar {
     serial: String,
     rules: Rules,
     hold_minutes: u32,
+    /// Of the reminder the event gets; 0: none.
+    reminder_minutes: u32,
     accept: Accept,
     /// `appointment_accept` asks for booking at once, whether or not the phone allows it.
     wants_direct: bool,
@@ -2486,16 +2499,19 @@ struct CallCalendar {
 }
 
 /// What the calendar and the times kept say about the days read.
+#[derive(Default)]
 struct Look {
     busy: Vec<booking::Span>,
     holds: Vec<booking::Span>,
+    /// Days off.
+    closed: Vec<booking::Span>,
     /// The end of what `busy` covers; None: nothing was read (past the last day).
     read_to: Option<NaiveDateTime>,
 }
 
 impl Look {
     fn judge(&self, r: &Rules, start: NaiveDateTime, now: NaiveDateTime) -> Verdict {
-        booking::judge(r, r.slot(start), &self.busy, &self.holds, &[], now)
+        booking::judge(r, r.slot(start), &self.busy, &self.holds, &self.closed, now)
     }
 
     fn others(
@@ -2507,7 +2523,7 @@ impl Look {
         now: NaiveDateTime,
     ) -> Vec<booking::Span> {
         self.read_to.map_or_else(Vec::new, |to| {
-            booking::alternatives_read(r, want, day, period, to, &self.busy, &self.holds, &[], now)
+            booking::alternatives_read(r, want, day, period, to, &self.busy, &self.holds, &self.closed, now)
         })
     }
 }
@@ -2625,6 +2641,7 @@ impl ApptSession {
             serial: serial.to_string(),
             rules: Rules::from_settings(rt),
             hold_minutes: rt.appointment_hold_minutes,
+            reminder_minutes: rt.appointment_event_reminder_minutes,
             accept,
             wants_direct: rt.appointment_accept != "hold",
             is_contact: crate::contacts::is_trusted_contact,
@@ -2918,14 +2935,17 @@ impl ApptSession {
         now: NaiveDateTime,
     ) -> std::result::Result<Look, CalendarError> {
         let r = &cal.rules;
-        let mut look = Look { busy: Vec::new(), holds: cal.desk.spans(now, &except.tags), read_to: None };
+        let mut look = Look { holds: cal.desk.spans(now, &except.tags), closed: cal.desk.closed(), ..Look::default() };
+        // Time off is known without the calendar.
+        let asked = want.map(|w| r.slot(w)).or_else(|| day.map(|d| r.slot(d.and_time(chrono::NaiveTime::MIN))));
+        let shut = asked.is_some_and(|a| look.closed.iter().any(|c| c.overlaps(&a)));
         let until = tokio::time::Instant::now() + QUERY_WAIT;
         loop {
             let settled = want.is_some_and(|w| !matches!(look.judge(r, w, now), Verdict::NotAvailable | Verdict::OutsideHours));
             if look.read_to.is_some() && settled {
                 break;
             }
-            let Search::Read(range) = booking::next_search(r, want, day, period, look.read_to, &look.busy, &look.holds, &[], now) else {
+            let Search::Read(range) = booking::next_search(r, want, day, period, look.read_to, &look.busy, &look.holds, &look.closed, now) else {
                 break;
             };
             let read = tokio::time::timeout_at(until, cal.port.busy(&cal.serial, r.with_gap(range), except.event_id.as_deref()))
@@ -2936,7 +2956,7 @@ impl ApptSession {
                     look.busy.extend(b.busy);
                     look.read_to = Some(range.end);
                 }
-                Err(e) if look.read_to.is_none() => {
+                Err(e) if look.read_to.is_none() && !shut => {
                     warn!("appointment calendar not read: {}", e.code());
                     return Err(e);
                 }
@@ -2974,14 +2994,24 @@ impl ApptSession {
         let slot = cal.rules.slot(start);
         let except = self.book.book().except(u64::MAX, replaces, &stamp(slot.start), &stamp(slot.end));
         let number = self.number(cal);
+        // Refused a look, a day off is still not available.
+        let refused = |reason: &str| {
+            if day.is_none() && cal.desk.closed().iter().any(|c| c.overlaps(&slot)) {
+                let mut answer = self.taken_answer(cal, &Look::default(), start, Verdict::NotAvailable, now, self.say_lang(talk));
+                answer["free"] = json!(false);
+                answer
+            } else {
+                self.unknown_answer(reason)
+            }
+        };
         // They can set no more times: the owner is asked, and what is free is not told.
         if cal.desk.is_full(number.as_deref(), &except.tags, now) {
             info!("appointment calendar check refused: the number has its {} times", booking::MAX_PER_NUMBER);
-            return self.unknown_answer("calendar_unavailable");
+            return refused("calendar_unavailable");
         }
         if !self.may_read(cal, number.as_deref(), now) {
             info!("appointment calendar check refused: {MAX_CHECKS_PER_CALL} on this call or {MAX_CHECKS_PER_DAY} in a day");
-            return self.unknown_answer("too_many_checks");
+            return refused("too_many_checks");
         }
         let want = day.is_none().then_some(start);
         let look = match self.look(cal, want, day, period, &except, now).await {
@@ -3146,6 +3176,10 @@ impl ApptSession {
                 },
             }
         };
+        // A day off is not noted down for the owner either.
+        if held.is_none() && cal.desk.closed().iter().any(|c| c.overlaps(&p.span)) {
+            return self.refuse(cal, &p, &Look::default(), Verdict::NotAvailable, now);
+        }
         match &held {
             // Its time stays kept; that it is not booked is the owner's to settle.
             Some(a) => self.confirm_held(a, &p, why),
@@ -3327,6 +3361,7 @@ impl ApptSession {
                     force: false,
                     title: appt.calendar_event().title,
                     description: event_description(&self.caller_id, &appt),
+                    reminder_minutes: cal.reminder_minutes,
                 };
                 match cal.port.book(&cal.serial, &req).await {
                     Ok(w) => {
@@ -7465,6 +7500,7 @@ impl<'a> Owner<'a> {
             force,
             title: appt.calendar_event().title,
             description: event_description(&task.caller_id, appt),
+            reminder_minutes: self.rt.appointment_event_reminder_minutes,
         };
         match port.book(&task.serial, &req).await {
             Ok(w) => {
@@ -8099,10 +8135,11 @@ impl<'a> Owner<'a> {
         }
         let (rules, now) = (Rules::from_settings(self.rt), local_now());
         let holds = self.store.desk().spans(now, &[]);
+        let closed = self.store.desk().closed();
         let until = tokio::time::Instant::now() + QUERY_WAIT;
         let (mut busy, mut read_to, mut found) = (Vec::new(), None, Vec::new());
         while found.len() < booking::MAX_OPTIONS {
-            let Search::Read(range) = booking::next_search(&rules, None, None, None, read_to, &busy, &holds, &[], now) else {
+            let Search::Read(range) = booking::next_search(&rules, None, None, None, read_to, &busy, &holds, &closed, now) else {
                 break;
             };
             let read = tokio::time::timeout_at(until, control.busy(serial, rules.with_gap(range), None)).await;
@@ -8110,7 +8147,7 @@ impl<'a> Owner<'a> {
                 Ok(b) => {
                     busy.extend(b.busy);
                     read_to = Some(range.end);
-                    found = booking::next_openings(&rules, range.end, &busy, &holds, &[], now);
+                    found = booking::next_openings(&rules, range.end, &busy, &holds, &closed, now);
                 }
                 Err(e) if read_to.is_none() => return (calendar_state(e), Vec::new()),
                 Err(_) => break,
@@ -14053,6 +14090,116 @@ pub(crate) mod calendar_calls {
         assert!(w.texts().is_empty());
     }
 
+    // ---- Time off and the reminder ----
+
+    impl World {
+        /// Turn time off on for the days of [`on`], cancelling `cancel`.
+        fn closed_on(&self, from: i64, to: i64, cancel: Vec<String>) -> std::path::PathBuf {
+            let file = crate::closures::path(self.store.root());
+            self.store.desk().set_closures(file.clone());
+            let day = |n| on(n, 0)[..10].to_string();
+            crate::closures::add(&file, &day(from), &day(to), cancel, chrono::Local::now().date_naive()).unwrap().unwrap();
+            file
+        }
+
+        async fn affected(&self, from: i64, to: i64) -> Vec<String> {
+            let day = |n| on(n, 0)[..10].to_string();
+            crate::closures::affected(&self.store.list(0).await, &day(from), &day(to), chrono::Local::now().naive_local())
+        }
+    }
+
+    #[tokio::test]
+    async fn closures_refuse_the_day_and_end_again() {
+        let w = world("rw").await;
+        let file = w.closed_on(2, 2, Vec::new());
+        let s = w.call("direct").await;
+        let v = check(&s, json!({ "start": on(2, 10) })).await;
+        assert_eq!((&v["free"], &v["reason"]), (&json!(false), &json!("not_available")), "{v}");
+        assert_eq!(starts(&v["alternatives"]), vec![on(3, 10), on(4, 10), on(5, 10)]);
+        let v = check(&s, json!({ "date": on(2, 0)[..10] })).await;
+        assert!(v["openings"].as_array().unwrap().is_empty() && !starts(&v["alternatives"]).contains(&on(2, 10)), "{v}");
+        let v = propose(&s, &on(2, 10), json!({})).await;
+        assert_eq!(v["error"].as_str(), Some("not_available"), "{v}");
+        // Also with the calendar unreadable, and nothing is noted for the owner.
+        w.fail("busy", "provider_error");
+        let v = propose(&s, &on(2, 11), json!({})).await;
+        assert_eq!(v["error"].as_str(), Some("not_available"), "{v}");
+        w.fine();
+        assert!(w.events().is_empty() && w.tasks_of(&s, CALLER).await.is_empty());
+        let (rt, calls) = (settings("direct"), w.calls());
+        let page = w.owner(&rt, &calls).bookings().await;
+        let day = on(2, 0)[..10].to_string();
+        assert!(!page["next_free"].as_array().unwrap().is_empty(), "{page}");
+        assert!(page["next_free"].as_array().unwrap().iter().all(|t| !t.as_str().unwrap().starts_with(&day)), "{page}");
+        let id = crate::closures::list(&file, chrono::Local::now().date_naive())[0].id.clone();
+        crate::closures::remove(&file, &id, chrono::Local::now().date_naive()).unwrap();
+        let v = check(&w.call("direct").await, json!({ "start": on(2, 10) })).await;
+        assert_eq!(v["free"], json!(true), "{v}");
+    }
+
+    #[tokio::test]
+    async fn closures_cancel_each_once_across_a_restart() {
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let mut ids = Vec::new();
+        for hour in [9, 11, 13] {
+            ids.push(w.after("direct", &on(2, hour)).await.id);
+        }
+        let kept = w.after("direct", &on(3, 9)).await.id;
+        w.texts();
+        assert_eq!(w.affected(2, 2).await, ids);
+        let file = w.closed_on(2, 2, ids.clone());
+        let today = chrono::Local::now().date_naive();
+        // The first was done when the program stopped, before it was noted.
+        assert!(w.owner(&rt, &calls).cancel(&ids[0], "owner", None).await.unwrap().is_ok());
+        // The second was cancelled, and it stopped before the caller was told.
+        let mut a = w.appt(&ids[1]).await;
+        a.was = std::mem::replace(&mut a.status, DECLINED.to_string());
+        a.cancelled = "owner".into();
+        w.store.patch(&ids[1], TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        assert_eq!(w.texts().len(), 1);
+        let again = TaskStore::new(w.store.root().to_path_buf());
+        let owner = Owner { rt: &rt, console: "", store: &again, calls: &calls, control: Some(&w.reg) };
+        let http = Client::new();
+        crate::closures::run(&owner, &http).await;
+        assert_eq!(w.texts().len(), 2, "the second and the third");
+        assert_eq!(w.cal.lock().unwrap().asked("cancel"), 2, "the first and the third");
+        assert!(crate::closures::list(&file, today)[0].cancel.is_empty());
+        crate::closures::run(&owner, &http).await;
+        assert!(w.texts().is_empty());
+        for id in &ids {
+            assert_eq!(again.get(id).await.unwrap().appointment.unwrap().status, DECLINED);
+        }
+        assert_eq!(again.get(&kept).await.unwrap().appointment.unwrap().status, BOOKED);
+    }
+
+    #[tokio::test]
+    async fn closures_keep_a_failed_notice_on_the_booking_and_wait_without_a_phone() {
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        let id = w.after("direct", &on(2, 10)).await.id;
+        w.texts();
+        let file = w.closed_on(2, 2, vec![id.clone()]);
+        let today = chrono::Local::now().date_naive();
+        w.unplug().await;
+        crate::closures::run(&o, &Client::new()).await;
+        assert_eq!((crate::closures::list(&file, today)[0].cancel.len(), w.appt(&id).await.status.as_str()), (1, BOOKED));
+        w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+        w.reg.set_calendar(PHONE, Some(Capability::ReadWrite)).await;
+        w.reg.set_supports_sms(PHONE, true).await;
+        w.fail("sms", "failed");
+        crate::closures::run(&o, &Client::new()).await;
+        assert!(crate::closures::list(&file, today)[0].cancel.is_empty());
+        let b = o.booking(&id).await;
+        assert_eq!((b["state"].as_str(), b["notice"]["kind"].as_str(), b["can"]["notify"].as_bool()), (Some("cancelled"), Some("cancelled"), Some(true)), "{b}");
+        assert_ne!(b["notice"]["result"], "sent", "{b}");
+        // Never tried again on its own.
+        w.texts();
+        crate::closures::run(&o, &Client::new()).await;
+        assert!(w.texts().is_empty());
+    }
+
     #[tokio::test]
     async fn the_program_texts_only_its_own_country_and_never_a_paid_number() {
         let w = world("rw").await;
@@ -14129,6 +14276,19 @@ pub(crate) mod calendar_calls {
         w.store.patch(&t.id, TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
         let got = retry_sms(&rt, &w.store, &calls, Some(&w.reg), &t.id, None).await.unwrap();
         assert!(matches!(got, RetrySms::Limited { why: Refusal::TooMany, .. }), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn booking_events_get_a_reminder_only_when_asked() {
+        for minutes in [0, 90] {
+            let w = world("rw").await;
+            let mut rt = settings("direct");
+            rt.appointment_event_reminder_minutes = minutes;
+            let s = w.call_with(&rt, CALLER).await;
+            agree(&s, &on(2, 10)).await;
+            let sent = w.cal.lock().unwrap().seen.iter().find(|r| r["op"] == "book").unwrap()["reminder_minutes"].clone();
+            assert_eq!(sent, if minutes == 0 { Value::Null } else { json!(90) });
+        }
     }
 
     fn why(done: Result<Done>) -> &'static str {
