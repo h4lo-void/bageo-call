@@ -261,13 +261,14 @@ class CallAudioService : Service() {
      * no phone callbacks, and a dial the agent asks for is refused ([handlePlaceCall]).
      */
     private fun openRemindLink(dueAt: Long) {
-        enterForeground()
         if (remindLock == null) {
             remindLock = getSystemService(PowerManager::class.java)
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bageo:reminder")
                 ?.apply { setReferenceCounted(false) }
         }
         keepRemindLink((dueAt - System.currentTimeMillis()).coerceIn(0L, WakeAlarm.LEAD_MS + WakeAlarm.MIN_STEP_MS))
+        // After [remindUntil] is set: the service stays in the foreground while it is.
+        enterForeground()
         startControlClient()
         Log.i(TAG, "standalone normal phone: connected for a reminder text, calls left alone")
     }
@@ -288,10 +289,11 @@ class CallAudioService : Service() {
         remindUntil = 0L
         remindLock?.let { if (it.isHeld) it.release() }
         // In use for something else by now: that decides when the service ends.
-        if (Prefs.isAiCallEnabled(this) || consoleLinkWanted() || PhoneModeManager.isSwitchingTo(Prefs.PHONE_MODE_AI)) return
-        stopControlClient()
+        if (Prefs.isAiCallEnabled(this) || PhoneModeManager.isSwitchingTo(Prefs.PHONE_MODE_AI)) return
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        if (consoleLinkWanted()) return
+        stopControlClient()
         stopSelf()
         Log.i(TAG, "standalone normal phone: reminder done, service stopped")
     }
@@ -572,7 +574,8 @@ class CallAudioService : Service() {
             !anyCallBusy &&
             !callActive &&
             !answerScheduled &&
-            !ownerHandlingCallFlag
+            !ownerHandlingCallFlag &&
+            remindUntil == 0L
 
     private fun armWatcher() {
         enterForeground()
