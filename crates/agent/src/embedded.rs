@@ -591,6 +591,7 @@ pub async fn run_embedded(cfg: Arc<EmbeddedControl>) -> Result<()> {
         app,
         runtime: tokio::runtime::Handle::current(),
     });
+    crate::recover_interrupted_calls(&state);
     cfg.ready.store(true, Ordering::Release);
     info!("embedded Bageo ready: console inside the app only, phone bridge on ws://{bridge_addr} (link check required)");
 

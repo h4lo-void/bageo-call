@@ -1037,3 +1037,69 @@ fn measure_a_long_call() {
     drop(call);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Killed in the middle of a call: the next start seals what was spooled and
+/// hands back the words kept with it.
+#[tokio::test]
+async fn a_recording_cut_off_by_a_crash_is_recovered_with_its_words() {
+    let root = temp_root("recover");
+    let store = CallStore::new(root.clone(), true, true);
+    let mut call = store.start("pixel-recover", "+15555550100", 16_000, "active").await.unwrap();
+    let words = Arc::new(std::sync::Mutex::new("對方：Hello, is anyone there?".to_string()));
+    crate::live_text::started("pixel-recover", &words);
+    feed(&mut call, 12, 1);
+    store.save_transcripts().await;
+    let (id, dir) = (call.id.clone(), call.spool.as_ref().unwrap().dir.clone());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(dir.join(TRANSCRIPT_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    std::mem::forget(call);
+    for _ in 0..200 {
+        if fs::read_to_string(index_path(&root)).is_ok_and(|t| t.contains(&id)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let store = CallStore::new(root.clone(), true, true);
+    assert!(dir.exists(), "kept for the recovery");
+    assert_eq!(store.interrupted().await.len(), 1);
+    let got = store.recover_recording(&id).await.unwrap();
+    assert!(got.contains("is anyone there"), "{got}");
+    assert!(!dir.exists(), "removed with the words");
+    let rec = store.get(&id).await.unwrap();
+    assert!(rec.duration_ms >= 4_000 && rec.tts_bytes > 0, "{rec:?}");
+    for rel in [&rec.audio_path, &rec.remote_audio_path, &rec.tts_audio_path] {
+        let path = store.audio_abs(rel.as_deref().unwrap()).unwrap();
+        let (pcm, sr) = crate::flac::decode(&fs::read(path).unwrap()).unwrap();
+        assert!(sr == 16_000 && pcm.iter().any(|&x| x != 0));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Asked to stop: the whole recording goes to disk, also what was not spooled yet.
+#[tokio::test]
+async fn a_stop_keeps_the_whole_recording_and_the_caller() {
+    let root = temp_root("stop");
+    let store = CallStore::new(root.clone(), true, false);
+    let mut call = store.start("pixel-stop", "", 16_000, "active").await.unwrap();
+    let id = call.id.clone();
+    call.set_caller_id("+15555550100");
+    call.write_uplink_at(&vec![1u8; 32_000], 32_000);
+    store.keep_for_restart(call).await;
+    let store = CallStore::new(root.clone(), true, false);
+    assert_eq!(store.recover_recording(&id).await, None);
+    let rec = store.get(&id).await.unwrap();
+    assert_eq!((rec.status.as_str(), rec.caller_id.as_str(), rec.duration_ms), ("ended", "+15555550100", 1_000));
+    assert!(store.audio_abs(rec.remote_audio_path.as_deref().unwrap()).is_some());
+    // Nothing of a finished call is left in the spool.
+    let mut call = store.start("pixel-stop", "+15555550100", 16_000, "active").await.unwrap();
+    crate::live_text::started("pixel-stop", &Arc::new(std::sync::Mutex::new("對方：Hi".to_string())));
+    call.write_uplink(&[1u8; 640]);
+    store.save_transcripts().await;
+    let dir = call.spool.as_ref().unwrap().dir.clone();
+    store.finalize(call, "ended").await;
+    assert!(!dir.exists());
+    let _ = fs::remove_dir_all(&root);
+}

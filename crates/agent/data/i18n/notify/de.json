@@ -29,6 +29,7 @@
     "n_test_body": "Benachrichtigungen sind eingerichtet.",
     "n_repeat_title": "Wiederholte Anrufe derselben Nummer",
     "n_repeat_body": "{number} hat in 1 Minute noch {count} Mal angerufen. Zusammengefasst.",
+    "n_interrupted": "Ein Anruf wurde abgebrochen",
     "s_caller": "Anrufer",
     "s_matter": "Anliegen",
     "s_reply": "KI-Antwort",

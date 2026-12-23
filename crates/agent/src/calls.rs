@@ -741,6 +741,10 @@ impl ActiveCall {
         }
         let free = echo_free_verdict(self.echo_check_max_ratio);
         self.echo_free = Some(free);
+        // For a recording recovered after a crash.
+        if let Some(s) = self.spool.as_ref().filter(|_| free) {
+            let _ = crate::private_file::create_file(&s.dir.join("echo_free"));
+        }
         if free && self.barge_in_allowed {
             self.barge_in.store(true, Ordering::Relaxed);
         }
@@ -1190,19 +1194,76 @@ impl Drop for ActiveCall {
     }
 }
 
-/// What a crash or power loss left of the recordings of calls in progress
-/// (their records stay as they were, without audio).
-fn remove_unfinished_recordings(root: &Path) {
+/// Folders of the spool that belong to no interrupted call: removed. Those of
+/// interrupted calls stay for [`CallStore::recover_recording`].
+fn remove_unfinished_recordings(root: &Path, calls: &[CallRecord]) {
     let dir = root.join(SPOOL_DIR);
     let Ok(entries) = fs::read_dir(&dir) else {
         return;
     };
-    let left = entries.count();
-    match fs::remove_dir_all(&dir) {
-        Ok(()) if left > 0 => warn!("removed {left} unfinished call recording(s) left by a crash or power loss"),
-        Ok(()) => {}
-        Err(e) => warn!("unfinished call recordings remove failed path={}: {e}", dir.display()),
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let id = name.to_str().and_then(|n| n.rsplit_once('-')).map(|(id, _)| id);
+        if calls.iter().any(|c| Some(c.id.as_str()) == id && c.events.iter().any(|e| e == INTERRUPTED_EVENT)) {
+            continue;
+        }
+        match fs::remove_dir_all(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(e) => warn!("unfinished call recording remove failed path={}: {e}", entry.path().display()),
+        }
     }
+    let _ = fs::remove_dir(&dir);
+    if removed > 0 {
+        warn!("removed {removed} unfinished call recording(s) left by a crash or power loss");
+    }
+}
+
+/// Rows the last run left `ringing` or `active` are over: the program stopped in
+/// the middle of them (a parked call cannot be taken up again either: that is
+/// kept in memory only). True when any row changed.
+fn close_left_live(calls: &mut [CallRecord], now: DateTime<Utc>) -> bool {
+    let mut changed = false;
+    for c in calls.iter_mut().filter(|c| c.status == "ringing" || c.status == "active") {
+        c.status = "ended".to_string();
+        c.ended_at = Some(c.started_at.clone());
+        c.events.extend([INTERRUPTED_EVENT.to_string(), "ended".to_string()]);
+        c.summary.get_or_insert_with(|| crate::locale::notify_words().n_interrupted.clone());
+        let old = DateTime::parse_from_rfc3339(&c.started_at)
+            .map(|t| now.signed_duration_since(t) > Duration::days(1))
+            .unwrap_or(true);
+        if old {
+            c.events.push(INTERRUPT_TOLD_EVENT.to_string());
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// The words so far into a call's spool folder. A folder already gone (the call
+/// was sealed) is not made again.
+fn write_transcript(dir: &Path, words: &str) {
+    let tmp = dir.join(format!("{TRANSCRIPT_FILE}.tmp"));
+    let written = crate::private_file::create_file(&tmp)
+        .and_then(|mut f| f.write_all(words.as_bytes()))
+        .and_then(|()| fs::rename(&tmp, dir.join(TRANSCRIPT_FILE)));
+    if let Err(e) = written {
+        if e.kind() != io::ErrorKind::NotFound {
+            warn!("call transcript spool write failed: {e}");
+        }
+    }
+}
+
+/// The spool folders of call `id`.
+fn spool_dirs(root: &Path, id: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root.join(SPOOL_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().and_then(|n| n.rsplit_once('-')).is_some_and(|(i, _)| i == id))
+        .map(|e| e.path())
+        .collect()
 }
 
 /// A call's spool folder.
@@ -2327,8 +2388,14 @@ const SPOOL_STEP_MS: usize = 5_000;
 /// (it would repeat most of `_remote`).
 pub const AI_TRACK_MAX_MS: u64 = 5 * 60 * 1000;
 /// Calls folder subfolder for the recordings of calls in progress, one folder a
-/// call. Whatever is in it at start was left by a crash or power loss: removed.
+/// call. What a crash or power loss left in it is recovered or removed at start.
 const SPOOL_DIR: &str = ".recording";
+/// The words so far of a call in progress, in its spool folder.
+const TRANSCRIPT_FILE: &str = "transcript.txt";
+/// The mark of a call the program stopped in the middle of.
+pub const INTERRUPTED_EVENT: &str = "interrupted";
+/// The owner was told of it, or is not to be (it was over a day old).
+pub const INTERRUPT_TOLD_EVENT: &str = "interrupted_told";
 
 impl CallStore {
     pub fn new(
@@ -2341,14 +2408,17 @@ impl CallStore {
                 warn!("calls dir create {}: {e}", root.display());
             }
         }
-        remove_unfinished_recordings(&root);
         let mut index = load_index(&root).unwrap_or_default();
+        let closed = close_left_live(&mut index.calls, Utc::now());
+        remove_unfinished_recordings(&root, &index.calls);
         // Drop rows created by a work-profile twin of the phone app (empty CID copies of
         // real calls); its audio files age out with retention.
         let before = index.calls.len();
         index.calls.retain(|c| !is_twin_serial(&c.serial));
         if index.calls.len() != before {
             info!("dropped {} twin-session call rows", before - index.calls.len());
+        }
+        if closed || index.calls.len() != before {
             if let Ok(data) = serde_json::to_vec(&index) {
                 let _ = write_index_bytes(&root, &data);
             }
@@ -2364,6 +2434,157 @@ impl CallStore {
             notes_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             errand_calls: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         })
+    }
+
+    /// Keep the words of every call going on in its spool folder, so a start
+    /// after a crash has them. Not an errand's: its private values stay out.
+    /// Under the index lock: a row is not closed between the look and the write.
+    pub async fn save_transcripts(&self) {
+        let idx = self.index.lock().await;
+        for c in idx.calls.iter().filter(|c| (c.status == "ringing" || c.status == "active") && !self.errand_live(&c.id)) {
+            let Some(words) = crate::live_text::words(&c.serial, &c.started_at).filter(|w| !w.is_empty()) else {
+                continue;
+            };
+            for dir in spool_dirs(&self.root, &c.id) {
+                write_transcript(&dir, &words);
+            }
+        }
+    }
+
+    /// The program is stopping in the middle of `call`: its row, everything
+    /// recorded and the words so far go to disk. The next start closes it.
+    pub async fn keep_for_restart(&self, mut call: ActiveCall) {
+        let mut rec = call.to_record(None, None, 0);
+        // Dropping the call removes its spool folder: take it first.
+        if let Some(spool) = call.spool.take() {
+            for t in [&mut call.remote_mix, &mut call.tts_mix, &mut call.bed_mix] {
+                if let Err(e) = t.spool_to(t.len()) {
+                    warn!("call spool write failed id={}: {e}", call.id);
+                }
+            }
+            if !rec.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
+                if let Some(words) = crate::live_text::words(&rec.serial, &rec.started_at).filter(|w| !w.is_empty()) {
+                    write_transcript(&spool.dir, &words);
+                }
+            }
+        }
+        let snap = {
+            let mut idx = self.index.lock().await;
+            let Some(slot) = idx.calls.iter_mut().find(|c| c.id == rec.id) else {
+                return;
+            };
+            rec.summary = slot.summary.take();
+            rec.scam_feedback = slot.scam_feedback.take();
+            *slot = rec;
+            self.snapshot_index(&idx)
+        };
+        self.write_index_snapshot(snap).await;
+    }
+
+    /// Interrupted calls with something still to do: a recording to recover or
+    /// the owner to tell.
+    pub async fn interrupted(&self) -> Vec<CallRecord> {
+        let idx = self.index.lock().await;
+        let has = |c: &CallRecord, ev: &str| c.events.iter().any(|e| e == ev);
+        idx.calls
+            .iter()
+            .filter(|c| has(c, INTERRUPTED_EVENT) && (!has(c, INTERRUPT_TOLD_EVENT) || !spool_dirs(&self.root, &c.id).is_empty()))
+            .cloned()
+            .collect()
+    }
+
+    /// The owner has been told of the interrupted call `id`.
+    pub async fn mark_interrupt_told(&self, id: &str) {
+        let snap = {
+            let mut idx = self.index.lock().await;
+            let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id) else {
+                return;
+            };
+            rec.events.push(INTERRUPT_TOLD_EVENT.to_string());
+            self.snapshot_index(&idx)
+        };
+        self.write_index_snapshot(snap).await;
+    }
+
+    /// Seal what the spool folder of the interrupted call `id` holds into its
+    /// recording, remove the folder and hand back the words kept there. A
+    /// recording that cannot be sealed goes with the folder.
+    pub async fn recover_recording(&self, id: &str) -> Option<String> {
+        let rec = self.get(id).await?;
+        let dirs = spool_dirs(&self.root, id);
+        let size = |d: &PathBuf| fs::metadata(d.join("remote.pcm")).map_or(0, |m| m.len());
+        let dir = dirs.iter().max_by_key(|d| size(d))?.clone();
+        let words = fs::read_to_string(dir.join(TRANSCRIPT_FILE)).ok();
+        let date_dir = record_date_dir(&rec)?;
+        if rec.audio_path.is_none() && rec.sample_rate > 0 {
+            let mut call = self.new_active(
+                &rec.id,
+                &rec.started_at,
+                date_dir,
+                &rec.serial,
+                &rec.caller_id,
+                rec.sample_rate,
+                "ended",
+                Vec::new(),
+            );
+            call.remove_spool();
+            let track = |name: &str| {
+                let path = dir.join(name);
+                let flushed = fs::metadata(&path).map_or(0, |m| m.len() as usize) & !1;
+                Track { flushed, path: Some(path), ..Track::default() }
+            };
+            (call.remote_mix, call.tts_mix, call.bed_mix) = (track("remote.pcm"), track("tts.pcm"), track("bed.pcm"));
+            call.echo_free = rec.echo_free.or_else(|| dir.join("echo_free").exists().then_some(true));
+            call.spool = Some(Spool { dir: dir.clone(), root: self.root.clone(), bytes: 0, checked: None, off: true });
+            let root = self.root.clone();
+            let sealed = tokio::task::spawn_blocking(move || {
+                let end = call.remote_mix.len().max(call.tts_mix.len()).max(call.bed_mix.len());
+                let plan = call.seal_plan(end);
+                let ok = call.seal_files(&root, &plan);
+                (ok, plan, call.tts_mix.len(), call.echo_free)
+            })
+            .await;
+            match sealed {
+                Ok((ok, plan, tts_bytes, echo_free)) if !ok.is_empty() => {
+                    let snap = {
+                        let mut idx = self.index.lock().await;
+                        idx.calls.iter_mut().find(|c| c.id == id).and_then(|slot| {
+                            let pick = |k: &str| ok.iter().find(|(kind, _)| *kind == k).map(|(_, r)| r.clone());
+                            slot.audio_path = pick("mix");
+                            slot.tts_audio_path = pick("tts");
+                            slot.remote_audio_path = pick("remote");
+                            slot.duration_ms = plan.remote as u64 * 500 / u64::from(plan.sample_rate);
+                            slot.ended_at = DateTime::parse_from_rfc3339(&slot.started_at).ok().map(|t| {
+                                (t.with_timezone(&Utc) + Duration::milliseconds(slot.duration_ms as i64))
+                                    .to_rfc3339_opts(SecondsFormat::Secs, true)
+                            });
+                            slot.uplink_bytes = plan.remote as u64;
+                            slot.tts_bytes = tts_bytes as u64;
+                            slot.echo_free = echo_free;
+                            self.snapshot_index(&idx)
+                        })
+                    };
+                    if snap.is_none() {
+                        // Deleted while it was sealed.
+                        for (_, rel) in &ok {
+                            remove_record_file(&self.root, rel);
+                        }
+                    }
+                    self.write_index_snapshot(snap).await;
+                    info!("interrupted call recording recovered id={id}");
+                }
+                Ok(_) => warn!("interrupted call has no recording to recover id={id}"),
+                Err(e) => warn!("interrupted call recording recovery failed id={id}: {e}"),
+            }
+        }
+        for d in spool_dirs(&self.root, id) {
+            if let Err(e) = fs::remove_dir_all(&d) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    warn!("call spool remove failed id={id}: {e}");
+                }
+            }
+        }
+        words
     }
 
     /// Call `id`, going on now, was marked an errand's ([`ActiveCall::push_event`]).
@@ -2791,6 +3012,12 @@ impl CallStore {
             self.snapshot_index(&idx)
         };
         self.write_index_snapshot(snap).await;
+        // The words written while the seal removed the folder.
+        for dir in spool_dirs(&self.root, &final_record.id) {
+            let _ = fs::remove_file(dir.join(TRANSCRIPT_FILE));
+            let _ = fs::remove_file(dir.join(format!("{TRANSCRIPT_FILE}.tmp")));
+            let _ = fs::remove_dir(dir);
+        }
         // Its row now says so itself.
         self.errand_calls.lock().unwrap_or_else(|e| e.into_inner()).remove(&final_record.id);
         let mix_secs = if final_record.audio_path.is_some() {
@@ -3564,7 +3791,19 @@ fn load_index(root: &Path) -> Result<CallIndex> {
                 backup.display()
             );
             let _ = fs::rename(&path, &backup);
-            Ok(CallIndex::default())
+            // One bad record does not take the others with it.
+            let calls: Vec<CallRecord> = serde_json::from_str::<serde_json::Value>(&buf)
+                .ok()
+                .and_then(|v| v.get("calls")?.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| serde_json::from_value(v).ok())
+                .collect();
+            let idx = CallIndex { calls };
+            if !idx.calls.is_empty() {
+                write_index_bytes(root, &serde_json::to_vec(&idx)?)?;
+            }
+            Ok(idx)
         }
     }
 }
@@ -3651,6 +3890,8 @@ fn write_wav(path: &Path, pcm: &[u8], sample_rate: u32, channels: u16) -> Result
 
 #[cfg(test)]
 mod recording_tests;
+#[cfg(test)]
+mod interrupted_tests;
 
 #[cfg(test)]
 mod tests {

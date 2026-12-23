@@ -62,6 +62,8 @@ pub struct Words {
     /// `{count}` = how many calls.
     pub n_repeat_title: String,
     pub n_repeat_body: String,
+    /// The program stopped in the middle of a call.
+    pub n_interrupted: String,
     // Post-call summary lines
     pub s_caller: String,
     pub s_matter: String,
