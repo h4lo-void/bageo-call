@@ -489,6 +489,7 @@
     "f_shop_mode_h": "像店员接客人。关闭时像跟亲友、同事讲电话。",
     "f_shop_name": "店名",
     "f_shop_name_ph": "例如：晴天咖啡",
+    "f_shop_no_scam": "店家模式开启时，防诈骗会自动关闭。",
     "f_status": "状态留言",
     "f_status_h": "有关时才会提到。",
     "f_status_ph": "例如：如果是快递，请放在前台。",

@@ -489,6 +489,7 @@
     "f_shop_mode_h": "Treats callers as customers. Off: chats as with friends, family or colleagues.",
     "f_shop_name": "Shop name",
     "f_shop_name_ph": "e.g. Sunny Cafe",
+    "f_shop_no_scam": "Scam protection is off while shop mode is on.",
     "f_status": "Status note",
     "f_status_h": "Mentioned only when it fits.",
     "f_status_ph": "e.g. Deliveries: please leave the parcel at the front desk.",

@@ -3988,6 +3988,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_shop_no_scam": {
+    "where": "one line under the Shop name field and at the end of the scam settings card, while Shop mode is on. English: Scam protection is off while shop mode is on.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_reply_lang": {
     "where": "a label or sentence in the console. English: Reply in the caller's language",
     "who": "the owner",

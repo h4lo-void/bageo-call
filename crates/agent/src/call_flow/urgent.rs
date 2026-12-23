@@ -213,7 +213,7 @@ pub(crate) async fn run_local_urgent_prompt(
     let scam_words = || {
         transcript
             .lock()
-            .map(|g| urgent_call::scam_words_stop_dial(&g))
+            .map(|g| ctl.scam_words_stop(&g))
             .unwrap_or(false)
     };
     let canon = canonical_device_serial(&serial);
@@ -336,7 +336,7 @@ pub(crate) async fn run_urgent_call(
     let scam_words = || {
         transcript
             .lock()
-            .map(|g| urgent_call::scam_words_stop_dial(&g))
+            .map(|g| ctl.scam_words_stop(&g))
             .unwrap_or(false)
     };
     // Wait until the AI has said its hold-on line (whenever in the call that happens),

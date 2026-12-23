@@ -626,9 +626,21 @@ pub struct CallCtl {
     takeover_here: bool,
     /// The other phone is dialed as soon as the call is up ([`forward_at_once`]).
     at_once: bool,
+    /// This call is not defended against sales / scam (shop mode).
+    no_scam_check: bool,
 }
 
 impl CallCtl {
+    pub fn without_scam_check(mut self) -> Self {
+        self.no_scam_check = true;
+        self
+    }
+
+    /// [`scam_words_stop_dial`] on this call.
+    pub fn scam_words_stop(&self, transcript: &str) -> bool {
+        !self.no_scam_check && scam_words_stop_dial(transcript)
+    }
+
     /// The owner's number is dialed as soon as the call is up ([`forward_at_once`]).
     pub fn dialed_at_once(mut self) -> Self {
         self.at_once = true;

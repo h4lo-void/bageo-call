@@ -489,6 +489,7 @@
     "f_shop_mode_h": "Répond comme à des clients. Désactivé : comme entre proches ou collègues.",
     "f_shop_name": "Nom du commerce",
     "f_shop_name_ph": "ex. : Café Soleil",
+    "f_shop_no_scam": "En mode boutique, la protection anti-arnaques est désactivée.",
     "f_status": "Note de statut",
     "f_status_h": "Mentionné seulement si cela concerne l'appel.",
     "f_status_ph": "ex. Pour une livraison : merci de déposer le colis à l'accueil.",
