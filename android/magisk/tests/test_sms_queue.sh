@@ -4,8 +4,10 @@
 
 # Runs sms_queue.sh on a computer against a temporary stand-in for the phone app's cache
 # folder, with chown, chcon, stat and log replaced by fakes that only write down how they
-# were called. Checks that the SMS hook's queue folders end up as the hook makes them
-# (owner radio, mode 2700, the cache folder's label) and that no queued text is touched.
+# were called, and chmod, mkdir, rm and pwd by ones that do that and then the real thing.
+# Checks that the SMS hook's queue folders end up as the hook makes them (owner radio, mode
+# 2700, the cache folder's label), that no queued text is touched, and that a folder
+# swapped for a link half way never leads the script to files elsewhere.
 #
 #   sh android/magisk/tests/test_sms_queue.sh
 #
@@ -15,24 +17,50 @@ SCRIPT=$HERE/../pixelcallai_uplink/sms_queue.sh
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/bageo-sms-queue-test.XXXXXX") || exit 2
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 export LC_ALL=C
+TMP=$(cd "$TMP" && /bin/pwd -P)
 
+# Every fake command is a step. With $TMP/swap (lines: which step, `stay` or `back`, the
+# folder, where the link leads) the folder is moved aside and a link put in its place just
+# before that step; `back` undoes it before the next one. Files are written down by where
+# they really are, whatever path the script used.
+cat > "$TMP/fake.sh" <<'FAKE'
+T=$1; name=$2; shift 2
+step=$(( $(cat "$T/step" 2>/dev/null || echo 0) + 1 ))
+echo "$step" > "$T/step"
+if [ -f "$T/swap" ]; then
+  { read -r at; read -r how; read -r what; read -r to; } < "$T/swap"
+  if [ "$step" -eq "$at" ]; then
+    if [ -e "$what" ]; then mv "$what" "$what.real"; fi
+    ln -s "$to" "$what"
+    echo "$name" > "$T/swapped"
+  elif [ "$how" = back ] && [ "$step" -eq $((at + 1)) ] && [ -L "$what" ]; then
+    /bin/rm -f "$what"
+    if [ -e "$what.real" ]; then mv "$what.real" "$what"; fi
+  fi
+fi
+# A link itself for chown -h, chcon -h and rm; what it leads to for chmod.
+place() {
+  if [ -d "$1" ] && { [ ! -L "$1" ] || [ "$name" = chmod ]; }; then
+    (cd -P "$1" && /bin/pwd -P)
+  else
+    echo "$(cd -P "$(dirname "$1")" && /bin/pwd -P)/$(basename "$1")"
+  fi
+}
+case "$name" in
+  pwd) exec /bin/pwd "$@" ;;
+  log) echo "log $*" >> "$T/calls"; exit 0 ;;
+  stat) echo "stat $*" >> "$T/calls"; [ -f "$T/label" ] && cat "$T/label"; exit 0 ;;
+esac
+opts=
+while [ $# -gt 1 ]; do opts="$opts $1"; shift; done
+echo "$name$opts $(place "$1")" >> "$T/calls"
+case "$name" in chown|chcon) exit 0 ;; esac
+exec "/bin/$name" $opts "$1"
+FAKE
 mkdir -p "$TMP/bin"
-for c in chown chcon; do
-  cat > "$TMP/bin/$c" <<EOF
-#!/bin/sh
-echo "$c \$*" >> "$TMP/calls"
-EOF
+for c in chown chcon chmod mkdir rm pwd stat log; do
+  printf '#!/bin/sh\nexec sh "%s" "%s" %s "$@"\n' "$TMP/fake.sh" "$TMP" "$c" > "$TMP/bin/$c"
 done
-cat > "$TMP/bin/stat" <<EOF
-#!/bin/sh
-echo "stat \$*" >> "$TMP/calls"
-[ -f "$TMP/label" ] && cat "$TMP/label"
-exit 0
-EOF
-cat > "$TMP/bin/log" <<EOF
-#!/bin/sh
-echo "log \$*" >> "$TMP/calls"
-EOF
 chmod 755 "$TMP/bin/"*
 
 fails=0
@@ -49,6 +77,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
 called() { grep -qxF "$1" "$TMP/calls"; }
 run() {
   : > "$TMP/calls"
+  rm -f "$TMP/step"
   PATH="$TMP/bin:$PATH" SMS_QUEUE_BASE="$BASE" sh "$SCRIPT"
 }
 
@@ -108,6 +137,47 @@ rc=$?
 check "case5 exits 0" '[ $rc -eq 0 ]'
 check "case5 nothing made" '[ ! -e "$TMP/case5" ]'
 check "case5 no chown" '! grep -q "^chown" "$TMP/calls"'
+
+# 6. The cache folder or a queue folder is swapped for a link to a folder elsewhere while
+# the script runs: before each of its steps in turn, for good or only for that one step.
+# Nothing elsewhere may be handed over, relabelled, made or removed, and the queued text
+# stays.
+echo "u:object_r:radio_data_file:s0" > "$TMP/label"
+swap_run() { # step, stay|back, folder ("" is the cache folder itself)
+  rm -rf "$TMP/case6" "$TMP/swapped"
+  BASE=$TMP/case6/cache
+  for d in "$BASE" "$TMP/case6/elsewhere"; do
+    mkdir -p "$d/pixel-sms-push" "$d/pixel-sms-seen"
+    echo keep > "$d/file"
+    echo keep > "$d/pixel-sms-push/file"
+    echo keep > "$d/pixel-sms-seen/file"
+    chmod 755 "$d" "$d/pixel-sms-push" "$d/pixel-sms-seen"
+  done
+  printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$BASE${3:+/$3}" "$TMP/case6/elsewhere" > "$TMP/swap"
+  before=$(ls -lR "$TMP/case6/elsewhere")
+  run
+  rc=$?
+  rm -f "$TMP/swap"
+}
+for folder in "" pixel-sms-push pixel-sms-seen; do
+  for how in stay back; do
+    n=1
+    swap_run "$n" "$how" "$folder"
+    while [ -f "$TMP/swapped" ] && [ "$n" -lt 100 ]; do
+      at="case6 ${folder:-cache} swapped ($how) before step $n, $(cat "$TMP/swapped")"
+      check "$at: exits 0" '[ $rc -eq 0 ]'
+      check "$at: $(grep -m 1 elsewhere "$TMP/calls")" '! grep -q elsewhere "$TMP/calls"'
+      check "$at: elsewhere as it was" '[ "$(ls -lR "$TMP/case6/elsewhere")" = "$before" ]'
+      check "$at: queued text kept" '[ "$(find "$TMP/case6" -name file | wc -l | tr -d " ")" = 6 ]'
+      n=$((n + 1))
+      swap_run "$n" "$how" "$folder"
+    done
+    check "case6 ${folder:-cache} ($how): every step tried" '[ "$n" -gt 10 ] && [ "$n" -lt 100 ]'
+  done
+done
+# And without a swap the same folders are all handed over.
+check "case6 no swap: folder and text owner" 'called "chown -h 1001:1001 $BASE/pixel-sms-push" && called "chown -h 1001:1001 $BASE/pixel-sms-push/file"'
+check "case6 no swap: folder and text label" 'called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-seen" && called "chcon -h u:object_r:radio_data_file:s0 $BASE/pixel-sms-seen/file"'
 
 echo "sms_queue.sh: $pass passed, $fails failed"
 [ "$fails" -eq 0 ]
