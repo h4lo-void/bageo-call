@@ -311,7 +311,7 @@ normal phone runs, the app sends no role commands of its own. That last step onl
 `pm list packages -d` and both in-call components were enabled (or, without Google
 Dialer, when the default phone app is no longer Bageo: the phone's own phone app takes
 the role, the one saved before Bageo took over, else the one `telecom get-system-dialer`
-names, else the first other app that opens the dial pad). If `pm list packages` itself
+names, else an app that opens the dial pad, a system app before any other). If `pm list packages` itself
 fails, the step fails (`dialer_failed`); it never assumes Google Dialer is absent.
 Every root command runs under `toybox timeout`.
 
