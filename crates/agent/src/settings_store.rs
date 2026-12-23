@@ -4690,6 +4690,15 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     p_bool(patch, "appointment_calendar", &mut ov.appointment_calendar);
     p_bool(patch, "appointment_ui", &mut ov.appointment_ui);
+    // Turned on where the switch is not shown (the computer's console): what the AI takes
+    // down has to be seen, so the bookings page comes back.
+    if patch.get("appointment_ui").is_none()
+        && patch.get("appointment_mode").is_some()
+        && ov.appointment_mode.as_deref().is_some_and(|m| m != "off")
+        && ov.appointment_ui == Some(false)
+    {
+        ov.appointment_ui = Some(true);
+    }
     p_string(patch, "appointment_accept", &mut ov.appointment_accept);
     if let Some(v) = ov.appointment_accept.take() {
         ov.appointment_accept = Some(sanitize_appointment_accept(&v));
@@ -6260,6 +6269,11 @@ mod tests {
         // A value that is no switch changes nothing.
         assert!(!loaded.apply_patch(&json!({ "appointment_ui": "yes please" })).unwrap().appointment_ui);
         assert!(loaded.apply_patch(&json!({ "appointment_ui": true, "appointment_mode": "confirm" })).unwrap().appointment_ui);
+        // Bookings turned on without the switch: the page is shown again.
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert!(!loaded.apply_patch(&json!({ "appointment_mode": "off" })).unwrap().appointment_ui);
+        assert!(!loaded.apply_patch(&json!({ "appointment_sms": true })).unwrap().appointment_ui);
+        assert!(loaded.apply_patch(&json!({ "appointment_mode": "confirm" })).unwrap().appointment_ui);
         assert_eq!(shown["appointment_accept"], "hold");
         assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
         assert_eq!(shown["appointment_hold_minutes"], 2880);
