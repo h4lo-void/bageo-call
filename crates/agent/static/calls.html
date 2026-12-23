@@ -1801,9 +1801,9 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <div class="bfld"><label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
             <select id="f-appointment_reply" data-k="appointment_reply" data-t="text" style="max-width:20rem">
-              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option><option value="none" data-i18n="ap_reply_none"></option>
             </select>
-            <div class="help" data-i18n="f_appt_reply_h"></div></div>
+            <div class="help" id="apptReplyHelp" data-i18n="appt_auto_now"></div></div>
         </div></div>
 
         <!-- Backup -->
@@ -3491,7 +3491,8 @@ function downloadCallWav(c, tr) {
 }
 async function deleteCallRecord(c) {
   if (!c || isLive(c)) return;
-  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b"), ok: t("d_del_call"), danger: true });
+  const kept = apptTasks.some((tk) => tk.call_id === c.id && apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("d_del_call"), danger: true });
   if (!yes) return;
   try {
     await api("/call/" + encodeURIComponent(c.id), { method: "DELETE" });
@@ -3508,7 +3509,8 @@ async function deleteCallRecord(c) {
 }
 async function clearAllCalls() {
   if (!calls.some((c) => !isLive(c))) return;
-  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b"), ok: t("calls_clear_all"), danger: true });
+  const kept = apptTasks.some((tk) => apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("calls_clear_all"), danger: true });
   if (!yes) return;
   $("btnClearCalls").disabled = true;
   try {
@@ -4990,6 +4992,16 @@ function wlModeHelp() {
   help.textContent = t(help.dataset.i18n);
 }
 $("f-whitelist_mode").addEventListener("change", wlModeHelp);
+// Unless it is a text or nothing, the AI rings them as soon as "Accept" is tapped.
+function apptReplyHelp() {
+  const way = $("f-appointment_reply").value, help = $("apptReplyHelp");
+  const texts = document.querySelector('[data-k="appointment_sms"]').checked;
+  help.hidden = way === "none" || (way === "sms" && texts);
+  help.dataset.i18n = way === "auto" && texts ? "appt_auto_now" : "appt_call_now";
+  help.textContent = t(help.dataset.i18n);
+}
+$("f-appointment_reply").addEventListener("change", apptReplyHelp);
+document.querySelector('[data-k="appointment_sms"]').addEventListener("change", apptReplyHelp);
 // The full transfer terms: in the docs, in the console's language when there is a copy.
 const WL_TERMS_DOC = {
   "zh-TW": "zh-TW/PRIVACY_AND_LEGAL.md#部署者獨立法律責任免責與雙重授權",
@@ -6385,6 +6397,7 @@ function populate() {
   relabelSettings(true);
   langPartialSync();
   wlModeHelp();
+  apptReplyHelp();
   // Only a restored phone backup brings this setting here, where it does nothing.
   $("apptCalOnly").hidden = S.appointment_calendar !== true;
   updateDirty();
@@ -9780,6 +9793,8 @@ function apptWhen(a) {
   return full(s) + (s.toDateString() === e.toDateString() ? "–" + strf(f.end, e, "") : " – " + full(e));
 }
 const apptPending = () => apptTasks.filter((tk) => tk.appointment.status === "pending");
+// The agent's rule (tasks.rs still_wanted) for what outlives a deleted call.
+const apptKeptAfterCall = (a) => a.status === "pending" || (a.status !== "declined" && (parseStamp(a.start) || 0) > Date.now());
 // One appointment of a call as it stands now: its task (fresher than the call's
 // notes; a call's appointments are told apart by their tag) and its status.
 function apptView(callId, ap) {
@@ -9936,7 +9951,7 @@ function renderAppts() {
           h("dt", { text: t("ap_k_who") }), h("dd", { text: apptWho(tk) }),
           h("dt", { text: t("ap_k_what") }), h("dd", { text: a.title || "—" }),
           h("dt", { text: t("ap_k_when") }), h("dd", { text: apptWhen(a) })),
-        h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
+        tk.call_gone ? null : h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
         // An Accept the calendar did not take: it still waits, press again.
         st === "pending" && a.write_error ? h("p", { class: "note", text: a.write_error }) : null,
         // Kept without the caller's yes to the time read back: check it with them first.
@@ -9968,7 +9983,7 @@ async function decideAppt(id, confirm) {
   try {
     const d = await api("/tasks/" + encodeURIComponent(id) + (confirm ? "/confirm" : "/ignore"), jsonBody("POST", reply ? { reply } : {}));
     apptShown.add(id);
-    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? d.task : x));
+    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? { ...d.task, call_gone: x.call_gone } : x));
   } catch (e) {
     apptResult = { id, text: e.message };
   } finally {

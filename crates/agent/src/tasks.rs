@@ -833,6 +833,7 @@ mod tests {
         }
         let _ = fs::remove_dir_all(root);
     }
+
     #[tokio::test]
     async fn concurrent_patch_and_status_updates_do_not_clobber_fields() {
         let root = temp_tasks_root();

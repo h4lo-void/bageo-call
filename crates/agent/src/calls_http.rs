@@ -7315,6 +7315,7 @@ pub(crate) mod tests {
         assert_eq!(shown(state.clone()).await, (json!(true), json!("")));
         let _ = std::fs::remove_dir_all(&root);
     }
+
     #[tokio::test]
     async fn sms_thread_read_route_marks_a_conversation_read_for_every_browser() {
         let state = recent_state("sms-read");

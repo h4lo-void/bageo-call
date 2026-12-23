@@ -1812,6 +1812,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "d_del_appt_kept": {
+    "where": "Added to the delete-call and clear-all confirmations when bookings remain. English: Booked appointments stay.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_call_now": {
+    "where": "Booking settings, help under 'how to tell the caller' when AI phone call is picked. English: The AI calls the caller as soon as you tap Accept.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_auto_now": {
+    "where": "Booking settings, help under 'how to tell the caller' when Automatic is picked. English: Texts when it can. If not, the AI calls the caller as soon as you tap Accept.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_ring_off": {
+    "where": "Important callers page, warning when the chosen way needs a ring but that alert is switched off. English: “{name}” alerts are off, so the phone won't ring.",
+    "who": "the owner",
+    "placeholders": ["{name}"]
+  },
+  "imp_ring_off_go": {
+    "where": "Button on that warning that opens the notification page. English: Notification settings",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_del_call_done": {
     "where": "a label or sentence in the console. English: Call deleted",
     "who": "the owner",

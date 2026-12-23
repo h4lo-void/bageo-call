@@ -13246,11 +13246,11 @@ mod tests {
             assert_eq!(default_reply(&rt.appointment_reply, reply_options(&rt, number, Some("tw"))), Reply::None, "{number}");
         }
         assert_eq!(note_blocked(&rt, "0204-123456", Some("tw"), None, Reply::None), Reply::None);
-        let a = appt(&later(2, 15), &later(2, 16), "鐪嬫埧");
+        let a = appt(&later(2, 15), &later(2, 16), "看房");
         let control = ControlRegistry::default();
         let t = store.create(TaskRecord { id: String::new(), ..task_for("0912345678", &a) }).await.unwrap();
         let (_, card) = card_text(&rt, &t, t.appointment.as_ref().unwrap(), "");
-        assert!(card.contains("涓嶆渻閫氱煡灏嶆柟"), "{card}");
+        assert!(card.contains("不會通知對方"), "{card}");
         let (task, _, _) = owner(&rt, "", &store, &calls, Some(&control)).decide(&t.id, true, None, None).await.unwrap();
         let got = task.appointment.unwrap();
         assert_eq!((got.reply.as_str(), got.sms.as_str(), got.call.as_str()), ("none", "", ""));
@@ -13260,6 +13260,29 @@ mod tests {
         assert_eq!(task.appointment.unwrap().reply, "call");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[tokio::test]
+    async fn booking_calls_off_still_lists_what_was_booked_to_cancel_or_move() {
+        let (root, store, calls) = stores();
+        let mut rt = plain_settings();
+        rt.appointment_mode = "off".into();
+        let soon = appt(&later(2, 15), &later(2, 16), "看房");
+        let gone = appt(&later(-2, 15), &later(-2, 16), "看房");
+        for a in [&soon, &gone] {
+            let mut t = task_for("0912345678", a);
+            t.id = String::new();
+            t.appointment.as_mut().unwrap().status = CONFIRMED.into();
+            store.create(t).await.unwrap();
+        }
+        let page = owner(&rt, "", &store, &calls, None).bookings().await;
+        assert_eq!(page["calendar"], "off");
+        assert_eq!(page["next_free"], serde_json::json!([]));
+        let rows = page["bookings"].as_array().unwrap();
+        assert_eq!((rows[0]["state"].as_str(), rows[0]["can"]["cancel"].as_bool()), (Some("past"), Some(false)));
+        assert_eq!((rows[1]["can"]["cancel"].as_bool(), rows[1]["can"]["move"].as_bool()), (Some(true), Some(true)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn the_owner_picks_how_the_caller_is_told() {
         let (root, store, calls) = stores();

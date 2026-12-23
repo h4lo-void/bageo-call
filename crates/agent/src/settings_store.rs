@@ -6379,7 +6379,9 @@ mod tests {
         // Telling nobody is a way of its own.
         assert_eq!(other.apply_patch(&json!({ "appointment_reply": " None " })).unwrap().appointment_reply, "none");
         assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_reply, "none");
-        other.apply_patch(&json!({ "appointment_reply": "auto" })).unwrap();        assert_eq!(shown["appointment_accept"], "hold");
+        other.apply_patch(&json!({ "appointment_reply": "auto" })).unwrap();
+
+        assert_eq!(shown["appointment_accept"], "hold");
         assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
         assert_eq!(shown["appointment_hold_minutes"], 2880);
 

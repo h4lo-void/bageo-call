@@ -1582,6 +1582,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <label><input type="radio" name="m_wl_action" value="forward_number" /><span><b data-i18n="m_wl_forward"></b></span></label>
           </div>
 
+          <!-- "Ring me" with that alert switched off: the phone stays quiet -->
+          <div class="banner warn" id="impRingWarn" role="status" hidden>
+            <span class="grow" id="impRingWarnText"></span>
+            <span class="banner-acts"><button type="button" class="link" id="impRingGo" data-i18n="imp_ring_off_go"></button></span>
+          </div>
+
           <!-- The other phone: only with "Pass to another phone" -->
           <div class="subbox" id="wlForwardBox" hidden>
             <div class="bfld">
@@ -1977,21 +1983,22 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 <label for="apptTell" data-i18n="appt_tell"></label>
                 <div class="field border suffix">
                   <select id="apptTell">
-                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ap_reply_sms"></option><option value="call" data-i18n="appt_tell_call"></option>
+                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ap_reply_sms"></option><option value="call" data-i18n="appt_tell_call"></option><option value="none" data-i18n="ap_reply_none"></option>
                   </select>
                   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
                 </div>
+                <div class="help" id="apptTellHelp" hidden></div>
               </div>
               <label class="bsw" id="apptSmsRow"><span><b id="apptSmsText" data-i18n="f_appt_sms"></b><small id="apptSmsHelp" data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
               <div class="bfld" id="apptReplyField">
                 <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
                 <div class="field border suffix">
                   <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
-                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option><option value="none" data-i18n="ap_reply_none"></option>
                   </select>
                   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
                 </div>
-                <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
+                <div class="help" id="apptReplyHelp"></div>
               </div>
             </div>
               <label class="bsw" id="apptRemindRow"><span><b data-i18n="f_appt_remind"></b><small data-i18n="f_appt_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" data-k="appointment_remind_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
@@ -3725,7 +3732,7 @@ function showTab(name, sub) {
   if (prevView === "settings" && prevSub && (name !== "settings" || sub !== prevSub)) {
     saveCurrentSettings(false, true);
   }
-  view = TABS.includes(name) && !(name === "bookings" && S && !boMode()) ? name : "calls";
+  view = TABS.includes(name) && !(name === "bookings" && S && !boMode() && (apptLoaded || boHidden())) ? name : "calls";
   settingsSub = view === "settings" && sub && SUBPAGES[sub] && !(sub === "phone" && boHidden()) ? sub : "";
   if (!settingsSub) backTo = "";
 
@@ -3740,7 +3747,17 @@ function showTab(name, sub) {
     $("setForm").hidden = !S || !settingsSub;
     document.querySelectorAll("#setForm .spage").forEach((sp) => { sp.hidden = sp.dataset.sp !== settingsSub; });
     if (settingsSub === "data") { bkLoad(); pkLoad(); renderAppIcons(); }
-    if ((settingsSub === "errand" || settingsSub === "answer") && typeof window.__nsetReload === "function") window.__nsetReload();
+    if (["errand", "answer", "imp", "notify"].includes(settingsSub) && typeof window.__nsetReload === "function") window.__nsetReload();
+    if (settingsSub === "imp" && S) renderImportant();
+    if (settingsSub === "notify" && ringFocus) {
+      const key = ringFocus;
+      ringFocus = "";
+      // After the move to this page has put it at its top.
+      requestAnimationFrame(() => {
+        const row = $("nsetRoot").querySelector(`.nset-main[data-ev="${key}"]`);
+        if (row) { row.scrollIntoView({ block: "center" }); row.focus({ preventScroll: true }); }
+      });
+    }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
     if (settingsSub === "phone") apptCalRefresh();
     // Calendars can change outside this page.
@@ -4676,7 +4693,8 @@ $("btnCsv").addEventListener("click", () => {
 });
 $("btnClearCalls").addEventListener("click", async () => {
   if (!calls.some((c) => !isLive(c))) return;
-  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b"), ok: t("calls_clear_all"), danger: true });
+  const kept = apptTasks.some((tk) => apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("calls_clear_all"), danger: true });
   if (!yes) return;
   try {
     const d = await api("/calls/clear", jsonBody("POST", {}));
@@ -5224,7 +5242,8 @@ $("btnDlRec").addEventListener("click", () => {
 $("btnDeleteCall").addEventListener("click", async () => {
   const c = detail.call;
   if (!c || isLive(c)) return;
-  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b"), ok: t("d_del_call"), danger: true });
+  const kept = apptTasks.some((tk) => tk.call_id === c.id && apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("d_del_call"), danger: true });
   if (!yes) return;
   try {
     await api("/call/" + encodeURIComponent(c.id), { method: "DELETE" });
@@ -5836,6 +5855,7 @@ function apptBlock(callId, ap, named) {
   return box;
 }
 let apptSeq = 0;
+let apptLoaded = false;
 async function loadAppts() {
   const seq = ++apptSeq;
   const booked = loadBookings();
@@ -5843,6 +5863,8 @@ async function loadAppts() {
     const d = await api("/tasks");
     if (seq !== apptSeq) return;
     apptTasks = (d.tasks || []).filter((tk) => tk && tk.appointment);
+    apptLoaded = true;
+    boSync();
     renderAppts();
     boRender();
     if (detail.call && detail.notes && detail.notes.appointment) renderDetail();
@@ -5872,7 +5894,7 @@ function renderAppts() {
         h("dt", { text: t("ap_k_who") }), h("dd", { text: apptWho(tk) }),
         h("dt", { text: t("ap_k_what") }), h("dd", { text: a.title || "—" }),
         h("dt", { text: t("ap_k_when") }), h("dd", { text: apptWhen(a) })),
-      h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
+      tk.call_gone ? null : h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
       st === "pending" && a.write_error ? h("p", { class: "note", text: a.write_error }) : null,
       st === "pending" && a.time_unconfirmed ? h("p", { class: "note", text: t("ap_time_unconfirmed") }) : null,
       st === "pending" ? apptActions(tk, busy) : apptDone(tk, a, st, busy),
@@ -5896,7 +5918,7 @@ async function decideAppt(id, confirm) {
   try {
     const d = await api("/tasks/" + encodeURIComponent(id) + (confirm ? "/confirm" : "/ignore"), jsonBody("POST", { ...(reply ? { reply } : {}), ...(confirm && apptForce.delete(id) ? { force: true } : {}) }));
     apptShown.add(id);
-    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? d.task : x));
+    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? { ...d.task, call_gone: x.call_gone } : x));
   } catch (e) {
     const code = String((e.data && e.data.error) || "");
     if (code === "conflict") apptForce.add(id);
@@ -5945,7 +5967,14 @@ const boForce = new Map();  // "action:id" -> the time it was refused for
 const boReply = new Map();
 // "Bookings" switched off under Advanced: no tab, no settings row, nothing listed.
 const boHidden = () => !!S && S.appointment_ui === false;
-const boMode = () => !!S && !boHidden() && S.appointment_mode === "confirm";
+// With booking calls off the page stays until the appointments already made are past.
+const boComing = () => apptTasks.some((tk) => {
+  const a = tk.appointment, at = parseStamp(a.start);
+  return !a.moved_to && !(a.status === "declined" && !a.cancelled) && !!at && at.getTime() > Date.now();
+});
+const boMode = () => !!S && !boHidden() && (S.appointment_mode === "confirm" || boComing());
+// The agent's rule (tasks.rs still_wanted) for what outlives a deleted call.
+const apptKeptAfterCall = (a) => a.status === "pending" || (!(a.status === "declined") && (parseStamp(a.start) || 0) > Date.now());
 let boWasHidden = false;
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
@@ -6006,9 +6035,9 @@ function boSync() {
     if (!on) boData = null;
     renderAppts();
     if (on && on !== was) loadAppts();
-  } else if (on && boData && (boData.calendar === "off") === !!S.appointment_calendar) loadBookings();
+  } else if (on && boData && (boData.calendar === "off") === (S.appointment_mode === "confirm" && !!S.appointment_calendar)) loadBookings();
   // A link or a tapped notice can point at a page that is not there.
-  if (!on && view === "bookings") setHash("calls", true);
+  if (!on && view === "bookings" && apptLoaded) setHash("calls", true);
   if (hidden && view === "settings" && location.hash === "#settings/phone") setHash("settings", true);
   boWatch();
 }
@@ -6040,6 +6069,9 @@ $("apptUiSwitch").addEventListener("change", async (e) => {
     delete pendingPatch.appointment_ui;
     delete pendingPatch.appointment_mode;
     mode.value = was;
+  } else if (on) {
+    // Bageo brings the way of taking bookings back; the drop-down must not keep "off" and send it again.
+    mode.value = S.appointment_mode !== "confirm" ? "off" : S.appointment_calendar ? "calendar" : "confirm";
   }
   box.disabled = false;
   syncDynamicSettingsUi();
@@ -9952,7 +9984,7 @@ $("apptTell").addEventListener("change", (e) => {
   const sms = $("apptSmsRow").querySelector("input");
   const reply = $("f-appointment_reply");
   haptic("toggle");
-  if (v !== "call" && !sms.checked) { sms.checked = true; queueFieldAutoSave(sms, true); }
+  if (v !== "call" && v !== "none" && !sms.checked) { sms.checked = true; queueFieldAutoSave(sms, true); }
   if (reply.value !== v) { reply.value = v; queueFieldAutoSave(reply, true); }
   syncDynamicSettingsUi();
 });
@@ -10226,16 +10258,23 @@ function syncDynamicSettingsUi() {
   // With the calendar checked: one question, "how to tell the caller", over the two settings.
   // Booking at once leaves only "text them once booked".
   const booksAtOnce = apptCal && apptAccept === "direct";
-  const oneQuestion = apptCal && !booksAtOnce;
-  $("apptTellField").hidden = !oneQuestion;
   const way = $("f-appointment_reply").value;
-  $("apptTell").value = !apptSms ? "call" : way === "sms" || way === "call" ? way : "auto";
-  $("apptSmsRow").hidden = oneQuestion;
+  // With texting off the one question is also how "tell nobody" is reached without the calendar.
+  const oneQuestion = !booksAtOnce && (apptCal || !apptSms);
+  $("apptTellField").hidden = !oneQuestion;
+  $("apptTell").value = way === "none" ? "none" : !apptSms ? "call" : way === "sms" || way === "call" ? way : "auto";
+  $("apptSmsRow").hidden = oneQuestion || (way === "none" && !booksAtOnce);
+  // Both of these can end in the AI ringing them as soon as "Accept" is tapped.
+  const callNow = (v) => (v === "call" ? "appt_call_now" : v === "auto" ? "appt_auto_now" : "");
+  for (const [id, v] of [["apptTellHelp", $("apptTell").value], ["apptReplyHelp", way]]) {
+    const key = callNow(v);
+    $(id).hidden = !key;
+    $(id).textContent = key ? t(key) : "";
+  }
   $("apptSmsText").dataset.i18n = booksAtOnce ? "appt_booked_sms" : "f_appt_sms";
   $("apptSmsText").textContent = t($("apptSmsText").dataset.i18n);
   $("apptSmsHelp").hidden = booksAtOnce;
   $("apptReplyField").hidden = !apptSms || apptCal;
-  $("apptReplyHelp").hidden = $("f-appointment_reply").value !== "auto";
   renderImportant();
   tsRender(false);
   refreshLangCombos();
@@ -10564,7 +10603,23 @@ function renderImportant() {
   const whens = Array.from(document.querySelectorAll('input[name="forward_when"]'));
   if (!whens.some((r) => r.checked)) whens.forEach((r) => { r.checked = r.value === fwdWhen(); });
   if (act === "forward_number") showFwdError(false);
+  const ev = ringOffEvent();
+  $("impRingWarn").hidden = !ev;
+  if (ev) $("impRingWarnText").textContent = t("imp_ring_off", { name: t("m_nset_evt_" + ev) });
 }
+// The alert whose own switch on the notification page keeps the chosen way from ringing
+// (NotifyRules.ownerAlert on the phone); "" when nothing does.
+function ringOffEvent() {
+  const act = wlAction();
+  const ev = act === "ring_phone" ? "important_call" : act === "urgent_prompt" ? "urgent" : "";
+  return ev && importantAnyone() && typeof window.__nsetEventOn === "function" && !window.__nsetEventOn(ev) ? ev : "";
+}
+let ringFocus = "";   // the alert row to show once the notification page is open
+$("impRingGo").addEventListener("click", () => {
+  haptic("tap");
+  ringFocus = ringOffEvent();
+  setHash("settings/notify");
+});
 // The phone keeps its own copy for the call screens; it is set without a "Saved".
 function syncNativeWlAction(act) {
   if (!window.BageoAndroid || typeof window.BageoAndroid.setMobilePref !== "function") return;
@@ -12010,6 +12065,7 @@ setInterval(() => {
   if (ticks % 2 === 0) followSystemTheme();
   if (live.count) tickLiveClock();
   if (ticks % 4 === 0) pollLive();
+  if (ticks % 30 === 0 && S) boSync();
   if (ticks % 30 === 0 && (view === "calls" || view === "bookings")) loadAppts();
   if (view === "errands") {
     erTicks++;
@@ -12861,6 +12917,7 @@ window.__bageoHandleBack = function () {
     return notifBlocked() || (hasNotifyBridge() && nset.notif_enabled === false);
   }
   window.__nsetOff = () => hasNotifyBridge() && nset.notif_enabled === false;
+  window.__nsetEventOn = (ev) => !hasNotifyBridge() || !!(nset.events[ev] && nset.events[ev].on);
 
   function nsetLoad() {
     const root = $("nsetRoot");
