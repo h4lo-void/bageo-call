@@ -1080,7 +1080,7 @@
     "appt_call_now": "Die KI ruft an, sobald du auf „Zusagen“ tippst.",
     "appt_auto_now": "SMS, wenn möglich. Sonst ruft die KI an, sobald du auf „Zusagen“ tippst.",
     "imp_ring_off": "Der Hinweis „{name}“ ist aus – das Telefon klingelt nicht.",
-    "imp_ring_off_go": "Zu den Benachrichtigungen",
+    "imp_ring_off_go": "Zu den Hinweisen",
     "d_del_call_done": "Anruf gelöscht",
     "calls_clear_all": "Alle löschen",
     "calls_clear_t": "Alle Anrufeinträge löschen?",

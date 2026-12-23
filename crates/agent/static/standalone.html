@@ -978,6 +978,9 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .beer .appt-ask-row>.ic{flex:0 0 auto;width:20px;height:20px;color:var(--on-surface-variant)}
 :dir(rtl) .appt-ask-row>.ic{transform:scaleX(-1)}
 .beer #apptReplyBox:not([hidden]){display:block}
+/* A long word at large text must wrap inside the warning, not push the page sideways. */
+.beer #impRingWarn>span{flex-shrink:1;min-width:0;overflow-wrap:anywhere}
+.beer #impRingGo{min-width:0;max-width:100%;white-space:normal;text-align:start}
 #apptCalMore[hidden]+#apptReplyBox>#apptAskRow{border-block-start:0}
 #apptAskDlg .dlg-btns>button{min-width:0;overflow-wrap:anywhere}
 .appt-ask-own{display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--b-divider)}
@@ -1583,9 +1586,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           </div>
 
           <!-- "Ring me" with that alert switched off: the phone stays quiet -->
-          <div class="banner warn" id="impRingWarn" role="status" hidden>
-            <span class="grow" id="impRingWarnText"></span>
-            <span class="banner-acts"><button type="button" class="link" id="impRingGo" data-i18n="imp_ring_off_go"></button></span>
+          <div>
+            <div class="banner warn" id="impRingWarn" role="status" hidden>
+              <span class="grow" id="impRingWarnText"></span>
+              <span class="banner-acts"><button type="button" class="link" id="impRingGo" data-i18n="imp_ring_off_go"></button></span>
+            </div>
           </div>
 
           <!-- The other phone: only with "Pass to another phone" -->
@@ -5864,7 +5869,8 @@ async function loadAppts() {
     if (seq !== apptSeq) return;
     apptTasks = (d.tasks || []).filter((tk) => tk && tk.appointment);
     apptLoaded = true;
-    boSync();
+    // Before the settings are in, a page opened by its address must not be taken away.
+    if (S) boSync();
     renderAppts();
     boRender();
     if (detail.call && detail.notes && detail.notes.appointment) renderDetail();

@@ -17043,9 +17043,9 @@ pub(crate) mod calendar_calls {
         assert_eq!(again.desk().spans(parse_local(&on(2, 9)).unwrap(), &[]).len(), 1);
         again.patch(&tasks[0].id, patch(DECLINED)).await.unwrap();
         assert!(again.desk().spans(now, &[]).is_empty());
-        // The call deleted from the console: free too.
+        // The call deleted from the console: the time still waits for the owner, so it stays held.
         w.store.delete_by_call_ids(&HashSet::from([tasks[0].call_id.clone()])).await;
-        assert!(w.store.desk().spans(now, &[]).is_empty());
+        assert_eq!(w.store.desk().spans(now, &[]).len(), 1);
     }
 
     #[tokio::test]
