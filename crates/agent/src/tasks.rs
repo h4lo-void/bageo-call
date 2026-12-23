@@ -122,7 +122,7 @@ pub struct TaskRecord {
     #[serde(default)]
     pub events: Vec<String>,
     /// An appointment the AI took on a call (intent `appointment`): its time,
-    /// what it is and how far it got. Decided by [`crate::appointments::decide`].
+    /// what it is and how far it got. Decided and changed by [`crate::appointments::Owner`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appointment: Option<crate::appointments::Appointment>,
 }

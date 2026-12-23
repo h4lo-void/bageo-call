@@ -24,11 +24,34 @@ use crate::control::{Button, Outbound};
 /// The Bot API's address.
 pub const TELEGRAM_API: &str = "https://api.telegram.org";
 
+#[cfg(test)]
+thread_local! {
+    /// Where this thread's cards and messages go instead ([fake_api]).
+    static TEST_API: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Send what this test's thread sends to `api`; None: as always.
+#[cfg(test)]
+pub(crate) fn send_to(api: Option<String>) {
+    TEST_API.with(|a| *a.borrow_mut() = api);
+}
+
+/// The Bot API's address for what is sent.
+fn send_api() -> std::borrow::Cow<'static, str> {
+    #[cfg(test)]
+    if let Some(api) = TEST_API.with(|a| a.borrow().clone()) {
+        return api.into();
+    }
+    TELEGRAM_API.into()
+}
+
 /// Telegram inline-keyboard action: user confirmed or ignored an AI task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TgAction {
     pub task_id: String,
     pub confirm: bool,
+    /// "Cancel" on the card of a booked appointment (`confirm` is false then).
+    pub cancel: bool,
     pub chat_id: String,
     pub message_id: i64,
 }
@@ -321,7 +344,9 @@ impl TgPoller {
             }
         };
 
-        let Some((task_id, confirm)) = decode_callback_data(data) else {
+        let cancel_of = decode_cancel_data(data);
+        let cancel = cancel_of.is_some();
+        let Some((task_id, confirm)) = cancel_of.map(|id| (id, false)).or_else(|| decode_callback_data(data)) else {
             // Not a to-do card's: a button of the chat commands, which decide
             // whether this chat and sender may press it.
             answer_callback_query(http, &self.api, bot_token, callback_id, None).await;
@@ -360,7 +385,11 @@ impl TgPoller {
         }
 
         let p = crate::locale::notify_words();
-        let ack = if confirm { &p.tc_confirm_ack } else { &p.tc_ignore_ack };
+        let ack = match (cancel, confirm) {
+            (true, _) => &p.ap_cancel,
+            (_, true) => &p.tc_confirm_ack,
+            _ => &p.tc_ignore_ack,
+        };
         answer_callback_query(http, &self.api, bot_token, callback_id, Some(&ack)).await;
 
         if let Some(mid) = message_id {
@@ -368,12 +397,13 @@ impl TgPoller {
         }
 
         info!(
-            "telegram task action task_id={task_id} confirm={confirm} chat_id={chat_id} message_id={message_id:?}"
+            "telegram task action task_id={task_id} confirm={confirm} cancel={cancel} chat_id={chat_id} message_id={message_id:?}"
         );
 
         Ok(Some(Callback::Card(TgAction {
             task_id,
             confirm,
+            cancel,
             chat_id,
             message_id: message_id.unwrap_or(0),
         })))
@@ -450,7 +480,7 @@ pub async fn send_task_card_labeled(
 ) -> Result<i64> {
     send_task_card_labeled_at(
         http,
-        TELEGRAM_API,
+        &send_api(),
         bot_token,
         chat_id,
         task_summary_title,
@@ -460,6 +490,21 @@ pub async fn send_task_card_labeled(
         ignore_label,
     )
     .await
+}
+
+/// The card of an appointment booked on the call: its one button cancels it.
+/// Returns the card's message_id as [send_task_card_labeled] does.
+pub async fn send_cancel_card(
+    http: &Client,
+    bot_token: &str,
+    chat_id: &str,
+    title: &str,
+    task_id: &str,
+    body_text: &str,
+    cancel_label: &str,
+) -> Result<i64> {
+    let buttons = [(cancel_label, encode_cancel_data(task_id))];
+    send_card_at(http, &send_api(), bot_token, chat_id, title, task_id, body_text, &buttons).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -473,6 +518,21 @@ async fn send_task_card_labeled_at(
     body_text: &str,
     confirm_label: &str,
     ignore_label: &str,
+) -> Result<i64> {
+    let buttons = task_buttons(task_id, confirm_label, ignore_label);
+    send_card_at(http, api, bot_token, chat_id, task_summary_title, task_id, body_text, &buttons).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_card_at(
+    http: &Client,
+    api: &str,
+    bot_token: &str,
+    chat_id: &str,
+    task_summary_title: &str,
+    task_id: &str,
+    body_text: &str,
+    buttons: &[(&str, String)],
 ) -> Result<i64> {
     let token = bot_token.trim();
     let chat = chat_id.trim();
@@ -492,7 +552,7 @@ async fn send_task_card_labeled_at(
     let text = clip_message(&crate::locale::for_owner(&text));
 
     let url = method_url(api, token, "sendMessage");
-    let payload = task_card_payload(chat, &text, task_id, confirm_label, ignore_label);
+    let payload = task_card_payload(chat, &text, buttons);
     let delays = [std::time::Duration::from_millis(1500), std::time::Duration::from_millis(3000)];
     let mut attempt = 0usize;
     let body_json: Value = loop {
@@ -554,18 +614,19 @@ fn sent_message_id(answer: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-/// The sendMessage body of a task card: the text and the two buttons.
-fn task_card_payload(chat: &str, text: &str, task_id: &str, confirm_label: &str, ignore_label: &str) -> Value {
+/// The two buttons of a task card: what each says and sends back.
+fn task_buttons<'a>(task_id: &str, confirm_label: &'a str, ignore_label: &'a str) -> [(&'a str, String); 2] {
+    [(confirm_label, encode_callback_data(task_id, true)), (ignore_label, encode_callback_data(task_id, false))]
+}
+
+/// The sendMessage body of a card: the text and a row of buttons.
+fn task_card_payload(chat: &str, text: &str, buttons: &[(&str, String)]) -> Value {
+    let row: Vec<Value> = buttons.iter().map(|(label, data)| json!({ "text": label, "callback_data": data })).collect();
     json!({
         "chat_id": chat,
         "text": text,
         "disable_web_page_preview": true,
-        "reply_markup": {
-            "inline_keyboard": [[
-                { "text": confirm_label, "callback_data": encode_callback_data(task_id, true) },
-                { "text": ignore_label, "callback_data": encode_callback_data(task_id, false) },
-            ]],
-        },
+        "reply_markup": { "inline_keyboard": [row] },
     })
 }
 
@@ -755,7 +816,7 @@ fn method_url(api: &str, bot_token: &str, method: &str) -> String {
 }
 
 fn bot_method_url(bot_token: &str, method: &str) -> String {
-    method_url(TELEGRAM_API, bot_token, method)
+    method_url(&send_api(), bot_token, method)
 }
 
 /// Encode callback payload. Prefers t:{uuid}:c|i (fits full UUID under 64 bytes).
@@ -779,6 +840,16 @@ fn encode_callback_data(task_id: &str, confirm: bool) -> String {
     let budget = MAX_CALLBACK_DATA.saturating_sub(prefix.len() + suffix.len());
     let truncated: String = task_id.chars().take(budget).collect();
     format!("t:{truncated}:{action}")
+}
+
+/// The callback payload of a booked appointment's "Cancel" button.
+fn encode_cancel_data(task_id: &str) -> String {
+    format!("t:{task_id}:x")
+}
+
+fn decode_cancel_data(data: &str) -> Option<String> {
+    let id = data.strip_prefix("t:")?.strip_suffix(":x")?;
+    (!id.is_empty()).then(|| id.to_string())
 }
 
 /// Decode callback payload from short or long format.
@@ -849,7 +920,7 @@ async fn answer_callback_query(
 /// Best-effort: remove a card's inline keyboard (after a button press, or when
 /// the owner decided on the web).
 pub async fn remove_inline_keyboard(http: &Client, bot_token: &str, chat_id: &str, message_id: i64) {
-    remove_keyboard_at(http, TELEGRAM_API, bot_token, chat_id, message_id).await
+    remove_keyboard_at(http, &send_api(), bot_token, chat_id, message_id).await
 }
 
 async fn remove_keyboard_at(http: &Client, api: &str, bot_token: &str, chat_id: &str, message_id: i64) {
@@ -1040,12 +1111,34 @@ mod tests {
     #[test]
     fn appointment_card_buttons_carry_confirm_and_ignore() {
         let id = "550e8400-e29b-41d4-a716-446655440000";
-        let v = task_card_payload("42", "預約待確認", id, "確定", "婉拒");
+        let v = task_card_payload("42", "預約待確認", &task_buttons(id, "確定", "婉拒"));
         let row = &v["reply_markup"]["inline_keyboard"][0];
         assert_eq!(row[0]["text"], "確定");
         assert_eq!(row[1]["text"], "婉拒");
         assert_eq!(decode_callback_data(row[0]["callback_data"].as_str().unwrap()), Some((id.to_string(), true)));
         assert_eq!(decode_callback_data(row[1]["callback_data"].as_str().unwrap()), Some((id.to_string(), false)));
+    }
+
+    #[tokio::test]
+    async fn a_booked_card_has_one_button_and_it_cancels() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let v = task_card_payload("42", "已排入預約", &[("取消預約", encode_cancel_data(id))]);
+        let row = v["reply_markup"]["inline_keyboard"][0].as_array().unwrap();
+        assert_eq!((row.len(), &row[0]["text"]), (1, &json!("取消預約")));
+        let data = row[0]["callback_data"].as_str().unwrap();
+        assert!(data.len() <= MAX_CALLBACK_DATA);
+        assert_eq!((decode_cancel_data(data), decode_callback_data(data)), (Some(id.to_string()), None));
+        assert_eq!(decode_cancel_data(&encode_callback_data(id, false)), None);
+        let updates = json!({"ok": true, "result": [
+            update(5, json!({"callback_query": {"id": "cb", "from": {"id": 42}, "data": data, "message": {"message_id": 9, "chat": {"id": 42}}}})),
+        ]});
+        let me = json!({"ok": true, "result": {"id": 777, "is_bot": true, "username": "bageo_test_bot"}});
+        let (api, seen) = fake_api::serve(vec![("getMe", me.to_string()), ("getUpdates", updates.to_string())]).await;
+        let mut poller = TgPoller::with_api(&api);
+        poller.set_allowed_chat_id("42");
+        let polled = poller.poll_once(&Client::new(), "123:TEST").await.unwrap();
+        assert_eq!(polled.actions, vec![TgAction { task_id: id.into(), confirm: false, cancel: true, chat_id: "42".into(), message_id: 9 }]);
+        assert_eq!(fake_api::sent(&seen, "editMessageReplyMarkup").len(), 1);
     }
 
     #[test]
@@ -1093,7 +1186,7 @@ mod tests {
         poller.set_allowed_chat_id("42");
         let polled = poller.poll_once(&Client::new(), "123:TEST").await.unwrap();
 
-        assert_eq!(polled.actions, vec![TgAction { task_id: "abc-123".into(), confirm: true, chat_id: "42".into(), message_id: 9 }]);
+        assert_eq!(polled.actions, vec![TgAction { task_id: "abc-123".into(), confirm: true, cancel: false, chat_id: "42".into(), message_id: 9 }]);
         let got: Vec<(String, Option<String>, Option<String>, bool)> = polled
             .incoming
             .iter()
