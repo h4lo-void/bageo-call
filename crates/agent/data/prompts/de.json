@@ -78,7 +78,6 @@
     "appointments_cal_change_owner_moved_from": "Der Anrufer hat ihn am Telefon verschoben. Bisher: {when}",
     "appointments_cal_change_owner_move_not_done": "Der Anrufer wollte ihn auf {when} verschieben, das wurde nicht gemacht.",
     "appointments_cal_change_owner_note": "Nachricht des Anrufers",
-    "appointments_cal_change_owner_no_match": "Jemand wollte einen Termin ändern, konnte aber nicht sagen, welchen",
     "appointments_cal_change_owner_untouched": "Termine dieser Nummer, nicht geändert: {list}",
     "appointments_cal_change_owner_unheard": "Der Anrufer hat vielleicht nicht gehört, dass es geändert ist.",
     "appointments_cal_change_owner_may_stay": "Der Anrufer hat nach einer anderen Zeit gefragt, bleibt aber vielleicht bei der alten (bisher: {when}). Kläre das zuerst mit ihm.",

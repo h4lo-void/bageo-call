@@ -82,7 +82,6 @@
     "appointments_cal_change_owner_moved_from": "Quem ligou mudou o horário por telefone. Era {when}.",
     "appointments_cal_change_owner_move_not_done": "Quem ligou queria mudar para {when}, mas isso não foi feito.",
     "appointments_cal_change_owner_note": "Recado de quem ligou",
-    "appointments_cal_change_owner_no_match": "Alguém quis mudar uma reserva, mas não soube dizer qual",
     "appointments_cal_change_owner_untouched": "Reservas deste número, sem mudança: {list}",
     "appointments_cal_change_owner_unheard": "Quem ligou talvez não tenha ouvido que já foi mudado.",
     "appointments_cal_change_owner_may_stay": "Quem ligou perguntou por outro horário, mas talvez mantenha o antigo (era {when}). Confirme primeiro com a pessoa.",

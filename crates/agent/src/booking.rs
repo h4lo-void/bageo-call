@@ -672,36 +672,17 @@ pub struct Known {
     pub name: String,
 }
 
-/// What the caller said of theirs.
+/// What the caller said of theirs. It only tells several apart.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Said<'a> {
     pub date: Option<NaiveDate>,
-    /// Too easy to guess: only tells apart what the day or the name fits.
     pub time: Option<NaiveTime>,
     pub name: &'a str,
 }
 
 impl Said<'_> {
-    /// A day or a name was said.
-    pub fn tells(&self) -> bool {
-        self.date.is_some() || self.named()
-    }
-
-    fn named(&self) -> bool {
-        !name_words(self.name).is_empty()
-    }
-
-    /// What is still to be said before anything is compared: the day, and with
-    /// it the hour or the name. It goes by what was said alone.
-    pub fn missing(&self) -> Vec<&'static str> {
-        let mut out = Vec::new();
-        if self.date.is_none() {
-            out.push("date");
-        }
-        if self.time.is_none() && !self.named() {
-            out.push("time or name");
-        }
-        out
+    pub fn is_empty(&self) -> bool {
+        self.date.is_none() && self.time.is_none() && name_words(self.name).is_empty()
     }
 }
 
@@ -715,70 +696,83 @@ impl Known {
     fn is_at(&self, date: Option<NaiveDate>, time: Option<NaiveTime>) -> bool {
         self.starts.iter().any(|s| date.is_none_or(|d| s.date() == d) && time.is_none_or(|t| same_hour(s.time(), t)))
     }
+
+    pub fn is_on(&self, date: NaiveDate) -> bool {
+        self.is_at(Some(date), None)
+    }
 }
 
-/// `said` may be of `known`, which the caller has shown to be theirs already. A
-/// name written otherwise counts for nothing beside the right day.
+/// All that was said is true of `known`. A name written otherwise counts for
+/// nothing beside the right day.
 pub fn agrees(known: &Known, said: &Said<'_>) -> bool {
-    known.is_at(said.date, said.time) && (!said.named() || said.date.is_some() || name_fit(said.name, &known.name) != NameFit::No)
+    let named = !name_words(said.name).is_empty();
+    known.is_at(said.date, said.time) && (!named || said.date.is_some() || name_fit(said.name, &known.name) != NameFit::No)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    One(usize),
-    /// Too little was said to look ([`Said::missing`]).
-    NeedMore,
-    /// None fits, or more than one does: which of the two is not told.
-    Nothing,
+/// A day or an hour was said, and neither is the one of `known`.
+pub fn clashes(known: &Known, said: &Said<'_>) -> bool {
+    let day = said.date.is_some_and(|d| known.is_on(d));
+    let hour = said.time.is_some() && known.is_at(None, said.time);
+    (said.date.is_some() || said.time.is_some()) && !day && !hour
 }
 
-/// The booking of `known` the caller means. Whoever has the number may be
-/// anybody (a phone lent, a line shared, a caller ID made up), so they have to
-/// say its day and with it its hour or the name it was left under, and exactly
-/// one has to fit. The day has to be right, and one of the other two: a name is
-/// misheard or written in other letters ("Sato" for 佐藤), an hour mixed up. A
-/// family name is a name. One that both fit stands before one that only one of
-/// them does.
-pub fn find(known: &[Known], said: &Said<'_>) -> Found {
-    if !said.missing().is_empty() {
-        return Found::NeedMore;
+/// The ones of `known`, all of them the caller's, that they may mean: first by
+/// the day, then the hour, then the name. What fits none of those left is
+/// misheard and leaves them all; so does a day that none of them is on.
+pub fn fitting(known: &[Known], said: &Said<'_>) -> Vec<usize> {
+    let mut left: Vec<usize> = (0..known.len()).collect();
+    if said.date.is_some_and(|d| !known.iter().any(|k| k.is_on(d))) {
+        return left;
     }
-    let fits = known.iter().enumerate().filter(|(_, k)| k.is_at(said.date, None)).map(|(i, k)| {
-        let hour = said.time.is_some() && k.is_at(said.date, said.time);
-        (i, hour, name_fit(said.name, &k.name))
-    });
-    let mut fits: Vec<(usize, bool, NameFit)> = fits.filter(|(_, hour, name)| *hour || *name != NameFit::No).collect();
-    if fits.iter().any(|(_, hour, name)| *hour && *name != NameFit::No) {
-        fits.retain(|(_, hour, name)| *hour && *name != NameFit::No);
-    }
-    if fits.iter().all(|(.., name)| *name != NameFit::No) && fits.iter().any(|(.., name)| *name == NameFit::Full) {
-        fits.retain(|(.., name)| *name == NameFit::Full);
-    }
-    match fits[..] {
-        [(i, ..)] => Found::One(i),
-        _ => Found::Nothing,
-    }
+    let mut narrow = |fits: &dyn Fn(&Known) -> bool| {
+        let some: Vec<usize> = left.iter().copied().filter(|i| fits(&known[*i])).collect();
+        if !some.is_empty() {
+            left = some;
+        }
+    };
+    narrow(&|k| k.is_at(said.date, None));
+    narrow(&|k| k.is_at(said.date, said.time));
+    narrow(&|k| name_fit(said.name, &k.name) != NameFit::No);
+    narrow(&|k| name_fit(said.name, &k.name) == NameFit::Full);
+    left
 }
 
-/// Words of a caller who wants something cancelled or moved, folded and without
-/// spaces. One not on the list only costs a question more.
-const CHANGE_WORDS: &[&str] = &[
-    "取消", "改期", "改时间", "改到", "改约", "延期", "不去了", "キャンセル", "取り消", "取りやめ", "変更", "ずらし", "취소", "변경", "바꾸", "바꿔", "옮기", "미루",
-    "cancel", "reschedul", "calloff", "move", "change", "anular", "cambiar", "annul", "deplac", "decaler", "reporter", "absag", "stornier",
-    "verschieb", "verleg", "desmarc", "remarcar", "mudar", "disdi", "spostar", "rimandar", "отмен", "перенес", "ยกเลิก", "เลื่อน", "huylich",
-    "huyhen", "doilich", "doigio", "batal", "ubah", "الغ", "تاجيل", "تغيير", "रद्द", "बदल", "iptal", "ertele", "odwol", "przeloz",
+/// Words of a caller who wants something cancelled, folded and without spaces.
+/// One not on the list only costs a question more.
+const CANCEL_WORDS: &[&str] = &[
+    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "calloff", "anular", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
+    "huylich", "huyhen", "batal", "الغ", "रद्द", "iptal", "odwol",
 ];
 
-pub fn wants_change(text: &str) -> bool {
-    let said = crate::urgency::fold_compact(text);
-    CHANGE_WORDS.iter().any(|w| said.contains(w))
+/// The same for something moved.
+const CHANGE_WORDS: &[&str] = &[
+    "改期", "改时间", "改到", "改约", "改预约", "改一下", "改个时间", "延期", "変更", "ずらし", "변경", "바꾸", "바꿔", "옮기", "미루", "reschedul", "move", "change", "cambiar", "deplac", "decaler",
+    "reporter", "verschieb", "verleg", "remarcar", "mudar", "spostar", "rimandar", "перенес", "เลื่อน", "doilich", "doigio", "ubah", "تاجيل", "تغيير", "बदल", "ertele",
+    "przeloz",
+];
+
+/// Things people book that read like a wish for another time.
+const NOT_A_CHANGE: &[&str] = &["oil change", "tire change", "tyre change", "exchange", "remove", "removal", "cambio de aceite", "troca de óleo", "オイル交換"];
+
+/// The words of `text` that may speak of a change, folded and without spaces.
+fn on_change(text: &str) -> String {
+    NOT_A_CHANGE.iter().fold(crate::urgency::fold_compact(text), |said, w| said.replace(&crate::urgency::fold_compact(w), " "))
 }
 
-/// More ways to ask for another time. Too loose for [`wants_change`], which a yes
-/// to cancelling may count from: these only help tell, once the call is over,
-/// whether a time asked for is a new time of an appointment.
+pub fn wants_cancel(text: &str) -> bool {
+    let said = on_change(text);
+    CANCEL_WORDS.iter().any(|w| said.contains(w))
+}
+
+pub fn wants_change(text: &str) -> bool {
+    let said = on_change(text);
+    CANCEL_WORDS.iter().chain(CHANGE_WORDS).any(|w| said.contains(w))
+}
+
+/// More ways to ask for another time. Too loose for [`wants_change`]: "make it two
+/// instead" is as much said of a time that was just looked up.
 const MOVE_WORDS: &[&str] = &[
-    "改成", "改為", "改在", "換到", "換成", "換時間", "挪到", "挪成", "移到", "調到", "調整時間", "延後", "延到", "推遲", "変え", "移して", "移したい", "遅らせ", "早めて",
+    "改成", "改早", "改晚", "改為", "改在", "換到", "換成", "換時間", "挪到", "挪成", "移到", "調到", "調整時間", "延後", "延到", "推遲", "変え", "移して", "移したい", "遅らせ", "早めて",
     "振り替え", "바꿀", "옮길", "옮겨", "연기", "당겨", "늦춰", "instead", "push it", "push my", "push back", "push that", "postpone", "switch it", "switch my",
     "another time", "different time", "cambio", "cambia", "aplaz", "pospon", "mover", "muev", "adelantar", "retras", "repouss", "avancer", "autre heure",
     "ändern", "verschob", "wechseln", "umbuchen", "andere zeit", "trocar", "adiar", "alterar", "antecipar", "passar para", "outro horário",
@@ -786,7 +780,23 @@ const MOVE_WORDS: &[&str] = &[
 
 /// The caller's words may be about another time for an appointment they have.
 pub fn wants_move(text: &str) -> bool {
-    wants_change(text) || has_words(text, MOVE_WORDS)
+    wants_change(text) || has_words(&on_change(text), MOVE_WORDS)
+}
+
+/// Said by itself, this can only be about the time of an appointment.
+const MOVES_ONE: &[&str] = &["改期", "改時間", "改個時間", "改到", "改約", "改預約", "延期", "reschedul", "change the time", "remarcar"];
+/// An appointment they have, or in some languages any.
+const THEIRS: &[&str] = &[
+    "預約", "予約", "예약", "my appointment", "my booking", "my reservation", "mi cita", "la cita", "mi reserva", "la reserva", "mon rendez-vous", "le rendez-vous",
+    "meinen termin", "den termin", "minha consulta", "minha reserva", "meu horário", "meu agendamento",
+];
+
+/// The caller asks for another time for an appointment they have, in so many
+/// words. "Change" alone may be about anything ([`wants_move`]).
+pub fn asks_to_move(text: &str) -> bool {
+    let said = on_change(text);
+    let moves = CHANGE_WORDS.iter().any(|w| said.contains(w)) || has_words(&said, MOVE_WORDS);
+    has_words(&said, MOVES_ONE) || (moves && has_words(&said, THEIRS))
 }
 
 /// Words of a caller who wants one more appointment beside the ones they have.
@@ -808,6 +818,115 @@ pub fn wants_another(text: &str) -> bool {
 fn has_words(text: &str, words: &[&str]) -> bool {
     let said = crate::urgency::fold_compact(text);
     words.iter().any(|w| said.contains(&crate::urgency::fold_compact(w)))
+}
+
+const NUMBERS_ZH: [&str; 13] = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
+const HOURS_KO: [&str; 13] = ["", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두"];
+const HOURS_EN: [&str; 13] = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/// Spanish, Portuguese, French, German; folded.
+const HOURS_ES: [&str; 13] = ["", "una", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce"];
+const HOURS_PT: [&str; 13] = ["", "uma", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze"];
+const HOURS_FR: [&str; 13] = ["", "une", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze"];
+const HOURS_DE: [&str; 13] = ["", "ein", "zwei", "drei", "vier", "funf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwolf"];
+
+/// Monday first: the ends of 星期… and 요일, then words of their own.
+const DAYS_ZH: &str = "一二三四五六日";
+const DAYS_JA: &str = "月火水木金土日";
+const DAYS_KO: &str = "월화수목금토일";
+const DAYS: [&[&str]; 7] = [
+    &["monday", "lunes", "lundi", "montag", "segunda feira"],
+    &["tuesday", "martes", "mardi", "dienstag", "terca"],
+    &["wednesday", "miercoles", "mercredi", "mittwoch", "quarta"],
+    &["thursday", "jueves", "jeudi", "donnerstag", "quinta"],
+    &["friday", "viernes", "vendredi", "freitag", "sexta"],
+    &["saturday", "sabado", "samedi", "samstag"],
+    &["sunday", "domingo", "dimanche", "sonntag"],
+];
+
+/// `word` is in `text` and no part of a longer number.
+fn has_number(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        !before.is_some_and(|c| {
+            c.is_ascii_digit()
+                || matches!(c, '十' | '열')
+                || (word.starts_with('十') && matches!(c, '二' | '三'))
+                || (word == "一点" && matches!(c, '早' | '晚' | '快' | '慢' | '多' | '少' | '有'))
+        })
+    })
+}
+
+/// The hour of `at` is in the words, said as a time of day.
+fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
+    let h = at.hour() as usize;
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+    if [h, h12].iter().any(|h| has_number(text, &format!("{h}:{:02}", at.minute()))) {
+        return true;
+    }
+    let mut glued = vec![format!("{}点", NUMBERS_ZH[h12]), format!("{}时", NUMBERS_ZH[h12]), format!("{}시", HOURS_KO[h12])];
+    if h12 == 2 {
+        glued.push("两点".into());
+    }
+    glued.extend([h, h12].iter().flat_map(|h| ["点", "时", "시", "uhr", "heures", "oclock", "am", "pm"].map(|end| format!("{h}{end}"))));
+    if glued.iter().any(|w| has_number(compact, w)) {
+        return true;
+    }
+    let has = |words: String| spaced.contains(&format!(" {words} "));
+    let framed = [
+        format!("at {h12}"),
+        format!("las {h12}"),
+        format!("das {h12}"),
+        format!("um {h}"),
+        format!("{h} h"),
+        format!("{h}h"),
+        format!("las {}", HOURS_ES[h12]),
+        format!("as {}", HOURS_PT[h12]),
+        format!("das {}", HOURS_PT[h12]),
+        format!("{} heures", HOURS_FR[h12]),
+        format!("{} uhr", HOURS_DE[h12]),
+        format!("um {}", HOURS_DE[h12]),
+    ];
+    if framed.into_iter().any(has) || (h12 == 1 && ["la una", "a uma", "une heure"].iter().any(|w| has(w.to_string()))) {
+        return true;
+    }
+    // "Ten doesn't work", but not "for ten people". One and two are too common.
+    let word = HOURS_EN[h12];
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    words.iter().enumerate().filter(|(_, w)| **w == word).any(|(i, _)| {
+        let (before, after) = (i.checked_sub(1).map_or("", |i| words[i]), words.get(i + 1).copied().unwrap_or_default());
+        let clock = matches!(before, "at" | "my") || matches!(after, "o" | "oclock" | "am" | "pm" | "thirty" | "fifteen");
+        clock || (h12 > 2 && before != "for" && !matches!(after, "people" | "persons" | "of" | "minutes" | "days" | "weeks" | "months" | "years" | "more"))
+    })
+}
+
+/// The weekday or the day of the month of `at` is in the words: which of the two.
+fn names_day(spaced: &str, compact: &str, at: NaiveDateTime) -> (bool, bool) {
+    let d = at.weekday().num_days_from_monday() as usize;
+    let nth = |s: &str| s.chars().nth(d).unwrap_or_default();
+    let zh = nth(DAYS_ZH);
+    let mut glued = vec![format!("星期{zh}"), format!("礼拜{zh}"), format!("周{zh}"), format!("{}曜", nth(DAYS_JA)), format!("{}요일", nth(DAYS_KO))];
+    if d == 6 {
+        glued.extend(["星期天".into(), "礼拜天".into()]);
+    }
+    let weekday = glued.iter().any(|w| compact.contains(w)) || DAYS[d].iter().any(|w| spaced.contains(&format!(" {w}")));
+    let n = at.day() as usize;
+    let tens = ["", "十", "二十", "三十"][n / 10];
+    let zh = if n <= 10 { NUMBERS_ZH[n].to_string() } else { format!("{tens}{}", NUMBERS_ZH[n % 10]) };
+    let glued = ["号", "日", "일", "th", "st", "nd", "rd"].map(|end| format!("{n}{end}"));
+    let of_month = glued.iter().chain(&[format!("{zh}号"), format!("{zh}日")]).any(|w| has_number(compact, w))
+        || ["el", "le", "dia"].iter().any(|w| spaced.contains(&format!(" {w} {n} ")));
+    (weekday, of_month)
+}
+
+/// The caller's words name the day or the hour of `at`, the appointment they
+/// have. What `others`, the times this call is about, share with it does not
+/// count. It knows the languages Bageo itself is in; in another one it hears less.
+pub fn speaks_of(text: &str, at: NaiveDateTime, others: &[NaiveDateTime]) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    let (weekday, of_month) = names_day(&spaced, &compact, at);
+    (names_hour(text, &spaced, &compact, at) && !others.iter().any(|o| same_hour(o.time(), at.time())))
+        || (weekday && !others.iter().any(|o| o.weekday() == at.weekday()))
+        || (of_month && !others.iter().any(|o| o.day() == at.day()))
 }
 
 #[cfg(test)]
@@ -1136,69 +1255,92 @@ mod tests {
     }
 
     #[test]
-    fn a_booking_is_found_by_its_day_with_the_hour_or_the_name() {
+    fn the_day_the_hour_and_the_name_only_tell_bookings_apart() {
         let known = |start: NaiveDateTime, name: &str| Known { starts: vec![start], name: name.into() };
         let hour = |h| NaiveTime::from_hms_opt(h, 0, 0);
         let said = |d: Option<u32>, time, name| Said { date: d.map(date), time, name };
-        let one = [known(at(7, 10, 0), "陳大文")];
-        // Too little, whatever there is: only what was said decides.
-        for all in [&one[..], &[]] {
-            for little in [said(None, None, ""), said(Some(7), None, ""), said(Some(7), None, "先生"), said(None, hour(10), "陳大文"), said(None, None, "陳大文"), said(None, hour(10), "")] {
-                assert_eq!(find(all, &little), Found::NeedMore, "{little:?}");
-            }
+        // One is the one, whatever is said of it.
+        let one = [known(at(7, 10, 0), "佐藤健")];
+        for any in [said(None, None, ""), said(Some(8), hour(11), "Bob"), said(Some(7), hour(10), "Sato")] {
+            assert_eq!(fitting(&one, &any), vec![0], "{any:?}");
         }
-        for right in [said(Some(7), hour(10), ""), said(Some(7), None, "陳先生"), said(Some(7), hour(10), "林大文"), said(Some(7), hour(3), "陳大文"), said(Some(7), hour(22), "")] {
-            assert_eq!(find(&one, &right), Found::One(0), "{right:?}");
+        assert!(clashes(&one[0], &said(Some(8), hour(11), "")) && clashes(&one[0], &said(Some(8), None, "佐藤健")));
+        for right in [said(None, None, ""), said(Some(7), hour(11), ""), said(Some(8), hour(22), ""), said(None, None, "Bob")] {
+            assert!(!clashes(&one[0], &right), "{right:?}");
         }
-        for wrong in [said(Some(8), hour(10), "陳大文"), said(Some(7), hour(11), ""), said(Some(7), None, "林大文"), said(Some(7), hour(11), "林大文")] {
-            assert_eq!(find(&one, &wrong), Found::Nothing, "{wrong:?}");
-            assert_eq!(find(&[], &wrong), Found::Nothing);
-        }
-        // Left without a name: only the hour finds it.
-        let nameless = [known(at(7, 10, 0), "")];
-        assert_eq!(find(&nameless, &said(Some(7), hour(10), "Alex")), Found::One(0));
-        assert_eq!(find(&nameless, &said(Some(7), None, "Alex")), Found::Nothing);
-        // The day and the hour have to be of the same one of its times.
-        let moved = [Known { starts: vec![at(7, 10, 0), at(8, 14, 0)], name: String::new() }];
-        assert_eq!(find(&moved, &said(Some(7), hour(2), "")), Found::Nothing);
-        assert_eq!(find(&moved, &said(Some(8), hour(2), "")), Found::One(0));
-
         let many = [known(at(7, 10, 0), "陳大文"), known(at(7, 14, 0), "陳小美"), known(at(9, 10, 0), "陳大文")];
-        assert_eq!(find(&many, &said(Some(7), None, "陳先生")), Found::Nothing, "a family name two of the day have");
-        assert_eq!(find(&many, &said(Some(7), hour(2), "陳")), Found::One(1), "and the hour tells them apart");
-        assert_eq!(find(&many, &said(Some(7), None, "陳小美")), Found::One(1));
-        assert_eq!(find(&many, &said(Some(7), hour(2), "")), Found::One(1), "two o'clock for 14:00");
-        assert_eq!(find(&many, &said(Some(9), None, "陳")), Found::One(2));
-        assert_eq!(find(&many, &said(Some(7), hour(10), "陳小美")), Found::Nothing, "the hour of one and the name of the other");
+        for (what, fits) in [
+            (said(None, None, ""), vec![0, 1, 2]),
+            (said(Some(7), None, ""), vec![0, 1]),
+            (said(Some(7), None, "陳先生"), vec![0, 1]),
+            (said(Some(7), hour(2), "陳"), vec![1]),
+            (said(Some(7), hour(2), "Bob"), vec![1]),
+            (said(Some(7), None, "陳小美"), vec![1]),
+            (said(Some(9), None, ""), vec![2]),
+            (said(Some(9), hour(3), "Bob"), vec![2]),
+            (said(None, hour(14), ""), vec![1]),
+            (said(None, None, "陳小美"), vec![1]),
+            // A day none of them is on settles nothing.
+            (said(Some(8), hour(14), "陳小美"), vec![0, 1, 2]),
+        ] {
+            assert_eq!(fitting(&many, &what), fits, "{what:?}");
+        }
+        // Known by the time it is to move to as well.
+        let moved = [Known { starts: vec![at(7, 10, 0), at(8, 14, 0)], name: String::new() }, known(at(8, 11, 0), "")];
+        assert_eq!(fitting(&moved, &said(Some(8), hour(2), "")), vec![0]);
     }
 
+    /// The day or the hour of the one they have, in the languages Bageo is in.
+    /// What is as much the new time's tells nothing.
     #[test]
-    fn a_name_misheard_or_in_other_letters_does_not_hide_the_time() {
-        let known = |day, h, name: &str| Known { starts: vec![at(day, h, 0)], name: name.into() };
-        let said = |day: u32, h: Option<u32>, name| Said { date: Some(date(day)), time: h.and_then(|h| NaiveTime::from_hms_opt(h, 0, 0)), name };
-        for (left, heard) in [("佐藤健", "Sato"), ("佐藤健", "Sato Takeru"), ("陳怡君", "陳奕君"), ("김민수", "Kim Minsu"), ("Müller", "Miller"), ("Иванов", "Ivanov")] {
-            let two = [known(7, 10, left), known(7, 14, "Alex")];
-            for all in [&two[..1], &two[..]] {
-                assert_eq!(find(all, &said(7, Some(10), heard)), Found::One(0), "{heard}");
-                // Without the right hour that name is a wrong one, and a wrong day is wrong.
-                assert_eq!(find(all, &said(7, Some(11), heard)), Found::Nothing, "{heard}");
-                assert_eq!(find(all, &said(8, Some(10), left)), Found::Nothing, "{heard}");
-            }
-            // Shown to be theirs before, the day is enough to speak of it.
-            assert!(agrees(&two[0], &said(7, None, heard)) && !agrees(&two[0], &said(8, None, left)) && !agrees(&two[0], &said(7, Some(11), left)));
+    fn a_caller_is_heard_to_speak_of_the_time_they_have() {
+        // Monday the 7th at ten; the new time is Thursday the 10th at one.
+        let (old, new) = (at(7, 10, 0), at(10, 13, 0));
+        for text in [
+            "我十點的那個", "10點的沒辦法", "那個十點半的，不是，十點的", "禮拜一的那個", "星期一沒空了", "7號那天", "七號不行", "十時の予約なんですが", "月曜日のなんですが",
+            "원래 열 시인데", "월요일 예약이요", "ten doesn't work for me after all", "I'm down for 10:00", "the one at 10 am", "Monday's not good", "the 7th is no good",
+            "la de las diez", "la del lunes", "celui de dix heures", "lundi je ne peux pas", "um zehn Uhr geht nicht", "am Montag kann ich nicht", "a das dez não dá",
+        ] {
+            assert!(speaks_of(text, old, &[new]), "{text}");
         }
+        for text in [
+            "一點好，掰", "下午一點有空嗎", "禮拜四下午一點", "十一點", "二十七號", "我們有十個人", "早一點", "often", "for ten people", "one o'clock Thursday", "el jueves a la una",
+            "Donnerstag um eins", "목요일 한 시", "木曜日の一時",
+        ] {
+            assert!(!speaks_of(text, old, &[new]), "{text}");
+        }
+        // Ten again, another day; Monday again, another hour.
+        assert!(!speaks_of("禮拜四十點可以嗎", old, &[at(10, 10, 0)]) && speaks_of("禮拜一改禮拜四，十點", old, &[at(10, 10, 0)]));
+        assert!(!speaks_of("Monday at one", old, &[at(7, 13, 0)]));
     }
 
     #[test]
     fn words_of_a_change_are_heard_in_many_languages() {
         for text in [
-            "我要取消禮拜一十點的", "想改時間", "予約をキャンセルしたいのですが", "예약 취소하려고요", "I'd like to cancel Monday's", "can we reschedule",
+            "我要取消禮拜一十點的", "想改時間", "我想改預約時間", "可以改一下時間嗎", "予約をキャンセルしたいのですが", "예약 취소하려고요", "I'd like to cancel Monday's", "can we reschedule",
             "Quiero anular la cita", "je voudrais annuler", "Ich möchte absagen", "quero desmarcar", "vorrei disdire", "хочу отменить запись", "ขอยกเลิกนัด",
             "tôi muốn hủy lịch", "mau batalkan janji", "أريد إلغاء الموعد", "अपॉइंटमेंट रद्द करना है", "randevumu iptal", "chcę odwołać wizytę",
         ] {
             assert!(wants_change(text), "{text}");
         }
         assert!(!wants_change("請問王先生在嗎") && !wants_change("Hello, is this the office?"));
+    }
+
+    #[test]
+    fn only_plain_words_ask_to_move_an_appointment() {
+        for text in [
+            "我想改時間", "我想改預約的時間", "我的預約想改晚一點", "可以改到三點嗎", "予約を三時に変更したいのですが", "예약을 세 시로 옮기고 싶어요", "I'd like to move my appointment to three",
+            "can we reschedule", "Quiero cambiar mi cita a las tres", "je voudrais déplacer mon rendez-vous", "Ich möchte den Termin verschieben", "quero remarcar",
+        ] {
+            assert!(asks_to_move(text) && wants_move(text), "{text}");
+        }
+        // It may be: not enough to touch what they have.
+        for text in ["Can I change it to one?", "We want to move house next month", "三時に変更で", "可以換到一點嗎", "I want to cancel my appointment", "我要取消預約"] {
+            assert!(!asks_to_move(text) && wants_move(text), "{text}");
+        }
+        for text in ["I'd like to book my appointment for an oil change", "Quiero una cita para un cambio de aceite", "可以約一點嗎", "予約したいのですが"] {
+            assert!(!asks_to_move(text) && !wants_move(text), "{text}");
+        }
     }
 
     #[test]

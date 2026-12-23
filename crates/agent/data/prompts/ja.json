@@ -81,7 +81,6 @@
     "appointments_cal_change_owner_moved_from": "相手が電話で時間を変えました。元の予約は{when}です。",
     "appointments_cal_change_owner_move_not_done": "相手は{when}への変更を希望しましたが、変えられていません。",
     "appointments_cal_change_owner_note": "相手からの伝言",
-    "appointments_cal_change_owner_no_match": "予約を変えたいという電話がありましたが、どの予約か確認できませんでした",
     "appointments_cal_change_owner_untouched": "この番号の予約（変更なし）：{list}",
     "appointments_cal_change_owner_unheard": "変更できたことを相手が聞いていないかもしれません。",
     "appointments_cal_change_owner_may_stay": "相手は時間の変更について尋ねましたが、変更しないかもしれません（元の予約は{when}）。まず相手に確認してください。",

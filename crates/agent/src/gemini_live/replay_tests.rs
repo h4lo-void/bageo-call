@@ -7832,6 +7832,43 @@ async fn replay_change_counts_a_yes_to_the_ais_own_question() {
     }
 }
 
+/// "I'd like to move my appointment", and the model looks the new time up and
+/// sets it like any other: it is moved, and there is one booking. Without a word
+/// of the one they have, it is one more.
+#[tokio::test]
+async fn replay_change_a_new_time_set_like_any_other_moves_it() {
+    use crate::appointments::calendar_calls::on;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (old, new) = (on(2, 10), on(4, 13));
+    for (said, moves) in [("I'd like to move my appointment to one o'clock.", true), ("Is one o'clock open?", false)] {
+        let w = rings_again(&old).await;
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(json!({ "serverContent": { "inputTranscription": { "text": said } } })),
+            Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": new }))),
+            Step::Await("toolResponse", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(turn_complete()),
+            Step::Await("realtimeInput.activityEnd", 2),
+            said_yes(&new),
+            Step::Await("toolResponse", 2),
+            Step::Send(model_audio(400)),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = change_call(&w).await;
+        answer_after(&call, 800).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+        let (r, force) = call.hang_up().await;
+        report("change_set_like_any_other", &fake, &r, force);
+        let f = answer_of(&fake, 1);
+        assert_eq!(f["response"]["status"], if moves { "moved" } else { "booked" }, "{f}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), if moves { 1 } else { 2 }, "{said}");
+        assert_eq!(book.outcome().is_none(), moves, "a move is no appointment of the call");
+    }
+}
+
 /// They said yes, the AI says it is cancelled and calls nothing: told once in
 /// the pause. Still nothing: it stands and the owner sees which one it is.
 #[tokio::test]

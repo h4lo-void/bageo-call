@@ -78,7 +78,6 @@
     "appointments_cal_change_owner_moved_from": "L'appelant l'a déplacé par téléphone. C'était le {when}.",
     "appointments_cal_change_owner_move_not_done": "L'appelant voulait le déplacer au {when}, mais ce n'est pas fait.",
     "appointments_cal_change_owner_note": "Message de l'appelant",
-    "appointments_cal_change_owner_no_match": "Quelqu'un a voulu changer un rendez-vous sans pouvoir dire lequel",
     "appointments_cal_change_owner_untouched": "Rendez-vous de ce numéro, inchangés : {list}",
     "appointments_cal_change_owner_unheard": "L'appelant n'a peut-être pas entendu que c'est fait.",
     "appointments_cal_change_owner_may_stay": "L'appelant a demandé une autre heure, mais garde peut-être l'ancienne (c'était le {when}). Vérifiez d'abord avec lui.",

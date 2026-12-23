@@ -2301,7 +2301,7 @@ fn call_system_prompt(
     full: bool,
 ) -> String {
     match appt {
-        Some(a) if full => format!("{base}\n\n{}{}", a.prompt_note(now), a.change_rule()),
+        Some(a) if full => format!("{base}\n\n{}", a.session_note(now)),
         Some(a) => format!("{base}{}", a.prompt_stub()),
         None => base.to_string(),
     }

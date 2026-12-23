@@ -10722,6 +10722,7 @@ mod late_summary_notice_tests {
         for late in [false, true] {
             let w = world("rw").await;
             w.had("direct", &on(2, 10), "Alex").await;
+            w.had("direct", &on(4, 10), "Alex").await;
             let (url, asked) = summary_service(if late { vec![None, Some(TOLD.into())] } else { vec![Some(TOLD.into())] }).await;
             let (state, root) = state_with(&w, &url);
             let s = w.call_again("direct").await;
@@ -10729,7 +10730,7 @@ mod late_summary_notice_tests {
             let (call_id, notes) = summed_up(&state, &s, SAID, &[]).await;
             drop(s);
             let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
-            assert!(input.contains("沒說清楚是哪一筆，AI 沒有透露任何預約"), "{input}");
+            assert!(input.contains("沒說清楚是哪一筆"), "{input}");
             assert!(clear(&to_do(&notes.summary)), "{}", notes.summary);
             if late {
                 let p = summary_retry::Pending {
@@ -10744,6 +10745,75 @@ mod late_summary_notice_tests {
                 assert!(clear(&to_do(&summary)) && summary.contains("聯絡 Alex"), "{summary}");
             }
             let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// "Shall I cancel it?" "Yes, bye": cancelled when the summary says so as well,
+    /// now or when it comes late, once however often that is run. What the owner
+    /// did with it since stays.
+    #[tokio::test]
+    async fn a_yes_to_cancelling_and_bye_is_done_after_the_call() {
+        use crate::appointments::calendar_calls::{asked_to_cancel_and_answered, on, world, PHONE};
+        use crate::summary_retry::Redo as _;
+        const SAID: &str = "接聽：喂，你好\n對方：我要取消預約\n接聽：後天早上十點的，要取消嗎？\n對方：對，取消，掰掰\n";
+        const TOLD: &str = "對方：Alex\n事情：取消後天早上十點的預約\nAI 回覆：問了要不要取消\n要處理：幫他取消";
+        let old = on(2, 10);
+        for late in [false, true] {
+            for (sure, owner_first) in [(true, false), (false, false), (true, true)] {
+                if owner_first && !late {
+                    continue;
+                }
+                let name = format!("late={late} sure={sure} owner_first={owner_first}");
+                let w = world("rw").await;
+                let had = w.had("direct", &old, "Alex").await;
+                let line = check_line("unclear", "").replace('}', &format!(",{}}}", json!({ "cancels": if sure { old.as_str() } else { "" } }).to_string().trim_matches(['{', '}'])));
+                let answer = format!("{TOLD}\n{line}");
+                let (url, asked) = summary_service(if late { vec![None, Some(answer)] } else { vec![Some(answer)] }).await;
+                let (state, root) = state_with(&w, &url);
+                let s = w.call_again("direct").await;
+                asked_to_cancel_and_answered(&s, &old).await;
+                let (call_id, notes) = summed_up(&state, &s, SAID, &[]).await;
+                drop(s);
+                let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+                assert!(input.contains(&format!("Asked on the call whether to cancel, and the caller answered: {old}")), "{input}");
+                let mut summary = notes.summary;
+                let events = || w.cal.lock().unwrap().events.len();
+                let rt = state.settings_store.snapshot();
+                let owner = appointments::Owner { rt: &rt, console: "", store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+                if late {
+                    assert!(events() == 1 && to_do(&summary).contains("對方要求取消，但沒有執行"), "{name}: {summary}");
+                    if owner_first {
+                        assert!(owner.cancel(&had.id, "owner", Some(appointments::Reply::None)).await.unwrap().is_ok());
+                        assert!(owner.restore(&had.id, Some(appointments::Reply::None), false).await.unwrap().is_ok());
+                    }
+                    let p = summary_retry::Pending {
+                        call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
+                        stand_in: summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
+                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                    };
+                    let redo = SummaryRedo { state: state.clone() };
+                    let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
+                    for _ in 0..2 {
+                        redo.finish(&p, &text).await;
+                        summary = state.calls.load_notes(&call_id).await.unwrap().summary;
+                    }
+                    if sure && !owner_first {
+                        assert!(to_do(&summary).contains("對方取消了預約"), "{name}: {summary}");
+                        // Brought back by the owner, it stays.
+                        assert!(owner.restore(&had.id, Some(appointments::Reply::None), false).await.unwrap().is_ok());
+                        redo.finish(&p, &text).await;
+                        assert_eq!(events(), 1, "{name}");
+                    }
+                    assert_eq!(w.cal.lock().unwrap().asked("cancel"), usize::from(sure), "{name}");
+                } else {
+                    assert_eq!(events(), usize::from(!sure), "{name}");
+                    let todo = to_do(&summary);
+                    assert_eq!((todo.contains("對方取消了預約"), todo.contains("沒有執行")), (sure, !sure), "{name}: {todo}");
+                }
+                assert_eq!(state.task_store.list(0).await.len(), 1, "{name}");
+                assert!(!summary.contains("BOOKING_CHECK"), "{summary}");
+                let _ = std::fs::remove_dir_all(root);
+            }
         }
     }
 
@@ -10909,11 +10979,17 @@ impl SummaryRedo {
         Some(if p.stand_in.contains(&appointments::unnamed_line()) { appointments::unnamed_note(&note) } else { note })
     }
 
-    /// [`appointments::Owner::taken_off_since`].
+    /// [`appointments::Owner::taken_off_since`], and what the late summary had
+    /// cancelled ([`appointments::Owner::cancelled_since`]).
     async fn taken_off(&self, p: &summary_retry::Pending) -> Option<String> {
         let rt = self.state.settings_store.snapshot();
         let owner = appointments::Owner { rt: &rt, console: "", store: &self.state.task_store, calls: &self.state.calls, control: None };
-        owner.taken_off_since(&p.call_id).await
+        let cancelled = match (summary::booking_check(&p.input), self.state.calls.get(&p.call_id).await) {
+            (Some(check), Some(call)) => owner.cancelled_since(&call, &check).await,
+            _ => None,
+        };
+        let gone: Vec<String> = cancelled.into_iter().chain(owner.taken_off_since(&p.call_id).await).collect();
+        (!gone.is_empty()).then(|| gone.join(" / "))
     }
 }
 

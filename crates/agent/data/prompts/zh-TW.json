@@ -447,7 +447,6 @@
     "appointments_cal_change_owner_moved_from": "對方打來改了時間，原本約在{when}。",
     "appointments_cal_change_owner_move_not_done": "對方想改到{when}，但沒有改成。",
     "appointments_cal_change_owner_note": "對方留話",
-    "appointments_cal_change_owner_no_match": "有人打來要動預約，但說不出是哪一筆",
     "appointments_cal_change_owner_untouched": "這個號碼原有的預約，沒有更動：{list}",
     "appointments_cal_change_owner_unheard": "對方可能沒聽到已經改好。",
     "appointments_cal_change_owner_may_stay": "對方問過改時間，但可能不改了（原本約在{when}），請先跟他確認。",

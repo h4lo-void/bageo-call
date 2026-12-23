@@ -87,7 +87,6 @@
     "appointments_cal_change_owner_moved_from": "상대가 전화로 시간을 바꿨습니다. 원래 예약: {when}",
     "appointments_cal_change_owner_move_not_done": "상대가 {when}(으)로 바꾸고 싶어 했지만 바뀌지 않았습니다.",
     "appointments_cal_change_owner_note": "상대가 남긴 말",
-    "appointments_cal_change_owner_no_match": "예약을 바꾸려는 전화가 왔지만 어느 예약인지 확인하지 못했습니다",
     "appointments_cal_change_owner_untouched": "이 번호의 기존 예약(변경 없음): {list}",
     "appointments_cal_change_owner_unheard": "상대가 바뀐 것을 듣지 못했을 수 있습니다.",
     "appointments_cal_change_owner_may_stay": "상대가 시간 변경을 물었지만 바꾸지 않을 수도 있습니다(원래 예약: {when}). 먼저 확인하세요.",
