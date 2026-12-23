@@ -1924,9 +1924,9 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
                 </div>
                 <div class="field-err" role="alert" hidden></div>
               </div>
-              <label class="bsw"><span><b data-i18n="f_appt_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-              <div class="bfld" id="apptRemindBox" hidden>
-                <div class="inline bk-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_remind">
+              <label class="bsw"><span><b data-i18n="f_appt_event_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptEventRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptEventRemindBox" hidden>
+                <div class="inline bk-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptEventRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_event_remind">
                   <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="muted" data-i18n="unit_hours"></span>
                   <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="muted" data-i18n="unit_minutes"></span>
                 </div>
@@ -10091,6 +10091,7 @@ function syncDynamicSettingsUi() {
   $("apptRange2Box").hidden = !$("apptRange2On").checked;
   $("apptBufferBox").hidden = !$("apptBufferOn").checked;
   $("apptNoticeBox").hidden = !$("apptNoticeOn").checked;
+  $("apptEventRemindBox").hidden = !$("apptEventRemindOn").checked;
   $("apptRemindBox").hidden = !$("apptRemindOn").checked;
   ambPvSync();
   // The longest chat only means something while "Keep them talking" is on.

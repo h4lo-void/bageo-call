@@ -9577,7 +9577,7 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_appt_remind": {
+  "f_appt_event_remind": {
     "where": "Settings, bookings: switch for a calendar reminder before a booked event; hours and minutes follow. English: Remind me before",
     "who": "the owner",
     "placeholders": []

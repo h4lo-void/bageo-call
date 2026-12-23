@@ -1839,7 +1839,7 @@
     "f_appt_buffer": "Pause entre rendez-vous",
     "f_appt_notice": "Préavis minimum",
     "f_appt_hold": "Garder la réservation",
-    "f_appt_remind": "Me le rappeler avant",
+    "f_appt_event_remind": "Me le rappeler avant",
     "f_appt_horizon": "Jusqu'à combien de jours",
     "f_appt_caller_changes": "L'appelant peut annuler ou déplacer",
     "f_appt_calendars": "Agendas",
