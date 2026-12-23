@@ -970,15 +970,19 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .bo-msg{margin-top:6px;font-size:14px}
 .bo-msg.bad,.bo-detail .bad{color:var(--red)}
 .bo-detail{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
-.bo-tel{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
+.bo-tel{display:inline-block;margin:-12px 0;padding:12px 0;min-width:44px;text-align:start;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
 /* Settings: what to ask a caller who books */
 .beer button.appt-ask-row{inline-size:100%;block-size:auto;min-inline-size:0;justify-content:flex-start;gap:8px;text-align:start;font:inherit;font-size:16px;font-weight:400;letter-spacing:normal}
-.beer .appt-ask-sum{flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--on-surface-variant);font-size:14px}
+.beer .appt-ask-row>span:first-child{flex:0 1 auto}
+.beer .appt-ask-sum{flex:1 1 4em;min-width:0;text-align:end;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--on-surface-variant);font-size:14px}
 .beer .appt-ask-row>.ic{flex:0 0 auto;width:20px;height:20px;color:var(--on-surface-variant)}
 :dir(rtl) .appt-ask-row>.ic{transform:scaleX(-1)}
+.beer #apptReplyBox:not([hidden]){display:block}
 #apptCalMore[hidden]+#apptReplyBox>#apptAskRow{border-block-start:0}
+#apptAskDlg .dlg-btns>button{min-width:0;overflow-wrap:anywhere}
 .appt-ask-own{display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--b-divider)}
-.appt-ask-own>bdi{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.appt-ask-own>bdi{font-weight:550;flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.appt-ask-add[hidden]{display:none}
 .appt-ask-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:12px;border-top:1px solid var(--b-divider)}
 .beer .appt-ask-add>.field{flex:1 1 10rem;min-width:0;margin:0}
 .beer .appt-ask-add>.btn{flex:0 0 auto;min-height:48px;margin:0}
@@ -1862,6 +1866,8 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
               </div>
               <input type="hidden" id="f-appointment_calendar" data-k="appointment_calendar" data-t="apptcal" />
               <input type="hidden" id="f-appointment_hours" data-k="appointment_hours" data-t="hours" />
+              <input type="hidden" id="f-appointment_ask" data-k="appointment_ask" data-t="json" />
+              <input type="hidden" id="f-appointment_ask_custom" data-k="appointment_ask_custom" data-t="json" />
               <div class="help" id="apptNoteHelp" data-i18n="f_appt_note_h" hidden></div>
             </div>
             <div id="apptCalMain" hidden>
@@ -1964,8 +1970,6 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             </div>
             <div id="apptReplyBox">
               <button type="button" class="bsw appt-ask-row" id="apptAskRow" aria-haspopup="dialog"><span><b data-i18n="appt_ask"></b></span><span class="appt-ask-sum" id="apptAskSum"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg></button>
-              <input type="hidden" id="f-appointment_ask" data-k="appointment_ask" data-t="json" />
-              <input type="hidden" id="f-appointment_ask_custom" data-k="appointment_ask_custom" data-t="json" />
               <!-- With the calendar checked, the switch and the reply way are asked as one question -->
               <div class="bfld" id="apptTellField" hidden>
                 <label for="apptTell" data-i18n="appt_tell"></label>
@@ -2413,7 +2417,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
       <label class="bsw"><span><b data-i18n="appt_ask_note"></b></span><span class="switch icon"><input type="checkbox" value="note" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     </div>
     <div id="apptAskOwn"></div>
-    <div class="appt-ask-add" id="apptAskAdd">
+    <div class="appt-ask-add" id="apptAskNewRow">
       <div class="field border"><input type="text" id="apptAskNew" dir="auto" autocomplete="off" data-i18n-ph="appt_ask_add_ph" data-i18n-aria="appt_ask_add_ph" /></div>
       <button type="button" class="btn" id="apptAskAddBtn" data-i18n="appt_ask_add"></button>
     </div>
@@ -3898,7 +3902,7 @@ function renderApptAsk() {
     h("button", { type: "button", class: "ab-chip-x", text: "\u2715", "aria-label": t("appt_ask_del", { x: name }), onclick: () => {
       apptAskSet("appointment_ask_custom", apptAskGet("appointment_ask_custom").filter((_, i) => i !== n));
     } }))));
-  $("apptAskAdd").hidden = own.length >= APPT_ASK_MAX;
+  $("apptAskNewRow").hidden = own.length >= APPT_ASK_MAX;
 }
 function apptAskError(text) {
   $("apptAskErr").textContent = text;
