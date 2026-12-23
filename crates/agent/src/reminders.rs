@@ -300,7 +300,7 @@ mod tests {
             let mut task = crate::tasks::draft_from_voicemail("call", PHONE, caller, "", Default::default(), None, false);
             let mut a = Appointment {
                 start: start.into(),
-                end: start.into(),
+                end: format!("{}30", &start[..14]),
                 status: CONFIRMED.into(),
                 sim_country: Some("tw".into()),
                 agreed_for: start.into(),
@@ -492,8 +492,8 @@ mod tests {
         let gone = c.with(MOBILE, "2030-03-09T12:00", "2030-03-01T10:00", with_event(3)).await;
         {
             let mut cal = c.w.cal.lock().unwrap();
-            cal.events.push(("tag1".into(), 1, "2030-03-09T10:00".into(), "2030-03-09T10:00".into()));
-            cal.events.push(("tag2".into(), 2, "2030-03-10T11:00".into(), "2030-03-10T11:00".into()));
+            cal.events.push(("tag1".into(), 1, "2030-03-09T10:00".into(), "2030-03-09T10:30".into()));
+            cal.events.push(("tag2".into(), 2, "2030-03-10T11:00".into(), "2030-03-10T11:30".into()));
         }
         c.run("2030-03-08T12:00").await;
         assert_eq!(c.texts().len(), 1);
