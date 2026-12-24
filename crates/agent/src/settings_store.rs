@@ -2204,9 +2204,10 @@ impl RuntimeSettings {
     /// answering prompt does not read it) with `persona_stay_owner` off. The AI
     /// assistant, a turned-off `gemini_persona_mode` outside Traditional
     /// Chinese included, never reads the setting; the console shows the switch
-    /// exactly when this can be true or AI errands default to the owner.
+    /// exactly when this can be true or AI errands default to the owner. A shop's
+    /// customer who asks in earnest is told in any case (`shop_mode`).
     pub fn owner_admits_ai(&self) -> bool {
-        !self.is_assistant_style() && !self.persona_stay_owner
+        !self.is_assistant_style() && (self.shop_mode || !self.persona_stay_owner)
     }
 
     /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
@@ -2362,7 +2363,8 @@ impl RuntimeSettings {
         let ctx = crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
-            owner_admits_ai: self.owner_admits_ai(),
+            // Kept talking as a sales / scam call, nobody is a shop's customer.
+            owner_admits_ai: self.owner_admits_ai() && (stall != crate::gemini_live::StallPrompt::Full || !self.persona_stay_owner),
             owner: &self.owner_name,
             aliases: &self.owner_aliases,
             custom: self.active_custom_prompt(),
@@ -7254,7 +7256,9 @@ mod tests {
         ];
         let mut wrong = Vec::new();
         for (style, name, lengths) in before {
-            let (off, on) = (answers_as(style, None), answers_as(style, Some(name)));
+            let (mut off, on) = (answers_as(style, None), answers_as(style, Some(name)));
+            // Asked in earnest, a shop says that it is an AI ([`RuntimeSettings::owner_admits_ai`]).
+            off.persona_stay_owner = false;
             let assistant = style == "assistant";
             for (lang, before) in SHOP_LANGS.into_iter().zip(lengths) {
                 let zh = lang.is_zh();
@@ -7287,6 +7291,27 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "longer than before: {wrong:#?}");
+    }
+
+    /// A shop's customer who asks in earnest whether it is a person or an AI hears the
+    /// truth, whatever `persona_stay_owner` says. With shop mode off, and on a call kept
+    /// talking as sales or scam, that setting decides as before.
+    #[test]
+    fn a_shop_says_it_is_an_ai_when_asked_in_earnest() {
+        use crate::gemini_live::StallPrompt;
+        for (shop, stay) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut rt = answers_as("persona", shop.then_some("Sunny Cafe"));
+            rt.persona_stay_owner = stay;
+            assert_eq!(rt.locale_active().owner_admits_ai, shop || !stay, "shop={shop} stay={stay}");
+            assert_eq!(rt.errand_admits_ai("owner"), !stay, "an errand is no shop's customer");
+            for lang in SHOP_LANGS {
+                let mut other = rt.clone();
+                other.persona_stay_owner = !stay;
+                let same = |stall| rt.call_prompt(stall, Some(lang), true) == other.call_prompt(stall, Some(lang), true);
+                assert_eq!((same(StallPrompt::Off), same(StallPrompt::ListenFirst), same(StallPrompt::Full)), (shop, shop, false), "{lang:?} shop={shop}");
+            }
+        }
+        assert!(!answers_as("assistant", Some("Sunny Cafe")).owner_admits_ai(), "the assistant says so anyway");
     }
 
     #[test]

@@ -421,6 +421,55 @@ pub fn next_openings(r: &Rules, read_to: NaiveDateTime, busy: &[Span], holds: &[
     out
 }
 
+/// When people have the meal that is spoken of, in minutes of the day, the likelier
+/// first. None: no meal is.
+pub fn mealtimes(text: &str) -> Option<&'static [i64]> {
+    const LUNCH: &[&str] = &["午餐", "中餐", "午飯", "ランチ", "昼ご飯", "昼ごはん", "昼食", "점심", "lunch", "almuerzo", "almorzar", "déjeuner", "mittagessen", "almoço", "almoçar", "ăn trưa", "makan siang", "الغداء", "نتغدى", "ข้าวเที่ยง", "อาหารกลางวัน"];
+    const DINNER: &[&str] = &["晚餐", "晚飯", "宵夜", "夕飯", "夕食", "晩ご飯", "晩ごはん", "ディナー", "飲みに", "저녁", "dinner", "supper", "cenar", "la cena", "dîner", "abendessen", "jantar", "ăn tối", "makan malam", "العشاء", "نتعشى", "ข้าวเย็น", "อาหารเย็น"];
+    const ANY: &[&str] = &["吃飯", "吃個飯", "吃頓飯", "用餐", "聚餐", "便飯", "食飯", "ご飯", "ごはん", "食事", "밥", "식사", "a meal", "eat together", "grab a bite", "something to eat", "comer", "manger", "essen gehen", "đi ăn", "ăn cơm", "makan bareng", "makan bersama", "ناكل", "กินข้าว", "ทานข้าว"];
+    // "Comer" is not in "comercial".
+    let spaced = crate::urgency::fold_spaced(text);
+    let compact = crate::urgency::fold_compact(text);
+    let has = |list: &[&str]| {
+        list.iter().any(|w| {
+            let folded = crate::urgency::fold_spaced(w);
+            if folded.is_ascii() { spaced.contains(&format!(" {} ", folded.trim())) } else { compact.contains(&crate::urgency::fold_compact(w)) }
+        })
+    };
+    if has(LUNCH) {
+        Some(&[12 * 60])
+    } else if has(DINNER) {
+        Some(&[18 * 60 + 30])
+    } else {
+        has(ANY).then_some(&[12 * 60, 18 * 60 + 30][..])
+    }
+}
+
+/// How far from a mealtime a time may begin.
+const MEAL_MINUTES: i64 = 90;
+
+/// For someone who leaves the day open: one time of each of the next days, [`MAX_OPTIONS`]
+/// at most, from `first` on and not of today unless there is no other. `meal`: near one
+/// of these ([`mealtimes`]).
+#[allow(clippy::too_many_arguments)]
+pub fn across_days(r: &Rules, first: NaiveDate, read_to: NaiveDateTime, period: Option<Period>, meal: Option<&[i64]>, busy: &[Span], holds: &[Span], closed: &[Span], now: NaiveDateTime) -> Vec<Span> {
+    let last = (read_to.date() - Duration::days(1)).min(r.last_day(now));
+    let of = |date: NaiveDate| {
+        let list: Vec<Span> = openings(r, date, busy, holds, closed, now).into_iter().filter(|s| period.is_none_or(|p| p.fits(s.start.hour()))).collect();
+        let Some(meal) = meal else {
+            return list.get(list.len() / 2).copied();
+        };
+        let off = |s: &Span, at: i64| (i64::from(s.start.hour() * 60 + s.start.minute()) - at).abs();
+        meal.iter().find_map(|at| list.iter().filter(|s| off(s, *at) <= MEAL_MINUTES).min_by_key(|s| off(s, *at)).copied())
+    };
+    let from = first.max(now.date() + Duration::days(1));
+    let mut out: Vec<Span> = from.iter_days().take_while(|d| *d <= last).filter_map(of).take(MAX_OPTIONS).collect();
+    if out.is_empty() && first <= now.date() {
+        out.extend(of(now.date()));
+    }
+    out
+}
+
 /// What to read from the calendar next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
@@ -1228,7 +1277,8 @@ const MOVE_WORDS: &[&str] = &[
     "改成", "改早", "改晚", "改為", "改在", "換到", "換成", "換時間", "挪到", "挪成", "移到", "調到", "調整時間", "延後", "延到", "推遲", "変え", "移して", "移したい", "遅らせ", "早めて",
     "振り替え", "바꿀", "옮길", "옮겨", "연기", "당겨", "늦춰", "instead", "push it", "push my", "push back", "push that", "postpone", "switch it", "switch my",
     "another time", "different time", "cambio", "cambia", "aplaz", "pospon", "mover", "muev", "adelantar", "retras", "repouss", "avancer", "autre heure",
-    "ändern", "verschob", "wechseln", "umbuchen", "andere zeit", "trocar", "adiar", "alterar", "antecipar", "passar para", "outro horário", "muda o", "muda a", "muda para", "muda pra", "mude o", "mude a", "mude para",
+    "ändern", "verschob", "wechseln", "umbuchen", "andere zeit", "trocar", "adiar", "alterar", "antecipar", "passar para", "outro horário", "muda o", "muda a", "muda para", "muda pra", "mude o", "mude a", "mude para", "só mude", "só muda",
+    "改就好", "cambie", "cámbie", "pindah", "dipindah", "digeser", "geser", "chỉ đổi", "غير الميعاد", "غير الموعد", "انقله",
 ];
 
 /// The caller's words may be about another time for an appointment they have.
@@ -1243,12 +1293,27 @@ pub fn speaks_of_moving(text: &str) -> bool {
 
 /// They say that it is not to be at another time: "no, not a change".
 pub fn refuses_move(text: &str) -> bool {
+    !speaks_of_moving(text) && speaks_with(text, &[CHANGE_WORDS, MOVE_WORDS])
+}
+
+/// They say that it is not to be cancelled.
+pub fn refuses_cancel(text: &str) -> bool {
+    !wants_cancel(text) && (speaks_with(text, &[CANCEL_WORDS]) || crate::urgency::fold_spaced(text).split_whitespace().any(arabic_not_cancelled))
+}
+
+/// "Don't cancel it", one word in Egyptian Arabic.
+fn arabic_not_cancelled(word: &str) -> bool {
+    ["ماتلغ", "متلغ", "تلغيهوش", "تلغيش"].iter().any(|w| word.contains(&crate::urgency::fold_compact(w)))
+}
+
+/// One of the words is there, wanted or not.
+fn speaks_with(text: &str, words: &[&[&str]]) -> bool {
     let holds = |p: &Part, word: &str| {
         let folded = crate::urgency::fold_spaced(word);
         let latin = !folded.chars().any(|c| is_in(c, HAN) || is_in(c, HANGUL) || is_in(c, THAI));
         if latin { !p.hits(&p.said.split_whitespace().collect::<Vec<_>>(), folded.trim()).is_empty() } else { p.compact.contains(&crate::urgency::fold_compact(word)) }
     };
-    !speaks_of_moving(text) && parts(text).iter().any(|p| CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| holds(p, w)))
+    parts(text).iter().any(|p| words.iter().flat_map(|w| w.iter()).any(|w| holds(p, w)))
 }
 
 /// Said by itself, this can only be about the time of an appointment.
@@ -1361,7 +1426,7 @@ fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> boo
         format!("{} uhr", HOURS_DE[h12]),
         format!("um {}", HOURS_DE[h12]),
     ];
-    if framed.into_iter().any(has) || (h12 == 1 && ["la una", "a uma", "une heure"].iter().any(|w| has(w.to_string()))) {
+    if framed.into_iter().any(has) || (h12 == 1 && ["la una", "la 1", "a uma", "a 1 da", "une heure"].iter().any(|w| has(w.to_string()))) {
         return true;
     }
     // "Ten doesn't work", but not "for ten people" or "all three". One and two are too common.
@@ -1565,7 +1630,7 @@ fn says_other_part(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
     let late = ["pm", "p m", "at night", "in the evening", "de la noche", "du soir", "abends", "da noite"];
     let other: &[&str] = if at.hour() < 12 { &late } else { &["am", "a m", "in the morning", "du matin", "morgens"] };
     let said = [at.hour().to_string(), h12.to_string(), HOURS_EN[h12].into(), HOURS_ES[h12].into(), HOURS_PT[h12].into(), format!("{} heures", HOURS_FR[h12]), format!("{h12} heures"), format!("{h12} uhr")];
-    other.iter().any(|part| said.iter().any(|h| spaced.contains(&format!(" {h} {part} "))) || compact.contains(&format!("{h12}{part}")))
+    other.iter().any(|part| said.iter().any(|h| spaced.contains(&format!(" {h} {part} "))) || has_number(compact, &format!("{h12}{part}")))
 }
 
 /// The words name a weekday, a day of the month or an hour, and it is not that

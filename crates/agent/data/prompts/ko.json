@@ -79,6 +79,8 @@
     "appointments_cal_say_time": "{month}월 {day}일 {weekday}요일 {part} {hour12}시{mins}",
     "appointments_cal_owner_thinks_booked": "상대방은 아직 확실한 답을 듣지 못했습니다. 답해 주세요.",
     "appointments_cal_owner_cancel_not_done": "상대방이 취소를 요청했지만 처리되지 않았습니다.",
+    "appointments_cal_owner_taken_back": "상대방이 나중에 안 하겠다는 뜻으로 말했습니다. 확인하세요.",
+    "appointments_cal_owner_told_done": "AI가 처리됐다고 말했지만 실제로는 아직입니다. 상대방은 처리된 줄 알고 있습니다.",
     "appointments_cal_owner_hung_up": "상대방이 이야기가 끝나기 전에 전화를 끊었습니다. 먼저 시간을 확인하세요.",
     "appointments_cal_owner_not_kept_limit": "시간을 잡아 두지 않았습니다. 이 번호의 예약이 이미 {max}건 있습니다.",
     "appointments_cal_owner_not_kept_taken": "시간을 잡아 두지 않았습니다. 그 시간에 이미 일정이 있습니다.",

@@ -70,6 +70,8 @@
     "appointments_cal_say_time": "{weekday}, der {day}. {month}, {hour}:{minute} Uhr",
     "appointments_cal_owner_thinks_booked": "Die andere Person hat noch keine feste Antwort. Bitte melde dich bei ihr.",
     "appointments_cal_owner_cancel_not_done": "Die andere Person wollte absagen, das wurde aber nicht ausgeführt.",
+    "appointments_cal_owner_taken_back": "Danach wollte die andere Person doch lieber nicht. Kläre das mit ihr.",
+    "appointments_cal_owner_told_done": "Die KI sagte, es sei erledigt, das ist es aber nicht: Die andere Person glaubt es.",
     "appointments_cal_owner_hung_up": "Die andere Person hat aufgelegt, bevor alles geklärt war. Kläre die Zeit zuerst mit ihr.",
     "appointments_cal_owner_not_kept_limit": "Zeit nicht freigehalten: Diese Nummer hat schon {max} Termine.",
     "appointments_cal_owner_not_kept_taken": "Zeit nicht freigehalten: Da ist schon etwas eingetragen.",

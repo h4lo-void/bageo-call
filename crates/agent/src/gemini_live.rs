@@ -7460,6 +7460,7 @@ pub async fn run_session(
     let mut turn_audio_from: Option<tokio::time::Instant> = None;
     // The turn (turns_done then) in which the model last called a function other than end_call.
     let mut last_tool_turn = None;
+    let mut last_tool_at: Option<tokio::time::Instant> = None;
     // What the caller has said since the AI last started speaking (end_call's guard).
     let mut caller_turn_text = String::new();
     let mut turn_words = TurnWords::default();
@@ -9406,7 +9407,9 @@ pub async fn run_session(
             && crate::owner_note::may_send(owner_pause)
             && audio_chunks_out > chunks_at_last_caller_eou
             && turns_done > turns_at_last_caller_eou
-            && last_tool_turn.is_none_or(|t| t < turns_at_last_caller_eou)
+            // By the clock, not by turns: they can be done before the turnComplete of
+            // the one they answer is here.
+            && last_tool_at.is_none_or(|t| last_caller_eou_at.is_some_and(|end| t < end))
             && appt_unfinished_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
         {
             let open = appt.as_ref().and_then(|a| a.book.open_matter(crate::appointments::Reminder::Pause).map(|matter| (a, matter)));
@@ -9717,6 +9720,7 @@ pub async fn run_session(
                                         tool_seq += 1;
                                         if call.name != crate::end_call::NAME {
                                             last_tool_turn = Some(turns_done);
+                                            last_tool_at = Some(now);
                                         }
                                         let key = if call.id.is_empty() {
                                             format!("#{tool_seq}")

@@ -70,6 +70,8 @@
     "appointments_cal_say_time": "{weekday} {day} {month} à {hour} h {minute}",
     "appointments_cal_owner_thinks_booked": "L'autre personne n'a pas encore de réponse définitive. Merci de lui répondre.",
     "appointments_cal_owner_cancel_not_done": "L'autre personne a demandé l'annulation, mais elle n'a pas été faite.",
+    "appointments_cal_owner_taken_back": "Ensuite, l'autre personne a dit plutôt non. Vérifiez avec elle.",
+    "appointments_cal_owner_told_done": "L'IA a dit que c'était fait, mais ça ne l'est pas : l'autre personne croit que si.",
     "appointments_cal_owner_hung_up": "L'autre personne a raccroché avant la fin. Vérifiez d'abord l'heure avec elle.",
     "appointments_cal_owner_not_kept_limit": "Créneau non gardé : ce numéro a déjà {max} rendez-vous.",
     "appointments_cal_owner_not_kept_taken": "Créneau non gardé : il y a déjà quelque chose à cette heure.",
