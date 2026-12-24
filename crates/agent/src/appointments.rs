@@ -8597,6 +8597,8 @@ fn as_the_call_left_it(task: &TaskRecord, a: &Appointment) -> bool {
         && a.call.is_empty()
         && a.sent_at.is_empty()
         && a.sms != "sent"
+        // The owner has chosen to tell nobody of what they changed.
+        && a.notice.as_ref().is_none_or(|n| n.way != Reply::None.as_str())
 }
 
 /// The caller's own words after what the program says of them; empty: none are known.
@@ -14601,12 +14603,11 @@ impl<'a> Owner<'a> {
                     info!("appointment of a sales call left to the owner task_id={}", task.id);
                     continue;
                 }
-                // With the phone gone its event stays, and the owner is told to delete it.
-                let reach = match self.reach(&task, &appt).await {
-                    Reach::Offline => Reach::Off,
-                    reach => reach,
+                let Some(task) = self.without_event(task, &appt).await else {
+                    continue;
                 };
-                match self.call_off(&task, reach, OFF_SALES, Some(Reply::None), false).await {
+                // An event still on it stays, and the owner is told to delete it.
+                match self.call_off(&task, Reach::Off, OFF_SALES, Some(Reply::None), false).await {
                     Ok(Ok(change)) => {
                         follow_change(http, self.rt, &change);
                         change.task.appointment.unwrap_or(appt)
@@ -14625,6 +14626,45 @@ impl<'a> Owner<'a> {
             out.extend(left_event(&off).as_ref().map(void_failed_line));
         }
         out
+    }
+
+    /// For [`Self::call_off_sales`]: `task` once the event of `appt` is deleted, only
+    /// where the call had put it. None: the owner has moved or deleted it in the
+    /// calendar, or it is no longer one the phone can place, so the appointment is
+    /// theirs ([`Self::follow_calendar`] takes over what they did). With the phone gone,
+    /// or a calendar that gives no answer, the event is left alone and stays on `task`.
+    async fn without_event(&self, mut task: TaskRecord, appt: &Appointment) -> Option<TaskRecord> {
+        let Some(event) = left_event(appt).and_then(|e| event_ref(&e)) else {
+            return Some(task);
+        };
+        let Reach::Ready(port, _) = self.reach(&task, appt).await else {
+            return Some(task);
+        };
+        let gone = match where_is(port, &task.serial, &event).await {
+            // The phone looks once more before it deletes: moved meanwhile, it does not.
+            Some(EventState::Same) => match port.cancel(&task.serial, &event).await {
+                Ok(()) => true,
+                Err(CalendarError::Changed | CalendarError::Gone) => {
+                    info!("appointment of a sales call left to the owner task_id={}: its event was just changed", task.id);
+                    return None;
+                }
+                Err(e) => {
+                    warn!("appointment event of a sales call not deleted task_id={}: {}", task.id, e.code());
+                    e == CalendarError::Timeout && where_is(port, &task.serial, &event).await == Some(EventState::Deleted)
+                }
+            },
+            Some(EventState::Moved(_) | EventState::Deleted | EventState::Unknown) => {
+                info!("appointment of a sales call left to the owner task_id={}: its event was changed", task.id);
+                return None;
+            }
+            None => false,
+        };
+        if let Some(a) = task.appointment.as_mut().filter(|_| gone) {
+            a.event_id.clear();
+            a.event_tag.clear();
+            a.unsure_event.clear();
+        }
+        Some(task)
     }
 
     /// [`CallAppointments::leave_all`] on the tasks of a call long over: the
@@ -19790,6 +19830,9 @@ pub(crate) mod calendar_calls {
         pub(crate) says: HashMap<u32, String>,
         /// The zone of the events and its offset, as `status` tells them. None: it does not.
         pub(crate) zone: Option<(String, i32)>,
+        /// Right after the next `status` is answered the owner moves every event of ours
+        /// there (start, end); empty: deletes them.
+        pub(crate) meanwhile: Option<(String, String)>,
         made: u32,
     }
 
@@ -19811,10 +19854,30 @@ pub(crate) mod calendar_calls {
                     self.events.push((text("tag"), self.made, late(text("start")), late(text("end"))));
                     return Some(json!({ "ok": false, "error": "unverified", "event_id": format!("dev:{}", self.made) }));
                 }
+                // It has an event there that it cannot place.
+                Some(&"unknown") => {
+                    let items = req["items"].as_array().unwrap().iter().cloned().map(|mut i| {
+                        i["state"] = json!("unknown");
+                        i
+                    });
+                    return Some(json!({ "ok": true, "items": items.collect::<Vec<_>>() }));
+                }
                 Some(code) => return Some(json!({ "ok": false, "error": code })),
                 None => {}
             }
-            self.act(&op, req)
+            let answer = self.act(&op, req);
+            if let Some((start, end)) = self.meanwhile.take_if(|_| op == "status") {
+                self.owner_moves(&start, &end);
+            }
+            answer
+        }
+
+        /// The owner moves every event of ours there in the calendar; empty: deletes them.
+        pub(crate) fn owner_moves(&mut self, start: &str, end: &str) {
+            if start.is_empty() {
+                self.events.clear();
+            }
+            self.events.iter_mut().for_each(|e| (e.2, e.3) = (start.to_string(), end.to_string()));
         }
 
         /// The op carried out, whatever [`Self::fail`] says of its answer.
@@ -19870,9 +19933,14 @@ pub(crate) mod calendar_calls {
                     None => error("gone"),
                 },
                 "cancel" => {
-                    let before = self.events.len();
-                    self.events.retain(|e| !(e.0 == text("tag") && id(e.1) == text("event_id") && e.2 == text("start")));
-                    if self.events.len() == before { error("gone") } else { Some(json!({ "ok": true })) }
+                    let Some(at) = self.events.iter().position(|e| e.0 == text("tag") && id(e.1) == text("event_id")) else {
+                        return error("gone");
+                    };
+                    if self.events[at].2 != text("start") {
+                        return error("changed");
+                    }
+                    self.events.remove(at);
+                    Some(json!({ "ok": true }))
                 }
                 "status" => {
                     let items = req["items"].as_array().unwrap().iter().map(|i| {

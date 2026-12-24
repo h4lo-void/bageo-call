@@ -476,3 +476,117 @@ async fn a_late_sales_summary_takes_the_booking_off() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The owner changed the event in the phone's calendar, and nobody here has seen
+/// it yet when the late summary calls it a sales call: that makes the booking
+/// theirs, before the look or right after it. Where the calendar cannot be read
+/// or does not answer the deletion, the event stays and the owner is told.
+#[tokio::test]
+async fn what_the_owner_did_in_the_calendar_stands() {
+    // (what happens, fault of the calendar: op and error)
+    let cases = [
+        ("nothing", None),
+        ("moved", None),
+        ("deleted", None),
+        ("moved meanwhile", None),
+        ("deleted meanwhile", None),
+        ("moved, seen, nobody told", None),
+        ("cannot place it", Some(("status", "unknown"))),
+        ("no answer", Some(("status", "silent"))),
+        ("an error", Some(("status", "provider_error"))),
+        ("no permission", Some(("status", "no_permission"))),
+        ("moved, an error", Some(("status", "provider_error"))),
+        ("not deleted", Some(("cancel", "provider_error"))),
+    ];
+    let mut wrong = Vec::new();
+    for shop in [true, false] {
+        for (case, fault) in cases {
+            let name = format!("shop={shop} {case}");
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![None, Some(PITCH.to_string())]).await;
+            let (state, root) = state_with(&w, &url);
+            let mut rt = settings("direct");
+            rt.shop_mode = shop;
+            let s = w.call_with(&rt, CALLER).await;
+            let start = agreed(&s, 1).await.remove(0);
+            let (call_id, notes) = summed_up(&state, &s, SAID, &[]).await;
+            drop(s);
+            let id = w.store.list(0).await.remove(0).id;
+            let rt = state.settings_store.snapshot();
+            let owner = appointments::Owner { rt: &rt, console: "", store: &w.store, calls: &state.calls, control: Some(&w.reg) };
+            let (to, end) = (on(2, 13), on(2, 14));
+            {
+                let mut cal = w.cal.lock().unwrap();
+                match case {
+                    "moved" | "moved, an error" | "moved, seen, nobody told" => cal.owner_moves(&to, &end),
+                    "deleted" => cal.owner_moves("", ""),
+                    "moved meanwhile" => cal.meanwhile = Some((to.clone(), end.clone())),
+                    "deleted meanwhile" => cal.meanwhile = Some(Default::default()),
+                    _ => {}
+                }
+            }
+            if case == "moved, seen, nobody told" {
+                owner.follow_calendar().await;
+                assert!(owner.notify(&id, Reply::None).await.unwrap().is_ok(), "{name}");
+            }
+            if let Some((op, error)) = fault {
+                w.cal.lock().unwrap().fail.insert(op, error);
+            }
+            let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+            let p = summary_retry::Pending {
+                call_id: call_id.clone(), caller: CALLER.into(), serial: PHONE.into(), input, trusted: false,
+                stand_in: notes.summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+            };
+            let redo = SummaryRedo { state: state.clone() };
+            let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
+            // (task, event, called off, the owner is to delete the event)
+            let (task, event, off, by_hand) = match case {
+                "nothing" => (None, None, true, false),
+                "moved" | "moved meanwhile" => (Some(&start), Some(&to), false, false),
+                "deleted" | "deleted meanwhile" => (Some(&start), None, false, false),
+                "moved, seen, nobody told" => (Some(&to), Some(&to), false, false),
+                "cannot place it" => (Some(&start), Some(&start), false, false),
+                "moved, an error" => (None, Some(&to), true, true),
+                _ => (None, Some(&start), true, true),
+            };
+            for _ in 0..2 {
+                redo.finish(&p, &text).await;
+                let now = (standing(&w).await.into_iter().map(|(start, _)| start).next(), w.cal.lock().unwrap().events.first().map(|e| e.2.clone()));
+                let summary = state.calls.load_notes(&call_id).await.unwrap().summary;
+                let said = (summary.contains("推銷來電，已自動取消預約："), summary.contains("請手動從行事曆刪除"));
+                if now != (task.cloned(), event.cloned()) || said != (off, by_hand) {
+                    wrong.push(format!("{name}: task and event {now:?}, said {said:?}"));
+                }
+            }
+            // What they did is taken over as always.
+            if matches!(case, "moved" | "moved meanwhile" | "deleted" | "deleted meanwhile") {
+                owner.follow_calendar().await;
+                let want: Vec<String> = event.cloned().into_iter().collect();
+                let now: Vec<String> = standing(&w).await.into_iter().map(|(start, _)| start).collect();
+                if now != want {
+                    wrong.push(format!("{name}: not followed: {now:?}"));
+                }
+            }
+            assert!(w.cal.lock().unwrap().texts.is_empty(), "{name}: the caller hears nothing");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same at the end of a call: an event the owner has moved by then is not
+/// followed to its new time.
+#[tokio::test]
+async fn an_event_moved_before_the_call_is_read_is_not_deleted() {
+    let w = world("rw").await;
+    let (url, _) = summary_service(vec![Some(PITCH.to_string())]).await;
+    let (state, root) = state_with(&w, &url);
+    let s = w.call("direct").await;
+    agreed(&s, 1).await;
+    w.cal.lock().unwrap().owner_moves(&on(2, 13), &on(2, 14));
+    summed_up(&state, &s, SAID, &[]).await;
+    let cal = w.cal.lock().unwrap();
+    assert_eq!((cal.asked("cancel"), cal.events.iter().map(|e| e.2.clone()).collect::<Vec<_>>()), (1, vec![on(2, 13)]));
+    let _ = std::fs::remove_dir_all(root);
+}
