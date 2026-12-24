@@ -38,9 +38,10 @@
 //!
 //! Their words come in before the reply's first audio (156 of 158 turns
 //! measured). When they are not in yet the reply is held until they are, its
-//! end included, and let go at once if there is no such price in them. A
-//! price in words that come after a reply has begun to go out stops it there
-//! ([`Heard::Cut`]).
+//! end included, and let go at once if there is no such price in them; when
+//! they have not come after [`HOLD_MAX`] it is asked for again, for nobody
+//! knows what it answered. A price in words that come after a reply has begun
+//! to go out stops it there ([`Heard::Cut`]).
 //!
 //! A dropped reply ends with the server's `interrupted`, `generationComplete`
 //! or `turnComplete` ([`OfferHold::rest_of_dropped`]): what comes after is
@@ -306,7 +307,9 @@ impl OfferHold {
     /// came.
     pub fn late(&mut self, at: Instant) -> Late {
         let Some(h) = self.held.take() else { return Late::Go(Vec::new()) };
-        if !h.priced || self.again >= AGAIN_MAX {
+        // Their words never came: what it answered is not known, and it is
+        // asked for again rather than let go.
+        if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
                 // Asked again and no offer handed over: these numbers were none.
                 self.open.clear();
@@ -792,7 +795,7 @@ mod tests {
                 hear(&mut h, "總共900元");
                 offer(&mut h, 1);
                 assert!(h.first_audio("y", turn(2), t0), "not in yet");
-                assert!(!h.due(t0 + PRICE_WAIT) && h.due(t0 + HOLD_MAX), "let go when they do not come at all");
+                assert!(!h.due(t0 + PRICE_WAIT) && h.due(t0 + HOLD_MAX), "not waited for longer than a second");
                 if ended {
                     assert!(!h.keep("end", Some(true)), "a short reply that ends before they are in waits for them too");
                 }
@@ -806,6 +809,17 @@ mod tests {
                 }
             }
         }
+        // They never come: what the reply answered is not known. It is not
+        // let go on that, it is asked for again.
+        let mut h = stated();
+        hear(&mut h, "總共900元");
+        offer(&mut h, 1);
+        assert!(h.first_audio("好的", turn(2), t0));
+        assert!(!h.keep("end", Some(true)));
+        assert_eq!(h.late(t0 + HOLD_MAX), Late::Again);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No, "it had ended");
+        assert!(h.first_audio("請再說一次好嗎？", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["請再說一次好嗎？".to_string()]));
     }
 
     /// Their words come in two pieces and the price is in the second, when
