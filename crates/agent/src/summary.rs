@@ -3870,10 +3870,11 @@ mod tests {
     async fn summary_retry_gap_refused_backup_key_keeps_the_quota_retry() {
         let mut s = planned_settings();
         s.gemini_api_keys_backup = vec![format!("test-backup-{}", uuid::Uuid::new_v4().simple()).into()];
+        // The backup key is refused on the first model, so later models ask the
+        // main key only. A 401 left in the script would be that key's answer.
         let mut script = vec![(429, MINUTE_LIMIT, 0), (401, "{}", 0)];
-        for _ in 1..6 {
+        for _ in 0..8 {
             script.push((429, MINUTE_LIMIT, 0));
-            script.push((401, "{}", 0));
         }
         let (url, asked) = chat_stand_in(script).await;
         test_gemini::set(&url, std::time::Duration::from_secs(5));
