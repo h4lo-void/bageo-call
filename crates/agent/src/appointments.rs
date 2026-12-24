@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
+use crate::agreed::Line;
 use crate::booking::{self, Hold, Holds, Period, Rules, Search, Verdict};
 use crate::callback::{ControlRegistry, SmsOutcome, SMS_RESULT_WAIT};
 use crate::calls::{CallRecord, CallStore};
@@ -161,6 +162,7 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_PROPOSE = "en/appointments_cal_propose";
     EN_APPOINTMENTS_CAL_PROPOSE_REPLACES = "en/appointments_cal_propose_replaces";
     EN_APPOINTMENTS_CAL_TELL_FREE = "en/appointments_cal_tell_free";
+    EN_APPOINTMENTS_CAL_TELL_FREE_AGREED = "en/appointments_cal_tell_free_agreed";
     EN_APPOINTMENTS_CAL_TELL_TAKEN = "en/appointments_cal_tell_taken";
     EN_APPOINTMENTS_CAL_TELL_HOURS = "en/appointments_cal_tell_hours";
     EN_APPOINTMENTS_CAL_TELL_OPENINGS = "en/appointments_cal_tell_openings";
@@ -330,6 +332,7 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_CHANGE_TELL_FOUND = "en/appointments_cal_change_tell_found";
     EN_APPOINTMENTS_CAL_CHANGE_ASK_CANCEL = "en/appointments_cal_change_ask_cancel";
     EN_APPOINTMENTS_CAL_CHANGE_TELL_CANCELLED = "en/appointments_cal_change_tell_cancelled";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_LATE = "en/appointments_cal_change_tell_late";
     EN_APPOINTMENTS_CAL_CHANGE_TELL_OFF = "en/appointments_cal_change_tell_off";
     EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE = "en/appointments_cal_change_tell_not_done";
     EN_APPOINTMENTS_CAL_CHANGE_TELL_NEED_TIME = "en/appointments_cal_change_tell_need_time";
@@ -1011,6 +1014,13 @@ const OWNER_DECIDES: &str = "owner_decides";
 const OUTSIDE_HOURS: &str = "outside_hours";
 /// The same for one that works, and that the caller has not agreed to.
 const NOT_AGREED: &str = "not_agreed";
+/// [`Appointment::left_to_do`]: cancel it, put it in the calendar, tell its caller
+/// of what was done.
+const LEFT_CANCEL: &str = "cancel";
+const LEFT_BOOK: &str = "book";
+const LEFT_TEXT: &str = "text";
+/// Somebody late by no more than this has not asked for another time.
+const LATE_MINUTES: i64 = 120;
 /// Words a caller leaves about an appointment: on one call, and kept on one.
 const MAX_NOTES_PER_CALL: usize = 3;
 const CALLER_NOTES_MAX: usize = 5;
@@ -1377,6 +1387,10 @@ pub struct Appointment {
     /// ([`Owner::tell_cancelled`]), and nobody has tried yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tell_later: bool,
+    /// What is still to be done of what the caller agreed to before they hung up
+    /// ([`Owner::finish_left`]): [`LEFT_CANCEL`], [`LEFT_BOOK`] or [`LEFT_TEXT`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub left_to_do: String,
     /// The other times the caller gave to choose from, when they left the choice
     /// to the owner. Accepting one takes the others off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2286,6 +2300,8 @@ pub struct CallAppointments {
     after: std::sync::OnceLock<AfterCall>,
     /// One event is given another description at a time.
     describing: tokio::sync::Mutex<()>,
+    /// The call as it is written down ([`Self::follow`]).
+    transcript: std::sync::OnceLock<Arc<std::sync::Mutex<String>>>,
 }
 
 /// The call's [`ApptSession`] with a book of nobody's (its own holds this).
@@ -2436,6 +2452,20 @@ impl Turn {
             start = p.end;
         }
         out.trim().to_string()
+    }
+
+    /// The words that may have been said before the AI's last ones.
+    fn late(&self) -> Vec<String> {
+        let mut start = 0;
+        let mut out = Vec::new();
+        for p in &self.pieces {
+            if p.from < p.ai {
+                out.push(self.said[start..p.end].trim().to_string());
+            }
+            start = p.end;
+        }
+        out.retain(|t| !t.is_empty());
+        out
     }
 }
 
@@ -2689,6 +2719,8 @@ struct Slot {
     caller_at: u64,
     /// The caller asked to cancel it and that was not done.
     cancel_asked: bool,
+    /// How much of the call was written down when it was last set.
+    written: usize,
 }
 
 /// When the model is told of a time it left kept but not booked
@@ -3274,6 +3306,7 @@ impl Book {
                         reminded: [false; 2],
                         caller_at: 0,
                         cancel_asked: false,
+                        written: 0,
                     },
                 );
                 self.made += 1;
@@ -3501,6 +3534,10 @@ impl CallAppointments {
     /// say so too ([`crate::agreed`]): the ones that answer the AI may still be
     /// on their way, so they are waited for a moment.
     async fn agreed(&self, start: &str, talk: &Talk) -> bool {
+        if self.settled_in_words(talk, || self.words_agree(start)).await {
+            self.book().agreed = Some(start.to_string());
+            return true;
+        }
         if !self.answered(start, talk) {
             return false;
         }
@@ -3518,6 +3555,63 @@ impl CallAppointments {
             info!("appointment start={start} said to be agreed to, but the caller's words do not say so");
         }
         agreed
+    }
+
+    /// The call so far as it was written down, and the same without the words that
+    /// may be older than the place they stand at ([`Turn::late`]).
+    fn lines(&self) -> [Vec<Line>; 2] {
+        let text = self.transcript.get().map(|t| t.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default();
+        let lines = lines_of_call(&text);
+        let late: Vec<String> = self.book().words.iter().flat_map(Turn::late).collect();
+        let mut sure = lines.clone();
+        for words in &late {
+            let compact = crate::urgency::fold_compact(words);
+            for l in sure.iter_mut().filter(|l| l.caller) {
+                if l.text.contains(words.as_str()) {
+                    l.text = l.text.replacen(words.as_str(), " ", 1);
+                } else if crate::urgency::fold_compact(&l.text).contains(&compact) {
+                    l.text.clear();
+                }
+            }
+        }
+        [lines, sure]
+    }
+
+    /// By the call itself, not by what the model says of it: the AI put `start` to
+    /// the caller and they said yes, or they settled on it by themselves.
+    fn words_agree(&self, start: &str) -> bool {
+        let (Some(_), Some(at)) = (self.transcript.get(), parse_local(start)) else {
+            return false;
+        };
+        let lines = self.lines();
+        let b = self.book();
+        let others: Vec<NaiveDateTime> =
+            b.put_to.keys().map(String::as_str).chain(b.slots.iter().map(|s| s.appt.start.as_str())).chain(b.changes.requests.iter().map(|r| r.appt.start.as_str())).filter_map(parse_local).collect();
+        lines.iter().all(|l| crate::agreed::time_agreed(l, at, &others, b.talk.lang)) || crate::agreed::time_settled(&lines[0], at, b.talk.lang)
+    }
+
+    /// The same for a yes to cancelling the one at `start`. `theirs`: all they have.
+    fn words_cancel(&self, start: &str, theirs: &[NaiveDateTime]) -> bool {
+        let (Some(_), Some(at)) = (self.transcript.get(), parse_local(start)) else {
+            return false;
+        };
+        let lang = self.book().talk.lang;
+        self.lines().iter().all(|l| crate::agreed::cancel_agreed(l, at, theirs, lang))
+    }
+
+    /// `said`, once the words of a caller who has just answered are there.
+    async fn settled_in_words(&self, talk: &Talk, said: impl Fn() -> bool) -> bool {
+        let until = tokio::time::Instant::now() + WORDS_WAIT;
+        loop {
+            if said() {
+                return true;
+            }
+            let on_their_way = self.transcript.get().is_some() && talk.ai == talk.ai_at_caller && self.lines()[0].last().is_some_and(|l| !l.caller);
+            if !on_their_way || tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// The model says that the caller agreed to cancel `prior`: their own words
@@ -3552,7 +3646,9 @@ impl CallAppointments {
     /// How the appointment `tag` stands once it is put: `uncertain`,
     /// `waits_yes` as in [`Slot`].
     fn settle(&self, tag: &str, uncertain: bool, waits_yes: bool, talk: &Talk) {
+        let written = self.transcript.get().map_or(0, |t| t.lock().unwrap_or_else(|e| e.into_inner()).len());
         if let Some(s) = self.book().slots.iter_mut().find(|s| s.appt.tag == tag) {
+            s.written = written;
             s.uncertain = uncertain;
             s.waits_yes = waits_yes;
             s.caller_at = talk.caller;
@@ -3893,6 +3989,122 @@ impl CallAppointments {
         let mut s = (*self.after.get()?.0).clone();
         s.book = self.clone();
         Some(s)
+    }
+
+    /// The transcript of the call: `對方：` and `接聽：` lines, as they come in.
+    pub fn follow(&self, transcript: Arc<std::sync::Mutex<String>>) {
+        let _ = self.transcript.set(transcript);
+    }
+
+    /// The call is over: what the caller had said yes to, or asked to be taken off,
+    /// and the model did not get to do is done now. The words decide
+    /// ([`crate::agreed`]), not the summary. With the phone gone it is left on the
+    /// appointment for when that is back ([`Owner::finish_left`]).
+    pub async fn finish_agreed(self: &Arc<Self>) {
+        let Some((s, cal)) = self.session().and_then(|s| s.calendar.clone().map(|cal| (s, cal))) else {
+            return;
+        };
+        if self.transcript.get().is_none() || self.is_discarded() {
+            return;
+        }
+        let now = local_now();
+        let talk = self.book().talk;
+        let number = s.number(&cal);
+        let may_book = s.may_book(&cal, number.as_deref(), s.region(&cal.serial).as_deref()).is_ok();
+        {
+            let _turn = self.turns.lock().await;
+            let list = s.priors(now).await;
+            self.take_off_own(&s, &cal, &list, &talk).await;
+            let theirs: Vec<NaiveDateTime> = list.iter().filter_map(|p| parse_local(&p.appt.start)).collect();
+            for p in list.iter().filter(|p| cal.changes && self.words_cancel(&p.appt.start, &theirs)) {
+                match s.take_off(&cal, p, true).await {
+                    Ok(()) => {}
+                    Err(Refusal::Offline) => {
+                        info!("appointment task_id={} to be cancelled for its caller once the phone is back", p.task.id);
+                        self.ask_change(p, None, None, true);
+                        cal.owner().leave_to_do(&p.task.id, LEFT_CANCEL).await;
+                    }
+                    Err(why) => info!("appointment task_id={} not cancelled after the call: {}", p.task.id, why.code()),
+                }
+            }
+            let moves: Vec<(String, String)> = self.book().changes.requests.iter().filter(|r| r.appt.time_unconfirmed).map(|r| (r.task.clone(), r.appt.start.clone())).collect();
+            for (task, to) in moves.into_iter().filter(|(_, to)| self.words_agree(to)) {
+                let list = s.priors(now).await;
+                let (Some(p), Some(number)) = (list.iter().find(|p| p.task.id == task), &number) else {
+                    continue;
+                };
+                s.move_prior(&cal, p, &json!({ "new_start": to }), true, true, number, now, next_seq(), &AtomicBool::new(false), &talk).await;
+                let ready = may_book && p.appt.stands() && p.task.serial == cal.serial;
+                for r in self.book().changes.requests.iter_mut().filter(|r| ready && r.task == task && waits_for_phone(&r.appt)) {
+                    r.appt.left_to_do = LEFT_BOOK.to_string();
+                }
+            }
+        }
+        let Some((start, replaces, title, name)) = self.agreed_last() else {
+            return;
+        };
+        let args = json!({ "start": start, "title": title, "caller_name": name, "confirmed_by_caller": true, "replaces_previous": replaces });
+        s.propose_on_calendar(&cal, &args, now, next_seq(), 0, &AtomicBool::new(false), &talk).await;
+        for slot in self.book().slots.iter_mut().filter(|s| may_book && s.appt.start == start && waits_for_phone(&s.appt)) {
+            slot.appt.left_to_do = LEFT_BOOK.to_string();
+        }
+    }
+
+    /// The time of this call the AI put to the caller last of all, when they said
+    /// yes to it and it is not set: its start, whether it changes the one before
+    /// it, title and name.
+    fn agreed_last(&self) -> Option<(String, bool, String, String)> {
+        let open: Vec<String> = {
+            let b = self.book();
+            let waits = |s: &&Slot| s.appt.status == PENDING && s.appt.time_unconfirmed && s.appt.one_of.is_empty();
+            let mut starts: Vec<String> = b.slots.iter().filter(waits).map(|s| s.appt.start.clone()).chain(b.left_open.iter().map(|o| o.start.clone())).chain(b.put_to.keys().cloned()).collect();
+            starts.sort();
+            starts.dedup();
+            let set = |start: &str| b.slots.iter().any(|s| s.appt.start == start && !waits(&s)) || b.withdrawn.iter().any(|(s, _)| s == start);
+            starts.retain(|s| !set(s));
+            starts
+        };
+        let lines = self.lines();
+        let put = |start: &str| parse_local(start).and_then(|at| crate::agreed::put_at(&lines[0], at));
+        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s)).max_by_key(|s| put(s))?;
+        let b = self.book();
+        let slot = b.slots.iter().find(|s| s.appt.start == start);
+        let replaces = b.left_open.iter().find(|o| o.start == start).is_none_or(|o| o.replaces);
+        let (title, name) = slot.map(|s| (s.appt.title.clone(), s.appt.caller_name.clone())).unwrap_or_default();
+        Some((start, replaces, title, name))
+    }
+
+    /// The ones set on this call that the caller asked to have taken off after that.
+    async fn take_off_own(&self, s: &ApptSession, cal: &CallCalendar, theirs: &[Prior], talk: &Talk) {
+        let text = self.transcript.get().map(|t| t.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default();
+        let own: Vec<(Appointment, Vec<Line>)> = {
+            let b = self.book();
+            let since = |s: &Slot| lines_of_call(text.get(s.written..).unwrap_or_default());
+            b.slots.iter().filter(|s| s.settled() || !s.appt.time_unconfirmed).map(|s| (s.appt.clone(), since(s))).collect()
+        };
+        let lang = talk.lang;
+        let of_theirs = |lines: &[Line]| {
+            theirs.iter().filter_map(|p| parse_local(&p.appt.start)).any(|at| lines.iter().any(|l| !l.caller && crate::agreed::asks_to_cancel(&l.text, at)))
+        };
+        let off = |(a, lines): &&(Appointment, Vec<Line>)| {
+            parse_local(&a.start).is_some_and(|at| !of_theirs(lines) && (crate::agreed::calls_off(lines, at, lang) || crate::agreed::cancel_agreed(lines, at, &[], lang)))
+        };
+        let mut gone: Vec<&(Appointment, Vec<Line>)> = own.iter().filter(off).collect();
+        if gone.len() > 1 && !gone.iter().any(|(_, lines)| lines.iter().any(|l| l.caller && crate::agreed::says_all(&l.text))) {
+            // Which of them is not known.
+            gone.iter().for_each(|(a, _)| self.cancel_not_done(&a.tag));
+            gone.clear();
+        }
+        // They have spoken since it was set, whether or not that was counted.
+        let talk = Talk { caller: talk.caller + 1, ..*talk };
+        for (a, _) in gone {
+            if on_phone(&a.event_id) && !cal.port.is_connected(&cal.serial).await {
+                self.cancel_not_done(&a.tag);
+                self.book().slots.iter_mut().filter(|s| s.appt.tag == a.tag).for_each(|s| s.appt.left_to_do = LEFT_CANCEL.to_string());
+            } else {
+                s.take_back(cal, &json!({ "start": a.start }), &AtomicBool::new(false), &talk).await;
+            }
+        }
     }
 
     /// The call is over. People say "yes, bye" and are gone: the time last told
@@ -4331,7 +4543,16 @@ impl CallAppointments {
     }
 
     fn as_they_stand(&self) -> Vec<Appointment> {
+        // Only a yes of theirs can make them think so.
+        let believed: Option<HashSet<String>> = self.transcript.get().map(|_| {
+            let starts: Vec<String> = {
+                let b = self.book();
+                b.slots.iter().map(|s| &s.appt).chain(b.changes.requests.iter().map(|r| &r.appt)).filter(|a| a.time_unconfirmed).map(|a| a.start.clone()).collect()
+            };
+            starts.into_iter().filter(|s| self.words_agree(s)).collect()
+        });
         let b = self.book();
+        let said_yes = |start: &str| believed.as_ref().map_or_else(|| b.since(start).is_empty() || b.agreed_to(start), |all| all.contains(start));
         if b.discarded {
             return Vec::new();
         }
@@ -4348,7 +4569,7 @@ impl CallAppointments {
             let mut a = on_line(s.appt.clone());
             a.replaced = s.earlier.clone();
             a.unheard = a.status == BOOKED && on_phone(&a.event_id) && !s.told;
-            a.thinks_booked = b.left_open(s);
+            a.thinks_booked = b.left_open(s) && said_yes(&a.start);
             a.cancel_asked = s.cancel_asked;
             a
         });
@@ -4356,7 +4577,7 @@ impl CallAppointments {
         let asked = b.changes.requests.iter().map(|r| {
             let mut a = on_line(r.appt.clone());
             let open = |k: &Ask| k.task == r.task && k.to.as_ref() == Some(&a.start) && k.ai.is_some_and(|ai| b.talk.answered_since(ai));
-            a.thinks_booked = b.changes.asks.iter().any(open);
+            a.thinks_booked = b.changes.asks.iter().any(open) && said_yes(&a.start);
             a
         });
         set.chain(asked).collect()
@@ -6047,6 +6268,8 @@ impl ApptSession {
                     (true, false) => EN_APPOINTMENTS_EVERYDAY_TELL_FREE.get().into_owned(),
                     (false, _) => EN_APPOINTMENTS_CAL_TELL_FREE.get().into_owned(),
                 };
+                let agreed = self.book.settled_in_words(talk, || self.book.words_agree(&stamp(start))).await;
+                let tell = if agreed { EN_APPOINTMENTS_CAL_TELL_FREE_AGREED.get().into_owned() } else { tell };
                 let mut answer = json!({ "free": true, "tell_caller": tell });
                 name_time(&mut answer, &stamp(start), lang);
                 answer
@@ -6134,7 +6357,11 @@ impl ApptSession {
         }
         let _turn = self.book.turns.lock().await;
         let span = cal.rules.slot(start);
-        let said_yes = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
+        let mut said_yes = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
+        let mut confirmed = said_yes && self.book.agreed(&stamp(span.start), talk).await;
+        if !said_yes && self.book.words_agree(&stamp(span.start)) {
+            (said_yes, confirmed) = (true, true);
+        }
         let mut p = Proposal {
             start: stamp(span.start),
             end: stamp(span.end),
@@ -6144,7 +6371,7 @@ impl ApptSession {
             details: self.details(args),
             seq,
             replaces: args.get("replaces_previous").and_then(Value::as_bool).unwrap_or(true),
-            confirmed: said_yes && self.book.agreed(&stamp(span.start), talk).await,
+            confirmed,
             talk: *talk,
         };
         if said_yes && !p.confirmed {
@@ -6825,6 +7052,11 @@ impl ApptSession {
         }
         let _running = self.book.start_proposal();
         let _turn = self.book.turns.lock().await;
+        self.take_back(cal, args, dropped, talk).await
+    }
+
+    /// [`Self::withdraw`] by one who holds [`CallAppointments::turns`].
+    async fn take_back(&self, cal: &CallCalendar, args: &Value, dropped: &AtomicBool, talk: &Talk) -> Value {
         let start = args.get("start").and_then(Value::as_str).and_then(parse_local).map(stamp);
         let Some((a, spoke)) = self.book.to_withdraw(start.as_deref(), talk) else {
             // They may mean one made before this call.
@@ -6925,6 +7157,7 @@ impl ApptSession {
                 tell = format!("{tell} {}", self.with_owner(&EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER));
             }
             answer["ask_first"] = json!(true);
+            answer["booked"] = json!(false);
         }
         answer["tell_caller"] = json!(tell);
         answer
@@ -7130,13 +7363,25 @@ impl ApptSession {
         if action == "note" {
             return self.leave_word(cal, args, &list, now).await;
         }
+        if action == "cancel" && list.is_empty() && !self.book.book().slots.is_empty() {
+            return self.take_back(cal, &json!({}), dropped, talk).await;
+        }
         let (prior, sure) = match self.whose(args, &action, &list, now, talk) {
             Ok((i, sure)) => (&list[i], sure),
+            Err(answer) if action == "cancel" && answer["error"] == "set_in_this_call" => {
+                let day = args.get("date").and_then(Value::as_str).unwrap_or("");
+                let start = self.book.book().slots.iter().find(|s| !day.is_empty() && s.appt.start.starts_with(day)).map(|s| s.appt.start.clone());
+                return self.take_back(cal, &json!({ "start": start }), dropped, talk).await;
+            }
             Err(answer) => return answer,
         };
+        let theirs: Vec<NaiveDateTime> = list.iter().filter_map(|p| parse_local(&p.appt.start)).collect();
         let yes = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
         match action.as_str() {
-            "cancel" => self.cancel_prior(cal, prior, yes, sure, dropped, talk).await,
+            "cancel" => {
+                let said = self.book.settled_in_words(talk, || self.book.words_cancel(&prior.appt.start, &theirs)).await;
+                self.cancel_prior(cal, prior, said, yes, sure, dropped, talk).await
+            }
             "reschedule" => self.move_prior(cal, prior, args, yes, sure, &number, now, seq, dropped, talk).await,
             "keep" => self.keep_prior(cal, prior, false, talk).await,
             _ => self.tell_prior(prior, talk),
@@ -7295,8 +7540,11 @@ impl ApptSession {
     /// it that waits. The owner is told and can restore it. `sure`: that it is
     /// this one is clear, so a yes to a question of the AI's own counts. Asked
     /// often enough without a clear yes, it stands and is the owner's to clear up.
-    async fn cancel_prior(&self, cal: &CallCalendar, prior: &Prior, yes: bool, sure: bool, dropped: &AtomicBool, talk: &Talk) -> Value {
-        let agreed = yes && self.book.agreed_to_cancel(prior, sure, talk).await;
+    /// `said`: the call shows that they were asked and said yes
+    /// ([`CallAppointments::words_cancel`]), whatever the model makes of it (`yes`).
+    #[allow(clippy::too_many_arguments)]
+    async fn cancel_prior(&self, cal: &CallCalendar, prior: &Prior, said: bool, yes: bool, sure: bool, dropped: &AtomicBool, talk: &Talk) -> Value {
+        let agreed = said || (yes && self.book.agreed_to_cancel(prior, sure, talk).await);
         let gone = dropped.load(Ordering::SeqCst);
         if !agreed || gone {
             let let_be = self.book.book().changes.cancel_let_be(&prior.task.id);
@@ -7307,10 +7555,10 @@ impl ApptSession {
             }
             if let_be {
                 let tell = self.about(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE, prior, talk);
-                return self.change_answer(json!({ "status": "not_done" }), &prior.appt.start, tell, talk);
+                return self.change_answer(json!({ "status": "not_done", "cancelled": false }), &prior.appt.start, tell, talk);
             }
             let ask = self.about(&EN_APPOINTMENTS_CAL_CHANGE_ASK_CANCEL, prior, talk);
-            return self.change_answer(json!({ "status": "confirm_first" }), &prior.appt.start, ask, talk);
+            return self.change_answer(json!({ "status": "confirm_first", "cancelled": false }), &prior.appt.start, ask, talk);
         }
         match self.take_off(cal, prior, false).await {
             Ok(()) => self.cancelled_answer(&prior.appt.start, talk),
@@ -7425,9 +7673,18 @@ impl ApptSession {
                 None => self.keep_prior(cal, prior, true, talk).await,
             };
         }
+        let turns: Vec<String> = self.book.book().words.iter().map(|t| t.said.clone()).collect();
+        let little_later = start > old.start && start - old.start <= Span::minutes(LATE_MINUTES);
+        if little_later && crate::agreed::only_late(&turns.iter().map(String::as_str).collect::<Vec<_>>(), start) {
+            info!("appointment task_id={id} stays at its time: its caller only said that they will be late");
+            let tell = self.about(&EN_APPOINTMENTS_CAL_CHANGE_TELL_LATE, prior, talk);
+            return self.change_answer(json!({ "status": "unchanged", "moved": false }), &prior.appt.start, tell, talk);
+        }
         let gone = dropped.load(Ordering::SeqCst);
+        let in_words = self.book.settled_in_words(talk, || self.book.words_agree(&to)).await;
+        let yes = yes || in_words;
         let asked = self.book.answered(&to, talk);
-        let mut answered = (sure && asked) || self.book.book().changes.answered(id, Some(&to), talk);
+        let mut answered = in_words || (sure && asked) || self.book.book().changes.answered(id, Some(&to), talk);
         if yes && answered {
             answered = self.book.agreed(&to, talk).await;
         }
@@ -7598,7 +7855,7 @@ impl ApptSession {
         } else {
             EN_APPOINTMENTS_CAL_TELL_CHANGE.fill(&[("earlier", &say_stamp(&prior.appt.start, lang)), ("said", &said)])
         };
-        let mut answer = json!({ "status": "pending_owner_confirmation", "unchanged": prior.appt.start });
+        let mut answer = json!({ "status": "pending_owner_confirmation", "moved": false, "unchanged": prior.appt.start });
         if held {
             answer["held"] = json!(true);
         }
@@ -7653,6 +7910,17 @@ impl ApptSession {
         }
         json!({ "status": "noted", "tell_caller": EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED.get() })
     }
+}
+
+/// A call's transcript (`對方：` and `接聽：` lines) as question and answer.
+fn lines_of_call(text: &str) -> Vec<Line> {
+    let runs = crate::gemini_live::dialogue_runs(text.trim());
+    runs.into_iter().map(|r| Line { caller: r.caller, text: r.line.split_once('：').map(|(_, t)| t.to_string()).unwrap_or_default() }).collect()
+}
+
+/// The caller said yes to it, and it is not booked only because the phone did not answer.
+fn waits_for_phone(a: &Appointment) -> bool {
+    a.status == PENDING && !a.time_unconfirmed && matches!(a.auto_error.as_str(), "offline" | "timeout" | "locked")
 }
 
 /// What [`ApptSession::tell_owner_now`] said: the call's tag, title and text.
@@ -7818,33 +8086,130 @@ impl Owner<'_> {
     pub async fn text_changes(&self, http: &Client, book: &CallAppointments) {
         let done: Vec<String> = book.book().changes.done.iter().map(|d| d.task.clone()).collect();
         for id in done {
-            let Some(task) = self.store.get(&id).await else {
+            self.text_change(http, &id).await;
+        }
+    }
+
+    async fn text_change(&self, http: &Client, id: &str) {
+        let Some(task) = self.store.get(id).await else {
+            return;
+        };
+        let Some(region) = task.appointment.as_ref().map(|a| caller_region(self.rt, a, &task.serial)) else {
+            return;
+        };
+        if let Some(code) = auto_blocked(&task.caller_id, region.as_deref()).filter(|_| self.rt.appointment_sms) {
+            if let Ok((_claim, task, appt)) = self.take(id).await {
+                let (word, other) = next_word(&appt);
+                let p = texts();
+                let title = if word == Word::Cancelled { &p.ap_cancelled } else { &p.ap_confirmed };
+                self.not_texted_by_itself(http, &task, appt, (word, other), code, title).await;
+            }
+            return;
+        }
+        if !reply_options(self.rt, &task.caller_id, region.as_deref()).sms {
+            return;
+        }
+        match self.notify(id, Reply::Sms).await {
+            Ok(Ok(change)) if change.task.appointment.as_ref().is_some_and(|a| a.sms != "sent") => {
+                let (title, body) = change.text.split_once('\n').unwrap_or((change.text.as_str(), ""));
+                tell_owner(http, self.rt, &change.task, title, body).await;
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(why)) => info!("appointment change not texted task_id={id}: {}", why.code()),
+            Err(e) => warn!("appointment change not texted task_id={id}: {e:#}"),
+        }
+    }
+
+    /// Note, or with an empty `what` forget, what is still to be done
+    /// ([`Appointment::left_to_do`]).
+    async fn leave_to_do(&self, task_id: &str, what: &str) -> bool {
+        let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
+            return false;
+        };
+        appt.left_to_do = what.to_string();
+        match self.save(&task, &appt, None).await {
+            Ok(_) => true,
+            Err(e) => {
+                warn!("appointment: what is left to do not kept task_id={task_id}: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// What callers agreed to before they hung up while the phone was gone is done
+    /// once that is back; they are told by day. Whatever the owner did with the
+    /// appointment meanwhile stands: that ends it.
+    pub async fn finish_left(&self, http: &Client, now: NaiveDateTime) {
+        let Some(control) = self.control else {
+            return;
+        };
+        for task in self.store.list(0).await {
+            let left = task.appointment.as_ref().filter(|a| a.moved_to.is_empty()).map(|a| a.left_to_do.clone()).unwrap_or_default();
+            if left.is_empty() || (left != LEFT_TEXT && !control.is_connected(&task.serial).await) {
                 continue;
-            };
-            let Some(region) = task.appointment.as_ref().map(|a| caller_region(self.rt, a, &task.serial)) else {
+            }
+            if left != LEFT_TEXT && !self.do_left(http, &task.id, &left).await {
                 continue;
-            };
-            if let Some(code) = auto_blocked(&task.caller_id, region.as_deref()).filter(|_| self.rt.appointment_sms) {
-                if let Ok((_claim, task, appt)) = self.take(&id).await {
-                    let (word, other) = next_word(&appt);
-                    let p = texts();
-                    let title = if word == Word::Cancelled { &p.ap_cancelled } else { &p.ap_confirmed };
-                    self.not_texted_by_itself(http, &task, appt, (word, other), code, title).await;
+            }
+            if !booking::at_night(now) && self.leave_to_do(&task.id, "").await {
+                self.text_change(http, &task.id).await;
+            }
+        }
+    }
+
+    /// Done, and its caller to be told ([`LEFT_TEXT`]). False: not done, now or at all.
+    async fn do_left(&self, http: &Client, id: &str, left: &str) -> bool {
+        let done = if left == LEFT_CANCEL { self.cancel(id, "caller", Some(Reply::None)).await } else { self.book_left(id).await };
+        let change = match done {
+            Ok(Ok(change)) => change,
+            Ok(Err(Refusal::Offline)) => return false,
+            Ok(Err(why)) => {
+                info!("appointment left to the owner after all task_id={id}: {}", why.code());
+                self.leave_to_do(id, "").await;
+                return false;
+            }
+            Err(e) => {
+                warn!("appointment not finished yet task_id={id}: {e:#}");
+                return false;
+            }
+        };
+        info!("appointment finished for its caller once the phone was back task_id={id}: {left}");
+        follow_card(http, self.rt, &change.task, &change.text, Decision::Settled);
+        let appt = change.task.appointment.clone().unwrap_or_default();
+        let title = match left {
+            LEFT_CANCEL => OWNER_CALLER_CANCELLED.for_owner(),
+            _ if !appt.change_from.is_empty() => OWNER_CALLER_MOVED.for_owner(),
+            _ => texts().ap_booked.to_string(),
+        };
+        if left == LEFT_CANCEL {
+            // A new time for it that waits is not wanted either.
+            let tag = desk_tag(&change.task, &appt);
+            for t in self.store.list(0).await.iter().filter(|t| t.appointment.as_ref().is_some_and(|a| a.status == PENDING && a.replaces == tag)) {
+                if let Ok(Err(why)) = self.cancel(&t.id, "caller", Some(Reply::None)).await {
+                    info!("appointment change not called off task_id={}: {}", t.id, why.code());
                 }
-                continue;
             }
-            if !reply_options(self.rt, &task.caller_id, region.as_deref()).sms {
-                continue;
-            }
-            match self.notify(&id, Reply::Sms).await {
-                Ok(Ok(change)) if change.task.appointment.as_ref().is_some_and(|a| a.sms != "sent") => {
-                    let (title, body) = change.text.split_once('\n').unwrap_or((change.text.as_str(), ""));
-                    tell_owner(http, self.rt, &change.task, title, body).await;
-                }
-                Ok(Ok(_)) => {}
-                Ok(Err(why)) => info!("appointment change not texted task_id={id}: {}", why.code()),
-                Err(e) => warn!("appointment change not texted task_id={id}: {e:#}"),
-            }
+        }
+        tell_owner(http, self.rt, &change.task, &title, &appt.headline(locale::notify_lang())).await;
+        self.leave_to_do(id, LEFT_TEXT).await
+    }
+
+    async fn book_left(&self, id: &str) -> Result<Done> {
+        let (_claim, task, appt) = match self.take(id).await {
+            Ok(taken) => taken,
+            Err(why) => return Ok(Err(why)),
+        };
+        if appt.status != PENDING {
+            return Ok(Err(Refusal::AlreadyDecided));
+        }
+        let off = crate::closures::spans(&crate::closures::path(self.store.root()), local_now().date());
+        if appt.here_span().is_some_and(|s| off.iter().any(|o| o.overlaps(&s))) {
+            return Ok(Err(Refusal::Conflict));
+        }
+        match self.reach(&task, &appt).await {
+            reach @ Reach::Ready(_, Capability::ReadWrite) => self.accept(&task, reach, Some(Reply::None), false).await,
+            Reach::Offline => Ok(Err(Refusal::Offline)),
+            _ => Ok(Err(Refusal::ReadOnly)),
         }
     }
 }
@@ -12280,6 +12645,7 @@ impl<'a> Owner<'a> {
         appt.write_error = if placed { String::new() } else { why.to_string() };
         appt.held_busy = false;
         appt.cancel_asked = false;
+        appt.left_to_do.clear();
         appt.replaces.clear();
         appt.remind_at.clear();
         appt.hold_until = match reach {
@@ -12366,6 +12732,7 @@ impl<'a> Owner<'a> {
         appt.held_busy = false;
         appt.owner_changed = false;
         appt.cancel_asked = false;
+        appt.left_to_do.clear();
         appt.hold_until.clear();
         appt.remind_at.clear();
         self.store.push_event(&task.id, if by.is_empty() { "appointment_declined" } else { "appointment_cancelled" }).await?;
@@ -12508,6 +12875,7 @@ impl<'a> Owner<'a> {
         appt.was.clear();
         appt.owner_changed = false;
         (appt.off_day, appt.tell_later) = (false, false);
+        appt.left_to_do.clear();
         match reach {
             Reach::Off => {}
             _ if waits => keep_until(&mut appt, booking::hold_until(now, self.rt.appointment_hold_minutes, here.start), now),
@@ -12608,6 +12976,7 @@ impl<'a> Owner<'a> {
         let placed = on_phone(&appt.event_id);
         set_span(&mut appt, to);
         appt.owner_changed = false;
+        appt.left_to_do.clear();
         appt.write_error = if placed { String::new() } else { why.to_string() };
         appt.hold_until = if placed || matches!(reach, Reach::Off) { String::new() } else { stamp(to.start) };
         let by_caller = for_caller.is_some();
@@ -12731,7 +13100,8 @@ impl<'a> Owner<'a> {
         let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
             return;
         };
-        if !self.rt.appointment_sms || !booked_now(&appt) || appt.notice.is_some() {
+        // One its caller has taken back is not said to be booked.
+        if !self.rt.appointment_sms || !booked_now(&appt) || appt.notice.is_some() || !appt.left_to_do.is_empty() {
             return;
         }
         let region = caller_region(self.rt, &appt, &task.serial);
@@ -18189,6 +18559,7 @@ pub(crate) mod calendar_calls {
     #[cfg(not(windows))]
     mod dates;
     mod everyday;
+    mod hangup;
     mod loose_ends;
 
     pub(crate) const PHONE: &str = "pixel-cal";
@@ -19121,7 +19492,7 @@ pub(crate) mod calendar_calls {
                     assert!(text.contains("never why a time is not possible") && text.contains("unless an answer says \"booked\""), "{text}");
                     assert!(text.contains("check_availability") && text.contains("propose_appointment"), "{text}");
                     assert!(!text.contains('{') && !text.contains("cannot see"), "{text}");
-                    assert!(text.contains("Never ask them to wait; say you are looking only while calling a function"), "{text}");
+                    assert!(text.contains("Never ask them to wait: call the function first, then speak"), "{text}");
                 }
             }
         }
@@ -21741,9 +22112,9 @@ pub(crate) mod calendar_calls {
             let f = s.declarations(true, true)[0]["functionDeclarations"][2].clone();
             assert_eq!((f["name"].as_str(), f["behavior"].as_str()), (Some(MANAGE), Some("BLOCKING")));
             assert!(s.declarations(true, false)[0]["functionDeclarations"][2].get("behavior").is_none());
-            // A short word while it really looks is fine; making them wait, or saying so without the call, is not.
+            // It looks first and speaks then: with leave to say that it is looking it said so all the time.
             let what = f["description"].as_str().unwrap();
-            assert!(what.contains("one short phrase at most, never without the call") && what.contains("never ask them to wait"), "{what}");
+            assert!(what.contains("Call it before you speak, then go straight to the result"), "{what}");
             // The rules say never to bring one up, and nothing says that there is one.
             for lang in locale::ALL {
                 let mut s = w.call_again("direct").await;
@@ -22240,7 +22611,7 @@ pub(crate) mod calendar_calls {
             // This call's is not one of the earlier ones, and the other way round.
             w.had("direct", &on(4, 10), "Alex").await;
             let v = manage(&s, "cancel", json!({ "date": day(&on(2, 11)), "time": hour(&on(2, 11)) })).await;
-            assert_eq!(v["error"], "set_in_this_call", "never said to be cancelled: {v}");
+            assert_eq!(v["error"], "confirm_first", "the same as with the other function, and never said to be cancelled: {v}");
             assert_eq!(w.events().len(), 2);
             shift(&s, &on(4, 10), &on(4, 13)).await;
             assert_eq!(s.book.outcomes().len(), 1, "a move is no appointment of the call");
@@ -23234,7 +23605,7 @@ pub(crate) mod calendar_calls {
             println!("longest mid-call note: {longest}");
             assert!(longest <= PROMPT_NOTE_MAX_CHARS, "{longest}");
             for text in [s.change_rule(), s.declarations(true, true).to_string()] {
-                assert!(text.contains("before you ask or repeat anything back") && text.contains("no word of a system, a search or records") || text.contains("No word of a system, a search or records"), "{text}");
+                assert!(text.contains("before you ask or repeat anything back") && !text.contains("a system, a search"), "{text}");
             }
         }
 

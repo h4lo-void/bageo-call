@@ -7070,6 +7070,9 @@ pub async fn run_session(
     // The call's record waits for this session when the caller hangs up right
     // after speaking ([`crate::caller_tail`]).
     let words_tail = transcript_out.as_ref().map(crate::caller_tail::of);
+    if let (Some(a), Some(text)) = (appt.as_ref().filter(|a| a.looks_at_calendar()), &transcript_out) {
+        a.book.follow(text.clone());
+    }
     let words_tail_open = words_tail.as_ref().map(|t| t.open());
     let mut last_activity_at = session_start;
     let mut caller_had_voice = false;

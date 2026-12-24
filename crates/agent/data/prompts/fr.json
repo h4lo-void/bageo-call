@@ -3,8 +3,10 @@
   "lang": "fr",
   "locked": ["short_text_hold", "short_text_not_human", "errands_client", "short_text_hold_cal"],
   "texts": {
-    "shop_hello": "{shop}, bonjour, je vous écoute.",
+    "shop_hello": "{shop}, bonjour.",
     "shop_hello_plain": "Bonjour, je vous écoute.",
+    "shop_hello_assistant": "{shop}, bonjour. Je suis l'assistant IA, que puis-je faire pour vous ?",
+    "shop_hello_assistant_plain": "Bonjour, je suis l'assistant IA du magasin. Que puis-je faire pour vous ?",
     "short_text_language": "Parle un français courant, celui du téléphone.",
     "short_text_hold": "Argent, virements, contrats, mots de passe, codes, données personnelles, rendez-vous, date ou y aller : n'accepte rien, esquive avec légèreté.",
     "short_text_hold_cal": "Argent, virements, contrats, mots de passe, codes, données personnelles ou y aller : n'accepte rien, esquive avec légèreté. Rendez-vous et date : uniquement selon la réponse de la réservation.",
