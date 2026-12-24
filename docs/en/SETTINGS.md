@@ -77,6 +77,7 @@ A few things the AI needs before it starts answering for you.
 | Reply in the caller's language | On | The first clear sentence in another language switches it. The reply already being spoken stays in the original language; the next one switches. After that, it takes two sentences in a row. A quick "hello", or words that are not clear, does not switch. |
 | Background sound | Off | Adds a little room sound behind the AI's voice (Office, Home, Street, Hospital, and others). The volume can be Quiet, Medium, or Loud, and there is a preview beside it. |
 | Your own sounds | — | You can upload your own MP3, WAV, or FLAC, from 10 seconds to 10 minutes, within 20 MB, at most 10. Backups do not include these sounds. |
+| Shop mode (standalone phone app) | Off | The AI answers like shop staff and treats callers as customers; you can give a *Shop name*. Calls, texts and call-backs never give your name. Scam protection and stalling of sales calls are off while it is on; the *Stall list* still talks. Not applied with your own prompt. |
 
 ### Forward to your phone
 
@@ -147,6 +148,7 @@ You are notified when a call comes in, and a summary is sent after it ends.
 | Send notifications | Off: no channel receives a message. |
 | Channels | Press Add channel, pick a service, fill in the details, and press Send test to confirm. How to fill in each service is in [Notifications](NOTIFICATIONS.md). |
 | Address in notifications | Links in notices use this address. When you open them from outside home, enter an address that can be reached from there. Empty = automatic. |
+| All phone notifications (standalone phone app) | On by default. Off: no other notification appears on the phone, AI questions included; important callers and urgent calls still ring, and your notification channels (such as Telegram) are unchanged. |
 
 A Telegram, Discord, Slack, or Matrix channel can turn on **Take commands from this chat**. See [Chat commands](CHAT_COMMANDS.md).
 
@@ -158,9 +160,27 @@ After each call the AI writes a short summary. There is normally nothing else to
 |---|---|
 | Summary service | Uses your Gemini key by default. To use another service, choose Another service, then fill in the API address, the model, and the API key. Any service that speaks the OpenAI format works, for example `https://api.openai.com/v1`. |
 | Suggest calendar events | When a date was agreed on the call (a delivery, an appointment), the summary includes an Add to calendar link. |
-| Appointments | **Off** or **Ask me first**. With Ask me first, when the caller wants to set a time the AI does not agree on the spot. It says it will confirm and get back to them. You then press Accept or Decline under To do on the Calls page, or in the notice. |
+| Appointments | **Off** or **Ask me first**. With Ask me first, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*, which can also *Check phone calendar* (see below). |
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
+
+**Standalone phone app: check the phone calendar.** Under *Settings → Appointments & calendar*, set *Booking calls* to *Check phone calendar* and allow calendar access.
+
+| Setting | What it does |
+|---|---|
+| When free | **Hold until I accept** (default), **Book right away**, or **Book contacts right away** (contacts and whitelisted numbers are booked, others are held). |
+| Days, Hours, Second time range | Default Monday to Friday, 09:00–15:00. |
+| Length, Gap between | Default 1 hour and no gap. Length 5 minutes to 8 hours, gap up to 2 hours. |
+| Earliest notice, Book up to | With the first off, at least 30 minutes ahead. The second defaults to 30 days, 1 to 180. |
+| Hold for | Default 48 hours, 30 minutes to 7 days, at most until the time itself. |
+| Remind me before | Off by default. Adds a reminder to the calendar event. |
+| Add bookings to, Check these | With none picked, the primary calendar. Shown calendars are checked by default, and the one written to always is. Of other events only busy or free is used. |
+| Callers can cancel or change | Off by default. Needs a clear yes from the caller; anything uncertain is left to you. |
+| What to ask | Name, Phone, Party size, What it's for, Please note, or your own. Nothing by default. |
+| How to tell the caller | Automatic (by number), Text, AI phone call, or Don't tell them. |
+| Text callers a reminder, How long before | Off by default; may cost money. Default 24 hours before (1 hour to 7 days); one that would fall between 9 pm and 8 am goes at 8 pm the evening before. |
+
+To stop using bookings, turn off *Bookings* under *Settings → Permissions & advanced*: the *Bookings* tab is hidden and the AI takes no appointments.
 
 ## Backup & restore
 
@@ -234,7 +254,7 @@ A chat has to have commands turned on in a channel under Notifications first. Se
 
 | Setting | What it does |
 |---|---|
-| Days to keep records | 15 by default, from 1 to 365. Calls and recordings, texts, and AI errands are deleted automatically once they are older than that. To do items are deleted on the same count, except two kinds, which stay: an appointment not yet confirmed, and one whose time plus this many days has not passed. |
+| Days to keep records | 15 by default, from 1 to 365. Calls and recordings, texts, and AI errands are deleted automatically once they are older than that. To do items are deleted on the same count; one with an appointment goes only when both its time and its last change are older than that, confirmed or not. When you delete call records yourself, appointments to come and ones waiting for you stay, without what was said on the call. |
 | Network name | Devices on the same network can open the console at `http://name.local`. The default is `bageo`. Only letters, numbers, and a hyphen (-) are allowed. Empty = off. |
 | Console password | Required to open the console. The same browser does not ask again for 30 days. It can be changed here. It cannot be removed. |
 | Log out on this device, Log out everywhere | Changing the password logs out every device. |

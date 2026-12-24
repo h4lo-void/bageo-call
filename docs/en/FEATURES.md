@@ -12,6 +12,7 @@ What Bageo can do now. To install it first, go back to the [README](../../README
 - **It says only what you wrote down.** *Notes the AI may answer from* and *Status note*, under *Settings → About you*. Anything not written there, the AI must not make up.
 - **Background sound.** Under *How it answers* you can put a sound behind the AI's voice. There are 12, at three volumes: *Home*, *Office*, *Street*, *Hospital*, *Ambulance passing*, *Typhoon*, *Thunderstorm*, *Construction site*, *Metro / subway*, *Night market*, *Firecrackers / festival* and *Driving*. You can also *Upload a sound*.
 - **Blacklist and hidden numbers.** The blacklist is managed under *Contacts*. A call can be hung up while it is still ringing, or the blocked-call announcement can play and then the call hangs up. Either way it is not handed to the AI. Your own line plays only after it has been made. If you wrote nothing, it could not be made, or there is no key, the built-in line plays. A `*` at the end blocks numbers with the same start, for example `0800*` (the leading 0 does not count; at least 3 digits). With *Answer hidden numbers* off, the same line plays and the call hangs up.
+- **Shop mode.** Standalone phone app only, under *Settings → How it talks*; off by default. The AI answers like shop staff and treats callers as customers; you can give a shop name. Calls, texts and call-backs never give your name (texts use the shop name, or no name if none is set). Scam protection and stalling of sales calls are off while it is on; numbers on the *Stall list* are still kept talking. It is not applied while you use your own prompt.
 
 ## Voices
 
@@ -73,11 +74,21 @@ A chat can ask it to call too. See [Chat commands](CHAT_COMMANDS.md).
 
 ## Appointments
 
-*Appointments* under *Settings → Summary & calendar* is off by default. After you change it to *Ask me first*, if the caller wants to set a time, the AI does not agree on the spot. It says it will reply after checking.
+*Appointments* under *Settings → Summary & calendar* is off by default. After you change it to *Ask me first*, if the caller wants to set a time, the AI takes it down without agreeing and you decide. In the standalone phone app, *Booking calls* under *Settings → Appointments & calendar* offers *Take a note and ask me* or *Check phone calendar*.
 
-When the call ends, the item appears under *To do* on the *Calls* page. Press *Accept* or *Decline*, then choose how to tell them: *Text*, *AI call-back*, or *Don't tell them*. The text goes out from the phone that took the call.
+**Check phone calendar** is only in the standalone phone app, off by default, and needs calendar access. During the call the AI checks whether a time works and offers other times if not, without saying what you are doing. *When free* has three choices:
 
-After you accept, you can *Add to calendar*. The first time it asks *Which calendar should it go in?*: *Add to Google Calendar*, *Add to Outlook.com*, *Add to Microsoft 365*, *Add to Apple Calendar*, *Add to Yahoo Calendar*, or *Download .ics*. The choice is remembered. Later, press *Change* to pick another. Bageo does not need your calendar account.
+- **Hold until I accept** (default): the time is held for the caller and written into your calendar only when you press *Accept*.
+- **Book right away**: written into your calendar during the call, and you are told.
+- **Book contacts right away**: contacts and whitelisted numbers are booked; everyone else is held.
+
+If the phone calendar cannot be read, the AI takes a note and asks you; if it can only be read, not written, every time waits for your yes. Days, hours, length, gap, earliest notice and how far ahead can all be changed (default: Monday to Friday 09:00–15:00, 1 hour, within 30 days). An unanswered hold lasts 48 hours (at most until the time itself), and the caller is not told automatically when it ends.
+
+**Cancelling and changing.** With *Callers can cancel or change* on (off by default), a caller whose number is shown and who has an appointment to come can do this. It is done only when they clearly say yes, also after the call if they hang up right after; anything uncertain is left to you.
+
+**After the call.** Under *To do* on the *Calls* page, or on the *Bookings* tab of the standalone phone app, press *Accept* or *Decline*, then choose how to tell them: a text, an AI call-back, or nothing. The text goes out from the phone that took the call. The *Bookings* tab also cancels, moves and restores, and sets *Time off* (no new bookings on those days, optionally cancelling and telling callers). *Text callers a reminder* has to be turned on; it is sent from your number and may cost money.
+
+For an appointment that is not in the phone's calendar, after you accept you can *Add to calendar*. The first time it asks *Which calendar should it go in?*: *Add to Google Calendar*, *Add to Outlook.com*, *Add to Microsoft 365*, *Add to Apple Calendar*, *Add to Yahoo Calendar*, or *Download .ics*. The choice is remembered. Later, press *Change* to pick another. Bageo does not need your calendar account.
 
 ## Contacts
 

@@ -20,6 +20,7 @@ Thirty-two services are supported, from Telegram, LINE, Teams, and Signal to WeC
 - Each channel can have a name (for example "Family group"). To pause one, turn off Enabled. You do not have to delete it.
 - After a URL or a token is saved, the console shows only a hint, not the full value. Leave the field empty while editing and the old value stays. Changing only the URL does not send the old token to the new URL; type it again.
 - Turn off Send notifications at the top and call-related notices stop. The channels are not deleted.
+- *All phone notifications* in the standalone phone app covers only notifications on the phone; these channels are unchanged (see [Settings](SETTINGS.md#notifications)).
 - A message sent through the API ([Send your own message](#send-your-own-message)), such as a forwarded text, is not affected by Send notifications.
 - Messages are written in Language of notifications and summaries. That is separate from the language the AI speaks to callers.
 - A message that is too long is cut to that service's limit.
@@ -63,6 +64,7 @@ Transcript / recording: http://192.168.1.20:8787/calls/#call=…
 | AI errand call | An AI errand you gave it has ended, or could not start. | `ai_errand` |
 | New phone: test the call audio, Call audio test result, Call audio problem | A new phone needs a test call, the result of that test, or the audio later got worse. See [First use on a new phone](PHONE.md#first-use-on-a-new-phone-test-the-call-audio). | `audio_fit` |
 | Appointment to confirm | The caller set a time with the AI. See [Appointments](#appointments). | `appointment_pending` |
+| Booked | The AI booked a time during the call (standalone phone app). Later changes to an appointment, or a reminder text that did not go out, use this `event` too. | `appointment_booked` |
 | Call Forwarded to Your Phone | Someone who can be forwarded called, and Transfer is Don't answer: send to your phone. | `whitelist_direct_transfer` |
 | Urgent Call Alert | Someone who can be forwarded called, the AI answered first, and the caller said it was urgent. | `whitelist_urgent_transfer` |
 | Voicemail | A voicemail was saved. | `voicemail` |
@@ -90,7 +92,7 @@ Whichever side answers first counts. If there is no chat to send it to, and you 
 
 ## Appointments
 
-With Appointments on ([Settings](SETTINGS.md#summary--calendar)), a call where the other person set a time with the AI gets an extra line under the summary. Every channel receives it:
+With Appointments on ([Settings](SETTINGS.md#summary--calendar)), a call where the other person set a time with the AI that waits for your decision gets an extra line under the summary. Every channel receives it:
 
 ```text
 Appointment to confirm: Sat, Nov 14, 3:00 PM–4:00 PM house viewing — confirm in the web console: http://192.168.1.20:8787/calls/#call=…
@@ -104,7 +106,7 @@ Appointment to confirm: Sat, Nov 14, 3:00 PM–4:00 PM house viewing — confirm
 
 - When no address is open to other devices, this line says "confirm in the web console" instead.
 - With no notification channel set at all, nothing is pushed. The appointment still waits for you on the web.
-- Channels other than Telegram attach two one-tap links or buttons, Accept and Decline. Those links work for 7 days. After that, decide on the web.
+- Channels other than Telegram attach two one-tap links or buttons, Accept and Decline. An appointment already booked on the call carries only *Cancel booking*. Those links work for 7 days. After that, decide on the web.
 
 **Decide in one tap on Telegram.** When a Telegram bot is set with the environment variables `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` ([Set them with environment variables](#set-them-with-environment-variables)), an appointment waiting for you also arrives as a card with buttons:
 
@@ -127,11 +129,11 @@ The Text to caller line follows this number's appointment reply. It may instead 
 - `Text to caller: can't text this number, so call them back yourself`
 - `Reply: the AI calls them back once you tap Accept or Decline`
 
-The card uses the default reply. To use another, decide on the web. After you tap, the bot replies with the result, for example "Appointment accepted", "Appointment declined", or "Text sent to 555-0100". When the text did not go out, it says why (for example "the phone is not connected"), and that appointment on the web shows Send the text again.
+The card uses the default reply. To use another, decide on the web. After you tap, the bot replies with the result, for example "Appointment accepted", "Appointment declined", or "Text sent to 555-0100". When the text did not go out, it says why (for example "the phone is not connected"), and that appointment on the web shows Send the text again. A short appointment text (one message long) that did not go out because the phone had no signal is tried again by day until it goes.
 
 **Only the first decision counts**, whether you make it on the web, on the card, or through the [API](API.md#appointments-and-tasks). Deciding again gets "This appointment has already been handled".
 
-**Add it to a calendar.** The links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not connect to any calendar account, and it does not write the event itself.
+**Add it to a calendar.** For an appointment that is not in the phone's calendar, the links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not need your calendar account. When the standalone phone app checks the phone calendar and may write to it, *Accept* writes the event there.
 
 **AI call-back.** The call-back that tells them the result uses the language they spoke on that call. If that is not clear, it keeps the language of the call. Cantonese still follows your setting. It waits until they pick up and speak, says who is calling, says your answer once, then says goodbye. If it cannot be placed, you are notified too.
 
@@ -616,6 +618,7 @@ A message with a link or buttons also includes `link` and `actions`.
 | `ai_errand` | An AI errand ended, or could not start | `number`, `device`, `time`, `summary` |
 | `audio_fit` | The phone's call audio needs a test, has a result, or got worse | `device`, `time`, `audio_fit` (`untested`, `ok`, `adjusted`, `problem`, or `unsupported`) |
 | `appointment_pending` | The caller set a time with the AI, and it is waiting for you | `task_id`, `caller_id`, `confirm_url`, `ignore_url` |
+| `appointment_booked` | A time booked during the call, or a later change to a booked appointment | Appointment card: `task_id`, `caller_id`, `cancel_url`; later text messages: `{}` |
 | `whitelist_direct_transfer` | The phone does not answer; the carrier forwards the call to your phone | `{}` |
 | `whitelist_urgent_transfer` | The caller said it was urgent, and you were alerted at once | `{}` |
 | `voicemail` | A voicemail was saved | `caller_id`, `device`, `time`, `seconds` |

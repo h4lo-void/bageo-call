@@ -79,6 +79,12 @@ Before the `*`, apart from a leading 0, there must be at least 3 digits, for exa
 | The phone app is too old | Update the module on that phone. See [Phone setup](PHONE.md). |
 | The phone has no signal, is in airplane mode, or the carrier did not accept it | Sort that out on the phone, then press *Send the text again*. |
 | A landline, a toll-free number or a hidden number has no *Text* | Those numbers cannot receive a text. You can have the AI call back instead, or choose not to tell them. See [Summary & calendar](SETTINGS.md#summary--calendar). |
+| The console's *Appointments* has no *Check phone calendar* | Only the standalone phone app has it, under *Settings → Appointments & calendar* on the phone. |
+| *Allow calendar access to check times* | Press *Allow*. |
+| *Read only: bookings are not added* | Allow writing to the calendar, or pick a writable one under *Add bookings to*. Until then every time waits for your yes. |
+| *No calendar to check. Show one in your calendar app* | Show a calendar in the phone's calendar app. |
+| *This time is taken. Press again to book anyway.* | Press again if you want it anyway. |
+| You have appointments after upgrading and want to go back to 2.7.6 or older | Restore the backup you made before upgrading; do not just install the older app. If you switch back and then change a to-do, the new data on appointments is lost. |
 
 If texts wait for unlock because Bageo could not find where the phone receives them: there is no place to attach, so they are not forwarded while locked. They go out from the inbox after unlock.
 
