@@ -196,17 +196,22 @@ How to switch to Normal phone is in [Phone](PHONE.md).
 
 Nothing counts until you accept. Only the first decision counts.
 
-Fields you will see often on an appointment: `start`, `end` (local time), `title`, `caller_name`, `status` (`pending`, `confirmed`, `declined`), `reply` (`sms`, `call`, `none`), `sms`, `call`, `call_lang`, `tag`.
+Fields you will see often on an appointment: `start`, `end` (local time), `title`, `caller_name`, `status` (`pending`, `booked`, `confirmed`, `declined`; `booked` was set during the call), `reply` (`sms`, `call`, `none`), `sms`, `call`, `call_lang`, `tag`.
 
 `sms`: `sent`, or why it was not sent (`offline`, `old_app`, `timeout`, `no_number`, and others). `call`: `queued`, `dialing`, `answered`, `no_answer`, or why it was not placed (`no_phone`, `not_callable`, and others).
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/calls/api/tasks` | `{ok, tasks}`, newest first. Each may include `calendar_links`, `reply` (whether this caller can take a text or a call-back), and `contact_name`. |
-| POST | `/calls/api/tasks/{id}/confirm` | **Accept**. Body empty, `{}`, or `{"reply":"sms"\|"call"\|"none"}`. Returns `{ok, task, message}`. |
+| POST | `/calls/api/tasks/{id}/confirm` | **Accept**. Body empty, `{}`, or `{"reply":"sms"\|"call"\|"none", "force":true}` (`force`: book although the time is taken). Returns `{ok, task, message}`; when the calendar step cannot be done, `{ok:false, code, message}`. |
 | POST | `/calls/api/tasks/{id}/ignore` | **Decline**. The body and the response match Accept. |
 | GET | `/calls/api/tasks/{id}/event.ics` | Downloads the calendar file for this item. No appointment returns 404 `no_calendar`. The `?k=` in a notification can open only this file. |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body empty, `{}`, or `{"serial"}` to use another phone. Already sent, or not sendable, returns 409 `sms_not_retryable`. |
+| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`. `calendar`: `ok`, `readonly`, `off`, `offline`, `no_permission`, `no_calendar`, `error`. Each booking has `id`, `start`, `end`, `title`, `name`, `number`, `state`, and what can be done in `can`. |
+| POST | `/calls/api/appointments/{id}/{action}` | `action`: `cancel`, `restore`, `move`, `write-calendar`, `notify`. JSON body: `reply`, `force`, `start` (new time for `move`), `way` (for `notify`: `sms`, `call`, `none`). Returns `{ok, message, notice, booking}`; a change that did not happen returns `{ok:false, code, message, booking}`: `not_found` is 404, `bad_request` 400, and the rest (`conflict`, `already_decided`, `past`, `outside_rules`, `offline`, `no_permission`, `read_only`, `no_calendar`, `changed`, `gone`, `calendar_error`, `too_many`, `too_soon`) 409. |
+| GET | `/calls/api/booking/closures` | Time off: `{ok, closures:[{id, from, to, pending}]}`; `pending` counts appointments still to be cancelled. |
+| POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`, dates `YYYY-MM-DD`. `cancel:true` cancels what is booked on those days and tells the callers. Returns the list above; errors are 400 `bad_date`, `too_many`. |
+| DELETE | `/calls/api/booking/closures` | `{"id"}` ends time off; what was cancelled stays cancelled. |
 
 ## AI errands
 

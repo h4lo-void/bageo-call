@@ -52,6 +52,7 @@ flowchart LR
 | `closing.rs` | On this computer, judges whether the other person is about to hang up. |
 | `scenario.rs`, `stall_review.rs`, `scam_db.rs` | What the call is about, the second look before a stall, and the scam word list. |
 | `appointments.rs`, `tasks.rs` | Appointments, to-dos, and the text or AI call-back after you accept. |
+| `booking.rs`, `phone_calendar.rs`, `closures.rs`, `reminders.rs` | Rules for open times, reading and writing the phone calendar, time off, reminder texts. |
 | `errands.rs`, `callback.rs` | AI errands, `ask_owner`, and sending the dial and the text to the right phone. |
 | `contacts.rs` | The address book. A number matches however it is written. |
 | `summary.rs` | The summary and the translation after a call. Gemini by default. It can be changed to an OpenAI-compatible service. |
@@ -92,7 +93,7 @@ sequenceDiagram
 3. **Answered.** The media connection sends the other person's PCM. Some phones report the SIM only now. If that means the opening language has to change, the line that was prepared is dropped, and the right language is used.
 4. **The conversation.** The other person's audio goes to `gemini-4-live`. The AI's audio, mixed with the background sound, goes back to the phone. Hang-up, the blacklist and the sales review are not left to the model. Once a call is confirmed as sales or a scam, and *Keep them talking* is on, the connection is replaced with one that carries the stall prompt. On a Taiwan or Korea SIM, a call from abroad waits up to 7.5 seconds for the carrier's recorded notice. On a Hong Kong SIM, a call that shows `+852` waits up to 13 seconds, or 1.5 seconds of quiet.
 5. **Hang-up.** When the other person says goodbye, or the line is quiet after the AI said goodbye, it sends `hangup`. If the AI never speaks, the call ends at once, so the other person is not left in silence, and a notification tells you.
-6. **After.** The recording is saved as the whole call, the other person only, and the AI only. The transcript goes to the summary. An appointment the other person asked for becomes a to-do. A sales or scam call does not produce one. Lines in another language are translated in the background.
+6. **After.** The recording is saved as the whole call, the other person only, and the AI only. The transcript goes to the summary. An appointment the other person asked for becomes a to-do (one booked during the call is listed there too). A sales or scam call does not produce one. Lines in another language are translated in the background.
 
 ## An outgoing call
 
@@ -108,11 +109,11 @@ AI errands and appointment call-backs use the same outgoing path. The same numbe
 
 ## When the AI has tools
 
-On an ordinary call, the model cannot go online or read a calendar in the middle, and it should not say "let me look that up".
+On an ordinary call, the model cannot go online in the middle. Only when the standalone phone app checks the phone calendar can it ask, through a tool, whether a time works. With nothing to look up, it should not say "let me look that up".
 
 Only two kinds of call get a tool:
 
-- **Appointments** (only when it is on; Stall Mode does not get it): `propose_appointment` notes the time the other person wants. Nothing counts until you press Accept.
+- **Appointments** (only when it is on; Stall Mode does not get it): `propose_appointment` notes the time the other person wants. Without a calendar check, nothing counts until you press Accept. With the phone calendar there are also `check_availability`, and `manage_booking` when the caller may change an earlier appointment; your setting decides whether it can book right away.
 - **AI errands:** `ask_owner` asks you. 5 times a call at most.
 
 When to hang up, which numbers are not answered, which numbers may be dialed, and which SIM to use, are all decided by the program, not by the model.
@@ -180,7 +181,7 @@ Region illustrations are built in (`bageo-art.json.gz`): a country with its own 
 
 - **Speech to speech.** The same model listens and speaks. It is not speech-to-text, a language model, and text-to-speech chained together.
 - **Your SIM, your phone.** No SIP, and no cloud phone line. The phone protocol is in the [API](API.md#on-the-phone).
-- **A risky path stays cautious.** Words that count as a scam no matter who says them still stall the call if the second look cannot answer. A phone whose SIM is unknown does not take errands. An appointment always waits for you to decide.
+- **A risky path stays cautious.** Words that count as a scam no matter who says them still stall the call if the second look cannot answer. A phone whose SIM is unknown does not take errands. An appointment waits for you by default; it is booked on the call only if you set it to.
 
 ## Older paths still in the code
 

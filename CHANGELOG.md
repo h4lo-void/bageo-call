@@ -1,3 +1,23 @@
+# Unreleased
+
+## Appointments · 行程預約 · 日程预约
+
+- **Check the phone calendar.** In the standalone phone app, *Booking calls* can look at your calendar during the call. It is off by default. By default a free time is only held until you accept; you can also have it, or only contacts, booked right away. There is a *Bookings* tab, time off, and reminder texts (off by default; they may cost money). See [Features](docs/en/FEATURES.md) and [Settings](docs/en/SETTINGS.md).
+- **查手機行事曆。** 手機獨立版的「來電預約時間」可以讓 AI 在通話中看你的行事曆，預設關。有空的時段預設只暫時保留、等你同意；也可以改成直接答應，或只有聯絡人直接答應。另有「預約」分頁、臨時休息和提醒簡訊（預設關，可能要錢）。見[功能](docs/zh-TW/FEATURES.md)與[設定參考](docs/zh-TW/SETTINGS.md)。
+- **查手机日历。** 手机独立版的「来电预约时间」可以让 AI 在通话中看你的日历，默认关。有空的时段默认只暂时保留、等你同意；也可以改成直接答应，或只有联系人直接答应。另有「预约」分页、临时休息和提醒短信（默认关，可能收费）。见[功能](docs/zh-CN/FEATURES.md)与[设置参考](docs/zh-CN/SETTINGS.md)。
+- **Shop mode and a master notification switch (standalone phone app).** Shop mode answers like shop staff and turns off scam protection. *All phone notifications* silences the phone's other alerts; important callers and urgent calls still ring.
+- **店家模式和手機通知總開關（手機獨立版）。** 店家模式像店員接客人，並關閉防詐騙。「所有手機通知」關掉後其他通知都不出現，重要的人打來和急事照樣響。
+- **店家模式和手机通知总开关（手机独立版）。** 店家模式像店员接客人，并关闭防诈骗。「所有手机通知」关掉后其他通知都不出现，重要的人打来和急事照样响。
+
+## Upgrading · 升級注意 · 升级注意
+
+- **Going back.** Once you have appointments on this version, to return to 2.7.6 or older, restore the backup you made before upgrading instead of only installing the older app. If you switch back and then change a to-do, the new data on appointments is lost.
+- **退回舊版。** 裝了這一版、有了預約之後要退回 2.7.6 或更舊，請還原升級前做的備份，不要只換回舊版 App。直接換回舊版再改動待辦，預約上新加的資料會不見。
+- **退回旧版。** 装了这一版、有了预约之后要退回 2.7.6 或更旧，请还原升级前做的备份，不要只换回旧版 App。直接换回旧版再改动待办，预约上新加的资料会不见。
+- **Ring preview.** *Full-screen preview while ringing* no longer has its own seconds; it follows *Ring before answering*. If you never changed the preview seconds, it still rings for 6 seconds after upgrading.
+- **響鈴預覽。** 「響鈴時全螢幕預覽」不再有自己的秒數，改用「響多久再接」那一格。沒改過秒數的人升級後仍響 6 秒。
+- **响铃预览。** 「响铃时全屏预览」不再有自己的秒数，改用「响多久再接」那一格。没改过秒数的人升级后仍响 6 秒。
+
 # Bageo v2.7.6
 
 ## AI errands · AI 代打 · AI 代打

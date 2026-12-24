@@ -196,17 +196,22 @@ curl -s -H "Authorization: Bearer 你的密码" \
 
 同意之前什么都不算数。只有第一个决定有效。
 
-预约对象常见字段：`start`、`end`（当地时间）、`title`、`caller_name`、`status`（`pending`、`confirmed`、`declined`）、`reply`（`sms`、`call`、`none`）、`sms`、`call`、`call_lang`、`tag`。
+预约对象常见字段：`start`、`end`（当地时间）、`title`、`caller_name`、`status`（`pending`、`booked`、`confirmed`、`declined`；`booked` 是通话中直接订下的）、`reply`（`sms`、`call`、`none`）、`sms`、`call`、`call_lang`、`tag`。
 
 `sms`：`sent`，或没送出的原因（`offline`、`old_app`、`timeout`、`no_number` 等）。`call`：`queued`、`dialing`、`answered`、`no_answer`，或没拨出的原因（`no_phone`、`not_callable` 等）。
 
 | 方法 | 路径 | 做什么 |
 |---|---|---|
 | GET | `/calls/api/tasks` | `{ok, tasks}`，最新在前。每笔可有 `calendar_links`、`reply`（这位来电者能不能收短信、能不能回电）、`contact_name`。 |
-| POST | `/calls/api/tasks/{id}/confirm` | **同意**。Body 空的、`{}`，或 `{"reply":"sms"\|"call"\|"none"}`。回 `{ok, task, message}`。 |
+| POST | `/calls/api/tasks/{id}/confirm` | **同意**。Body 空的、`{}`，或 `{"reply":"sms"\|"call"\|"none", "force":true}`（`force`：时段已有日程仍照约）。回 `{ok, task, message}`；日历没办法完成时回 `{ok:false, code, message}`。 |
 | POST | `/calls/api/tasks/{id}/ignore` | **不同意**。Body 和回应跟同意一样。 |
 | GET | `/calls/api/tasks/{id}/event.ics` | 下载这一笔的日历文件。没有预约回 404 `no_calendar`。通知里的 `?k=` 只能打开这一个文件。 |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body 空的、`{}`，或 `{"serial"}` 换一部手机。已送出或不能送回 409 `sms_not_retryable`。 |
+| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每笔有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。 |
+| POST | `/calls/api/appointments/{id}/{action}` | `action`：`cancel`、`restore`、`move`、`write-calendar`、`notify`。Body（JSON）：`reply`、`force`、`start`（`move` 的新时间）、`way`（`notify`：`sms`、`call`、`none`）。回 `{ok, message, notice, booking}`；没做成回 `{ok:false, code, message, booking}`：`not_found` 是 404，`bad_request` 是 400，其他（`conflict`、`already_decided`、`past`、`outside_rules`、`offline`、`no_permission`、`read_only`、`no_calendar`、`changed`、`gone`、`calendar_error`、`too_many`、`too_soon`）是 409。 |
+| GET | `/calls/api/booking/closures` | 临时休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是还没取消的预约数。 |
+| POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 会取消那几天的预约并通知。回同上的清单；错误 400 `bad_date`、`too_many`。 |
+| DELETE | `/calls/api/booking/closures` | `{"id"}` 结束休息；已取消的不会恢复。 |
 
 ## AI 代打
 

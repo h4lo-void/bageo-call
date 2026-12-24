@@ -165,7 +165,7 @@ The result of an AI errand is still sent as an ordinary notification.
 
 A notification channel that cannot chat can still be used:
 
-- **One-tap buttons.** After you fill in *Address in notifications* under *Settings* → *Notifications*, the summary of each call and an appointment notification include buttons or links (*Block*, *Stall*, *Whitelist*, *Accept*, *Decline*). Each link works once, and expires after 7 days. How each channel shows them is in [Notifications](NOTIFICATIONS.md).
+- **One-tap buttons.** After you fill in *Address in notifications* under *Settings* → *Notifications*, the summary of each call and an appointment notification include buttons or links (*Block*, *Stall*, *Whitelist*, *Accept*, *Decline*, *Cancel booking*). Each link works once, and expires after 7 days. How each channel shows them is in [Notifications](NOTIFICATIONS.md).
 - **A command link.** A tool such as Home Assistant, n8n or an Apple Shortcut can send a text command straight to Bageo. How is in the [API](API.md#notifications).
 
 An AI tool (Claude, ChatGPT and others) can use the same actions through MCP. See [MCP](MCP.md).

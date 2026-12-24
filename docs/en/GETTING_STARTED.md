@@ -133,7 +133,7 @@ Links in notifications use `http://bageo.local/` by default. Before you tap one 
 Answering calls does not need these. The full description is in the [feature overview](FEATURES.md).
 
 - **Contacts:** *Contacts → Import*. Each person can be a contact, on the whitelist, on the blacklist, or on the stall list.
-- **Appointments:** under *Settings → Summary & calendar*, change *Appointments* to *Ask me first*. If someone wants to set a time, the AI does not agree on the spot. Under *To do*, press *Accept* or *Decline*.
+- **Appointments:** under *Settings → Summary & calendar*, change *Appointments* to *Ask me first*. If someone wants to set a time, the AI takes it down without agreeing. Under *To do*, press *Accept* or *Decline*. The standalone phone app can also *Check phone calendar* under *Settings → Appointments & calendar*; see [Settings](SETTINGS.md#summary--calendar).
 - **AI errands:** open *Errands* and fill in *Who to call* and *What to take care of*. Choose the style and press *Start the call*. *Check before calling* shows what it will do. If it is unsure during the call, the screen asks you. After the call, the result shows what was said and what is left. A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country.
 
 ## 8. Leave it running

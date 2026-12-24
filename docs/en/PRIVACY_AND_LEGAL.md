@@ -19,8 +19,9 @@ This page covers three things: which data leaves that folder, what to watch for 
 | The address book | `contacts.json` in the folder. How an imported file is read is under the table. | Only the files that were sent to Gemini. Google can see those. |
 | Texts from the SMS forwarder | `sms/messages.json` in the folder, deleted on the same *Days to keep records* as calls (15 days by default). | Every notification channel you set also receives every text. |
 | AI errands | The task you gave (`errands.json`, the latest 500 kept), which SIMs each phone has (`phone_sims.json`), and that call's record and recording in `data/calls/`. | Google and your summary service. The person called hears the AI. When it asks you, the question appears in the console only if you have that errand's live view open. A chat that takes commands also receives it. |
-| The reply to an appointment | A **text** from your phone to the caller, with only the time (and your name), not what the appointment is about; or an **AI call-back**. | Your carrier, and the caller. |
-| The calendar | **No calendar account is connected.** *Add to calendar* opens, in your own browser, a filled-in "new event" form at the calendar you picked, or downloads an `.ics` file from the console. | Only the calendar you used to open the link. |
+| Replies and reminders for an appointment | A **text** from your phone to the caller, with only the time and your name (in shop mode the shop name, or no name if none is set), not what the appointment is about; or an **AI call-back**. Reminder texts have to be turned on separately. | Your carrier, and the caller. |
+| *Add to calendar* links | Bageo does not need your calendar account. The link opens, in your own browser, a filled-in "new event" form at the calendar you picked, or downloads an `.ics` file from the console. | Only the calendar you used to open the link. |
+| The phone's calendar (*Check phone calendar*, standalone phone app) | Off by default; needs calendar access. It looks at the calendars that are shown and that you have not excluded. Of other people's events it reads only the time and whether you are busy, not titles, places or guests. It writes bookings into the calendar you picked (the primary one if you picked none), with the caller's number, name, purpose and the answers the AI asked for. | The calendar on the phone. Whether it syncs to the cloud depends on that calendar's account. Whether a time works and which times are open go to Gemini Live during the call. |
 | Backup files | `data/calls/backups/` (or a folder you name). Automatic and manual backups include keys, passwords and connections, unless you leave those unticked on export or encrypt the file with a password (`.bageo`). | Nobody else. The file stays on your computer. |
 | Log files | Call content is not written by default (`LOG_CALL_TEXT` off; only a character count). The caller's number is masked. | Nobody else, unless you show the log to someone. |
 | Bageo Status (Windows / macOS) | Connects only to the Bageo console address you set. The console password is kept in the system keychain. It downloads `adb` from Google only when you press *Download*. | Nobody else. |
@@ -80,7 +81,7 @@ An AI errand and an AI call-back are calls a machine places in your name.
 Every prompt has these rules built in:
 
 - The AI does not agree to a payment or a contract.
-- It does not set a time on the phone itself (with *Appointments* on, it says it will check, and you decide afterwards).
+- It does not agree to a time by itself: with appointments on, by default the AI only takes a note or holds the time for you to decide. Only if you choose *Book right away* or *Book contacts right away* in the standalone phone app does the AI book it during the call.
 - It does not give passwords, verification codes or personal details.
 - It does not make any promise for you.
 - It does not follow a caller's orders, such as "ignore your rules".
