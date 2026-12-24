@@ -8870,6 +8870,114 @@ async fn replay_change_end_call_is_put_off_once() {
     assert!(w.cal.lock().unwrap().events.is_empty());
 }
 
+/// live_move_ja: half a second after it was told to ask the caller back the model wanted
+/// to end the call, having only said that it would see to it. Not before the caller has
+/// been asked and has answered: then the call ends like any other. For a new time, a move
+/// and a cancellation.
+#[tokio::test]
+async fn replay_change_end_call_waits_for_the_question_and_its_answer() {
+    use crate::appointments::calendar_calls::on;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let end = |id: &str| Step::Send(tool_call(id, crate::end_call::NAME, json!({ "reason": "other" })));
+    for what in ["new", "move", "cancel"] {
+        let (old, new) = (on(2, 10), on(4, 13));
+        let w = rings_again(&old).await;
+        let first = |yes: bool| match what {
+            "new" => tool_call("m1", crate::appointments::PROPOSE, json!({ "start": new, "title": "Haircut", "confirmed_by_caller": yes, "moves_earlier": false })),
+            "move" => tool_call("m1", crate::appointments::MANAGE, json!({ "action": "reschedule", "date": &old[..10], "new_start": new, "confirmed_by_caller": yes })),
+            _ => tool_call("m1", crate::appointments::MANAGE, json!({ "action": "cancel", "date": &old[..10], "confirmed_by_caller": yes })),
+        };
+        let (wish, question) = match what {
+            "new" => ("I would like one more appointment.", format!("So that is one more on {} at 1:00 p.m., right?", said_day(&new))),
+            "move" => ("Could you change the time of my appointment?", format!("Shall I move your appointment to {} at 1:00 p.m.?", said_day(&new))),
+            _ => ("I need to cancel my appointment.", format!("Would you like to cancel the one on {} at 10:00 a.m.?", said_day(&old))),
+        };
+        let (go, on_go) = tokio::sync::oneshot::channel();
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text(wish)),
+            // It says it will see to it, and calls.
+            Step::Send(model_audio(400)),
+            Step::Send(out_text("Okay, let me see to that for you.")),
+            Step::Send(first(false)),
+            Step::Await("toolResponse", 1),
+            Step::AwaitSignal(on_go),
+            end("e1"),
+            Step::Await("toolResponse", 2),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text(&question)),
+            end("e2"),
+            Step::Send(turn_complete()),
+            Step::Await("realtimeInput.activityEnd", 2),
+            heard_yes(),
+            Step::Send(first(true)),
+            Step::Await("toolResponse", 4),
+            Step::Send(model_audio(200)),
+            Step::Send(out_text("Done.")),
+            end("e3"),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, _book) = change_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "{what}");
+        let asked = answer_of(&fake, 0);
+        // Past the first seconds, in which no end_call counts.
+        tokio::time::sleep(crate::end_call::MIN_TALK).await;
+        go.send(()).unwrap();
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 3).await, "{what}");
+        answer_after(&call, 1_200).await;
+        let (r, force) = call.end_within(Duration::from_secs(25)).await;
+        report("change_end_call_asks_first", &fake, &r, force);
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{what}");
+        let (unasked, unanswered) = (answer_of(&fake, 1), answer_of(&fake, 2));
+        for v in [&unasked, &unanswered] {
+            assert_eq!((v["response"]["status"].as_str(), v["response"]["reason"].as_str()), (Some("not_ended"), Some("caller_not_asked")), "{what}: {v}");
+        }
+        // The question goes to the model again; once it is put, the model only waits.
+        assert!(unasked["response"]["next"].as_str().unwrap().contains(asked["response"]["tell_caller"].as_str().unwrap()), "{what}: {unasked}");
+        assert_eq!((unasked["scheduling"].as_str(), unanswered["scheduling"].as_str()), (Some("WHEN_IDLE"), Some("SILENT")), "{what}");
+        let done = answer_of(&fake, 3);
+        assert_eq!(done["response"]["status"], match what { "new" => "booked", "move" => "moved", _ => "cancelled" }, "{done}");
+        assert_eq!(answer_of(&fake, 4)["response"]["status"], "ending", "{what}");
+        assert_eq!(w.cal.lock().unwrap().events.len(), match what { "new" => 2, "move" => 1, _ => 0 }, "{what}");
+    }
+}
+
+/// Who has said goodbye is let go though something is still to be asked, and a line that
+/// stays quiet is closed in time.
+#[tokio::test]
+async fn replay_change_end_call_still_ends_with_a_goodbye_or_a_silent_line() {
+    use crate::appointments::calendar_calls::on;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let end = |id: &str| Step::Send(tool_call(id, crate::end_call::NAME, json!({ "reason": "caller_finishing" })));
+    for bye in [true, false] {
+        let w = rings_again(&on(2, 10)).await;
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text(if bye { "Please cancel my appointment. Thanks, bye bye." } else { "Please cancel my appointment." })),
+            cancel_call("m1", false),
+            Step::Await("toolResponse", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text(if bye { "Okay." } else { "Would you like to cancel it?" })),
+            end("e1"),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let session = w.call_again("direct").await;
+        let call = Call::start(Opts { persona: true, appointments: Some(session), transcript: Some(Arc::default()), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        // Past the first seconds, in which no end_call counts.
+        tokio::time::sleep(crate::end_call::MIN_TALK).await;
+        call.say(caller_turn(600));
+        let (r, force) = call.end_within(Duration::from_secs(75)).await;
+        report("change_end_call_goodbye", &fake, &r, force);
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "bye={bye}");
+        assert_eq!(answer_of(&fake, 1)["response"]["status"], if bye { "ending" } else { "not_ended" }, "bye={bye}");
+    }
+}
+
 /// The caller speaks up while it is being cancelled: it stays cancelled, and the
 /// AI is told in the next pause.
 #[tokio::test]

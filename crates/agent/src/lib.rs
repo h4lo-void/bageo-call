@@ -1820,6 +1820,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 };
                 owner.tend_holds(&state.http, chrono::Local::now().naive_local()).await;
                 owner.finish_left(&state.http, chrono::Local::now().naive_local()).await;
+                owner.resend_texts(&state.http, chrono::Local::now().naive_local(), chrono::Utc::now().timestamp()).await;
                 closures::run(&owner, &state.http).await;
             }
         });

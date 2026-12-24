@@ -31,10 +31,13 @@ object LocalNotices {
         return NotifyDefaults.eventKey(event) + "-" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    /** Where a tap on the notice goes: the app tab, or (when no tab) the call's page. One of them at most. */
-    data class OpenTarget(val tab: String, val callId: String)
+    /**
+     * Where a tap on the notice goes: the app tab, or (when no tab) the call's page. One of them at
+     * most. [item]: the booking the notice is about, shown on the bookings tab.
+     */
+    data class OpenTarget(val tab: String, val callId: String, val item: String = "")
 
-    fun openTarget(event: NotifyEvent, openTab: String, callId: String): OpenTarget {
+    fun openTarget(event: NotifyEvent, openTab: String, callId: String, taskId: String = ""): OpenTarget {
         val tab = openTab.trim().ifBlank {
             when {
                 event == NotifyEvent.ERRAND_RESULT || event == NotifyEvent.AI_QUESTION -> "errands"
@@ -42,7 +45,19 @@ object LocalNotices {
                 else -> ""
             }
         }
-        return if (tab.isNotBlank()) OpenTarget(tab, "") else OpenTarget("", callId.trim())
+        val item = taskId.trim().takeIf { tab == "bookings" && ITEM.matches(it) }.orEmpty()
+        return if (tab.isNotBlank()) OpenTarget(tab, "", item) else OpenTarget("", callId.trim())
+    }
+
+    private val ITEM = Regex("[A-Za-z0-9_-]{1,64}")
+    private val TAB = Regex("[a-z]{1,32}")
+
+    /** What the page runs to go to [tab] and [item] there; null: nothing it could be. The address does when the page has no function for it. */
+    fun openScript(tab: String, item: String): String? {
+        if (!TAB.matches(tab)) return null
+        val at = if (ITEM.matches(item)) item else ""
+        val hash = if (at.isEmpty()) tab else "$tab/$at"
+        return "if(window.__openMobileTab)window.__openMobileTab('$tab','$at');else location.hash='$hash';"
     }
 
     const val PREVIEW_MS = 10_000L
@@ -94,11 +109,12 @@ object LocalNotices {
         }.getOrDefault(false)
         val alreadyAlerted = mode == Mode.NORMAL && alertedTags.markAndWasSeen(tag)
         val quietUpdate = replacing || alreadyAlerted
-        val target = openTarget(event, notice.optString("open_tab"), callId)
+        val target = openTarget(event, notice.optString("open_tab"), callId, notice.optString("task_id"))
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             identifier = tag
             if (target.callId.isNotBlank()) putExtra("open_call_id", target.callId)
             if (target.tab.isNotBlank()) putExtra("open_tab", target.tab)
+            if (target.item.isNotBlank()) putExtra("open_item", target.item)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val openPi = PendingIntent.getActivity(

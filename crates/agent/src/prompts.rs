@@ -3343,7 +3343,7 @@ mod tests {
         // said so, the call goes on by the owner's usual rules (not switched to
         // the assistant's).
         let zh = ZH_AI_IDENTITY_OWNER.get();
-        for m in ["優先於前面「照平常回答」和上面所有要你當本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "說完照原本的方式接著講"] {
+        for m in ["優先於前面「照平常回答」和上面所有要你當本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "這樣一句就好", "不要因此掛電話，接著談他打來的事"] {
             assert!(zh.contains(m), "{m}");
         }
         assert!(!zh.contains("AI 助理的方式"), "{zh}");
@@ -3352,6 +3352,21 @@ mod tests {
             assert!(en.contains(m), "{m}");
         }
         assert!(!en.contains("assistant"), "{en}");
+    }
+
+    /// live_shop_zh: asked whether it is a robot, the AI read the end of its instruction out
+    /// (「我是代接這支電話的 AI，語氣自然繼續為您服務」). What it is to say of itself has
+    /// no word on how to say it.
+    #[test]
+    fn the_line_on_being_an_ai_has_nothing_to_read_out() {
+        for lang in locale::ALL {
+            let p = pack(lang);
+            for guard in [&p.guard_persona, &p.guard_persona_admits, &p.guard_persona_stall_admits, &p.guard_assistant, &p.guard_assistant_stall] {
+                for tone in ["語氣自然", "语气自然", "自然流暢", "自然流畅", "in a natural tone", "sound natural"] {
+                    assert!(!guard.contains(tone), "{lang:?} {tone}: {guard}");
+                }
+            }
+        }
     }
 
     /// Wherever the call is, the region's part goes before the guard and
@@ -3511,6 +3526,10 @@ mod tests {
         ("tells you to press keys) needs no questions", "tells you to press keys) or is in a language you cannot follow needs no questions"),
     ];
 
+    /// Two words on the tone after a rule of the owner's guard, as it is now and as it was:
+    /// they went, as the AI read such words out on a real call.
+    const GUARD_TONE: (&str, &str) = ("不要答應。一兩句就好。", "不要答應。一兩句就好，語氣自然。");
+
     /// With the setting at its default the prompts are main's to the byte, in
     /// all nine languages, built-in prompt and own: answering as the owner on
     /// a normal and a stalled call (the stalled one still never admits being an
@@ -3533,7 +3552,7 @@ mod tests {
                 for s in STALL_HANDS_ON {
                     p = p.replacen(s, "", 1).replacen(&to_cn(s), "", 1);
                 }
-                for (now, was) in STALL_LANGUAGE_EXCEPTION {
+                for (now, was) in STALL_LANGUAGE_EXCEPTION.into_iter().chain([GUARD_TONE]) {
                     p = p.replacen(now, was, 1).replacen(&to_cn(now), &to_cn(was), 1);
                 }
                 format!("{:x}", Sha256::digest(p.as_bytes()))
@@ -5830,7 +5849,7 @@ mod calendar_off_tests {
 
     /// The digest of [rendered] at the commit before the calendar versions of
     /// the prompts (ae5df2d5).
-    const BEFORE: &str = "587cb84751128f79d2a6dd4c3e66d7e60970db8e80e43d0db5022b89a1912009";
+    const BEFORE: &str = "2867021ec82707cca0d2c03e4afc930f765ad60d81a0f37fd8c22aec831cc432";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.

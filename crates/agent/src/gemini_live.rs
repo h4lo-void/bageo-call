@@ -7441,6 +7441,8 @@ pub async fn run_session(
     let mut turns_at_last_caller_eou: u64 = 0;
     // end_call accepted, waiting for our last words and the quiet after them.
     let mut end_call_pending: Option<crate::end_call::Pending> = None;
+    // What a function's answer has the AI ask the caller, until they have answered.
+    let mut ask_owed: Option<crate::end_call::Owed> = None;
     let mut cold_gap = crate::end_call::ColdGap::default();
     // Server STT can hear an entire quiet question below the local VAD
     // threshold. Keep this separate from actual activityEnd / latency pairs.
@@ -9714,7 +9716,7 @@ pub async fn run_session(
                                         repeat_guard.clear();
                                     }
                                     let now = tokio::time::Instant::now();
-                                    last_activity_at = now;
+                                    let active_before = std::mem::replace(&mut last_activity_at, now);
                                     let offer_unheard = std::mem::take(&mut offer_unheard);
                                     for call in tool_calls {
                                         tool_seq += 1;
@@ -9745,6 +9747,11 @@ pub async fn run_session(
                                                 a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
                                                 a.book.open_matter(crate::appointments::Reminder::EndCall).map(|matter| (a, matter))
                                             });
+                                            // They have answered, are leaving or have gone quiet: the
+                                            // call may end like any other.
+                                            let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
+                                            ask_owed = ask_owed.take().filter(|o| !talk.answered_since(o.ai));
+                                            let ask_open = ask_owed.is_some() && !closing_sm.caller_done() && idle_nudges == 0;
                                             let verdict = crate::end_call::judge(&crate::end_call::Check {
                                                 stalling: stall_on || live_is_stall,
                                                 since_answer: first_downlink_at.map(|t| t.elapsed()),
@@ -9752,7 +9759,15 @@ pub async fn run_session(
                                                 ai_spoke_since_caller: spoke,
                                                 booking_open: matches!(open_matter, Some((_, crate::appointments::OpenMatter::Kept(_)))),
                                                 change_open: matches!(open_matter, Some((_, crate::appointments::OpenMatter::Change { .. }))),
+                                                ask_owed: ask_open,
                                             });
+                                            let owed = ask_owed.as_ref().filter(|_| verdict == Err(crate::end_call::Refusal::AskFirst));
+                                            if owed.is_some() {
+                                                // Asking to end the call is no sign of life: a line that stays
+                                                // quiet is still asked about, and closed, in time.
+                                                last_activity_at = active_before;
+                                            }
+                                            let answer = owed.map_or_else(|| crate::end_call::response(&call.id, verdict, non_blocking, spoke), |o| o.response(&call.id));
                                             if let (Err(crate::end_call::Refusal::BookingOpen | crate::end_call::Refusal::ChangeOpen), Some((a, matter))) = (verdict, &open_matter) {
                                                 a.book.matter_told(matter, crate::appointments::Reminder::EndCall);
                                             }
@@ -9790,7 +9805,7 @@ pub async fn run_session(
                                             // before it, the model still says its goodbye.
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::end_call::response(&call.id, verdict, non_blocking, spoke).to_string(),
+                                                answer.to_string(),
                                                 now + API_SEND_TIMEOUT,
                                                 "gemini end_call toolResponse send",
                                             )
@@ -10341,6 +10356,9 @@ pub async fn run_session(
                                     push_tx_window(&mut out_tx_window, s_raw, 800);
                                     push_tx_window(&mut out_tx_turn, s_raw, 800);
                                     push_tx_window(&mut ai_reply_text, s_raw, 400);
+                                    if let Some(o) = ask_owed.as_mut() {
+                                        push_tx_window(&mut o.said, s_raw, 400);
+                                    }
                                     push_tx_window(&mut turn_out_text, s_raw, 400);
                                     offer_hold.ai_words(&turn_out_text, crate::closing::says_more_than_greetings(&turn_out_text));
                                     // Whitelist urgent call: dialing is decided by the AI saying its hold-on
@@ -12172,6 +12190,14 @@ pub async fn run_session(
                     Ok(()) => {
                         if asked {
                             ask_answer_in = Some(tokio::time::Instant::now());
+                        }
+                        if errand.is_none() {
+                            ask_owed = crate::appointments::to_ask_caller(&done.response)
+                                .map(|ask| crate::end_call::Owed { ask, ai: audio_chunks_out, said: String::new() });
+                            if ask_owed.is_some() && end_call_pending.is_some() && !closing_sm.caller_done() {
+                                end_call_pending = None;
+                                info!("end_call withdrawn serial={serial} — the caller is to be asked first");
+                            }
                         }
                         if let Some(start) = crate::appointments::booked_start(&done.response).filter(|_| done.calendar) {
                             appt_told.push((start, delivered_bytes.load(Ordering::Relaxed) + play_head.queued()));

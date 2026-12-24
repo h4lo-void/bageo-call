@@ -1381,6 +1381,12 @@ pub struct Appointment {
     /// tried again keeps the number.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sms_key: String,
+    /// How often the program has tried that text again because the phone had no signal
+    /// ([`Owner::resend_texts`]), and when it may next.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub sms_tries: u8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub sms_next_at: i64,
     /// Told now by the program, not by the owner's press on this one
     /// ([`auto_blocked`]).
     #[serde(skip)]
@@ -1573,6 +1579,24 @@ const RESEND_GAP: i64 = 60;
 /// Everything sent to the caller of one appointment within a day.
 const SENDS_PER_DAY: usize = 10;
 const DAY_SECS: i64 = 24 * 60 * 60;
+/// A text that never left the phone, which had no signal then: tried again, unlike one
+/// that may have gone ("timeout", "generic_failure").
+const NO_SIGNAL: [&str; 2] = ["no_service", "radio_off"];
+/// Minutes before each of those tries. After the last one it is the owner's.
+const SMS_TRY_AFTER: [i64; 8] = [1, 2, 5, 15, 30, 60, 120, 240];
+
+/// The text goes in one piece: of a longer one a part may have gone when another failed.
+fn one_piece(text: &str) -> bool {
+    text.chars().count() <= if text.is_ascii() { 160 } else { 70 }
+}
+
+/// When the program may try the text of `a` again; None: it does not.
+fn sms_try_at(a: &Appointment, now: i64) -> Option<i64> {
+    let failed = a.notice.as_ref().is_some_and(|n| n.way == Reply::Sms.as_str() && NO_SIGNAL.contains(&n.result.as_str()) && n.result == a.sms);
+    let last = a.sent_at.last().copied().filter(|t| now - t < DAY_SECS)?;
+    (failed && !a.sms_key.is_empty() && a.moved_to.is_empty() && usize::from(a.sms_tries) < SMS_TRY_AFTER.len())
+        .then(|| if a.sms_next_at > 0 { a.sms_next_at } else { last + SMS_TRY_AFTER[0] * 60 })
+}
 
 /// Why nothing more goes to the caller now; None: it may. `again`: the same
 /// word sent once more, not the news of a change.
@@ -2855,6 +2879,19 @@ struct Slot {
     written: usize,
 }
 
+/// What `answer`, of any of the functions here, has the AI ask the caller or put to them
+/// before anything is done; None: nothing waits for them.
+pub(crate) fn to_ask_caller(answer: &Value) -> Option<String> {
+    let some = |key: &str| answer[key].as_array().is_some_and(|list| !list.is_empty());
+    let asks = answer["ask_first"] == true
+        || matches!(answer["status"].as_str(), Some("confirm_first" | "which_one" | "need_time"))
+        || answer["error"] == "confirm_first"
+        || answer["free"] == true
+        || some("openings")
+        || some("alternatives");
+    asks.then(|| ["ask_caller", "tell_caller"].iter().find_map(|key| answer[*key].as_str()).unwrap_or_default().to_string())
+}
+
 /// When the model is told of a time it left kept but not booked
 /// ([`CallAppointments::unfinished`]); each once per time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2880,7 +2917,7 @@ pub struct Talk {
 
 impl Talk {
     /// The AI has spoken since `ai` ([`Self::ai`] then), and the caller after it.
-    fn answered_since(&self, ai: u64) -> bool {
+    pub(crate) fn answered_since(&self, ai: u64) -> bool {
         self.ai_at_caller > ai
     }
 }
@@ -13198,6 +13235,7 @@ impl<'a> Owner<'a> {
         if !again {
             (appt.resent_sms, appt.resent_call, appt.resent_at) = (0, 0, 0);
         }
+        (appt.sms_tries, appt.sms_next_at) = (0, 0);
         appt.reply = way.as_str().to_string();
         if way == Reply::Call {
             appt.call_since = unix_now();
@@ -14560,6 +14598,68 @@ impl<'a> Owner<'a> {
                 warn!("appointment hold not tended task_id={}: {e:#}", task.id);
             }
         }
+    }
+
+    /// A text to a caller that did not go because the phone had no signal is tried again,
+    /// by day, until it goes: the same text under the same id, which the phone sends once.
+    /// The owner was told when it did not go, and is again when it has, or never will.
+    /// Called every minute ([`HOLDS_EVERY`]).
+    pub async fn resend_texts(&self, http: &Client, now: NaiveDateTime, unix: i64) {
+        let Some(control) = self.control.filter(|_| self.rt.appointment_sms && !booking::at_night(now)) else {
+            return;
+        };
+        for task in self.store.list(0).await {
+            let due = task.appointment.as_ref().and_then(|a| sms_try_at(a, unix)).is_some_and(|at| at <= unix);
+            if due && control.is_connected(&task.serial).await {
+                if let Err(e) = self.resend_text(http, &task.id, unix).await {
+                    warn!("appointment text not tried again task_id={}: {e:#}", task.id);
+                }
+            }
+        }
+    }
+
+    async fn resend_text(&self, http: &Client, task_id: &str, unix: i64) -> Result<()> {
+        let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
+            return Ok(());
+        };
+        let text = caller_text(self.rt, &appt, appt.word());
+        let to_come = appt.here_span().is_some_and(|s| s.start > local_now());
+        // Something else is to be said by now, or it is no use any more.
+        if sms_try_at(&appt, unix).is_none_or(|at| at > unix) || !to_come || !to_tell(&appt) || text_key(&text) != appt.sms_key || !one_piece(&text) {
+            return Ok(());
+        }
+        if !reply_options(self.rt, &task.caller_id, caller_region(self.rt, &appt, &task.serial).as_deref()).sms {
+            return Ok(());
+        }
+        appt.sms_tries += 1;
+        appt.sms_next_at = unix + SMS_TRY_AFTER.get(usize::from(appt.sms_tries)).copied().unwrap_or_default() * 60;
+        // Kept as one nobody knows of until the phone has answered: a program that stops
+        // right here does not send it twice.
+        let put = |appt: &mut Appointment, code: &str| {
+            appt.sms = code.to_string();
+            appt.notice.iter_mut().for_each(|n| n.result = code.to_string());
+        };
+        put(&mut appt, "timeout");
+        self.save(&task, &appt, None).await?;
+        let (code, line) = text_caller(self.rt, self.control, &task, &appt, None).await;
+        info!("appointment text tried again task_id={task_id} n={} result={code}", appt.sms_tries);
+        put(&mut appt, &code);
+        appt.texted(&code);
+        let waits = sms_try_at(&appt, unix).is_some();
+        if code == "sent" {
+            note_sent(&mut appt, Reply::Sms, false, &code, unix);
+            appt.owner_changed = false;
+        }
+        if !waits {
+            self.store.push_event(&task.id, &format!("sms_{code}")).await?;
+        }
+        let task = self.save(&task, &appt, None).await?;
+        if !waits {
+            let p = texts();
+            let title = if appt.word() == Word::Cancelled { &p.ap_cancelled } else if appt.status == DECLINED { &p.ap_declined } else { &p.ap_confirmed };
+            tell_owner(http, self.rt, &task, title, &format!("{}\n{line}", appt.headline(locale::notify_lang()))).await;
+        }
+        Ok(())
     }
 
     /// "It is about to lapse: accept?", with the buttons.
@@ -20845,6 +20945,69 @@ pub(crate) mod calendar_calls {
         w.owner(&rt, &calls).cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().unwrap();
         let later = w.text_ids().await;
         assert!(later.len() == 2 && later[0] != later[1] && !later.contains(&first[0]), "{first:?} {later:?}");
+    }
+
+    /// live_cancel: no signal when the caller's cancellation was to be texted. The owner is
+    /// told; it goes once the phone can send, once, under the same id, and the owner is told
+    /// that too. One that may have gone is not tried again.
+    #[tokio::test]
+    async fn a_text_without_signal_goes_once_the_phone_can_send() {
+        let noon = local_now().date().and_hms_opt(12, 0, 0).unwrap();
+        let told = |id: &str| NOTICED.lock().unwrap().iter().filter(|t| *t == id).count();
+        let http = Client::new();
+        for (code, again) in [("no_service", true), ("radio_off", true), ("generic_failure", false), ("timeout", false)] {
+            let mut w = world("rw").await;
+            let (rt, calls) = (w.texting("direct").await, w.calls());
+            let id = w.after("direct", &on(3, 10)).await.id;
+            w.text_ids().await;
+            w.fail("sms", code);
+            w.owner(&rt, &calls).cancel(&id, "caller", Some(Reply::None)).await.unwrap().unwrap();
+            let before = told(&id);
+            w.owner(&rt, &calls).text_change(&http, &id).await;
+            assert_eq!((w.appt(&id).await.sms.as_str(), told(&id)), (code, before + 1), "the owner is told");
+            let first = w.text_ids().await;
+            assert_eq!(first.len(), 1, "{code}");
+            let t0 = unix_now();
+            // Not at once, not at night; still no signal: later again.
+            w.owner(&rt, &calls).resend_texts(&http, noon, t0 + 30).await;
+            w.owner(&rt, &calls).resend_texts(&http, noon.with_hour(3).unwrap(), t0 + 90).await;
+            assert!(w.text_ids().await.is_empty(), "{code}");
+            w.owner(&rt, &calls).resend_texts(&http, noon, t0 + 90).await;
+            w.owner(&rt, &calls).resend_texts(&http, noon, t0 + 100).await;
+            assert_eq!(w.text_ids().await, if again { first.clone() } else { vec![] }, "{code}");
+            w.fine();
+            for at in [t0 + 300, t0 + 360, t0 + 4_000] {
+                w.owner(&rt, &calls).resend_texts(&http, noon, at).await;
+            }
+            assert_eq!(w.text_ids().await, if again { first.clone() } else { vec![] }, "{code}: once");
+            let a = w.appt(&id).await;
+            assert_eq!((a.sms.as_str(), a.notice.as_ref().unwrap().result.as_str()), if again { ("sent", "sent") } else { (code, code) });
+            assert_eq!(told(&id), before + 1 + usize::from(again), "{code}: and that it has gone");
+        }
+        // It never comes back: the owner hears so once more, and that is all.
+        let mut w = world("rw").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let id = w.after("direct", &on(3, 10)).await.id;
+        w.fail("sms", "no_service");
+        w.owner(&rt, &calls).cancel(&id, "caller", Some(Reply::None)).await.unwrap().unwrap();
+        w.owner(&rt, &calls).text_change(&http, &id).await;
+        w.text_ids().await;
+        let (before, t0) = (told(&id), unix_now());
+        for minute in 0..12 * 60 {
+            w.owner(&rt, &calls).resend_texts(&http, noon, t0 + minute * 60).await;
+        }
+        assert_eq!((w.text_ids().await.len(), told(&id)), (SMS_TRY_AFTER.len(), before + 1));
+        // Put back meanwhile: what did not go is not true any more.
+        let mut w = world("rw").await;
+        let id = w.after("direct", &on(3, 10)).await.id;
+        w.fail("sms", "no_service");
+        w.owner(&rt, &calls).cancel(&id, "caller", Some(Reply::None)).await.unwrap().unwrap();
+        w.owner(&rt, &calls).text_change(&http, &id).await;
+        w.fine();
+        w.owner(&rt, &calls).restore(&id, Some(Reply::None), false).await.unwrap().unwrap();
+        w.text_ids().await;
+        w.owner(&rt, &calls).resend_texts(&http, noon, unix_now() + 120).await;
+        assert!(w.text_ids().await.is_empty());
     }
 
     #[tokio::test]

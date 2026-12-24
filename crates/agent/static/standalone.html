@@ -3793,7 +3793,7 @@ function showTab(name, sub) {
 
   if (view === "contacts") loadContacts();
   if (view === "errands") { loadErrands(); erRenderSimField(); }
-  if (view === "bookings") { boRender(); loadAppts(); }
+  if (view === "bookings") { if (sub) boSeek = sub; boRender(); loadAppts(); }
   boWatch();
   renderHeader();
   if (prevView !== view) requestAnimationFrame(placeTabLines);
@@ -6006,6 +6006,29 @@ const boMode = () => !!S && !boHidden() && (S.appointment_mode === "confirm" || 
 // The agent's rule (tasks.rs still_wanted) for what outlives a deleted call.
 const apptKeptAfterCall = (a) => a.status === "pending" || (!(a.status === "declined") && (parseStamp(a.start) || 0) > Date.now());
 let boWasHidden = false;
+let boSeek = "";          // the booking a tapped notice is about, until it is on screen
+// Its section and its details open; the row itself is brought into view by boShow.
+function boFind(list) {
+  const b = boSeek ? list.find((x) => x.id === boSeek) : null;
+  if (!b) return null;
+  const group = boGroup(b);
+  if (group === "wait") boAllWait = true;
+  else if (group === "next") boAllNext = true;
+  else boPastOpen = true;
+  boOpen.add(b.id);
+  return b;
+}
+function boShow(b) {
+  if (!b) return;
+  boSeek = "";
+  requestAnimationFrame(() => {
+    const row = Array.from($("boList").querySelectorAll("[data-bo]")).find((el) => el.dataset.bo === b.id);
+    if (!row) return;
+    row.scrollIntoView({ block: "center" });
+    const head = row.querySelector(".bo-head");
+    if (head) head.focus({ preventScroll: true });
+  });
+}
 const BO_WAIT = ["pending", "conflict", "expired", "change"];
 const BO_PAST = ["declined", "cancelled", "past"];
 const BO_ERRORS = ["conflict", "already_decided", "not_found", "past", "outside_rules", "offline", "no_permission", "read_only", "no_calendar", "changed", "gone", "calendar_error", "too_many", "too_soon"];
@@ -6137,6 +6160,8 @@ async function loadBookings() {
     boLost = e.status === 0;
   }
   boRender();
+  // Not among them any more: nothing to go to.
+  if (!boError) boSeek = "";
 }
 function boOpenSettings() {
   backTo = "bookings";
@@ -6511,8 +6536,9 @@ function boRender() {
   $("navBoBadge").textContent = String(waiting);
   if (view !== "bookings") return;
   boHeader();
+  const sought = boFind(list);
   const sig = JSON.stringify([boData, boError, boLost, lang, S && S.appointment_accept, S && S.appointment_calendar, dayStart(new Date()), boAllWait, boAllNext, Array.from(boOpen), Array.from(boBusy), Array.from(boNote), apptTasks.map((x) => x.id)]);
-  if (sig === boSig) return;
+  if (sig === boSig) { boShow(sought); return; }
   const host = $("boList");
   const focused = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null;
   // An open drop-down is not pulled from under the finger.
@@ -6568,6 +6594,7 @@ function boRender() {
     const now = Array.from(host.querySelectorAll("[data-bo]")).find((el) => el.dataset.bo === anchor.dataset.bo);
     if (now && now.offsetParent) window.scrollBy(0, now.getBoundingClientRect().top - anchorTop);
   }
+  boShow(sought);
 }
 // One action at a time per booking. Nothing on the page changes until Bageo says so.
 async function boAct(b, action, body) {
@@ -13399,11 +13426,11 @@ window.__bageoHandleBack = function () {
   };
 
   // A tap on a notification can land on a tab: any sheet or settings page open gives way to it.
-  window.__openMobileTab = function (tab) {
+  window.__openMobileTab = function (tab, item) {
     const name = TABS.includes(tab) ? tab : "calls";
     document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch (_) {} });
     backTo = "";
-    setHash(name);
+    setHash(name === "bookings" && item ? name + "/" + item : name);
   };
 
   nsetLoad();
