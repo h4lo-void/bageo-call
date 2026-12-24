@@ -536,4 +536,29 @@ mod tests {
         assert!(Store::open(path.clone()).list().is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
+
+    /// A call left waiting is still tried after the process starts again.
+    #[tokio::test]
+    async fn summary_retry_gap_restart_continues() {
+        let path = temp_file("restart");
+        let store = Store::open(path.clone());
+        store.add(pending("c1", "2026-12-07T05:00:00Z", "2026-12-07T08:02:00Z"));
+        drop(store);
+        let store = Store::open(path.clone());
+        assert_eq!(store.list().len(), 1, "the queue is read back");
+        let redo = fake(vec![Attempt::Failed, Attempt::Done("About: parcel".into())]);
+        let now = t("2026-12-07T08:03:00Z");
+        assert_eq!(run_one(&store, &redo, now).await, Some(Step::Later(now + chrono::Duration::minutes(FAILED_WAIT_MINUTES))));
+        drop(store);
+        let store = Store::open(path.clone());
+        let again = store.list();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].tries, 1);
+        assert_eq!(again[0].due, now + chrono::Duration::minutes(FAILED_WAIT_MINUTES));
+        let later = again[0].due;
+        assert_eq!(run_one(&store, &redo, later).await, Some(Step::Done("About: parcel".into())));
+        assert!(store.list().is_empty(), "a finished call is not tried twice");
+        assert_eq!(redo.finished.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }
