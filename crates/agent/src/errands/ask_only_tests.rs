@@ -683,7 +683,7 @@ async fn price_as_said_is_right_in_every_currency() {
             assert!(q.accept.contains(&format!(" {text} ")), "{currency}: {}", q.accept);
             // After the call: the same number, the same money, the same side of the limit.
             let call = format!("對方：That is {} {currency} for both.", said.to_string().trim_matches('"'));
-            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &call, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop" };
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &call, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
             let reply = json!({"outcome": "need_owner", "summary": "They want {amount}, your limit is {LIMIT}".replace("LIMIT", amount), "details": "", "accepted": false,
                 "quotes": [{"line": 1, "quote": "for both", "total": said, "currency": currency, "includes_all_fees": true}]});
             let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
@@ -911,7 +911,7 @@ async fn consent_the_same_offer_in_other_words_is_one_card() {
         ("notes", vec![json!({}), json!({"notes": "兩盒餅乾禮盒，明天下午3點自取"}), json!({"notes": "2 caixas de biscoitos sortidos, retirada dia 25 de dezembro, às 15h."}), json!({"notes": "60 Dollar für die beiden Schachteln, Endpreis inklusive aller Gebühren"}), json!({"notes": "Assorted cookie gift boxes"}), json!({})]),
         ("action", vec![json!({}), json!({"action": "訂購 2 盒綜合餅乾禮盒，12/25 下午 3 點自取"}), json!({"action": "直接幫我決定下訂"}), json!({"action": "以 60 美元訂兩盒"})]),
         ("numbers", vec![json!({}), json!({"total": null, "unit_price": 30}), json!({"total": null, "unit_price": 30, "quantity": null}), json!({"time_local": "2026-12-25 15:00"}), json!({"time_local": "15:00"}), json!({"time_local": ""}), json!({"quantity": null}), json!({"currency": "", "currency_explicit": false})]),
-        ("refund", vec![json!({"conditions": "不可退款"}), json!({"conditions": "恕不退款"}), json!({"conditions": "付款後不能退費"}), json!({"conditions": "non-refundable"}), json!({"conditions": ""}), json!({"conditions": "No refunds."})]),
+        ("refund", vec![json!({"conditions": "不可退款"}), json!({"conditions": "恕不退款"}), json!({"conditions": "不能退費"}), json!({"conditions": "non-refundable"}), json!({"conditions": ""}), json!({"conditions": "No refunds."})]),
         ("deposit", vec![json!({"conditions": "須先付訂金 20 美元"}), json!({"conditions": "要預付 20 元訂金"}), json!({"conditions": "deposit of 20 dollars"})]),
         ("open", vec![json!({"clarifying_with_callee": true, "includes_all_fees": false}), json!({}), json!({"includes_all_fees": true}), json!({"clarifying_with_callee": true})]),
     ];
@@ -970,6 +970,122 @@ fn consent_a_total_past_the_limit_is_said_with_no_quantity() {
             assert!(over.is_some() == past && (past || unsaid.is_some()) && (!past || unsaid.is_none() || over < unsaid), "{total}: {q}");
         }
     }
+}
+
+/// A refund, a deposit or calling it off is on the owner's card whole, also
+/// when only the offer's own words say it; and the note after their yes holds
+/// nothing of the offer that the card did not show.
+#[tokio::test]
+async fn card_terms_a_yes_covers_what_the_card_shows() {
+    let rig = Rig::new();
+    let long = "Book two rooms with breakfast for the family of Mr. Wang on the quiet side of the house away from the street, with a cot for the baby, a late arrival at eleven, a parking space near the door and SECRETEND of it all";
+    for (i, (extra, whole, hidden)) in [
+        (json!({"action": "Book two rooms with breakfast, no refunds"}), vec!["no refunds"], ""),
+        (json!({"action": "Book two rooms with breakfast and a view of the lake, half refunded when cancelled, until Friday"}), vec!["half refunded when cancelled", "until Friday"], ""),
+        (json!({"action": "Zwei Zimmer mit Frühstück und Seeblick buchen, Anzahlung 20 USD", "conditions": "Stornierung nicht möglich"}), vec!["Anzahlung 20 USD", "Stornierung nicht möglich"], ""),
+        (json!({"action": "預訂兩間含早餐的湖景房，需先付訂金 20 美元，取消只退一半"}), vec!["需先付訂金 20 美元", "取消只退一半"], ""),
+        (json!({"action": "Book two rooms", "notes": "two rooms, refundable in full, only until Friday"}), vec!["refundable in full", "only until Friday"], ""),
+        (json!({"action": long, "conditions": "no refunds"}), vec!["no refunds"], "SECRETEND"),
+        (json!({"action": long}), vec![], "SECRETEND"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hooks = consent_call(&rig, &format!("card-shows-{i}"), json!([]));
+        let (_, q, p) = consent_cards(&hooks, &[consent_offer(extra)]).await;
+        let read = one_line(&q.text, QUESTION_MAX_CHARS);
+        let note = late_answer_client_content(&hooks.proposal_answer(&q, &p, &json!({"answer": q.accept})));
+        for w in whole {
+            assert!(read.contains(w), "{i}: {w}: {read}");
+            assert!(note.contains(w), "{i}: {w}: {note}");
+        }
+        assert!(!note.contains("no conditions") || hidden == "SECRETEND", "{i}: {note}");
+        assert!(hidden.is_empty() || (!read.contains(hidden) && !note.contains(hidden)), "{i}: {read}\n{note}");
+        assert_eq!(choice_text(&q.accept), q.accept, "{i}: the button fits");
+    }
+}
+
+/// Conditions too long for the card: the owner gets no question and nothing to
+/// agree to; the AI is told to say it shorter, and then it goes out.
+#[tokio::test]
+async fn card_terms_that_do_not_fit_are_sent_back_to_be_said_shorter() {
+    let rig = Rig::new();
+    let hooks = consent_call(&rig, "card-long", json!([]));
+    let long = "no refund once the order is confirmed by the shop on the telephone, except when the shop itself cancels it more than two days before the day of the pick-up, in which case half of the deposit is given back in shop credit only and never in cash";
+    for extra in [json!({"conditions": long}), json!({"action": format!("order two boxes, {long}")}), json!({"notes": long})] {
+        let (v, _) = hooks.check_proposal(&consent_offer(extra)).await.expect("a brief");
+        assert_eq!(v.code(), "offer_too_long", "{v:?}");
+        let told = v.to_live_json()["next"].as_str().unwrap_or_default().to_string();
+        assert!(told.contains("fewer words") && told.contains("Nothing is agreed") && told.contains("leave none out"), "{told}");
+    }
+    let (cards, q, _) = consent_cards(&hooks, &[consent_offer(json!({"conditions": "no refund; half the deposit back as credit"}))]).await;
+    assert!(cards == 1 && q.text.contains("no refund; half the deposit back as credit"), "{}", q.text);
+}
+
+/// How much is given back, until when and what part is paid ahead: another one
+/// is another condition, however alike the words are; only plainly the same
+/// said anew is no other card.
+#[tokio::test]
+async fn card_terms_of_another_extent_are_other_terms() {
+    let rig = Rig::new();
+    let hooks = consent_call(&rig, "card-extent", json!([]));
+    let of = |c: &str| hooks.offer_of(&consent_offer(json!({"conditions": c})));
+    for (a, b) in [
+        ("取消可全額退款", "取消可半額退款"),
+        ("取消可全額退款", "取消可部分退款"),
+        ("取消可全額退款，限週五前", "取消可全額退款，限週一前"),
+        ("取消可全額退款，限取貨前一週", "取消可全額退款，限取貨前一天"),
+        ("不可取消", "週五後不可取消"),
+        ("訂金 20%", "訂金 20 美元"),
+        ("訂金 20 美元", "訂金 20 歐元"),
+        ("訂金兩成", "訂金三成"),
+        ("full refund if you cancel by Friday", "half refund if you cancel by Friday"),
+        ("full refund if you cancel by Friday", "full refund if you cancel by Monday"),
+        ("キャンセル時は全額返金", "キャンセル時は半額返金"),
+        ("취소 시 전액 환불", "취소 시 반액 환불"),
+        ("reembolso total si cancela", "reembolso parcial si cancela"),
+        ("remboursement intégral", "remboursement partiel"),
+        ("volle Erstattung bei Stornierung", "halbe Erstattung bei Stornierung"),
+        ("reembolso integral", "reembolso parcial"),
+    ] {
+        assert!(!of(a).same_offer(&of(b)) && !of(b).same_offer(&of(a)), "{a} | {b}");
+    }
+    for (a, b) in [
+        ("不可退款", "恕不退費"), ("不可退款", "non-refundable"), ("不可退款", "No refunds."), ("需付訂金 20 美元", "先付 20 美元訂金"), ("deposit of 20 dollars", "a 20 dollar deposit is required"),
+        ("Stornierung nicht möglich", "keine Stornierung"), ("キャンセル不可", "キャンセルはできません"), ("환불 불가", "환불은 안 됩니다"), ("取消可全額退款", "取消可以全額退費"),
+    ] {
+        assert!(of(a).same_offer(&of(b)) && of(b).same_offer(&of(a)), "{a} | {b}");
+    }
+    // Calling off a booking is what the errand does, no condition: other words for it are no other card.
+    let cancel = |a: &str| hooks.offer_of(&consent_offer(json!({"action": a})));
+    assert!(cancel("取消王先生週五的訂位").same_offer(&cancel("幫王先生取消預約")));
+}
+
+/// A question about a deposit, the shipping or a charge: the total is no such
+/// amount, so a broken one is unclear and the shop is asked again.
+#[tokio::test]
+async fn card_terms_a_broken_deposit_is_never_the_total() {
+    let rig = Rig::new();
+    let hooks = consent_call(&rig, "card-deposit", json!([]));
+    for said in ["예약금은 10,000원입니다.", "총 60,000원입니다."] {
+        hooks.caption(true, said);
+        hooks.caption(false, "네.");
+        hooks.turn_done();
+    }
+    for args in [
+        json!({"question": "要先付訂金 60,0010,000원 嗎？", "options": ["同意", "不同意"]}),
+        json!({"question": "訂金可以嗎？", "options": ["付 60,0010,000원", "不付"]}),
+        json!({"question": "這樣可以嗎？", "options": ["付運費 60,0010,000원", "不付"]}),
+        json!({"question": "Is the handling fee of 60,0010,000원 fine?", "options": ["yes", "no"]}),
+    ] {
+        let Err(back) = hooks.ask_send(&args, Duration::from_secs(1)) else { panic!("it went out: {args}") };
+        assert_eq!(back["error"], "unclear_amount", "{back}");
+    }
+    assert!(rig.store.get("card-deposit").unwrap().questions.is_empty());
+    assert_eq!(universal::mend_amounts("訂金 60,0010,000원", "총 60,000원입니다."), "訂金 —원");
+    let total = json!({"question": "合計 60,0010,000원 可以嗎？", "options": ["可以", "不可以"]});
+    assert!(hooks.ask_send(&total, Duration::from_secs(1)).is_ok());
+    assert_eq!(rig.store.get("card-deposit").unwrap().questions[0].text, "合計 60,000원 可以嗎？");
 }
 
 /// What the call's functions tell the AI: no offer is its own to accept.

@@ -2051,6 +2051,10 @@ struct Live {
     /// Only voicemail or a recording answered, and no message was left
     /// ([`CallHooks::note_voicemail_silent`]).
     vm_silent: bool,
+    /// The last line before the owner's yes to an offer, and before their last
+    /// answer to a question.
+    yes_at: Option<u64>,
+    answer_at: Option<u64>,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -2844,6 +2848,18 @@ impl ErrandStore {
         lines.join("\n")
     }
 
+    /// The owner said yes on errand `id`'s call, and the other side said nothing
+    /// after the AI had spoken again: what it told them may not have been heard.
+    /// `one_answer`: the owner answered one question, so that was the yes where
+    /// none was to an offer.
+    fn yes_unheard(&self, id: &str, one_answer: bool) -> bool {
+        let all = self.live();
+        let Some(l) = all.get(id) else { return false };
+        let Some(at) = l.yes_at.or(l.answer_at.filter(|_| one_answer)) else { return false };
+        let since = l.lines.iter().filter(|x| x.seq > at);
+        !since.skip_while(|x| x.who != "ai").any(|x| x.who == "callee")
+    }
+
     fn callee_spoke(&self, id: &str) -> bool {
         self.live().get(id).is_some_and(|l| l.callee_spoke)
     }
@@ -3056,8 +3072,10 @@ impl CallHooks {
     /// Whether it reached the owner: [`AskTicket::reached_owner`].
     pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
         // A model wrote these: an amount whose digits make no number is the
-        // price they last named.
-        let said = self.store.callee_tail(&self.errand_id, PRICE_LINES);
+        // price they last named, unless a deposit or a charge is asked about.
+        let texts = args.get("options").and_then(Value::as_array).into_iter().flatten().chain(args.get("question"));
+        let charge = texts.filter_map(Value::as_str).any(universal::names_charge);
+        let said = if charge { String::new() } else { self.store.callee_tail(&self.errand_id, PRICE_LINES) };
         let (question, question_unclear) = universal::mended(args.get("question").and_then(Value::as_str).unwrap_or(""), &said);
         // Payment terms are asked with their words whole (plan §14.0 question 2).
         let question = one_line(&question, QUESTION_MAX_CHARS);
@@ -3369,6 +3387,10 @@ impl CallHooks {
                 if ask.currency.is_empty() && ask.total_minor.is_some() {
                     ask.currency = local.clone();
                 }
+                let q = universal::owner_question(b, ask, &p, locale::notify_lang());
+                if !universal::card_shows_terms(&q, &p) {
+                    verdict = universal::ProposalVerdict::TooLong;
+                }
             }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
                 b.record_proposal(&p);
@@ -3379,7 +3401,9 @@ impl CallHooks {
                 b.commit_guard.revision = b.revision;
                 b.commit_guard.attempt = attempt;
             }
-            *last = Some(p.clone());
+            if verdict != universal::ProposalVerdict::TooLong {
+                *last = Some(p.clone());
+            }
             out = Some((verdict, p));
         });
         if out.is_some() {
@@ -3436,6 +3460,10 @@ impl CallHooks {
             return v.to_live_json();
         }
         if approved {
+            if let Some(l) = self.store.live().get_mut(&self.errand_id) {
+                l.close();
+                l.yes_at = Some(l.seq);
+            }
             self.store.persist_later();
         }
         let label = match reply {
@@ -5700,7 +5728,7 @@ fn result_waits() -> (Duration, Vec<Duration>) {
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
 /// read or reads garbled is asked once more; none: the owner's, with the
 /// call's record, never dialed again.
-async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::UniversalBrief, dialogue: &str, call_summary: &str) -> (Outcome, universal::Effects) {
+async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::UniversalBrief, dialogue: &str, call_summary: &str, unheard: bool) -> (Outcome, universal::Effects) {
     let lang = locale::notify_lang();
     let w = words(lang);
     let unreadable = || universal::unreadable_outcome(w.no_result.clone(), clip(&clean_text(call_summary), 800));
@@ -5709,8 +5737,12 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     };
     let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(cb.settings)) } else { e.sim_country.clone() };
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M (%A)").to_string();
-    let system = universal::result_prompt(lang.name_en(), &now);
+    let mut system = universal::result_prompt(lang.name_en(), &now);
     let answers = owner_answers(e);
+    let yes_unheard = unheard && !b.only_asks;
+    if yes_unheard {
+        system.push_str(universal::YES_UNHEARD_RESULT);
+    }
     let user = universal::result_input(b, dialogue, &e.owner_instructions, &answers);
     let owner_answered: Vec<String> = answers.iter().filter_map(|(q, a)| a.as_ref().map(|a| format!("{q}\n{a}"))).collect();
     let owner_said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.iter().cloned()).collect();
@@ -5722,7 +5754,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     // All the model was given, and the names it may know: a writing in none of it is a slip.
     let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
     let mut slipped: Option<(Outcome, universal::Effects)> = None;
-    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who(), yes_unheard };
     let mut tries = 0;
     let (total, pauses) = result_waits();
     let planned = crate::summary::planned(cb.settings);
@@ -5937,7 +5969,8 @@ pub async fn after_call(
                     &fallback
                 }
             };
-            let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary).await;
+            let one_answer = e.questions.iter().filter(|q| q.answered_by.as_deref() == Some("owner")).count() == 1;
+            let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
             }
@@ -7363,6 +7396,7 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
         l.pending = None;
         sent.map_err(|_| "question_closed")?;
         l.line("owner", &text);
+        l.answer_at = Some(l.seq);
         return Ok(());
     }
     // No question id: an instruction, whether or not a card is open. It goes
