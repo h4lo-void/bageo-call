@@ -29,8 +29,10 @@
 # A request (switch or audio helper) is run only for the app the system lists
 # (packages.list) exactly once, not debuggable (a debuggable app can be entered with
 # `adb shell run-as` by anyone with adb), with a user ID no other package shares, that
-# owns its folder, and with its usual data folder; anything else is refused
-# (error=app_refused). The module installs a release build of the app.
+# owns its folder, with its usual data folder, and as a privileged system app (`privapp`
+# in the entry's SELinux info: the module's copy, not an app of the same name somebody
+# installed); anything else is refused (error=app_refused). The module installs a release
+# build of the app.
 trap '' HUP
 
 # Run like a root shell from adb: the system shell and toybox. Boot scripts run in the
@@ -190,6 +192,12 @@ app_allowed() {
     REFUSED="app data folder unexpected"
     return 1
   fi
+  # As in default:privapp:targetSdkVersion=35:partition=system. An update of the module's
+  # copy (/data/app) keeps privapp: Android scans it with the system app's own flags.
+  case ":$5:" in
+    *:privapp:*) ;;
+    *) REFUSED="app is not installed as a privileged system app"; return 1 ;;
+  esac
   shared=$(grep -c "^[^ ]* $APP_UID " "$PKGLIST" 2>/dev/null)
   if [ "$shared" != 1 ]; then
     REFUSED="app shares its user ID"

@@ -66,18 +66,36 @@ rm -f /data/adb/pixelcallai/daemon.pid 2>/dev/null || true
     fi
   fi
 
+  # Whether the installed app is the copy this module puts into the system. Magisk's own
+  # mount and the overlay in post-fs-data.sh both show it in this one folder. An app of the
+  # same name somewhere else (/data/app, /mnt/expand) can be anybody's, unless it is an
+  # update of that copy: the copy is there, and Android lists the app as a system app.
+  # Android only lets an update signed with the same key take a system app's place, and
+  # removes an app with another key when a system app of its name appears.
+  module_app() {
+    APP_PATH=$(pm path "$PKG" 2>/dev/null)
+    case "$APP_PATH" in
+      "package:/system/priv-app/$PKG/"*) return 0 ;;
+      package:*) ;;
+      *) return 1 ;;
+    esac
+    [ -f "/system/priv-app/$PKG/base.apk" ] || return 1
+    pm list packages -s 2>/dev/null | tr -d '\r' | grep -qxF "package:$PKG"
+  }
+
   # Wait until PackageManager sees our priv-app before touching Dialer.
   j=0
   while [ "$j" -lt 30 ]; do
-    if pm path "$PKG" 2>/dev/null | grep -q "priv-app.*${PKG}\|/${PKG}/"; then
+    if module_app; then
       break
     fi
     sleep 2
     j=$((j + 1))
   done
 
-  if ! pm path "$PKG" >/dev/null 2>&1; then
-    log -t pixelcallai_uplink "service.sh: $PKG not installed — skip dialer takeover (safe)"
+  # Without it nothing below runs: no permissions, no roles, no mode helper, no hook.
+  if ! module_app; then
+    log -t pixelcallai_uplink "service.sh: this module's $PKG is not installed (found: ${APP_PATH:-none}) — skip dialer takeover (safe)"
     exit 0
   fi
 

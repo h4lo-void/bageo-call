@@ -155,7 +155,8 @@ case "$name" in
         if [ "$3" = -d ]; then
           if [ ! -f "$ST/no_google" ] && [ "$(rd gd_enabled)" != 1 ]; then echo "package:$GD"; fi
         else
-          echo "package:com.pixelcallai.streamer"
+          # not_system: Bageo is only an app somebody installed.
+          [ "$3" = -s ] && [ -f "$ST/not_system" ] || echo "package:com.pixelcallai.streamer"
           if [ ! -f "$ST/no_google" ]; then echo "package:$GD"; fi
           rd system_pkgs
           [ "$3" = -s ] || rd extra_pkgs
@@ -231,12 +232,25 @@ inject() { echo "$1" >> "$ST/inject"; }
 run_apply() { PATH="$TMP/bin:$PATH" sh "$ST/apply_mode.sh" "$@" >/dev/null 2>&1; RC=$?; }
 run_heal() { PATH="$TMP/bin:$PATH" sh "$ST/heal_mode.sh" >/dev/null 2>&1; RC=$?; }
 # service.sh as at boot, its background part run to the end before this returns. It runs
-# from the case's module folder $ST/module, where the other scripts are not present.
+# from the case's module folder $ST/module, where mode_daemon.sh is a stub that logs its
+# start and the other scripts are not present; so is the hook manager's command, $ST/cli.
+# $ST/pm_path is what `pm path` prints for the app: the module's copy unless the case set it.
+# $ST/system stands in for /system where the script looks for that copy.
 run_boot() {
   mkdir -p "$ST/module"
-  [ -e "$ST/pm_path" ] || echo "package:/system/priv-app/$PKG/$PKG.apk" > "$ST/pm_path"
-  sed -e "s#/data/adb/pixelcallai#$ST/data#g" -e 's#^) &$#)#' "$MOD/service.sh" > "$ST/module/service.sh"
+  [ -e "$ST/pm_path" ] || echo "package:/system/priv-app/$PKG/base.apk" > "$ST/pm_path"
+  printf '#!/bin/sh\n: > "%s/daemon_started"\n' "$ST" > "$ST/module/mode_daemon.sh"
+  printf '#!/bin/sh\necho "cli $*" >> "%s/calls"\n' "$ST" > "$ST/cli"
+  chmod +x "$ST/cli"
+  sed -e "s#/data/adb/pixelcallai#$ST/data#g" -e "s#/data/adb/modules/zygisk_vector/cli#$ST/cli#" \
+    -e 's#/system/bin/sh "#sh "#' -e "s#\[ -f \"/system/#[ -f \"$ST/system/#" -e 's#^) &$#)#' "$MOD/service.sh" > "$ST/module/service.sh"
   PATH="$TMP/bin:$PATH" sh "$ST/module/service.sh" >/dev/null 2>&1; RC=$?
+}
+# yes when the last run_boot started mode_daemon.sh (in the background: up to 2 s).
+daemon_started() {
+  n=0
+  while [ ! -e "$ST/daemon_started" ] && [ "$n" -lt "${1:-20}" ]; do sleep 0.1; n=$((n + 1)); done
+  if [ -e "$ST/daemon_started" ]; then echo yes; else echo no; fi
 }
 
 # The phone matches its mode file.
@@ -556,6 +570,61 @@ run_boot
 eq "exit" "$RC" 0; is_normal_phone
 eq "nothing saved" "$([ -e "$ST/data/orig_dialer" ] && echo saved || echo none)" none
 
+# The module's own copy of the app gets everything: permissions, both roles, the mode
+# helper, the hook.
+given() { grep -Ec '^(pm (grant|enable|disable)|cmd (role|appops|notification)|telecom set|settings put|dumpsys deviceidle|am |cli )' "$ST/calls"; }
+module_copy() { mkdir -p "$ST/system/priv-app/$PKG"; : > "$ST/system/priv-app/$PKG/base.apk"; }
+all_given() {
+  eq "exit" "$RC" 0; is_ai_phone; eq "screening" "$(rd screening)" "$PKG"
+  eq "permissions" "$(grep -c "^pm grant $PKG " "$ST/calls")" 11
+  eq "mode helper started" "$(daemon_started)" yes
+  eq "hook set" "$(grep -c '^cli scope set com.pixelcallai.streamer com.android.phone/0$' "$ST/calls")" 1
+  eq "app started" "$(grep -c '^am start-foreground-service ' "$ST/calls")" 1
+}
+setup boot_module_app; normal_phone; echo ai > "$ST/data/mode"
+run_boot
+all_given
+
+# So does an update of that copy: installed in /data/app, still a system app.
+setup boot_updated_app; normal_phone; echo ai > "$ST/data/mode"; module_copy
+echo "package:/data/app/~~a1==/$PKG-b2==/base.apk" > "$ST/pm_path"
+run_boot
+all_given
+
+# In normal mode too: the mode helper runs, and a Google Phone left off is put right.
+setup boot_updated_app_normal; normal_phone; echo 0 > "$ST/gd_enabled"; echo "$PKG" > "$ST/dialer"; module_copy
+cat "$ST/heal_mode.sh" > "$ST/heal_copy"; mkdir -p "$ST/module"; mv "$ST/heal_copy" "$ST/module/heal_mode.sh"
+echo "package:/data/app/~~a1==/$PKG-b2==/base.apk" > "$ST/pm_path"
+run_boot
+eq "exit" "$RC" 0; is_normal_phone; eq "mode helper started" "$(daemon_started)" yes
+
+# The module's copy is there but Android runs somebody else's app, or Android still calls
+# the app a system app but the copy is gone: nothing is given.
+for case in not_system no_copy; do
+  setup "boot_other_app_$case"; normal_phone; echo ai > "$ST/data/mode"
+  if [ "$case" = not_system ]; then module_copy; touch "$ST/not_system"; fi
+  echo "package:/data/app/~~a1==/$PKG-b2==/base.apk" > "$ST/pm_path"
+  run_boot
+  eq "exit" "$RC" 0; eq "nothing given" "$(given)" 0; eq "phone app" "$(rd dialer)" "$GD"
+  eq "mode helper not started" "$(daemon_started 3)" no
+done
+
+# An app of the same name from anywhere else, or none at all, gets nothing, in both modes.
+for mode in ai normal; do
+  for path in "/data/app/~~a1==/$PKG-b2==/base.apk" "/data/app/$PKG-1/base.apk" "/data/app/$PKG/base.apk" \
+      "/data/app/priv-app/$PKG/base.apk" "/mnt/expand/0000-1111/app/~~a1==/$PKG-b2==/base.apk" \
+      "/system/app/$PKG/base.apk" ""; do
+    setup boot_other_app; normal_phone; echo "$mode" > "$ST/data/mode"; touch "$ST/not_system"
+    CASE="boot_other_app $mode ${path:-none}"
+    if [ -n "$path" ]; then echo "package:$path" > "$ST/pm_path"; else : > "$ST/pm_path"; fi
+    run_boot
+    eq "exit" "$RC" 0; eq "nothing given" "$(given)" 0
+    eq "phone app" "$(rd dialer)" "$GD"; eq "screening" "$(rd screening)" ""
+    eq "mode helper not started" "$(daemon_started 3)" no
+    eq "said why" "$(grep -c "^log .*is not installed (found: ${path:+package:}${path:-none})" "$ST/calls")" 1
+  done
+done
+
 # Standalone Daily Sound mode (app-nodnd-*): switches dialer without touching zen_mode or volumes.
 setup ai_nodnd; normal_phone; echo 0 > "$ST/zen"; echo 5 > "$ST/vol_2"; echo 6 > "$ST/vol_5"
 run_apply ai app-nodnd-daily-1
@@ -685,10 +754,11 @@ wait_state() {
   done
   return 1
 }
-# The package list: the app once, as $1 (debuggable 1 or not 0), owned by this user.
+# The package list: the app once, as $1 (debuggable 1 or not 0), owned by this user, with
+# the SELinux info $2 (a privileged system app's when not given).
 pkg_list() {
   echo "com.android.shell 2000 0 /data/user/0/com.android.shell platform:privapp none" > "$ST/packages.list"
-  echo "$PKG $ME $1 /data/user/0/$PKG default:privapp:targetSdkVersion=34 3003 0 27 1 @system" >> "$ST/packages.list"
+  echo "$PKG $ME $1 /data/user/0/$PKG ${2-default:privapp:targetSdkVersion=34} 3003 0 27 1 @system" >> "$ST/packages.list"
 }
 # The daemon for a case: its folders in the case folder (by their real path, as on a
 # phone), the 2 s loop shortened, apply_mode.sh replaced by a stub that logs its run.
@@ -910,10 +980,29 @@ pkg_list 0
 sed "s#/data/user/0/$PKG #/data/data/x #" "$ST/packages.list" > "$ST/packages.list.new"
 mv "$ST/packages.list.new" "$ST/packages.list"
 refused dir-1 "another data folder"
+said() { grep -c 'request refused: app is not installed as a privileged system app' "$ST/daemon.log"; }
+eq "not privileged: not said yet" "$(said)" 0
+pkg_list 0 default:targetSdkVersion=34
+refused user-1 "an app installed by hand"
+eq "not privileged: said why" "$(said)" 1
+printf 'start call-9\n' > "$ST/app/files/mode/audio_helper"
+wait_state audio_helper=call-9; eq "its helper request: taken" "$?" 0
+state_has audio_helper_result=app_refused; eq "its helper request: refused" "$?" 0
+pkg_list 0 default:notprivapp:privapps:targetSdkVersion=34
+refused user-2 "a name that only contains privapp"
+pkg_list 0 ''
+refused user-3 "an empty SELinux info"
+sed "s#^\($PKG $ME 0 [^ ]*\) .*#\1#" "$ST/packages.list" > "$ST/packages.list.new"
+mv "$ST/packages.list.new" "$ST/packages.list"
+refused user-4 "no SELinux info"
 rm -f "$ST/packages.list"
 refused none-1 "no package list"
 eq "none of those ran" "$(order_count apply)" 1
 eq "no helper started" "$(order_count helper)" 0
+pkg_list 0 platform:privapp:targetSdkVersion=35:partition=system
+printf 'ai rel-2\n' > "$ST/app/files/mode/request"
+wait_order apply 2
+eq "a release build in the newer Android's words switches" "$(order_count apply)" 2
 stop_daemon
 
 # The app swaps its folder for a link to a folder that is not its own: nothing there is
