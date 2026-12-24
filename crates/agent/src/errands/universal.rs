@@ -1017,7 +1017,9 @@ impl ProposalVerdict {
                 "Do not accept yet: nothing is decided. Tell them in one short sentence that begins with no word of agreement: it is not decided yet, and you ask them not to place or register it yet."
             }
             ProposalVerdict::Deny => "Do not accept this. Decline politely.",
-            ProposalVerdict::QueryExistingOnly => "An order or booking may already exist. Only ask about the existing one; do not make another.",
+            ProposalVerdict::QueryExistingOnly => {
+                "An order or booking may already exist. Only ask about the existing one; do not make another. What they name or add now (another price, a fee, an extra) is not agreed: say in a whole sentence that only what was agreed before is wanted, and name it; never a bare word of agreement."
+            }
             ProposalVerdict::StaleRevision => "This offer is out of date. Ask them for the current terms, then check again.",
         };
         match self {

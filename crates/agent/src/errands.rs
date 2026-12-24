@@ -3978,9 +3978,17 @@ pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
 /// Told to the AI when it began to answer a price of theirs, or their first
 /// answer to what it calls for, without a function call first: nothing of
 /// that reply was heard.
-pub fn offer_first_client_content() -> String {
+/// `approved`: the owner has said yes to an offer on this call. That one
+/// stands, and the note must not take it back (told to agree to nothing, the
+/// AI would not confirm what the owner had agreed to).
+pub fn offer_first_client_content(approved: bool) -> String {
+    let what = if approved {
+        "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
+    } else {
+        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
+    };
     crate::prompts::client_turn(&format!(
-        "[System note, not said by the other person] The other side did not hear what you just began to say: your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start. {}",
+        "[System note, not said by the other person] The other side did not hear what you just began to say: {what} {}",
         CALL_LANGUAGE.get()
     ))
 }

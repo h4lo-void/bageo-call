@@ -7,14 +7,17 @@
 //! (check_proposal); the shop had written the order down by then.
 //!
 //! A reply is held only when the program can tell that an offer is before it:
-//! their words name a price it has not been handed (a number new to the call,
-//! or one said before that no function call followed), or they are their
-//! first answer to what the AI calls for, where an offer without a number
-//! comes ("seven is full, I put you down for half past, what name?"). It
-//! makes no difference whether the owner was asked about another offer, said
-//! yes to one, or they say goodbye in the same breath. Their words are in
-//! before the reply's first audio, so the program knows this as the reply
-//! begins and does not have to guess how long to wait:
+//! their words name a price it has not been handed, or they are their first
+//! answer to what the AI calls for, where an offer without a number comes
+//! ("seven is full, I put you down for half past, what name?"). A price is
+//! an amount of money they have not said before or that no offer handed over
+//! has followed ("20 more" when the task is for 20 people is one), and, until
+//! the owner has said yes to an offer, any number new to the call. Once the
+//! owner has said yes only money counts: an order number or a phone number
+//! read out after it is none. It makes no difference whether the owner is
+//! being asked about another offer or they say goodbye in the same breath.
+//! Their words are in before the reply's first audio, so the program knows
+//! this as the reply begins and does not have to guess how long to wait:
 //!
 //! - the function call comes first: nothing was held, nothing is late;
 //! - audio comes first: it is held [`PRICE_WAIT`] for a call on its way. The
@@ -34,14 +37,23 @@
 //! of the program's asked for, a reply to a recording, a menu or a queue.
 //!
 //! Their words come in before the reply's first audio (156 of 158 turns
-//! measured). When they are not in yet the reply is held until they are, and
-//! let go at once if there is no such price in them.
+//! measured). When they are not in yet the reply is held until they are, its
+//! end included, and let go at once if there is no such price in them; when
+//! they have not come after [`HOLD_MAX`] it is asked for again, for nobody
+//! knows what it answered. A price in words that come after a reply has begun
+//! to go out stops it there ([`Heard::Cut`]).
+//!
+//! A dropped reply ends with the server's `interrupted`, `generationComplete`
+//! or `turnComplete` ([`OfferHold::rest_of_dropped`]): what comes after is
+//! the next reply and is never taken for the rest of it. The owner's decision
+//! withdraws an asking the model has not answered, and a new connection
+//! starts with nothing held, looked at or dropped.
 
 use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{names_new_price, numbers_in, MILLI};
+use crate::errands::universal::{money_mentions, names_new_price, numbers_in, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -55,14 +67,20 @@ pub const PRICE_WAIT: Duration = Duration::from_millis(120);
 /// price goes out when its wait is over.
 const AGAIN_MAX: u8 = 4;
 
-/// The rest of a dropped reply is expected no longer than this.
-const DROP_MAX: Duration = Duration::from_secs(3);
+/// A dropped reply goes on coming no longer than this: the server ends it
+/// within 20 ms of the note (measured), and the next one begins 0.4 s later.
+const DROP_MAX: Duration = Duration::from_secs(1);
 
-/// What the call is doing as a reply begins.
+/// How long the line stays open for the answer to a note after their goodbye.
+const TOLD_MAX: Duration = Duration::from_secs(3);
+
+/// What the call is doing as a reply begins or words of theirs come.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Now {
     /// A recording, a menu or a queue plays, or the call is being wound up.
     pub no_reply_to_them: bool,
+    /// The owner said yes to an offer.
+    pub approved: bool,
     /// Their turns so far (their voice has ended this many times).
     pub their_turns: u64,
 }
@@ -77,6 +95,36 @@ pub enum Late {
     Again,
 }
 
+/// What words of theirs mean for the reply under way.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Heard {
+    Nothing,
+    /// The reply held until they were in may go.
+    Go,
+    /// They name a price and a reply to them is going out already: it stops
+    /// here, and the model is told to hand the offer over first.
+    Cut,
+}
+
+/// What a message of the server's is while a reply is being dropped.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Rest {
+    /// Not of the dropped reply: handled as any message.
+    No,
+    /// Of the dropped reply: not heard, not handled.
+    Dropped,
+    /// The dropped reply was cut off, or the end of one that had begun to go
+    /// out: the session clears up after the turn.
+    CutOff,
+}
+
+/// A reply being dropped: its audio is still coming, or only its end is.
+#[derive(Clone, Copy)]
+enum Dropping {
+    Coming(Instant),
+    Ending(Instant),
+}
+
 struct Held {
     since: Instant,
     /// The model's messages, as they came.
@@ -87,6 +135,8 @@ struct Held {
     priced: bool,
     /// What the model says to being asked again.
     told: bool,
+    /// Its turn is over: with `turnComplete`, or `generationComplete` alone.
+    over: Option<bool>,
 }
 
 #[derive(Default)]
@@ -102,21 +152,28 @@ pub struct OfferHold {
     ai_turns: u32,
     /// Their words no reply has begun to answer.
     words: String,
-    /// Every number so far.
+    /// Every number so far, and those said as an amount of money.
     known: Vec<i128>,
-    /// Their numbers no function call has followed yet.
+    money: Vec<i128>,
+    /// Their numbers, and their amounts of money, no offer handed over has
+    /// followed yet.
     open: Vec<i128>,
+    open_money: Vec<i128>,
     /// Their turns when the last reply ended or a function was called.
     their_turns: u64,
-    /// The model's turn under way has been looked at.
+    /// The model's turn under way has been looked at, and went out.
     looked: bool,
+    passed: bool,
     held: Option<Held>,
     /// The model was told to hand the offer over first, and has not answered.
-    told: bool,
-    told_at: Option<Instant>,
+    told: Option<Instant>,
+    /// The connection changed with a reply to a price held, dropped or asked
+    /// for again: the first reply of the new one answers that price.
+    owed: bool,
     again: u8,
-    /// A reply was dropped at [`Late::Again`]: since when the rest of it is.
-    dropping: Option<Instant>,
+    dropping: Option<Dropping>,
+    /// The reply being dropped had begun to go out.
+    dropping_seen: bool,
 }
 
 impl OfferHold {
@@ -126,24 +183,43 @@ impl OfferHold {
         OfferHold { on: task.is_some(), known: numbers.clone(), task: numbers, ..Default::default() }
     }
 
-    /// Words of theirs. True: the reply held until they were in may go.
-    pub fn their_words(&mut self, said: &str) -> bool {
+    /// Words of theirs.
+    pub fn their_words(&mut self, said: &str, now: Now, at: Instant) -> Heard {
         if !self.on {
-            return false;
+            return Heard::Nothing;
         }
         self.words.push_str(said);
         self.words.push(' ');
-        // Words that come while a reply waits for them are what it answers.
-        if !self.held.as_ref().is_some_and(|h| h.unsure) {
-            return false;
+        match self.held.as_ref().map(|h| h.unsure) {
+            // Words that come while a reply waits for them are what it answers.
+            Some(true) => {
+                let priced = self.take_words(now.approved) | std::mem::take(&mut self.first_due);
+                self.their_turns = now.their_turns;
+                if let Some(h) = self.held.as_mut() {
+                    (h.unsure, h.priced) = (false, priced);
+                    // The wait for a call begins now.
+                    h.since = at;
+                }
+                if priced {
+                    Heard::Nothing
+                } else {
+                    Heard::Go
+                }
+            }
+            Some(false) => Heard::Nothing,
+            // A reply to them is going out: these are more of what it answers.
+            None if self.passed && self.stated && !now.no_reply_to_them => {
+                let priced = self.take_words(now.approved);
+                self.their_turns = now.their_turns;
+                if !priced || self.again >= AGAIN_MAX {
+                    return Heard::Nothing;
+                }
+                self.ask_again(at);
+                (self.dropping, self.dropping_seen) = (Some(Dropping::Coming(at)), true);
+                Heard::Cut
+            }
+            None => Heard::Nothing,
         }
-        let priced = self.take_words() | std::mem::take(&mut self.first_due);
-        if let Some(h) = self.held.as_mut() {
-            (h.unsure, h.priced) = (false, priced);
-            // The wait for a call begins now.
-            h.since = Instant::now();
-        }
-        !priced
     }
 
     /// Words the AI was heard to say.
@@ -155,19 +231,29 @@ impl OfferHold {
     }
 
     /// Their words are being answered: whether they name a price the program
-    /// was not handed (a new number, money in words, or a number of theirs no
-    /// function call has followed).
-    fn take_words(&mut self) -> bool {
+    /// was not handed. `approved`: the owner said yes to an offer, and only
+    /// money is one.
+    fn take_words(&mut self, approved: bool) -> bool {
         let words = std::mem::take(&mut self.words);
         let numbers = numbers_in(&words);
-        let priced = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
+        let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
+        let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
+            // Money with its number written out ("fifty dollars more").
+            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known));
+        let number = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
         for n in numbers {
             if n != MILLI && !self.known.contains(&n) {
                 self.open.push(n);
             }
             self.known.push(n);
         }
-        priced
+        for a in amounts {
+            if !self.money.contains(&a) {
+                self.open_money.push(a);
+                self.money.push(a);
+            }
+        }
+        money || (number && !approved)
     }
 
     /// The model's turn begins with audio in `message`: true, it is held.
@@ -177,16 +263,22 @@ impl OfferHold {
         }
         self.looked = true;
         let heard = !self.words.trim().is_empty();
-        let told = std::mem::take(&mut self.told);
+        let told = self.told.take().is_some();
+        let owed = std::mem::take(&mut self.owed);
         let theirs = heard || now.their_turns > self.their_turns;
         // Their first answer to what the AI calls for is where an offer comes
         // ("seven is full, I put you down for half past, what name?" has no
         // new number in it): held like a price, once.
-        let priced = heard && (self.take_words() | (self.stated && std::mem::take(&mut self.first_due)));
-        if !self.stated || now.no_reply_to_them || !(theirs || told) || (heard && !priced && !told) {
+        let priced = owed | (heard && (self.take_words(now.approved) | (self.stated && std::mem::take(&mut self.first_due))));
+        if heard {
+            // Taken: a later reply to the same turn does not wait for them.
+            self.their_turns = now.their_turns;
+        }
+        if !self.stated || now.no_reply_to_them || !(theirs || told || owed) || (heard && !priced && !told) {
+            self.passed = true;
             return false;
         }
-        self.held = Some(Held { since: at, messages: vec![message.to_string()], unsure: !heard && !told, priced, told });
+        self.held = Some(Held { since: at, messages: vec![message.to_string()], unsure: !heard && !told && !owed, priced, told, over: None });
         true
     }
 
@@ -194,11 +286,16 @@ impl OfferHold {
         self.held.is_some()
     }
 
-    /// More of the held reply.
-    pub fn keep(&mut self, message: &str) {
-        if let Some(h) = self.held.as_mut() {
-            h.messages.push(message.to_string());
+    /// More of the held reply; `over`: its turn ends with this message, with
+    /// `turnComplete` (true) or `generationComplete` alone. True: it has ended
+    /// and nothing more is waited for (their words are in).
+    pub fn keep(&mut self, message: &str, over: Option<bool>) -> bool {
+        let Some(h) = self.held.as_mut() else { return false };
+        h.messages.push(message.to_string());
+        if let Some(whole) = over {
+            h.over = Some(whole || h.over == Some(true));
         }
+        over.is_some() && !h.unsure
     }
 
     /// The held reply waited long enough.
@@ -206,59 +303,138 @@ impl OfferHold {
         self.held.as_ref().is_some_and(|h| at.duration_since(h.since) >= if h.unsure { HOLD_MAX } else { PRICE_WAIT })
     }
 
-    /// The held reply waited long enough, or is `over`, and no function call
+    /// The held reply waited long enough, or is over, and no function call
     /// came.
-    pub fn late(&mut self, over: bool, at: Instant) -> Late {
+    pub fn late(&mut self, at: Instant) -> Late {
         let Some(h) = self.held.take() else { return Late::Go(Vec::new()) };
-        if !h.priced || self.again >= AGAIN_MAX {
+        // Their words never came: what it answered is not known, and it is
+        // asked for again rather than let go.
+        if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
                 // Asked again and no offer handed over: these numbers were none.
+                // An amount of money stays theirs to hand over when it is said again.
                 self.open.clear();
             }
+            self.passed = true;
             return Late::Go(h.messages);
         }
-        self.again += 1;
-        self.told = true;
-        self.told_at = Some(at);
-        self.looked = false;
-        self.dropping = (!over).then_some(at);
+        self.ask_again(at);
+        self.dropping_seen = false;
+        self.dropping = match h.over {
+            None => Some(Dropping::Coming(at)),
+            Some(false) => Some(Dropping::Ending(at)),
+            Some(true) => None,
+        };
         Late::Again
+    }
+
+    fn ask_again(&mut self, at: Instant) {
+        self.again += 1;
+        self.told = Some(at);
+        self.looked = false;
+        self.passed = false;
     }
 
     /// A reply is held, or the model was just told to hand an offer over and
     /// its answer is on the way: they said goodbye with their price, and the
     /// line is not closed on the quiet before that answer is heard.
     pub fn busy(&self, at: Instant) -> bool {
-        self.held.is_some() || (self.told && self.told_at.is_some_and(|t| at.duration_since(t) < DROP_MAX))
+        self.held.is_some() || self.told.is_some_and(|t| at.duration_since(t) < TOLD_MAX)
     }
 
-    /// The reply dropped at [`Late::Again`] is still coming.
-    pub fn dropping(&self, at: Instant) -> bool {
-        self.dropping.is_some_and(|since| at.duration_since(since) < DROP_MAX)
-    }
-
-    /// The dropped reply's turn is over.
-    pub fn dropped_over(&mut self) {
-        self.dropping = None;
+    /// A message of the server's while a reply is being dropped: with audio or
+    /// the AI's words in it (`speech`), or one of the three ends of a turn.
+    pub fn rest_of_dropped(&mut self, speech: bool, generation_complete: bool, turn_complete: bool, interrupted: bool, at: Instant) -> Rest {
+        let (coming, since) = match self.dropping {
+            Some(Dropping::Coming(since)) => (true, since),
+            Some(Dropping::Ending(since)) => (false, since),
+            None => return Rest::No,
+        };
+        if at.duration_since(since) >= if coming { DROP_MAX } else { TOLD_MAX } {
+            self.dropping = None;
+            return Rest::No;
+        }
+        // A reply that had begun to go out is a turn the session saw begin: it
+        // sees its end too.
+        let end = if self.dropping_seen { Rest::CutOff } else { Rest::Dropped };
+        if interrupted {
+            // No turnComplete follows a cut turn for sure: only its end may still come.
+            self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
+            return Rest::CutOff;
+        }
+        if turn_complete {
+            self.dropping = None;
+            return end;
+        }
+        if generation_complete {
+            self.dropping = Some(Dropping::Ending(at));
+            return end;
+        }
+        match (speech, coming) {
+            (true, true) => Rest::Dropped,
+            // Speech after its end is the next reply.
+            (true, false) => {
+                self.dropping = None;
+                Rest::No
+            }
+            (false, _) => Rest::No,
+        }
     }
 
     /// The held reply, to go through as it came.
     pub fn release(&mut self) -> Vec<String> {
+        self.passed = true;
         self.held.take().map(|h| h.messages).unwrap_or_default()
     }
 
-    /// The model called a function: how many held messages are dropped.
-    pub fn function_called(&mut self, their_turns: u64) -> usize {
+    /// The model called a function (`offer`: it handed an offer over; else
+    /// `handed`: the numbers in what it asks): how many held messages are
+    /// dropped. An offer handed over settles their numbers so far; a question
+    /// about something else settles only the numbers in it.
+    pub fn function_called(&mut self, their_turns: u64, offer: bool, handed: &[i128], approved: bool) -> usize {
         if !self.words.trim().is_empty() {
-            self.take_words();
+            self.take_words(approved);
         }
-        self.open.clear();
+        if offer {
+            self.open.clear();
+            self.open_money.clear();
+        } else {
+            self.open.retain(|n| !handed.contains(n));
+            self.open_money.retain(|n| !handed.contains(n));
+        }
         self.first_due = false;
         self.their_turns = their_turns;
         self.looked = false;
-        self.told = false;
+        self.passed = false;
+        self.told = None;
         self.dropping = None;
-        self.release().len()
+        self.held.take().map_or(0, |h| h.messages.len())
+    }
+
+    /// The owner's decision has come: an asking the model has not answered is
+    /// withdrawn, so that what it says of the decision goes out as it comes.
+    pub fn owner_decided(&mut self) {
+        self.told = None;
+        self.owed = false;
+    }
+
+    /// The note that asks for the offer could not be sent: the price is still
+    /// owed its function call, and the next reply is asked for it.
+    pub fn not_told(&mut self) {
+        self.told = None;
+        self.owed = true;
+    }
+
+    /// The call goes on over a new connection: nothing of the old one is
+    /// held, looked at or being dropped. Their words and numbers stay, and a
+    /// reply to a price that never went out is still owed its function call.
+    pub fn reconnected(&mut self) {
+        self.owed |= self.held.as_ref().is_some_and(|h| h.priced) || self.told.is_some() || self.dropping.is_some();
+        self.held = None;
+        self.looked = false;
+        self.passed = false;
+        self.told = None;
+        self.dropping = None;
     }
 
     /// The model's turn is over (`heard`: some of it was), or they cut in: how
@@ -272,8 +448,11 @@ impl OfferHold {
             }
         }
         self.looked = false;
+        self.passed = false;
         self.their_turns = their_turns;
-        self.release().len()
+        // Cut off while held: the price it answered is still owed its call.
+        self.owed |= self.held.as_ref().is_some_and(|h| h.priced);
+        self.held.take().map_or(0, |h| h.messages.len())
     }
 }
 
@@ -283,40 +462,58 @@ mod tests {
 
     const TASK: &str = "幫我訂 2 盒綜合餅乾禮盒，明天下午 3 點自取。";
 
-    fn stated() -> OfferHold {
-        let mut h = OfferHold::new(Some(TASK));
-        assert!(!h.first_audio("a", Now { their_turns: 1, ..Default::default() }, Instant::now()), "the opening");
-        h.ai_words("想幫忙預訂兩盒綜合餅乾禮盒，明天下午三點自取。", true);
+    fn stated_for(task: &str, says: &str) -> OfferHold {
+        let mut h = OfferHold::new(Some(task));
+        assert!(!h.first_audio("a", turn(1), Instant::now()), "the opening");
+        h.ai_words(says, true);
         h.turn_over(true, 1);
         h
+    }
+
+    fn stated() -> OfferHold {
+        stated_for(TASK, "想幫忙預訂兩盒綜合餅乾禮盒，明天下午三點自取。")
     }
 
     fn turn(n: u64) -> Now {
         Now { their_turns: n, ..Default::default() }
     }
 
+    fn agreed(n: u64) -> Now {
+        Now { their_turns: n, approved: true, ..Default::default() }
+    }
+
+    /// Their words, in before the reply.
+    fn hear(h: &mut OfferHold, said: &str) {
+        assert_eq!(h.their_words(said, Now::default(), Instant::now()), Heard::Nothing, "{said}");
+    }
+
+    /// The model hands an offer over.
+    fn offer(h: &mut OfferHold, their_turns: u64) -> usize {
+        h.function_called(their_turns, true, &[], false)
+    }
+
     #[test]
     fn a_reply_to_the_first_offer_is_held_until_the_call() {
         let t0 = Instant::now();
         let mut h = stated();
-        h.their_words("總共九百塊喔，我現在幫您登記？");
+        hear(&mut h, "總共九百塊喔，我現在幫您登記？");
         assert!(h.first_audio("yes", turn(2), t0));
-        h.keep("yes, sir");
+        assert!(!h.keep("yes, sir", None));
         assert!(!h.due(t0 + PRICE_WAIT - Duration::from_millis(1)) && h.due(t0 + PRICE_WAIT));
-        assert_eq!(h.function_called(2), 2, "dropped");
+        assert_eq!(offer(&mut h, 2), 2, "dropped");
         assert!(!h.first_audio("I will ask", turn(2), t0), "what it says on the answer");
         h.turn_over(true, 2);
         // No price, or the one already handed over.
         for said in ["那我就直接幫您下訂單囉，好嗎？", "等一下，我一直在忙", "九百塊，三點，兩盒，好不好？"] {
-            h.their_words(said);
+            hear(&mut h, said);
             assert!(!h.first_audio("not yet", turn(3), t0), "{said}");
             h.turn_over(true, 3);
         }
-        h.their_words("加上提袋總共980元");
+        hear(&mut h, "加上提袋總共980元");
         assert!(h.first_audio("fine", turn(4), t0), "a new price");
-        assert_eq!(h.function_called(4), 1);
+        assert_eq!(offer(&mut h, 4), 1);
         h.turn_over(true, 4);
-        h.their_words("好的，980元，明天見");
+        hear(&mut h, "好的，980元，明天見");
         assert!(!h.first_audio("ok", turn(5), t0), "the price that was handed over");
     }
 
@@ -326,31 +523,128 @@ mod tests {
     #[test]
     fn a_reply_to_a_price_without_its_call_is_dropped_and_asked_for_again() {
         let t0 = Instant::now();
-        for over in [false, true] {
-            let mut h = stated();
-            h.their_words("總共900塊，這樣都確定了，我幫你記下來囉");
-            assert!(h.first_audio("好。", turn(2), t0));
-            assert_eq!(h.late(over, t0 + PRICE_WAIT), Late::Again, "over={over}");
-            assert!(!h.holding());
-            assert_eq!(h.dropping(t0 + PRICE_WAIT), !over, "the rest of it is not heard either");
-            assert!(!h.dropping(t0 + PRICE_WAIT + DROP_MAX), "nor is the next reply lost for good");
-            h.dropped_over();
-            // What it says to the note: a call first drops nothing; words first wait for one.
-            assert!(h.first_audio("還沒決定", turn(2), t0), "held once more");
-            assert!(h.due(t0 + PRICE_WAIT));
-            assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]), "not asked twice for the same words");
-            h.turn_over(true, 2);
-            h.their_words("900塊對不對？");
-            assert!(!h.first_audio("x", turn(3), t0), "asked for it and told it is no offer: not asked again");
-        }
+        let mut h = stated();
+        hear(&mut h, "總共900塊，這樣都確定了，我幫你記下來囉");
+        assert!(h.first_audio("好。", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        assert!(!h.holding() && h.busy(t0 + PRICE_WAIT));
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0 + PRICE_WAIT), Rest::Dropped, "the rest of it is not heard either");
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0 + PRICE_WAIT), Rest::Dropped);
+        // What it says to the note: a call first drops nothing; words first wait for one.
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0 + PRICE_WAIT), Rest::No);
+        assert!(h.first_audio("還沒決定", turn(2), t0), "held once more");
+        assert!(h.due(t0 + PRICE_WAIT));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]), "not asked twice for the same words");
+        h.turn_over(true, 2);
+        hear(&mut h, "那就這樣囉？");
+        assert!(!h.first_audio("x", turn(3), t0));
+        h.turn_over(true, 3);
+        hear(&mut h, "900塊，我登記囉？");
+        assert!(h.first_audio("好", turn(4), t0), "an amount of money nobody handed over is asked for when they say it again");
+        offer(&mut h, 4);
+        // A bare number asked about once and not handed over was no offer: not asked again.
+        let mut h = stated();
+        hear(&mut h, "我們的分機是3100");
+        assert!(h.first_audio("好", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+        assert!(h.first_audio("好的，謝謝", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["好的，謝謝".to_string()]));
+        h.turn_over(true, 2);
+        hear(&mut h, "分機3100喔");
+        assert!(!h.first_audio("x", turn(3), t0));
         // The function call after the note: nothing of the first reply is left.
         let mut h = stated();
-        h.their_words("總共900塊");
+        hear(&mut h, "總共900塊");
         assert!(h.first_audio("好。", turn(2), t0));
-        assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Again);
-        assert_eq!(h.function_called(2), 0);
-        assert!(!h.dropping(t0 + PRICE_WAIT));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        assert_eq!(offer(&mut h, 2), 0);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0 + PRICE_WAIT), Rest::No);
         assert!(!h.first_audio("我先問王先生", turn(2), t0), "the answer to the call goes out");
+    }
+
+    /// A dropped reply has three ends. After any of them the next speech is
+    /// the next reply, however soon it comes; with none of them it is the rest
+    /// of the dropped one for a second at most.
+    #[test]
+    fn a_dropped_reply_ends_with_any_of_its_three_ends() {
+        let t0 = Instant::now();
+        let dropped = || {
+            let mut h = stated();
+            hear(&mut h, "總共900塊");
+            assert!(h.first_audio("好。", turn(2), t0));
+            assert_eq!(h.late(t0), Late::Again);
+            assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::Dropped);
+            h
+        };
+        // They cut in: `interrupted` alone, and the session clears up after the turn.
+        let mut h = dropped();
+        assert_eq!(h.rest_of_dropped(false, false, false, true, t0), Rest::CutOff);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No, "the next reply");
+        assert!(h.first_audio("還沒決定", turn(2), t0), "and it is looked at as one");
+        // Cut off by the note: `interrupted`, then `turnComplete`, which is dropped with it.
+        let mut h = dropped();
+        assert_eq!(h.rest_of_dropped(false, false, false, true, t0), Rest::CutOff);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::No, "the next turn's own end");
+        // It had ended before the note reached the server.
+        let mut h = dropped();
+        assert_eq!(h.rest_of_dropped(false, true, false, false, t0), Rest::Dropped);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+        // No end at all: not for longer than a dropped reply goes on coming.
+        let mut h = dropped();
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0 + DROP_MAX - Duration::from_millis(1)), Rest::Dropped);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0 + DROP_MAX), Rest::No);
+        // Held to its end before it was dropped: nothing more of it comes.
+        let mut h = stated();
+        hear(&mut h, "總共900塊");
+        assert!(h.first_audio("好。", turn(2), t0));
+        assert!(h.keep("end", Some(true)));
+        assert_eq!(h.late(t0), Late::Again);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+    }
+
+    /// The owner's decision withdraws an asking the model has not answered:
+    /// what it says of the decision is not held, and the line is free to close.
+    #[test]
+    fn the_owners_decision_withdraws_the_asking() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        hear(&mut h, "總共900元");
+        assert!(h.first_audio("x", turn(2), t0));
+        offer(&mut h, 2);
+        h.turn_over(true, 2);
+        hear(&mut h, "含袋子是950元，我直接登記950囉");
+        assert!(h.first_audio("好的，", turn(3), t0));
+        assert_eq!(h.late(t0), Late::Again);
+        assert_eq!(h.rest_of_dropped(false, false, false, true, t0), Rest::CutOff);
+        h.owner_decided();
+        assert!(!h.busy(t0));
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+        assert!(!h.first_audio("王先生同意900元的方案", agreed(3), t0), "heard as it comes");
+    }
+
+    /// A new connection: a reply held or being dropped on the old one is gone,
+    /// and the first reply of the new one is looked at.
+    #[test]
+    fn a_new_connection_starts_with_nothing_held_or_dropped() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        hear(&mut h, "總共900塊");
+        assert!(h.first_audio("好。", turn(2), t0));
+        h.reconnected();
+        assert!(!h.holding() && !h.busy(t0));
+        assert!(h.first_audio("好的", turn(2), t0), "looked at, and the price is still owed its function call");
+        assert_eq!(h.late(t0), Late::Again);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::Dropped);
+        h.reconnected();
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No, "the new connection's reply is not the old one's rest");
+        assert!(h.first_audio("還沒決定", turn(2), t0), "the asking was lost with the old connection");
+        assert_eq!(h.late(t0), Late::Again);
+        // Nothing held as the connection changed: nothing is owed.
+        let mut h = stated();
+        h.reconnected();
+        assert!(!h.first_audio("喂？", turn(1), t0));
     }
 
     /// A price no function call followed is still theirs to hand over when
@@ -360,13 +654,27 @@ mod tests {
     fn a_price_nobody_handed_over_is_one_when_they_say_it_again() {
         let t0 = Instant::now();
         let mut h = OfferHold::new(Some(TASK));
-        h.their_words("王先生喔，老樣子，一樣900塊，我幫他留兩盒。");
+        hear(&mut h, "王先生喔，老樣子，一樣900塊，我幫他留兩盒。");
         assert!(!h.first_audio("a", turn(1), t0), "the opening is not held");
         h.ai_words("想詢問能不能預訂兩盒綜合餅乾禮盒，明天下午三點自取。", true);
         h.turn_over(true, 1);
-        h.their_words("老樣子，兩盒900塊，那就這樣說定囉。");
+        hear(&mut h, "老樣子，兩盒900塊，那就這樣說定囉。");
         assert!(h.first_audio("好的", turn(2), t0));
-        assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Again);
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        // A question to the owner about something else does not settle it.
+        let mut h = stated();
+        hear(&mut h, "總共900塊，要不要加提袋？");
+        assert_eq!(h.function_called(2, false, &numbers_in("對方問要不要加提袋"), false), 0);
+        h.turn_over(true, 2);
+        hear(&mut h, "那900塊我先登記囉？");
+        assert!(h.first_audio("好", turn(3), t0), "900 was not in what the owner is asked");
+        offer(&mut h, 3);
+        let mut h = stated();
+        hear(&mut h, "總共900塊，可以嗎？");
+        assert_eq!(h.function_called(2, false, &numbers_in("對方說總共900元，可以嗎？"), false), 0);
+        h.turn_over(true, 2);
+        hear(&mut h, "那900塊我先登記囉？");
+        assert!(!h.first_audio("還沒決定", turn(3), t0), "the owner is being asked about 900");
     }
 
     /// Their first answer to what the AI calls for is held like a price, with
@@ -376,43 +684,81 @@ mod tests {
     fn the_first_answer_is_held_and_words_without_a_price_after_it_are_not() {
         let t0 = Instant::now();
         let mut h = stated();
-        h.their_words("好，沒問題，我已經幫您登記好了，請問貴姓？");
+        hear(&mut h, "好，沒問題，我已經幫您登記好了，請問貴姓？");
         assert!(h.first_audio("我們王先生", turn(2), t0));
-        assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Again);
-        h.dropped_over();
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0 + PRICE_WAIT), Rest::Dropped);
         assert!(h.first_audio("還沒決定", turn(2), t0));
-        assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]));
         h.turn_over(true, 2);
         for (n, said) in ["請問貴姓？", "要現在下單嗎？", "好，我幫您登記了喔。", "對，沒錯。"].into_iter().enumerate() {
-            h.their_words(said);
+            hear(&mut h, said);
             assert!(!h.first_audio("x", turn(3 + n as u64), t0), "{said}");
             h.turn_over(true, 3 + n as u64);
         }
         // A function call as the first answer comes: nothing of it is held.
         let mut h = stated();
-        h.their_words("請問要什麼口味？");
-        h.function_called(2);
+        hear(&mut h, "請問要什麼口味？");
+        h.function_called(2, false, &[], false);
         assert!(!h.first_audio("x", turn(2), t0));
         h.turn_over(true, 2);
-        h.their_words("好，我幫您登記了喔。");
+        hear(&mut h, "好，我幫您登記了喔。");
         assert!(!h.first_audio("x", turn(3), t0));
     }
 
-    /// The owner said yes to one offer: a new price after it is not theirs yet.
+    /// The owner said yes to one offer: a new amount of money after it is not
+    /// theirs yet; an order number, a phone number or a time read out is
+    /// nothing to hand over, and what the AI says to it is not asked for again.
     #[test]
-    fn a_new_price_after_the_owners_yes_is_held_too() {
+    fn after_the_owners_yes_only_money_is_a_new_price() {
         let t0 = Instant::now();
         let mut h = stated();
-        h.their_words("總共900元");
+        hear(&mut h, "總共900元");
         assert!(h.first_audio("x", turn(2), t0));
-        h.function_called(2);
+        offer(&mut h, 2);
         h.turn_over(true, 2);
-        h.their_words("好，那就900元，明天下午三點見");
-        assert!(!h.first_audio("thanks", turn(3), t0), "what they said yes to goes on as it was");
+        for (n, said) in ["好，那就900元，明天下午三點見", "訂單編號是5566，取貨時報電話0912345678就可以。", "我們開到晚上8點喔。"].into_iter().enumerate() {
+            hear(&mut h, said);
+            assert!(!h.first_audio("thanks", agreed(3 + n as u64), t0), "{said}");
+            h.turn_over(true, 3 + n as u64);
+        }
+        hear(&mut h, "我幫您加一個提袋，這樣是950元喔");
+        assert!(h.first_audio("好的", agreed(6), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        offer(&mut h, 6);
+        h.turn_over(true, 6);
+        for said in ["That will be fifty dollars more.", "運費另外加80元。", "The bag is $5."] {
+            hear(&mut h, said);
+            assert!(h.first_audio("ok", agreed(7), t0), "{said}");
+            offer(&mut h, 7);
+            h.turn_over(true, 7);
+        }
+        // Before their yes, a bare number may be the price.
+        let mut h = stated();
+        hear(&mut h, "總共九百");
+        assert!(h.first_audio("好", turn(2), t0));
+    }
+
+    /// The same number is another thing as money: "20 more" when the task is
+    /// for 20 people, and 3 when it is to be collected at 3.
+    #[test]
+    fn an_amount_of_money_is_not_the_number_of_people_or_the_hour() {
+        let t0 = Instant::now();
+        let mut h = stated_for("幫我訂位：明天晚上 7 點，20 位，名字王先生。", "想詢問明天晚上7點，20位，可以訂位嗎？");
+        hear(&mut h, "可以，20位沒問題。");
+        assert!(h.first_audio("x", turn(2), t0), "their first answer");
+        offer(&mut h, 2);
+        h.turn_over(true, 2);
+        hear(&mut h, "7點，20位，對吧？");
+        assert!(!h.first_audio("對", agreed(3), t0), "the task's own numbers");
         h.turn_over(true, 3);
-        h.their_words("我幫您加一個提袋，這樣是950元喔");
-        assert!(h.first_audio("好的", turn(4), t0));
-        assert_eq!(h.late(false, t0 + PRICE_WAIT), Late::Again);
+        hear(&mut h, "包廂每位要加20元喔，我直接幫您登記。");
+        assert!(h.first_audio("好的", agreed(4), t0), "20 as money was never said");
+        assert_eq!(h.late(t0), Late::Again);
+        offer(&mut h, 4);
+        h.turn_over(true, 4);
+        hear(&mut h, "那就每位加20元，一共20位。");
+        assert!(!h.first_audio("x", agreed(5), t0), "handed over");
     }
 
     /// The model is not asked again without end: a call where numbers keep
@@ -422,11 +768,12 @@ mod tests {
         let t0 = Instant::now();
         let mut h = stated();
         for n in 0..=AGAIN_MAX {
-            h.their_words(&format!("我們的分機是{}", 3100 + u32::from(n)));
+            hear(&mut h, &format!("我們的分機是{}", 3100 + u32::from(n)));
             assert!(h.first_audio("x", turn(2 + u64::from(n)), t0));
-            let late = h.late(true, t0 + PRICE_WAIT);
+            assert!(h.keep("end", Some(true)));
+            let late = h.late(t0 + PRICE_WAIT);
             assert_eq!(late == Late::Again, n < AGAIN_MAX, "{n}");
-            h.function_called(2 + u64::from(n));
+            offer(&mut h, 2 + u64::from(n));
         }
     }
 
@@ -434,37 +781,86 @@ mod tests {
     fn what_is_never_held() {
         let t0 = Instant::now();
         let mut h = OfferHold::new(None);
-        h.their_words("十點到六點，兩百元");
+        assert_eq!(h.their_words("十點到六點，兩百元", Now::default(), t0), Heard::Nothing);
         assert!(!h.first_audio("a", turn(3), t0), "a call that only asks");
         // Only its name so far: nothing they say is an offer.
         let mut h = OfferHold::new(Some(TASK));
         h.first_audio("a", Now::default(), t0);
         h.ai_words("你好，我是 AI 助理。", true);
         h.turn_over(true, 1);
-        h.their_words("喔，好喔，請問要訂什麼呢？");
+        hear(&mut h, "喔，好喔，請問要訂什麼呢？");
         assert!(!h.first_audio("b", turn(2), t0));
         let mut h = stated();
-        h.their_words("查詢餘額請按1，總機請按9");
-        assert!(!h.first_audio("x", Now { no_reply_to_them: true, their_turns: 2 }, t0), "a menu");
+        let menu = Now { no_reply_to_them: true, their_turns: 2, ..Default::default() };
+        assert_eq!(h.their_words("查詢餘額請按1，總機請按9", menu, t0), Heard::Nothing);
+        assert!(!h.first_audio("x", menu, t0), "a menu");
+        assert_eq!(h.their_words("訂位請按2", menu, t0), Heard::Nothing, "nor is what plays to it stopped");
         let mut h = stated();
         assert!(!h.first_audio("hello?", turn(1), t0), "nothing of theirs to answer");
     }
 
-    /// Their words come after the reply began: it waits for them, and goes at
-    /// once when there is no price in them.
+    /// Their words come after the reply began: it waits for them, its end
+    /// too, and goes at once when there is no price in them.
     #[test]
     fn words_that_come_late_decide_when_they_are_in() {
         let t0 = Instant::now();
         for (said, goes) in [("那我先幫您登記囉？", true), ("那算您850元", false)] {
-            let mut h = stated();
-            h.their_words("總共900元");
-            h.function_called(1);
-            assert!(h.first_audio("y", turn(2), t0), "not in yet");
-            assert!(!h.due(t0 + PRICE_WAIT) && h.due(t0 + HOLD_MAX), "let go when they do not come at all");
-            assert_eq!(h.their_words(said), goes, "{said}");
-            assert!(h.holding());
-            assert_eq!(h.late(false, Instant::now() + PRICE_WAIT) == Late::Again, !goes, "{said}");
+            for ended in [false, true] {
+                let mut h = stated();
+                hear(&mut h, "總共900元");
+                offer(&mut h, 1);
+                assert!(h.first_audio("y", turn(2), t0), "not in yet");
+                assert!(!h.due(t0 + PRICE_WAIT) && h.due(t0 + HOLD_MAX), "not waited for longer than a second");
+                if ended {
+                    assert!(!h.keep("end", Some(true)), "a short reply that ends before they are in waits for them too");
+                }
+                let heard = h.their_words(said, turn(2), t0);
+                assert_eq!(heard, if goes { Heard::Go } else { Heard::Nothing }, "{said}");
+                assert!(h.holding());
+                assert_eq!(h.late(t0 + PRICE_WAIT) == Late::Again, !goes, "{said}");
+                // Dropped after its end: the next speech is the next reply.
+                if ended && !goes {
+                    assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+                }
+            }
         }
+        // They never come: what the reply answered is not known. It is not
+        // let go on that, it is asked for again.
+        let mut h = stated();
+        hear(&mut h, "總共900元");
+        offer(&mut h, 1);
+        assert!(h.first_audio("好的", turn(2), t0));
+        assert!(!h.keep("end", Some(true)));
+        assert_eq!(h.late(t0 + HOLD_MAX), Late::Again);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No, "it had ended");
+        assert!(h.first_audio("請再說一次好嗎？", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["請再說一次好嗎？".to_string()]));
+    }
+
+    /// Their words come in two pieces and the price is in the second, when
+    /// the reply to the first is going out: it stops there, once.
+    #[test]
+    fn a_price_in_words_that_come_as_the_reply_goes_out_stops_it() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        hear(&mut h, "總共900元");
+        offer(&mut h, 1);
+        h.turn_over(true, 1);
+        hear(&mut h, "另外還要");
+        assert!(!h.first_audio("好的，", turn(2), t0), "no price so far");
+        assert_eq!(h.their_words("加80元的提袋喔。", turn(2), t0), Heard::Cut);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::Dropped, "the rest of it");
+        // The session saw this turn begin: its end is the session's to see.
+        assert_eq!(h.rest_of_dropped(false, true, false, false, t0), Rest::CutOff);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::CutOff);
+        assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+        assert!(h.first_audio("還沒決定", turn(2), t0), "what it says to being asked");
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]));
+        // Words without a price, or once the turn is over: nothing is stopped.
+        assert_eq!(h.their_words("對了，謝謝你喔。", turn(2), t0), Heard::Nothing);
+        h.turn_over(true, 2);
+        assert_eq!(h.their_words("還是算你850元好了。", turn(3), t0), Heard::Nothing, "for the next reply");
+        assert!(h.first_audio("好", turn(3), t0));
     }
 
     /// A price in any language is a new number, or money in words.
@@ -481,9 +877,9 @@ mod tests {
         ] {
             let mut h = stated();
             for (said, held) in [(first, true), (again, false), (raised, true)] {
-                h.their_words(said);
+                hear(&mut h, said);
                 assert_eq!(h.first_audio("x", Now::default(), Instant::now()), held, "{said}");
-                h.function_called(0);
+                offer(&mut h, 0);
                 h.turn_over(true, 0);
             }
         }

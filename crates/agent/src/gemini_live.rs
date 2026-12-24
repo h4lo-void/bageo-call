@@ -8046,7 +8046,8 @@ pub async fn run_session(
                         let _ = tokio::time::timeout(Duration::from_millis(500), sink.close()).await;
                         sink = new_sink;
                         stream = new_stream;
-                        offer_hold.release();
+                        // Nothing of the old connection is held, looked at or dropped on the new one.
+                        offer_hold.reconnected();
                         let_go.clear();
                         conn_opened_at = tokio::time::Instant::now();
                         let was_dead = ws_dead;
@@ -9352,7 +9353,7 @@ pub async fn run_session(
         }
 
         if offer_hold.due(tokio::time::Instant::now()) {
-            match offer_hold.late(false, tokio::time::Instant::now()) {
+            match offer_hold.late(tokio::time::Instant::now()) {
                 offer_hold::Late::Go(held) => {
                     info!("Gemini Live errand reply held serial={serial} — no function call, it goes out");
                     let_go.extend(held);
@@ -9367,14 +9368,17 @@ pub async fn run_session(
             model_turn_pending = true;
             reply_clock.disarm();
             repeat_guard.clear();
+            let approved = errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved);
             if let Err(e) = send_text_before_deadline(
                 &mut sink,
-                crate::errands::offer_first_client_content(),
+                crate::errands::offer_first_client_content(approved),
                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                 "gemini errand offer-first send",
             )
             .await
             {
+                // Not told: the next reply is asked for the offer instead.
+                offer_hold.not_told();
                 warn!("Gemini Live errand offer-first note failed serial={serial}: {e:#}");
             }
             last_activity_at = tokio::time::Instant::now();
@@ -9449,49 +9453,52 @@ pub async fn run_session(
                             if let Ok(v) = serde_json::from_str::<Value>(&t) {
                                 let flag = |p: &str| v.pointer(p).and_then(Value::as_bool) == Some(true);
                                 let called = crate::appointments::parse_tool_calls(&v);
+                                // Their goodbye is no exception: "900 then, it is
+                                // booked, bye" got an "okay" as the line closed.
+                                let offer_now = || offer_hold::Now {
+                                    no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
+                                        || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
+                                    approved: errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved),
+                                    their_turns: local_eou_sent,
+                                };
+                                let (turn_complete, generation_complete) = (flag("/serverContent/turnComplete"), flag("/serverContent/generationComplete"));
+                                let speech = server_msg_has_audio(&v) || output_transcription_text(&v).is_some();
+                                let rest = if called.is_empty() {
+                                    offer_hold.rest_of_dropped(speech, generation_complete, turn_complete, flag("/serverContent/interrupted"), tokio::time::Instant::now())
+                                } else {
+                                    offer_hold::Rest::No
+                                };
                                 if !called.is_empty() {
-                                    let dropped = offer_hold.function_called(local_eou_sent);
+                                    // An offer handed over settles their numbers so far; a question
+                                    // of the model's own only the numbers in it.
+                                    let offer = called.iter().any(|c| c.name == crate::errands::CHECK_PROPOSAL);
+                                    let handed: Vec<i128> = called.iter().flat_map(|c| crate::errands::universal::numbers_in(&c.args.to_string())).collect();
+                                    let dropped = offer_hold.function_called(local_eou_sent, offer, &handed, offer_now().approved);
                                     if dropped > 0 {
                                         info!("Gemini Live errand reply held serial={serial} — its function call came: dropped, never heard");
                                         offer_unheard = true;
                                     }
-                                } else if offer_hold.dropping(tokio::time::Instant::now()) {
+                                } else if rest == offer_hold::Rest::Dropped {
                                     // The rest of a reply the model was told is not heard, to its end.
-                                    let over = flag("/serverContent/turnComplete");
-                                    if over || flag("/serverContent/interrupted") || flag("/serverContent/generationComplete")
-                                        || server_msg_has_audio(&v) || output_transcription_text(&v).is_some()
-                                    {
-                                        if over {
-                                            offer_hold.dropped_over();
-                                        }
-                                        continue;
-                                    }
+                                    continue;
+                                } else if rest == offer_hold::Rest::CutOff {
+                                    // Cut off: the turn is over for the session too (below).
                                 } else if flag("/serverContent/interrupted") {
                                     offer_hold.turn_over(audio_chunks_out > chunks_at_turn_start, local_eou_sent);
                                 } else if offer_hold.holding() {
-                                    let over = flag("/serverContent/turnComplete") || flag("/serverContent/generationComplete");
-                                    if over || server_msg_has_audio(&v) || output_transcription_text(&v).is_some() {
-                                        offer_hold.keep(&t);
-                                        if over {
-                                            // Its whole turn, and no function call in it.
-                                            match offer_hold.late(flag("/serverContent/turnComplete"), tokio::time::Instant::now()) {
+                                    if turn_complete || generation_complete || speech {
+                                        // Its whole turn, and no function call in it: unless their
+                                        // words are still waited for.
+                                        if offer_hold.keep(&t, (turn_complete || generation_complete).then_some(turn_complete)) {
+                                            match offer_hold.late(tokio::time::Instant::now()) {
                                                 offer_hold::Late::Go(held) => let_go.extend(held),
                                                 offer_hold::Late::Again => offer_first_due = true,
                                             }
                                         }
                                         continue;
                                     }
-                                } else if server_msg_has_audio(&v) && !model_generating {
-                                    // Their goodbye is no exception: "900 then, it is
-                                    // booked, bye" got an "okay" as the line closed.
-                                    let now = offer_hold::Now {
-                                        no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
-                                            || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
-                                        their_turns: local_eou_sent,
-                                    };
-                                    if offer_hold.first_audio(&t, now, tokio::time::Instant::now()) {
-                                        continue;
-                                    }
+                                } else if server_msg_has_audio(&v) && !model_generating && offer_hold.first_audio(&t, offer_now(), tokio::time::Instant::now()) {
+                                    continue;
                                 }
                                 if debug_raw_left > 0 {
                                     debug_raw_left -= 1;
@@ -9795,9 +9802,14 @@ pub async fn run_session(
                                             // answer follows as a note. One that cannot reach them
                                             // is answered at once with what to do instead.
                                             let blocking = true;
-                                            let reached = ticket.reached_owner();
+                                            // They said goodbye and have said nothing since: nobody is
+                                            // left to wait for the owner's answer. The question is theirs
+                                            // to see afterwards; the call hears at once that there is none
+                                            // and closes (it waited 40 s on a line the shop had left).
+                                            let leaving = goodbye_pending && bye_from_caller && !post_arm_talk;
+                                            let reached = ticket.reached_owner() && !leaving;
                                             info!(
-                                                "Gemini Live toolCall serial={serial} name={} id={key} blocking={blocking} reached_owner={reached} (errand: ask the owner) talk_s={}",
+                                                "Gemini Live toolCall serial={serial} name={} id={key} blocking={blocking} reached_owner={reached} leaving={leaving} (errand: ask the owner) talk_s={}",
                                                 call.name,
                                                 session_start.elapsed().as_secs()
                                             );
@@ -9864,6 +9876,9 @@ pub async fn run_session(
                                             }
                                             let tx = tool_tx.clone();
                                             let gen = live_gen;
+                                            if leaving {
+                                                e.close_question();
+                                            }
                                             tool_tasks.retain(|h| !h.is_finished());
                                             tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                                 let response = e.ask_wait_with_delivery(ticket, || {
@@ -10486,8 +10501,25 @@ pub async fn run_session(
                                     push_tx_window(&mut caller_words_this_turn, if first_words.is_empty() { s_raw } else { &first_words }, 400);
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
                                     store_turn_text.push_str(s);
-                                    if offer_hold.their_words(s) {
-                                        let_go.extend(offer_hold.release());
+                                    let offer_now = offer_hold::Now {
+                                        no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
+                                            || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
+                                        approved: errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved),
+                                        their_turns: local_eou_sent,
+                                    };
+                                    match offer_hold.their_words(s, offer_now, tokio::time::Instant::now()) {
+                                        offer_hold::Heard::Go => let_go.extend(offer_hold.release()),
+                                        // A price in words that came after the reply to them had begun
+                                        // to go out: what is queued of it is not played, the rest is
+                                        // dropped, and the offer is asked for.
+                                        offer_hold::Heard::Cut => {
+                                            if play_head.ai_audible(Duration::ZERO) {
+                                                note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                play_head.request_flush();
+                                            }
+                                            offer_first_due = true;
+                                        }
+                                        offer_hold::Heard::Nothing => {}
                                     }
                                     // The caller speaks a language the AI's own
                                     // speech-to-text has no hint for: its goodbye in
@@ -11894,6 +11926,9 @@ pub async fn run_session(
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    offer_hold.owner_decided();
                 }
                 ask_offers.remove(&done.key);
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
