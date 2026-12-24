@@ -29,6 +29,7 @@
     "n_test_body": "Les notifications sont prêtes.",
     "n_repeat_title": "Appels répétés du même numéro",
     "n_repeat_body": "{number} a rappelé {count} fois en 1 minute. Avis regroupé.",
+    "n_interrupted": "Un appel a été coupé",
     "s_caller": "Qui",
     "s_matter": "Objet",
     "s_reply": "Réponse de l'IA",

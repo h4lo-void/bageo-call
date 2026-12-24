@@ -1818,6 +1818,7 @@
     "er_brief_task": "Ce qu'il faut faire",
     "er_brief_may": "L'IA peut décider",
     "er_brief_ask": "À vous demander",
-    "er_brief_ask_only": "Demander seulement"
+    "er_brief_ask_only": "Demander seulement",
+    "er_brief_asks_first": "L'IA vous demande d'abord et n'accepte rien de sa propre initiative."
   }
 }

@@ -229,13 +229,15 @@ Body of `POST /calls/api/errands`:
 
 Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line_taken`, `line_reserved`, `model_unreachable`. Emergency numbers, short codes, and premium-rate numbers are not dialed.
 
-When the check cannot reach the model (the connection fails, the request times out, or the service returns an HTTP error, including 429 and 5xx, or a body that is not JSON), the response is `model_unreachable` (HTTP 503): no errand is created and nothing is dialed. Try again in a moment.
+When the check cannot reach the model (the connection fails, the request times out, or the service returns an HTTP error, including 429 and 5xx, or a body that is not JSON), the response is `model_unreachable` (HTTP 503): no errand is created and nothing is dialed. Try again in a moment. A scheduled call or a redial that meets this fails with the same code, and the owner is told.
+
+The AI agrees to nothing on its own. `brief.allowed_actions` and `brief.authority.may` are dropped, and `brief.asks_first` is `true` when the request let the AI decide.
 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/calls/api/errands` | The errand list. The latest 500 are kept. At most 50 are still open (including ones set for a time). |
 | POST | `/calls/api/errands` | Adds one. See the table above. |
-| POST | `/calls/api/errands/preflight` | Checks before dialing. It does not dial. Body `{task, lang, number}`. This request does not read `answers`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified, brief}`. `brief` is always present. If the check cannot reach the model, the response is HTTP 503 `model_unreachable` and nothing else is returned. |
+| POST | `/calls/api/errands/preflight` | Checks before dialing. It does not dial. Body `{task, lang, number}`. This request does not read `answers`. `task` is required (`no_task`, `task_too_long`). Omit `lang` and the notification language is used. `number` is used for local habits. Returns `{ok, kind, type, missing, optional, note, remind, region, ladder, source, ms, unverified, actions, ai_may_decide, brief}`. `brief` is always present. If the check cannot reach the model, the response is HTTP 503 `model_unreachable` and nothing else is returned. |
 | GET | `/calls/api/errands/lines` | Phones and SIMs you can pick. |
 | DELETE | `/calls/api/errands/{id}` | Deletes the record. |
 | POST | `/calls/api/errands/{id}/cancel` | Cancels one that has not finished. |

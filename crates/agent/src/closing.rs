@@ -272,12 +272,18 @@ impl ClosingMachine {
         // Opening greetings and guarded greeting-byes (e.g. Turn 1 "ciao" or
         // "お忙しいところ失礼いたします") never close even if the older check fires.
         let old_rules = old_rules && !opening_only && !suppressed_ambiguous;
-        let kind = match (&hit, old_rules) {
+        let mut kind = match (&hit, old_rules) {
             (Some(h), _) => Some(h.kind),
             (None, true) if crate::locale::ends_with_farewell(heard, 2) => Some(Kind::Farewell),
             (None, true) => Some(Kind::PreClosing),
             (None, false) => None,
         };
+        // 「我們在拜拜，時間等一下再講」: worship, then "we'll talk about the time
+        // in a bit". A short "talk later" is not the end of the call. A real
+        // goodbye in the same line still is. Better to hang late than hang early.
+        if self.state == ClosingState::Talking && worship_short_deferral(heard, hit.as_ref()) {
+            kind = None;
+        }
         if let Some(h) = &hit {
             self.lang = h.lang;
         }
@@ -416,6 +422,15 @@ impl ClosingMachine {
     /// The AI started another turn: words coming in now are that turn's.
     pub fn ai_started(&mut self) {
         self.late_ai = None;
+    }
+
+    /// The AI's answer to the caller's closing words asks them something: the
+    /// call goes on, whatever those words were.
+    pub fn ai_asked(&mut self) {
+        self.late_ai = None;
+        self.caller_closed = false;
+        self.caller_final = false;
+        self.go(ClosingState::Talking, "ai_asked");
     }
 
     fn judge_ai(&mut self, said: &str, ends_on_closing: bool, late: bool) -> ClosingEvent {
@@ -1096,6 +1111,12 @@ fn classify_with(text: &str, extra: &ExtraWords) -> Option<Hit> {
             if kind == Kind::Farewell && lang == "he" && he_unsure_see_you(before, &t[before.len()..]) {
                 return None;
             }
+            if kind == Kind::Farewell && lang == "en" && t[before.len()..].trim_start().starts_with("see y") && crate::locale::wants_to_see(before) {
+                return None;
+            }
+            if kind == Kind::Farewell && t[before.len()..].trim_start() == "baba" && !baba_said_as_bye(text, before) {
+                return None;
+            }
             // 「我們在拜拜」「你不要瞎掰」: 拜拜／掰 as other words are no goodbye.
             if kind == Kind::Farewell {
                 let word = &t[before.len()..];
@@ -1121,6 +1142,15 @@ fn classify_with(text: &str, extra: &ExtraWords) -> Option<Hit> {
 fn he_unsure_see_you(before: &str, word: &str) -> bool {
     word.trim_start().starts_with("נתראה")
         && ["אם", "האם", "לא", "מתי", "איפה", "אולי"].iter().any(|p| ends_with_phrase(before.trim_end(), p).is_some())
+}
+
+/// The Austrian goodbye "Baba" is a word children say and a name too ("Mein Sohn
+/// sagt immer Baba."): a goodbye alone, after a pause ("Okay, baba"), or after
+/// thanks or another closing. `text` as it was said, `before` normalized.
+fn baba_said_as_bye(text: &str, before: &str) -> bool {
+    let lower = text.to_lowercase();
+    let paused = lower.rfind("baba").is_some_and(|i| lower[..i].trim_end().ends_with([',', '.', '!', '?', ';', '-', '–', '—', '…']));
+    before.is_empty() || paused || cue_before(before)
 }
 
 fn id_time_after_bye(t: &str) -> Option<&str> {
@@ -1217,6 +1247,25 @@ fn raw_word_start(raw: &str, word: &str) -> Option<usize> {
 /// What was said is more than greetings, thanks and short replies.
 pub fn says_more_than_greetings(said: &str) -> bool {
     !greeting_only(said)
+}
+
+/// 「我們在拜拜，時間等一下再講」: 拜拜 is worship, and 「再講／再聊」 only defers
+/// the topic. Not a pre-closing. 「在拜託」 is not worship.
+fn worship_short_deferral(text: &str, hit: Option<&Hit>) -> bool {
+    let Some(h) = hit else {
+        return false;
+    };
+    if h.kind != Kind::PreClosing {
+        return false;
+    }
+    let n = norm(text);
+    let word = n.get(h.before.len()..).unwrap_or("").trim_start();
+    let short = word.starts_with("再講") || word.starts_with("再聊");
+    if !short {
+        return false;
+    }
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    ["在拜拜", "去拜拜", "做拜拜"].iter().any(|m| compact.contains(m))
 }
 
 /// 「…管理人室に預けておきますね。失礼します。」: after real talk, 「失礼します」 said as
