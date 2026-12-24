@@ -2376,7 +2376,7 @@ impl RuntimeSettings {
         let prompt = crate::prompts::build_with(&ctx, calendar);
         match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
-            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, &shop),
+            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), &self.owner_name, &shop),
             // Nor as somebody the owner knows; the owner's own prompt says itself how to talk.
             None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, &self.owner_name),
             _ => prompt,
@@ -7178,11 +7178,8 @@ mod tests {
                 assert!(rt.locale_active().shop.is_none());
                 rt.shop_mode = true;
                 assert_eq!(rt.locale_active().shop.as_deref(), Some("SunnyCafeowner"));
-                let block = crate::prompts::with_shop("", lang, "SunnyCafeowner");
-                assert!(block.contains("SunnyCafeowner") && !block.contains('{'), "{lang:?}: {block}");
                 let on = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
-                assert!(on.contains(&block) && !on.contains(&everyday), "{style} {lang:?}: {on}");
-                assert!(!crate::prompts::with_shop("", lang, "").contains("SunnyCafe"));
+                assert!(on.contains(marks[if lang.is_zh() { 0 } else { 1 }]) && on.contains("SunnyCafeowner") && !on.contains(&everyday), "{style} {lang:?}: {on}");
                 // Not on a call judged sales / scam.
                 assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains("SunnyCafeowner"));
                 // The owner's own prompt says how to talk itself.
@@ -7194,6 +7191,102 @@ mod tests {
                 assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains(&everyday), "{style} {lang:?}");
             }
         }
+    }
+
+    const SHOP_LANGS: [crate::locale::Lang; 9] = {
+        use crate::locale::Lang::*;
+        [ZhTw, ZhCn, En, Ja, Ko, Es, Fr, De, Pt]
+    };
+
+    fn answers_as(style: &str, shop: Option<&str>) -> RuntimeSettings {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt.clear();
+        rt.gemini_assistant_prompt.clear();
+        rt.owner_name = "王小明".into();
+        rt.answer_style = style.into();
+        rt.shop_mode = shop.is_some();
+        rt.shop_name = shop.unwrap_or("Sunny Cafe").into();
+        rt
+    }
+
+    /// With shop mode off the prompt and the opening are what they were before a
+    /// shop's phone had an identity of its own, to the letter.
+    #[test]
+    fn with_shop_mode_off_nothing_that_goes_out_has_changed() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        use sha2::{Digest, Sha256};
+        let mut all = String::new();
+        for style in ["persona", "assistant"] {
+            let rt = answers_as(style, None);
+            for lang in SHOP_LANGS {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    for calendar in [false, true] {
+                        all.push_str(&rt.call_prompt(stall, Some(lang), calendar));
+                    }
+                }
+                let assistant = style == "assistant";
+                for opening in [None, Some(Lang::En), Some(Lang::Ja), Some(Lang::ZhTw)] {
+                    all.push_str(&crate::prompts::kick_open_call(lang, assistant, opening, true));
+                }
+                for hello in [crate::prompts::local_hello("it").unwrap(), crate::prompts::cantonese_hello()] {
+                    all.push_str(&crate::prompts::kick_open_local(lang, assistant, &hello, false));
+                }
+            }
+        }
+        let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(digest, "e6454052bc5fdae6fcd182a131d3dbd51a2e7cbfb49941ebb9cbbc39b0acd700");
+    }
+
+    /// A shop's caller does not know the owner: who answers and the first line are
+    /// the shop's, in place of the everyday ones and no longer than those were. The
+    /// fixed rules, who the AI is when asked in earnest among them, stay word for word.
+    #[test]
+    fn shop_mode_answers_as_the_shop_and_not_as_the_owner() {
+        use crate::gemini_live::StallPrompt;
+        // Prompt and opening before, with a name and without, in the order of SHOP_LANGS.
+        let before: [(&str, &str, [usize; 9]); 4] = [
+            ("persona", "Sunny Cafe", [2954, 2839, 4645, 4038, 4117, 4558, 4683, 4649, 4546]),
+            ("persona", "", [2889, 2774, 4508, 3905, 3984, 4418, 4546, 4512, 4409]),
+            ("assistant", "Sunny Cafe", [2459, 2344, 4392, 3803, 3960, 4419, 4471, 4476, 4364]),
+            ("assistant", "", [2394, 2279, 4255, 3670, 3827, 4279, 4334, 4339, 4227]),
+        ];
+        let mut wrong = Vec::new();
+        for (style, name, lengths) in before {
+            let (off, on) = (answers_as(style, None), answers_as(style, Some(name)));
+            let assistant = style == "assistant";
+            for (lang, before) in SHOP_LANGS.into_iter().zip(lengths) {
+                let zh = lang.is_zh();
+                let kick = crate::prompts::kick_open_shop(name, lang, lang, assistant, None, None, false, None);
+                let now = on.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
+                let was = off.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
+                let length = now.chars().count() + kick.chars().count();
+                if length > before {
+                    wrong.push(format!("{style} {name:?} {lang:?}: {length}, was {before}"));
+                }
+                let heads = if zh { [if now.contains("【你是誰】") { "【你是誰】" } else { "【你是谁】" }, if now.contains("【接起來】") { "【接起來】" } else { "【接起来】" }] } else { ["[Who you are]", "[Picking up]"] };
+                let section = |text: &str, head: &str| text[text.find(head).unwrap()..].split("\n\n").next().unwrap().to_string();
+                for head in heads {
+                    assert_eq!(now.matches(head).count(), 1, "{style} {lang:?} {head}: {now}");
+                    assert_ne!(section(&now, head), section(&was, head), "{style} {lang:?}");
+                }
+                let who = section(&now, heads[0]);
+                assert_eq!(who.contains(if name.is_empty() { "Sunny" } else { name }), !name.is_empty(), "{who}");
+                let theirs = if zh { ["店裡", "店里"] } else { ["shop", "shop"] };
+                assert!(theirs.iter().any(|w| who.contains(w)) && (assistant || !who.contains("王小明")), "{who}");
+                assert!(!now.contains("{shop}") && !now.contains("{owner}") && !kick.contains('{'), "{now}\n{kick}");
+                // The rules under the hard line are the same to the letter.
+                let rules = |text: &str| {
+                    let from = text.find(if zh { "【底" } else { "[Hard line (fixed)]" }).unwrap();
+                    text[from..].split('\n').next().unwrap().to_string()
+                };
+                assert_eq!(rules(&now), rules(&was), "{style} {lang:?}");
+                // The opening names nobody, and a missing name leaves no hole.
+                assert!(!kick.contains("王小明") && !kick.contains("「」") && !kick.contains("\"\""), "{kick}");
+            }
+        }
+        assert!(wrong.is_empty(), "longer than before: {wrong:#?}");
     }
 
     #[test]

@@ -14,25 +14,35 @@
             got
         };
         let shop = "Sunny Cafe";
-        for (lang, hello) in [
-            (Lang::ZhTw, "Sunny Cafe您好"),
-            (Lang::ZhCn, "Sunny Cafe您好，请问需要什么"),
-            (Lang::En, "Hello, Sunny Cafe"),
-            (Lang::Ja, "Sunny Cafeでございます"),
-            (Lang::Ko, "Sunny Cafe입니다"),
-            (Lang::Es, "Sunny Cafe, ¿dígame?"),
-            (Lang::Fr, "Sunny Cafe, bonjour"),
-            (Lang::De, "Sunny Cafe, guten Tag"),
-            (Lang::Pt, "Sunny Cafe, olá"),
+        // As someone who works there: the name, and no more. As the assistant: that too.
+        for (lang, own, assistants, unnamed) in [
+            (Lang::ZhTw, "「你好，Sunny Cafe。」", "Sunny Cafe您好，我是店裡的 AI 助理，請問需要什麼？", "「您好，我是店裡的 AI 助理，請問需要什麼？」"),
+            (Lang::ZhCn, "“你好，Sunny Cafe。”", "Sunny Cafe您好，我是店里的 AI 助理，请问需要什么？", "“您好，我是店里的 AI 助理，请问需要什么？”"),
+            (Lang::En, "\"Hello, Sunny Cafe.\"", "Hello, Sunny Cafe. I'm the shop's AI assistant, how can I help?", "\"Hello, I'm the shop's AI assistant, how can I help?\""),
+            (Lang::Ja, "お電話ありがとうございます。Sunny Cafeでございます。\"", "Sunny CafeのAIアシスタントです。ご用件をどうぞ。", "当店のAIアシスタントです。"),
+            (Lang::Ko, "\"네, Sunny Cafe입니다.\"", "네, Sunny Cafe AI 비서입니다. 무엇을 도와드릴까요?", "네, 저희 가게 AI 비서입니다."),
+            (Lang::Es, "\"Sunny Cafe, ¿dígame?\"", "Sunny Cafe, hola. Soy el asistente de IA, ¿en qué puedo ayudarle?", "Hola, soy el asistente de IA de la tienda."),
+            (Lang::Fr, "\"Sunny Cafe, bonjour.\"", "Sunny Cafe, bonjour. Je suis l'assistant IA, que puis-je faire pour vous ?", "Bonjour, je suis l'assistant IA du magasin."),
+            (Lang::De, "\"Sunny Cafe, guten Tag.\"", "Sunny Cafe, guten Tag. Hier ist der KI-Assistent, was kann ich für Sie tun?", "Guten Tag, hier ist der KI-Assistent des Geschäfts."),
+            (Lang::Pt, "\"Sunny Cafe, olá.\"", "Sunny Cafe, olá. Sou o assistente de IA, em que posso ajudar?", "Olá, sou o assistente de IA da loja."),
         ] {
             for assistant in [false, true] {
                 let off = open(lang, assistant, None);
                 assert!(!["店家模式", "Shop mode", shop].iter().any(|m| off.contains(m)), "{lang:?}: {off}");
                 let on = open(lang, assistant, Some(shop));
-                assert!(on.contains(hello), "{lang:?}: {on}");
+                // As sent, in JSON.
+                let sent = |t: &str| serde_json::to_string(t).unwrap().trim_matches('"').to_string();
+                let hello = sent(if assistant { assistants } else { own }.trim_end_matches('"').trim_start_matches('"'));
+                assert!(on.contains(&hello), "{lang:?} {hello}: {on}");
                 assert!(!on.contains("{shop}") && !on.contains("{named}") && !on.contains("{example}"), "{on}");
                 assert_eq!(on.contains("AI 助理") || on.contains("AI assistant"), assistant, "{lang:?}: {on}");
-                assert!(!open(lang, assistant, Some("")).contains(shop));
+                let asks = ["需要什麼", "需要什么", "ask what they need"].iter().any(|w| on.contains(w));
+                assert_eq!(asks, assistant, "{lang:?}: the name alone is enough: {on}");
+                let bare = open(lang, assistant, Some(""));
+                assert!(!bare.contains(shop) && ["需要什麼", "需要什么", "ask what they need"].iter().any(|w| bare.contains(w)), "{bare}");
+                if assistant {
+                    assert!(bare.contains(&sent(unnamed.trim_matches('"'))), "{lang:?}: {bare}");
+                }
             }
         }
         // A language with no shop greeting of its own starts from its hello.
@@ -45,10 +55,16 @@
         assert!(k.contains(&it.hello) && k.contains(shop) && k.contains("Italian"), "{k}");
         let yue = crate::prompts::cantonese_hello();
         let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, false, None, Some(&yue), false, None);
-        assert!(k.contains("請問有咩幫到你") && k.contains(shop), "{k}");
+        assert!(k.contains("「你好，Sunny Cafe。」") && !k.contains("AI 助理"), "{k}");
+        let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, true, None, Some(&yue), false, None);
+        assert!(k.contains("「你好，Sunny Cafe，我係店舖嘅 AI 助理，請問有咩幫到你？」"), "{k}");
         // An opening in the caller's language uses that language's greeting.
         let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, false, Some(Lang::Ja), None, true, None);
         assert!(k.contains("Sunny Cafeでございます") && k.contains("日文") && k.contains("中文"), "{k}");
+        // The name as it is written, all else in theirs.
+        assert!(k.contains("除了店名都用日文") && k.contains("照寫的念"), "{k}");
+        let k = crate::prompts::kick_open_shop(shop, Lang::ZhTw, Lang::ZhTw, true, Some(Lang::Ja), None, true, None);
+        assert!(k.contains("Sunny CafeのAIアシスタントです") && k.contains("不提主人"), "{k}");
     }
 
     /// While the owner's answer is out: once the AI has told them it is asking,

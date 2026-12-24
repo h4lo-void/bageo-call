@@ -305,6 +305,36 @@ crate::prompt_book::prompt_texts! {
     DE_SHOP_HELLO_PLAIN = "de/shop_hello_plain";
     PT_SHOP_HELLO = "pt/shop_hello";
     PT_SHOP_HELLO_PLAIN = "pt/shop_hello_plain";
+    /// The caller of a shop knows neither the owner nor who works there: who answers
+    /// and the first line, in place of the prompt's own ([with_shop]).
+    ZH_SHOP_WHO = "zh-TW/shop_who";
+    ZH_SHOP_WHO_ASSISTANT = "zh-TW/shop_who_assistant";
+    ZH_SHOP_PICKUP = "zh-TW/shop_pickup";
+    ZH_SHOP_PICKUP_ASSISTANT = "zh-TW/shop_pickup_assistant";
+    EN_SHOP_WHO = "en/shop_who";
+    EN_SHOP_WHO_ASSISTANT = "en/shop_who_assistant";
+    EN_SHOP_PICKUP = "en/shop_pickup";
+    EN_SHOP_PICKUP_ASSISTANT = "en/shop_pickup_assistant";
+    ZH_SHOP_KICK_ASK = "zh-TW/shop_kick_ask";
+    EN_SHOP_KICK_ASK = "en/shop_kick_ask";
+    ZH_SHOP_HELLO_CANTONESE_ASSISTANT = "zh-TW/shop_hello_cantonese_assistant";
+    ZH_SHOP_HELLO_CANTONESE_ASSISTANT_PLAIN = "zh-TW/shop_hello_cantonese_assistant_plain";
+    ZH_SHOP_HELLO_ASSISTANT = "zh-TW/shop_hello_assistant";
+    ZH_SHOP_HELLO_ASSISTANT_PLAIN = "zh-TW/shop_hello_assistant_plain";
+    EN_SHOP_HELLO_ASSISTANT = "en/shop_hello_assistant";
+    EN_SHOP_HELLO_ASSISTANT_PLAIN = "en/shop_hello_assistant_plain";
+    JA_SHOP_HELLO_ASSISTANT = "ja/shop_hello_assistant";
+    JA_SHOP_HELLO_ASSISTANT_PLAIN = "ja/shop_hello_assistant_plain";
+    KO_SHOP_HELLO_ASSISTANT = "ko/shop_hello_assistant";
+    KO_SHOP_HELLO_ASSISTANT_PLAIN = "ko/shop_hello_assistant_plain";
+    ES_SHOP_HELLO_ASSISTANT = "es/shop_hello_assistant";
+    ES_SHOP_HELLO_ASSISTANT_PLAIN = "es/shop_hello_assistant_plain";
+    FR_SHOP_HELLO_ASSISTANT = "fr/shop_hello_assistant";
+    FR_SHOP_HELLO_ASSISTANT_PLAIN = "fr/shop_hello_assistant_plain";
+    DE_SHOP_HELLO_ASSISTANT = "de/shop_hello_assistant";
+    DE_SHOP_HELLO_ASSISTANT_PLAIN = "de/shop_hello_assistant_plain";
+    PT_SHOP_HELLO_ASSISTANT = "pt/shop_hello_assistant";
+    PT_SHOP_HELLO_ASSISTANT_PLAIN = "pt/shop_hello_assistant_plain";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1194,22 +1224,35 @@ pub fn shop_label(name: &str) -> String {
     prompt_name(&n)
 }
 
-/// `prompt` of an answered call with the direction of shop mode; `shop`: the
-/// shop's name, cleaned ([shop_label]), empty when none is given.
-pub fn with_shop(prompt: &str, lang: Lang, shop: &str) -> String {
-    let fill = |block: &Text, named: &Text| {
-        let named = if shop.is_empty() { String::new() } else { named.fill(&[("shop", &shop)]) };
-        block.fill(&[("shop", &named)])
-    };
-    let block = if zh_ins(lang) {
-        // Converted before the name goes in: the name stays as written.
-        let cn = |t: &Text| zh_text(lang, t.get().to_string());
-        let named = if shop.is_empty() { String::new() } else { crate::prompt_book::fill_in(&cn(&ZH_SHOP_BLOCK_NAME), &[("shop", &shop)]) };
-        crate::prompt_book::fill_in(&cn(&ZH_SHOP_BLOCK), &[("shop", &named)])
+/// `prompt`, a built-in one, of an answered call with shop mode on: who answers and
+/// the first line are a shop's, in place of its own, and the direction goes with
+/// the rules. `shop`: the shop's name, cleaned ([shop_label]), empty when none is given.
+pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &str) -> String {
+    let zh = zh_ins(lang);
+    // Converted before the names go in: they stay as written.
+    let text = |tw: &Text, en: &Text| if zh { zh_text(lang, tw.get().to_string()) } else { en.get().to_string() };
+    let named = if shop.is_empty() { String::new() } else { crate::prompt_book::fill_in(&text(&ZH_SHOP_BLOCK_NAME, &EN_SHOP_BLOCK_NAME), &[("shop", &shop)]) };
+    let owner = owner_label(lang, owner);
+    let fill = |t: String| crate::prompt_book::fill_in(&t, &[("shop", &named), ("owner", &owner)]);
+    let (who, pickup) = if assistant {
+        (text(&ZH_SHOP_WHO_ASSISTANT, &EN_SHOP_WHO_ASSISTANT), text(&ZH_SHOP_PICKUP_ASSISTANT, &EN_SHOP_PICKUP_ASSISTANT))
     } else {
-        fill(&EN_SHOP_BLOCK, &EN_SHOP_BLOCK_NAME)
+        (text(&ZH_SHOP_WHO, &EN_SHOP_WHO), text(&ZH_SHOP_PICKUP, &EN_SHOP_PICKUP))
     };
-    insert_before_guard(prompt, lang, &block)
+    let prompt = with_section(&with_section(prompt, &fill(pickup)), &fill(who));
+    insert_before_guard(&prompt, lang, &text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK))
+}
+
+/// `prompt` with `section`, which starts with its heading in brackets, in place of
+/// the one it has under that heading; before everything else when it has none.
+fn with_section(prompt: &str, section: &str) -> String {
+    let head = section.find(['】', ']']).map_or(section, |i| &section[..i + if section[i..].starts_with(']') { 1 } else { '】'.len_utf8() }]);
+    let Some(from) = prompt.find(head) else {
+        return format!("{section}\n\n{prompt}");
+    };
+    let rest = &prompt[from + head.len()..];
+    let end = ["\n\n", "\n[", "【"].iter().filter_map(|next| rest.find(next)).min().unwrap_or(rest.len());
+    format!("{}{section}{}", &prompt[..from], &rest[end..])
 }
 
 /// `prompt` of an answered call with shop mode off: most callers know the owner,
@@ -1224,9 +1267,22 @@ pub fn with_everyday(prompt: &str, lang: Lang, owner: &str) -> String {
     insert_before_guard(prompt, lang, &block)
 }
 
-/// The greeting of a shop's phone in `lang`, with the name and without; None
-/// for a language without its own.
-fn shop_greeting(lang: Lang) -> Option<(&'static Text, &'static Text)> {
+/// The greeting of a shop's phone in `lang`, with the name and without: of someone
+/// who works there, or of the shop's AI assistant. None for a language without its own.
+fn shop_greeting(lang: Lang, assistant: bool) -> Option<(&'static Text, &'static Text)> {
+    if assistant {
+        return Some(match lang {
+            Lang::ZhTw | Lang::ZhCn => (&ZH_SHOP_HELLO_ASSISTANT, &ZH_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::En => (&EN_SHOP_HELLO_ASSISTANT, &EN_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Ja => (&JA_SHOP_HELLO_ASSISTANT, &JA_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Ko => (&KO_SHOP_HELLO_ASSISTANT, &KO_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Es => (&ES_SHOP_HELLO_ASSISTANT, &ES_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Fr => (&FR_SHOP_HELLO_ASSISTANT, &FR_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::De => (&DE_SHOP_HELLO_ASSISTANT, &DE_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Pt => (&PT_SHOP_HELLO_ASSISTANT, &PT_SHOP_HELLO_ASSISTANT_PLAIN),
+            Lang::Ext(_) => return None,
+        });
+    }
     Some(match lang {
         Lang::ZhTw | Lang::ZhCn => (&ZH_SHOP_HELLO, &ZH_SHOP_HELLO_PLAIN),
         Lang::En => (&EN_SHOP_HELLO, &EN_SHOP_HELLO_PLAIN),
@@ -1266,7 +1322,7 @@ pub fn kick_open_shop(
     let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
     let filled = |t: String, name: &str, value: &str| crate::prompt_book::fill_in(&t, &[(name, &value)]);
     let greeting = |l: Lang| {
-        shop_greeting(l).map(|(named, plain)| {
+        shop_greeting(l, assistant).map(|(named, plain)| {
             let t = if shop.is_empty() { plain.get().to_string() } else { named.get().to_string() };
             let t = if l == Lang::ZhCn { to_cn(&t) } else { t };
             filled(t, "shop", shop)
@@ -1289,7 +1345,12 @@ pub fn kick_open_shop(
                 _ => &h.name_en,
             };
             let sample = if h.code == crate::gemini_live::CANTONESE_STT {
-                let t = if shop.is_empty() { &ZH_SHOP_HELLO_CANTONESE_PLAIN } else { &ZH_SHOP_HELLO_CANTONESE };
+                let t = match (assistant, shop.is_empty()) {
+                    (false, false) => &ZH_SHOP_HELLO_CANTONESE,
+                    (false, true) => &ZH_SHOP_HELLO_CANTONESE_PLAIN,
+                    (true, false) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT,
+                    (true, true) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT_PLAIN,
+                };
                 example(filled(t.get().to_string(), "shop", shop))
             } else {
                 after(&h.hello)
@@ -1311,7 +1372,12 @@ pub fn kick_open_shop(
     } else {
         filled(text(&ZH_SHOP_KICK_NAME, &EN_SHOP_KICK_NAME), "shop", shop)
     };
-    let who = if assistant { text(&ZH_SHOP_KICK_ASSISTANT, &EN_SHOP_KICK_ASSISTANT) } else { String::new() };
+    let who = match assistant {
+        true => text(&ZH_SHOP_KICK_ASSISTANT, &EN_SHOP_KICK_ASSISTANT),
+        // The name alone is a greeting; without one it needs a question.
+        false if shop.is_empty() => text(&ZH_SHOP_KICK_ASK, &EN_SHOP_KICK_ASK),
+        false => String::new(),
+    };
     let template = match other {
         Some(_) => text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN),
         None => text(&ZH_SHOP_KICK, &EN_SHOP_KICK),
