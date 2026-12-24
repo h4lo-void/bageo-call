@@ -10016,6 +10016,8 @@ fn ai_talk_tg_summary_now(
         // The summary service's quota ran out: when the summary is tried again
         // (not for a stalled sales / scam call, whose stand-in already says what it was).
         let mut quota_back: Option<chrono::DateTime<chrono::Utc>> = None;
+        // Busy, too slow, or cut off: tried again, without saying the quota ran out.
+        let mut retry_at: Option<chrono::DateTime<chrono::Utc>> = None;
         // The question goes to the summary alone, now or later.
         let summary_input = match &wish_check {
             Some(check) if !transcript.trim().is_empty() => summary::add_booking_check(&transcript, check, looked_up),
@@ -10036,6 +10038,7 @@ fn ai_talk_tg_summary_now(
                 let s = summary::summarize_full(&http, &eff, &caller, &summary_input, trusted, later).await;
                 if later {
                     quota_back = s.quota_back;
+                    retry_at = s.retry_at;
                 }
                 wish = s.wish;
                 s.text
@@ -10068,6 +10071,7 @@ fn ai_talk_tg_summary_now(
         };
         // The stand-in the summary written later takes the place of.
         let mut quota_stand_in = if quota_back.is_some() { body.clone() } else { String::new() };
+        let mut retry_stand_in = if quota_back.is_none() && retry_at.is_some() { body.clone() } else { String::new() };
         if note_source == "model" && quota_back.is_some() {
             note_source = "quota";
         } else if note_source == "model" && summary::is_fallback_summary(&body) {
@@ -10182,12 +10186,16 @@ fn ai_talk_tg_summary_now(
             };
             if todo.is_empty() && note.is_none() {
                 // As the model wrote it.
-            } else if quota_stand_in.is_empty() {
-                body = told(&body, note_source == "model");
-            } else {
+            } else if !quota_stand_in.is_empty() {
                 let with = told(&quota_stand_in, false);
                 body = body.replacen(&quota_stand_in, &with, 1);
                 quota_stand_in = with;
+            } else if !retry_stand_in.is_empty() {
+                let with = told(&retry_stand_in, false);
+                body = body.replacen(&retry_stand_in, &with, 1);
+                retry_stand_in = with;
+            } else {
+                body = told(&body, note_source == "model");
             }
         }
 
@@ -10267,15 +10275,17 @@ fn ai_talk_tg_summary_now(
                     notes.summary.chars().count(),
                     notes.dialogue.chars().count()
                 );
-                // Summarized again once the quota is back, and sent then.
-                if let (Some(due), Some(waiting)) = (quota_back, summary_retry::current()) {
+                // Summarized again once the quota is back, or after a busy try, and sent then.
+                let due = quota_back.or(retry_at);
+                let stand_in = if !quota_stand_in.is_empty() { quota_stand_in } else { retry_stand_in };
+                if let (Some(due), Some(waiting)) = (due, summary_retry::current()) {
                     waiting.add(summary_retry::Pending {
                         call_id: call_id.clone(),
                         caller: caller.clone(),
                         serial: serial.clone(),
                         input: summary_input.clone(),
                         trusted,
-                        stand_in: quota_stand_in,
+                        stand_in,
                         notify: !errand_call && !interrupted,
                         callback: ai_callback,
                         scam: notice_scam,

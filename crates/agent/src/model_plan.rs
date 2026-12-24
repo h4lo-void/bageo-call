@@ -230,6 +230,17 @@ pub(crate) fn quota_back<M: AsRef<str>>(base: &str, keys: &[String], models: &[M
         .min()
 }
 
+/// When a daily limit on one of these keys and models is back. A per-minute
+/// rest must not be used in its place: the summary would give up before the
+/// day's quota starts over.
+pub(crate) fn daily_back<M: AsRef<str>>(base: &str, keys: &[String], models: &[M], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    keys.iter()
+        .flat_map(|k| models.iter().filter_map(move |m| resting(base, k, m.as_ref(), now)))
+        .filter(|r| r.status == 429 && r.daily)
+        .map(|r| r.back)
+        .min()
+}
+
 /// `ask(key, model)` with the first of `models` on each usable key of `keys`
 /// (the main key first), then the next model; a key and model that is busy
 /// comes after all the others. A resting key and model is not asked at all. A
@@ -319,7 +330,13 @@ where
             Trouble::Other => return Err(e),
         };
         tracing::warn!("{what}: model={model} gemini key {} {why}", ring.label(i));
-        last = Some(e);
+        // A refused backup key must not hide a quota error already in hand, or
+        // the summary is not tried again.
+        let keep_quota = matches!(&trouble, Trouble::Key)
+            && last.as_ref().is_some_and(|prev| matches!(trouble_of(prev, now), Trouble::Rest(r) if r.status == 429));
+        if !keep_quota {
+            last = Some(e);
+        }
         match trouble {
             Trouble::Rest(rest) => set_rest(base, ring.key(i), model, rest, now),
             Trouble::Key => ring.rest(i, KeyTrouble::Key, Instant::now()),

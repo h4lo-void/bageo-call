@@ -25,7 +25,7 @@ pub const MAX_AGE_HOURS: i64 = 48;
 /// Between two calls summarized again, so a quota just back is not used up at once.
 pub const GAP: Duration = Duration::from_secs(8);
 /// After a try that failed for another reason (no answer in time, a server error).
-const FAILED_WAIT_MINUTES: i64 = 30;
+pub(crate) const FAILED_WAIT_MINUTES: i64 = 30;
 /// The longest the worker sleeps without looking (the clock may have been
 /// changed or the computer asleep).
 pub const IDLE: Duration = Duration::from_secs(300);

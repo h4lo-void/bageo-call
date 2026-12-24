@@ -593,9 +593,11 @@ pub(crate) const QUOTA_MARGIN_SECS: i64 = 120;
 
 /// When no model wrote the summary: the time to try again if the quota ran
 /// out — a daily quota on any model, or "too many requests" from every one —
-/// else `None` (a timeout, a server error, a bad key: no retry). The time is
-/// the longest wait the service named, else the next midnight in California
-/// (when Google's daily quotas start over), at most a day away.
+/// else `None` (a timeout, a server error, a bad key). A daily quota is not
+/// pulled earlier by a per-minute retry. A timeout or a server error is tried
+/// again by the caller, but not as a quota. The time is the longest wait the
+/// service named for that kind, else the next midnight in California (when
+/// Google's daily quotas start over), at most a day away.
 pub fn quota_back_at(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
     if refusals.is_empty() {
         return None;
@@ -607,7 +609,15 @@ pub fn quota_back_at(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>) -
     }
     let most = chrono::Duration::hours(QUOTA_WAIT_MAX_HOURS);
     let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
-    let named = refusals.iter().filter_map(|r| r.retry()).max();
+    // A per-minute retry must not pull a daily quota earlier than the day resets.
+    let named = if daily {
+        refusals.iter().filter_map(|r| match r {
+            Refusal::DailyQuota { retry } => *retry,
+            _ => None,
+        }).max()
+    } else {
+        refusals.iter().filter_map(|r| r.retry()).max()
+    };
     let wait = match named {
         Some(d) => chrono::Duration::from_std(d).unwrap_or(most) + margin,
         None => next_pacific_midnight(now) - now + margin,
@@ -822,6 +832,8 @@ async fn summarize_inner(
         None => (system, summary_max_tokens(&endpoint)),
     };
     let mut refusals: Vec<Refusal> = Vec::new();
+    let mut tried = false;
+    let mut only_refused_keys = true;
     let deadline = is_gemini(&endpoint).then(|| tokio::time::Instant::now() + SUMMARY_TOTAL);
     let over = || deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
     // A busy service (503 on every model) gets one more round a few seconds later.
@@ -859,11 +871,17 @@ async fn summarize_inner(
                 }
                 Ok(_) => {
                     warn!("call summary empty model={model}");
+                    tried = true;
+                    only_refused_keys = false;
                     refusals.push(Refusal::Other);
                 }
                 Err(e) => {
                     let why = refusal_of(&e);
                     warn!("call summary failed model={model} refusal={why:?}: {e:#}");
+                    tried = true;
+                    if !key_rejected(&e) {
+                        only_refused_keys = false;
+                    }
                     // A model that is gone says nothing about the quota of the others.
                     let gone = is_gemini(&endpoint) && e.downcast_ref::<Refused>().is_some_and(|r| r.status.as_u16() == 404);
                     if !gone {
@@ -875,11 +893,17 @@ async fn summarize_inner(
     }
     let now = chrono::Utc::now();
     let quota = quota_back_at(&refusals, now).map(|at| {
-        // On Gemini the first model that comes back can write it.
-        let first = is_gemini(&endpoint)
-            .then(|| crate::model_plan::quota_back(&endpoint.url, &gemini_keys_of(&endpoint.key), &endpoint.models, now))
-            .flatten();
-        first.unwrap_or(at)
+        if !is_gemini(&endpoint) {
+            return at;
+        }
+        let keys = gemini_keys_of(&endpoint.key);
+        // A daily limit is still out: do not come back at a per-minute rest.
+        // The model is not asked before `daily`, so that is the retry.
+        if let Some(daily) = crate::model_plan::daily_back(&endpoint.url, &keys, &endpoint.models, now) {
+            return daily;
+        }
+        // Otherwise the first model that comes back can write it.
+        crate::model_plan::quota_back(&endpoint.url, &keys, &endpoint.models, now).unwrap_or(at)
     });
     if let Some(at) = quota {
         warn!("call summary: the summary quota ran out; back at {}", at.to_rfc3339());
@@ -890,8 +914,33 @@ async fn summarize_inner(
         };
         return Summary { text, answered: false, quota_back: Some(at), retry_at: None, wish: None };
     }
+    // Busy, too slow, or cut off: try again later, but do not say the quota ran out.
+    // A refused key, or no request at all, is not tried again.
+    if tried && !only_refused_keys {
+        let at = now + chrono::Duration::minutes(crate::summary_retry::FAILED_WAIT_MINUTES);
+        warn!("call summary: no model answered; trying again at {}", at.to_rfc3339());
+        return Summary {
+            text: fallback_summary_in(lang, caller, &trimmed),
+            answered: false,
+            quota_back: None,
+            retry_at: Some(at),
+            wish: None,
+        };
+    }
     warn!("call summary: no model answered; using the caller's first words");
     stand_in(fallback_summary_in(lang, caller, &trimmed))
+}
+
+/// A key the service refused (401/403, or a 400 that says the key is no good).
+fn key_rejected(err: &anyhow::Error) -> bool {
+    let Some(r) = err.downcast_ref::<Refused>() else {
+        return false;
+    };
+    match r.status.as_u16() {
+        401 | 403 => true,
+        400 => crate::voice_preview::ai_fail_kind(&r.body) == crate::voice_preview::AiFailKind::Key,
+        _ => false,
+    }
 }
 
 /// [`fallback_summary_in`] in the owner's language, for a summary that was
@@ -3884,7 +3933,7 @@ mod tests {
 
     #[tokio::test]
     async fn summary_retry_gap_refused_keys_are_not_retried() {
-        let (url, _) = chat_stand_in(vec![(401, "{}", 0); 16]).await;
+        let (url, _) = chat_stand_in(vec![(401, "{}", 0); 32]).await;
         test_gemini::set(&url, std::time::Duration::from_secs(5));
         let mut s = planned_settings();
         s.gemini_api_keys_backup = vec![format!("test-backup-{}", uuid::Uuid::new_v4().simple()).into()];
