@@ -162,6 +162,8 @@ pub const SAY_MAX_CHARS: usize = 300;
 const NAME_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 200;
 const QUESTION_MAX_CHARS: usize = 200;
+/// Lines of the other side's a question's price is looked for in.
+const PRICE_LINES: usize = 12;
 
 /// Characters of a question about payment terms: their words go whole
 /// Longest choice kept, in letters as written ([clip_words]).
@@ -3048,8 +3050,11 @@ impl CallHooks {
     /// the errand. `Err`: the answer to give at once (no question, too many).
     /// Whether it reached the owner: [`AskTicket::reached_owner`].
     pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
+        // A model wrote these: an amount whose digits make no number is the
+        // price they last named.
+        let said = self.store.callee_tail(&self.errand_id, PRICE_LINES);
         // Payment terms are asked with their words whole (plan §14.0 question 2).
-        let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), QUESTION_MAX_CHARS);
+        let question = one_line(&universal::mend_amounts(args.get("question").and_then(Value::as_str).unwrap_or(""), &said), QUESTION_MAX_CHARS);
         if question.is_empty() {
             return Err(json!({"error": EN_ERRANDS_ASK_WITHIN.get()}));
         }
@@ -3062,7 +3067,7 @@ impl CallHooks {
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
-                    .map(choice_text)
+                    .map(|o| choice_text(&universal::mend_amounts(o, &said)))
                     .filter(|o| !o.is_empty())
                     .take(OPTIONS_MAX)
                     .collect()
@@ -5643,6 +5648,9 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
         o => outcome_label(&w, o).to_string(),
     };
     let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
+    // All the model was given, and the names it may know: a writing in none of it is a slip.
+    let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
+    let mut slipped: Option<(Outcome, universal::Effects)> = None;
     let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who() };
     let mut tries = 0;
     // The call is over: a busy service is waited for, not given up on.
@@ -5660,7 +5668,11 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                     Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
                         Ok(v) => {
                             info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
-                            return (v.outcome, v.effects);
+                            if tries >= 2 || !universal::has_stray_writing(&v.outcome, lang.code(), &heard) {
+                                return (v.outcome, v.effects);
+                            }
+                            info!(errand = e.id.as_str(), model = model.as_str(), "errand result has a word in a writing nobody used: asked once more");
+                            slipped = Some((v.outcome, v.effects));
                         }
                         Err(problem) => warn!(errand = e.id.as_str(), model = model.as_str(), problem = ?problem, "errand result unreadable"),
                     },
@@ -5676,6 +5688,10 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                     continue 'models;
                 }
             }
+        }
+        // A result with a slip in it is better than waiting for another.
+        if let Some(kept) = slipped.take() {
+            return kept;
         }
         // One answer that did not read, and no other model to ask: the same one once more.
         if tries >= 2 || !(busy || tries == 1) {

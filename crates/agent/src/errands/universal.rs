@@ -690,6 +690,23 @@ impl MoneyLimit {
     }
 }
 
+/// The lowest of the limits in the offer's currency that `p` (`total` in all)
+/// goes past.
+fn strictest_past<'a>(money: &'a [MoneyLimit], p: &Proposal, total: i64, currency: &str) -> Option<&'a MoneyLimit> {
+    let past = |m: &&MoneyLimit| {
+        if m.unit_scope {
+            p.unit_minor.is_some_and(|u| m.over(u)) || p.quantity.is_some_and(|q| m.over_for(total, q))
+        } else {
+            m.over(total)
+        }
+    };
+    let in_all = |m: &&MoneyLimit| {
+        let each = if m.unit_scope { p.quantity.unwrap_or(1) } else { 1 };
+        (m.max_minor.saturating_mul(i64::from(each)), !m.strict_lt)
+    };
+    money.iter().filter(|m| m.currency.as_deref() == Some(currency)).filter(past).min_by_key(in_all)
+}
+
 // ---------------------------------------------------------------- money
 
 /// ISO 4217 codes in use, sorted.
@@ -1168,7 +1185,10 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     } else if !money.is_empty() {
         return ProposalVerdict::ClarifyWithCallee(Clarify::Total);
     }
+    // Past a limit that can be read: said whatever else is theirs to decide.
+    let past = checked.as_ref().and_then(|(total, cur)| strictest_past(&money, p, *total, cur));
     let ask = |why: OwnerWhy, limit_id: &str| {
+        let (why, limit_id) = past.map_or((why, limit_id), |m| (OwnerWhy::OverLimit, m.id.as_str()));
         ProposalVerdict::AskOwner(OwnerAsk {
             why,
             total_minor: checked.as_ref().map(|(t, _)| *t),
@@ -1204,7 +1224,9 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
             }
         }
     }
-    if let Some(limit) = brief.limits.iter().find(|l| unread_amount_limit(l)) {
+    // An amount no one could read never stands in for one that was.
+    let unread = brief.limits.iter().find(|l| unread_amount_limit(l));
+    if let Some(limit) = unread.filter(|_| money.is_empty()) {
         return ask(OwnerWhy::NoBudget, &limit.id);
     }
     if let Some((total, cur)) = checked.as_ref() {
@@ -1228,6 +1250,9 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
                 return ask(OwnerWhy::OverLimit, &m.id);
             }
         }
+    }
+    if let Some(limit) = unread {
+        return ask(OwnerWhy::NotAuthorized, &limit.id);
     }
     if !brief.allowed().iter().any(|a| same_action(a, &p.action)) {
         return ask(OwnerWhy::NotAuthorized, "");
@@ -1518,6 +1543,8 @@ Answer with one JSON object only:\n\
 outcome: done = all that was asked is done and they confirmed it; fallback = the main ask could not be done and the owner's stated backup was followed; partial = some separate parts are done; need_owner = a new decision is needed, evidence is missing, or you are not sure; not_done = they clearly could not or would not; voicemail = only a recording answered.\n\
 commitments: saying it will ask its owner, pass something on or get back to them is none. owner_yes: words that only tell the AI to ask or to try for something agree to nothing.\n\
 What the owner agreed to is only what their answers and instructions above say yes to. What the other side adds to it on their own (an extra, another price) is not agreed, whatever they say they wrote down: list it in added, answer need_owner, and say in the summary what was agreed and what is still open. added is empty when they added nothing.\n\
+Write that they noted down, booked, ordered or keep something only when an Other side line says it is done: \"shall I put it down?\", \"I will put it down then\" and the AI's own words are not that.\n\
+Every text for the owner is wholly in {language}: only the name of a person, a shop or a place may stay in the writing it was said in. The line numbers (L1, L2) are for the fields named line; never write one in a text.\n\
 {amount} stands for the last total they said; write any other amount as the number that was said, in braces, like {900} or {45.5}, and list what they said in quotes.\n\
 reason_code: fully_booked = no room, slot or stock; callee_refused = they declined; callee_do_not_call = they asked not to be called again; language_mismatch = no language in common; voicemail_only; owner_unanswered = it waits on the owner's answer; fallback_taken; missing_evidence; leave the money codes to the program.\n\
 Prices are the numbers as they were said (4500 yen is 4500, 45 dollars 50 cents is 45.5), never converted to cents. Leave currency empty when they did not name one; never guess it from the place or the accent.\n\
@@ -1565,7 +1592,11 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         }
     }
     let allowed = brief.allowed();
-    if allowed.is_empty() {
+    if brief.only_asks && !ai_may_decide() {
+        // "Decides nothing" beside a question nobody answered read as a
+        // decision still open, where they had only agreed to the message.
+        s.push_str(ONLY_ASKS_RESULT);
+    } else if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
         if !ai_may_decide() {
             s.push_str("An order or booking the AI took without the owner's yes above is no success: answer need_owner, and never write in the summary or the details that it was done or went well.\n");
@@ -1600,6 +1631,10 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
     s.push('\n');
     s
 }
+
+/// [result_input] for an errand that only asks or passes something on
+/// ([UniversalBrief::only_asks]).
+const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers it or agrees to it (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add one more key to the object, \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. confirmed is their words that answer the errand.\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -1806,8 +1841,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if !RESULT_OUTCOMES.contains(&outcome.as_str()) {
         return Err(ReadProblem::BadOutcome);
     }
-    let mut summary = str_of(v.get("summary"), SUMMARY_MAX);
-    let mut details = text_of(v.get("details"), DETAILS_MAX);
+    let known_words = format!("{}\n{}\n{}\n{}", ctx.dialogue, ctx.brief.task, ctx.brief.public_task, ctx.owner_said.join("\n"));
+    let no_refs = |text: String| without_line_refs(&text, ctx.dialogue.lines().count(), &known_words);
+    let mut summary = no_refs(str_of(v.get("summary"), SUMMARY_MAX));
+    let mut details = no_refs(text_of(v.get("details"), DETAILS_MAX));
     if detect_garbled_text(&summary) || detect_garbled_text(&details) {
         return Err(ReadProblem::Garbled);
     }
@@ -1890,7 +1927,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     let kind = str_of(c.get("kind"), 20).to_ascii_lowercase();
                     let kind = if COMMITMENT_KINDS.contains(&kind.as_str()) { kind } else { "other".to_string() };
                     let action = str_of(c.get("action"), ITEM_MAX);
-                    let text = name_amounts(&str_of(c.get("text"), ITEM_MAX), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], "");
+                    let text = name_amounts(&no_refs(str_of(c.get("text"), ITEM_MAX)), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], "");
                     // What the owner said never to do, by its action or in its words.
                     let forbidden = never.iter().any(|n| same_action(n, &action) || has_words(&quote, n) || has_words(&text, n));
                     let placed = matches!(kind.as_str(), "order" | "booking" | "fee");
@@ -1916,10 +1953,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                 .collect()
         })
         .unwrap_or_default();
-    let unanswered_by_owner: Vec<String> = v
+    let written = |text: &str| fix_amount_marks(&name_amounts(text, &known, &spoken), &amount_text);
+    let mut unanswered_by_owner: Vec<String> = v
         .get("unanswered")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(|s| one_line(s, ITEM_MAX)).filter(|s| !s.is_empty()).take(LIST_MAX).collect())
+        .map(|a| a.iter().filter_map(Value::as_str).map(|s| written(&no_refs(one_line(s, ITEM_MAX)))).filter(|s| !s.is_empty()).take(LIST_MAX).collect())
         .unwrap_or_default();
 
     // Taken on the call with no yes of the owner's to any offer: theirs to keep
@@ -1963,7 +2001,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .into_iter()
         .flatten()
         .filter(|a| evidence(&lines, Some(a), Side::Callee).is_some())
-        .map(|a| name_amounts(&str_of(a.get("what"), ITEM_MAX), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], ""))
+        .map(|a| name_amounts(&no_refs(str_of(a.get("what"), ITEM_MAX)), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], ""))
         .filter(|w| !w.is_empty())
         .take(LIST_MAX)
         .collect();
@@ -1973,6 +2011,24 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if still_open {
         outcome = "need_owner".into();
         reason = "owner_unanswered".into();
+    }
+
+    // They agreed to the owner's own message and to nothing else: done, also
+    // when the AI had asked the owner about it and nobody answered.
+    let answered_message = ctx.brief.only_asks
+        && !ai_may_decide()
+        && !without_yes
+        && !still_open
+        && outcome == "need_owner"
+        && reason == "owner_unanswered"
+        && confirmed.is_some()
+        && priced_at.is_none()
+        && added.is_empty()
+        && v.get("beyond").and_then(Value::as_str).is_some_and(|b| b.trim().is_empty());
+    if answered_message {
+        outcome = "done".into();
+        reason.clear();
+        unanswered_by_owner.clear();
     }
 
     let next = v.get("next");
@@ -2003,7 +2059,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
-    let written = |text: &str| fix_amount_marks(&name_amounts(text, &known, &spoken), &amount_text);
     summary = written(&summary);
     details = written(&details);
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
@@ -2021,6 +2076,14 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
     } else if unconfirmed {
         summary = format!("{}{summary}", (ctx.label)(NOT_CONFIRMED));
+    } else if answered_message {
+        // The model's lines say it waits for the owner.
+        summary = nothing_agreed_summary(owner_lang, Some(&(ctx.label)("done")), task, None);
+        details = confirmed.as_ref().map(|(_, quote)| quote.clone()).unwrap_or_default();
+        original_text.clear();
+        if wrong_language(ctx.owner_lang, &details) {
+            original_text = std::mem::take(&mut details);
+        }
     }
     // Open or not done, and the owner said yes to nothing: neither line may
     // tell them it was booked or ordered.
@@ -2100,16 +2163,16 @@ fn spaced(w: &OwnerWords) -> bool {
 }
 
 /// The result's one line in the program's words, for an errand that is open or
-/// (`not_done`: that outcome's name) came to nothing, with no yes of the
-/// owner's: what they asked for, the price now, that they agreed to nothing.
-fn nothing_agreed_summary(lang: crate::locale::Lang, not_done: Option<&str>, task: &str, price: Option<&str>) -> String {
+/// over (`over`: that outcome's name), with no yes of the owner's: what they
+/// asked for, the price now, that they agreed to nothing.
+fn nothing_agreed_summary(lang: crate::locale::Lang, over: Option<&str>, task: &str, price: Option<&str>) -> String {
     let w = owner_words(lang);
     let (stop, colon, gap) = if spaced(w) { (".", ": ", " ") } else { ("。", "：", "") };
     let task = one_line(task, ITEM_MAX);
-    let label = not_done.map(|l| format!("{l}{colon}")).unwrap_or_default();
+    let label = over.map(|l| format!("{l}{colon}")).unwrap_or_default();
     let mut parts = vec![format!("{label}{}{stop}", task.trim_end_matches(['.', '。', ' ']))];
     parts.extend(price.map(|p| w.price_now.replace("{price}", p)));
-    if not_done.is_none() {
+    if over.is_none() {
         parts.push(w.not_agreed_yet.to_string());
     }
     parts.join(gap)
@@ -2147,47 +2210,47 @@ struct PlacedWords {
 const PLACED: &[PlacedWords] = &[
     PlacedWords {
         lang: "en",
-        said: &["booked", "ordered", "reserved", "registered", "recorded", "order placed", "placed the order", "placed an order", "placed your order", "order was placed", "order has been placed", "order is placed", "order is confirmed", "order confirmed", "booking confirmed", "booking is confirmed", "confirmed the order", "confirmed the booking"],
-        unless: &["not", "nothing", "none", "never", "no", "without", "whether", "if", "unless", "until", "before", "want", "wants", "wanted", "asked", "ask", "fully", "could", "would", "can", "cannot", "to be", "yet to", "cancelled", "canceled", "unable"],
+        said: &["booked", "ordered", "reserved", "registered", "recorded", "has noted", "have noted", "noted down", "written down", "wrote down", "order placed", "placed the order", "placed an order", "placed your order", "order was placed", "order has been placed", "order is placed", "order is confirmed", "order confirmed", "booking confirmed", "booking is confirmed", "confirmed the order", "confirmed the booking"],
+        unless: &["not", "nothing", "none", "never", "no", "without", "whether", "if", "unless", "until", "before", "want", "wants", "wanted", "asked", "ask", "noted that", "fully", "could", "would", "can", "cannot", "to be", "yet to", "cancelled", "canceled", "unable"],
     },
     PlacedWords {
         lang: "ja",
-        said: &["予約しました", "予約をしました", "予約済み", "予約が完了しま", "予約が確定しま", "予約が取れま", "予約されました", "予約を取りました", "注文しました", "注文をしました", "注文済み", "注文が完了しま", "注文が確定しま", "注文されました", "登録しました", "登録されました", "登録済み", "手配しました", "承りました", "受け付けました"],
+        said: &["予約しました", "予約をしました", "予約済み", "予約が完了しま", "予約が確定しま", "予約が取れま", "予約されました", "予約を取りました", "注文しました", "注文をしました", "注文済み", "注文が完了しま", "注文が確定しま", "注文されました", "登録しました", "登録されました", "登録済み", "記録しました", "記録されました", "記録済み", "控えました", "メモしました", "手配しました", "承りました", "受け付けました"],
         unless: &["か確認", "かどうか"],
     },
     PlacedWords {
         lang: "ko",
-        said: &["예약했", "예약하였", "예약됐", "예약되었", "예약 완료", "예약을 완료했", "예약이 완료되었", "예약이 확정되었", "주문했", "주문하였", "주문됐", "주문되었", "주문 완료", "주문을 완료했", "주문이 완료되었", "주문이 확정되었", "접수했", "접수됐", "접수되었", "등록했", "등록됐", "등록되었"],
+        said: &["예약했", "예약하였", "예약됐", "예약되었", "예약 완료", "예약을 완료했", "예약이 완료되었", "예약이 확정되었", "주문했", "주문하였", "주문됐", "주문되었", "주문 완료", "주문을 완료했", "주문이 완료되었", "주문이 확정되었", "접수했", "접수됐", "접수되었", "등록했", "등록됐", "등록되었", "기록했", "기록됐", "기록되었", "기록해 두었", "적어 두었", "메모했"],
         unless: &["못", "는지"],
     },
     PlacedWords {
         lang: "es",
-        said: &["reservado", "reservada", "reservados", "reservadas", "encargado", "encargada", "encargados", "encargadas", "ordenado", "registrado", "registrada", "reservó", "encargó", "registró", "pedido realizado", "pedido hecho", "pedido confirmado", "reserva confirmada", "reserva hecha", "hizo el pedido", "hizo la reserva", "realizó el pedido", "realizó la reserva", "confirmó el pedido"],
+        said: &["reservado", "reservada", "reservados", "reservadas", "encargado", "encargada", "encargados", "encargadas", "ordenado", "registrado", "registrada", "anotado", "anotada", "anotados", "anotadas", "apuntado", "apuntada", "anotó", "apuntó", "reservó", "encargó", "registró", "pedido realizado", "pedido hecho", "pedido confirmado", "reserva confirmada", "reserva hecha", "hizo el pedido", "hizo la reserva", "realizó el pedido", "realizó la reserva", "confirmó el pedido"],
         unless: &["no", "nada", "sin", "si", "aún", "todavía", "falta", "quiere", "preguntó", "puede", "podría", "canceló", "cancelado"],
     },
     PlacedWords {
         lang: "fr",
-        said: &["réservé", "réservée", "réservés", "réservées", "commandé", "commandée", "commandés", "commandées", "enregistré", "enregistrée", "passé commande", "passé la commande", "commande passée", "commande confirmée", "réservation confirmée", "réservation faite", "réservation effectuée"],
+        said: &["réservé", "réservée", "réservés", "réservées", "commandé", "commandée", "commandés", "commandées", "enregistré", "enregistrée", "noté", "notée", "notés", "notées", "inscrit", "passé commande", "passé la commande", "commande passée", "commande confirmée", "réservation confirmée", "réservation faite", "réservation effectuée"],
         unless: &["pas", "rien", "sans", "si", "ne", "n'a", "n'est", "demandé", "peut", "avant", "annulé", "annulée"],
     },
     PlacedWords {
         lang: "de",
-        said: &["reserviert", "vorbestellt", "bestellt", "gebucht", "eingetragen", "registriert", "vorgemerkt", "bestellung aufgegeben", "bestellung bestätigt", "reservierung bestätigt", "buchung bestätigt"],
+        said: &["reserviert", "vorbestellt", "bestellt", "gebucht", "eingetragen", "registriert", "vorgemerkt", "notiert", "vermerkt", "aufgeschrieben", "bestellung aufgegeben", "bestellung bestätigt", "reservierung bestätigt", "buchung bestätigt"],
         unless: &["nicht", "nichts", "kein", "keine", "ob", "ohne", "falls", "wenn", "möchte", "kann", "könnte", "gefragt", "storniert"],
     },
     PlacedWords {
         lang: "pt",
-        said: &["reservado", "reservada", "reservados", "reservadas", "encomendado", "encomendada", "encomendados", "encomendadas", "registrado", "registrada", "reservou", "encomendou", "registrou", "pedido feito", "pedido confirmado", "reserva feita", "reserva confirmada", "fez o pedido", "fez a reserva", "confirmou o pedido"],
+        said: &["reservado", "reservada", "reservados", "reservadas", "encomendado", "encomendada", "encomendados", "encomendadas", "registrado", "registrada", "anotado", "anotada", "anotados", "anotadas", "anotou", "reservou", "encomendou", "registrou", "pedido feito", "pedido confirmado", "reserva feita", "reserva confirmada", "fez o pedido", "fez a reserva", "confirmou o pedido"],
         unless: &["não", "nada", "sem", "se", "ainda", "perguntou", "quer", "pode", "poderia", "cancelou", "cancelado"],
     },
     PlacedWords {
         lang: "ar",
-        said: &["تم الحجز", "تم حجز", "تم الطلب", "تم طلب", "تم تسجيل", "تم تأكيد", "حجز المساعد", "طلب المساعد", "سجل المتجر", "سجّل المتجر"],
+        said: &["تم الحجز", "تم حجز", "تم الطلب", "تم طلب", "تم تسجيل", "تم تأكيد", "حجز المساعد", "طلب المساعد", "سجل المتجر", "سجّل المتجر", "تم تدوين", "دوّن المتجر", "دون المتجر"],
         unless: &["لم", "لن", "غير", "دون", "قبل"],
     },
     PlacedWords {
         lang: "th",
-        said: &["จองแล้ว", "จองเรียบร้อย", "ได้จอง", "สั่งแล้ว", "สั่งซื้อแล้ว", "สั่งเรียบร้อย", "ได้สั่ง", "บันทึกคำสั่งซื้อ", "ลงทะเบียนแล้ว"],
+        said: &["จองแล้ว", "จองเรียบร้อย", "ได้จอง", "สั่งแล้ว", "สั่งซื้อแล้ว", "สั่งเรียบร้อย", "ได้สั่ง", "บันทึกคำสั่งซื้อ", "ลงทะเบียนแล้ว", "บันทึกแล้ว", "ได้บันทึก", "จดไว้แล้ว"],
         unless: &["ไม่", "หรือไม่"],
     },
 ];
@@ -2213,7 +2276,9 @@ fn says_placed(lang: &str, text: &str) -> bool {
 /// [says_placed] of one Chinese clause: "已" or "成功" before the word for
 /// booking or ordering, or "了" after it.
 fn placed_in_chinese(clause: &str) -> bool {
-    const BOOK: &[&str] = &["預訂", "预订", "預定", "预定", "預約", "预约", "訂購", "订购", "下單", "下单", "下訂", "下订", "訂位", "订位", "訂好", "订好", "訂妥", "登記", "登记", "訂單", "订单", "成立"];
+    const BOOK: &[&str] = &["預訂", "预订", "預定", "预定", "預約", "预约", "訂購", "订购", "下單", "下单", "下訂", "下订", "訂位", "订位", "訂好", "订好", "訂妥", "登記", "登记", "訂單", "订单", "成立", "記錄", "记录", "紀錄", "纪录", "記下", "记下", "留單", "留单"];
+    // What else is noted down: a phone number, an answer, the opening hours.
+    const OTHER: &[&str] = &["電話", "电话", "姓名", "名字", "回覆", "回复", "意見", "意见", "營業", "营业", "資訊", "资讯", "信息", "來電", "来电", "通話", "通话"];
     const NOT: &[&str] = &["未", "沒", "没", "無", "无", "不", "是否", "取消"];
     const ONLY: &[&str] = &["詢問", "询问", "問", "问", "請", "请", "需", "想", "要", "希望", "可", "若", "如果", "暫停", "暂停", "提議", "提议", "等待", "嘗試", "尝试", "告知", "聯絡", "聯繫", "联络", "联系", "致電", "致电", "準備", "准备", "轉達", "转达"];
     let has = |words: &[&str]| words.iter().any(|w| clause.contains(w));
@@ -2222,8 +2287,59 @@ fn placed_in_chinese(clause: &str) -> bool {
     }
     BOOK.iter().flat_map(|b| clause.match_indices(b)).any(|(at, b)| {
         let (before, after) = (&clause[..at], &clause[at + b.len()..]);
+        if b.starts_with(['記', '记', '紀', '纪']) && has(OTHER) {
+            return false;
+        }
         after.starts_with('了') || (["已", "成功", "完成"].iter().any(|d| before.contains(d)) && !has(ONLY))
     })
+}
+
+/// `text` without the numbers of the lines the model read, "(L4)" or "（L4、L10）":
+/// they mean nothing to the owner. Only in brackets of their own, only lines
+/// there are (`count`), and never one that `heard` (the call, the errand) names
+/// itself: a floor or a model may be called so.
+fn without_line_refs(text: &str, count: usize, heard: &str) -> String {
+    let line_ref = |s: &str| {
+        let n = s.strip_prefix(['L', 'l'])?;
+        let n: usize = Some(n).filter(|n| (1..=4).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))?.parse().ok()?;
+        ((1..=count).contains(&n) && !has_words(heard, s)).then_some(n)
+    };
+    let only_refs = |inner: &str| {
+        let parts: Vec<&str> = inner
+            .split(|c: char| c.is_whitespace() || ",，、;；/&-–—~～和與与及至到".contains(c))
+            .map(|p| p.trim_matches(['第', '行', '見', '见']))
+            .filter(|p| !p.is_empty())
+            .collect();
+        !parts.is_empty() && parts.iter().all(|p| line_ref(p).is_some())
+    };
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < c.len() {
+        if matches!(c[i], '(' | '（' | '[' | '【' | '［') {
+            if let Some(j) = (i + 1..c.len().min(i + 40)).find(|&j| matches!(c[j], ')' | '）' | ']' | '】' | '］')) {
+                if only_refs(&c[i + 1..j].iter().collect::<String>()) {
+                    out.truncate(out.trim_end_matches(' ').len());
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
+/// A text for the owner has a word in a writing that is not their language's
+/// and that nothing given to the model has (`heard`: the call, the errand, the
+/// names): not a name it heard. It may still be one the model spelled its own
+/// way, so nothing is cut for it: the result is asked for once more.
+pub fn has_stray_writing(o: &Outcome, owner_lang: &str, heard: &str) -> bool {
+    let Some(own) = owner_scripts(owner_lang) else { return false };
+    let known: HashSet<Script> = heard.chars().filter_map(script_of).chain(own.iter().copied()).chain([Script::Latin, Script::Other]).collect();
+    let texts = [o.summary.as_str(), o.details.as_str()].into_iter().chain(o.said_commitments.iter().map(|c| c.text.as_str()));
+    texts.flat_map(str::chars).filter_map(script_of).any(|s| !known.contains(&s))
 }
 
 /// `text` with every amount in braces (`{900}`, `{USD 45.50}`) as money: one of
@@ -3132,6 +3248,65 @@ pub fn money_mentions(text: &str) -> Vec<String> {
     out
 }
 
+/// Digits written with marks between them that no way of writing numbers puts
+/// there ("60,0010,000"): groups of three, or as in India (1,20,000), with one
+/// mark, then at most three decimals.
+fn badly_grouped(number: &str) -> bool {
+    let marks: Vec<char> = number.chars().filter(|c| digit_value(*c).is_none()).collect();
+    let mut groups: Vec<usize> = number.split(|c: char| digit_value(c).is_none()).map(|g| g.chars().count()).collect();
+    let Some(&first) = marks.first() else { return false };
+    let decimals = (marks.len() == 1 || marks.last() != Some(&first)) && groups.last().is_some_and(|n| *n <= 3);
+    let thousands = &marks[..marks.len() - usize::from(decimals)];
+    if decimals {
+        groups.pop();
+    }
+    let [head, middle @ .., last] = groups.as_slice() else { return false };
+    let threes = *head <= 3 && *last == 3 && middle.iter().all(|n| *n == 3);
+    let india = *head <= 2 && *last == 3 && middle.iter().all(|n| *n == 2);
+    !(threes || india) || thousands.iter().any(|m| *m != first)
+}
+
+/// `text` (a model's question to the owner) with every amount whose digits make
+/// no number ([badly_grouped]) as the price it is about: the latest in `said`
+/// (what the other side said, the last line last; or the program's own total)
+/// that begins with the same digits, else one of `text` itself. None: a dash,
+/// never the broken digits.
+pub fn mend_amounts(text: &str, said: &str) -> String {
+    let numbers = |s: &str| -> Vec<String> {
+        s.split(|c: char| digit_value(c).is_none() && (!number_sep(c) || c.is_whitespace()))
+            .map(|n| n.trim_matches(|c: char| digit_value(c).is_none()).to_string())
+            .filter(|n| badly_grouped(n))
+            .collect()
+    };
+    // Beside a currency; elsewhere (one with a name not known here) only what
+    // is thousands gone wrong, no date, address or version.
+    let thousands = |n: &String| {
+        let groups: Vec<usize> = n.split(|c: char| digit_value(c).is_none()).map(|g| g.chars().count()).collect();
+        groups.last() == Some(&3) && groups[1..].iter().any(|g| *g > 3)
+    };
+    let broken: Vec<String> = money_mentions(text).iter().flat_map(|m| numbers(m)).chain(numbers(text).into_iter().filter(thousands)).collect();
+    if broken.is_empty() {
+        return text.to_string();
+    }
+    let largest = |s: &str| numbers_in(s).into_iter().max().filter(|n| n % MILLI == 0).map(|n| n / MILLI);
+    let priced = |line: &str| -> Vec<i128> { money_mentions(line).iter().rev().filter(|m| numbers(m).is_empty()).filter_map(|m| largest(m)).collect() };
+    let plain = |line: &str| -> Vec<i128> { numbers_in(line).into_iter().filter(|n| *n >= 1000 * MILLI && n % MILLI == 0).map(|n| n / MILLI).collect() };
+    let prices: Vec<String> = said.lines().rev().flat_map(priced).chain(priced(text)).chain(said.lines().rev().flat_map(plain)).map(|n| n.to_string()).collect();
+    let mut out = text.to_string();
+    for number in broken {
+        let digits: String = number.chars().filter_map(digit_value).filter_map(|d| char::from_digit(d, 10)).collect();
+        let price = prices.iter().find(|p| p.len() <= digits.len() && p.as_str() != "0" && digits.starts_with(p.trim_end_matches('0')));
+        out = out.replace(&number, &price.map_or_else(|| "—".to_string(), |p| grouped(p)));
+    }
+    out
+}
+
+/// Plain digits in groups of three: `60,000`.
+fn grouped(digits: &str) -> String {
+    let n = digits.len();
+    digits.chars().enumerate().flat_map(|(i, c)| (i > 0 && (n - i) % 3 == 0).then_some(',').into_iter().chain([c])).collect()
+}
+
 /// [money_mentions] for words whose lower case is longer: the numbers alone.
 fn money_mentions_plain(text: &str) -> Vec<String> {
     let low = text.to_lowercase();
@@ -3535,7 +3710,7 @@ fn offer_text(p: &Proposal, ask: &OwnerAsk) -> String {
     }
     // "Rechazar: " and the like before it, " · " after it.
     let taken: usize = parts.iter().map(|t| graphemes(t) + 3).sum::<usize>() + 14;
-    let action = one_line(&p.action, ITEM_MAX);
+    let action = one_line(&mend_amounts(&p.action, &ask.total_minor.map(|t| format_money(t, &ask.currency)).unwrap_or_default()), ITEM_MAX);
     let short = super::clip_words(&action, super::OPTION_MAX_CHARS.saturating_sub(taken).max(16));
     if !short.is_empty() {
         parts.insert(0, if short == action { short } else { format!("{short}…") });

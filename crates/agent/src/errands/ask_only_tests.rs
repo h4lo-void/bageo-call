@@ -698,6 +698,81 @@ async fn price_as_said_is_right_in_every_currency() {
     assert!(decl["total"]["type"] == "NUMBER" && decl.get("total_minor").is_none(), "{decl}");
 }
 
+/// The brief of the call where the card said "you set no budget" (limit_ja): a
+/// limit of JPY 5000, and "超過就不要訂" kept as an amount no one could read. The
+/// limit is compared all the same; of two that can be read, the lower one is
+/// named; an amount alone that no one could read is as before.
+#[tokio::test]
+async fn result_text_a_limit_that_can_be_read_is_always_compared() {
+    let money = |id: &str, max: i64, scope: &str| json!({"currency": "JPY", "id": id, "kind": "money", "max_minor": max, "scope": scope, "source": format!("最多 {max} 日圓"), "strict_lt": false});
+    let unread = json!({"id": "L5", "kind": "text", "rule": "an amount the program could not read: any price goes to the owner", "source": "超過就不要訂"});
+    let rest = [
+        json!({"exact": 2, "id": "L1", "kind": "quantity", "source": "2 盒", "unit": "盒"}),
+        json!({"id": "L2", "kind": "time", "local": "15:00", "source": "明天下午 3 點", "tz": ""}),
+        json!({"id": "L4", "kind": "text", "rule": "超過預算不要訂", "source": "超過就不要訂"}),
+    ];
+    let over = |limit: &str| format!("超過你設定的上限 {limit}");
+    let no_budget = "你沒有設定預算";
+    for (i, (limits, total, quantity, want, never)) in [
+        (vec![money("L3", 5000, "total"), unread.clone()], 5500, 2, over("JPY 5000"), no_budget),
+        (vec![unread.clone(), money("L3", 5000, "total")], 5500, 2, over("JPY 5000"), no_budget),
+        (vec![money("L3", 5000, "total"), unread.clone()], 4500, 2, "這件事要你同意才行".to_string(), no_budget),
+        (vec![money("L3", 5000, "total"), money("L6", 4000, "total")], 5500, 2, over("JPY 4000"), "5000"),
+        (vec![money("L3", 5000, "total"), money("L6", 4000, "total")], 4500, 2, over("JPY 4000"), "5000"),
+        (vec![money("L3", 5000, "total"), money("L6", 2000, "unit")], 5500, 2, over("JPY 2000"), "5000"),
+        // Another number of boxes too: the price past the limit is still said.
+        (vec![money("L3", 5000, "total")], 5500, 3, over("JPY 5000"), no_budget),
+        (vec![unread.clone()], 5500, 2, no_budget.to_string(), "上限"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let all: Vec<Value> = rest.iter().cloned().chain(limits).collect();
+        let b: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": "訂 2 盒", "public_task": "訂 2 盒", "limits": all})).unwrap();
+        let args = json!({"action": "預訂2盒綜合餅乾禮盒", "total": total, "quantity": quantity, "currency": "JPY", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00"});
+        let p = Proposal::from_tool_args(&args, "p", 1, 1);
+        let ProposalVerdict::AskOwner(ask) = universal::evaluate_proposal(&b, &p) else { panic!("{i}") };
+        let q = universal::owner_question(&b, &ask, &p, Lang::ZhTw).text;
+        assert!(q.contains(&want) && !q.contains(never), "{i}: {q}");
+    }
+}
+
+/// The question a model wrote with "60,0010,000원" in it (raise_ko): the owner
+/// reads the price the shop named last; with none to go by, a dash. Numbers
+/// that are written as someone writes them stay.
+#[tokio::test]
+async fn result_text_a_question_never_shows_a_broken_amount() {
+    let rig = Rig::new();
+    let id = "broken-amount";
+    rig.store.insert(Errand { id: id.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(saved_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call(id, "");
+    rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+    for said in ["쿠키 세트 두 상자요. 총 45,000원인데 괜찮으시죠?", "거기에 종이 가방이랑 쿨러백도 같이 하셔야죠. 그럼 6만 원인데 그냥 이걸로 하시는 게 훨씬 좋아요."] {
+        hooks.caption(true, said);
+        hooks.caption(false, "네.");
+        hooks.turn_done();
+    }
+    let broken = "상점에서 종이 가방과 쿨러백이 포함된 60,0010,000원 구성을 추천합니다. 수락하시겠습니까?";
+    let _ = hooks.ask_send(&json!({"question": broken, "options": ["60,0010,000원에 변경", "기존대로 45,000원에 쿠키만 구매"]}), Duration::from_secs(1)).map_err(|e| e.to_string()).map(|_| ());
+    let q = rig.store.get(id).and_then(|e| e.questions.into_iter().last()).expect("a question");
+    assert_eq!(q.text, broken.replace("60,0010,000", "60,000"));
+    assert_eq!(q.options, vec!["60,000원에 변경".to_string(), "기존대로 45,000원에 쿠키만 구매".to_string()]);
+    // An offer's own card: the program's total, also in the words the model gave the action.
+    let args = json!({"action": "쿠키 60,0010,000원", "total": 60000, "quantity": 2, "currency": "KRW", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let (v, p) = hooks.check_proposal(&args).await.expect("a brief");
+    let ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
+    let card = hooks.proposal_question(&ask, &p).expect("a question");
+    assert!(card.accept.contains("쿠키 60,000원 · KRW 60000"), "{}", card.accept);
+    assert_eq!(universal::mend_amounts("It is 60,0010,000 won now?", ""), "It is — won now?");
+    assert_eq!(universal::mend_amounts("Tổng 45.00000.000 đồng?", "Hai hộp là 450.000đ nha.\nLấy lúc 4 giờ ạ."), "Tổng 450,000 đồng?");
+    for fine in [
+        "$1,234.56 in all", "1.234,56 € zusammen", "₹1,20,000 total", "KRW 60000", "VND 450.000 nhé", "900元，下午3點", "12.345 KWD", "NT$1,200", "45.5 euros",
+        "2026.12.25 自取，兩盒 900 元", "R$ 1.500,00", "٩٠٠ جنيه", "1 500 €", "call 02-2345-6789", "IDR 1.250.000", "CHF 1'200.50", "room 4,5,6", "192.168.1.100", "v1.2.300", "25.12.2026 15.00 Uhr",
+    ] {
+        assert_eq!(universal::mend_amounts(fine, "60,000원"), fine);
+    }
+}
+
 /// What the call's functions tell the AI: no offer is its own to accept.
 #[test]
 fn the_calls_functions_leave_every_offer_to_the_owner() {
