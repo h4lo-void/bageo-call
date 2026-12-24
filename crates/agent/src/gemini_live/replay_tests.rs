@@ -7310,46 +7310,54 @@ async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
     }
 }
 
-/// No price in their words, before any offer: the reply goes out as it comes
-/// (it waited up to a second for a function call), nothing is asked again and
-/// the call goes on.
+/// No price in their words and no function call. Their first answer to what
+/// the AI calls for: the model is asked once whether it is an offer, and what
+/// it says then goes out, well under the second every such reply used to
+/// wait. After that a reply goes out as it comes and nothing is asked again.
 #[tokio::test]
-async fn replay_offer_hold_a_reply_to_words_without_a_price_is_not_late() {
+async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() {
     let _one = ONE_AT_A_TIME.lock().await;
-    for over in [false, true] {
-        reset_refused_flags();
-        let (root, store) = cookie_errand("hold-none", false);
-        let mut s = opened();
-        s.extend(short_turn(COOKIES_OPENING));
-        s.push(Step::Pause(100));
-        s.push(Step::Send(in_text("有的有的，請問要什麼口味？")));
-        let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
-        s.push(Step::Send(model_audio(200)));
-        s.push(Step::Send(out_text("都可以，請問有哪些？")));
-        s.push(Step::Send(model_audio(200)));
-        if !over {
-            s.push(Step::Pause(1_500));
-        }
-        s.push(Step::Send(turn_complete()));
-        s.push(Step::Pause(2_500));
-        let fake = Fake::start(vec![s]).await;
-        let call = Call::start(errand_opts(&store, "hold-none"));
-        assert!(wait_until(|| fake.sent() > n).await);
-        let sent = tokio::time::Instant::now();
-        let opening = GATE_OPENING_BYTES * 2;
-        let whole = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
-        let late = sent.elapsed();
-        wait_until(|| captions(&store, "hold-none").contains("都可以")).await;
-        let words = captions(&store, "hold-none");
-        let notes = client_texts(&fake, 0).len();
-        let (r, force) = call.hang_up().await;
-        let _ = std::fs::remove_dir_all(&root);
-        report("offer_hold_none", &fake, &r, force);
-        eprintln!("REPLAY offer_hold_none over={over} late_ms={}", late.as_millis());
-        assert!(whole && words.contains("都可以，請問有哪些"), "{words}");
-        assert!(late < Duration::from_millis(400), "{late:?}");
-        assert_eq!(notes, 1, "nothing asked again");
-    }
+    reset_refused_flags();
+    let id = "hold-none";
+    let (root, store) = cookie_errand(id, false);
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Pause(100));
+    s.push(Step::Send(in_text("有的有的，請問要什麼口味？")));
+    let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("都可以，")));
+    s.push(Step::Await("clientContent", 2));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::Send(turn_complete()));
+    s.extend(short_turn("都可以，請問有哪些？"));
+    s.push(Step::Pause(600));
+    s.push(Step::Send(in_text("有原味和巧克力，哪一種呢？")));
+    let m = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+    s.extend(short_turn("原味，謝謝。"));
+    s.push(Step::Pause(1_500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.sent() > n).await);
+    let sent = tokio::time::Instant::now();
+    let opening = GATE_OPENING_BYTES * 2;
+    let again = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    let late = sent.elapsed();
+    assert!(wait_until(|| fake.sent() > m).await);
+    let sent = tokio::time::Instant::now();
+    let free = wait_until(|| call.downlink.load(Ordering::Relaxed) > opening + GATE_OPENING_BYTES).await;
+    let late_after = sent.elapsed();
+    wait_until(|| captions(&store, id).contains("原味，謝謝")).await;
+    let words = captions(&store, id);
+    let asked = client_texts(&fake, 0).iter().filter(|t| t.contains("check_proposal")).count();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("offer_hold_none", &fake, &r, force);
+    eprintln!("REPLAY offer_hold_none first_ms={} after_ms={}", late.as_millis(), late_after.as_millis());
+    assert!(again && late < Duration::from_millis(800), "{late:?}");
+    assert!(free && late_after < Duration::from_millis(250), "{late_after:?}");
+    assert_eq!(asked, 1, "asked once, for the first answer only");
+    assert!(words.contains("都可以，請問有哪些") && words.contains("原味，謝謝") && words.matches("都可以").count() == 1, "{words}");
 }
 
 /// What is never held is heard as soon as it comes: a call that passes a

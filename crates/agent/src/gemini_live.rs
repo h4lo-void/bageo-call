@@ -8615,7 +8615,9 @@ pub async fn run_session(
             activity_open,
             // A function call open: the model still has something to say.
             waiting_model_reply || awaiting_caller_bye || awaiting_exchange_bye || !tool_open.is_empty() || errand_asking
-                || (errand.is_some() && model_generating),
+                || (errand.is_some() && model_generating)
+                // A reply to their price is held or asked for again: not closed on that quiet.
+                || offer_hold.busy(tokio::time::Instant::now()),
         );
         let now = tokio::time::Instant::now();
         let clock_was = output_goodbye_at.is_some();

@@ -3966,11 +3966,12 @@ pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
     response
 }
 
-/// Told to the AI when it began to answer a new number or price of theirs
-/// without a function call first: nothing of that reply was heard.
+/// Told to the AI when it began to answer a price of theirs, or their first
+/// answer to what it calls for, without a function call first: nothing of
+/// that reply was heard.
 pub fn offer_first_client_content() -> String {
     crate::prompts::client_turn(&format!(
-        "[System note, not said by the other person] The other side did not hear what you just began to say: they named a new number, and an answer to it is heard only after the program has it. If it is a price, a fee, a time or anything else they offer or change, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start. {}",
+        "[System note, not said by the other person] The other side did not hear what you just began to say: your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start. {}",
         CALL_LANGUAGE.get()
     ))
 }
