@@ -453,7 +453,7 @@ async fn a_late_sales_summary_takes_the_booking_off() {
                 let p = summary_retry::Pending {
                     call_id: call_id.clone(), caller: CALLER.into(), serial: PHONE.into(), input, trusted: case == "trusted",
                     stand_in: notes.summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
-                    call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                    call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
                 };
                 let redo = SummaryRedo { state: state.clone() };
                 let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
@@ -536,7 +536,7 @@ async fn what_the_owner_did_in_the_calendar_stands() {
             let p = summary_retry::Pending {
                 call_id: call_id.clone(), caller: CALLER.into(), serial: PHONE.into(), input, trusted: false,
                 stand_in: notes.summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
-                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
             };
             let redo = SummaryRedo { state: state.clone() };
             let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
