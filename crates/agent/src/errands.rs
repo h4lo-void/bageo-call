@@ -12830,7 +12830,7 @@ mod tests {
         let env = rig.env(vec![]);
         let cb = env.cb();
         let brief = crate::preflight::universal_brief("訂位", None, &Default::default(), "", &Default::default());
-        universal_result(&cb, &Errand::default(), &brief, "對方：好的", "").await
+        universal_result(&cb, &Errand::default(), &brief, "對方：好的", "", false).await
     }
 
     #[tokio::test]
