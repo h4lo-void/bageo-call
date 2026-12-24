@@ -706,6 +706,37 @@ mod tests {
         assert_eq!(c.appt(&far).await.reminder, "");
     }
 
+    /// To-do items added from a backup are looked at without waiting for another
+    /// change. (A few tries: other tests look at the same mark.)
+    #[tokio::test]
+    async fn one_brought_back_from_a_backup_is_reminded() {
+        let c = case().await;
+        let owner = Owner { rt: &c.rt, console: "", store: &c.w.store, calls: &c.calls, control: Some(&c.w.reg) };
+        let http = Client::new();
+        let mut plan = Plan::default();
+        plan.tick(&owner, &http, &tz(), at("2030-03-01T10:00")).await;
+        assert_eq!(plan.next, None);
+        for n in 0..5 {
+            let mut task = crate::tasks::draft_from_voicemail("call", PHONE, MOBILE, "", Default::default(), None, false);
+            task.id = format!("backup-{n}");
+            task.appointment = Some(Appointment {
+                start: "2030-03-09T10:00".into(),
+                end: "2030-03-09T10:30".into(),
+                status: CONFIRMED.into(),
+                sim_country: Some("tw".into()),
+                zone: "Asia/Taipei".into(),
+                utc_offset: Some(8 * 3600),
+                ..Default::default()
+            });
+            assert_eq!(c.w.store.merge(vec![task]).await.unwrap(), 1);
+            plan.tick(&owner, &http, &tz(), at("2030-03-08T10:00")).await;
+            if !c.texts().is_empty() {
+                return;
+            }
+        }
+        panic!("no reminder went out");
+    }
+
     #[tokio::test]
     async fn switched_off_nothing_is_looked_at_and_the_wake_time_goes() {
         let mut c = case().await;

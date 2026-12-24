@@ -219,6 +219,7 @@ impl TaskStore {
         if added > 0 {
             idx.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
             save_index(&self.root, &idx)?;
+            crate::reminders::changed();
         }
         Ok(added)
     }
