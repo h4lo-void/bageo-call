@@ -3077,10 +3077,12 @@ async fn sms_retry(
 
 /// A call is going on: one Bageo handles, one a connected phone reports
 /// ringing or up (its `status`, or an `incoming` not cancelled yet), or an
-/// outbound call (a call-back or an errand) dialing. What must wait for the
-/// line to be free (a program update) asks this.
+/// outbound call (a call-back or an errand) dialing. Also one that is over while
+/// its end is still being seen to (its summary, its appointments' tasks), for a
+/// few minutes at most. What must wait for the line to be free (a program update)
+/// asks this.
 pub(crate) async fn busy_with_calls(state: &CallsState) -> bool {
-    if !state.store.live_calls().await.is_empty() || state.phones.any_in_call() {
+    if !state.store.live_calls().await.is_empty() || state.store.wrapping_up() || state.phones.any_in_call() {
         return true;
     }
     let mut serials = state.control.connected_serials().await;

@@ -303,6 +303,8 @@ pub fn item_of(rel: &str) -> Option<&'static str> {
         return None;
     }
     match first {
+        // Since when this phone sends reminders: an older backup may hold one.
+        "config" if name == crate::reminders::SINCE_FILE => None,
         "config" if name.ends_with(".json") || name.ends_with(".jsonl") => Some("settings"),
         "tasks" if name.ends_with(".json") => Some("tasks"),
         // Recordings and call notes; `.pcm` is a call still being recorded.
@@ -3929,6 +3931,39 @@ mod tests {
         let b = state_at(&rb);
         assert_eq!(Layout::of(&b).target("config/booking_closures.json"), Some(crate::closures::path(&rb.join("tasks"))));
         assert_eq!(item_of("config/booking_closures.json.tmp"), None);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    /// Since when reminders go out is of the phone they go out from: not in a
+    /// backup, not taken from an older one, and left alone on the same phone.
+    #[tokio::test]
+    async fn since_when_reminders_go_stays_on_its_phone() {
+        const SINCE: &str = "config/appointment_reminders.json";
+        let (ra, rb) = (temp_root("since-a"), temp_root("since-b"));
+        let a = keyed_state(&ra, "Sam Example").await;
+        a.settings_store.apply_patch(&json!({ "appointment_remind_sms": true })).unwrap();
+        std::fs::write(ra.join(SINCE), br#"{"minutes":1440,"since":1}"#).unwrap();
+        let (name, bytes) = export_bytes(&a, &["settings"]).await;
+        assert!(!has(&unpacked(&bytes), r#""since":1"#), "it is in the backup");
+
+        // One an older Bageo made has it.
+        let settings = std::fs::read(ra.join("config/settings.json")).unwrap();
+        let since: &[u8] = br#"{"minutes":1440,"since":1}"#;
+        let entry = |path: &str, body: &[u8]| json!({"path": format!("data/{path}"), "size": body.len(), "sha256": sha(body)});
+        let old = zip_with(&manifest(1, vec![entry("config/settings.json", &settings), entry(SINCE, since)]), &[("data/config/settings.json", &settings), ("data/config/appointment_reminders.json", since)]);
+        let b = state_at(&rb);
+        for (state, root, kept) in [(&b, &rb, None), (&a, &ra, Some(r#"{"minutes":1440,"since":2}"#))] {
+            if let Some(kept) = kept {
+                std::fs::write(root.join(SINCE), kept).unwrap();
+            }
+            for bytes in [&bytes, &old] {
+                let preview = preview_upload(state, &name, Bytes::from(bytes.clone())).await.unwrap();
+                apply(state, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+                assert!(state.settings_store.snapshot().appointment_remind_sms);
+                assert_eq!(std::fs::read_to_string(root.join(SINCE)).ok().as_deref(), kept);
+            }
+        }
         let _ = std::fs::remove_dir_all(&ra);
         let _ = std::fs::remove_dir_all(&rb);
     }

@@ -37,7 +37,9 @@ const DAY_FROM_HOUR: u32 = 8;
 const EVENING_HOUR: u32 = 20;
 
 /// Kept in `config/`: the lead time, and since when reminders have gone by it.
-const SINCE_FILE: &str = "appointment_reminders.json";
+/// Of this phone alone, never in a backup ([`crate::backup::item_of`]): another one
+/// would send again what this one has sent.
+pub(crate) const SINCE_FILE: &str = "appointment_reminders.json";
 
 static DIRTY: AtomicBool = AtomicBool::new(true);
 static CHANGED: Notify = Notify::const_new();
@@ -704,6 +706,37 @@ mod tests {
         look!("2030-03-10T10:30");
         assert!(c.texts().is_empty());
         assert_eq!(c.appt(&far).await.reminder, "");
+    }
+
+    /// To-do items added from a backup are looked at without waiting for another
+    /// change. (A few tries: other tests look at the same mark.)
+    #[tokio::test]
+    async fn one_brought_back_from_a_backup_is_reminded() {
+        let c = case().await;
+        let owner = Owner { rt: &c.rt, console: "", store: &c.w.store, calls: &c.calls, control: Some(&c.w.reg) };
+        let http = Client::new();
+        let mut plan = Plan::default();
+        plan.tick(&owner, &http, &tz(), at("2030-03-01T10:00")).await;
+        assert_eq!(plan.next, None);
+        for n in 0..5 {
+            let mut task = crate::tasks::draft_from_voicemail("call", PHONE, MOBILE, "", Default::default(), None, false);
+            task.id = format!("backup-{n}");
+            task.appointment = Some(Appointment {
+                start: "2030-03-09T10:00".into(),
+                end: "2030-03-09T10:30".into(),
+                status: CONFIRMED.into(),
+                sim_country: Some("tw".into()),
+                zone: "Asia/Taipei".into(),
+                utc_offset: Some(8 * 3600),
+                ..Default::default()
+            });
+            assert_eq!(c.w.store.merge(vec![task]).await.unwrap(), 1);
+            plan.tick(&owner, &http, &tz(), at("2030-03-08T10:00")).await;
+            if !c.texts().is_empty() {
+                return;
+            }
+        }
+        panic!("no reminder went out");
     }
 
     #[tokio::test]

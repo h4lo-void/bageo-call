@@ -64,6 +64,24 @@ async fn one_bad_record_leaves_the_others() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// What waits for the end of a call to be seen to waits for each of them, and not
+/// for one that is stuck.
+#[test]
+fn an_end_that_is_stuck_is_not_waited_for() {
+    let root = temp_root("wrap-up");
+    let store = CallStore::new(root.clone(), true, false);
+    assert!(!store.wrapping_up());
+    let (one, other) = (store.wrap_up(), store.wrap_up());
+    drop(one);
+    assert!(store.wrapping_up());
+    let now = Instant::now();
+    assert!(store.wrapping_up_at(now + WRAP_UP_MAX - std::time::Duration::from_secs(1)));
+    assert!(!store.wrapping_up_at(now + WRAP_UP_MAX));
+    drop(other);
+    assert!(!store.wrapping_up());
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn a_call_that_ended_normally_is_left_as_it_was() {
     let root = temp_root("normal");
