@@ -37,7 +37,9 @@ const DAY_FROM_HOUR: u32 = 8;
 const EVENING_HOUR: u32 = 20;
 
 /// Kept in `config/`: the lead time, and since when reminders have gone by it.
-const SINCE_FILE: &str = "appointment_reminders.json";
+/// Of this phone alone, never in a backup ([`crate::backup::item_of`]): another one
+/// would send again what this one has sent.
+pub(crate) const SINCE_FILE: &str = "appointment_reminders.json";
 
 static DIRTY: AtomicBool = AtomicBool::new(true);
 static CHANGED: Notify = Notify::const_new();
