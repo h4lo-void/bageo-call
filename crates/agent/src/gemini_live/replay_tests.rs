@@ -1322,11 +1322,17 @@ fn errand_replay_root() -> std::path::PathBuf {
 async fn errand_delivery_open_page_alone_is_no_proof() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let fake = Fake::start(vec![owner_question_steps("要不要包廂？", "要包廂嗎？")]).await;
+    let (ask, asked) = tokio::sync::oneshot::channel();
+    let mut steps = owner_question_steps("要不要包廂？", "要包廂嗎？");
+    let at = steps.len() - 3;
+    steps.insert(at, Step::AwaitSignal(asked));
+    let fake = Fake::start(vec![steps]).await;
     let root = errand_replay_root();
     let store = replay_errand_store(root.join("errands.json"), "replay-open");
-    store.live_view("replay-open", 0).unwrap();
     let call = Call::start(errand_opts(&store, "replay-open"));
+    assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+    store.live_view("replay-open", 0).unwrap();
+    ask.send(()).unwrap();
     assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
     let (r, force) = call.hang_up().await;
     report("errand_delivery_open", &fake, &r, force);
@@ -1346,11 +1352,19 @@ async fn errand_delivery_poll_is_the_proof() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     for (heard, question) in [("個室はご希望ですか", "個室にしますか？"), ("要不要包廂？", "要包廂嗎？")] {
-        let fake = Fake::start(vec![owner_question_steps(heard, question)]).await;
+        // The page counts as open for a few seconds after a poll, and the first call of
+        // a process may take that long to load: asked only once the call is up.
+        let (ask, asked) = tokio::sync::oneshot::channel();
+        let mut steps = owner_question_steps(heard, question);
+        let at = steps.len() - 3;
+        steps.insert(at, Step::AwaitSignal(asked));
+        let fake = Fake::start(vec![steps]).await;
         let root = errand_replay_root();
         let store = replay_errand_store(root.join("errands.json"), "replay-poll");
-        store.live_view("replay-poll", 0).unwrap();
         let call = Call::start(errand_opts(&store, "replay-poll"));
+        assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+        store.live_view("replay-poll", 0).unwrap();
+        ask.send(()).unwrap();
         assert!(wait_until(|| store.replay_questions("replay-poll").len() == 1).await);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(fake.count(0, "toolResponse"), 0, "{heard}: nothing before the proof: {:?} {:?}", fake.of(0, "toolResponse"), store.replay_questions("replay-poll"));
