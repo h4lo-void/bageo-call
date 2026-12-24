@@ -100,7 +100,7 @@ What the AI goes by when it calls someone for you. In the phone app, this page a
 | AI calls: call as | **Your assistant** or **You in person**. Each errand can still pick its own. |
 | Booking name | The name given when a place asks who the booking is for. Blank means none is given. Example: Lee. |
 | Callback number | The number left when a place asks for a callback. Example: `0912345678`. |
-| Per SIM | A name or number for one SIM that should differ from the ones above. A blank field uses the one above. The country is two letters, for example `jp`. |
+| Different name or number by SIM region (optional) | Not needed if all your SIMs are from one region. To use another name or number for the SIMs of one region, press **Add**, choose the SIM region and fill it in. A blank field uses the one above. SIMs from the same region share one entry. |
 
 ## Sales & scam calls
 

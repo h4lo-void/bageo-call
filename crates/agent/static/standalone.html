@@ -596,9 +596,6 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .er-ue li{overflow-wrap:anywhere}
 .er-over-item{font-weight:700;color:var(--warn);margin-inline-start:.4rem}
 .er-orig{margin-block-start:8px;padding-block:8px;padding-inline:10px;border-inline-start:3px solid var(--line);overflow-wrap:anywhere}
-.scrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block-start:8px}
-.scrow .sc-cc{inline-size:4.5rem}
-.scrow .sc-name,.scrow .sc-num{flex:1 1 8rem;min-inline-size:0}
 #erPre:not([hidden]) ~ #erGo{display:none}
 
 /* ---------- contacts ---------- */
@@ -1942,6 +1939,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
 
         <div class="bcard">
           <h3 class="gl" id="lbl-simcontact" data-i18n="f_er_sim_contact"></h3>
+          <p class="muted small" data-i18n="f_er_sim_contact_h"></p>
           <div class="rows" id="simContactRows" data-k="sim_errand_contacts" data-t="simcontacts" role="group" aria-labelledby="lbl-simcontact"></div>
           <button type="button" class="btn sm" id="btnSimContactAdd" data-i18n="f_er_sim_add"></button>
         </div>
@@ -8256,17 +8254,24 @@ function simContactNorm(raw) {
   return out;
 }
 function simContactRow(cc, row) {
-  return h("div", { class: "scrow" },
-    h("input", { type: "text", class: "sc-cc", maxLength: 2, autocapitalize: "off", spellcheck: "false", dir: "ltr", "aria-label": t("f_er_sim_cc"), value: cc || "" }),
-    h("input", { type: "text", class: "sc-name", maxLength: 80, dir: "auto", "aria-label": t("f_er_book_name"), value: (row && row.booking_name) || "" }),
-    h("input", { type: "tel", class: "sc-num", maxLength: 40, dir: "ltr", "aria-label": t("f_er_callback"), value: (row && row.callback_number) || "" }),
-    h("button", { type: "button", class: "btn sm ghost sc-del", title: t("f_er_sim_remove"), "aria-label": t("f_er_sim_remove"), text: t("f_er_sim_remove") }));
+  const field = (key, el) => {
+    const f = simField(t(key), el);
+    f.querySelector(".sl-cap").dataset.i18n = key;
+    return f;
+  };
+  const sel = h("select", { class: "sc-cc", "aria-label": t("sl_country") });
+  const out = h("div", { class: "slrow scrow" }, h("div", { class: "sl-top" },
+    field("sl_country", sel),
+    field("f_er_book_name", h("input", { type: "text", class: "sc-name", maxLength: 80, dir: "auto", "aria-label": t("f_er_book_name"), value: (row && row.booking_name) || "" })),
+    field("f_er_callback", h("input", { type: "tel", class: "sc-num", maxLength: 40, dir: "ltr", "aria-label": t("f_er_callback"), value: (row && row.callback_number) || "" })),
+    h("div", { class: "sl-acts" }, h("button", { type: "button", class: "btn sm ghost sc-del", dataset: { i18n: "f_er_sim_remove" }, text: t("f_er_sim_remove") }))));
+  simCombo(sel, (cur) => simAllCountryOptions(cur), cc);
+  return out;
 }
 function renderSimContacts(list) {
   const box = clear($("simContactRows"));
   const src = list || simContactNorm(S && S.sim_errand_contacts);
   const keys = Object.keys(src);
-  if (!keys.length) box.append(h("p", { class: "muted small sc-empty", text: t("sl_empty") }));
   for (const cc of keys) box.append(simContactRow(cc, src[cc]));
 }
 function simContactValue() {
@@ -8285,10 +8290,8 @@ function simContactValue() {
 }
 $("btnSimContactAdd").addEventListener("click", () => {
   const box = $("simContactRows");
-  const empty = box.querySelector(".sc-empty");
-  if (empty) empty.remove();
   box.append(simContactRow("", {}));
-  const inp = box.querySelector(".scrow:last-child .sc-cc");
+  const inp = box.querySelector(".scrow:last-child .cb-input");
   if (inp) inp.focus();
   queueFieldAutoSave($("simContactRows"), true);
 });
@@ -8296,7 +8299,6 @@ $("simContactRows").addEventListener("click", (e) => {
   const del = e.target.closest(".sc-del");
   if (!del) return;
   del.closest(".scrow").remove();
-  if (!$("simContactRows").querySelector(".scrow")) renderSimContacts({});
   queueFieldAutoSave($("simContactRows"), true);
 });
 
@@ -9694,7 +9696,7 @@ async function pkRun(path, working) {
     const key = "pk_r_" + d.result;
     pkMsg = I18N.en[key] != null ? key : "pk_r_bad_pack";
     pkRender();
-    if (d.result === "updated" || d.result === "restored") { packAsked = false; loadPackRegions(); }
+    if (d.result === "updated" || d.result === "restored") { packAsked = false; loadPackRegions(); upRefresh(); }
   } catch (e) { pkMsg = ""; pkRender(); $("pkStatus").textContent = e.message; }
   finally { $("btnPkCheck").disabled = $("btnPkRestore").disabled = false; }
 }
@@ -10666,6 +10668,8 @@ setInterval(() => {
   ticks++;
   if (ticks % 2 === 0) followSystemTheme();
   if (live.count) tickLiveClock();
+  // Left open on screen: looked for again every hour.
+  if (ticks % 3600 === 0 && !$("upDlg").open) upResumed();
   if (ticks % 4 === 0) pollLive();
   if (ticks % 30 === 0 && view === "calls") loadAppts();
   if (view === "errands") {

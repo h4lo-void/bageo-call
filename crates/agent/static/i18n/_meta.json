@@ -8896,7 +8896,7 @@
     "placeholders": []
   },
   "up_auto": {
-    "where": "switch in the Advanced settings; when on, Bageo checks GitHub for new versions once a day when the console or app is opened; when off, no update notice is shown on its own. English: Check for updates automatically",
+    "where": "switch in the Advanced settings; when on, Bageo checks GitHub for new versions each time the console or app is opened; when off, no update notice is shown on its own. English: Check for updates automatically",
     "who": "the owner",
     "placeholders": []
   },
@@ -9277,11 +9277,6 @@
     "placeholders": []
   }
 ,
-  "f_er_sim_cc": {
-    "where": "Label of the two-letter country field on a per-SIM contact row. English: Country",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_next_dnc": {
     "where": "Line when the other side asked not to be called again. English: They said don't call again",
     "who": "the owner",
@@ -9458,7 +9453,12 @@
     "placeholders": []
   },
   "f_er_sim_contact": {
-    "where": "Settings label for per-SIM booking name and callback number. English: Per SIM",
+    "where": "Settings heading (AI errands) above rows that give the SIMs of one region their own booking name and callback number. English: Different name or number by SIM region (optional)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_er_sim_contact_h": {
+    "where": "Help under that heading: who can skip it, and that a blank field uses the booking name or callback number set above it. English: Not needed if all your SIMs are from one region. A blank field uses the name or number above.",
     "who": "the owner",
     "placeholders": []
   },
