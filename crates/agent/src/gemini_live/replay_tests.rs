@@ -1346,11 +1346,19 @@ async fn errand_delivery_poll_is_the_proof() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     for (heard, question) in [("個室はご希望ですか", "個室にしますか？"), ("要不要包廂？", "要包廂嗎？")] {
-        let fake = Fake::start(vec![owner_question_steps(heard, question)]).await;
+        // The page counts as open for a few seconds after a poll, and the first call of
+        // a process may take that long to load: asked only once the call is up.
+        let (ask, asked) = tokio::sync::oneshot::channel();
+        let mut steps = owner_question_steps(heard, question);
+        let at = steps.len() - 3;
+        steps.insert(at, Step::AwaitSignal(asked));
+        let fake = Fake::start(vec![steps]).await;
         let root = errand_replay_root();
         let store = replay_errand_store(root.join("errands.json"), "replay-poll");
-        store.live_view("replay-poll", 0).unwrap();
         let call = Call::start(errand_opts(&store, "replay-poll"));
+        assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+        store.live_view("replay-poll", 0).unwrap();
+        ask.send(()).unwrap();
         assert!(wait_until(|| store.replay_questions("replay-poll").len() == 1).await);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(fake.count(0, "toolResponse"), 0, "{heard}: nothing before the proof: {:?} {:?}", fake.of(0, "toolResponse"), store.replay_questions("replay-poll"));
@@ -8008,7 +8016,7 @@ async fn rings_again(start: &str) -> crate::appointments::calendar_calls::World 
 async fn change_call(w: &crate::appointments::calendar_calls::World) -> (Call, Arc<crate::appointments::CallAppointments>) {
     let session = w.call_again("direct").await;
     let book = session.book.clone();
-    let call = Call::start(Opts { persona: true, appointments: Some(session), ..Opts::default() });
+    let call = Call::start(Opts { persona: true, appointments: Some(session), transcript: Some(Arc::default()), ..Opts::default() });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
     call.say(caller_turn(600));
     (call, book)
@@ -8054,6 +8062,48 @@ async fn replay_change_function_is_declared_with_the_switch() {
     let without = setup(nobodys.call_again("direct").await).await;
     assert_eq!((sent_prompt(&off), declared(&off)), (sent_prompt(&without), declared(&without)));
     assert!(!off.to_string().contains("manage_booking"));
+}
+
+/// The AI asked by itself and they said yes: off at the first call for it, and off
+/// after the call when they were gone before there was one.
+#[tokio::test]
+async fn replay_change_a_yes_before_the_first_call_cancels() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let day = crate::appointments::calendar_calls::on(2, 10)[8..10].trim_start_matches('0').to_string();
+    for called in [true, false] {
+        let w = rings_again(&start).await;
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text("I need to cancel my appointment.")),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text(&format!("Just to confirm, you would like to cancel the one on the {day}th at 10:00 a.m., right?"))),
+            Step::Send(turn_complete()),
+            Step::Await("realtimeInput.activityEnd", 2),
+            Step::Send(in_text("Yes, just cancel it. Bye.")),
+        ]);
+        if called {
+            s.extend([cancel_call("m1", false), Step::Await("toolResponse", 1)]);
+        }
+        let fake = Fake::start(vec![s]).await;
+        let (call, book) = change_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await);
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 700 * 32).await);
+        answer_after(&call, 800).await;
+        if called {
+            assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+            assert_eq!(answer_of(&fake, 0)["response"]["status"], "cancelled");
+        } else {
+            assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 2).await);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let (r, force) = call.hang_up().await;
+        report("change_yes_before_the_call", &fake, &r, force);
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!called));
+        book.finish_agreed().await;
+        assert!(w.cal.lock().unwrap().events.is_empty(), "called={called}");
+    }
 }
 
 /// Asked once, yes, off; the owner learns whether the caller got to hear it.

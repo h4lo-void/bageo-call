@@ -3766,7 +3766,7 @@ mod tests {
         assert!(k.starts_with(&*SYS.get()) && k.contains("open in Japanese") && k.contains("もしもし？"), "{k}");
         assert!(k.contains("not with the [Picking up] line in English"), "{k}");
         let k = kick_open(Lang::ZhCn, true, Some(Lang::En));
-        assert!(k.contains("改用英语讲") && k.contains("国外号码"), "{k}");
+        assert!(k.contains("改用英语，不夹中文") && k.contains("国外号码"), "{k}");
     }
 
     #[test]

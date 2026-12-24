@@ -1819,6 +1819,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                     control: Some(state.control.as_ref()),
                 };
                 owner.tend_holds(&state.http, chrono::Local::now().naive_local()).await;
+                owner.finish_left(&state.http, chrono::Local::now().naive_local()).await;
                 closures::run(&owner, &state.http).await;
             }
         });
@@ -9815,6 +9816,7 @@ fn ai_talk_tg_summary_now(
                 book.settled(appointments::TOOL_WAIT).await;
                 // They said yes and were gone before the AI could set it.
                 if !(scam_call || ai_failed || ai_silent) {
+                    book.finish_agreed().await;
                     book.keep_left_open(&caller_words(&live_transcript)).await;
                 }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
