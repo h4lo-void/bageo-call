@@ -1548,6 +1548,9 @@ pub enum BookingFact {
     Moved,
     /// Made before the call; nothing was done with it.
     Untouched,
+    /// Made before the call; the caller agreed to a change of it that the program sees
+    /// to once this summary is written.
+    Agreed,
 }
 
 const BOOKING_HEAD_ZH: &str = "【預約結果】";
@@ -1637,6 +1640,8 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
             (BookingFact::Moved, false) => "made before this call; the caller moved it to this time, and that is done",
             (BookingFact::Untouched, true) => "對方這通電話之前就有的預約，這通沒有取消也沒有改；對方想動它時，要寫明還沒辦",
             (BookingFact::Untouched, false) => "made before this call and neither cancelled nor changed on it; if the caller wanted that, say that it is not done",
+            (BookingFact::Agreed, true) => "對方這通電話之前就有的預約，對方在電話裡答應了取消或改期；程式接著會處理並自己寫上結果，所以只寫對方答應了什麼，不要寫已經辦好，也不要寫還沒辦",
+            (BookingFact::Agreed, false) => "made before this call; the caller agreed on it to have it cancelled or moved. The program sees to that next and writes how it went: say only what the caller agreed to, neither that it is done nor that it is not",
         };
         section.push_str("- ");
         if !r.when.is_empty() {

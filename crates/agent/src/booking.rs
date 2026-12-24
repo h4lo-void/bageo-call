@@ -1582,6 +1582,115 @@ pub fn speaks_of_another(text: &str, at: NaiveDateTime) -> bool {
     (1..12).any(|h| names_hour(text, &spaced, &compact, at + Duration::hours(h)))
 }
 
+/// The minutes said with the hour of `at`; None: the hour alone, the full one.
+fn minutes_said(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> Option<u32> {
+    let clock: Vec<u32> = clock_times(text).into_iter().filter(|(h, _)| h % 12 == at.hour() % 12).map(|(_, m)| m).collect();
+    if let Some(m) = clock.iter().find(|m| **m == at.minute()).or(clock.first()) {
+        return Some(*m);
+    }
+    if says_half_past(spaced, compact, at) {
+        return Some(30);
+    }
+    for (n, ends) in hours_glued(at) {
+        for word in ends.iter().map(|e| format!("{n}{}", e.trim())) {
+            for i in numbers(compact, &word) {
+                let rest = &compact[i + word.len()..];
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                let after = rest[digits.len()..].starts_with(['分', '분']);
+                if let Some(m) = digits.parse().ok().filter(|m: &u32| *m < 60 && (after || (digits.len() == 2 && *m % 5 == 0))) {
+                    return Some(m);
+                }
+                if let Some(m) = (1..60).rev().find(|m| rest.starts_with(&format!("{}分", minutes_zh(*m)))) {
+                    return Some(m as u32);
+                }
+                if let Some((_, m)) = [("一刻", 15), ("三刻", 45)].iter().find(|(w, _)| rest.starts_with(w)) {
+                    return Some(*m);
+                }
+            }
+        }
+    }
+    let (h, h12) = (at.hour() as usize, if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 });
+    let quarters = [
+        (15, format!("quarter past {}", HOURS_EN[h12])), (15, format!("{} fifteen", HOURS_EN[h12])), (45, format!("{} forty five", HOURS_EN[h12])), (15, format!("{} y cuarto", HOURS_ES[h12])),
+        (15, format!("{} e quinze", HOURS_PT[h12])), (15, format!("{} heures et quart", HOURS_FR[h12])), (15, format!("viertel nach {}", HOURS_DE[h12])),
+    ];
+    if let Some((m, _)) = quarters.iter().find(|(_, w)| spaced.contains(&format!(" {w} "))) {
+        return Some(*m);
+    }
+    // "10 15 a.m.", "11 h 30": minutes come in fives, the day after an hour does not follow it like that.
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let of_hour = |w: &str| w == h.to_string() || w == h12.to_string() || w == format!("{h}h");
+    list.iter().enumerate().filter(|(_, w)| of_hour(w)).find_map(|(i, _)| {
+        let next = list.get(i + 1).filter(|w| !matches!(**w, "h" | "heures" | "uhr")).or(list.get(i + 2))?;
+        next.parse().ok().filter(|m| next.len() == 2 && *m < 60 && *m % 5 == 0)
+    })
+}
+
+/// The words have the time of day of `at` in them, to the minute.
+pub fn names_time(text: &str, at: NaiveDateTime) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    names_hour(text, &spaced, &compact, at) && minutes_said(text, &spaced, &compact, at).unwrap_or(0) == at.minute()
+}
+
+fn minutes_zh(m: usize) -> String {
+    let tens = ["", "十", "二十", "三十", "四十", "五十"][m / 10];
+    format!("{tens}{}", NUMBERS_ZH[m % 10])
+}
+
+/// The words name a weekday, a day of the month or a time of day that is of none
+/// of `known`; with none known, any.
+pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    let base = known.first().copied().unwrap_or_default();
+    if (0..7).map(|d| base + Duration::days(d)).any(|t| names_day(&spaced, &compact, t).0 && !known.iter().any(|k| k.weekday() == t.weekday())) {
+        return true;
+    }
+    if (1..=31).any(|n| names_date(&spaced, &compact, n) && !known.iter().any(|k| k.day() as usize == n)) {
+        return true;
+    }
+    let clock = clock_times(text);
+    if clock.iter().any(|(h, m)| !known.iter().any(|k| k.minute() == *m && (k.hour() == *h || (*h <= 12 && k.hour() % 12 == h % 12)))) {
+        return true;
+    }
+    let late = found(&spaced, &IN_WORDS.hours).into_iter().filter(|h| (13..24).contains(h));
+    if late.into_iter().any(|h| !known.iter().any(|k| k.hour() as usize == h)) {
+        return true;
+    }
+    let midnight = base.date().and_time(chrono::NaiveTime::MIN);
+    (0..12).any(|h| {
+        let same: Vec<&NaiveDateTime> = known.iter().filter(|k| k.hour() % 12 == h).collect();
+        let at = same.first().map_or(midnight + Duration::hours(i64::from(h)), |k| **k);
+        if !names_hour(text, &spaced, &compact, at) {
+            return false;
+        }
+        let minutes = minutes_said(text, &spaced, &compact, at).unwrap_or(0);
+        !same.iter().any(|k| k.minute() == minutes && !says_other_part(&spaced, &compact, **k))
+    })
+}
+
+/// The words name `at` in full, to the minute, and no time but that and `beside`.
+/// "Ten" is not half past ten. In a language whose days and hours are not known the
+/// numbers do, when there are no others.
+pub fn names_exactly(text: &str, at: NaiveDateTime, beside: &[NaiveDateTime]) -> bool {
+    let known: Vec<NaiveDateTime> = std::iter::once(at).chain(beside.iter().copied()).collect();
+    if names_beyond(text, &known) {
+        return false;
+    }
+    if names_day_and_hour(text, at) {
+        let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+        return minutes_said(text, &spaced, &compact, at).unwrap_or(0) == at.minute();
+    }
+    let mut numbers: Vec<u32> = text.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    let mut take = |any: &[u32]| numbers.iter().position(|n| any.contains(n)).map(|i| numbers.remove(i)).is_some();
+    let of = |t: &NaiveDateTime| (t.day(), [t.hour(), if t.hour() % 12 == 0 { 12 } else { t.hour() % 12 }]);
+    let (day, hours) = of(&at);
+    if !(take(&[day]) && take(&hours)) || (at.minute() != 0 && !take(&[at.minute()])) {
+        return false;
+    }
+    let rest: Vec<u32> = known.iter().flat_map(|k| [k.day(), k.month(), of(k).1[0], of(k).1[1], k.minute(), k.year() as u32]).chain([0]).collect();
+    numbers.iter().all(|n| rest.contains(n))
+}
+
 /// Folded text in a script without spaces, or Korean, with a space where it
 /// names the weekday, the date, the hour or the part of the day of `at`.
 pub fn cut_time(folded: &str, at: NaiveDateTime) -> String {
@@ -1694,6 +1803,24 @@ mod tests {
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2030, 1, day).unwrap()
+    }
+
+    /// To the minute, and no other time beside it unless that is known.
+    #[test]
+    fn a_time_named_exactly_is_that_one_and_no_other() {
+        let (ten, half) = (at(7, 10, 0), at(7, 10, 30));
+        for said in ["週一十點", "1月7號星期一上午10:00", "Monday at ten", "January 7th at 10 00 a.m.", "月曜日の午前10時", "월요일 오전 10시", "el lunes 7 a las 10", "lundi à 10 h", "Montag um 10 Uhr", "segunda-feira às 10h", "ngày 7 lúc 10 giờ", "tanggal 7 jam 10"] {
+            assert!(names_exactly(said, ten, &[]) && !names_exactly(said, half, &[]), "{said}");
+        }
+        for said in ["週一十點半", "星期一上午10:30", "Monday at 10:30", "Monday at ten thirty", "月曜日の午前10時30分", "월요일 오전 10시 30분", "Montag um 10 Uhr 30", "lundi à 10 h 30"] {
+            assert!(names_exactly(said, half, &[]) && !names_exactly(said, ten, &[]), "{said}");
+        }
+        for said in ["週一十點十五分", "週一十點一刻", "Monday at 10:15", "Monday at ten fifteen", "月曜10時15分", "週一十點或十一點", "週一還是週二十點", "Monday at ten or Tuesday at ten", "週一晚上十點", "Monday at 10 p.m.", "十點", "週一", "ngày 7 lúc 10 giờ 15"] {
+            assert!(!names_exactly(said, ten, &[]), "{said}");
+        }
+        // The one it is a new time of may be named with it.
+        let said = "把週二十一點的改到週一十點";
+        assert!(!names_exactly(said, ten, &[]) && names_exactly(said, ten, &[at(8, 11, 0)]));
     }
 
     fn span(day: u32, from: (u32, u32), to: (u32, u32)) -> Span {
