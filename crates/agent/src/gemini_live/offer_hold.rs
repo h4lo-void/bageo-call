@@ -312,8 +312,8 @@ impl OfferHold {
         if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
                 // Asked again and no offer handed over: these numbers were none.
+                // An amount of money stays theirs to hand over when it is said again.
                 self.open.clear();
-                self.open_money.clear();
             }
             self.passed = true;
             return Late::Go(h.messages);
@@ -536,8 +536,23 @@ mod tests {
         assert!(h.due(t0 + PRICE_WAIT));
         assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]), "not asked twice for the same words");
         h.turn_over(true, 2);
-        hear(&mut h, "900塊對不對？");
-        assert!(!h.first_audio("x", turn(3), t0), "asked for it and told it is no offer: not asked again");
+        hear(&mut h, "那就這樣囉？");
+        assert!(!h.first_audio("x", turn(3), t0));
+        h.turn_over(true, 3);
+        hear(&mut h, "900塊，我登記囉？");
+        assert!(h.first_audio("好", turn(4), t0), "an amount of money nobody handed over is asked for when they say it again");
+        offer(&mut h, 4);
+        // A bare number asked about once and not handed over was no offer: not asked again.
+        let mut h = stated();
+        hear(&mut h, "我們的分機是3100");
+        assert!(h.first_audio("好", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+        assert!(h.first_audio("好的，謝謝", turn(2), t0));
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["好的，謝謝".to_string()]));
+        h.turn_over(true, 2);
+        hear(&mut h, "分機3100喔");
+        assert!(!h.first_audio("x", turn(3), t0));
         // The function call after the note: nothing of the first reply is left.
         let mut h = stated();
         hear(&mut h, "總共900塊");
