@@ -77,7 +77,7 @@ A few things the AI needs before it starts answering for you.
 | Reply in the caller's language | On | The first clear sentence in another language switches it. The reply already being spoken stays in the original language; the next one switches. After that, it takes two sentences in a row. A quick "hello", or words that are not clear, does not switch. |
 | Background sound | Off | Adds a little room sound behind the AI's voice (Office, Home, Street, Hospital, and others). The volume can be Quiet, Medium, or Loud, and there is a preview beside it. |
 | Your own sounds | — | You can upload your own MP3, WAV, or FLAC, from 10 seconds to 10 minutes, within 20 MB, at most 10. Backups do not include these sounds. |
-| Shop mode (standalone phone app) | Off | The AI answers like shop staff and treats callers as customers; you can give a *Shop name*. Calls, texts and call-backs never give your name. Scam protection and stalling of sales calls are off while it is on; the *Stall list* still talks. Not applied with your own prompt. |
+| Shop mode (standalone phone app) | Off | The AI answers like shop staff and treats callers as customers; you can give a *Shop name*. Calls, texts and call-backs never give your name. Scam protection and stalling of sales calls are off while it is on; the *Stall list* still talks. With your own prompt, calls follow what you wrote; texts and call-backs still use the shop name. |
 
 ### Forward to your phone
 
