@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "Das Telefon hat mit einer anderen SIM gewählt (vielleicht getauscht); der Anruf wurde sofort beendet. Ruf das Telefon einmal an, damit seine SIMs neu gelernt werden, und versuch es dann noch einmal",
     "er_reason_number_busy": "Der vorige Anruf an diese Nummer dauerte zu lange; über 25 Minuten gewartet, ohne zu wählen",
     "er_reason_no_ai": "Nicht gewählt: „KI nimmt Anrufe an“ ist aus oder der Gemini-API-Schlüssel fehlt; richte es in den Einstellungen ein und versuch es erneut",
+    "er_reason_model_unreachable": "Das KI-Modell ist gerade nicht erreichbar. Versuch es später noch einmal.",
     "er_reason_sim_unknown": "Unklar, mit welcher SIM gewählt werden soll",
     "er_reason_no_sim_for_country": "Keine SIM kann dieses Land anrufen",
     "er_live_dialing": "Wählt",

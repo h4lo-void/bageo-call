@@ -246,6 +246,30 @@ fn any(cues: &[Cue], spaced: &str, compact: &str) -> bool {
     cues.iter().any(|c| if c.compact { compact.contains(&c.pattern) } else { spaced.contains(&c.pattern) })
 }
 
+/// "Please help" by itself is not an emergency. A longer urge that names the
+/// emergency still is.
+fn help_only(pattern: &str) -> bool {
+    matches!(
+        pattern.trim(),
+        "tolong" | "помогите" | "помоги" | "ساعدني" | "ساعدوني" | "मदद करो" | "मदद कीजिए"
+    )
+}
+
+/// Negation only when it is glued to the urgency word: 「不是急事」「not an
+/// emergency」「não é emergência」「응급은 아니」. A 不／not／nicht somewhere else
+/// in the sentence is ignored, so a real emergency is not hidden.
+fn tight_denial(spaced: &str, compact: &str) -> bool {
+    compact.contains("不是急事")
+        || compact.contains("不是紧急")
+        || compact.contains("没有急事")
+        || compact.contains("没急事")
+        || spaced.contains(" not an emergency ")
+        || spaced.contains(" nao e emergencia ")
+        || spaced.contains(" nao e uma emergencia ")
+        || compact.contains("응급은아니")
+        || compact.contains("응급아니")
+}
+
 /// One sentence. The cues of every language are read together (a drill in
 /// Spanish, "simulacro", must not leave Portuguese "incendio" standing); only an
 /// ask and its "at once" have to come from the same language.
@@ -255,13 +279,21 @@ fn sentence_urgent(spaced: &str, compact: &str) -> bool {
     if has(|c| &c.calm) {
         return false;
     }
-    if has(|c| &c.urge) || all.iter().any(|c| any(&c.ask, spaced, compact) && any(&c.at_once, spaced, compact)) {
+    // A real situation is never cancelled by a "not urgent" glued to some other word.
+    if has(|c| &c.events) && !has(|c| &c.fine) && (!has(|c| &c.past) || has(|c| &c.now)) {
         return true;
     }
-    if !has(|c| &c.events) || has(|c| &c.fine) {
+    if tight_denial(spaced, compact) {
         return false;
     }
-    !has(|c| &c.past) || has(|c| &c.now)
+    let urge = all.iter().any(|c| c.urge.iter().any(|cue| {
+        let hit = if cue.compact { compact.contains(&cue.pattern) } else { spaced.contains(&cue.pattern) };
+        hit && !help_only(&cue.pattern)
+    }));
+    if urge || all.iter().any(|c| any(&c.ask, spaced, compact) && any(&c.at_once, spaced, compact)) {
+        return true;
+    }
+    false
 }
 
 /// The sentences of what was said, each judged alone ("last week" in one does not

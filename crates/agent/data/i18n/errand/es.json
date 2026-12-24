@@ -26,6 +26,7 @@
     "er_reason_wrong_sim": "El teléfono llamó desde otra SIM (quizá se cambió) y se colgó enseguida; llama una vez a ese teléfono para que vuelva a conocer sus SIM y vuelve a intentarlo",
     "er_reason_number_busy": "La llamada anterior a este número se alargó; más de 25 minutos esperando sin llamar",
     "er_reason_no_ai": "No se llamó: «La IA contesta las llamadas» está desactivada o falta la clave de API de Gemini; corrígelo en Ajustes y vuelve a intentarlo",
+    "er_reason_model_unreachable": "Ahora no hay conexión con el modelo de IA. Inténtalo más tarde.",
     "er_reason_sim_unknown": "No se sabe con qué SIM llamar",
     "er_reason_no_sim_for_country": "No hay ninguna SIM que pueda llamar a este país",
     "er_live_dialing": "Llamando",

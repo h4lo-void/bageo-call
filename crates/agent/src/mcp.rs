@@ -431,10 +431,11 @@ pub fn tools(rt: &RuntimeSettings) -> Vec<Value> {
         } else {
             " It is queued at once."
         };
+        let asks = if crate::errands::universal::ai_may_decide() { "" } else { " The AI agrees to nothing on its own: it asks the owner about every offer, whatever the task says." };
         out.push(tool(
             "request_call",
             "Have the AI make a call",
-            &format!("The AI calls a number or one of the owner's contacts (by name) and does the task: book a table, ask opening hours, order food… Say times and dates exactly (\"4:30 pm\").{how}"),
+            &format!("The AI calls a number or one of the owner's contacts (by name) and does the task: book a table, ask opening hours, order food… Say times and dates exactly (\"4:30 pm\").{asks}{how}"),
             json!({
                 "target": { "type": "string", "maxLength": 80, "description": "a phone number or a contact's name" },
                 "task": { "type": "string", "maxLength": 1000, "description": "what the AI should get done on the call, with every detail it needs" },

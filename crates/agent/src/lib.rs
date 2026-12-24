@@ -711,6 +711,20 @@ impl CallReattachRegistry {
         entry.parked.take()
     }
 
+    /// Every call held, parked or on a connection: for a program that is stopping.
+    async fn drain(&self) -> Vec<ActiveCall> {
+        let entries: Vec<ReattachEntry> = self.entries.lock().await.drain().map(|(_, e)| e).collect();
+        let mut calls = Vec::new();
+        for entry in entries {
+            if let Some(call) = entry.parked {
+                calls.push(call);
+            } else if let Some(slot) = entry.live_slot {
+                calls.extend(slot.lock().await.take());
+            }
+        }
+        calls
+    }
+
     async fn forget(&self, serial: &str, caller: &str, call_id: &str) {
         let key = Self::key(serial, caller);
         let mut entries = self.entries.lock().await;
@@ -1263,6 +1277,7 @@ pub async fn cli_main() -> Result<()> {
 
     let auto = settings.host_auto;
     let calls_at_exit = calls_state.clone();
+    let at_stop = state.clone();
     // Every mode is behind the password check for other devices (lan::guard).
     let app = build_app(state, calls_state, remote, auto);
     // Automatic: every address.
@@ -1283,6 +1298,19 @@ pub async fn cli_main() -> Result<()> {
     } else {
         info!("web console: http://{}:{}/", if listen.ip().is_unspecified() { "localhost".to_string() } else { listen.ip().to_string() }, listen.port());
     }
+    // Only now that this is the one copy running (the port is ours).
+    recover_interrupted_calls(&at_stop);
+    tokio::spawn(async move {
+        stop_signal().await;
+        info!("stopping: keeping the calls going on");
+        // Kept alive until the exit: a call dropped here would take its spool with it.
+        let keep = keep_calls_for_restart(&at_stop);
+        tokio::pin!(keep);
+        if tokio::time::timeout(STOP_WAIT, &mut keep).await.is_err() {
+            warn!("stopping without all calls kept: it took too long");
+        }
+        std::process::exit(0);
+    });
     // Bageo closing for its own update: every way in (the console, port 80,
     // the phones' Wi-Fi entry) keeps listening until the moment Bageo ends
     // (update_program::gone), so that a call that begins meanwhile reaches
@@ -1301,6 +1329,161 @@ pub async fn cli_main() -> Result<()> {
     // Bageo ends for its update: the program exits next (above).
     std::future::pending::<()>().await;
     Ok(())
+}
+
+/// How long stopping waits for the calls going on to be written to disk.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How often the words of a call going on are kept on disk.
+const TRANSCRIPT_SAVE_EVERY: Duration = Duration::from_secs(5);
+/// Waits before each try to tell the owner of an interrupted call (the network
+/// may not be up yet right after the machine started).
+const INTERRUPT_NOTICE_TRIES: [u64; 4] = [0, 30, 120, 600];
+
+/// How long one try waits for the phone's app to connect (it comes back a
+/// moment after the start), looking this often.
+const INTERRUPT_PHONE_WAIT: Duration = Duration::from_secs(20);
+const INTERRUPT_PHONE_LOOK: Duration = Duration::from_millis(200);
+
+/// Ends when the program is asked to stop: SIGTERM or Ctrl+C; on Windows also
+/// the console closing and the computer shutting down.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows;
+        let (Ok(mut c), Ok(mut brk), Ok(mut close), Ok(mut down)) =
+            (windows::ctrl_c(), windows::ctrl_break(), windows::ctrl_close(), windows::ctrl_shutdown())
+        else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = c.recv() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+            _ = down.recv() => {}
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::future::pending::<()>().await
+}
+
+/// The program is stopping: every call going on goes to disk, for
+/// [`recover_interrupted_calls`] at the next start.
+async fn keep_calls_for_restart(state: &AppState) {
+    for call in state.call_reattach.drain().await {
+        state.calls.keep_for_restart(call).await;
+    }
+}
+
+/// The calls the last run was stopped in the middle of: their recordings are
+/// sealed, and the owner is told of each once, with a summary of what was said.
+/// In the background.
+fn recover_interrupted_calls(state: &AppState) {
+    recover_interrupted(state, crate::config::is_embedded());
+}
+
+/// [`recover_interrupted_calls`]; `phone`: this is the phone's built-in Bageo,
+/// whose app shows its own notice.
+fn recover_interrupted(state: &AppState, phone: bool) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        for call in state.calls.interrupted().await {
+            let mut words = state.calls.recover_recording(&call.id).await;
+            // Read again: it has its recording now.
+            let Some(call) = state.calls.get(&call.id).await else {
+                continue;
+            };
+            let has = |ev: &str| call.events.iter().any(|e| e == ev);
+            if has(calls::INTERRUPT_TOLD_EVENT) {
+                continue;
+            }
+            // Never told (no phone connected, no channel took it) and old by now.
+            let old = calls::over_a_day_old(&call.started_at, chrono::Utc::now());
+            let send = !old && !has(calls::INTERRUPT_SENT_EVENT);
+            let show = phone && !old && !has(calls::INTERRUPT_SHOWN_EVENT);
+            if !send {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SENT_EVENT).await;
+            }
+            if !show {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SHOWN_EVENT).await;
+            }
+            if let Some(words) = words.take().filter(|w| !w.trim().is_empty()) {
+                let mut heard = call.clone();
+                // The words are kept, so they reached the caller.
+                heard.tts_bytes = heard.tts_bytes.max(1);
+                let words = Arc::new(std::sync::Mutex::new(words));
+                spawn_ai_talk_tg_summary(&state, &heard, words, None, call_snap::for_this_call());
+            }
+            if show {
+                tokio::spawn(show_interrupted_on_phone(state.clone(), call.clone()));
+            }
+            if !send {
+                continue;
+            }
+            let state = state.clone();
+            tokio::spawn(async move {
+                for wait in INTERRUPT_NOTICE_TRIES {
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                    let settings = state.settings_store.snapshot().effective(&state.settings);
+                    if notify::notify_interrupted_call(&state.http, &settings, &call).await {
+                        state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SENT_EVENT).await;
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The notice of an interrupted call for the phone's app, once it is
+/// connected: its summary notice (so the same switch), a tap opens the call.
+async fn show_interrupted_on_phone(state: AppState, call: CallRecord) {
+    for wait in INTERRUPT_NOTICE_TRIES {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let notice = interrupted_local_notice(&call);
+        let until = tokio::time::Instant::now() + INTERRUPT_PHONE_WAIT;
+        while tokio::time::Instant::now() < until {
+            if state.control.broadcast_control_json(&notice).await > 0 {
+                state.calls.mark_interrupt(&call.id, calls::INTERRUPT_SHOWN_EVENT).await;
+                return;
+            }
+            tokio::time::sleep(INTERRUPT_PHONE_LOOK).await;
+        }
+    }
+}
+
+fn interrupted_local_notice(call: &CallRecord) -> Value {
+    let words = locale::notify_words();
+    let sep = locale::notify_kv_sep();
+    let name = contacts::lookup(&call.caller_id, call.sim_country.as_deref()).map(|c| c.name);
+    let caller = contacts::named_number(&display_caller_id(&call.caller_id), name.as_deref());
+    let scam = call.scam.as_ref().is_some_and(|j| j.stands());
+    let (kind, _, scam) = local_summary_notice(&caller, false, scam);
+    json!({
+        "type": "local_notice",
+        "kind": kind,
+        "call_id": call.id,
+        "caller_id": call.caller_id,
+        "caller_name": name.unwrap_or_default(),
+        "title": words.n_interrupted,
+        "body": format!(
+            "{}{sep}{caller}\n{}{sep}{}",
+            words.n_number,
+            words.n_time,
+            notify::started_stamp(&call.started_at)
+        ),
+        "scam": scam,
+    })
 }
 
 /// Initialize shared Bageo stores, assets, background workers, and HTTP/WS state.
@@ -1405,6 +1588,16 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
         settings.calls_record,
         settings.calls_record_tts,
     );
+    {
+        let calls = calls.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(TRANSCRIPT_SAVE_EVERY);
+            loop {
+                tick.tick().await;
+                calls.save_transcripts().await;
+            }
+        });
+    }
     let task_store = TaskStore::new(PathBuf::from(&settings.calls_data_dir).join("tasks"));
     // The key phones use over Wi-Fi, kept next to the call records (phone_wifi).
     phone_wifi::init(std::path::Path::new(&settings.calls_data_dir));
@@ -9247,6 +9440,12 @@ fn standing_scam(judged: Option<&calls::ScamJudgement>, trusted: bool) -> Option
     judged.filter(|j| j.stands() && !trusted).cloned()
 }
 
+/// The judgement of a caller who was let go but not cleared
+/// ([`calls::ScamJudgement::not_cleared`]); none for a trusted one.
+fn uncleared_scam(judged: Option<&calls::ScamJudgement>, trusted: bool) -> Option<calls::ScamJudgement> {
+    judged.filter(|j| j.let_go_not_cleared() && !trusted).cloned()
+}
+
 /// [`summary_end_hint`] for the call's record: a trusted caller's call never
 /// reads as stalled or judged sales / scam, whatever the events say.
 fn trusted_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>, trusted: bool) -> String {
@@ -9272,6 +9471,10 @@ struct ScamAtEnd {
     owner_flagged: bool,
     /// Judged sales / scam during the call (stalling on or off), not let go again.
     scam: Option<calls::ScamJudgement>,
+    /// Let go again, but not cleared: they had asked for a code or money. Not
+    /// marked as a scam call; the owner reads what they asked for, and nothing
+    /// is suggested from the call.
+    uncleared: Option<calls::ScamJudgement>,
     end_hint: String,
     /// The judgement is to be remembered for the number ([`remembers_scam_number`]).
     remembers: bool,
@@ -9299,10 +9502,11 @@ fn scam_at_end(
         // The contacts as they are now: the owner may have added the number during the call.
         let in_contacts = contacts::lookup(caller, sim).is_some();
         let scam = standing_scam(judged, trusted);
-        let end_hint = trusted_end_hint(events, scam.as_ref(), trusted);
+        let uncleared = uncleared_scam(judged, trusted);
+        let end_hint = trusted_end_hint(events, scam.as_ref().or(uncleared.as_ref()), trusted);
         let remembers = scam.as_ref().is_some_and(|j| remembers_scam_number_at_end(j, transcript, in_contacts));
         let number_key = if remembers { scam_db::number_key(caller, sim) } else { None };
-        ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key }
+        ScamAtEnd { trusted, owner_flagged, scam, uncleared, end_hint, remembers, in_contacts, number_key }
     })
 }
 
@@ -9380,9 +9584,10 @@ fn ai_talk_tg_summary_now(
     let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
     // Where each line starts in the recording, noted while the call went on.
     let said = said_at::take(&live_transcript);
-    let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key } =
+    let ScamAtEnd { trusted, owner_flagged, scam, uncleared, end_hint, remembers, in_contacts, number_key } =
         scam_at_end(&snap, &caller, sim.as_deref(), &record.events, record.scam.as_ref(), &transcript_at_end);
     let judged = scam.is_some();
+    let uncleared = uncleared.filter(|_| !ai_callback && !errand_call);
     // Remembered for the number's next calls (hidden numbers are not): the owner's
     // own marks stand over this. Not when the look alone said so.
     match scam.as_ref() {
@@ -9429,7 +9634,7 @@ fn ai_talk_tg_summary_now(
             None => (recorded_appointment, Vec::new()),
         };
         let mut appointment = match agreed {
-            Some(a) if stalled || judged || ai_failed => {
+            Some(a) if stalled || judged || uncleared.is_some() || ai_failed => {
                 voided.extend(appointments::all_events(&a));
                 None
             }
@@ -9444,7 +9649,9 @@ fn ai_talk_tg_summary_now(
             );
         }
         // The web record (summary + full dialogue) is kept even with notifications off.
-        let notify_on = notify_configured(&eff);
+        // An interrupted call has its own notice; the summary is only kept.
+        let interrupted = call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
+        let notify_on = notify_configured(&eff) && !interrupted;
         let backend = notify_primary_backend(&eff).unwrap_or("none");
 
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
@@ -9521,7 +9728,7 @@ fn ai_talk_tg_summary_now(
         // A number (or e-mail) the caller said to reach them on, from their own
         // words only (the AI may repeat or make one up): kept on the record and
         // on the call's task. Not from a sales / scam call or one the AI missed.
-        let spoken_contact = if stalled || ai_failed || ai_callback {
+        let spoken_contact = if stalled || uncleared.is_some() || ai_failed || ai_callback {
             None
         } else {
             let region = call_record
@@ -9597,8 +9804,11 @@ fn ai_talk_tg_summary_now(
                     transcript.chars().count()
                 );
                 source = "llm_summary";
-                let s = summary::summarize_full(&http, &eff, &caller, &transcript, trusted, !stalled).await;
-                if !stalled {
+                // Not written again later for a caller let go but not cleared either:
+                // what they asked for goes on top of it below.
+                let later = !stalled && uncleared.is_none();
+                let s = summary::summarize_full(&http, &eff, &caller, &transcript, trusted, later).await;
+                if later {
                     quota_back = s.quota_back;
                 }
                 s.text
@@ -9639,6 +9849,9 @@ fn ai_talk_tg_summary_now(
                 // We know what it was without the summary model: say so instead of a quote.
                 body = stall_fallback_summary(&live_full, secs, scam.as_ref());
             }
+        }
+        if let Some(j) = &uncleared {
+            body = summary_with_what_they_asked(&body, &live_full, j);
         }
         if ai_failed {
             ensure_summary_says_ai_failed(&mut body, locale::notify_lang());
@@ -9706,6 +9919,7 @@ fn ai_talk_tg_summary_now(
             && note_source == "model"
             && !stalled
             && !judged
+            && uncleared.is_none()
             && !late_sales
             && !ai_failed
         {
@@ -9758,7 +9972,7 @@ fn ai_talk_tg_summary_now(
             call_record.sim_country.clone(),
             phone_region::last_sim(&canonical_device_serial(&serial)),
         );
-        let notice_scam = judged || stalled;
+        let notice_scam = judged || stalled || uncleared.is_some();
         match calls.save_notes(&call_id, &notes).await {
             Ok(()) => {
                 info!(
@@ -9775,7 +9989,7 @@ fn ai_talk_tg_summary_now(
                         input: transcript.clone(),
                         trusted,
                         stand_in: quota_stand_in,
-                        notify: !errand_call,
+                        notify: !errand_call && !interrupted,
                         callback: ai_callback,
                         scam: notice_scam,
                         sim_country: notice_sim.clone(),
@@ -9787,7 +10001,7 @@ fn ai_talk_tg_summary_now(
             }
             Err(e) => warn!("call notes save failed id={call_id}: {e:#}"),
         }
-        if crate::config::is_embedded() && !errand_call {
+        if crate::config::is_embedded() && !errand_call && !interrupted {
             let ct_name = contacts::lookup(&caller, notice_sim.as_deref()).map(|c| c.name);
             let caller_disp = contacts::named_number(&display_caller_id(&caller), ct_name.as_deref());
             let (kind, title, scam_flag) = local_summary_notice(&caller_disp, ai_callback, notice_scam);
@@ -9895,6 +10109,18 @@ fn ai_talk_tg_summary_now(
             };
             if errand_call {
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
+                if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
+                    let kept = calls
+                        .update_notes(&call_id, |n| {
+                            n.summary = summary;
+                            true
+                        })
+                        .await;
+                    match kept {
+                        Ok(_) => info!("errand call id={call_id}: the summary follows the errand's result"),
+                        Err(e) => warn!("errand call summary save failed id={call_id}: {e:#}"),
+                    }
+                }
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
@@ -10351,6 +10577,43 @@ fn stall_fallback_summary(dialogue: &str, secs: f64, scam: Option<&calls::ScamJu
     )
 }
 
+/// The summary of a caller who was let go but not cleared: its matter opens with
+/// the kind of call it was judged and the words they used (「疑似詐騙：…（提到：
+/// 驗證碼）」), and there is nothing to do but read the transcript.
+fn summary_with_what_they_asked(body: &str, dialogue: &str, scam: &calls::ScamJudgement) -> String {
+    let caller: String = dialogue.lines().filter_map(|l| l.trim().strip_prefix("對方：")).collect::<Vec<_>>().join("\n");
+    let lang = locale::notify_lang();
+    let p = locale::words(lang);
+    let sep = p.sep.as_str();
+    let named = gemini_live::stall_keyword_hits(&caller).into_iter().take(4).collect::<Vec<_>>().join(&p.list_sep);
+    let asked = if named.is_empty() { p.s_stall_topic.to_string() } else { locale::fill(&p.s_stall_topic_kw, &named) };
+    let asked = match scam_topic(scam) {
+        Some(kind) if asked.contains(p.s_stall_topic.as_str()) => asked.replacen(p.s_stall_topic.as_str(), &kind, 1),
+        _ => asked,
+    };
+    let todo = if dialogue_clip::owner_should_check(dialogue) { &p.s_see_transcript } else { &p.s_nothing };
+    let value = |l: &str, label: &str| {
+        l.trim().strip_prefix(label).map(|v| v.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').to_string())
+    };
+    let mut told = false;
+    let mut lines: Vec<String> = Vec::new();
+    for l in body.lines() {
+        if let Some(matter) = value(l, &p.s_matter).filter(|_| !told) {
+            told = true;
+            let joint = if matter.is_empty() { "" } else if lang.is_zh() { "；" } else { "; " };
+            lines.push(format!("{}{sep}{asked}{joint}{matter}", p.s_matter));
+        } else if value(l, &p.s_todo).is_some() {
+            lines.push(format!("{}{sep}{todo}", p.s_todo));
+        } else {
+            lines.push(l.to_string());
+        }
+    }
+    if !told {
+        lines.insert(0, format!("{}{sep}{asked}", p.s_matter));
+    }
+    lines.join("\n")
+}
+
 /// Long dialogues: the opening, the ending and, from the whole call, the turns
 /// with dates, amounts, numbers, requests and promises ([`dialogue_clip`]).
 fn clip_dialogue_for_summary(dialogue: &str) -> String {
@@ -10426,7 +10689,7 @@ fn summary_end_hint_body(events: &[String], scam: Option<&calls::ScamJudgement>)
         w.h_urgent_failed.clone()
     } else if has("whitelist_urgent_transfer") {
         w.h_urgent_transfer.clone()
-    } else if has("persona_stall_released") {
+    } else if has("persona_stall_released") && !scam.is_some_and(|j| j.let_go_not_cleared()) {
         w.h_stall_released.clone()
     } else if has("persona_stall_spam") {
         match topic {
@@ -12534,6 +12797,119 @@ mod call_reattach_tests {
     }
 }
 
+/// What the owner gets from a finished call.
+#[cfg(test)]
+mod after_call_tests {
+    use super::*;
+
+    /// A summary service that writes the same summary for every request; what it
+    /// was asked.
+    async fn service(summary: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let app = Router::new().fallback(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(body);
+                axum::Json(json!({"choices": [{"message": {"role": "assistant", "content": summary}}]}))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (base, asked)
+    }
+
+    /// The notes of a call that agreed to an appointment and was judged `scam`,
+    /// how many requests went to the summary service and the to-dos made.
+    async fn after(scam: Option<calls::ScamJudgement>, events: &[&str]) -> (calls::CallNotes, usize, usize) {
+        let (state, root) = crate::health_access_tests::make_test_app_state("after-call");
+        let (base, asked) = service("來電者：王先生\n事情：約週五晚上七點吃飯\nAI 回覆：好\n要處理：回電確認時間").await;
+        state
+            .settings_store
+            .apply_patch(&json!({"summary_provider": "custom", "summary_api_base": base, "summary_model": "test", "calendar_suggest": true}))
+            .unwrap();
+        let call = state.calls.start("pixel-after", "0911222333", 16000, "active").await.unwrap();
+        let mut record = state.calls.finalize(call, "ended").await;
+        record.tts_bytes = 32_000;
+        record.duration_ms = 60_000;
+        record.events.extend(events.iter().map(|e| e.to_string()));
+        record.scam = scam;
+        let book = appointments::CallAppointments::new();
+        let at = (chrono::Local::now() + chrono::Duration::days(3)).format("%Y-%m-%dT19:00:00").to_string();
+        if !events.contains(&"no_appointment") {
+            assert!(book.record(appointments::Appointment { start: at.clone(), end: at, title: "Dinner".into(), status: appointments::PENDING.into(), ..Default::default() }));
+        }
+        let said = "對方：請把手機收到的驗證碼唸給我\n接聽：蛤？\n對方：那我們約週五晚上七點吃飯，打 0912345678 給我\n接聽：好";
+        ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(said.to_string())), Some(book), call_snap::for_this_call());
+        let mut notes = None;
+        for _ in 0..200 {
+            notes = state.calls.load_notes(&record.id).await;
+            if notes.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // The calendar suggestion and the to-dos come after the notes.
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let made = state.task_store.list(10).await.len();
+        let requests = asked.lock().unwrap().len();
+        let _ = std::fs::remove_dir_all(&root);
+        (notes.expect("the call has notes"), requests, made)
+    }
+
+    fn let_go(not_cleared: bool) -> Option<calls::ScamJudgement> {
+        Some(calls::ScamJudgement { kind: "scam".into(), source: "hard_words".into(), released: true, not_cleared, ..Default::default() })
+    }
+
+    /// They asked for a code and were let go, or were taken for a recording: no
+    /// calendar suggestion, no to-do, no appointment, and the owner reads what
+    /// they asked for.
+    #[tokio::test]
+    async fn a_caller_let_go_but_not_cleared_leaves_the_owner_nothing_to_act_on() {
+        for events in [vec!["persona_stall_spam", "persona_stall_released"], vec!["persona_stall_spam", "persona_stall_released", "no_appointment"]] {
+            let (notes, requests, made) = after(let_go(true), &events).await;
+            assert_eq!(requests, 1, "only the summary was asked for: {events:?}");
+            assert_eq!(made, 0, "no to-do: {events:?}");
+            assert!(notes.appointment.is_none() && notes.calendar.is_none(), "{notes:?}");
+            assert!(notes.summary.contains("詐騙") && notes.summary.contains("驗證碼"), "{}", notes.summary);
+            assert!(notes.summary.contains("吃飯") && !notes.summary.contains("回電確認時間"), "{}", notes.summary);
+            assert!(!notes.end_hint.contains("正常電話"), "{}", notes.end_hint);
+        }
+    }
+
+    /// Judged wrongly and let go: everything as on any call.
+    #[tokio::test]
+    async fn a_caller_judged_wrongly_and_let_go_is_an_ordinary_call() {
+        let events = ["persona_stall_spam", "persona_stall_released"];
+        let (notes, _, made) = after(let_go(false), &events).await;
+        assert!(notes.appointment.is_some() && made == 1, "{notes:?}");
+        assert!(notes.summary.contains("回電確認時間") && !notes.summary.contains("詐騙"), "{}", notes.summary);
+        let (_, requests, _) = after(let_go(false), &[events[0], events[1], "no_appointment"]).await;
+        assert_eq!(requests, 2, "the calendar suggestion is asked for");
+    }
+
+    /// A record from before the field was kept reads as let go and cleared; one
+    /// with nothing to say does not write it.
+    #[test]
+    fn an_old_judgement_still_reads() {
+        let old: calls::ScamJudgement = serde_json::from_value(json!({"kind": "scam", "source": "review", "released": true})).unwrap();
+        assert!(old.released && !old.not_cleared && !old.let_go_not_cleared());
+        assert!(!serde_json::to_string(&old).unwrap().contains("not_cleared"));
+        let new = serde_json::to_string(&let_go(true)).unwrap();
+        assert!(serde_json::from_str::<calls::ScamJudgement>(&new).unwrap().let_go_not_cleared());
+    }
+
+    #[test]
+    fn a_trusted_caller_is_never_left_uncleared() {
+        assert!(uncleared_scam(let_go(true).as_ref(), false).is_some());
+        assert!(uncleared_scam(let_go(true).as_ref(), true).is_none());
+        assert!(uncleared_scam(let_go(false).as_ref(), false).is_none());
+    }
+}
+
 #[cfg(test)]
 mod summary_fallback_tests {
     use super::*;
@@ -12560,6 +12936,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "review".into(),
             released: false,
+            not_cleared: false,
         };
         let s = stall_fallback_summary("對方：這裡是地檢署，你的帳戶涉及洗錢", 90.0, Some(&judged));
         assert!(s.starts_with("事情：疑似詐騙：假冒檢警要求監管帳戶"), "{s}");
@@ -12589,6 +12966,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "review".into(),
             released: false,
+            not_cleared: false,
         };
         let said = |line: &str| format!("接聽：喂？\n對方：{line}\n接聽：好。");
         let reminders = [
@@ -12636,6 +13014,7 @@ mod summary_fallback_tests {
                 confidence: "high".into(),
                 source: source.into(),
                 released: false,
+                not_cleared: false,
             };
             assert!(remembers_scam_number_at_end(&j, said, false), "{source}: not in contacts: remembered as before");
             assert!(!remembers_scam_number_at_end(&j, said, true), "{source}: in the contacts: not remembered");
@@ -12651,6 +13030,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "keywords".into(),
             released: false,
+            not_cleared: false,
         };
         for events in [
             vec!["persona_stall_spam"],
@@ -12676,6 +13056,7 @@ mod summary_fallback_tests {
             confidence: "high".into(),
             source: "hard_words".into(),
             released: false,
+            not_cleared: false,
         };
         assert!(standing_scam(Some(&judged), false).is_some());
         assert!(standing_scam(Some(&judged), true).is_none());
@@ -16746,6 +17127,126 @@ mod call_flow_b_tests {
         start_voicemail_intro(&sink, &state, &serial, &phase, &busy, &slot);
         assert_eq!(*phase.lock().unwrap(), IvrPhase::VoicemailIntro);
         assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_millis(50)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod interrupted_call_tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    /// A webhook that keeps every message it gets.
+    async fn webhook() -> (String, Arc<StdMutex<Vec<String>>>) {
+        let got: Arc<StdMutex<Vec<String>>> = Default::default();
+        let kept = got.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |body: String| {
+                kept.lock().unwrap().push(body);
+                async {}
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (url, got)
+    }
+
+    /// Until the index on disk has all `told` marks.
+    async fn settle(dir: &std::path::Path, told: usize) {
+        for _ in 0..1000 {
+            let index = std::fs::read_to_string(dir.join("index.json")).unwrap_or_default();
+            if index.matches(calls::INTERRUPT_TOLD_EVENT).count() == told {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("interrupted calls not dealt with");
+    }
+
+    /// Two phones on a call at the stop, one number hidden: one notice each,
+    /// once, however often it starts again; none for a call over a day old.
+    #[tokio::test]
+    async fn each_interrupted_call_is_told_once() {
+        let (url, got) = webhook().await;
+        let (mut state, root) = crate::health_access_tests::make_test_app_state("interrupted");
+        state.settings.notify_webhook_url = url;
+        let dir = root.join("calls");
+        for (serial, caller) in [("pixel-1", "+15555550100"), ("pixel-2", "")] {
+            let slot: ActiveCallSlot = Default::default();
+            assert_eq!(ensure_active_call(&state, &slot, serial, caller, 16_000, "active").await, EnsureCall::Started);
+        }
+        let mut old = state.calls.start("pixel-3", "+15555550199", 16_000, "active").await.unwrap();
+        old.started_at = "2020-01-01T00:00:00Z".into();
+        keep_calls_for_restart(&state).await;
+        state.calls.keep_for_restart(old).await;
+
+        state.calls = CallStore::new(dir.clone(), true, false);
+        recover_interrupted_calls(&state);
+        settle(&dir, 3).await;
+        let sent = got.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent.iter().any(|m| m.contains("+15555550100")));
+        assert!(sent.iter().any(|m| m.contains(&locale::notify_words().n_hidden)));
+        assert!(sent.iter().all(|m| m.contains("interrupted") && !m.contains("+15555550199")));
+
+        state.calls = CallStore::new(dir, true, false);
+        recover_interrupted_calls(&state);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(got.lock().unwrap().len(), 2, "once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A call cut off by a stop, in a fresh state; the folder of its records.
+    async fn cut_off(tag: &str, number: &str) -> (AppState, PathBuf, PathBuf, String) {
+        let (mut state, root) = crate::health_access_tests::make_test_app_state(tag);
+        let dir = root.join("calls");
+        let call = state.calls.start("pixel-1", number, 16_000, "active").await.unwrap();
+        let id = call.id.clone();
+        state.calls.keep_for_restart(call).await;
+        state.calls = CallStore::new(dir.clone(), true, false);
+        (state, root, dir, id)
+    }
+
+    /// The phone's own app connects a moment after the start: one notice of its
+    /// own, with or without an outside channel, which gets one too.
+    #[tokio::test]
+    async fn a_phone_that_connects_late_is_shown_one_notice() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        for (outside, number) in [(false, "+15555550111"), (true, "+15555550112")] {
+            let (url, got) = webhook().await;
+            let (mut state, root, dir, id) = cut_off("interrupted-phone", number).await;
+            if outside {
+                state.settings.notify_webhook_url = url;
+            }
+            recover_interrupted(&state, true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let (sink, mut phone) = phone_socket().await;
+            state.control.register_client("pixel-1".into(), sink).await;
+            let notice = next_json(&mut phone, Duration::from_secs(5)).await.expect("a notice on the phone");
+            assert_eq!((notice["type"].as_str(), notice["kind"].as_str()), (Some("local_notice"), Some("call_summary")));
+            assert_eq!((notice["call_id"].as_str(), notice["caller_id"].as_str()), (Some(id.as_str()), Some(number)));
+            assert_eq!(notice["title"].as_str(), Some(locale::notify_words().n_interrupted.as_str()));
+            assert!(notice["body"].as_str().unwrap().contains(number), "{notice}");
+            settle(&dir, 1).await;
+
+            state.calls = CallStore::new(dir, true, false);
+            recover_interrupted(&state, true);
+            assert!(next_json(&mut phone, Duration::from_millis(500)).await.is_none(), "once");
+            assert_eq!(got.lock().unwrap().len(), usize::from(outside));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_notice_the_phone_never_got_is_not_marked_told() {
+        let (state, root, dir, _) = cut_off("interrupted-nophone", "+15555550113").await;
+        recover_interrupted(&state, true);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let index = std::fs::read_to_string(dir.join("index.json")).unwrap();
+        assert!(!index.contains(calls::INTERRUPT_TOLD_EVENT), "{index}");
+        assert_eq!(CallStore::new(dir, true, false).interrupted().await.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

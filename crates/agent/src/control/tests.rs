@@ -601,7 +601,7 @@ fn every_result_reads_in_traditional_chinese_and_english() {
             "Bageo 1.0.0\n進行中的通話：1\n\n手機\n1. Pixel 9 — 一般手機 · 通話中",
             "Bageo 1.0.0\nCalls in progress: 1\n\nPhones\n1. Pixel 9 — normal phone · in a call",
         ),
-        (Outcome::ErrandStarted { errand: errand.clone() }, "AI 代打 0223456789：撥號中", "AI call to 0223456789: 撥號中"),
+        (Outcome::ErrandStarted { errand: errand.clone(), note: String::new() }, "AI 代打 0223456789：撥號中", "AI call to 0223456789: 撥號中"),
         (Outcome::Errands { errands: vec![] }, "還沒有 AI 代打的電話。", "No AI calls yet."),
         (Outcome::ModeFailed { phone: "Pixel 7a".into(), reason: "in_call".into() }, "Pixel 7a 沒有切換：手機通話中", "Pixel 7a was not switched: it is in a call"),
         (Outcome::ModeSet { phone: "Pixel 7a".into(), mode: "ai".into() }, "Pixel 7a：AI 接聽", "Pixel 7a: AI answers"),

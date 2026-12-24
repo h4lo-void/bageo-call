@@ -1,7 +1,7 @@
 id=pixelcallai_uplink
 name=Bageo Uplink (for Bageo on a computer)
-version=v2.7.5
-versionCode=50
+version=v2.7.6
+versionCode=51
 author=h4lo-void
 updateJson=https://github.com/h4lo-void/bageo-call/releases/latest/download/bageo-phone-module-update.json
 description=For Bageo on a computer (Windows, macOS, Linux, or Docker). The phone-only edition is Bageo AI Call Agent. Before you remove this, switch to a normal phone in the app.
