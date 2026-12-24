@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
-use crate::booking::{cut_time, is_time_word, names_day_and_hour, same_hour, speaks_of, speaks_of_another, wants_move};
+use crate::booking::{cut_time, is_time_word, names_beyond, names_day_and_hour, names_exactly, same_hour, speaks_of, speaks_of_another, speaks_of_moving, wants_cancel, wants_move};
 use crate::locale::Lang;
 use crate::urgency::{fold_compact, fold_spaced};
 
@@ -198,11 +198,29 @@ const LATER: &[&str] = &[
     "lo pienso", "pensarlo", "no lo sé", "no sé", "quizás", "quizá", "tal vez", "a lo mejor", "depende", "déjame ver", "tengo que mirar", "tengo que consultar", "réfléchir", "pas sûr", "pas sûre", "peut-être", "je ne sais pas", "je sais pas", "je vais voir",
     "je verrai", "ça dépend", "je dois vérifier", "je vérifie", "vielleicht", "überlegen", "überlege", "nicht sicher", "weiß nicht", "mal sehen", "mal schauen", "kommt drauf an", "eventuell", "muss erst", "vou pensar", "vou ver", "não sei", "talvez",
     "não tenho certeza", "deixa eu ver", "tenho que ver", "preciso ver", "forse", "non lo so", "может быть", "не знаю", "để xem", "chưa biết", "mungkin", "belki", "bilmiyorum", "ربما", "शायद", "글쎄요", "글쎄", "아마", "나중에",
+    "suy nghĩ", "nghĩ lại", "nghĩ đã", "xem lại", "kiểm tra lại", "pikir", "pikir-pikir", "pikir dulu", "nanti dulu", "cek dulu", "fikir", "fikir dulu", "semak balik", "أفكر", "سأفكر", "هفكر", "بفكر", "أشوف", "nadenken", "nadenk",
 ];
 const LATER_GLUED: &[&str] = &[
     "再想", "想一下", "想想", "再看看", "我看看", "看一下", "考慮", "不確定", "不一定", "不知道", "可能", "也許", "或許", "我問一下", "我再問", "問看看", "問問看", "商量", "討論", "再說", "考え", "検討", "わからない", "分からない", "分かりません", "わかりません", "確認して",
     "確認しま", "相談", "多分", "たぶん", "かも", "後ほど", "折り返し", "생각해볼", "생각해보", "모르겠", "확인해", "상의", "ขอคิดดู", "ไม่แน่ใจ", "ยังไม่รู้",
 ];
+
+/// Wait: no yes to anything yet, and none said before it stands.
+const WAIT: &[&str] = &[
+    "wait", "hold on", "hang on", "hold off", "one moment", "one second", "one sec", "just a moment", "just a minute", "just a second", "just a sec", "give me a", "espera", "espere", "espérate", "un momento", "un segundo", "un minuto", "un instante",
+    "attendez", "attends", "un instant", "un moment", "une seconde", "une minute", "warte", "warten", "moment", "augenblick", "sekunde", "um momento", "um minuto", "um segundo", "um instante", "peraí", "calma", "aspetta", "aspetti", "un attimo", "wacht",
+    "poczekaj", "chwila", "chwileczkę", "подожди", "подождите", "погоди", "погодите", "минуту", "минутку", "секунду", "khoan", "tunggu", "sebentar", "sekejap", "bekle", "bekleyin", "bir dakika", "انتظر", "انتظري", "لحظة", "دقيقة", "ثانية", "استنى", "रुको", "रुकिए",
+];
+const WAIT_GLUED: &[&str] = &[
+    "等一下", "等等", "等下", "稍等", "先等", "慢著", "且慢", "等我", "一會", "待って", "待った", "お待ち", "少々", "잠깐", "잠시", "기다려", "เดี๋ยว", "รอก่อน", "รอสักครู่",
+];
+/// The Vietnamese "wait", which folds to "change" and "give".
+const WAIT_VI: &[&str] = &["đợi chút", "đợi tí", "đợi đã", "đợi một", "đợi em", "đợi anh", "chờ chút", "chờ tí", "chờ đã", "chờ một"];
+/// They will wait to hear, or see you later: nothing is held up.
+const NO_WAIT: &[&str] = &[
+    "can't wait", "cannot wait", "i'll wait", "i will wait", "we'll wait", "wait for", "wait to hear", "a la espera", "en espera", "à l'attente", "j'attends", "j'attendrai", "ich warte", "warte auf", "noch warten", "rückmeldung warten", "im moment", "saya tunggu", "ditunggu", "at the moment", "por el momento", "pour le moment", "no momento",
+];
+const NO_WAIT_GLUED: &[&str] = &["等一下見", "等下見", "一會見", "待會見", "お待ちしており", "お待ちしてい", "待っています", "待ってます", "待ってるね", "เดี๋ยวเจอ"];
 
 /// No, or not then: they are busy, away, have something else on. It outweighs a
 /// yes before it, and a yes after it has to name the time.
@@ -382,6 +400,7 @@ struct Words {
     no_thai: Lists,
     no_yes: Lists,
     later: Lists,
+    no_wait: Lists,
     no: Lists,
     no_no: Lists,
     no_first: Vec<String>,
@@ -423,7 +442,8 @@ static WORDS: LazyLock<Words> = LazyLock::new(|| Words {
     thai: Lists::of(&[], YES_THAI),
     no_thai: Lists::of(&[], NO_YES_THAI),
     no_yes: Lists::of(NO_YES, &[]),
-    later: Lists::of(LATER, LATER_GLUED),
+    later: Lists::of(&[LATER, WAIT].concat(), &[LATER_GLUED, WAIT_GLUED].concat()),
+    no_wait: Lists::of(NO_WAIT, NO_WAIT_GLUED),
     no: Lists::of(&[NO, NOT].concat(), &[NO_GLUED, NOT_GLUED].concat()),
     no_no: no_no(NO_NO_GLUED),
     no_first: glued(NO_FIRST_GLUED),
@@ -462,6 +482,14 @@ fn no_no(glued: &[&str]) -> Lists {
     let places: Vec<String> = NO_PLACE.iter().map(|w| format!("no {w}")).collect();
     let words: Vec<&str> = NO_NO.iter().copied().chain(places.iter().map(String::as_str)).collect();
     Lists::of(&words, glued)
+}
+
+/// "Wait", "I'll think about it", "I have to check": whatever else is in the turn it
+/// settles nothing, and takes back what was settled before.
+fn puts_off(turn: &str) -> bool {
+    let (spaced, compact) = WORDS.no_wait.cut(&fold_spaced(turn), &fold_compact(turn));
+    let lower = turn.to_lowercase();
+    WORDS.later.is_in(&spaced, &compact) || WAIT_VI.iter().any(|w| lower.contains(w))
 }
 
 fn begins<'a>(text: &'a str, list: &[String]) -> Option<&'a str> {
@@ -783,7 +811,7 @@ fn stand(said: &[Sentence], at: NaiveDateTime, others: &[NaiveDateTime]) -> (Sta
 /// when it is all they say.
 pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only: bool, lang: Option<Lang>) -> bool {
     for turn in turns.iter().rev() {
-        if WORDS.later.is_in(&fold_spaced(turn), &fold_compact(turn)) {
+        if puts_off(turn) {
             return false;
         }
         match stand(&sentences(turn, at, lang), at, others) {
@@ -808,7 +836,7 @@ pub fn refuses(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang
 pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     turns.iter().any(|turn| {
         let (now, another) = stand(&sentences(turn, at, lang), at, others);
-        WORDS.later.is_in(&fold_spaced(turn), &fold_compact(turn)) || now == Stand::No || (another && now != Stand::Yes { named: true })
+        puts_off(turn) || now == Stand::No || (another && now != Stand::Yes { named: true })
     })
 }
 
@@ -842,7 +870,7 @@ const CANCEL_VI: &[&str] = &["hủy", "huỷ"];
 /// What goes with it and adds nothing, beside [`LIGHT`] and the words for yes.
 const CANCEL_LIGHT: &[&str] = &[
     "my", "our", "want", "need", "like", "have", "must", "let", "let's", "i'd", "you'll", "i've", "we'd", "we'll", "go", "ahead", "appointment", "booking", "reservation", "visit", "slot", "now", "again", "sorry", "afraid", "off", "kindly", "mind",
-    "altogether", "completely", "entirely", "actually", "but",
+    "altogether", "completely", "entirely", "actually", "but", "both", "them", "appointments", "bookings", "ambas", "ambos", "citas", "deux", "beide", "beiden", "termine", "duas", "dois", "둘", "모두",
     "quiero", "quisiera", "querría", "necesito", "tengo", "deseo", "cita", "reserva", "turno", "ahora", "mismo", "puede", "puedes", "podría", "podrías", "les", "perdón", "disculpe", "disculpa", "siento", "lamento", "mejor", "así",
     "veux", "voudrais", "voudrait", "souhaite", "souhaiterais", "aimerais", "dois", "faut", "rendez-vous", "rdv", "réservation", "pouvez", "pourriez", "peux", "svp", "désolé", "désolée", "bien", "sûr", "ma", "mon", "notre",
     "möchte", "will", "wollen", "wollte", "würde", "muss", "müssen", "mein", "meinen", "meine", "reservierung", "buchung", "sie", "ihn", "es", "können", "könnten", "kannst", "könntest", "du", "entschuldigung", "leider", "tut", "leid", "lieber",
@@ -863,7 +891,7 @@ const CANCEL_LIGHT: &[&str] = &[
     "दीजिए", "दो", "दें", "करें", "करना", "है", "चाहता", "चाहती", "हूँ", "हूं", "मैं", "कृपया", "अपॉइंटमेंट", "बुकिंग",
 ];
 const CANCEL_LIGHT_GLUED: &[&str] = &[
-    "想要", "想", "要", "幫我", "幫忙", "幫", "給我", "請你", "請您", "請", "麻煩你", "麻煩您", "麻煩", "你們", "你", "您", "直接", "先", "全部", "完全", "預約", "這筆", "那筆", "這一筆", "那一筆", "這一個", "那一個", "這場", "那場", "這一場", "那一場", "這次", "那次", "訂位",
+    "想要", "想", "要", "幫我", "幫忙", "幫", "給我", "請你", "請您", "請", "麻煩你", "麻煩您", "麻煩", "你們", "你", "您", "直接", "先", "全部", "兩個", "兩筆", "都", "完全", "預約", "這筆", "那筆", "這一筆", "那一筆", "這一個", "那一個", "這場", "那場", "這一場", "那一場", "這次", "那次", "訂位",
     "約", "掉", "一下", "把", "它", "將", "確認", "行", "必須", "需要", "決定", "還是", "原本", "原來", "剛剛", "剛才", "剛", "說", "謝謝", "感謝", "多謝", "辛苦了", "再見", "拜拜", "掰掰", "不好意思", "對不起", "抱歉", "能否", "能", "嗎", "呢", "啦",
     "してください", "して下さい", "してほしい", "して欲しい", "しておいて", "しといて", "してもらえ", "していただけ", "して頂け", "もらえ", "いただけ", "頂け", "くれ", "ますか", "ませんか", "ないでしょうか", "ますでしょうか", "ください", "下さい", "して", "したい", "する",
     "させていただきます", "させていただき", "させて", "いただきます", "いただき", "お願いできますか", "んですけど", "んですが", "のですが", "んです", "すみません", "すいません", "申し訳ありません", "申し訳ございません", "ありがとう", "一旦", "とりあえず", "やっぱり", "やはり",
@@ -912,16 +940,11 @@ const NOT_OFF: &[&str] = &[
     // Another one.
     "wrong", "mistake", "the other", "other one", "another one", "different one", "other appointment", "other booking", "second one", "la otra", "el otro", "otra cita", "otra reserva", "equivocado", "equivocada", "l'autre", "un autre", "autre rendez-vous", "erreur",
     "andere", "anderen", "anderer", "anderes", "falsch", "falsche", "falschen", "a outra", "o outro", "outra consulta", "outra reserva", "errado", "errada", "другой", "другую", "другое", "другая", "ошиблись", "khác", "nhầm", "الآخر", "الثاني", "غلط",
-    // Wait.
-    "wait", "hold on", "hang on", "hold off", "one moment", "one second", "one sec", "just a moment", "just a minute", "just a second", "just a sec", "give me a", "espera", "espere", "espérate", "un momento", "un segundo", "un minuto", "un instante",
-    "attendez", "attends", "un instant", "un moment", "une seconde", "une minute", "warte", "warten", "moment", "augenblick", "sekunde", "um momento", "um minuto", "um segundo", "um instante", "peraí", "calma", "aspetta", "aspetti", "un attimo", "wacht",
-    "poczekaj", "chwila", "chwileczkę", "подожди", "подождите", "погоди", "погодите", "минуту", "минутку", "секунду", "khoan", "tunggu", "sebentar", "bekle", "bekleyin", "bir dakika", "انتظر", "انتظري", "لحظة", "دقيقة", "ثانية", "استنى", "रुको", "रुकिए",
 ];
 const NOT_OFF_GLUED: &[&str] = &[
     "留著", "留住", "保留", "維持", "照舊", "照常", "照原", "照約", "放著", "會去", "會到", "會過去", "去得了", "能去", "要去", "有空", "得閒", "就約", "就訂", "就定", "到時見", "到時候見", "そのまま", "残し", "維持", "キープ", "伺い", "伺う", "行きます", "行く", "行けます", "いけます",
     "参ります", "予定通り", "予定どおり", "空いて", "都合いい", "都合がいい", "그대로", "유지", "놔두", "놔둬", "두세요", "둘게", "남겨", "갈게", "갈수", "가겠", "갑니다", "เก็บไว้", "เหมือนเดิม", "จะไป",
     "另一", "另外一", "另外那", "另外的", "其他", "其它", "第二", "第三", "換一", "搞錯", "弄錯", "講錯", "錯了", "別の", "他の", "ほかの", "もう一つ", "もう一件", "다른", "틀렸", "틀려", "잘못",
-    "等一下", "等等", "等下", "稍等", "先等", "慢著", "且慢", "等我", "一會", "待って", "待った", "お待ち", "少々", "잠깐", "잠시", "기다려", "เดี๋ยว", "รอก่อน", "รอสักครู่",
 ];
 
 /// By itself it may as well mean "no thanks".
@@ -987,7 +1010,7 @@ fn agrees_off(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> Option<bool>
     let (spaced, compact) = (fold_spaced(turn), fold_compact(turn));
     let mistaken = WORDS.my_mistake.is_in(&spaced, &compact);
     let (spaced, compact) = WORDS.my_mistake.cut(&spaced, &compact);
-    if WORDS.later.is_in(&spaced, &compact) || w.not_off.is_in(&spaced, &compact) {
+    if puts_off(turn) || w.not_off.is_in(&spaced, &compact) {
         return Some(false);
     }
     let lower = turn.to_lowercase();
@@ -1103,30 +1126,171 @@ pub fn names_in_full(text: &str, at: NaiveDateTime) -> bool {
     both && !speaks_of_another(text, at)
 }
 
-/// The AI asks here whether to cancel the appointment at `at`, and says when it is.
-pub fn asks_to_cancel(ai: &str, at: NaiveDateTime) -> bool {
-    let asks = |q: &&str| invites(q) && crate::booking::wants_cancel(q) && !crate::booking::speaks_of_moving(q);
-    names_in_full(ai, at) && lines_of(ai).iter().any(asks)
+/// Asked in the same breath, but not the thing itself: to pass something on, how it
+/// goes, what it costs, a name, a number.
+const ASIDE: &[&str] = &[
+    "pass on", "pass that", "pass it", "pass this", "pass along", "pass your", "let him know", "let her know", "let them know", "tell him", "tell her", "tell mr", "tell ms", "tell them", "message", "how to", "how do", "how does", "how it works", "know how",
+    "find out", "know about", "know more", "asking about", "ask about", "wondering", "fee", "fees", "cost", "costs", "charge", "price", "name", "phone number", "number", "reach you", "call you back", "contact", "policy",
+    "decirle", "avisar", "avise", "avisarle", "transmitir", "transmita", "transmitirle", "comunicar", "comunicarle", "recado", "mensaje", "cómo cancelar", "cómo se", "cómo hacer", "cómo funciona", "cuánto", "cuesta", "precio", "tarifa", "costo", "coste", "nombre", "teléfono", "número", "saber",
+    "transmettre", "transmette", "transmets", "prévenir", "préviens", "message", "comment", "combien", "coûte", "prix", "tarif", "frais", "nom", "numéro", "téléphone", "savoir",
+    "ausrichten", "ausrichte", "weitergeben", "weitergebe", "weiterleiten", "weiterleite", "mitteilen", "bescheid", "nachricht", "wie man", "wie das", "wie es geht", "wie funktioniert", "wie geht", "wieviel", "wie viel", "kosten", "kostet", "preis", "gebühr", "gebühren", "name", "namen", "nummer", "telefonnummer", "wissen",
+    "transmitir", "avisar", "mensagem", "dizer a", "como faz", "como fazer", "como funciona", "como cancelar", "como posso", "quanto", "custa", "preço", "taxa", "nome", "número", "telefone",
+    "nhắn lại", "chuyển lời", "nói lại", "báo lại", "làm sao", "thế nào", "bao nhiêu", "chi phí", "phí hủy", "tên gì", "tên của", "quý danh", "số điện thoại", "cách hủy", "cách đổi",
+    "sampaikan", "disampaikan", "menyampaikan", "beritahu", "titip pesan", "ada pesan", "bagaimana", "cara", "berapa", "biaya", "harga", "nama", "nomor", "telepon",
+    "أبلغ", "أبلغه", "أبلغها", "أقوله", "أوصل", "رسالة", "كيف", "ازاي", "إزاي", "طريقة", "كام", "بكم", "رسوم", "تكلفة", "سعر", "اسم", "اسمك", "رقم", "تعرف", "تستفسر",
+];
+const ASIDE_GLUED: &[&str] = &[
+    "轉達", "轉告", "轉述", "傳話", "留言", "跟他說", "跟她說", "和他說", "告訴他", "告訴她", "讓他知道", "通知他", "同佢講", "話佢知", "怎麼", "怎樣", "點樣", "如何", "流程", "手續", "步驟", "方法", "規定", "想了解", "要了解", "是了解", "了解一下", "想知道", "想問", "費用", "要錢", "多少錢", "幾多錢", "收費", "價錢", "價格",
+    "姓名", "名字", "貴姓", "大名", "怎麼稱呼", "電話", "號碼", "聯絡", "伝え", "転送", "伝言", "方法", "やり方", "手順", "仕方", "どうやって", "どのように", "どうすれば", "料金", "費用", "いくら", "手数料", "名前", "番号", "連絡先", "お知りに", "ご存じ", "전달", "전해", "메모", "방법", "어떻게", "절차", "비용", "요금", "얼마", "수수료", "성함",
+    "이름", "연락처", "번호", "궁금", "알고싶", "ฝากบอก", "แจ้งให้", "บอกคุณ", "บอกเขา", "ฝากข้อความ", "ยังไง", "อย่างไร", "วิธี", "ขั้นตอน", "เท่าไหร่", "ค่าใช้จ่าย", "ค่าธรรมเนียม", "ชื่อ", "เบอร์",
+];
+/// Said after the question: the owner decides, or gets back to them. A yes is to that.
+const WITH_OWNER: &[&str] = &[
+    "pass", "let him know", "let her know", "check with", "confirm with", "get back to you", "let you know", "transmitiré", "avisaré", "comunicaré", "diré", "transmets", "transmettrai", "préviendrai", "ausrichten", "ausrichte", "weitergeben", "weiterleiten", "melden", "avisarei", "transmitirei", "retorno",
+    "chuyển lời", "báo lại", "nhắn lại", "sampaikan", "disampaikan", "kabari", "أبلغه", "هبلغه", "سأبلغه",
+];
+const WITH_OWNER_GLUED: &[&str] = &["轉達", "轉告", "再跟您", "再跟你", "再回覆", "再通知", "先生確認", "小姐確認", "跟他確認", "王生確認", "話你知", "伝え", "確認のうえ", "確認の上", "折り返し", "전달", "다시연락", "연락드리", "แจ้งให้", "ติดต่อกลับ"];
+
+/// Of making or changing an appointment: in the AI's question, or what the caller
+/// rang for. "Tuesday at ten, right?" by itself may be about anything.
+const SETS: &[&str] = &[
+    "book", "booked", "booking", "schedule", "scheduled", "scheduling", "set up", "set that up", "appointment", "meeting", "meet", "reserve", "reservation", "table", "confirm", "lock", "put you down", "move", "moved", "change", "changed", "reschedule", "switch", "arrange", "visit", "bring my car", "get together",
+    "cita", "citas", "reserva", "reservar", "agendar", "confirmar", "confirmo", "concertar", "coordinar", "visita", "reunión", "quedar", "quedamos", "dejamos", "cambiar", "cambiarla", "mover", "moverla", "pasarla", "programar", "reprogramarla",
+    "rendez", "réserver", "réservation", "confirme", "confirmer", "fixer", "déplacer", "décaler", "visite", "réunion", "termin", "buchen", "reservieren", "vereinbaren", "festhalten", "eintragen", "verschieben", "verlegen", "besuch", "treffen", "zusammensetzen", "ausmachen",
+    "marcar", "consulta", "horário", "encontrar", "passar", "mudar", "fica", "lịch", "hẹn", "đặt", "đổi", "chốt", "janji", "jadwal", "jadwalnya", "dijadwalkan", "reservasi", "pertemuan", "temu", "bertemu", "ketemu", "catat", "digeser", "rancang", "jadual", "afspraak", "reserveren", "boeken",
+    "ميعاد", "الميعاد", "موعد", "الموعد", "حجز", "الحجز", "أحجز", "احجز", "تحجز", "أأكد", "أأكده", "اجتماع", "أغيره", "تغيير",
+];
+const SETS_GLUED: &[&str] = &[
+    "約", "訂", "安排", "敲定", "定下", "保留", "記下", "記錄", "登記", "改到", "改成", "改為", "改去", "更改", "改期", "改時間", "見面", "拜訪", "面試", "看房", "開會", "剪頭髮", "book", "予約", "面会", "打ち合わせ", "ミーティング", "お取り", "登録", "手配", "変更", "確定", "内見", "예약", "약속", "일정", "변경", "확정", "미팅", "만나", "방문", "นัด", "จอง", "เลื่อน", "ประชุม",
+];
+
+/// "That time": the one that was just named.
+const THAT_TIME: &[&str] = &["that time", "that day", "that one", "esa hora", "ese día", "ese horario", "cet horaire", "cette heure", "die zeit", "der termin", "esse horário", "그때", "그 시간", "giờ đó", "jam itu", "الميعاد ده"];
+const THAT_TIME_GLUED: &[&str] = &["那個時間", "這個時間", "那時間", "那個時候", "那天", "その時間", "その日時", "그시간", "เวลานั้น"];
+
+/// "Nothing else, thanks" to whether there is anything else.
+const NO_MORE: &[&str] = &[
+    "no that's all", "no that's it", "no that's everything", "that's all", "that's it", "that's everything", "nothing else", "nothing more", "no thanks", "no thank you", "no i'm good", "no eso es todo", "nada más", "no gracias", "non c'est tout", "c'est tout", "rien d'autre", "non merci", "nein das war's", "das war's", "das ist alles",
+    "nichts mehr", "nein danke", "não é só isso", "é só isso", "só isso", "mais nada", "não obrigado", "não obrigada", "아니요 없어요", "없어요", "없습니다", "아니요 괜찮아요", "괜찮아요", "không có gì", "không cần", "không còn gì", "tidak ada", "tidak terima kasih", "لا شكرا", "لا خلاص", "لا بس كده",
+];
+const NO_MORE_GLUED: &[&str] = &["沒有了", "沒有其他", "沒有別的", "沒別的", "沒了", "不用了", "沒事了", "冇喇", "冇啦", "特にありません", "特にない", "ありません", "大丈夫です", "ไม่มีแล้ว", "ไม่มีครับ", "ไม่มีค่ะ"];
+/// The "no" itself, before what else they say.
+const NO_WORD: &[&str] = &["no", "nope", "non", "nein", "não", "아니", "아니요", "아뇨", "không", "tidak", "nggak", "لا", "nee"];
+
+struct Asked {
+    aside: Lists,
+    with_owner: Lists,
+    sets: Lists,
+    that_time: Lists,
+    no_more: Lists,
 }
 
-/// The AI puts `at` to them here for an answer: a question has it in full, or comes
-/// right after it. "I will tell him about Tuesday at ten" is none.
-fn puts(ai: &str, at: NaiveDateTime) -> bool {
+static ASKED: LazyLock<Asked> = LazyLock::new(|| Asked {
+    aside: Lists::of(ASIDE, ASIDE_GLUED),
+    with_owner: Lists::of(WITH_OWNER, WITH_OWNER_GLUED),
+    sets: Lists::of(SETS, SETS_GLUED),
+    that_time: Lists::of(THAT_TIME, THAT_TIME_GLUED),
+    no_more: Lists::of(NO_MORE, NO_MORE_GLUED),
+});
+
+fn has(list: &Lists, text: &str) -> bool {
+    list.is_in(&fold_spaced(text), &fold_compact(text))
+}
+
+/// What the AI can put to a caller for their yes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Deal {
+    /// To cancel the appointment at this time.
+    Cancel(NaiveDateTime),
+    /// To set one at `at`, or to move the one at `from` there.
+    Time { at: NaiveDateTime, from: Option<NaiveDateTime> },
+}
+
+impl Deal {
+    fn at(self) -> NaiveDateTime {
+        match self {
+            Self::Cancel(at) | Self::Time { at, .. } => at,
+        }
+    }
+
+    fn from(self) -> Option<NaiveDateTime> {
+        match self {
+            Self::Cancel(_) => None,
+            Self::Time { from, .. } => from,
+        }
+    }
+}
+
+/// How the AI put a [`Deal`] in one turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Question {
+    /// It says of itself that an appointment is made or changed.
+    plain: bool,
+    /// Something else was asked after it: a bare yes may be to that.
+    more: bool,
+    /// Another time was offered with it: they have to say which.
+    several: bool,
+}
+
+/// The AI asks the caller in `ai` for just this: the question is about the thing
+/// itself, with the time in it or right before it, in full and to the minute, and no
+/// other time but `offered`. Not whether to pass it on, how it goes or what it
+/// costs; and not when it says after it that the owner is to decide.
+fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question> {
     let lines = lines_of(ai);
-    let right = |q: &str| is_question(q) && WORDS_RIGHT.is_in(&fold_spaced(q), &fold_compact(q));
-    let named = |i: usize| names_in_full(lines[i], at) && (invites(lines[i]) || lines.get(i + 1).is_some_and(|next| right(next)));
-    let of_cancelling = crate::booking::wants_cancel(ai) && !crate::booking::speaks_of_moving(ai);
-    (0..lines.len()).any(named) && !of_cancelling
+    let at = deal.at();
+    let known: Vec<NaiveDateTime> = deal.from().into_iter().chain(offered.iter().copied().filter(|o| *o != at)).collect();
+    let all: Vec<NaiveDateTime> = std::iter::once(at).chain(known.iter().copied()).collect();
+    let timed = |i: usize| {
+        if names_exactly(lines[i], at, &known) {
+            return Some(i);
+        }
+        let last = lines[..i].iter().rposition(|s| names_beyond(s, &[]))?;
+        (!names_beyond(lines[i], &all) && names_exactly(lines[last], at, &known)).then_some(last)
+    };
+    let is = |i: usize| -> Option<(bool, usize)> {
+        let q = lines[i];
+        if !invites(q) || has(&ASKED.aside, q) {
+            return None;
+        }
+        let named = timed(i)?;
+        let plain = has(&ASKED.sets, q);
+        let off = wants_cancel(q) && !speaks_of_moving(q);
+        let fits = match deal {
+            Deal::Cancel(_) => off,
+            Deal::Time { .. } => !off && (named == i || plain || (is_question(q) && WORDS_RIGHT.is_in(&fold_spaced(q), &fold_compact(q)))),
+        };
+        fits.then_some((plain, named))
+    };
+    let (i, (plain, named)) = (0..lines.len()).rev().find_map(|i| is(i).map(|found| (i, found)))?;
+    let after = &lines[i + 1..];
+    if after.iter().any(|s| has(&ASKED.with_owner, s)) {
+        return None;
+    }
+    let several = offered.iter().any(|o| *o != at && Some(*o) != deal.from() && names_in_full(lines[named], *o));
+    Some(Question { plain, more: after.iter().any(|s| is_question(s)), several })
+}
+
+/// The AI asks here whether to cancel the appointment at `at`, and says when it is.
+pub fn asks_to_cancel(ai: &str, at: NaiveDateTime) -> bool {
+    asks_for(ai, Deal::Cancel(at), &[]).is_some()
 }
 
 static WORDS_RIGHT: LazyLock<Lists> = LazyLock::new(|| Lists::of(RIGHT, RIGHT_GLUED));
 
-/// `turn` answers "anything else?" and not what they agreed to before.
+/// `turn` answers "anything else?" and not what they agreed to before. A no in it
+/// that is no answer to that ("No, I can't make it") is one to what they agreed to.
 fn of_something_else(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
-    let (spaced, compact) = (fold_spaced(turn), fold_compact(turn));
-    let asked = lines_of(ai).iter().any(|q| is_question(q)) && !crate::booking::wants_cancel(ai) && !names_in_full(ai, at);
-    let of_it = WORDS.later.is_in(&spaced, &compact) || CANCEL_WORDS.not_off.is_in(&spaced, &compact) || wants_move(turn) || speaks_of(turn, at, &[]);
-    asked && !of_it
+    let asked = lines_of(ai).iter().any(|q| is_question(q)) && !wants_cancel(ai) && !names_in_full(ai, at);
+    let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(turn), &fold_compact(turn));
+    let spaced = NO_WORD.iter().map(|w| fold_spaced(w)).find_map(|w| spaced.strip_prefix(w.as_str()).map(|rest| format!(" {rest}"))).unwrap_or(spaced);
+    let compact = if spaced.trim().is_empty() { String::new() } else { compact };
+    let no = {
+        let (spaced, compact) = WORDS.with_no.cut(&spaced, &compact);
+        let (spaced, compact) = WORDS.no_no.cut(&spaced, &compact);
+        WORDS.no.is_in(&spaced, &compact)
+    };
+    asked && !no && !puts_off(turn) && !CANCEL_WORDS.not_off.is_in(&spaced, &compact) && !wants_move(turn) && !speaks_of(turn, at, &[])
 }
 
 /// The caller's turns after `talk[i]`, each with the AI's words before it.
@@ -1141,55 +1305,87 @@ fn replies(talk: &[Line], i: usize) -> Option<(&str, Vec<(&str, &str)>)> {
     Some((&first.text, after(talk, i + 1)))
 }
 
-/// The AI asked whether to cancel the appointment at `at`, they said yes right
-/// then, and took nothing back since. `others`: their other appointments.
+fn put(talk: &[Line], deal: Deal, offered: &[NaiveDateTime]) -> Option<(usize, Question)> {
+    talk.iter().enumerate().rev().filter(|(_, l)| !l.caller).find_map(|(i, l)| asks_for(&l.text, deal, offered).map(|q| (i, q)))
+}
+
+/// Which appointment is meant is clear: they have no other, or the last of `theirs`
+/// that was named in full, by the caller or in the question itself, is this one.
+fn is_the_one(talk: &[Line], question: usize, at: NaiveDateTime, theirs: &[NaiveDateTime], beside: Option<NaiveDateTime>) -> bool {
+    if theirs.iter().all(|t| *t == at) {
+        return true;
+    }
+    let names = |l: &Line, t: NaiveDateTime| lines_of(&l.text).iter().any(|s| names_exactly(s, t, beside.as_slice()));
+    let named = |(i, l): &(usize, &Line)| -> Option<Vec<NaiveDateTime>> {
+        let list: Vec<NaiveDateTime> = theirs.iter().copied().filter(|t| (l.caller || *i == question) && names(l, *t)).collect();
+        (!list.is_empty()).then_some(list)
+    };
+    talk.iter().enumerate().take(question + 2).collect::<Vec<_>>().iter().rev().find_map(named).is_some_and(|list| list == [at])
+}
+
+/// The caller asked for it, the AI asked whether to cancel just that one, they said
+/// yes right then, and took nothing back since. `others`: their other appointments.
 pub fn cancel_agreed(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
-    let Some(i) = talk.iter().rposition(|l| !l.caller && asks_to_cancel(&l.text, at)) else {
+    let Some((i, question)) = put(talk, Deal::Cancel(at), &[]) else {
         return false;
     };
-    if others.iter().any(|o| *o != at && asks_to_cancel(&talk[i].text, *o)) {
-        return false;
-    }
     let Some((first, later)) = replies(talk, i) else {
         return false;
     };
-    agrees_off(first, at, lang) == Some(true) && !later.iter().any(|(ai, turn)| agrees_off(turn, at, lang) == Some(false) && !of_something_else(ai, turn, at))
+    let raised = talk[..=i + 1].iter().any(|l| l.caller && wants_cancel(&l.text));
+    let to_it = !question.more || has(&ASKED.that_time, first) || names_exactly(first, at, &[]) || wants_cancel(first);
+    // "Yes, and check with him": the owner is to decide.
+    raised
+        && to_it
+        && !has(&ASKED.with_owner, first)
+        && is_the_one(talk, i, at, others, None)
+        && agrees_off(first, at, lang) == Some(true)
+        && !later.iter().any(|(ai, turn)| agrees_off(turn, at, lang) == Some(false) && !of_something_else(ai, turn, at))
 }
 
-/// Where in `talk` the AI last put `at` to them ([`puts`]).
-pub fn put_at(talk: &[Line], at: NaiveDateTime) -> Option<usize> {
-    talk.iter().rposition(|l| !l.caller && puts(&l.text, at))
+/// Where in `talk` the AI last put `at` to them.
+pub fn put_at(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, offered: &[NaiveDateTime]) -> Option<usize> {
+    put(talk, Deal::Time { at, from }, offered).map(|(i, _)| i)
 }
 
-/// The AI put `at` to them, they said yes right then, and neither took that back
-/// nor were asked about another of `others` since.
-pub fn time_agreed(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+/// The AI asked them to set `at`, or to move the one at `from` there, they said yes
+/// right then, and neither took that back nor were asked about another of `others`
+/// since. `theirs`: the appointments they have. `known`: the call has it down as a
+/// time to set, so the question need not say what it is for.
+pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, known: bool, others: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     let others: Vec<NaiveDateTime> = others.iter().copied().filter(|o| *o != at).collect();
-    let Some(i) = put_at(talk, at) else {
+    let Some((i, question)) = put(talk, Deal::Time { at, from }, &others) else {
         return false;
     };
-    if others.iter().any(|o| put_at(talk, *o).is_some_and(|n| n > i)) {
+    let offered: Vec<NaiveDateTime> = others.iter().copied().chain([at]).collect();
+    if others.iter().any(|o| Some(*o) != from && put_at(talk, *o, from, &offered).is_some_and(|n| n > i)) {
         return false;
     }
-    let beside: Vec<NaiveDateTime> = others.iter().copied().filter(|o| names_in_full(&talk[i].text, *o)).collect();
     let Some((first, later)) = replies(talk, i) else {
         return false;
     };
-    agrees(&[first], at, &beside, beside.is_empty(), lang) && kept(&later, at, lang)
+    let meant = known || question.plain || talk[..=i + 1].iter().any(|l| l.caller && has(&ASKED.sets, &l.text));
+    let one = from.is_none_or(|from| is_the_one(talk, i, from, theirs, Some(at)));
+    let beside: Vec<NaiveDateTime> = if question.several { others.iter().copied().filter(|o| names_in_full(&talk[i].text, *o)).collect() } else { Vec::new() };
+    let only = !question.several && (!question.more || has(&ASKED.that_time, first));
+    // "Yes, and check with him": the owner is to decide.
+    meant && one && !has(&ASKED.with_owner, first) && agrees(&[first], at, &beside, only, lang) && kept(&later, at, lang)
 }
 
 fn kept(later: &[(&str, &str)], at: NaiveDateTime, lang: Option<Lang>) -> bool {
     !later.iter().any(|(ai, turn)| takes_back(&[turn], at, &[], lang) && !of_something_else(ai, turn, at))
 }
 
-/// The caller named `at` themselves and said in the same breath that it suits
-/// them: there is nothing to ask back.
-pub fn time_settled(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
+/// The caller asked for `at` themselves, in full, and said in the same breath that
+/// it suits them: there is nothing to ask back. "Tuesday at ten I'm free" asks for
+/// nothing.
+pub fn time_settled(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    let beside: Vec<NaiveDateTime> = from.into_iter().collect();
     let Some(i) = talk.iter().rposition(|l| l.caller && names_in_full(&l.text, at)) else {
         return false;
     };
     let turn = talk[i].text.as_str();
-    if WORDS.later.is_in(&fold_spaced(turn), &fold_compact(turn)) || speaks_of_another(turn, at) {
+    if puts_off(turn) || !names_exactly(turn, at, &beside) || !has(&ASKED.sets, turn) || speaks_of_moving(turn) != from.is_some() {
         return false;
     }
     let said = sentences(turn, at, lang);
@@ -1198,46 +1394,122 @@ pub fn time_settled(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> boo
         !s.asks && WORDS.suits.is_in(&spaced, &compact) && !WORDS.suits_if.is_in(&spaced, &compact)
     };
     let unsure = |s: &Sentence| (s.asks && names_in_full(s.text, at)) || s.clauses.iter().any(Clause::says_no);
-    said.iter().any(suits) && !said.iter().any(unsure) && kept(&after(talk, i), at, lang)
+    let one = from.is_none_or(|from| is_the_one(talk, i, from, theirs, Some(at)));
+    one && said.iter().any(suits) && !said.iter().any(unsure) && kept(&after(talk, i), at, lang)
 }
 
-/// They asked by themselves to have the appointment at `at` taken off, and have
-/// not taken that back since: "cancel all of it, please". A mere yes is none.
-pub fn calls_off(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
-    let asks_for_it = |turn: &str| agrees_off(turn, at, lang) == Some(true) && sentences(turn, at, lang).iter().any(|s| s.clauses.iter().any(Clause::cancels));
+/// They asked by themselves to have the appointment at `at` taken off, and have not
+/// taken that back since: "cancel it, please". A mere yes is none. `only`: there is
+/// no other they can mean; else they have to name it, or say all of them.
+pub fn calls_off(talk: &[Line], at: NaiveDateTime, only: bool, lang: Option<Lang>) -> bool {
+    let asks_for_it = |turn: &str| {
+        agrees_off(turn, at, lang) == Some(true)
+            && sentences(turn, at, lang).iter().any(|s| s.clauses.iter().any(Clause::cancels))
+            && (only || names_exactly(turn, at, &[]) || takes_all_off(turn))
+    };
     let Some(i) = talk.iter().rposition(|l| l.caller && asks_for_it(&l.text)) else {
         return false;
     };
     !after(talk, i).iter().any(|(ai, turn)| agrees_off(turn, at, lang) == Some(false) && !of_something_else(ai, turn, at))
 }
 
-/// They mean every appointment there is.
-pub fn says_all(turn: &str) -> bool {
-    static ALL: LazyLock<Lists> = LazyLock::new(|| Lists::of(&["all", "both", "todo", "todas", "todos", "tout", "tous", "alle", "alles", "beide", "tudo", "전부", "모두", "다"], &["全部", "都取消", "全て", "すべて"]));
-    ALL.is_in(&fold_spaced(turn), &fold_compact(turn))
+/// They ask to cancel every appointment there is: "all" goes with the cancelling
+/// itself. "Cancel it, that's all" is one.
+fn takes_all_off(turn: &str) -> bool {
+    static ALL: LazyLock<Lists> = LazyLock::new(|| {
+        Lists::of(
+            &["all", "both", "todo", "todas", "todos", "ambas", "ambos", "tout", "tous", "toutes", "les deux", "alle", "alles", "beide", "beiden", "tudo", "os dois", "as duas", "전부", "모두", "다", "둘 다", "tất cả", "cả hai", "semua", "semuanya", "keduanya", "كل", "كلها", "الاثنين معا"],
+            &["全部", "都取消", "兩個都", "兩筆都", "全て", "すべて", "両方", "ทั้งหมด", "ทั้งสอง"],
+        )
+    });
+    turn.split(['.', '!', '?', '。', '！', '？', '؟', '\n', ';', '；', ',', '，', '、', '،']).any(|part| {
+        let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(part), &fold_compact(part));
+        wants_cancel(part) && ALL.is_in(&spaced, &compact)
+    })
+}
+
+/// They want to keep what they have.
+const KEEPS: &[&str] = &[
+    "keep it", "keep the", "keep my", "leave it", "leave that", "as it is", "as planned", "don't cancel", "do not cancel", "no la cancele", "no cancele", "no lo cancele", "déjela", "déjala", "mantener", "n'annulez pas", "ne l'annulez pas", "gardez", "laissez", "nicht absagen", "behalten", "stehen lassen", "não cancele", "pode deixar",
+    "manter", "đừng hủy", "không hủy", "giữ nguyên", "để nguyên", "jangan batalkan", "jangan dibatalkan", "tetap", "لا تلغي", "ما تلغيش", "متلغيش", "خليه", "اتركه",
+];
+const KEEPS_GLUED: &[&str] = &[
+    "不要取消", "不取消", "別取消", "不用取消", "沒有要取消", "唔好取消", "保留", "維持", "照舊", "照常", "照原", "そのまま", "キャンセルしない", "キャンセルはしな", "キャンセルするんじゃな", "그대로", "취소하지", "취소안", "อย่ายกเลิก", "ไม่ยกเลิก", "เหมือนเดิม",
+];
+static WORDS_KEEP: LazyLock<Lists> = LazyLock::new(|| Lists::of(KEEPS, KEEPS_GLUED));
+
+/// The last words that may ask for something to be cancelled, or (`moves`) to be at
+/// another time, for the owner to see; none when they went on to keep what they have.
+/// "Does cancelling cost anything?" asks for nothing.
+pub fn may_want(talk: &[Line], moves: bool) -> Option<&str> {
+    for l in talk.iter().rev().filter(|l| l.caller) {
+        if has(&WORDS_KEEP, &l.text) {
+            return None;
+        }
+        let wants = if moves { crate::booking::asks_to_move(&l.text) } else { wants_cancel(&l.text) };
+        if wants && !(is_question(&l.text) && has(&ASKED.aside, &l.text)) {
+            return Some(&l.text);
+        }
+    }
+    None
+}
+
+/// Which of `theirs` the caller speaks of: the only one, or the one they named last,
+/// in full.
+pub fn meant(talk: &[Line], theirs: &[NaiveDateTime]) -> Option<NaiveDateTime> {
+    if let [one] = theirs {
+        return Some(*one);
+    }
+    talk.iter().rev().filter(|l| l.caller).find_map(|l| {
+        let mut named = theirs.iter().filter(|t| lines_of(&l.text).iter().any(|s| names_exactly(s, **t, &[])));
+        named.next().map(|t| named.next().is_none().then_some(*t))
+    })?
+}
+
+/// They have asked for another time in `talk`, or said that the one named was wrong.
+pub fn wants_other_time(talk: &[Line]) -> bool {
+    static CORRECTS: LazyLock<Lists> = LazyLock::new(|| {
+        Lists::of(
+            &["i meant", "i mean", "instead", "not that", "wrong", "sorry no", "perdón", "mejor", "me equivoqué", "plutôt", "je me suis trompé", "je me suis trompée", "lieber", "doch", "na verdade", "me enganei", "nhầm", "à không", "maksud saya", "salah", "bukan", "أقصد", "قصدي", "غلط"],
+            &["不對", "不是", "說錯", "講錯", "記錯", "搞錯", "換", "違い", "違う", "間違え", "やっぱり", "じゃなくて", "아니", "잘못", "말고", "ไม่ใช่", "ผิด"],
+        )
+    });
+    talk.iter().any(|l| speaks_of_moving(&l.text) || (l.caller && has(&CORRECTS, &l.text)))
 }
 
 /// Words that they will be late. Said of an appointment it stays at its time.
 const LATE: &[&str] = &[
     "late", "running behind", "llegar tarde", "llego tarde", "llegaré tarde", "con retraso", "me retraso", "me voy a retrasar", "en retard", "du retard", "verspäte", "verspäten", "verspätung", "später kommen", "komme später", "atrasado", "atrasada", "vou atrasar", "vou me atrasar",
+    "đến muộn", "đến trễ", "tới muộn", "tới trễ", "terlambat", "telat", "lambat", "أتأخر", "اتأخر", "هتأخر", "سأتأخر", "متأخر", "متأخرة",
 ];
-const LATE_GLUED: &[&str] = &["晚到", "會晚", "遲到", "晚一點到", "晚點到", "遅れそう", "遅れる", "遅れます", "遅刻", "늦을", "늦어", "늦게도착"];
+const LATE_GLUED: &[&str] = &["晚到", "會晚", "遲到", "晚一點到", "晚點到", "會慢", "慢點到", "慢一點到", "慢個", "遅れそう", "遅れる", "遅れます", "遅刻", "늦을", "늦어", "늦게도착", "ไปสาย", "มาสาย", "ถึงช้า"];
+/// When they get there, which is no time to move it to.
+const ARRIVES: &[&str] = &[
+    "get there", "be there", "make it by", "there by", "arrive", "arriving", "llego", "llegar", "llegaré", "arrive", "arriver", "arriverai", "serai là", "ankommen", "da sein", "komme um", "bin um", "chego", "chegar", "chegarei", "đến lúc", "tới lúc", "sampai", "tiba", "datang", "هوصل", "أوصل", "سأصل",
+];
+const ARRIVES_GLUED: &[&str] = &["會到", "才到", "到達", "抵達", "到得了", "着き", "着く", "到着", "도착", "갈게", "ถึง"];
 
 static WORDS_LATE: LazyLock<Lists> = LazyLock::new(|| Lists::of(LATE, LATE_GLUED));
+static WORDS_ARRIVE: LazyLock<Lists> = LazyLock::new(|| Lists::of(ARRIVES, ARRIVES_GLUED));
 
-/// All they said of `at`, a little after the appointment they have, is that they
-/// will be late: they neither named that time nor asked for another.
+/// They say that they will be late.
+pub fn says_late(turn: &str) -> bool {
+    has(&WORDS_LATE, turn)
+}
+
+/// The last they said of `at`, a little after the appointment they have, is that
+/// they will be late, not that they want it then: they asked for no other time, and
+/// one they named is when they get there.
 pub fn only_late(turns: &[&str], at: NaiveDateTime) -> bool {
-    let late = |t: &&str| WORDS_LATE.is_in(&fold_spaced(t), &fold_compact(t));
-    let exact = |t: &&str| {
-        let clock = format!("{}:{:02}", at.hour(), at.minute());
-        t.contains(&clock) || (at.minute() == 0 && names_in_full(t, at))
+    let asks_for_it = |turn: &str| {
+        turn.split_inclusive(['.', '!', '?', '。', '！', '？', '؟', '\n', ';', '；', ',', '，', '、', '،']).any(|part| {
+            let (spaced, _) = WORDS_LATE.cut(&fold_spaced(part), "");
+            let arrives = says_late(part) || has(&WORDS_ARRIVE, part) || fold_compact(part).ends_with('到');
+            speaks_of_moving(&spaced) || (!arrives && crate::booking::names_time(part, at))
+        })
     };
-    let moves = |t: &&str| {
-        let (spaced, _) = WORDS_LATE.cut(&fold_spaced(t), "");
-        crate::booking::speaks_of_moving(&spaced)
-    };
-    turns.iter().any(late) && !turns.iter().any(|t| exact(t) || moves(t))
+    let last = turns.iter().rev().find_map(|t| if asks_for_it(t) { Some(false) } else { says_late(t).then_some(true) });
+    last == Some(true)
 }
 
 /// `said`, all of the caller's words, ends with a goodbye: they were done, not

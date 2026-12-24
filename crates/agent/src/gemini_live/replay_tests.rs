@@ -216,7 +216,8 @@ impl Drop for RotateAfter {
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const SYS: &str = "REPLAY-SYS";
-const WAIT: Duration = Duration::from_secs(15);
+/// Long: the first replay of a process loads everything, on a machine that may be busy.
+const WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
 struct Got {
@@ -8026,15 +8027,27 @@ fn cancel_call(id: &str, yes: bool) -> Step {
     Step::Send(tool_call(id, crate::appointments::MANAGE, json!({ "action": "cancel", "date": &crate::appointments::calendar_calls::on(2, 10)[..10], "time": "10:00", "name": "Alex", "confirmed_by_caller": yes })))
 }
 
+/// The day of `start` as the AI says it.
+fn said_day(start: &str) -> String {
+    format!("the {}th", start[8..10].trim_start_matches('0'))
+}
+
+/// The AI asks whether to cancel the one two days off, in so many words.
+fn asks_to_cancel() -> Step {
+    let day = said_day(&crate::appointments::calendar_calls::on(2, 10));
+    Step::Send(out_text(&format!("Would you like to cancel the one on {day} at 10:00 a.m.?")))
+}
+
 /// Up to the caller's yes: they want it cancelled and are asked back.
 fn asked_to_cancel() -> Vec<Step> {
     let mut s = opened();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 1),
-        Step::Send(in_text("It's about my appointment.")),
+        Step::Send(in_text("I need to cancel my appointment.")),
         cancel_call("m1", false),
         Step::Await("toolResponse", 1),
         Step::Send(model_audio(400)),
+        asks_to_cancel(),
         Step::Send(turn_complete()),
         Step::Await("realtimeInput.activityEnd", 2),
         heard_yes(),
@@ -8102,6 +8115,8 @@ async fn replay_change_a_yes_before_the_first_call_cancels() {
         report("change_yes_before_the_call", &fake, &r, force);
         assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!called));
         book.finish_agreed().await;
+        assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!called), "not before the call is judged");
+        book.finish_changes(false).await;
         assert!(w.cal.lock().unwrap().events.is_empty(), "called={called}");
     }
 }
@@ -8152,7 +8167,7 @@ async fn replay_change_counts_a_yes_to_the_ais_own_question() {
             Step::Send(json!({ "serverContent": { "inputTranscription": { "text": "I'd like to cancel my appointment, it's Alex." } } })),
         ]);
         if asked {
-            s.extend([Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 2), heard_yes()]);
+            s.extend([Step::Send(model_audio(400)), asks_to_cancel(), Step::Send(turn_complete()), Step::Await("realtimeInput.activityEnd", 2), heard_yes()]);
         }
         s.extend([cancel_call("m1", true), Step::Await("toolResponse", 1), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
         let fake = Fake::start(vec![s]).await;
@@ -8186,6 +8201,7 @@ async fn replay_change_a_new_time_set_like_any_other_moves_it() {
             Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": new }))),
             Step::Await("toolResponse", 1),
             Step::Send(model_audio(400)),
+            Step::Send(out_text(&format!("So your appointment is on {} at 1:00 p.m., right?", said_day(&new)))),
             Step::Send(turn_complete()),
             Step::Await("realtimeInput.activityEnd", 2),
             heard_yes(),

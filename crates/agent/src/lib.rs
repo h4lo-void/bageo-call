@@ -10107,7 +10107,7 @@ fn ai_talk_tg_summary_now(
             && !stalled
             && !trusted
             && !judged
-            && (appointment.is_some() || wish.is_some())
+            && (appointment.is_some() || wish.is_some() || appointment_book.as_ref().is_some_and(|b| b.touches_earlier()))
             && !gemini_live::dialogue_own_matter(&live_full)
             && (summary::summary_says_sales(locale::notify_lang(), &body)
                 || (note_source != "model"
@@ -10117,7 +10117,7 @@ fn ai_talk_tg_summary_now(
         // What a call judged during the call had in the calendar is said too.
         let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, scam_call || ai_failed);
         // As the summary was told it stood.
-        let told_to_summary = appointment.clone();
+        let mut told_to_summary = appointment.clone();
         if late_sales {
             if let Some(a) = appointment.take() {
                 task_store.desk().stand_down(&a);
@@ -10130,6 +10130,23 @@ fn ai_talk_tg_summary_now(
                 );
                 sales_voided.extend(events.into_iter().filter(|e| !e.event_id.is_empty() && !failed.contains(e)));
                 void_failed.extend(failed);
+            }
+        }
+
+        // The call is judged: what the caller had agreed to for an appointment from
+        // before it and was gone is done now. Not for a sales / scam call: the owner
+        // learns what it asked for, and what was changed on it and can be undone.
+        if let Some(book) = appointment_book.as_ref().filter(|_| !(scam_call || ai_failed || ai_silent)) {
+            if book.finish_changes(says_sales).await {
+                let after = owner.settle_changes(book, &caller, &serial, sim.as_deref(), false).await;
+                (prior.todo, prior.note) = (after.todo, after.note);
+                if !late_sales {
+                    appointment = book.outcome();
+                    if let Some(a) = appointment.as_mut() {
+                        appointments::note_callback_language(a, &live_full, locale::current());
+                    }
+                    told_to_summary = appointment.clone();
+                }
             }
         }
 
@@ -10372,7 +10389,8 @@ fn ai_talk_tg_summary_now(
         for task in appointment_tasks {
             appointments::after_summary(&http, &owner, &task, &detail_url).await;
         }
-        if let Some(book) = &appointment_book {
+        // Nobody is texted by itself after a sales / scam call.
+        if let Some(book) = appointment_book.as_ref().filter(|_| !says_sales) {
             owner.text_changes(&http, book).await;
         }
         if let Some(task_id) = &callback_task {
