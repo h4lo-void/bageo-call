@@ -49,7 +49,7 @@ pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
 /// How long a reply to a price waits for a function call on its way before
 /// the model is asked for it: a call that comes first is there before the
 /// audio; one that came after it took 0.48 s and more (15 real calls).
-pub const PRICE_WAIT: Duration = Duration::from_millis(250);
+pub const PRICE_WAIT: Duration = Duration::from_millis(120);
 
 /// How often on one call the model is asked again; after that a reply to a
 /// price goes out when its wait is over.

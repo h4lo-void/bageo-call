@@ -3864,7 +3864,11 @@ pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
         let what = format!("What they offer that you would accept, in a few words, in {}: the person you call for reads it.", locale::notify_lang().name_en());
         decl["parameters"]["properties"]["action"]["description"] = json!(what);
         let when = decl["description"].as_str().unwrap_or_default().to_string();
-        decl["description"] = json!(format!("{when} Not again for an offer they are being asked about, nor for one they already said yes to."));
+        // Said before it, a word of the reply was heard as the yes (and is no
+        // longer heard at all: the reply starts over, later).
+        decl["description"] = json!(format!(
+            "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, nor for one they already said yes to."
+        ));
     }
     if explicit_blocking {
         decl["behavior"] = json!("BLOCKING");
