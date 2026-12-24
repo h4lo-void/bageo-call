@@ -727,10 +727,17 @@ class StandaloneUi(private val activity: Activity) {
     private fun adoptOldRingPreviewSecs() {
         try {
             val kv = NotifySettingsStore.kv(activity)
-            val secs = NotifySettingsStore.oldRingPreviewSecs(kv) ?: return
+            if (NotifySettingsStore.ringSecsAdopted(kv)) return
+            val stored = NotifySettingsStore.oldRingPreviewSecs(kv)
             val used = NotifyPolicy.settings(activity).ringPreviewOn
-            if (used && !EmbeddedAgent.patchSettings(activity, JSONObject().put("answer_ring_ms", secs * 1000).toString())) return
-            NotifySettingsStore.dropOldRingPreviewSecs(kv)
+            val plan = NotifySettingsStore.planRingAdopt(stored, used, already = false, patchOk = true)
+            if (plan.writeMs != null &&
+                !EmbeddedAgent.patchSettings(activity, JSONObject().put("answer_ring_ms", plan.writeMs).toString())
+            ) {
+                return
+            }
+            NotifySettingsStore.markRingSecsAdopted(kv)
+            if (stored != null) NotifySettingsStore.dropOldRingPreviewSecs(kv)
         } catch (e: Exception) {
             Log.w(TAG, "old ring preview time not taken over: ${e.message}")
         }
