@@ -287,6 +287,8 @@ where
     }
     let forced = ring.refused(usable[0], Instant::now());
     let mut last: Option<anyhow::Error> = None;
+    // A 429 already in hand. A later 401/403 must not become the error we return.
+    let mut quota_body: Option<String> = None;
     let mut skipped: Option<(String, Rest)> = None;
     let now = clock();
     let mut turns: Vec<(&str, usize)> = models.iter().flat_map(|m| usable.iter().map(move |&i| (m.as_ref(), i))).collect();
@@ -330,10 +332,14 @@ where
             Trouble::Other => return Err(e),
         };
         tracing::warn!("{what}: model={model} gemini key {} {why}", ring.label(i));
+        if quota_body.is_none() {
+            if let Some(body) = limit_body(&e) {
+                quota_body = Some(body);
+            }
+        }
         // A refused backup key must not hide a quota error already in hand, or
         // the summary is not tried again.
-        let keep_quota = matches!(&trouble, Trouble::Key)
-            && last.as_ref().is_some_and(|prev| matches!(trouble_of(prev, now), Trouble::Rest(r) if r.status == 429));
+        let keep_quota = matches!(&trouble, Trouble::Key) && quota_body.is_some();
         if !keep_quota {
             last = Some(e);
         }
@@ -347,10 +353,35 @@ where
             Trouble::Other => {}
         }
     }
-    Err(last.unwrap_or_else(|| match skipped {
+    let err = last.unwrap_or_else(|| match skipped {
         Some((model, rest)) => all_resting(&model, rest, clock()),
         None => anyhow::anyhow!("{what}: no model to ask"),
-    }))
+    });
+    // The last key was refused, but an earlier key had already hit a limit.
+    if let Some(body) = quota_body.filter(|_| is_key_error(&err)) {
+        return Err(crate::summary::Refused {
+            model: "summary".into(),
+            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            body,
+        }
+        .into());
+    }
+    Err(err)
+}
+
+/// The body of a 429, if this error is one.
+fn limit_body(err: &anyhow::Error) -> Option<String> {
+    if let Some(r) = err.downcast_ref::<crate::summary::Refused>() {
+        return (r.status.as_u16() == 429).then(|| r.body.clone());
+    }
+    if let Some(a) = err.downcast_ref::<Answered>() {
+        return (a.status == 429).then(|| a.body.clone());
+    }
+    None
+}
+
+fn is_key_error(err: &anyhow::Error) -> bool {
+    matches!(trouble_of(err, Utc::now()), Trouble::Key)
 }
 
 #[cfg(test)]
@@ -515,6 +546,18 @@ mod tests {
         let (r, asked) = ask(noon(), &k, &["a"], |i, _| (i == 0).then_some((400, "API key not valid. Please pass a valid API key."))).await;
         assert_eq!((r.unwrap().as_str(), asked), ("a", pairs(&[(0, "a"), (1, "a")])));
         assert!(KeyRing::new(&k).refused(0, Instant::now()), "the key rests whole");
+    }
+
+    #[tokio::test]
+    async fn a_refused_backup_key_does_not_hide_a_limit() {
+        let k = keys(2);
+        let (r, asked) = ask(noon(), &k, &["a"], |i, _| Some(if i == 0 { (429, "{}") } else { (401, "{}") })).await;
+        assert_eq!(asked, pairs(&[(0, "a"), (1, "a")]));
+        let err = r.expect_err("both keys failed");
+        assert!(
+            matches!(crate::summary::refusal_of_body(&err), Refusal::TooMany { .. }),
+            "the 401 hid the 429: {err:#}"
+        );
     }
 
     #[tokio::test]

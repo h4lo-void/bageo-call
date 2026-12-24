@@ -3875,10 +3875,14 @@ mod tests {
             script.push((429, MINUTE_LIMIT, 0));
             script.push((401, "{}", 0));
         }
-        let (url, _) = chat_stand_in(script).await;
+        let (url, asked) = chat_stand_in(script).await;
         test_gemini::set(&url, std::time::Duration::from_secs(5));
         let got = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
-        assert!(got.quota_back.is_some(), "a 401 on the backup key hid the 429: {got:?}");
+        assert!(
+            got.quota_back.is_some(),
+            "a 401 on the backup key hid the 429: asked {:?} {got:?}",
+            asked.lock().unwrap()
+        );
         assert!(got.retry_at.is_none(), "{got:?}");
     }
 
