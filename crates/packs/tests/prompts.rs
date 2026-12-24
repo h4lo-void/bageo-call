@@ -74,6 +74,8 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "shop_kick_assistant",
                 "shop_kick_in",
                 "shop_kick_name",
+                "shop_guard_swaps",
+                "shop_owner_names",
                 "live_persona_hold_off_default",
                 "live_persona_hold_off_line",
                 "live_persona_hold_off_stall",
@@ -153,6 +155,11 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "shop_kick_assistant",
                 "shop_kick_in",
                 "shop_kick_name",
+                "shop_guard_swaps",
+                "shop_owner_names",
+                "appointments_callback_who_shop_self",
+                "appointments_callback_who_shop_assistant",
+                "appointments_callback_ai_disclosure_shop",
                 "hold_off_line",
                 "hold_off_stall",
                 "short_text_hold",
@@ -428,7 +435,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 40);
+    assert_eq!(seen, 43);
 }
 
 // ---- the download ------------------------------------------------------------------------------

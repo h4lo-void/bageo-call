@@ -1206,7 +1206,8 @@ impl Drop for ActiveCall {
 }
 
 /// Folders of the spool that belong to no interrupted call: removed. Those of
-/// interrupted calls stay for [`CallStore::recover_recording`].
+/// interrupted calls stay for [`CallStore::recover_recording`], and what is left of
+/// the end of a call for [`CallStore::after_calls`].
 fn remove_unfinished_recordings(root: &Path, calls: &[CallRecord]) {
     let dir = root.join(SPOOL_DIR);
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -1216,7 +1217,11 @@ fn remove_unfinished_recordings(root: &Path, calls: &[CallRecord]) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let id = name.to_str().and_then(|n| n.rsplit_once('-')).map(|(id, _)| id);
-        if calls.iter().any(|c| Some(c.id.as_str()) == id && c.events.iter().any(|e| e == INTERRUPTED_EVENT)) {
+        let after = id.is_some_and(|id| entry.path() == after_dir(root, id));
+        if after && calls.iter().any(|c| Some(c.id.as_str()) == id) && read_after_call(&entry.path()).is_some() {
+            continue;
+        }
+        if !after && calls.iter().any(|c| Some(c.id.as_str()) == id && c.events.iter().any(|e| e == INTERRUPTED_EVENT)) {
             continue;
         }
         match fs::remove_dir_all(entry.path()) {
@@ -1269,9 +1274,17 @@ fn spool_dirs(root: &Path, id: &str) -> Vec<PathBuf> {
     };
     entries
         .flatten()
-        .filter(|e| e.file_name().to_str().and_then(|n| n.rsplit_once('-')).is_some_and(|(i, _)| i == id))
+        .filter(|e| e.file_name().to_str().and_then(|n| n.rsplit_once('-')).is_some_and(|(i, tail)| i == id && tail != AFTER_CALL_DIR))
         .map(|e| e.path())
         .collect()
+}
+
+fn after_dir(root: &Path, id: &str) -> PathBuf {
+    root.join(SPOOL_DIR).join(format!("{id}-{AFTER_CALL_DIR}"))
+}
+
+fn read_after_call(dir: &Path) -> Option<AfterCall> {
+    serde_json::from_slice(&fs::read(dir.join(AFTER_CALL_FILE)).ok()?).ok()
 }
 
 /// A call's spool folder.
@@ -2372,7 +2385,45 @@ pub struct CallStore {
     /// Calls going on now marked an errand's ([`ActiveCall::push_event`]):
     /// their index rows say so only once they end.
     errand_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// One change of an [`AfterCall`] at a time. The calls deleted while the end of
+    /// some call was being seen to: nothing more is written of theirs.
+    after_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Since when the ends of calls now being seen to are ([`WrapUp`]).
+    wrap_ups: Arc<std::sync::Mutex<Vec<(u64, Instant)>>>,
 }
+
+/// What a call that ended had agreed to, on disk from the hang-up until its
+/// appointments have their tasks and the owner was told: a start that finds one
+/// was stopped in between and sees to it. Not in a backup, and an older Bageo
+/// clears it away with the unfinished recordings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AfterCall {
+    pub appointment: crate::appointments::Appointment,
+    /// The call was read and its appointments stand: only the owner is still to be
+    /// told of those in `tasks`.
+    #[serde(default)]
+    pub read: bool,
+    /// Their tasks. None: not made yet. Not `read`: made because the program was
+    /// about to end.
+    #[serde(default)]
+    pub tasks: Option<Vec<String>>,
+}
+
+/// The end of a call is being seen to (summary, tasks, notices) as long as this
+/// is held ([`CallStore::wrapping_up`]).
+pub struct WrapUp {
+    no: u64,
+    all: Arc<std::sync::Mutex<Vec<(u64, Instant)>>>,
+}
+
+impl Drop for WrapUp {
+    fn drop(&mut self) {
+        self.all.lock().unwrap_or_else(|e| e.into_inner()).retain(|(no, _)| *no != self.no);
+    }
+}
+
+/// The end of a call that takes longer than this is stuck: nothing waits for it.
+const WRAP_UP_MAX: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 const LISTEN_CACHE_MAX: usize = 6;
 
@@ -2400,6 +2451,10 @@ pub const AI_TRACK_MAX_MS: u64 = 5 * 60 * 1000;
 const SPOOL_DIR: &str = ".recording";
 /// The words so far of a call in progress, in its spool folder.
 const TRANSCRIPT_FILE: &str = "transcript.txt";
+/// Folder of the spool of a call whose end is still to be seen to, `{id}-after`:
+/// its [`AfterCall`] and its words.
+const AFTER_CALL_DIR: &str = "after";
+const AFTER_CALL_FILE: &str = "after_call.json";
 /// The mark of a call the program stopped in the middle of.
 pub const INTERRUPTED_EVENT: &str = "interrupted";
 /// The owner was told of it, or is not to be (it was over a day old).
@@ -2452,7 +2507,127 @@ impl CallStore {
             listen_cache: std::sync::Mutex::new(Vec::new()),
             notes_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             errand_calls: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            after_calls: Arc::default(),
+            wrap_ups: Arc::default(),
         })
+    }
+
+    /// The end of a call is seen to from now on, until this is dropped.
+    pub fn wrap_up(&self) -> WrapUp {
+        static NO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let no = NO.fetch_add(1, Ordering::Relaxed);
+        self.wrap_ups.lock().unwrap_or_else(|e| e.into_inner()).push((no, Instant::now()));
+        WrapUp { no, all: self.wrap_ups.clone() }
+    }
+
+    /// The end of some call is still being seen to, and not for longer than
+    /// [`WRAP_UP_MAX`].
+    pub fn wrapping_up(&self) -> bool {
+        self.wrapping_up_at(Instant::now())
+    }
+
+    fn wrapping_up_at(&self, now: Instant) -> bool {
+        self.wrap_ups.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(_, since)| now.saturating_duration_since(*since) < WRAP_UP_MAX)
+    }
+
+    /// Change what is kept of the end of call `id` ([`AfterCall`]): `change` gets
+    /// what is there and gives what is to be; None: nothing more, it is cleared
+    /// away. `words`: the call's transcript, kept with it.
+    async fn change_after_call(&self, id: &str, words: Option<String>, change: impl FnOnce(Option<AfterCall>) -> Option<AfterCall> + Send + 'static) {
+        if !record_id_ok(id) {
+            return;
+        }
+        let (one, dir, file) = (self.after_calls.clone(), after_dir(&self.root, id), id.to_string());
+        let done = tokio::task::spawn_blocking(move || {
+            let deleted = one.lock().unwrap_or_else(|e| e.into_inner());
+            let was = read_after_call(&dir);
+            let kept = match change(was.clone()).filter(|_| !deleted.contains(&file)) {
+                Some(new) => {
+                    if let Some(words) = words {
+                        crate::private_file::create_dir_private(&dir)?;
+                        write_transcript(&dir, &words);
+                    }
+                    if was.as_ref() == Some(&new) {
+                        return Ok(());
+                    }
+                    let path = dir.join(AFTER_CALL_FILE);
+                    crate::private_file::write_atomic(&path, &path.with_extension("json.tmp"), &serde_json::to_vec(&new)?)
+                }
+                None => fs::remove_dir_all(&dir),
+            };
+            kept.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        })
+        .await;
+        match done {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!("what is left of the end of a call not kept id={id}: {e}"),
+            Err(e) => warn!("what is left of the end of a call not kept id={id}: {e}"),
+        }
+    }
+
+    /// Call `id` is over and its end is still to be seen to: `agreed` is what the
+    /// caller had said yes to. Tasks made of it already stay noted.
+    pub async fn keep_after_call(&self, id: &str, agreed: Option<crate::appointments::Appointment>, words: String) {
+        let Some(appointment) = agreed.and_then(|a| a.agreed_only()) else {
+            return self.after_call_done(id).await;
+        };
+        let change = |was: Option<AfterCall>| Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks) });
+        self.change_after_call(id, Some(words), change).await;
+    }
+
+    /// The program is about to end: call `id` has these tasks, and is still to be read.
+    pub async fn after_call_tasks(&self, id: &str, tasks: Vec<String>) {
+        // Nothing is there any more: its end was seen to meanwhile.
+        self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { tasks: Some(tasks), ..w } })).await;
+    }
+
+    /// Call `id` was read and has its tasks; the owner is still to be told of `tasks`.
+    pub async fn after_call_read(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>) {
+        let new = (!tasks.is_empty()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks) });
+        self.change_after_call(id, None, |_| new).await;
+    }
+
+    /// The records of `ids` are deleted: what is kept of their ends goes with them,
+    /// and is not written again by an end still being seen to.
+    async fn forget_after_calls(&self, ids: Vec<String>) {
+        let (one, wrap_ups, root) = (self.after_calls.clone(), self.wrap_ups.clone(), self.root.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut deleted = one.lock().unwrap_or_else(|e| e.into_inner());
+            // The ends of the calls deleted before are over.
+            if wrap_ups.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                deleted.clear();
+            } else {
+                deleted.extend(ids.iter().cloned());
+            }
+            for id in ids.iter().filter(|id| record_id_ok(id)) {
+                if let Err(e) = fs::remove_dir_all(after_dir(&root, id)) {
+                    if e.kind() != io::ErrorKind::NotFound {
+                        warn!("what is left of the end of a deleted call not removed id={id}: {e}");
+                    }
+                }
+            }
+        })
+        .await;
+    }
+
+    /// Nothing is left to do for call `id`.
+    pub async fn after_call_done(&self, id: &str) {
+        self.change_after_call(id, None, |_| None).await;
+    }
+
+    /// The calls whose end is not seen to yet, with the words of each.
+    pub async fn after_calls(&self) -> Vec<(CallRecord, AfterCall, String)> {
+        let idx = self.index.lock().await;
+        let ids = fs::read_dir(self.root.join(SPOOL_DIR)).into_iter().flatten().flatten().filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            name.rsplit_once('-').filter(|(_, tail)| *tail == AFTER_CALL_DIR).map(|(id, _)| id.to_string())
+        });
+        ids.filter_map(|id| {
+            let rec = idx.calls.iter().find(|c| c.id == id)?;
+            let dir = after_dir(&self.root, &id);
+            Some((rec.clone(), read_after_call(&dir)?, fs::read_to_string(dir.join(TRANSCRIPT_FILE)).unwrap_or_default()))
+        })
+        .collect()
     }
 
     /// Keep the words of every call going on in its spool folder, so a start
@@ -2722,6 +2897,9 @@ impl CallStore {
             }
         };
         self.write_index_snapshot(snap).await;
+        if changed {
+            self.forget_after_calls(expired.iter().map(|c| c.id.clone()).collect()).await;
+        }
 
         let expired_count = expired.len();
         let root = self.root.clone();
@@ -2971,6 +3149,12 @@ impl CallStore {
         let root = self.root.clone();
         let call_id = call.id.clone();
         let fallback_record = call.to_record(Some(ended_at.clone()), None, duration_ms);
+        // Before the seal, which may take a while: from the hang-up on, a stop does
+        // not lose what the caller agreed to.
+        if fallback_record.appointment.is_some() && !fallback_record.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
+            let words = crate::live_text::words(&call.serial, &call.started_at).unwrap_or_default();
+            self.keep_after_call(&call.id, fallback_record.appointment.clone(), words).await;
+        }
 
         // Seal the timeline (echo suppression, normalization, mix, peak limiting)
         // and write every track inside one blocking task so the device WS loop
@@ -3361,6 +3545,7 @@ impl CallStore {
             remove_record_artifacts(&root, &removed);
         })
         .await;
+        self.forget_after_calls(vec![id.to_string()]).await;
         info!(call_id = id, "call record deleted");
         Ok(true)
     }
@@ -3404,6 +3589,7 @@ impl CallStore {
             }
         })
         .await;
+        self.forget_after_calls(ids.iter().cloned().collect()).await;
         info!(deleted = count, "finished call records cleared");
         (count, ids)
     }

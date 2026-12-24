@@ -304,6 +304,76 @@ class NotifyPolicyTest {
         assertEquals("auto", s.liveTranslate)
     }
 
+    /** What [LiveCallHub] reads before the app has opened and adopted. */
+    private fun ringsMs(kv: NotifyKv, previewOn: Boolean, agentMs: Long, standalone: Boolean): Long {
+        val old = NotifySettingsStore.legacyRingSecs(kv, previewOn, standalone)
+        return if (!previewOn) agentMs else LiveFrames.previewRingMs(agentMs, old)
+    }
+
+    @Test
+    fun an_upgrade_with_the_preview_on_and_no_stored_seconds_still_rings_six_before_the_app_opens() {
+        val kv = MemoryNotifyKv()
+        kv.put("n.ring_preview.on", "true")
+        assertFalse(NotifySettingsStore.ringSecsAdopted(kv))
+        assertNull(NotifySettingsStore.oldRingPreviewSecs(kv))
+        assertEquals(6_000L, ringsMs(kv, previewOn = true, agentMs = 3_000L, standalone = true))
+    }
+
+    @Test
+    fun a_fresh_install_that_later_turns_the_preview_on_keeps_bageos_ring_time() {
+        val kv = MemoryNotifyKv()
+        val off = NotifySettingsStore.planRingAdopt(storedSecs = null, previewOn = false, already = false, patchOk = true)
+        assertNull(off.writeMs)
+        assertTrue(off.mark)
+        NotifySettingsStore.markRingSecsAdopted(kv)
+        kv.put("n.ring_preview.on", "true")
+        assertNull(NotifySettingsStore.legacyRingSecs(kv, previewOn = true, standalone = true))
+        assertEquals(3_000L, ringsMs(kv, previewOn = true, agentMs = 3_000L, standalone = true))
+    }
+
+    @Test
+    fun stored_old_seconds_are_adopted_as_before() {
+        val on = NotifySettingsStore.planRingAdopt(storedSecs = 8, previewOn = true, already = false, patchOk = true)
+        assertEquals(8_000 to true, on.writeMs to on.mark)
+        val off = NotifySettingsStore.planRingAdopt(storedSecs = 8, previewOn = false, already = false, patchOk = false)
+        assertEquals(null to true, off.writeMs to off.mark)
+        val kv = MemoryNotifyKv()
+        kv.put("n.ring_preview.secs", "8")
+        assertEquals(8, NotifySettingsStore.legacyRingSecs(kv, previewOn = true, standalone = true))
+    }
+
+    @Test
+    fun a_failed_settings_write_does_not_mark_the_adoption_done() {
+        val failed = NotifySettingsStore.planRingAdopt(storedSecs = null, previewOn = true, already = false, patchOk = false)
+        assertEquals(6_000 to false, failed.writeMs to failed.mark)
+        val stored = NotifySettingsStore.planRingAdopt(storedSecs = 5, previewOn = true, already = false, patchOk = false)
+        assertEquals(5_000 to false, stored.writeMs to stored.mark)
+        val kv = MemoryNotifyKv()
+        kv.put("n.ring_preview.on", "true")
+        assertEquals(6_000L, ringsMs(kv, previewOn = true, agentMs = 3_000L, standalone = true))
+    }
+
+    @Test
+    fun changing_the_seconds_after_adoption_is_not_put_back_to_six() {
+        val kv = MemoryNotifyKv()
+        NotifySettingsStore.markRingSecsAdopted(kv)
+        kv.put("n.ring_preview.on", "true")
+        val again = NotifySettingsStore.planRingAdopt(storedSecs = null, previewOn = true, already = true, patchOk = true)
+        assertEquals(null to true, again.writeMs to again.mark)
+        assertNull(NotifySettingsStore.legacyRingSecs(kv, previewOn = true, standalone = true))
+        assertEquals(3_000L, ringsMs(kv, previewOn = true, agentMs = 3_000L, standalone = true))
+    }
+
+    @Test
+    fun the_computer_linked_app_does_not_invent_six_seconds_from_a_missing_mark() {
+        val kv = MemoryNotifyKv()
+        kv.put("n.ring_preview.on", "true")
+        assertNull(NotifySettingsStore.legacyRingSecs(kv, previewOn = true, standalone = false))
+        assertEquals(3_000L, ringsMs(kv, previewOn = true, agentMs = 3_000L, standalone = false))
+        kv.put("n.ring_preview.secs", "7")
+        assertEquals(7, NotifySettingsStore.legacyRingSecs(kv, previewOn = true, standalone = false))
+    }
+
     @Test
     fun float_position_is_a_ratio() {
         val kv = MemoryNotifyKv()

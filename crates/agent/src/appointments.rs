@@ -1514,7 +1514,8 @@ pub struct Appointment {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unsure_event: String,
     /// Declined because it was called off: by `owner`, `caller` or `calendar`
-    /// (its event was deleted there). Empty: not cancelled.
+    /// (its event was deleted there), or as set by a sales / scam call (`sales`).
+    /// Empty: not cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cancelled: String,
     /// The [`Appointment::status`] it had before it was cancelled.
@@ -2269,6 +2270,20 @@ impl Desk {
 
     fn is_void(&self, tag: &str) -> bool {
         self.kept().void.iter().any(|t| t == tag)
+    }
+
+    /// The program was started anew before what `call` had agreed to got its tasks:
+    /// until it has them, those times are nobody else's.
+    pub fn keep_again(&self, call: &CallRecord, agreed: &Appointment) {
+        let (now, number) = (local_now(), self.number_of_call(call, agreed.sim_country.as_deref()));
+        for a in agreed.each().iter().filter(|a| !a.tag.is_empty() && !self.kept().tasks.contains(&a.tag)) {
+            let Some(span) = a.here_span() else { continue };
+            if a.status == BOOKED {
+                self.booked(&a.tag, number.clone(), span);
+            } else if let Some(until) = parse_local(&a.hold_until) {
+                self.hold(Hold { tag: a.tag.clone(), number: number.clone(), span, until }, now);
+            }
+        }
     }
 
     fn open_call(&self, tag: &str, book: &Arc<CallAppointments>) {
@@ -5980,7 +5995,7 @@ impl ApptSession {
             return String::new();
         }
         let active = self.active();
-        EN_APPOINTMENTS_ASK_RULE.fill(&[("owner", &crate::prompts::owner_label(active.lang, &active.owner))])
+        EN_APPOINTMENTS_ASK_RULE.fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang)))])
     }
 
     /// `call` with only what may be kept of what the caller said, which is noted
@@ -6092,7 +6107,7 @@ impl ApptSession {
         let region = self.book.sim_country().or_else(|| self.home.clone());
         let known = crate::contacts::lookup(&self.caller_id, region.as_deref()).is_some_and(|c| !c.name.trim().is_empty());
         let active = self.active();
-        let owner = crate::prompts::owner_label(active.lang, &active.owner);
+        let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
         let hidden = caller_has_no_digits(&self.caller_id) || self.caller_id.starts_with('-') || crate::is_unknown_or_hidden_caller(&self.caller_id);
         let mut b = self.book.book();
         let next: Vec<Value> = self
@@ -6601,7 +6616,7 @@ impl ApptSession {
     /// `text` with the owner, and how they will get back to the caller.
     fn with_owner(&self, text: &crate::prompt_book::Text) -> String {
         let active = self.active();
-        text.fill(&[("owner", &crate::prompts::owner_label(active.lang, &active.owner)), ("said", &check_back_said(&active, self.reply))])
+        text.fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang))), ("said", &check_back_said(&active, self.reply))])
     }
 
     /// The caller as times are counted by ([`booking::number_key`]).
@@ -8563,6 +8578,29 @@ fn left_event(a: &Appointment) -> Option<Earlier> {
     Earlier::written(a).filter(|e| on_phone(&e.event_id))
 }
 
+/// [`Appointment::cancelled`] of one a sales / scam call had set.
+const OFF_SALES: &str = "sales";
+
+/// Nobody has done anything with the appointment since its call: the owner has not
+/// answered on it, moved it or tried to, no other call changed it, and its caller was
+/// not texted or called about it.
+fn as_the_call_left_it(task: &TaskRecord, a: &Appointment) -> bool {
+    let status = if a.status == BOOKED { TaskStatus::Fulfilled } else { TaskStatus::Pending };
+    // A text that never left the phone told nobody (`sent_at`).
+    let of_the_program = |e: &String| e == "appointment_from_call" || e == "appointment_on_time_off" || e.starts_with("sms_");
+    matches!(a.status.as_str(), PENDING | BOOKED)
+        && task.status == status
+        && task.events.iter().all(of_the_program)
+        && !a.held_busy
+        && a.write_error.is_empty()
+        && !a.owner_changed
+        && a.call.is_empty()
+        && a.sent_at.is_empty()
+        && a.sms != "sent"
+        // The owner has chosen to tell nobody of what they changed.
+        && a.notice.as_ref().is_none_or(|n| n.way != Reply::None.as_str())
+}
+
 /// The caller's own words after what the program says of them; empty: none are known.
 fn quoted(words: &str) -> String {
     let words: String = words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(CALLER_NOTE_MAX / 2).collect();
@@ -9378,7 +9416,7 @@ fn window(
 /// call-back later, or — neither can reach this caller — only that it will get
 /// back to them. `me`: answering as the owner (else as their assistant).
 fn check_back_said(active: &locale::Active, reply: Reply) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let first = if active.assistant { EN_APPOINTMENTS_CHECK_BACK_FIRST_ASSISTANT.fill(&[("owner", &owner)]) } else { EN_APPOINTMENTS_CHECK_BACK_FIRST_SELF.get().to_string() };
     let how = match reply {
         Reply::Sms => EN_APPOINTMENTS_CHECK_BACK_HOW_SMS.get(),
@@ -9397,7 +9435,7 @@ pub fn prompt_block(
     now: NaiveDateTime,
     utc_offset: &str,
 ) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let language = locale::phrases(active.lang).name_en;
     // What the AI says for a time that is not settled on the call (the owner's
     // wording), by how the answer will reach the caller: a text, a call-back,
@@ -9453,14 +9491,14 @@ pub fn prompt_block(
 /// ([`prompt_note`]) go in as a note when times come up
 /// ([`time_talk`]): ~4,900 characters in every call slowed every reply.
 pub fn prompt_stub(reply: Reply, active: &locale::Active) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let said = check_back_said(active, reply);
     EN_APPOINTMENTS_PROMPT_STUB.fill(&[("owner", &owner), ("said", &said)])
 }
 
 /// [`prompt_stub`] of a call that looks at the calendar: `stub` with `rule`.
 fn stub_of(stub: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, active: &locale::Active) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let rule = rule.fill(&[("owner", &owner)]);
     stub.fill(&[("owner", &owner), ("rule", &rule)])
 }
@@ -9485,7 +9523,7 @@ pub fn prompt_note(reply: Reply, active: &locale::Active, now: NaiveDateTime, ut
 /// `body` filled in: [`prompt_note`], or the one of a call that looks at the
 /// calendar, which has `rule` in it.
 fn note_of(body: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, reply: Reply, active: &locale::Active, now: NaiveDateTime, utc_offset: &str) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let language = locale::phrases(active.lang).name_en;
     let said = check_back_said(active, reply);
     let example = read_back_example(active.lang, (now.date() + Span::days(1)).and_hms_opt(15, 30, 0).unwrap_or(now));
@@ -9646,9 +9684,14 @@ fn dialled_number(caller_id: &str, sim_country: Option<&str>) -> Option<(&'stati
 /// the caller's own words and is never sent back from the owner's number (it
 /// could carry a link or a chat ID). No owner name set: the greeting goes without it.
 pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> String {
+    greeted(lang, owner, &sms_body(lang, appt, word))
+}
+
+/// [`sms_text`] without the greeting.
+fn sms_body(lang: Lang, appt: &Appointment, word: Word) -> String {
     let p = locale::words(lang);
     let when = appt.start_text(lang);
-    let body = match word {
+    match word {
         Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
         Word::Declined => locale::fill(&p.ap_sms_no, &when),
         // They called it off themselves: no apology, only that it is done.
@@ -9657,13 +9700,41 @@ pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> Stri
         Word::Moved => locale::fill(&p.ap_sms_moved, &when),
         Word::Restored => locale::fill(&p.ap_sms_restored, &when),
         Word::Kept => locale::fill_in(lang, &p.ap_sms_kept, &[("new", when.as_str()), ("old", other_text(lang, appt).as_str())]),
-    };
-    greeted(lang, owner, &body)
+    }
 }
 
-/// The reminder text ([`crate::reminders`]): the time and the owner's name only.
+/// The reminder text ([`crate::reminders`]): the time and who is texting only.
+fn reminder_text(rt: &RuntimeSettings, appt: &Appointment) -> String {
+    let lang = callback_lang(appt);
+    signed(rt, lang, &remind_body(lang, appt))
+}
+
+fn remind_body(lang: Lang, appt: &Appointment) -> String {
+    locale::fill(&locale::words(lang).ap_sms_remind, &appt.start_text(lang))
+}
+
+/// [`reminder_text`] as the owner, for other modules' tests.
+#[cfg(test)]
 pub(crate) fn remind_text(lang: Lang, owner: &str, appt: &Appointment) -> String {
-    greeted(lang, owner, &locale::fill(&locale::words(lang).ap_sms_remind, &appt.start_text(lang)))
+    greeted(lang, owner, &remind_body(lang, appt))
+}
+
+/// `body` greeted as the owner, or in shop mode as the shop: never the owner's
+/// name then, whatever prompt answers the calls.
+fn signed(rt: &RuntimeSettings, lang: Lang, body: &str) -> String {
+    if !rt.shop_mode {
+        return greeted(lang, &rt.owner_name, body);
+    }
+    let p = locale::words(lang);
+    let shop = crate::prompts::shop_label(&rt.shop_name);
+    // A downloaded language without the line yet reads English's: no name then.
+    let untranslated = matches!(lang, Lang::Ext(_)) && p.ap_sms_hi_shop == locale::words(Lang::En).ap_sms_hi_shop;
+    let hi = if shop.is_empty() || untranslated {
+        p.ap_sms_hi.to_string()
+    } else {
+        locale::fill(&p.ap_sms_hi_shop, &shop)
+    };
+    cut_text(&format!("{hi}{body}"))
 }
 
 /// `body` after the greeting of a text to a caller.
@@ -9680,7 +9751,11 @@ fn greeted(lang: Lang, owner: &str, body: &str) -> String {
     } else {
         locale::fill(&p.ap_sms_hi_owner, owner)
     };
-    format!("{hi}{body}")
+    cut_text(&format!("{hi}{body}"))
+}
+
+fn cut_text(text: &str) -> String {
+    text
         .trim()
         .chars()
         .take(SMS_TEXT_MAX)
@@ -9903,7 +9978,8 @@ fn console_call_url(console: &str, call_id: &str) -> String {
 /// ([`callback_lang`]; a language the AI has no setting for: English), not the
 /// owner's.
 fn caller_text(rt: &RuntimeSettings, appt: &Appointment, word: Word) -> String {
-    sms_text(callback_lang(appt), &rt.owner_name, appt, word)
+    let lang = callback_lang(appt);
+    signed(rt, lang, &sms_body(lang, appt, word))
 }
 
 /// Send the caller the text for this decision ([`Appointment::word`]) through
@@ -11895,7 +11971,10 @@ impl Drop for ClearCallbackContacts {
 fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointment, word: Word, found: Option<&crate::contacts::Contact>) -> String {
     let lang_given = lang;
     let lang = lang.unwrap_or(Lang::En);
-    let owner = crate::prompts::owner_label(lang, &active.owner);
+    let owner = match &active.shop_self {
+        Some(shop) => crate::prompts::shop_caller(shop),
+        None => crate::prompts::owner_label(lang, &active.owner),
+    };
     let contact = callback_contact_paragraph(found);
     let language = match lang_given {
         // A language outside the nine is named by its own name. The core
@@ -11909,7 +11988,9 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     // the instructions: it goes in the data block below.
     let about = String::new();
     let contact = format!("{contact}{}", callback_caller_paragraph(appt));
-    let who = if active.assistant {
+    let who = if active.shop_self.is_some() {
+        crate::prompts::shop_callback_who(&owner, active.assistant)
+    } else if active.assistant {
         EN_APPOINTMENTS_CALLBACK_WHO_ASSISTANT.fill(&[("owner", &owner)])
     } else {
         EN_APPOINTMENTS_CALLBACK_WHO_SELF.fill(&[("owner", &owner)])
@@ -11928,7 +12009,7 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     let ai_disclosure = if active.assistant {
         EN_APPOINTMENTS_CALLBACK_PROMPT_IN.get()
     } else if active.owner_admits_ai {
-        std::borrow::Cow::Owned(format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)])))
+        std::borrow::Cow::Owned(format!("\n{}", crate::prompts::callback_ai_disclosure(&owner, active.shop_self.is_some())))
     } else {
         std::borrow::Cow::Borrowed("")
     };
@@ -12163,13 +12244,53 @@ fn booked_now(appt: &Appointment) -> bool {
 /// its own. Each gets [`after_summary`].
 /// None for a request beyond what its number may have ([`Desk::over_limit`]).
 pub async fn create_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Vec<TaskRecord> {
+    make_tasks(store, call, appt, false).await
+}
+
+/// [`create_tasks`] at the end of the call, which a stop may have cut off and a
+/// start taken up again: one that has its task gets no other.
+pub async fn tasks_at_end(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Vec<TaskRecord> {
+    make_tasks(store, call, appt, true).await
+}
+
+/// What the call `call_id` had agreed to (`appt`) as it stands now: as its task has
+/// it, without what the owner has turned down since. `made`: tasks were made of all
+/// of it, so one that has none was deleted.
+pub async fn as_tasked(store: &TaskStore, call_id: &str, appt: &Appointment, made: bool) -> Option<Appointment> {
+    let tasks = tasks_of_call(store, call_id).await;
+    let now = |a: Appointment| match tasks.iter().filter_map(|t| t.appointment.as_ref()).find(|t| t.same_as(&a)) {
+        Some(t) => (t.status != DECLINED).then(|| t.clone()),
+        None => (!made).then_some(a),
+    };
+    let mut stand = appt.each().into_iter().filter_map(now);
+    let mut first = stand.next()?;
+    first.more = stand.collect();
+    Some(first)
+}
+
+/// [`all_events`] of what has no task yet: [`Owner::call_off_sales`] sees to the others,
+/// which the owner may have answered on.
+pub async fn events_without_task(store: &TaskStore, call_id: &str, appt: &Appointment) -> Vec<Earlier> {
+    let tasks = tasks_of_call(store, call_id).await;
+    let has = |a: &Appointment| tasks.iter().filter_map(|t| t.appointment.as_ref()).any(|t| t.same_as(a));
+    appt.each().iter().filter(|a| !has(a)).flat_map(all_events).collect()
+}
+
+async fn tasks_of_call(store: &TaskStore, call_id: &str) -> Vec<TaskRecord> {
+    store.list(0).await.into_iter().filter(|t| t.call_id == call_id && t.appointment.is_some()).collect()
+}
+
+async fn make_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointment, again: bool) -> Vec<TaskRecord> {
     let desk = store.desk();
     // Two calls of one number that end together count each other's.
     let _turn = desk.turn.lock().await;
-    let all = appt.each();
+    let mut all = appt.each();
+    let mut had = if again { tasks_of_call(store, &call.id).await } else { Vec::new() };
+    had.retain(|t| t.appointment.as_ref().is_some_and(|a| all.iter().any(|one| one.same_as(a))));
+    all.retain(|one| !had.iter().filter_map(|t| t.appointment.as_ref()).any(|a| a.same_as(one)));
     let number = desk.number_of_call(call, appt.sim_country.as_deref());
     let over = desk.over_limit(number.as_deref(), &all, local_now());
-    let mut out = Vec::new();
+    let mut out = had;
     for (a, over) in all.iter().zip(over) {
         if over {
             info!("appointment without a task call_id={} start={}: the number has its {}", call.id, a.start, booking::MAX_PER_NUMBER);
@@ -13806,6 +13927,14 @@ impl<'a> Owner<'a> {
         let (Some(from), Some(start)) = (span_of(&appt), NaiveDateTime::parse_from_str(start.trim(), STAMP).ok()) else {
             return Ok(Err(Refusal::BadRequest));
         };
+        // A year typed wrong is not written into the calendar, and one far out
+        // would overflow the time arithmetic below.
+        if start.year() < 1970 {
+            return Ok(Err(Refusal::Past));
+        }
+        if now.checked_add_months(chrono::Months::new(60)).is_none_or(|last| start > last) {
+            return Ok(Err(Refusal::BadRequest));
+        }
         match appt.status.as_str() {
             DECLINED => return Ok(Err(Refusal::AlreadyDecided)),
             PENDING => return Ok(Err(Refusal::BadRequest)),
@@ -14454,6 +14583,90 @@ impl<'a> Owner<'a> {
         true
     }
 
+    /// The call `call_id` was a sales / scam call after all, which only its late
+    /// summary says: what it had set is called off as at the end of a call, its event
+    /// deleted, and its caller is told nothing. One that is over, or no longer as the
+    /// call left it ([`as_the_call_left_it`]), stays for the owner to decide. What the
+    /// owner reads of it, the same when this is run again.
+    pub async fn call_off_sales(&self, http: &Client, call_id: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for task in tasks_of_call(self.store, call_id).await {
+            let Ok((_claim, task, appt)) = self.take(&task.id).await else {
+                continue;
+            };
+            let off = if appt.status == DECLINED && appt.cancelled == OFF_SALES {
+                appt
+            } else {
+                let tag = desk_tag(&task, &appt);
+                let changing = |t: &TaskRecord| t.call_id != call_id && t.appointment.as_ref().is_some_and(|a| a.status == PENDING && a.replaces == tag);
+                if !as_the_call_left_it(&task, &appt) || appt.here_span().is_none_or(|s| s.start <= local_now()) || self.store.list(0).await.iter().any(changing) {
+                    info!("appointment of a sales call left to the owner task_id={}", task.id);
+                    continue;
+                }
+                let Some(task) = self.without_event(task, &appt).await else {
+                    continue;
+                };
+                // An event still on it stays, and the owner is told to delete it.
+                match self.call_off(&task, Reach::Off, OFF_SALES, Some(Reply::None), false).await {
+                    Ok(Ok(change)) => {
+                        follow_change(http, self.rt, &change);
+                        change.task.appointment.unwrap_or(appt)
+                    }
+                    Ok(Err(why)) => {
+                        info!("appointment of a sales call not called off task_id={}: {}", task.id, why.code());
+                        continue;
+                    }
+                    Err(e) => {
+                        warn!("appointment of a sales call not called off task_id={}: {e:#}", task.id);
+                        continue;
+                    }
+                }
+            };
+            out.push(locale::fill(&texts().ap_sales_voided, &off.when(locale::notify_lang())));
+            out.extend(left_event(&off).as_ref().map(void_failed_line));
+        }
+        out
+    }
+
+    /// For [`Self::call_off_sales`]: `task` once the event of `appt` is deleted, only
+    /// where the call had put it. None: the owner has moved or deleted it in the
+    /// calendar, or it is no longer one the phone can place, so the appointment is
+    /// theirs ([`Self::follow_calendar`] takes over what they did). With the phone gone,
+    /// or a calendar that gives no answer, the event is left alone and stays on `task`.
+    async fn without_event(&self, mut task: TaskRecord, appt: &Appointment) -> Option<TaskRecord> {
+        let Some(event) = left_event(appt).and_then(|e| event_ref(&e)) else {
+            return Some(task);
+        };
+        let Reach::Ready(port, _) = self.reach(&task, appt).await else {
+            return Some(task);
+        };
+        let gone = match where_is(port, &task.serial, &event).await {
+            // The phone looks once more before it deletes: moved meanwhile, it does not.
+            Some(EventState::Same) => match port.cancel(&task.serial, &event).await {
+                Ok(()) => true,
+                Err(CalendarError::Changed | CalendarError::Gone) => {
+                    info!("appointment of a sales call left to the owner task_id={}: its event was just changed", task.id);
+                    return None;
+                }
+                Err(e) => {
+                    warn!("appointment event of a sales call not deleted task_id={}: {}", task.id, e.code());
+                    e == CalendarError::Timeout && where_is(port, &task.serial, &event).await == Some(EventState::Deleted)
+                }
+            },
+            Some(EventState::Moved(_) | EventState::Deleted | EventState::Unknown) => {
+                info!("appointment of a sales call left to the owner task_id={}: its event was changed", task.id);
+                return None;
+            }
+            None => false,
+        };
+        if let Some(a) = task.appointment.as_mut().filter(|_| gone) {
+            a.event_id.clear();
+            a.event_tag.clear();
+            a.unsure_event.clear();
+        }
+        Some(task)
+    }
+
     /// [`CallAppointments::leave_all`] on the tasks of a call long over: the
     /// first of the new ones. Nothing changes once the owner has answered.
     #[allow(clippy::too_many_arguments)]
@@ -14893,8 +15106,7 @@ impl<'a> Owner<'a> {
         // Left like this only by a program that stopped mid-send ([`crate::reminders`]).
         self.store.set_reminder(task_id, start, "sending", None).await?;
         drop(claim);
-        let lang = callback_lang(&appt);
-        let text = remind_text(lang, &self.rt.owner_name, &appt);
+        let text = reminder_text(self.rt, &appt);
         // Tried again it is the same text; agreed anew at this time, another.
         let id = text_id(&task, &format!("r{}", text_key(&format!("{start} {} {text}", appt.agreed_at))));
         let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, &id, text).await;
@@ -16191,6 +16403,77 @@ mod tests {
         a.title.clear();
         a.caller_name.clear();
         assert!(!callback_prompt_in(&me, Some(Lang::En), &a, true, "").contains("caller_data"));
+    }
+
+    fn shop_settings(style: &str, shop: &str, own: &str) -> RuntimeSettings {
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt = own.into();
+        rt.gemini_assistant_prompt = own.into();
+        rt.owner_name = "王小明".into();
+        rt.answer_style = style.into();
+        rt.shop_mode = true;
+        rt.shop_name = shop.into();
+        rt
+    }
+
+    /// Shop mode: none of the seven texts and neither call-back carries the
+    /// owner's name, with a shop name or without.
+    #[test]
+    fn shop_no_name_in_texts_and_call_backs() {
+        let mut wrong = Vec::new();
+        for style in ["persona", "assistant"] {
+            for (shop, own) in [("Sunny Cafe", ""), ("", ""), ("Sunny Cafe", "My own words."), ("", "My own words.")] {
+                let rt = shop_settings(style, shop, own);
+                for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                    let lang = Lang::parse_any(code).unwrap();
+                    let mut a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+                    a.set_call_lang(lang);
+                    let mut said = vec![reminder_text(&rt, &a)];
+                    for word in [Word::Accepted, Word::Declined, Word::Cancelled, Word::Moved, Word::Kept, Word::Restored] {
+                        said.push(caller_text(&rt, &a, word));
+                        let call = callback_prompt_for(&rt.locale_active(), Some(lang), &a, word, "");
+                        if !call.contains("you are an AI") {
+                            wrong.push(format!("{style} {shop:?} {own:?} {code} does not say it is an AI: {call}"));
+                        }
+                        said.push(call);
+                    }
+                    for s in said {
+                        if s.contains("王小明") || s.contains("yourself,") {
+                            wrong.push(format!("{style} {shop:?} {code}: {s}"));
+                        }
+                    }
+                }
+                let text = caller_text(&rt, &appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing"), Word::Accepted);
+                assert_eq!(text.contains("Sunny Cafe"), !shop.is_empty(), "{text}");
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+
+    /// Shop mode off: the texts are the owner's, as before.
+    #[test]
+    fn shop_no_name_leaves_texts_alone_while_off() {
+        let mut rt = shop_settings("persona", "Sunny Cafe", "");
+        rt.shop_mode = false;
+        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        for word in [Word::Accepted, Word::Declined, Word::Cancelled, Word::Moved, Word::Kept, Word::Restored] {
+            assert_eq!(caller_text(&rt, &a, word), sms_text(callback_lang(&a), "王小明", &a, word));
+        }
+        assert!(reminder_text(&rt, &a).contains("王小明"));
+        assert!(callback_prompt_in(&rt.locale_active(), Some(Lang::En), &a, true, "").contains("王小明"));
+    }
+
+    /// Another greeting never sends a text that went already: it keeps no key.
+    #[test]
+    fn shop_no_name_greeting_never_resends_a_sent_text() {
+        let mut rt = shop_settings("persona", "Sunny Cafe", "");
+        rt.shop_mode = false;
+        let mut a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        a.number_text(&caller_text(&rt, &a, Word::Accepted));
+        a.texted("sent");
+        rt.shop_mode = true;
+        assert!(a.sms_key.is_empty() && text_key(&caller_text(&rt, &a, Word::Accepted)) != a.sms_key);
     }
 
     /// Calling back as the owner with `persona_stay_owner` off: asked
@@ -19547,6 +19830,9 @@ pub(crate) mod calendar_calls {
         pub(crate) says: HashMap<u32, String>,
         /// The zone of the events and its offset, as `status` tells them. None: it does not.
         pub(crate) zone: Option<(String, i32)>,
+        /// Right after the next `status` is answered the owner moves every event of ours
+        /// there (start, end); empty: deletes them.
+        pub(crate) meanwhile: Option<(String, String)>,
         made: u32,
     }
 
@@ -19568,10 +19854,30 @@ pub(crate) mod calendar_calls {
                     self.events.push((text("tag"), self.made, late(text("start")), late(text("end"))));
                     return Some(json!({ "ok": false, "error": "unverified", "event_id": format!("dev:{}", self.made) }));
                 }
+                // It has an event there that it cannot place.
+                Some(&"unknown") => {
+                    let items = req["items"].as_array().unwrap().iter().cloned().map(|mut i| {
+                        i["state"] = json!("unknown");
+                        i
+                    });
+                    return Some(json!({ "ok": true, "items": items.collect::<Vec<_>>() }));
+                }
                 Some(code) => return Some(json!({ "ok": false, "error": code })),
                 None => {}
             }
-            self.act(&op, req)
+            let answer = self.act(&op, req);
+            if let Some((start, end)) = self.meanwhile.take_if(|_| op == "status") {
+                self.owner_moves(&start, &end);
+            }
+            answer
+        }
+
+        /// The owner moves every event of ours there in the calendar; empty: deletes them.
+        pub(crate) fn owner_moves(&mut self, start: &str, end: &str) {
+            if start.is_empty() {
+                self.events.clear();
+            }
+            self.events.iter_mut().for_each(|e| (e.2, e.3) = (start.to_string(), end.to_string()));
         }
 
         /// The op carried out, whatever [`Self::fail`] says of its answer.
@@ -19627,9 +19933,14 @@ pub(crate) mod calendar_calls {
                     None => error("gone"),
                 },
                 "cancel" => {
-                    let before = self.events.len();
-                    self.events.retain(|e| !(e.0 == text("tag") && id(e.1) == text("event_id") && e.2 == text("start")));
-                    if self.events.len() == before { error("gone") } else { Some(json!({ "ok": true })) }
+                    let Some(at) = self.events.iter().position(|e| e.0 == text("tag") && id(e.1) == text("event_id")) else {
+                        return error("gone");
+                    };
+                    if self.events[at].2 != text("start") {
+                        return error("changed");
+                    }
+                    self.events.remove(at);
+                    Some(json!({ "ok": true }))
                 }
                 "status" => {
                     let items = req["items"].as_array().unwrap().iter().map(|i| {
@@ -21234,6 +21545,22 @@ pub(crate) mod calendar_calls {
         let span = span_of(t.appointment.as_ref().unwrap()).unwrap();
         w.store.desk().hold(Hold { tag: "another".into(), number: None, span, until: span.start }, local_now());
         assert_eq!(o.decide(&t.id, true, None, Some(false)).await.unwrap().2, Decision::Refused(Refusal::Conflict));
+    }
+
+    /// A new time in a year far out is refused, not a crash of the time arithmetic.
+    #[tokio::test]
+    async fn a_new_time_in_an_extreme_year_is_a_bad_request() {
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("hold").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        let booked = w.after("direct", &on(3, 10)).await;
+        let six_years = (chrono::Local::now().naive_local() + Span::days(6 * 366)).format(STAMP).to_string();
+        for start in ["+262142-12-31T23:59", "+10000-01-01T00:00", "2206-01-01T10:00", &six_years] {
+            assert_eq!(why(o.move_to(&booked.id, start, None, true).await), "bad_request", "{start}");
+        }
+        for start in ["-262143-01-01T00:00", "1969-12-31T23:59", "2001-01-01T10:00"] {
+            assert_eq!(why(o.move_to(&booked.id, start, None, true).await), "past", "{start}");
+        }
     }
 
     #[tokio::test]

@@ -622,13 +622,18 @@ pub async fn voicemail_callback_dialing(control: &ControlRegistry, serial: &str,
 /// why, listens, agrees to nothing.
 fn voicemail_callback_script(active: &locale::Active, lang: Option<Lang>, task: &TaskRecord) -> String {
     let prompt_lang = lang.unwrap_or(Lang::En);
-    let owner = crate::prompts::owner_label(prompt_lang, &active.owner);
+    let owner = match &active.shop_self {
+        Some(shop) => crate::prompts::shop_caller(shop),
+        None => crate::prompts::owner_label(prompt_lang, &active.owner),
+    };
     let language = match lang {
         Some(l) if !l.is_core() => crate::urgency::language_name(l),
         Some(l) => locale::phrases(l).name_en,
         None => "the language they answer in",
     };
-    let who = if active.assistant {
+    let who = if active.shop_self.is_some() {
+        crate::prompts::shop_callback_who(&owner, active.assistant)
+    } else if active.assistant {
         format!("{owner}'s assistant")
     } else {
         format!("{owner} — you speak as {owner} yourself")
@@ -647,7 +652,7 @@ fn voicemail_callback_script(active: &locale::Active, lang: Option<Lang>, task: 
     let ai_disclosure = if active.assistant {
         "\nIf they ask whether you are an AI or a real person, say that you are an AI assistant.".to_string()
     } else if active.owner_admits_ai {
-        format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)]))
+        format!("\n{}", crate::prompts::callback_ai_disclosure(&owner, active.shop_self.is_some()))
     } else {
         String::new()
     };
@@ -690,6 +695,33 @@ mod tests {
         assert!(done.fulfill_error.is_none(), "{:?}", done.fulfill_error);
         assert!(!done.events.iter().any(|e| e.contains("email")), "{:?}", done.events);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A shop's voicemail call-back never carries the owner's name.
+    #[test]
+    fn shop_no_name_in_the_voicemail_call_back() {
+        let task = phone_task("Do you open on Saturday?");
+        for style in ["persona", "assistant"] {
+            for shop in ["Sunny Cafe", ""] {
+                for (stay, own) in [(true, ""), (false, ""), (true, "My own words.")] {
+                    let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+                    rt.gemini_persona_mode = true;
+                    rt.gemini_persona_prompt = own.into();
+                    rt.gemini_assistant_prompt = own.into();
+                    rt.answer_style = style.into();
+                    rt.persona_stay_owner = stay;
+                    rt.owner_name = "王小明".into();
+                    rt.shop_mode = true;
+                    rt.shop_name = shop.into();
+                    for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                        let script = voicemail_callback_script(&rt.locale_active(), crate::locale::Lang::parse_any(code), &task);
+                        assert!(!script.contains("王小明") && !script.contains("yourself,") && script.contains("AI"), "{style} {shop:?} {code}: {script}");
+                        assert_eq!(script.contains("Sunny Cafe"), !shop.is_empty(), "{script}");
+                        assert!(script.contains("give out no personal details, codes or other information"), "{script}");
+                    }
+                }
+            }
+        }
     }
 
     /// A call-back to a number of another country, or to a premium-rate one,

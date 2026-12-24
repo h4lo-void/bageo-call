@@ -55,6 +55,13 @@ object NotifySettingsStore {
     private const val KEY_MIGRATED = "n.migrated"
     private const val LABEL_PREFIX = "n.label."
     private const val KEY_OLD_RING_SECS = "n.ring_preview.secs"
+    private const val KEY_RING_ADOPTED = "n.ring_preview.adopted"
+
+    /**
+     * 2.7.6 rang this long when the preview was on and nobody had picked a time.
+     * Only an upgrade that has not adopted yet still uses it.
+     */
+    const val RING_PREVIEW_SECS_LEGACY = 6
 
     private val STYLES = setOf("full", "float", "banner", "tray")
     private val LOCKS = setOf("system", "full", "hidden")
@@ -107,6 +114,42 @@ object NotifySettingsStore {
         kv.get(KEY_OLD_RING_SECS)?.trim()?.toIntOrNull()?.let { LiveFrames.clampRingPreviewSecs(it) }
 
     fun dropOldRingPreviewSecs(kv: NotifyKv) = kv.remove(KEY_OLD_RING_SECS)
+
+    /** The old preview time has already become Bageo's, once. */
+    fun ringSecsAdopted(kv: NotifyKv): Boolean = kv.get(KEY_RING_ADOPTED) != null
+
+    fun markRingSecsAdopted(kv: NotifyKv) {
+        kv.put(KEY_RING_ADOPTED, "1")
+    }
+
+    /**
+     * Seconds an older build would have rung, until they are Bageo's. Null: use
+     * `answer_ring_ms`.
+     *
+     * [standalone] is false for the computer-linked app. It shares this file and
+     * never adopts, so a missing mark must not become [RING_PREVIEW_SECS_LEGACY].
+     */
+    fun legacyRingSecs(kv: NotifyKv, previewOn: Boolean, standalone: Boolean): Int? {
+        oldRingPreviewSecs(kv)?.let { return it }
+        if (!standalone || ringSecsAdopted(kv) || !previewOn) return null
+        return RING_PREVIEW_SECS_LEGACY
+    }
+
+    /**
+     * What adopting the old ring time writes into `answer_ring_ms`, and whether
+     * the mark may be stored. [patchOk] is that write; ignored when nothing is written.
+     */
+    data class RingAdopt(val writeMs: Int?, val mark: Boolean)
+
+    fun planRingAdopt(storedSecs: Int?, previewOn: Boolean, already: Boolean, patchOk: Boolean): RingAdopt {
+        if (already) return RingAdopt(null, true)
+        val secs = storedSecs ?: if (previewOn) RING_PREVIEW_SECS_LEGACY else null
+        if (previewOn && secs != null) {
+            if (!patchOk) return RingAdopt(secs * 1000, false)
+            return RingAdopt(secs * 1000, true)
+        }
+        return RingAdopt(null, true)
+    }
 
     /**
      * One write from the settings page. `group` is an event key (`summary`) or `all`, `live`,

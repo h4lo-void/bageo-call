@@ -253,7 +253,9 @@ object LiveCallHub {
         if (replayPreview) return { LiveFrames.RING_PREVIEW_SECS_REPLAY * 1000L }
         val old = try {
             if (!NotifyPolicy.settings(ctx).ringPreviewOn) return null
-            NotifySettingsStore.oldRingPreviewSecs(NotifySettingsStore.kv(ctx))
+            // Read here, not only when the app opens: a call can arrive first.
+            // The computer-linked app never adopts, so a missing mark is not 6 seconds.
+            NotifySettingsStore.legacyRingSecs(NotifySettingsStore.kv(ctx), previewOn = true, standalone = BuildConfig.STANDALONE)
         } catch (_: Exception) {
             return null
         }

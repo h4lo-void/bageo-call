@@ -128,6 +128,7 @@
     "ap_sms_code": "código de error {}",
     "ap_sms_hi_owner": "Hola, soy {}. ",
     "ap_sms_hi": "Hola. ",
+    "ap_sms_hi_shop": "Hola, le escribimos de {}. ",
     "ap_sms_ok": "El {} me va bien. ¡Nos vemos!",
     "ap_sms_no": "Lo siento, el {} al final no me viene bien. ¿Podemos buscar otro momento?",
     "ap_sms_busy": "ese mismo SMS ya se está enviando",
