@@ -10545,6 +10545,8 @@ mod closing_for_update_tests {
 mod late_summary_notice_tests {
     use super::*;
 
+    mod after_call;
+
     #[test]
     fn a_late_summary_keeps_the_judged_kind_and_the_callback_headline() {
         let number = "+15555550100";
@@ -11359,6 +11361,26 @@ impl SummaryRedo {
         Some(if p.stand_in.contains(&appointments::unnamed_line()) { appointments::unnamed_note(&note) } else { note })
     }
 
+    /// The late summary (`text`) calls it a sales / scam call, by the rules the end of
+    /// a call goes by: what the call had set is called off
+    /// ([`appointments::Owner::call_off_sales`]). The lines for the owner.
+    async fn call_off_late_sales(&self, p: &summary_retry::Pending, text: &str) -> Vec<String> {
+        let state = &self.state;
+        if p.scam || p.callback || p.trusted || !summary::summary_says_sales(locale::notify_lang(), text) {
+            return Vec::new();
+        }
+        let Some(call) = state.calls.get(&p.call_id).await.filter(|c| !c.events.iter().any(|e| e == SCAM_DEFENCE_OFF)) else {
+            return Vec::new();
+        };
+        // Trusted by now, or about the owner's own matter.
+        if caller_is_trusted(&p.caller, p.contact_region()) || gemini_live::dialogue_own_matter(&summary::stored_labels(&p.input)) {
+            return Vec::new();
+        }
+        let rt = state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+        owner.call_off_sales(&state.http, &call.id).await
+    }
+
     /// [`appointments::Owner::taken_off_since`], and what the late summary had
     /// cancelled ([`appointments::Owner::cancelled_since`]).
     async fn taken_off(&self, p: &summary_retry::Pending) -> Option<String> {
@@ -11396,14 +11418,16 @@ impl summary_retry::Redo for SummaryRedo {
         let (text, wish) = summary::split_wish(text);
         let text = text.as_str();
         let task = settle_late_wish(state, p, text, &wish.unwrap_or_default()).await;
+        let called_off = self.call_off_late_sales(p, text).await;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut written = String::new();
-        let (prior, gone) = (self.prior_note(p).await, self.taken_off(p).await);
+        let (prior, gone) = (self.prior_note(p).await.filter(|_| called_off.is_empty()), self.taken_off(p).await);
         let saved = state
             .calls
             .update_notes(&p.call_id, |n| {
                 let old = std::mem::take(&mut n.summary);
-                let text = &retried_summary(p, text, n.appointment.as_ref(), prior.as_deref(), gone.as_deref(), true);
+                let text = retried_summary(p, text, n.appointment.as_ref(), prior.as_deref(), gone.as_deref(), true);
+                let text = &std::iter::once(text).chain(called_off).collect::<Vec<_>>().join("\n");
                 n.summary = if !p.stand_in.is_empty() && old.contains(&p.stand_in) { old.replacen(&p.stand_in, text, 1) } else { text.to_string() };
                 n.source = "model".to_string();
                 n.summary_retry_at = None;

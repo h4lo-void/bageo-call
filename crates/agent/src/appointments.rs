@@ -1514,7 +1514,8 @@ pub struct Appointment {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unsure_event: String,
     /// Declined because it was called off: by `owner`, `caller` or `calendar`
-    /// (its event was deleted there). Empty: not cancelled.
+    /// (its event was deleted there), or as set by a sales / scam call (`sales`).
+    /// Empty: not cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cancelled: String,
     /// The [`Appointment::status`] it had before it was cancelled.
@@ -8563,6 +8564,27 @@ fn left_event(a: &Appointment) -> Option<Earlier> {
     Earlier::written(a).filter(|e| on_phone(&e.event_id))
 }
 
+/// [`Appointment::cancelled`] of one a sales / scam call had set.
+const OFF_SALES: &str = "sales";
+
+/// Nobody has done anything with the appointment since its call: the owner has not
+/// answered on it, moved it or tried to, no other call changed it, and its caller was
+/// not texted or called about it.
+fn as_the_call_left_it(task: &TaskRecord, a: &Appointment) -> bool {
+    let status = if a.status == BOOKED { TaskStatus::Fulfilled } else { TaskStatus::Pending };
+    // A text that never left the phone told nobody (`sent_at`).
+    let of_the_program = |e: &String| e == "appointment_from_call" || e == "appointment_on_time_off" || e.starts_with("sms_");
+    matches!(a.status.as_str(), PENDING | BOOKED)
+        && task.status == status
+        && task.events.iter().all(of_the_program)
+        && !a.held_busy
+        && a.write_error.is_empty()
+        && !a.owner_changed
+        && a.call.is_empty()
+        && a.sent_at.is_empty()
+        && a.sms != "sent"
+}
+
 /// The caller's own words after what the program says of them; empty: none are known.
 fn quoted(words: &str) -> String {
     let words: String = words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(CALLER_NOTE_MAX / 2).collect();
@@ -12182,6 +12204,10 @@ pub async fn create_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointme
     out
 }
 
+async fn tasks_of_call(store: &TaskStore, call_id: &str) -> Vec<TaskRecord> {
+    store.list(0).await.into_iter().filter(|t| t.call_id == call_id && t.appointment.is_some()).collect()
+}
+
 async fn create_one(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Option<TaskRecord> {
     let lang = locale::notify_lang();
     let task = TaskRecord {
@@ -14452,6 +14478,52 @@ impl<'a> Owner<'a> {
             Err(e) => warn!("appointment nobody confirmed not let go task_id={task_id}: {e:#}"),
         }
         true
+    }
+
+    /// The call `call_id` was a sales / scam call after all, which only its late
+    /// summary says: what it had set is called off as at the end of a call, its event
+    /// deleted, and its caller is told nothing. One that is over, or no longer as the
+    /// call left it ([`as_the_call_left_it`]), stays for the owner to decide. What the
+    /// owner reads of it, the same when this is run again.
+    pub async fn call_off_sales(&self, http: &Client, call_id: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for task in tasks_of_call(self.store, call_id).await {
+            let Ok((_claim, task, appt)) = self.take(&task.id).await else {
+                continue;
+            };
+            let off = if appt.status == DECLINED && appt.cancelled == OFF_SALES {
+                appt
+            } else {
+                let tag = desk_tag(&task, &appt);
+                let changing = |t: &TaskRecord| t.call_id != call_id && t.appointment.as_ref().is_some_and(|a| a.status == PENDING && a.replaces == tag);
+                if !as_the_call_left_it(&task, &appt) || appt.here_span().is_none_or(|s| s.start <= local_now()) || self.store.list(0).await.iter().any(changing) {
+                    info!("appointment of a sales call left to the owner task_id={}", task.id);
+                    continue;
+                }
+                // With the phone gone its event stays, and the owner is told to delete it.
+                let reach = match self.reach(&task, &appt).await {
+                    Reach::Offline => Reach::Off,
+                    reach => reach,
+                };
+                match self.call_off(&task, reach, OFF_SALES, Some(Reply::None), false).await {
+                    Ok(Ok(change)) => {
+                        follow_change(http, self.rt, &change);
+                        change.task.appointment.unwrap_or(appt)
+                    }
+                    Ok(Err(why)) => {
+                        info!("appointment of a sales call not called off task_id={}: {}", task.id, why.code());
+                        continue;
+                    }
+                    Err(e) => {
+                        warn!("appointment of a sales call not called off task_id={}: {e:#}", task.id);
+                        continue;
+                    }
+                }
+            };
+            out.push(locale::fill(&texts().ap_sales_voided, &off.when(locale::notify_lang())));
+            out.extend(left_event(&off).as_ref().map(void_failed_line));
+        }
+        out
     }
 
     /// [`CallAppointments::leave_all`] on the tasks of a call long over: the
