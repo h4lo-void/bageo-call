@@ -3056,8 +3056,10 @@ impl CallHooks {
     /// Whether it reached the owner: [`AskTicket::reached_owner`].
     pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
         // A model wrote these: an amount whose digits make no number is the
-        // price they last named.
-        let said = self.store.callee_tail(&self.errand_id, PRICE_LINES);
+        // price they last named, unless a deposit or a charge is asked about.
+        let texts = args.get("options").and_then(Value::as_array).into_iter().flatten().chain(args.get("question"));
+        let charge = texts.filter_map(Value::as_str).any(universal::names_charge);
+        let said = if charge { String::new() } else { self.store.callee_tail(&self.errand_id, PRICE_LINES) };
         let (question, question_unclear) = universal::mended(args.get("question").and_then(Value::as_str).unwrap_or(""), &said);
         // Payment terms are asked with their words whole (plan §14.0 question 2).
         let question = one_line(&question, QUESTION_MAX_CHARS);
@@ -3369,6 +3371,10 @@ impl CallHooks {
                 if ask.currency.is_empty() && ask.total_minor.is_some() {
                     ask.currency = local.clone();
                 }
+                let q = universal::owner_question(b, ask, &p, locale::notify_lang());
+                if !universal::card_shows_terms(&q, &p) {
+                    verdict = universal::ProposalVerdict::TooLong;
+                }
             }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
                 b.record_proposal(&p);
@@ -3379,7 +3385,9 @@ impl CallHooks {
                 b.commit_guard.revision = b.revision;
                 b.commit_guard.attempt = attempt;
             }
-            *last = Some(p.clone());
+            if verdict != universal::ProposalVerdict::TooLong {
+                *last = Some(p.clone());
+            }
             out = Some((verdict, p));
         });
         if out.is_some() {
