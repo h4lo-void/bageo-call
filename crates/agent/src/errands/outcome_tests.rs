@@ -564,6 +564,7 @@ fn result_text_a_message_they_agreed_to_waits_for_no_yes() {
     }
     let reply = |beyond: Value, confirmed: Value, quotes: Value| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "餐廳同意保留到 7 點半，但需要你確認是否同意這個保留時間。",
         "details": "等待你的確認。", "confirmed": confirmed, "accepted": false, "quotes": quotes, "beyond": beyond, "unanswered": ["是否同意保留到 7 點半"],
+        "requests": [{"what": "保留位子", "answer": "yes", "said": "保留到 7 點半", "line": confirmed["line"], "quote": confirmed["quote"]}],
         "commitments": [{"line": 4, "quote": "我會再將保留時間轉達給王先生", "text": "會將保留時間轉達給王先生", "kind": "promise", "action": "", "owner_yes": ""}]});
     let kept = json!({"line": 3, "quote": "我們會幫王先生把位子保留到7點半喔"});
     b.only_asks = true;
@@ -588,6 +589,48 @@ fn result_text_a_message_they_agreed_to_waits_for_no_yes() {
         let r = read_result(&b, "zh-TW", &[], call, reply);
         assert_eq!(r.outcome, "need_owner", "{only_asks}: {r:?}");
     }
+}
+
+/// N1: two things were asked and they agreed to one: not done. Each has to have
+/// a yes in the other side's own words, and nothing they asked may be left.
+#[test]
+fn consent_a_message_is_done_only_when_all_of_it_was_agreed() {
+    let task = "跟他們說我明天會晚 20 分鐘到，請他們保留位子，再請他們準備一張兒童椅。";
+    let call = "接聽：王先生明天會晚20分鐘到，請幫忙保留位子，另外要一張兒童椅。\n對方：好的，晚20分鐘沒關係，位子幫您保留到7點半。\n接聽：那兒童椅呢？\n對方：兒童椅我要再問問看。你們總共幾位？";
+    let mut b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), only_asks: true, ..Default::default() };
+    b.commit_guard.state = universal::CommitState::PendingCheck;
+    let late = json!({"what": "告知會晚 20 分鐘到", "answer": "yes", "said": "晚 20 分鐘沒關係", "line": 2, "quote": "晚20分鐘沒關係"});
+    let seat = json!({"what": "保留位子", "answer": "yes", "said": "保留到 7 點半", "line": 2, "quote": "位子幫您保留到7點半"});
+    let chair = |answer: &str, line: usize, quote: &str| json!({"what": "準備兒童椅", "answer": answer, "said": "", "line": line, "quote": quote});
+    let read = |requests: Value, unanswered: Value| {
+        read_result(&b, "zh-TW", &[], call, json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "等你確認。", "details": "", "confirmed": {"line": 2, "quote": "位子幫您保留到7點半"}, "accepted": false,
+            "quotes": [], "beyond": "", "requests": requests, "unanswered": unanswered})).outcome
+    };
+    for (i, (requests, unanswered)) in [
+        (json!([late, seat, chair("open", 4, "兒童椅我要再問問看")]), json!([])),
+        (json!([late, seat, chair("no", 4, "兒童椅我要再問問看")]), json!([])),
+        (json!([late, seat, {"what": "準備兒童椅"}]), json!([])),
+        // A yes that is the AI's own words, or none of theirs.
+        (json!([late, seat, chair("yes", 1, "另外要一張兒童椅")]), json!([])),
+        (json!([late, seat, chair("yes", 4, "兒童椅沒問題")]), json!([])),
+        // They asked something nobody answered.
+        (json!([late, seat]), json!(["總共幾位"])),
+        (json!([late, seat]), json!(["是否同意保留到 7 點半", "總共幾位"])),
+        (json!([late, seat]), json!(["是否同意保留到 8 點半"])),
+        // No list, an empty one, or something that is none.
+        (Value::Null, json!([])),
+        (json!([]), json!([])),
+        (json!("yes"), json!([])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(read(requests, unanswered), "need_owner", "{i}");
+    }
+    assert_eq!(read(json!([late, seat]), json!([])), "done", "all of it agreed to");
+    assert_eq!(read(json!([late, seat]), json!(["是否同意保留到 7 點半"])), "done", "that is what they agreed to");
+    let told = universal::result_input(&b, call, &[], &[]);
+    assert!(told.contains("\"requests\"") && told.contains("every one of them"), "{told}");
 }
 
 /// "The shop has noted down two boxes", where it had only asked (push_vi,
