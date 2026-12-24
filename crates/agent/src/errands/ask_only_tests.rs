@@ -683,7 +683,7 @@ async fn price_as_said_is_right_in_every_currency() {
             assert!(q.accept.contains(&format!(" {text} ")), "{currency}: {}", q.accept);
             // After the call: the same number, the same money, the same side of the limit.
             let call = format!("對方：That is {} {currency} for both.", said.to_string().trim_matches('"'));
-            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &call, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop" };
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &call, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
             let reply = json!({"outcome": "need_owner", "summary": "They want {amount}, your limit is {LIMIT}".replace("LIMIT", amount), "details": "", "accepted": false,
                 "quotes": [{"line": 1, "quote": "for both", "total": said, "currency": currency, "includes_all_fees": true}]});
             let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
