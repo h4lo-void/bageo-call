@@ -2272,6 +2272,20 @@ impl Desk {
         self.kept().void.iter().any(|t| t == tag)
     }
 
+    /// The program was started anew before what `call` had agreed to got its tasks:
+    /// until it has them, those times are nobody else's.
+    pub fn keep_again(&self, call: &CallRecord, agreed: &Appointment) {
+        let (now, number) = (local_now(), self.number_of_call(call, agreed.sim_country.as_deref()));
+        for a in agreed.each().iter().filter(|a| !a.tag.is_empty() && !self.kept().tasks.contains(&a.tag)) {
+            let Some(span) = a.here_span() else { continue };
+            if a.status == BOOKED {
+                self.booked(&a.tag, number.clone(), span);
+            } else if let Some(until) = parse_local(&a.hold_until) {
+                self.hold(Hold { tag: a.tag.clone(), number: number.clone(), span, until }, now);
+            }
+        }
+    }
+
     fn open_call(&self, tag: &str, book: &Arc<CallAppointments>) {
         let mut k = self.kept();
         k.calls.retain(|(_, b)| b.strong_count() > 0);
@@ -12185,13 +12199,53 @@ fn booked_now(appt: &Appointment) -> bool {
 /// its own. Each gets [`after_summary`].
 /// None for a request beyond what its number may have ([`Desk::over_limit`]).
 pub async fn create_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Vec<TaskRecord> {
+    make_tasks(store, call, appt, false).await
+}
+
+/// [`create_tasks`] at the end of the call, which a stop may have cut off and a
+/// start taken up again: one that has its task gets no other.
+pub async fn tasks_at_end(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Vec<TaskRecord> {
+    make_tasks(store, call, appt, true).await
+}
+
+/// What the call `call_id` had agreed to (`appt`) as it stands now: as its task has
+/// it, without what the owner has turned down since. `made`: tasks were made of all
+/// of it, so one that has none was deleted.
+pub async fn as_tasked(store: &TaskStore, call_id: &str, appt: &Appointment, made: bool) -> Option<Appointment> {
+    let tasks = tasks_of_call(store, call_id).await;
+    let now = |a: Appointment| match tasks.iter().filter_map(|t| t.appointment.as_ref()).find(|t| t.same_as(&a)) {
+        Some(t) => (t.status != DECLINED).then(|| t.clone()),
+        None => (!made).then_some(a),
+    };
+    let mut stand = appt.each().into_iter().filter_map(now);
+    let mut first = stand.next()?;
+    first.more = stand.collect();
+    Some(first)
+}
+
+/// [`all_events`] of what has no task yet: [`Owner::call_off_sales`] sees to the others,
+/// which the owner may have answered on.
+pub async fn events_without_task(store: &TaskStore, call_id: &str, appt: &Appointment) -> Vec<Earlier> {
+    let tasks = tasks_of_call(store, call_id).await;
+    let has = |a: &Appointment| tasks.iter().filter_map(|t| t.appointment.as_ref()).any(|t| t.same_as(a));
+    appt.each().iter().filter(|a| !has(a)).flat_map(all_events).collect()
+}
+
+async fn tasks_of_call(store: &TaskStore, call_id: &str) -> Vec<TaskRecord> {
+    store.list(0).await.into_iter().filter(|t| t.call_id == call_id && t.appointment.is_some()).collect()
+}
+
+async fn make_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointment, again: bool) -> Vec<TaskRecord> {
     let desk = store.desk();
     // Two calls of one number that end together count each other's.
     let _turn = desk.turn.lock().await;
-    let all = appt.each();
+    let mut all = appt.each();
+    let mut had = if again { tasks_of_call(store, &call.id).await } else { Vec::new() };
+    had.retain(|t| t.appointment.as_ref().is_some_and(|a| all.iter().any(|one| one.same_as(a))));
+    all.retain(|one| !had.iter().filter_map(|t| t.appointment.as_ref()).any(|a| a.same_as(one)));
     let number = desk.number_of_call(call, appt.sim_country.as_deref());
     let over = desk.over_limit(number.as_deref(), &all, local_now());
-    let mut out = Vec::new();
+    let mut out = had;
     for (a, over) in all.iter().zip(over) {
         if over {
             info!("appointment without a task call_id={} start={}: the number has its {}", call.id, a.start, booking::MAX_PER_NUMBER);
@@ -12202,10 +12256,6 @@ pub async fn create_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointme
         }
     }
     out
-}
-
-async fn tasks_of_call(store: &TaskStore, call_id: &str) -> Vec<TaskRecord> {
-    store.list(0).await.into_iter().filter(|t| t.call_id == call_id && t.appointment.is_some()).collect()
 }
 
 async fn create_one(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Option<TaskRecord> {

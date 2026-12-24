@@ -1409,11 +1409,64 @@ async fn stop_signal() {
 }
 
 /// The program is stopping: every call going on goes to disk, for
-/// [`recover_interrupted_calls`] at the next start.
+/// [`recover_interrupted_calls`] at the next start. What a call that has just ended
+/// agreed to gets its tasks now; the next start reads the call.
 async fn keep_calls_for_restart(state: &AppState) {
-    for call in state.call_reattach.drain().await {
-        state.calls.keep_for_restart(call).await;
+    let going_on = async {
+        for call in state.call_reattach.drain().await {
+            state.calls.keep_for_restart(call).await;
+        }
+    };
+    let just_ended = async {
+        for (call, left, _) in state.calls.after_calls().await {
+            // One already taken for a sales / scam call gets none.
+            let stands = !call.events.iter().any(|e| e == "persona_stall_spam") && call.scam.is_none() && !record_had_ai_fail_hangup(&call.events);
+            if left.read || left.tasks.is_some() || !stands {
+                continue;
+            }
+            let made = appointments::tasks_at_end(&state.task_store, &call, &left.appointment).await;
+            state.calls.after_call_tasks(&call.id, made.into_iter().map(|t| t.id).collect()).await;
+        }
+    };
+    tokio::join!(going_on, just_ended);
+}
+
+/// The end of `call`, which the last run was stopped before it had seen to: read
+/// and told of as any call that ended, with the tasks there are already. In the
+/// background.
+async fn see_to_after_call(state: AppState, mut call: CallRecord, left: calls::AfterCall, words: String) {
+    let _wrap_up = state.calls.wrap_up();
+    // The phone's app connects a moment after the start: its calendar and its
+    // notices go through it.
+    let on_calendar = !appointments::all_events(&left.appointment).is_empty();
+    let until = tokio::time::Instant::now() + INTERRUPT_PHONE_WAIT;
+    while tokio::time::Instant::now() < until {
+        let ready = if on_calendar { state.control.calendar_capability(&call.serial).await.is_some() } else { state.control.is_connected(&call.serial).await };
+        if ready {
+            break;
+        }
+        tokio::time::sleep(INTERRUPT_PHONE_LOOK).await;
     }
+    if !left.read {
+        info!("the end of a call is seen to after a restart call_id={}", call.id);
+        call.appointment = appointments::as_tasked(&state.task_store, &call.id, &left.appointment, left.tasks.is_some()).await;
+        if !words.trim().is_empty() {
+            // The words are kept, so they reached the caller.
+            call.tts_bytes = call.tts_bytes.max(1);
+        }
+        spawn_ai_talk_tg_summary(&state, &call, Arc::new(std::sync::Mutex::new(words)), None, call_snap::for_this_call());
+        return;
+    }
+    let rt = state.settings_store.snapshot();
+    let eff = rt.effective(&state.settings);
+    let console = settings_store::effective_console_url(&eff);
+    let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+    for id in left.tasks.unwrap_or_default() {
+        if let Some(task) = state.task_store.get(&id).await {
+            appointments::after_summary(&state.http, &owner, &task, &notify::call_detail_url(&eff, &call.id)).await;
+        }
+    }
+    state.calls.after_call_done(&call.id).await;
 }
 
 /// The calls the last run was stopped in the middle of: their recordings are
@@ -1428,8 +1481,20 @@ fn recover_interrupted_calls(state: &AppState) {
 fn recover_interrupted(state: &AppState, phone: bool) {
     let state = state.clone();
     tokio::spawn(async move {
+        // The calls that had ended, with an end nobody had seen to: once, and not
+        // when over a day old, like the ones cut off below.
+        let ended = state.calls.after_calls().await;
+        let seen_to: Vec<String> = ended.iter().map(|(call, ..)| call.id.clone()).collect();
+        for (call, left, words) in ended {
+            if calls::over_a_day_old(&call.started_at, chrono::Utc::now()) {
+                state.calls.after_call_done(&call.id).await;
+                continue;
+            }
+            state.task_store.desk().keep_again(&call, &left.appointment);
+            tokio::spawn(see_to_after_call(state.clone(), call, left, words));
+        }
         for call in state.calls.interrupted().await {
-            let mut words = state.calls.recover_recording(&call.id).await;
+            let mut words = state.calls.recover_recording(&call.id).await.filter(|_| !seen_to.contains(&call.id));
             // Read again: it has its recording now.
             let Some(call) = state.calls.get(&call.id).await else {
                 continue;
@@ -5254,6 +5319,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     call.note_ended(ended_by::LineEnd::PhoneSaid);
                                     let appointment_book = call.appointment_book();
                                     let snap = call.snap();
+                                    let _wrap_up = state.calls.wrap_up();
                                     let record = state.calls.finalize(call, "ended").await;
                                     if crate::config::is_embedded() {
                                         live_feed::end(
@@ -5276,6 +5342,8 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                             appointment_book,
                                             snap,
                                         );
+                                    } else {
+                                        state.calls.after_call_done(&record.id).await;
                                     }
                                 }
                                 // No record (or it was ended above): the phone's screens close the call all the same.
@@ -6051,10 +6119,13 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                 let appointment_book = call.appointment_book();
                 // The parked call kept its data: the summary reads that.
                 let snap = call.snap();
+                let _wrap_up = store.wrap_up();
                 let record = store.finalize(call, "ended").await;
                 save_reject_list_notes(&notify_state, &record);
                 if should_run_ai_call_summary(trtc_ai_ended, &record.events) {
                     spawn_ai_talk_tg_summary(&notify_state, &record, transcript, appointment_book, snap);
+                } else {
+                    store.after_call_done(&record.id).await;
                 }
             }
         });
@@ -9695,6 +9766,11 @@ fn caller_words(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
     merged.lines().filter_map(|l| l.strip_prefix("對方：")).collect::<Vec<_>>().join("\n")
 }
 
+/// The call's transcript as it is now.
+fn said_so_far(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
+    live_transcript.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
 /// Press-1 hangup: Gemini live STT (+ optional Whisper AI segment) → **summary** → notification.
 /// The notification body is the summary only (not raw fragment dump). Hangup already stopped Live.
 /// `snap`: the data the call read ([call_snap]); the summary keeps it to its end.
@@ -9714,7 +9790,9 @@ fn spawn_ai_talk_tg_summary(
     }
     let state = state.clone();
     let record = record.clone();
+    let wrap_up = state.calls.wrap_up();
     tokio::spawn(async move {
+        let _wrap_up = wrap_up;
         let waited = caller_tail::settled(&live_transcript, caller_tail::RECORD_WAIT).await;
         info!(
             "ai talk summary waited for the caller's last words serial={} call_id={} waited_ms={}",
@@ -9801,9 +9879,11 @@ fn ai_talk_tg_summary_now(
     let task_store = state.task_store.clone();
     let control = state.control.clone();
     let call_record = record.clone();
+    let wrap_up = state.calls.wrap_up();
 
     // The summary reads the call's data to its end (`call_snap::scope`).
     tokio::spawn(call_snap::scope(snap, async move {
+        let _wrap_up = wrap_up;
         let rt = settings_store.snapshot();
         let eff = rt.effective(&settings);
         // Judged sales / scam: stalled, marked, or let go without being cleared.
@@ -9818,6 +9898,7 @@ fn ai_talk_tg_summary_now(
                 // They said yes and were gone before the AI could set it.
                 if !(scam_call || ai_failed || ai_silent) {
                     book.finish_agreed().await;
+                    calls.keep_after_call(&call_id, book.outcome(), said_so_far(&live_transcript)).await;
                     book.keep_left_open(&caller_words(&live_transcript)).await;
                 }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
@@ -9826,10 +9907,14 @@ fn ai_talk_tg_summary_now(
             }
             None => (recorded_appointment, Vec::new()),
         };
+        // A stop from here on leaves this to the next start ([`see_to_after_call`]).
+        if !errand_call {
+            calls.keep_after_call(&call_id, agreed.clone(), said_so_far(&live_transcript)).await;
+        }
         let mut appointment = match agreed {
             Some(a) if scam_call || ai_failed => {
                 task_store.desk().stand_down(&a);
-                voided.extend(appointments::all_events(&a));
+                voided.extend(appointments::events_without_task(&task_store, &call_id, &a).await);
                 None
             }
             other => other,
@@ -10122,7 +10207,7 @@ fn ai_talk_tg_summary_now(
         if late_sales {
             if let Some(a) = appointment.take() {
                 task_store.desk().stand_down(&a);
-                let events = appointments::all_events(&a);
+                let events = appointments::events_without_task(&task_store, &call_id, &a).await;
                 let failed = appointments::void_events(control.as_ref(), &serial, &events).await;
                 info!(
                     "appointment voided after the call (sales / scam) serial={serial} call_id={call_id} events={} not_deleted={}",
@@ -10312,9 +10397,17 @@ fn ai_talk_tg_summary_now(
         // A call can agree on several appointments: one task (and one card or
         // text) each.
         let mut appointment_tasks = match &appointment {
-            Some(a) => appointments::create_tasks(&task_store, &call_record, a).await,
+            Some(a) => appointments::tasks_at_end(&task_store, &call_record, a).await,
             None => Vec::new(),
         };
+        // It has some already where the program was stopped before the call was read.
+        let called_off = if appointment.is_none() && (says_sales || scam_call || ai_failed) {
+            owner.call_off_sales(&http, &call_id).await
+        } else {
+            Vec::new()
+        };
+        let mut untold: Vec<String> = appointment_tasks.iter().map(|t| t.id.clone()).collect();
+        calls.after_call_read(&call_id, &appointment.clone().unwrap_or_default(), untold.clone()).await;
         for task in appointment_tasks.iter_mut() {
             if let Some(sub) = call_record.sim_sub_id {
                 control.remember_task_sim(&task.id, &serial, sub).await;
@@ -10366,6 +10459,10 @@ fn ai_talk_tg_summary_now(
                 body.push('\n');
                 body.push_str(&appointments::sales_void_line(e));
             }
+            for line in &called_off {
+                body.push('\n');
+                body.push_str(line);
+            }
             let link = call_detail_line(&eff, &call_id);
             if !link.is_empty() {
                 body.push('\n');
@@ -10392,6 +10489,8 @@ fn ai_talk_tg_summary_now(
         let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
         for task in appointment_tasks {
             appointments::after_summary(&http, &owner, &task, &detail_url).await;
+            untold.retain(|id| *id != task.id);
+            calls.after_call_read(&call_id, &appointment.clone().unwrap_or_default(), untold.clone()).await;
         }
         // Nobody is texted by itself after a sales / scam call.
         if let Some(book) = appointment_book.as_ref().filter(|_| !says_sales) {

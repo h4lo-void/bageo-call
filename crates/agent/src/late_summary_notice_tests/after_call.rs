@@ -1,17 +1,86 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! A call that agreed to an appointment, and a summary that calls it a sales call
-//! only later.
+//! The end of a call that agreed to an appointment: the program stopped before
+//! it was seen to, and a summary that calls it a sales call only later.
 
 use super::*;
-use crate::appointments::calendar_calls::{agree_with, on, settings, world, World, PHONE};
+use crate::appointments::calendar_calls::{agree_with, on, propose, settings, world, World, PHONE};
 use crate::appointments::Reply;
 use crate::summary_retry::Redo as _;
 
 const CALLER: &str = "0912000001";
 const SAID: &str = "接聽：喂，你好\n對方：我想約時間剪頭髮\n接聽：好，幫您記下了\n對方：謝謝，掰掰\n";
 const PITCH: &str = "對方：業務\n事情：推銷電話：客戶管理軟體\nAI 回覆：約了時間\n要處理：不用";
+
+/// The call of `s` ends, and nothing of what comes after that is done yet.
+async fn ended(state: &AppState, s: &appointments::ApptSession, events: &[&str], started: Option<&str>) -> CallRecord {
+    let mut call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    call.set_appointments(s.book.clone());
+    events.iter().for_each(|e| call.push_event(e));
+    if let Some(at) = started {
+        call.started_at = at.into();
+    }
+    live_text::started(PHONE, &Arc::new(std::sync::Mutex::new(SAID.to_string())));
+    let mut record = state.calls.finalize(call, "ended").await;
+    record.tts_bytes = 1;
+    record
+}
+
+/// The end of the call is seen to on a runtime of its own, up to where the
+/// summary is asked for (`url` never answers).
+async fn being_read(state: &AppState, s: &appointments::ApptSession, record: &CallRecord, asked: &Arc<std::sync::Mutex<usize>>) -> tokio::runtime::Runtime {
+    let before = *asked.lock().unwrap();
+    let run = tokio::runtime::Runtime::new().unwrap();
+    let (state, record, book) = (state.clone(), record.clone(), s.book.clone());
+    run.spawn(async move {
+        let said = Arc::new(std::sync::Mutex::new(SAID.to_string()));
+        ai_talk_tg_summary_now(&state, &record, said, Some(book), call_snap::for_this_call());
+    });
+    for _ in 0..200 {
+        if *asked.lock().unwrap() > before {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the summary is not asked for");
+}
+
+/// A summary service that never answers, and how often it was asked.
+async fn silent_service() -> (String, Arc<std::sync::Mutex<usize>>) {
+    let asked: Arc<std::sync::Mutex<usize>> = Arc::default();
+    let seen = asked.clone();
+    let app = axum::Router::new().fallback(move || {
+        *seen.lock().unwrap() += 1;
+        std::future::pending::<()>()
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, asked)
+}
+
+/// The program is started anew on the same files.
+fn anew(state: &mut AppState, w: &mut World, url: &str) {
+    state.settings_store.apply_patch(&json!({ "summary_api_base": url })).unwrap();
+    state.http = reqwest::Client::new();
+    state.calls = CallStore::new(state.calls.root().to_path_buf(), true, false);
+    w.store = TaskStore::new(w.store.root().to_path_buf());
+    state.task_store = w.store.clone();
+    recover_interrupted_calls(state);
+}
+
+/// Until the notes of the call are written, and a moment for what comes after them.
+async fn noted(state: &AppState, id: &str) -> Option<calls::CallNotes> {
+    for _ in 0..200 {
+        if state.calls.load_notes(id).await.is_some() {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            return state.calls.load_notes(id).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
 
 /// (start, status) of the appointments that wait or stand.
 async fn standing(w: &World) -> Vec<(String, String)> {
@@ -24,6 +93,12 @@ fn events(w: &World) -> usize {
     w.cal.lock().unwrap().events.len()
 }
 
+async fn told(w: &World) -> Vec<usize> {
+    let ids: Vec<String> = w.store.list(0).await.into_iter().map(|t| t.id).collect();
+    let noticed = appointments::NOTICED.lock().unwrap();
+    ids.iter().map(|id| noticed.iter().filter(|n| *n == id).count()).collect()
+}
+
 /// `n` appointments are agreed on, two and three days from now.
 async fn agreed(s: &appointments::ApptSession, n: usize) -> Vec<String> {
     let all = [(on(2, 10), "Haircut"), (on(3, 11), "Color")];
@@ -32,6 +107,301 @@ async fn agreed(s: &appointments::ApptSession, n: usize) -> Vec<String> {
     }
     assert_eq!(s.book.outcomes().len(), n);
     all[..n].iter().map(|(start, _)| start.clone()).collect()
+}
+
+/// Stopped right after the hang-up, or while the summary is written: what the
+/// caller agreed to is there after the start, the owner is told, and it is the
+/// one in the calendar. Started twice more, nothing is added.
+#[tokio::test]
+async fn a_booking_outlives_a_stop_after_the_hang_up() {
+    for (mode, status) in [("hold", "pending"), ("direct", "booked")] {
+        for n in [1, 2] {
+            for reading in [false, true] {
+                let name = format!("{mode} {n} reading={reading}");
+                let mut w = world("rw").await;
+                let (silent, asked) = silent_service().await;
+                let (url, _) = summary_service(vec![Some(WRITTEN.to_string()); 4]).await;
+                let (mut state, root) = state_with(&w, &silent);
+                let s = w.call(mode).await;
+                let starts = agreed(&s, n).await;
+                // One they never said yes to is not brought back.
+                propose(&s, &on(4, 12), json!({ "title": "Massage", "replaces_previous": false })).await;
+                let record = ended(&state, &s, &[], None).await;
+                if reading {
+                    being_read(&state, &s, &record, &asked).await.shutdown_background();
+                }
+                drop(s);
+                assert!(standing(&w).await.is_empty(), "{name}");
+                anew(&mut state, &mut w, &url);
+                let notes = noted(&state, &record.id).await.unwrap_or_else(|| panic!("{name}: no notes after the start"));
+                let want: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
+                assert_eq!(standing(&w).await, want, "{name}");
+                assert!(notes.summary.contains("對方：Alex"), "{name}: the summary is written after all: {}", notes.summary);
+                assert_eq!(told(&w).await, vec![1; n], "{name}");
+                let on_phone = if mode == "direct" { n } else { 0 };
+                assert_eq!((events(&w), w.cal.lock().unwrap().asked("book")), (on_phone, on_phone), "{name}");
+                if mode == "hold" {
+                    assert_eq!(w.kept(), starts, "{name}: the times are still kept");
+                }
+                for _ in 0..2 {
+                    anew(&mut state, &mut w, &url);
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    assert_eq!((standing(&w).await, told(&w).await), (want.clone(), vec![1; n]), "{name}: started again");
+                }
+                // It can be moved and cancelled like any other.
+                if mode == "direct" {
+                    let rt = state.settings_store.snapshot();
+                    let owner = appointments::Owner { rt: &rt, console: "", store: &w.store, calls: &state.calls, control: Some(&w.reg) };
+                    let id = w.store.list(0).await.into_iter().find(|t| t.appointment.as_ref().is_some_and(|a| a.start == starts[0])).unwrap().id;
+                    assert!(owner.move_to(&id, &on(2, 13), Some(Reply::None), false).await.unwrap().is_ok(), "{name}");
+                    assert!(w.cal.lock().unwrap().events.iter().any(|e| e.2 == on(2, 13)), "{name}");
+                    assert!(owner.cancel(&id, "owner", Some(Reply::None)).await.unwrap().is_ok(), "{name}");
+                    assert_eq!(events(&w), n - 1, "{name}");
+                }
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+}
+
+/// Its words are lost, or there is no summary service any more: the booking is
+/// there all the same. The time is nobody else's while the summary is written.
+#[tokio::test]
+async fn without_words_or_a_summary_the_booking_is_kept() {
+    for words in [true, false] {
+        let mut w = world("rw").await;
+        let (silent, _) = silent_service().await;
+        let (mut state, root) = state_with(&w, &silent);
+        let s = w.call("hold").await;
+        let starts = agreed(&s, 1).await;
+        let record = ended(&state, &s, &[], None).await;
+        drop(s);
+        if !words {
+            for dir in std::fs::read_dir(state.calls.root().join(".recording")).into_iter().flatten().flatten() {
+                let _ = std::fs::remove_file(dir.path().join("transcript.txt"));
+            }
+        } else {
+            anew(&mut state, &mut w, &silent);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(w.kept(), starts, "kept before it has a task");
+        }
+        anew(&mut state, &mut w, "");
+        assert!(noted(&state, &record.id).await.is_some(), "words={words}: no notes after the start");
+        assert_eq!(standing(&w).await, vec![(starts[0].clone(), "pending".to_string())], "words={words}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// Killed while the recording was still being sealed: the record says it was cut
+/// off, and what was agreed to is there after the start.
+#[tokio::test]
+async fn killed_before_the_record_was_closed_the_booking_is_kept() {
+    let mut w = world("rw").await;
+    let (url, _) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+    let (mut state, root) = state_with(&w, &url);
+    let s = w.call("direct").await;
+    let starts = agreed(&s, 1).await;
+    let record = ended(&state, &s, &[], None).await;
+    drop(s);
+    let path = state.calls.root().join("index.json");
+    let mut index: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    index["calls"][0]["status"] = json!("active");
+    index["calls"][0].as_object_mut().unwrap().remove("appointment");
+    std::fs::write(&path, serde_json::to_vec(&index).unwrap()).unwrap();
+    anew(&mut state, &mut w, &url);
+    assert!(noted(&state, &record.id).await.is_some(), "no notes after the start");
+    assert_eq!((standing(&w).await, events(&w), told(&w).await), (vec![(starts[0].clone(), "booked".to_string())], 1, vec![1]));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Stopped between the two tasks of a call, or once both were there and the owner
+/// had been told of one: neither is made twice, and both are told of.
+#[tokio::test]
+async fn stopped_among_the_tasks_each_is_there_once() {
+    for told_of_one in [false, true] {
+        let mut w = world("rw").await;
+        let (url, asked) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+        let (mut state, root) = state_with(&w, &url);
+        let s = w.call("hold").await;
+        let starts = agreed(&s, 2).await;
+        let record = ended(&state, &s, &[], None).await;
+        drop(s);
+        let all = record.appointment.clone().unwrap();
+        if told_of_one {
+            let made = appointments::tasks_at_end(&w.store, &record, &all).await;
+            state.calls.after_call_read(&record.id, &all, vec![made[1].id.clone()]).await;
+        } else {
+            appointments::tasks_at_end(&w.store, &record, &all.each()[0]).await;
+        }
+        anew(&mut state, &mut w, &url);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let want: Vec<_> = starts.iter().map(|s| (s.clone(), "pending".to_string())).collect();
+        assert_eq!(standing(&w).await, want, "{told_of_one}");
+        assert_eq!(told(&w).await.iter().sum::<usize>(), if told_of_one { 1 } else { 2 }, "{told_of_one}");
+        assert_eq!(asked.lock().unwrap().len(), usize::from(!told_of_one), "read once");
+        assert!(state.calls.after_calls().await.is_empty(), "{told_of_one}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// It turns out to be a sales or scam call, by its summary or already on the
+/// call: nothing is brought back, and what was in the calendar goes.
+#[tokio::test]
+async fn a_sales_call_is_not_brought_back() {
+    for mode in ["hold", "direct"] {
+        for events_of_call in [&[][..], &["persona_stall_spam"]] {
+            let name = format!("{mode} {events_of_call:?}");
+            let mut w = world("rw").await;
+            let (url, _) = summary_service(vec![Some(PITCH.to_string()); 2]).await;
+            let (mut state, root) = state_with(&w, &url);
+            let s = w.call(mode).await;
+            agreed(&s, 2).await;
+            let record = ended(&state, &s, events_of_call, None).await;
+            drop(s);
+            anew(&mut state, &mut w, &url);
+            assert!(noted(&state, &record.id).await.is_some(), "{name}: no notes after the start");
+            assert_eq!((standing(&w).await, w.kept(), events(&w)), (vec![], vec![], 0), "{name}");
+            anew(&mut state, &mut w, &url);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(standing(&w).await.is_empty(), "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// What must not come back: one the owner declined or whose task is gone, with a
+/// summary, without a summary service and with one that failed; a call an older
+/// Bageo left; records of a backup; a call over a day old.
+#[tokio::test]
+async fn nothing_is_brought_back_twice_or_from_elsewhere() {
+    for mode in ["hold", "direct"] {
+        for service in ["fine", "none", "failing"] {
+            let name = format!("{mode} {service}");
+            let mut w = world("rw").await;
+            let (url, _) = summary_service(if service == "fine" { vec![Some(WRITTEN.to_string())] } else { vec![] }).await;
+            let url = if service == "none" { String::new() } else { url };
+            let (mut state, root) = state_with(&w, &url);
+            let s = w.call(mode).await;
+            agreed(&s, 1).await;
+            let record = ended(&state, &s, &[], None).await;
+            ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), Some(s.book.clone()), call_snap::for_this_call());
+            noted(&state, &record.id).await.unwrap();
+            for _ in 0..100 {
+                if !w.store.list(0).await.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(s);
+            let id = w.store.list(0).await.remove(0).id;
+            {
+                let rt = state.settings_store.snapshot();
+                let owner = appointments::Owner { rt: &rt, console: "", store: &w.store, calls: &state.calls, control: Some(&w.reg) };
+                assert!(owner.cancel(&id, "owner", Some(Reply::None)).await.unwrap().is_ok(), "{name}");
+            }
+            anew(&mut state, &mut w, &url);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!((standing(&w).await.len(), w.store.list(0).await.len()), (0, 1), "{name}: declined");
+            std::fs::remove_dir_all(w.store.root()).unwrap();
+            anew(&mut state, &mut w, &url);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(w.store.list(0).await.is_empty(), "{name}: deleted");
+            let _ = std::fs::remove_dir_all(root);
+        }
+        // (an older Bageo, a backup, over a day old)
+        for from in ["2.7.6", "backup", "old"] {
+            let name = format!("{mode} {from}");
+            let mut w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+            let (mut state, root) = state_with(&w, &url);
+            let s = w.call(mode).await;
+            agreed(&s, 1).await;
+            let long_ago = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let record = ended(&state, &s, &[], (from == "old").then_some(long_ago.as_str())).await;
+            assert!(record.appointment.is_some(), "{name}");
+            drop(s);
+            match from {
+                "2.7.6" => drop(std::fs::remove_dir_all(state.calls.root().join(".recording"))),
+                "backup" => {
+                    let records = state.calls.list().await;
+                    let other = CallStore::new(root.join("other"), true, false);
+                    assert_eq!(other.merge_records(records).await, 1);
+                    state.calls = other;
+                }
+                _ => {}
+            }
+            for _ in 0..2 {
+                anew(&mut state, &mut w, &url);
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                assert!(w.store.list(0).await.is_empty() && asked.lock().unwrap().is_empty(), "{name}");
+            }
+            assert_eq!(std::fs::read_dir(state.calls.root().join(".recording")).into_iter().flatten().count(), 0, "{name}: nothing is left behind");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// An update of Bageo itself waits for the end of a call to be seen to.
+#[tokio::test]
+async fn the_end_of_a_call_still_counts_as_a_call() {
+    let w = world("rw").await;
+    let (silent, asked) = silent_service().await;
+    let (state, root) = state_with(&w, &silent);
+    let mut page = crate::calls_http::tests::quick_state(&root.join("page"));
+    page.store = state.calls.clone();
+    assert!(!calls_http::busy_with_calls(&page).await);
+    let s = w.call("hold").await;
+    agreed(&s, 1).await;
+    let record = ended(&state, &s, &[], None).await;
+    let run = being_read(&state, &s, &record, &asked).await;
+    assert!(calls_http::busy_with_calls(&page).await, "the summary is still written");
+    run.shutdown_background();
+    for _ in 0..100 {
+        if !calls_http::busy_with_calls(&page).await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!calls_http::busy_with_calls(&page).await, "over");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The program is asked to stop while the summary is written: the booking has its
+/// task before it ends. After the start the call is read all the same, and a
+/// sales call loses it again.
+#[tokio::test]
+async fn a_stop_leaves_the_booking_as_a_task() {
+    for (mode, status) in [("hold", "pending"), ("direct", "booked")] {
+        for (summary, stays) in [(WRITTEN, true), (PITCH, false)] {
+            let name = format!("{mode} stays={stays}");
+            let mut w = world("rw").await;
+            let (silent, asked) = silent_service().await;
+            let (url, _) = summary_service(vec![Some(summary.to_string()); 3]).await;
+            let (mut state, root) = state_with(&w, &silent);
+            let s = w.call(mode).await;
+            let starts = agreed(&s, 2).await;
+            let record = ended(&state, &s, &[], None).await;
+            let run = being_read(&state, &s, &record, &asked).await;
+            tokio::time::timeout(STOP_WAIT, keep_calls_for_restart(&state)).await.expect("in time");
+            run.shutdown_background();
+            drop(s);
+            let want: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
+            assert_eq!(standing(&w).await, want, "{name}: before the end");
+            anew(&mut state, &mut w, &url);
+            assert!(noted(&state, &record.id).await.is_some(), "{name}: no notes after the start");
+            if stays {
+                assert_eq!((standing(&w).await, told(&w).await), (want, vec![1, 1]), "{name}");
+            } else {
+                assert_eq!((standing(&w).await, w.kept(), events(&w)), (vec![], vec![], 0), "{name}");
+            }
+            let left = w.store.list(0).await.len();
+            anew(&mut state, &mut w, &url);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(w.store.list(0).await.len(), left, "{name}: started again");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
 }
 
 /// The quota is out when a call that agreed to a time ends, and the summary written
