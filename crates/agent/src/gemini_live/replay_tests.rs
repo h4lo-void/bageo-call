@@ -7310,11 +7310,11 @@ async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
     }
 }
 
-/// No number in their words and no function call comes: the reply goes out
-/// whole, no more than a second late, or as soon as its turn is over; nothing
-/// is asked again and the call goes on.
+/// No price in their words, before any offer: the reply goes out as it comes
+/// (it waited up to a second for a function call), nothing is asked again and
+/// the call goes on.
 #[tokio::test]
-async fn replay_offer_hold_without_a_call_the_reply_is_a_second_late_at_most() {
+async fn replay_offer_hold_a_reply_to_words_without_a_price_is_not_late() {
     let _one = ONE_AT_A_TIME.lock().await;
     for over in [false, true] {
         reset_refused_flags();
@@ -7347,7 +7347,7 @@ async fn replay_offer_hold_without_a_call_the_reply_is_a_second_late_at_most() {
         report("offer_hold_none", &fake, &r, force);
         eprintln!("REPLAY offer_hold_none over={over} late_ms={}", late.as_millis());
         assert!(whole && words.contains("都可以，請問有哪些"), "{words}");
-        assert!(late < Duration::from_millis(if over { 400 } else { 1_250 }), "{late:?}");
+        assert!(late < Duration::from_millis(400), "{late:?}");
         assert_eq!(notes, 1, "nothing asked again");
     }
 }
@@ -7450,7 +7450,10 @@ async fn replay_offer_first_a_yes_to_a_price_without_its_call_is_never_heard() {
         let told = wait_until(|| fake.count(0, "clientContent") >= 2 || sent.elapsed() > Duration::from_millis(1_400)).await
             && fake.count(0, "clientContent") >= 2;
         let told_ms = sent.elapsed().as_millis();
-        tokio::time::sleep(Duration::from_millis(1_400).saturating_sub(sent.elapsed())).await;
+        // Told or not, by now a reply let go after a second would be out.
+        if !told {
+            tokio::time::sleep(Duration::from_millis(1_400).saturating_sub(sent.elapsed())).await;
+        }
         let before_answer = call.downlink.load(Ordering::Relaxed);
         let note = client_texts(&fake, 0).get(1).cloned().unwrap_or_default();
         let answered = wait_until(|| fake.count(0, "toolResponse") == 1).await;
@@ -7469,6 +7472,45 @@ async fn replay_offer_first_a_yes_to_a_price_without_its_call_is_never_heard() {
         assert!(!words.contains("好。") && !words.contains("麻煩您了") && words.contains("請先不要登記"), "{words}");
         assert!(q.len() == 1 && q[0].text.contains("TWD 900.00"), "{q:?}");
     }
+}
+
+/// A price and a goodbye in one breath, as a shop closes a sale, and the price
+/// one it named before the AI had said what it calls for: the "okay" to it is
+/// not heard either (it was, as the line closed).
+#[tokio::test]
+async fn replay_offer_first_a_price_with_their_goodbye_is_no_exception() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "first-bye";
+    let (root, store) = cookie_errand(id, false);
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+    s.push(Step::Send(in_text("王先生喔，老樣子，一樣900塊，我幫他留兩盒。")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Pause(100));
+    s.push(Step::Send(in_text("老樣子，兩盒900塊，那就這樣說定囉，謝謝，拜拜！")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("好的，謝謝。")));
+    s.push(Step::Send(model_audio(200)));
+    let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+    s.push(Step::Await("clientContent", 2));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(1_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.sent() >= n).await);
+    let sent = tokio::time::Instant::now();
+    let told = wait_until(|| fake.count(0, "clientContent") >= 2 || sent.elapsed() > Duration::from_millis(1_400)).await
+        && fake.count(0, "clientContent") >= 2;
+    let note = client_texts(&fake, 0).get(1).cloned().unwrap_or_default();
+    let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(told && note.contains("check_proposal"), "{note}");
+    assert!(bytes == GATE_OPENING_BYTES * 2 && !words.contains("好的，謝謝"), "{bytes} {words}");
 }
 
 /// The offer's question reaches the owner a moment after the call, as a push

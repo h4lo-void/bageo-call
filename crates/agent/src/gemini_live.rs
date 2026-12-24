@@ -9448,10 +9448,7 @@ pub async fn run_session(
                                 let flag = |p: &str| v.pointer(p).and_then(Value::as_bool) == Some(true);
                                 let called = crate::appointments::parse_tool_calls(&v);
                                 if !called.is_empty() {
-                                    let dropped = offer_hold.function_called(
-                                        called.iter().any(|c| c.name == crate::errands::ASK_OWNER),
-                                        local_eou_sent,
-                                    );
+                                    let dropped = offer_hold.function_called(local_eou_sent);
                                     if dropped > 0 {
                                         info!("Gemini Live errand reply held serial={serial} — its function call came: dropped, never heard");
                                         offer_unheard = true;
@@ -9483,10 +9480,10 @@ pub async fn run_session(
                                         continue;
                                     }
                                 } else if server_msg_has_audio(&v) && !model_generating {
+                                    // Their goodbye is no exception: "900 then, it is
+                                    // booked, bye" got an "okay" as the line closed.
                                     let now = offer_hold::Now {
-                                        waiting: !ask_waiting.is_empty(),
-                                        approved: errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved),
-                                        no_reply_to_them: goodbye_pending || wrap_up_sent || errand_menu_since.is_some() || errand_queue
+                                        no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
                                             || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
                                         their_turns: local_eou_sent,
                                     };
@@ -9814,7 +9811,6 @@ pub async fn run_session(
                                             ask_questions.insert(key.clone(), kept_question);
                                             if let Some((_, p)) = proposal.as_ref() {
                                                 ask_offers.insert(key.clone(), p.clone());
-                                                offer_hold.owner_asked();
                                             }
                                             // The gate: nothing more goes out until the question is
                                             // with the owner; what is queued now (an "I'll ask" said
