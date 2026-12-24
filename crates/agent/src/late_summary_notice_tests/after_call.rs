@@ -590,3 +590,116 @@ async fn an_event_moved_before_the_call_is_read_is_not_deleted() {
     assert_eq!((cal.asked("cancel"), cal.events.iter().map(|e| e.2.clone()).collect::<Vec<_>>()), (1, vec![on(2, 13)]));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// What is kept of the ends of calls, by folder.
+fn left_on_disk(state: &AppState) -> usize {
+    std::fs::read_dir(state.calls.root().join(".recording")).into_iter().flatten().count()
+}
+
+/// The call is deleted, cleared away with all or too old while its summary is
+/// written: its words go at once and are not written back, and the appointment
+/// still gets its task.
+#[tokio::test]
+async fn a_deleted_call_leaves_no_words_behind() {
+    for how in ["delete", "clear", "purge"] {
+        let w = world("rw").await;
+        let (silent, asked) = silent_service().await;
+        let (state, root) = state_with(&w, &silent);
+        let s = w.call("hold").await;
+        let starts = agreed(&s, 1).await;
+        let long_ago = (chrono::Utc::now() - chrono::Duration::days(3)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let record = ended(&state, &s, &[], (how == "purge").then_some(long_ago.as_str())).await;
+        let run = being_read(&state, &s, &record, &asked).await;
+        assert_eq!(left_on_disk(&state), 1, "{how}: kept while it is read");
+        match how {
+            "delete" => assert_eq!(state.calls.delete_call(&record.id).await, Ok(true)),
+            "clear" => assert_eq!(state.calls.delete_all_finished().await.0, 1),
+            _ => state.calls.purge_expired(1).await,
+        }
+        assert!(state.calls.get(&record.id).await.is_none(), "{how}");
+        assert_eq!(left_on_disk(&state), 0, "{how}: gone with the call");
+        // What the end of the call goes on to write.
+        state.calls.keep_after_call(&record.id, record.appointment.clone(), SAID.into()).await;
+        assert_eq!(left_on_disk(&state), 0, "{how}: written back");
+        state.calls.after_call_read(&record.id, record.appointment.as_ref().unwrap(), vec!["task".into()]).await;
+        assert_eq!(left_on_disk(&state), 0, "{how}: written back with its tasks");
+        run.shutdown_background();
+        // The end of one deleted before it is read.
+        state.settings_store.apply_patch(&json!({ "summary_api_base": "" })).unwrap();
+        ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), Some(s.book.clone()), call_snap::for_this_call());
+        for _ in 0..100 {
+            if !standing(&w).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(standing(&w).await, vec![(starts[0].clone(), "pending".to_string())], "{how}: the appointment stays");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!((left_on_disk(&state), state.calls.load_notes(&record.id).await.is_none()), (0, true), "{how}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// After a start the phone is waited for, and the owner deletes the call
+/// meanwhile: what was agreed to is there and told of, the call is not read any
+/// more and nothing of it is kept. A sales call leaves nothing at all.
+#[tokio::test]
+async fn a_call_deleted_before_the_phone_is_back_is_not_read() {
+    const SOLD: &str = "接聽：Hello?\n對方：Hi, this is Mia from Brightdesk, our platform is CRM software.\n接聽：Oh?\n對方：Could I book a quick 15-minute demo on Thursday? It's free.";
+    for mode in ["hold", "direct"] {
+        for case in ["plain", "tasks made", "told of none", "judged", "sales words", "over"] {
+            let name = format!("{mode} {case}");
+            let mut w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+            let (mut state, root) = state_with(&w, &url);
+            let s = w.call(mode).await;
+            let starts = agreed(&s, 2).await;
+            let judged: &[&str] = if case == "judged" { &["persona_stall_spam"] } else { &[] };
+            let record = ended(&state, &s, judged, None).await;
+            drop(s);
+            let mut all = record.appointment.clone().unwrap();
+            match case {
+                "tasks made" => keep_calls_for_restart(&state).await,
+                "told of none" => {
+                    let made = appointments::tasks_at_end(&w.store, &record, &all).await;
+                    state.calls.after_call_read(&record.id, &all, made.into_iter().map(|t| t.id).collect()).await;
+                }
+                "sales words" => {
+                    assert!(gemini_live::dialogue_is_sales_for(SOLD, false));
+                    state.calls.keep_after_call(&record.id, Some(all), SOLD.into()).await;
+                }
+                "over" => {
+                    // Both are over by now.
+                    for a in std::iter::once(&mut all.start).chain(all.more.iter_mut().map(|a| &mut a.start)) {
+                        *a = on(-1, 10);
+                    }
+                    (all.end, all.more[0].end) = (on(-1, 11), on(-1, 11));
+                    state.calls.keep_after_call(&record.id, Some(all), SAID.into()).await;
+                }
+                _ => {}
+            }
+            w.reg.unregister_client_sink(PHONE, &w.phone.sink).await;
+            w.reg.set_calendar(PHONE, None).await;
+            anew(&mut state, &mut w, &url);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(state.calls.delete_call(&record.id).await, Ok(true), "{name}");
+            w.store.delete_by_call_ids(&std::collections::HashSet::from([record.id.clone()])).await;
+            w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+            w.reg.set_calendar(PHONE, Some(crate::phone_calendar::Capability::ReadWrite)).await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let status = if mode == "hold" { "pending" } else { "booked" };
+            let there: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
+            let direct = usize::from(mode == "direct") * 2;
+            match case {
+                "judged" | "sales words" => assert_eq!((standing(&w).await, events(&w)), (vec![], 0), "{name}"),
+                // One that waits for the owner stays, like any whose call is deleted.
+                "over" => assert_eq!(standing(&w).await.len(), if mode == "hold" { 2 } else { 0 }, "{name}"),
+                _ => assert_eq!((standing(&w).await, told(&w).await, events(&w)), (there, vec![1, 1], direct), "{name}"),
+            }
+            assert!(asked.lock().unwrap().is_empty(), "{name}: the call is not read");
+            assert_eq!(left_on_disk(&state), 0, "{name}");
+            assert!(w.store.list(0).await.iter().all(|t| t.transcript.is_empty()), "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}

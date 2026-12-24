@@ -2385,8 +2385,9 @@ pub struct CallStore {
     /// Calls going on now marked an errand's ([`ActiveCall::push_event`]):
     /// their index rows say so only once they end.
     errand_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
-    /// One change of an [`AfterCall`] at a time.
-    after_calls: Arc<std::sync::Mutex<()>>,
+    /// One change of an [`AfterCall`] at a time. The calls deleted while the end of
+    /// some call was being seen to: nothing more is written of theirs.
+    after_calls: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// Since when the ends of calls now being seen to are ([`WrapUp`]).
     wrap_ups: Arc<std::sync::Mutex<Vec<(u64, Instant)>>>,
 }
@@ -2536,11 +2537,11 @@ impl CallStore {
         if !record_id_ok(id) {
             return;
         }
-        let (one, dir, id) = (self.after_calls.clone(), after_dir(&self.root, id), id.to_string());
+        let (one, dir, file) = (self.after_calls.clone(), after_dir(&self.root, id), id.to_string());
         let done = tokio::task::spawn_blocking(move || {
-            let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+            let deleted = one.lock().unwrap_or_else(|e| e.into_inner());
             let was = read_after_call(&dir);
-            let kept = match change(was.clone()) {
+            let kept = match change(was.clone()).filter(|_| !deleted.contains(&file)) {
                 Some(new) => {
                     if let Some(words) = words {
                         crate::private_file::create_dir_private(&dir)?;
@@ -2584,6 +2585,29 @@ impl CallStore {
     pub async fn after_call_read(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>) {
         let new = (!tasks.is_empty()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks) });
         self.change_after_call(id, None, |_| new).await;
+    }
+
+    /// The records of `ids` are deleted: what is kept of their ends goes with them,
+    /// and is not written again by an end still being seen to.
+    async fn forget_after_calls(&self, ids: Vec<String>) {
+        let (one, wrap_ups, root) = (self.after_calls.clone(), self.wrap_ups.clone(), self.root.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut deleted = one.lock().unwrap_or_else(|e| e.into_inner());
+            // The ends of the calls deleted before are over.
+            if wrap_ups.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                deleted.clear();
+            } else {
+                deleted.extend(ids.iter().cloned());
+            }
+            for id in ids.iter().filter(|id| record_id_ok(id)) {
+                if let Err(e) = fs::remove_dir_all(after_dir(&root, id)) {
+                    if e.kind() != io::ErrorKind::NotFound {
+                        warn!("what is left of the end of a deleted call not removed id={id}: {e}");
+                    }
+                }
+            }
+        })
+        .await;
     }
 
     /// Nothing is left to do for call `id`.
@@ -2873,6 +2897,9 @@ impl CallStore {
             }
         };
         self.write_index_snapshot(snap).await;
+        if changed {
+            self.forget_after_calls(expired.iter().map(|c| c.id.clone()).collect()).await;
+        }
 
         let expired_count = expired.len();
         let root = self.root.clone();
@@ -3518,6 +3545,7 @@ impl CallStore {
             remove_record_artifacts(&root, &removed);
         })
         .await;
+        self.forget_after_calls(vec![id.to_string()]).await;
         info!(call_id = id, "call record deleted");
         Ok(true)
     }
@@ -3561,6 +3589,7 @@ impl CallStore {
             }
         })
         .await;
+        self.forget_after_calls(ids.iter().cloned().collect()).await;
         info!(deleted = count, "finished call records cleared");
         (count, ids)
     }
