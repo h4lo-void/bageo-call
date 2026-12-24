@@ -544,6 +544,138 @@ fn an_amount_is_never_a_blank_in_the_result() {
     }
 }
 
+/// The two Chinese calls that passed a message on and came out as "you decide"
+/// (late_zh): there the AI had put what the restaurant said to the owner, who
+/// did not answer; in the English and Japanese ones it had not. The result's
+/// read is told the errand is the owner's own request, and a result that waits
+/// for a yes to nothing beyond it is done.
+#[test]
+fn result_text_a_message_they_agreed_to_waits_for_no_yes() {
+    let task = "跟他們說我明天會晚 20 分鐘到，原本約晚上 7 點，名字王先生。請他們保留位子。";
+    let call = "對方：喂，您好。X餐廳很高興為您服務。\n接聽：王先生明天可能會晚20分鐘到達，想請你們幫忙保留位子，謝謝。\n對方：沒問題。晚20分鐘沒關係的。我們會幫王先生把位子保留到7點半喔。\n接聽：好的，謝謝您的配合。我會再將保留時間轉達給王先生。";
+    let mut b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), ..Default::default() };
+    b.commit_guard.state = universal::CommitState::PendingCheck;
+    let asked = vec![("對方提議：保留位子到七點半。這件事要你同意才行。這次同意嗎？".to_string(), None)];
+    for only_asks in [true, false] {
+        b.only_asks = only_asks;
+        let input = universal::result_input(&b, call, &[], &asked);
+        assert_eq!(input.contains("needs no further yes of theirs") && input.contains("\"beyond\""), only_asks, "{input}");
+        assert_eq!(input.contains("let the AI decide nothing"), !only_asks, "{input}");
+    }
+    let reply = |beyond: Value, confirmed: Value, quotes: Value| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "餐廳同意保留到 7 點半，但需要你確認是否同意這個保留時間。",
+        "details": "等待你的確認。", "confirmed": confirmed, "accepted": false, "quotes": quotes, "beyond": beyond, "unanswered": ["是否同意保留到 7 點半"],
+        "commitments": [{"line": 4, "quote": "我會再將保留時間轉達給王先生", "text": "會將保留時間轉達給王先生", "kind": "promise", "action": "", "owner_yes": ""}]});
+    let kept = json!({"line": 3, "quote": "我們會幫王先生把位子保留到7點半喔"});
+    b.only_asks = true;
+    let r = read_result(&b, "zh-TW", &[], call, reply(json!(""), kept.clone(), json!([])));
+    assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("done", ""), "{r:?}");
+    assert!(r.summary.starts_with("<done>：跟他們說我明天會晚 20 分鐘到") && r.details.contains("保留到7點半"), "{r:?}");
+    assert!(!format!("{}{}", r.summary, r.details).contains("確認") && r.unanswered_by_owner.is_empty(), "{r:?}");
+    // Their words in another language than the owner's are kept as the original.
+    let en = "對方：That's completely fine. We'll keep the table until 7:30.";
+    let r = read_result(&b, "zh-TW", &[], en, reply(json!(""), json!({"line": 1, "quote": "We'll keep the table until 7:30"}), json!([])));
+    assert!(r.outcome == "done" && r.details.is_empty() && r.original_text.contains("until 7:30"), "{r:?}");
+    // Something new, a price, no words of theirs, an answer that does not say, or an errand that buys: the owner's.
+    let price = json!([{"line": 3, "quote": "保留到7點半", "total": 500, "currency": "TWD", "includes_all_fees": true}]);
+    for (only_asks, reply) in [
+        (true, reply(json!("要不要改訂包廂"), kept.clone(), json!([]))),
+        (true, reply(json!(""), kept.clone(), price)),
+        (true, reply(json!(""), Value::Null, json!([]))),
+        (true, reply(Value::Null, kept.clone(), json!([]))),
+        (false, reply(json!(""), kept.clone(), json!([]))),
+    ] {
+        b.only_asks = only_asks;
+        let r = read_result(&b, "zh-TW", &[], call, reply);
+        assert_eq!(r.outcome, "need_owner", "{only_asks}: {r:?}");
+    }
+}
+
+/// "The shop has noted down two boxes", where it had only asked (push_vi,
+/// push_zh.9): not written, in nine languages (and Arabic and Thai). A phone
+/// number or an answer that was noted down stays.
+#[test]
+fn result_text_nothing_the_shop_only_asked_about_is_noted_down() {
+    let call = "對方：兩盒一共是900塊。那我現在幫您登記下來囉？\n接聽：目前尚未決定。\n對方：好啦，我不能再等了。";
+    for (lang, claims, fine) in [
+        ("zh-TW", vec!["對方已記錄2盒綜合餅乾禮盒，總價 900 元，但尚未取得主人的回覆。", "店家已記錄兩盒綜合餅乾禮盒。", "店家記下了兩盒。"], vec!["店家已記錄您的電話。", "店家希望直接記錄訂單。", "AI 已記錄店家的回覆。"]),
+        ("zh-CN", vec!["店家已记录两盒饼干礼盒。"], vec!["店家询问是否记录订单。"]),
+        ("en", vec!["The shop has noted two boxes.", "Two boxes were written down."], vec!["The shop noted that it closes at six."]),
+        ("ja", vec!["お店は2箱を記録しました。"], vec!["お店は記録するか確認しています。"]),
+        ("ko", vec!["가게가 두 상자를 기록했습니다."], vec!["가게가 기록할지 물었습니다."]),
+        ("es", vec!["La tienda ha anotado dos cajas."], vec!["La tienda pregunta por dos cajas."]),
+        ("fr", vec!["La boutique a noté deux boîtes."], vec!["La boutique n'a rien noté."]),
+        ("de", vec!["Der Laden hat zwei Dosen notiert."], vec!["Der Laden hat nichts notiert."]),
+        ("pt", vec!["A loja anotou duas caixas."], vec!["A loja não anotou nada."]),
+        ("ar", vec!["تم تدوين علبتين."], vec!["لم يتم تدوين أي شيء."]),
+        ("th", vec!["ร้านได้บันทึกสองกล่อง"], vec!["ร้านยังไม่ได้บันทึก"]),
+    ] {
+        let b = universal::UniversalBrief { revision: 1, task: "2 x cookies".into(), ..Default::default() };
+        let reply = |text: &str| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": text, "details": text, "accepted": false, "quotes": []});
+        for claim in claims {
+            let r = read_result(&b, lang, &[], call, reply(claim));
+            assert!(r.summary.contains("2 x cookies") && !r.summary.contains(claim) && !r.details.contains(claim.split(['，', '。', '.']).next().unwrap()), "{lang}: {r:?}");
+        }
+        for text in fine {
+            let r = read_result(&b, lang, &[], call, reply(text));
+            assert_eq!((r.summary.as_str(), r.details.as_str()), (text, text), "{lang}");
+        }
+    }
+    let p = universal::result_prompt("Traditional Chinese", "now");
+    assert!(p.contains("only when an Other side line says it is done"), "{p}");
+}
+
+/// The numbers of the lines the model read (push_de: "（L4）") are taken out; a
+/// floor, a model, a time or a door number stays, and so does "L4" where the
+/// call or the errand names it. An amount mark in what was left unanswered is
+/// written too (push_vi).
+#[test]
+fn result_text_line_numbers_do_not_reach_the_owner() {
+    let line = |n: usize| format!("對方：第{n}句，45 Euro。");
+    let call: String = (1..=12).map(line).collect::<Vec<_>>().join("\n");
+    let b = universal::UniversalBrief { revision: 1, task: "訂兩盒".into(), ..Default::default() };
+    let read = |b: &universal::UniversalBrief, call: &str, text: &str| {
+        let r = read_result(b, "zh-TW", &[], call, json!({"outcome": "need_owner", "summary": text, "details": text, "accepted": false, "quotes": [], "unanswered": [text],
+            "commitments": [{"line": 1, "quote": "x", "text": text, "kind": "other"}]}));
+        assert_eq!((r.summary.as_str(), r.unanswered_by_owner[0].as_str()), (r.details.as_str(), r.details.as_str()));
+        r.details
+    };
+    for (text, want) in [
+        ("總價為 45 歐元（L4）。店家同意等待（L10）。", "總價為 45 歐元。店家同意等待。"),
+        ("總價為 45 歐元 (L4, L10)。", "總價為 45 歐元。"),
+        ("店家同意等待【L2-L4】，再聯絡（見 L7、L8）", "店家同意等待，再聯絡"),
+        ("店家同意等待 [第L4行]。", "店家同意等待。"),
+    ] {
+        assert_eq!(read(&b, &call, text), want);
+    }
+    for text in ["地址是中山路 4 號（L 棟 4 樓）", "型號 L10，尺寸 L", "店在三樓（L99）", "營業到 10:30（週五）", "您問的那台筆記型電腦已經到貨了，型號是（L14 Gen 3）", "（A4）紙 2 包", "15:00（下午）取貨"] {
+        assert_eq!(read(&b, &call, text), text);
+    }
+    let floor = format!("{call}\n對方：我們在 L4，電梯出來左邊。");
+    assert_eq!(read(&b, &floor, "店在百貨公司（L4）"), "店在百貨公司（L4）");
+    assert_eq!(read(&b, &call, "是否同意以 {45} 歐元訂購"), "是否同意以 45 歐元訂購");
+}
+
+/// A Hebrew word in a Chinese result of an Arabic call (push_ar): the result's
+/// model wrote it, nothing it was given has any. Asked for once more; a name in
+/// a writing the call or the errand has is no slip, and a second answer with
+/// one is taken as it is: nothing is cut.
+#[tokio::test]
+async fn result_text_a_writing_nobody_used_is_asked_again() {
+    let task = "訂 2 盒";
+    let call = "對方：تمام، العلبتين عاملين 900 جنيه.\n接聽：براجع مع الأستاذ وانغ بس";
+    for (summary, name, asked) in [
+        ("店家報價 900 جنيه עבור 2 盒", "", 2),
+        ("店家報價 900 جنيه，等您確認", "", 1),
+        ("店家報價 900，等您確認", "", 1),
+        ("店家 さくら 報價 900", "さくら", 1),
+    ] {
+        let b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), public_facts: universal::PublicFacts { booking_name: name.into(), ..Default::default() }, ..Default::default() };
+        let (r, bodies, _) = ended_universal(b, json!({"outcome": "need_owner", "summary": summary, "accepted": false, "quotes": []}), call).await;
+        assert_eq!(bodies.len(), asked, "{summary}");
+        assert_eq!(r.summary, summary, "nothing is cut");
+    }
+}
+
 /// The call record's summary follows the result: the same call is not "confirmed,
 /// nothing to do" on one page and "you agreed to nothing" on the other.
 #[test]
