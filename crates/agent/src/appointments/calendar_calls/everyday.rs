@@ -684,3 +684,50 @@ async fn pickday() {
         }
     }
 }
+
+/// Shop mode: nothing a calendar call is given (rules, notes, tool descriptions
+/// and tool answers) names the owner.
+#[tokio::test]
+async fn shop_no_name_in_what_a_calendar_call_is_told() {
+    let w = world("rw").await;
+    w.had("direct", &on(20, 10), "Alex").await;
+    let now = chrono::Local::now();
+    let at = next(Weekday::Mon, 10);
+    let mut said = Vec::new();
+    for accept in ["hold", "direct"] {
+        for style in ["persona", "assistant"] {
+            for name in ["Sunny Cafe", ""] {
+                let mut rt = everyday(accept);
+                rt.owner_name = "王小明".into();
+                rt.owner_aliases = vec!["小明哥".into()];
+                rt.answer_style = style.into();
+                rt.shop_mode = true;
+                rt.shop_name = name.into();
+                rt.appointment_caller_changes = true;
+                let was = locale::set_thread_active(Some(rt.locale_active()));
+                let mut s = w.call_with(&rt, CALLER).await;
+                for lang in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                    let lang = Lang::parse_any(lang).unwrap();
+                    s.set_prompt_lang(Some(lang));
+                    for reply in [Reply::Sms, Reply::Call, Reply::None] {
+                        s.reply = reply;
+                        said.extend([s.prompt_note(now), s.prompt_stub(), s.session_note(now)]);
+                        let mut active = rt.locale_active();
+                        active.lang = lang;
+                        said.extend([prompt_block(reply, &active, now.naive_local(), "+08:00"), prompt_stub(reply, &active), check_back_said(&active, reply)]);
+                    }
+                }
+                said.push(s.declarations(true, true).to_string());
+                let mut c = Talked::new(&rt).await;
+                c.says("Would Monday at ten work?");
+                said.push(c.checks(json!({ "start": at })).await.to_string());
+                said.push(c.sets(&at, json!({})).await.to_string());
+                c.says("Yes.");
+                said.push(c.sets(&at, json!({})).await.to_string());
+                locale::set_thread_active(was);
+            }
+        }
+    }
+    let wrong: Vec<&String> = said.iter().filter(|s| s.contains("王小明") || s.contains("小明哥")).collect();
+    assert!(wrong.is_empty(), "{} of {} name the owner, first: {:#?}", wrong.len(), said.len(), &wrong[..wrong.len().min(3)]);
+}

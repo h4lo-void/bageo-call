@@ -6350,7 +6350,7 @@ pub async fn run_session(
         carrier_note: carrier_note_due(&lang_plan, crate::locale::current() == crate::locale::Lang::ZhTw),
         style: active.talk_style.map(|level| crate::prompts::StyleSel { level, assistant: active.assistant }),
         stall: false,
-        owner: active.owner.as_str(),
+        owner: active.caller_owner(prompt_lang),
         dialect: lang_plan.dialect,
     });
     let scoped = |p: &str| -> String {

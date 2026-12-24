@@ -128,6 +128,7 @@
     "ap_sms_code": "Fehlercode {}",
     "ap_sms_hi_owner": "Hallo, hier ist {}. ",
     "ap_sms_hi": "Hallo. ",
+    "ap_sms_hi_shop": "Guten Tag, hier ist {}. ",
     "ap_sms_ok": "{} passt mir. Bis dann!",
     "ap_sms_no": "Tut mir leid, {} passt mir doch nicht. Können wir einen anderen Termin finden?",
     "ap_sms_busy": "dieselbe SMS wird schon gesendet",

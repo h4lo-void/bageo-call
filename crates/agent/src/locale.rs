@@ -331,6 +331,16 @@ pub struct Active {
     pub talk_style: Option<u8>,
     /// Shop mode: the shop's name (may be empty); None while it is off.
     pub shop: Option<String>,
+    /// Shop mode switched on, whatever prompt is in use: the shop's name (may be
+    /// empty). Nothing said to a caller then carries the owner's name.
+    pub shop_self: Option<String>,
+}
+
+impl Active {
+    /// [`Self::owner`] for what a caller is answered with ([`crate::prompts::caller_owner`]).
+    pub fn caller_owner(&self, lang: Lang) -> &str {
+        crate::prompts::caller_owner(lang, self.shop_self.is_some(), &self.owner)
+    }
 }
 
 impl Default for Active {
@@ -349,6 +359,7 @@ impl Default for Active {
             home_country: None,
             talk_style: None,
             shop: None,
+            shop_self: None,
         }
     }
 }

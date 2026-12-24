@@ -128,6 +128,7 @@
     "ap_sms_code": "error code {}",
     "ap_sms_hi_owner": "Hi, it's {}. ",
     "ap_sms_hi": "Hi! ",
+    "ap_sms_hi_shop": "Hi, this is {}. ",
     "ap_sms_ok": "{} works for me. See you then!",
     "ap_sms_no": "Sorry, {} won't work for me after all. Could we find another time?",
     "ap_sms_busy": "the same text is already being sent",

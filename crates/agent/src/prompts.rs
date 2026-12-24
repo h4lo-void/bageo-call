@@ -269,6 +269,15 @@ crate::prompt_book::prompt_texts! {
     /// of a shop's phone in each language.
     ZH_EVERYDAY_BLOCK = "zh-TW/everyday_block";
     EN_EVERYDAY_BLOCK = "en/everyday_block";
+    /// Shop mode: the parts of the hard line and of who-you-are that name the
+    /// owner, and what stands there instead ([with_shop_guard]).
+    ZH_SHOP_OWNER_NAMES = "zh-TW/shop_owner_names";
+    EN_SHOP_OWNER_NAMES = "en/shop_owner_names";
+    ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
+    EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
+    EN_SHOP_CALLBACK_WHO_ASSISTANT = "en/appointments_callback_who_shop_assistant";
+    EN_SHOP_CALLBACK_AI_DISCLOSURE = "en/appointments_callback_ai_disclosure_shop";
     ZH_SHOP_BLOCK = "zh-TW/shop_block";
     ZH_SHOP_BLOCK_NAME = "zh-TW/shop_block_name";
     ZH_SHOP_KICK = "zh-TW/shop_kick";
@@ -1243,6 +1252,41 @@ pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &
     insert_before_guard(&prompt, lang, &text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK))
 }
 
+/// `prompt`, built from `ctx`, of a call in shop mode, the owner's own prompt
+/// included: its hard line never names the owner or has the AI pass for them.
+/// Only those parts change; the rest of the line stays.
+pub fn with_shop_guard(prompt: &str, ctx: &Ctx, calendar: bool) -> String {
+    let p = pack_with(ctx.lang, calendar && ctx.stall != StallPrompt::Full);
+    let guard = p.guard_with(ctx.assistant, ctx.owner_admits_ai, ctx.stall);
+    let swaps = if zh_ins(ctx.lang) {
+        zh_text(ctx.lang, ZH_SHOP_GUARD_SWAPS.get().to_string())
+    } else {
+        EN_SHOP_GUARD_SWAPS.get().to_string()
+    };
+    let shop = swap_pairs(&swaps).iter().fold(guard.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
+    prompt.replace(&guard.replace("{owner}", &owner_label(ctx.lang, ctx.owner)), &shop)
+}
+
+/// Who a shop's call-back is for, in its English script.
+pub fn shop_caller(shop: &str) -> String {
+    if shop.is_empty() { "the shop".to_string() } else { shop.to_string() }
+}
+
+/// Who is calling on a shop's call-back ([shop_caller]).
+pub fn shop_callback_who(shop: &str, assistant: bool) -> String {
+    let text = if assistant { &EN_SHOP_CALLBACK_WHO_ASSISTANT } else { &EN_SHOP_CALLBACK_WHO };
+    text.fill(&[("shop", &shop)])
+}
+
+/// The line on a call-back as the owner, or for a shop, on being asked whether it is an AI.
+pub fn callback_ai_disclosure(name: &str, shop: bool) -> String {
+    if shop {
+        EN_SHOP_CALLBACK_AI_DISCLOSURE.fill(&[("shop", &name)])
+    } else {
+        crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &name)])
+    }
+}
+
 /// `prompt` with `section`, which starts with its heading in brackets, in place of
 /// the one it has under that heading; before everything else when it has none.
 fn with_section(prompt: &str, section: &str) -> String {
@@ -1644,6 +1688,33 @@ pub struct Ctx<'a> {
 pub(crate) fn stall_keep_owner_line(prompt: &str) -> Option<Cow<'static, str>> {
     let line = EN_AI_IDENTITY_STALL.get();
     prompt.contains(line.as_ref()).then_some(line)
+}
+
+/// The owner's name in what a caller is answered with: none in shop mode, where
+/// Chinese prompts say 老闆 and the others their stand-in ([owner_label]).
+pub fn caller_owner(lang: Lang, shop: bool, owner: &str) -> &str {
+    match lang {
+        _ if !shop => owner,
+        Lang::ZhTw => "老闆",
+        Lang::ZhCn => "老板",
+        _ => "",
+    }
+}
+
+/// The one place a shop's prompt has the owner's names, so that a caller asking
+/// for them by name is understood. Unchanged with no name and no alias set.
+pub fn with_shop_owner_names(prompt: &str, lang: Lang, owner: &str, aliases: &[String]) -> String {
+    let all: Vec<String> = std::iter::once(owner.to_string()).chain(aliases.iter().cloned()).filter(|n| !prompt_name(n).is_empty()).collect();
+    let names = alias_list(lang, "", &all);
+    if names.is_empty() {
+        return prompt.to_string();
+    }
+    let block = if zh_ins(lang) {
+        crate::prompt_book::fill_in(&zh_text(lang, ZH_SHOP_OWNER_NAMES.get().to_string()), &[("names", &names)])
+    } else {
+        EN_SHOP_OWNER_NAMES.fill(&[("names", &names)])
+    };
+    insert_before_guard(prompt, lang, &block)
 }
 
 /// The owner's name in prompts; the language's stand-in when none is set.

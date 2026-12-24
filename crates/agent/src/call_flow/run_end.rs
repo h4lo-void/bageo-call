@@ -144,7 +144,7 @@ pub(crate) async fn run_gemini_session_to_end(
                         if audio_seen_at.is_some_and(|t| greeted || t.elapsed() >= urgent_call::AT_ONCE_GREETING_WAIT) {
                             at_once_asked = true;
                             let rt = state.settings_store.snapshot();
-                            ctl.resume_with(urgent_call::put_through_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+                            ctl.resume_with(urgent_call::put_through_turn(rt.lang(), rt.is_assistant_style(), rt.caller_owner(rt.lang())));
                             ctl.note_hold_line_from(delivered_bytes.load(Ordering::Relaxed));
                             info!("Forward at once serial={serial}: the AI asks the caller to hold on, the phone dials next");
                         }
@@ -240,8 +240,8 @@ pub(crate) async fn run_gemini_session_to_end(
                         // `whitelist_mode` emergency with the owner's number set (or standalone
                         // `urgent_prompt` local takeover): handle urgent call prompt/transfer.
                         if let Some(ctl) = urgent_ctl.clone().filter(|c| !c.dial_blocked()) {
-                            let on_fail = urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
-                            let on_callback = urgent_call::callback_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
+                            let on_fail = urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), rt.caller_owner(rt.lang()));
+                            let on_callback = urgent_call::callback_turn(rt.lang(), rt.is_assistant_style(), rt.caller_owner(rt.lang()));
                             let use_local_prompt = ctl.takeover_here();
                             let can_allow = ctl
                                 .limit_key()
