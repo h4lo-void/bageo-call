@@ -3952,6 +3952,29 @@ pub fn ask_response(id: &str, response: Value, blocking: bool) -> Value {
     crate::gemini_live::tools::function_response(id, ASK_OWNER, response, scheduling)
 }
 
+/// A function's answer after words of the AI's were held back and dropped
+/// when it called (`unheard`): it takes them for said, and said nothing more
+/// while the owner was asked (11 s of silence on real calls).
+pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
+    if let Some(o) = response.as_object_mut().filter(|_| unheard) {
+        let text = format!(
+            "The other side heard nothing you said since they last spoke. Say what this answer has you tell them now, in one short sentence that begins with no word of agreement. {}",
+            CALL_LANGUAGE.get()
+        );
+        o.insert("unheard".into(), json!(text));
+    }
+    response
+}
+
+/// Told to the AI when it began to answer a new number or price of theirs
+/// without a function call first: nothing of that reply was heard.
+pub fn offer_first_client_content() -> String {
+    crate::prompts::client_turn(&format!(
+        "[System note, not said by the other person] The other side did not hear what you just began to say: they named a new number, and an answer to it is heard only after the program has it. If it is a price, a fee, a time or anything else they offer or change, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start. {}",
+        CALL_LANGUAGE.get()
+    ))
+}
+
 /// The other side picked up and spoke, and the AI has not started.
 pub fn kick_client_content() -> String {
     crate::prompts::client_turn(

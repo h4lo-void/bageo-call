@@ -312,6 +312,14 @@ const ASK_FIRST_LINES: [&str; 2] = [
     "End with thanks; of what comes next, say at most that you will pass it on and get back to them.",
 ];
 
+/// The third line of a call that is to order, buy or book something while the
+/// AI decides nothing on its own, in place of [ASK_FIRST_LINES]'s. On real
+/// calls a shop took "I would like to order" for the order and "can you hold
+/// it?" for the go-ahead, and the AI read "take it down" out as "I have put it
+/// down for you". A call that only asks or passes something on keeps the
+/// other line: a table the owner already has may be held.
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile.";
+
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
     /// least of how many, the owner-only questions, the private references;
@@ -449,6 +457,7 @@ impl UniversalBrief {
                 }
             } else {
                 let line = match i {
+                    2 if !ai_may_decide() && !self.only_asks => ORDER_FIRST_LINE,
                     2 if !ai_may_decide() => ASK_FIRST_LINES[0],
                     5 if !ai_may_decide() => ASK_FIRST_LINES[1],
                     _ => line,
@@ -986,7 +995,7 @@ impl ProposalVerdict {
             }
             ProposalVerdict::ClarifyWithCallee(_) => "Do not accept yet. First ask them to make clear what ask_about names, then check the offer again.",
             ProposalVerdict::AskOwner(_) => {
-                "Do not accept yet. Tell them you need to check with the person you are calling for, and ask whether they can hold it and until when."
+                "Do not accept yet: nothing is decided. Tell them in one short sentence that begins with no word of agreement: it is not decided yet, and you ask them not to place or register it yet."
             }
             ProposalVerdict::Deny => "Do not accept this. Decline politely.",
             ProposalVerdict::QueryExistingOnly => "An order or booking may already exist. Only ask about the existing one; do not make another.",
@@ -3636,12 +3645,16 @@ pub fn owner_reply(q: &OwnerQuestion, response: &Value, same: impl Fn(&str, &str
     }
 }
 
-/// What the call hears once an offer's question is with the owner: to hold
-/// off and ask the other side to hold it; never the question itself.
+/// What the call hears once an offer's question is with the owner: to say at
+/// once that nothing is decided, that it is not to be placed yet and that the
+/// owner is being asked; never the question itself. (Told to ask whether they
+/// can hold it, the AI asked a shop to keep the order, and the shop did.)
 pub fn with_owner_live_json() -> Value {
-    let mut v = ProposalVerdict::AskOwner(OwnerAsk { why: OwnerWhy::NotAuthorized, total_minor: None, currency: String::new(), limit_id: String::new(), missing: Vec::new() }).to_live_json();
-    v["sent"] = json!(true);
-    v
+    json!({
+        "decision": "ask_owner",
+        "sent": true,
+        "next": "This offer is with the person you call for now, and nothing is decided. Tell the other side at once, in one short sentence that begins with no word of agreement: it is not decided yet, you ask them not to place or register it yet, and you are asking the person you call for right now. Then wait quietly; their answer comes as a note.",
+    })
 }
 
 /// What the call hears when it hands over an offer the owner is already being
@@ -3674,9 +3687,14 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
             "instruction": "This is what the person you call for said about that offer. A plain yes to it: you may accept that one offer, as it was made, and nothing else. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes: put it to the other side, accept nothing, and check what they answer again.",
         }),
         OwnerReply::Superseded => json!({"answer": Value::Null, "owner_available": false, "superseded": true}),
-        OwnerReply::None => json!({
+        // A call that only passes something on may have a table to keep.
+        OwnerReply::None if b.only_asks => json!({
             "decision": "owner_unanswered",
             "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing; ask the other side whether they can hold it, and until when.",
+        }),
+        OwnerReply::None => json!({
+            "decision": "owner_unanswered",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }

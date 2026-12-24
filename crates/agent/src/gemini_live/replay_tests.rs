@@ -7310,9 +7310,9 @@ async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
     }
 }
 
-/// No function call comes: the reply goes out whole, no more than a second
-/// late, or as soon as its turn is over; nothing is asked again and the call
-/// goes on.
+/// No number in their words and no function call comes: the reply goes out
+/// whole, no more than a second late, or as soon as its turn is over; nothing
+/// is asked again and the call goes on.
 #[tokio::test]
 async fn replay_offer_hold_without_a_call_the_reply_is_a_second_late_at_most() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -7322,7 +7322,7 @@ async fn replay_offer_hold_without_a_call_the_reply_is_a_second_late_at_most() {
         let mut s = opened();
         s.extend(short_turn(COOKIES_OPENING));
         s.push(Step::Pause(100));
-        s.push(Step::Send(in_text("總共900塊喔，請問要什麼口味？")));
+        s.push(Step::Send(in_text("有的有的，請問要什麼口味？")));
         let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
         s.push(Step::Send(model_audio(200)));
         s.push(Step::Send(out_text("都可以，請問有哪些？")));
