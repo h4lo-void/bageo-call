@@ -36,7 +36,8 @@ pub const CALLER_QUIET: Duration = Duration::from_millis(1200);
 pub fn client_content(text: &str, lang: Lang, assistant: bool) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(['«', '»'], "\"");
     let note = if assistant {
-        let owner = crate::prompts::owner_label(lang, &crate::locale::active().owner);
+        let active = crate::locale::active();
+        let owner = crate::prompts::owner_label(lang, active.caller_owner(lang));
         EN_OWNER_NOTE_ASSISTANT.fill(&[("owner", &owner), ("text", &text)])
     } else {
         EN_OWNER_NOTE_PERSONA.fill(&[("text", &text)])

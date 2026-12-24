@@ -2301,6 +2301,12 @@ impl RuntimeSettings {
         }
     }
 
+    /// The owner's name for what a caller is answered with; summaries, errands and
+    /// the owner's own pages use [`Self::owner_name`].
+    pub fn caller_owner(&self, lang: crate::locale::Lang) -> &str {
+        crate::prompts::caller_owner(lang, self.shop_mode, &self.owner_name)
+    }
+
     /// Shop mode in effect: the shop's name as it goes into a prompt (empty:
     /// none given). None while it is off, or with the owner's own prompt,
     /// which says how to talk itself.
@@ -2361,14 +2367,21 @@ impl RuntimeSettings {
             about.work.clear();
             about.extra.clear();
         }
+        // In shop mode nothing here names the owner. What they wrote themselves
+        // keeps their name; a saved copy of a built-in prompt is the built-in one.
+        let custom = match self.shop_mode {
+            false => std::borrow::Cow::Borrowed(self.active_custom_prompt()),
+            true if self.uses_builtin_prompt() => std::borrow::Cow::Borrowed(""),
+            true => std::borrow::Cow::Owned(self.active_custom_prompt().replace("{owner}", &crate::prompts::owner_label(lang, &self.owner_name))),
+        };
         let ctx = crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
             // Kept talking as a sales / scam call, nobody is a shop's customer.
             owner_admits_ai: self.owner_admits_ai() && (stall != crate::gemini_live::StallPrompt::Full || !self.persona_stay_owner),
-            owner: &self.owner_name,
-            aliases: &self.owner_aliases,
-            custom: self.active_custom_prompt(),
+            owner: self.caller_owner(lang),
+            aliases: if self.shop_mode { &[] } else { &self.owner_aliases },
+            custom: &custom,
             status,
             stall,
             knowledge: kb,
@@ -2380,9 +2393,13 @@ impl RuntimeSettings {
         if self.shop_mode {
             prompt = crate::prompts::with_shop_guard(&prompt, &ctx, calendar);
         }
+        // A caller kept talking as sales or scam is told no name at all.
+        if self.shop_mode && stall != crate::gemini_live::StallPrompt::Full {
+            prompt = crate::prompts::with_shop_owner_names(&prompt, lang, &self.owner_name, &self.owner_aliases);
+        }
         match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
-            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), &self.owner_name, &shop),
+            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), self.caller_owner(lang), &shop),
             // Nor as somebody the owner knows; the owner's own prompt says itself how to talk.
             None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, &self.owner_name),
             _ => prompt,
@@ -2411,7 +2428,7 @@ impl RuntimeSettings {
         if self.knowledge_contacts_only && self.owner_status_enabled {
             let st = crate::gemini_live::sanitize_owner_status(&self.owner_status_text);
             if !st.is_empty() {
-                let owner = crate::prompts::owner_label(lang, &self.owner_name);
+                let owner = crate::prompts::owner_label(lang, self.caller_owner(lang));
                 out.push_str(
                     &crate::prompts::pack(lang)
                         .status_block
@@ -2422,7 +2439,7 @@ impl RuntimeSettings {
         }
         let combined_kb = kb_parts.join("\n");
         if !combined_kb.is_empty() {
-            out.push_str(&crate::prompts::knowledge_block_for(lang, &self.owner_name, &combined_kb));
+            out.push_str(&crate::prompts::knowledge_block_for(lang, self.caller_owner(lang), &combined_kb));
         }
         if self.knowledge_contacts_only && (!self.about_work.is_empty() || !self.about_extra.is_empty()) {
             let contact_about = crate::prompts::About {
@@ -2433,7 +2450,7 @@ impl RuntimeSettings {
             out.push_str(&crate::prompts::about_block(
                 lang,
                 self.is_assistant_style(),
-                &self.owner_name,
+                self.caller_owner(lang),
                 &contact_about,
                 &combined_kb,
             ));
@@ -2536,11 +2553,15 @@ impl RuntimeSettings {
         } else {
             self.gemini_system_prompt.clone()
         };
-        crate::gemini_live::with_owner_status(
+        let prompt = crate::gemini_live::with_owner_status(
             &base,
             self.owner_status_enabled,
             &self.owner_status_text,
-        )
+        );
+        if self.shop_mode {
+            return crate::prompts::with_shop_owner_names(&prompt, crate::locale::Lang::ZhTw, &self.owner_name, &self.owner_aliases);
+        }
+        prompt
     }
 
     /// The Gemini keys a call may use, in the order it tries them: `main`
@@ -7269,7 +7290,10 @@ mod tests {
                 let kick = crate::prompts::kick_open_shop(name, lang, lang, assistant, None, None, false, None);
                 let now = on.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
                 let was = off.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
-                let length = now.chars().count() + kick.chars().count();
+                // Without the paragraph that only says whom a caller asking for the owner means.
+                let asked = crate::prompts::with_shop_owner_names("", lang, "王小明", &[]);
+                assert!(now.contains(&asked) && asked.chars().count() <= 200, "{asked}");
+                let length = now.chars().count() - asked.chars().count() + kick.chars().count();
                 if length > before {
                     wrong.push(format!("{style} {name:?} {lang:?}: {length}, was {before}"));
                 }
@@ -7355,6 +7379,13 @@ mod tests {
                             }
                             if style == "persona" && !(line.contains(private) || lang.is_zh() && code == "zh-CN" && line.contains("不要给、也不要编")) {
                                 wrong.push(format!("{case}: personal details rule changed: {line}"));
+                            }
+                            // The whole prompt: the name only where asking for the owner is explained,
+                            // and nowhere on a call kept talking.
+                            let asked = crate::prompts::with_shop_owner_names("", lang, "王小明", &[]);
+                            let rest = if stall == StallPrompt::Full { prompt.clone() } else { prompt.replacen(&asked, "", 1) };
+                            if rest.contains("王小明") || (stall != StallPrompt::Full && !prompt.contains(&asked)) {
+                                wrong.push(format!("{case}: named in {rest}"));
                             }
                             // Who you are, of a shop's caller on the built-in prompt.
                             if own.is_empty() && style == "persona" && stall != StallPrompt::Full {

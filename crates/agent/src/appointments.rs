@@ -5980,7 +5980,7 @@ impl ApptSession {
             return String::new();
         }
         let active = self.active();
-        EN_APPOINTMENTS_ASK_RULE.fill(&[("owner", &crate::prompts::owner_label(active.lang, &active.owner))])
+        EN_APPOINTMENTS_ASK_RULE.fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang)))])
     }
 
     /// `call` with only what may be kept of what the caller said, which is noted
@@ -6092,7 +6092,7 @@ impl ApptSession {
         let region = self.book.sim_country().or_else(|| self.home.clone());
         let known = crate::contacts::lookup(&self.caller_id, region.as_deref()).is_some_and(|c| !c.name.trim().is_empty());
         let active = self.active();
-        let owner = crate::prompts::owner_label(active.lang, &active.owner);
+        let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
         let hidden = caller_has_no_digits(&self.caller_id) || self.caller_id.starts_with('-') || crate::is_unknown_or_hidden_caller(&self.caller_id);
         let mut b = self.book.book();
         let next: Vec<Value> = self
@@ -6601,7 +6601,7 @@ impl ApptSession {
     /// `text` with the owner, and how they will get back to the caller.
     fn with_owner(&self, text: &crate::prompt_book::Text) -> String {
         let active = self.active();
-        text.fill(&[("owner", &crate::prompts::owner_label(active.lang, &active.owner)), ("said", &check_back_said(&active, self.reply))])
+        text.fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang))), ("said", &check_back_said(&active, self.reply))])
     }
 
     /// The caller as times are counted by ([`booking::number_key`]).
@@ -9378,7 +9378,7 @@ fn window(
 /// call-back later, or — neither can reach this caller — only that it will get
 /// back to them. `me`: answering as the owner (else as their assistant).
 fn check_back_said(active: &locale::Active, reply: Reply) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let first = if active.assistant { EN_APPOINTMENTS_CHECK_BACK_FIRST_ASSISTANT.fill(&[("owner", &owner)]) } else { EN_APPOINTMENTS_CHECK_BACK_FIRST_SELF.get().to_string() };
     let how = match reply {
         Reply::Sms => EN_APPOINTMENTS_CHECK_BACK_HOW_SMS.get(),
@@ -9397,7 +9397,7 @@ pub fn prompt_block(
     now: NaiveDateTime,
     utc_offset: &str,
 ) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let language = locale::phrases(active.lang).name_en;
     // What the AI says for a time that is not settled on the call (the owner's
     // wording), by how the answer will reach the caller: a text, a call-back,
@@ -9453,14 +9453,14 @@ pub fn prompt_block(
 /// ([`prompt_note`]) go in as a note when times come up
 /// ([`time_talk`]): ~4,900 characters in every call slowed every reply.
 pub fn prompt_stub(reply: Reply, active: &locale::Active) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let said = check_back_said(active, reply);
     EN_APPOINTMENTS_PROMPT_STUB.fill(&[("owner", &owner), ("said", &said)])
 }
 
 /// [`prompt_stub`] of a call that looks at the calendar: `stub` with `rule`.
 fn stub_of(stub: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, active: &locale::Active) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let rule = rule.fill(&[("owner", &owner)]);
     stub.fill(&[("owner", &owner), ("rule", &rule)])
 }
@@ -9485,7 +9485,7 @@ pub fn prompt_note(reply: Reply, active: &locale::Active, now: NaiveDateTime, ut
 /// `body` filled in: [`prompt_note`], or the one of a call that looks at the
 /// calendar, which has `rule` in it.
 fn note_of(body: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, reply: Reply, active: &locale::Active, now: NaiveDateTime, utc_offset: &str) -> String {
-    let owner = crate::prompts::owner_label(active.lang, &active.owner);
+    let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
     let language = locale::phrases(active.lang).name_en;
     let said = check_back_said(active, reply);
     let example = read_back_example(active.lang, (now.date() + Span::days(1)).and_hms_opt(15, 30, 0).unwrap_or(now));
@@ -13846,11 +13846,17 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         let now = local_now();
-        // A year far out would overflow the time arithmetic below.
-        let start = NaiveDateTime::parse_from_str(start.trim(), STAMP).ok().filter(|t| (1970..=9999).contains(&t.year()));
-        let (Some(from), Some(start)) = (span_of(&appt), start) else {
+        let (Some(from), Some(start)) = (span_of(&appt), NaiveDateTime::parse_from_str(start.trim(), STAMP).ok()) else {
             return Ok(Err(Refusal::BadRequest));
         };
+        // A year typed wrong is not written into the calendar, and one far out
+        // would overflow the time arithmetic below.
+        if start.year() < 1970 {
+            return Ok(Err(Refusal::Past));
+        }
+        if now.checked_add_months(chrono::Months::new(60)).is_none_or(|last| start > last) {
+            return Ok(Err(Refusal::BadRequest));
+        }
         match appt.status.as_str() {
             DECLINED => return Ok(Err(Refusal::AlreadyDecided)),
             PENDING => return Ok(Err(Refusal::BadRequest)),
@@ -21354,8 +21360,12 @@ pub(crate) mod calendar_calls {
         let (rt, calls) = (w.texting("hold").await, w.calls());
         let o = w.owner(&rt, &calls);
         let booked = w.after("direct", &on(3, 10)).await;
-        for start in ["+262142-12-31T23:59", "-262143-01-01T00:00", "1969-12-31T23:59", "+10000-01-01T00:00"] {
+        let six_years = (chrono::Local::now().naive_local() + Span::days(6 * 366)).format(STAMP).to_string();
+        for start in ["+262142-12-31T23:59", "+10000-01-01T00:00", "2206-01-01T10:00", &six_years] {
             assert_eq!(why(o.move_to(&booked.id, start, None, true).await), "bad_request", "{start}");
+        }
+        for start in ["-262143-01-01T00:00", "1969-12-31T23:59", "2001-01-01T10:00"] {
+            assert_eq!(why(o.move_to(&booked.id, start, None, true).await), "past", "{start}");
         }
     }
 

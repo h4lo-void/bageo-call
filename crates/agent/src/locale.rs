@@ -336,6 +336,13 @@ pub struct Active {
     pub shop_self: Option<String>,
 }
 
+impl Active {
+    /// [`Self::owner`] for what a caller is answered with ([`crate::prompts::caller_owner`]).
+    pub fn caller_owner(&self, lang: Lang) -> &str {
+        crate::prompts::caller_owner(lang, self.shop_self.is_some(), &self.owner)
+    }
+}
+
 impl Default for Active {
     /// Unset (unit tests): Taiwan, answering as the owner — what the call
     /// logic was written and tested with.

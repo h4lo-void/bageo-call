@@ -1866,11 +1866,11 @@ fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contact>, lang: L
     let mut blk = String::new();
     if let Some(c) = c {
         info!(contact = c.id.as_str(), kind = c.kind.as_str(), "caller is in the contacts: the prompt says who it is");
-        blk = caller_block(lang, rt.is_assistant_style(), &rt.owner_name, &c.name, &c.note);
+        blk = caller_block(lang, rt.is_assistant_style(), rt.caller_owner(lang), &c.name, &c.note);
         blk.push_str(&rt.contact_context_block(lang));
     }
     if let Some((who, will_call)) = urgent {
-        blk.push_str(&urgent_block(lang, rt.is_assistant_style(), &rt.owner_name, who, will_call));
+        blk.push_str(&urgent_block(lang, rt.is_assistant_style(), rt.caller_owner(lang), who, will_call));
     }
     if blk.is_empty() {
         return prompt.to_string();
@@ -3942,6 +3942,59 @@ pub fn router() -> Router<CallsState> {
 
 #[cfg(test)]
 mod tests {
+    /// Shop mode: the whole of an answered call's prompt and the turns put in
+    /// during it name the owner only where a caller asking for them is explained.
+    #[test]
+    fn shop_no_name_in_the_whole_prompt_and_its_turns() {
+        let names = ["王小明", "小明哥"];
+        let contact = Contact { id: "c".into(), name: "Sam".into(), phones: Vec::new(), note: String::new(), source: String::new(), kind: "whitelist".into(), updated_at: String::new(), star_whitelist: false };
+        let mut wrong = Vec::new();
+        for style in ["persona", "assistant"] {
+            for (shop, persona_mode) in [("Sunny Cafe", true), ("", true), ("Sunny Cafe", false)] {
+                let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+                rt.gemini_persona_mode = persona_mode;
+                rt.gemini_persona_prompt.clear();
+                rt.gemini_assistant_prompt.clear();
+                rt.gemini_system_prompt.clear();
+                rt.answer_style = style.into();
+                rt.owner_name = names[0].into();
+                rt.owner_aliases = vec![names[1].into()];
+                rt.shop_mode = true;
+                rt.shop_name = shop.into();
+                rt.owner_status_enabled = true;
+                rt.owner_status_text = "in a meeting".into();
+                rt.knowledge_notes = "Open nine to five.".into();
+                rt.knowledge_contacts_only = true;
+                rt.about_work = "A small cafe.".into();
+                let was = crate::locale::set_thread_active(Some(rt.locale_active()));
+                for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                    let lang = Lang::parse_any(code).unwrap();
+                    let asked = crate::prompts::with_shop_owner_names("", if rt.persona_flow_active() { lang } else { Lang::ZhTw }, names[0], &rt.owner_aliases);
+                    assert!(names.iter().all(|n| asked.contains(n)), "{asked}");
+                    let mut said = Vec::new();
+                    for calendar in [false, true] {
+                        let prompt = rt.gemini_system_prompt_for_call_with(Some(lang), calendar);
+                        assert_eq!(prompt.matches(&asked).count(), 1, "{code}: {prompt}");
+                        for who in [TransferWho::Whitelist, TransferWho::Contact, TransferWho::Stranger] {
+                            for will_call in [false, true] {
+                                let c = (who != TransferWho::Stranger).then_some(&contact);
+                                said.push(with_contact(&prompt, &rt, c, lang, Some((who, will_call))).replacen(&asked, "", 1));
+                            }
+                        }
+                    }
+                    let owner = rt.caller_owner(lang);
+                    let assistant = rt.is_assistant_style();
+                    said.push(crate::urgent_call::put_through_turn(lang, assistant, owner));
+                    said.push(crate::urgent_call::not_answered_turn(lang, assistant, owner));
+                    said.push(crate::urgent_call::callback_turn(lang, assistant, owner));
+                    wrong.extend(said.into_iter().filter(|s| names.iter().any(|n| s.contains(n))).map(|s| format!("{style} {shop:?} {code}: {s}")));
+                }
+                crate::locale::set_thread_active(was);
+            }
+        }
+        assert!(wrong.is_empty(), "{} name the owner, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(2)]);
+    }
+
     use super::*;
 
     const ALL_WHO: [TransferWho; 3] = [TransferWho::Whitelist, TransferWho::Contact, TransferWho::Stranger];
