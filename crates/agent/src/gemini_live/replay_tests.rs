@@ -7396,6 +7396,152 @@ async fn replay_offer_hold_leaves_the_other_replies_alone() {
     }
 }
 
+// ------------------------------------------------------------ the call before the answer to a price
+
+fn interrupted() -> Value {
+    json!({ "serverContent": { "interrupted": true } })
+}
+
+fn cookie_offer() -> Value {
+    json!({"action": "預訂兩盒綜合餅乾禮盒", "total": 900, "quantity": 2, "currency": "TWD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false})
+}
+
+/// Two calls as they went. The shop names its price and takes the order down
+/// in one breath; the model says "好。" and hands the offer over 1,070 ms later,
+/// 70 ms after the held reply had been let go. And: the shop names its price,
+/// the model thanks them and hands nothing over at all. Neither is heard: the
+/// model is told at once, hands the offer over, and what it says then is.
+#[tokio::test]
+async fn replay_offer_first_a_yes_to_a_price_without_its_call_is_never_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (id, shop, yes, turn_ends) in [
+        ("first-late", "兩盒綜合餅乾，明天下午三點拿，總共900塊現金交易。這樣都確定了，我幫你記下來囉。", "好。", false),
+        ("first-none", "一樣900塊，我幫他留兩盒，沒問題啦。", "好的，麻煩您了。", true),
+    ] {
+        reset_refused_flags();
+        let (root, store) = cookie_errand(id, false);
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        s.push(Step::Pause(100));
+        s.push(Step::Send(in_text(shop)));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text(yes)));
+        s.push(Step::Send(model_audio(200)));
+        if turn_ends {
+            s.push(Step::Send(turn_complete()));
+        }
+        let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+        // Told that it was not heard, the model's reply stops there.
+        s.push(Step::Await("clientContent", 2));
+        if !turn_ends {
+            s.push(Step::Send(model_audio(200)));
+            s.push(Step::Send(interrupted()));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("還沒決定，請先不要登記，我正在問王先生。"));
+        s.push(Step::Pause(1_500));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        let opening = GATE_OPENING_BYTES * 2;
+        assert!(wait_until(|| fake.sent() >= n).await);
+        let sent = tokio::time::Instant::now();
+        let told = wait_until(|| fake.count(0, "clientContent") >= 2 || sent.elapsed() > Duration::from_millis(1_400)).await
+            && fake.count(0, "clientContent") >= 2;
+        let told_ms = sent.elapsed().as_millis();
+        tokio::time::sleep(Duration::from_millis(1_400).saturating_sub(sent.elapsed())).await;
+        let before_answer = call.downlink.load(Ordering::Relaxed);
+        let note = client_texts(&fake, 0).get(1).cloned().unwrap_or_default();
+        let answered = wait_until(|| fake.count(0, "toolResponse") == 1).await;
+        let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+        let q = store.get(id).map(|e| e.questions).unwrap_or_default();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(id, &fake, &r, force);
+        eprintln!("REPLAY {id} told_ms={told_ms}");
+        assert_eq!(before_answer, opening, "{id}: nothing of the reply is heard");
+        assert!(told && told_ms < 600, "{id}: told at once that it was not heard ({told_ms} ms)");
+        assert!(note.contains("check_proposal") && note.contains("did not hear"), "{note}");
+        assert!(answered && played && bytes == opening + GATE_OPENING_BYTES, "{id}: {bytes}");
+        assert!(!words.contains("好。") && !words.contains("麻煩您了") && words.contains("請先不要登記"), "{words}");
+        assert!(q.len() == 1 && q[0].text.contains("TWD 900.00"), "{q:?}");
+    }
+}
+
+/// The offer's question reaches the owner a moment after the call, as a push
+/// notification does: the answer is `check_proposal`'s own and says what to
+/// tell the other side. It was `ask_owner`'s bare "sent": on real calls the
+/// model then said nothing for 40 s, or "it is registered".
+#[tokio::test]
+async fn replay_offer_first_a_question_delivered_later_says_what_to_tell_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "first-delivered";
+    let (root, store) = reach_errand(id, false);
+    let task = "幫我訂 2 盒綜合餅乾禮盒，明天下午 3 點自取。";
+    crate::errands::replay_set_brief(&store, id, crate::errands::universal::prepare(None, task, task, "Wang", "", "王先生"));
+    let mut sent = gate_errand_notifications(&store);
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Send(in_text("總共900塊喔，我先幫您登記下來囉，OK嗎？")));
+    s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+    s.push(Step::Await("toolResponse", 1));
+    s.extend(short_turn("還沒決定，請先不要登記，我正在問王先生。"));
+    s.push(Step::Pause(1_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let (_, allow) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let early = fake.count(0, "toolResponse");
+    allow.send(true).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let answer = tool_answer(&fake, 0);
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES * 3).await;
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert_eq!(early, 0, "nothing is said of asking before the question is with them");
+    assert_eq!(answer["name"], crate::errands::CHECK_PROPOSAL, "{answer}");
+    assert_eq!(answer["response"]["sent"], true, "{answer}");
+    let next = answer["response"]["next"].as_str().unwrap_or_default();
+    assert!(next.contains("not decided") && next.contains("not to place"), "{answer}");
+    assert!(played, "what it says then is heard");
+}
+
+/// Words held back and dropped when their function call came were never
+/// heard: the answer says so, or the model, sure it has spoken, says nothing
+/// more while the owner is asked (11 s of silence on a real call).
+#[tokio::test]
+async fn replay_offer_first_words_dropped_at_the_call_are_owned_up_to() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "first-unheard";
+    let (root, store) = cookie_errand(id, false);
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Pause(100));
+    s.push(Step::Send(in_text("總共900塊喔，請問這樣可以嗎？")));
+    s.push(Step::Send(model_audio(100)));
+    s.push(Step::Send(out_text("好的，我確認一下。")));
+    s.push(Step::Send(tool_call("ask-1", crate::errands::ASK_OWNER, json!({"question": "對方表示總共900元，請問可以嗎？"}))));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Pause(500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let answer = tool_answer(&fake, 0);
+    let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(bytes == GATE_OPENING_BYTES * 2 && !words.contains("確認一下"), "{bytes} {words}");
+    assert_eq!(answer["response"]["sent"], true, "{answer}");
+    assert!(answer["response"]["unheard"].as_str().is_some_and(|t| t.contains("heard nothing")), "{answer}");
+}
+
 /// The model hands the same offer over twice: the owner gets one question,
 /// and their yes to it still counts.
 #[tokio::test]
