@@ -10467,8 +10467,6 @@ fn ai_talk_tg_summary_now(
         } else {
             Vec::new()
         };
-        let mut untold: Vec<String> = appointment_tasks.iter().map(|t| t.id.clone()).collect();
-        calls.after_call_read(&call_id, &appointment.clone().unwrap_or_default(), untold.clone()).await;
         for task in appointment_tasks.iter_mut() {
             if let Some(sub) = call_record.sim_sub_id {
                 control.remember_task_sim(&task.id, &serial, sub).await;
@@ -10486,6 +10484,9 @@ fn ai_talk_tg_summary_now(
                 }
             }
         }
+        // Only now: stopped before the tasks are complete, the next start reads the call again.
+        let mut untold: Vec<String> = appointment_tasks.iter().map(|t| t.id.clone()).collect();
+        calls.after_call_read(&call_id, &appointment.clone().unwrap_or_default(), untold.clone()).await;
         // The call's page in the web console, where a pending appointment is decided.
         let detail_url = notify::call_detail_url(&eff, &call_id);
         if notify_on && !errand_call {
@@ -10901,8 +10902,13 @@ mod late_summary_notice_tests {
         ai_talk_tg_summary_now(state, &record, said, Some(s.book.clone()), call_snap::for_this_call());
         for _ in 0..200 {
             if let Some(notes) = state.calls.load_notes(&record.id).await {
-                // The tasks are made right after the notes are saved.
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                // The tasks are made right after the notes are saved: until all is seen to.
+                for _ in 0..200 {
+                    if !state.calls.wrapping_up() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
                 return (record.id, notes);
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
