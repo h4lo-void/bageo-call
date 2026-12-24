@@ -3059,7 +3059,9 @@ fn names_money(text: &str) -> bool {
     !money_mentions(text).is_empty()
         || CURRENCY_NAMES.iter().map(|(n, _)| *n).chain(MONEY_WORDS.iter().copied()).filter(|w| !OTHER_USES.contains(w)).any(|w| {
             let w = w.to_lowercase();
-            if w.is_ascii() { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
+            // A name with a sign in it is that name with its sign: as words, "A$"
+            // was the "a" of "a bag", "C$" the "c" of "c'est", "AU$" the "au" of "au revoir".
+            if w.chars().all(|c| c.is_ascii_alphabetic()) { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
         })
 }
 

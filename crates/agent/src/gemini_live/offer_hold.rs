@@ -488,5 +488,11 @@ mod tests {
             }
         }
         assert!(names_new_price("That will be forty-five dollars.", &[]));
+        // "A$", "C$" and "AU$" are no words of a sentence: every English reply
+        // with "a" in it and every "au revoir" named money.
+        for said in ["OK, do you want a bag with that?", "C'est noté. C'est à quel nom ?", "J'annule tout alors. Au revoir et à bientôt.", "¿A qué nombre?"] {
+            assert!(!names_new_price(said, &[]), "{said}");
+        }
+        assert!(names_new_price("That is A$ fifty.", &[]));
     }
 }
