@@ -126,6 +126,7 @@
   "ap_sms_code": {"where": "why the SMS to the caller was not sent, shown to the owner", "who": "the owner", "placeholders": ["{}"]},
   "ap_sms_hi_owner": {"where": "greeting of the appointment SMS to the caller, with the owner name", "who": "the caller", "placeholders": ["{}"]},
   "ap_sms_hi": {"where": "greeting of the appointment SMS to the caller without an owner name", "who": "the caller", "placeholders": []},
+  "ap_sms_hi_shop": {"where": "greeting of the appointment SMS to the caller of a shop (shop mode), with the shop name: the way a shop there says who is texting", "who": "the caller", "placeholders": ["{}"]},
   "ap_sms_ok": {"where": "appointment SMS to the caller: the time is accepted", "who": "the caller", "placeholders": ["{}"]},
   "ap_sms_no": {"where": "appointment SMS to the caller: the time is declined", "who": "the caller", "placeholders": ["{}"]},
   "ap_sms_busy": {"where": "why the SMS to the caller was not sent, shown to the owner", "who": "the owner", "placeholders": []},

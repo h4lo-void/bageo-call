@@ -2205,9 +2205,9 @@ impl RuntimeSettings {
     /// assistant, a turned-off `gemini_persona_mode` outside Traditional
     /// Chinese included, never reads the setting; the console shows the switch
     /// exactly when this can be true or AI errands default to the owner. A shop's
-    /// customer who asks in earnest is told in any case (`shop_mode`).
+    /// customer who asks in earnest is told in any case ([`Self::shop`]).
     pub fn owner_admits_ai(&self) -> bool {
-        !self.is_assistant_style() && (self.shop_mode || !self.persona_stay_owner)
+        !self.is_assistant_style() && (self.shop().is_some() || !self.persona_stay_owner)
     }
 
     /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
@@ -2297,6 +2297,7 @@ impl RuntimeSettings {
             home_country: Some(self.home_country.clone()).filter(|c| !c.is_empty()),
             talk_style: self.uses_builtin_prompt().then_some(self.talk_style_level.clamp(1, 5)),
             shop: self.shop(),
+            shop_self: self.shop_mode.then(|| crate::prompts::shop_label(&self.shop_name)),
         }
     }
 
@@ -2375,7 +2376,10 @@ impl RuntimeSettings {
             carrier_note: lang == crate::locale::Lang::ZhTw,
             auto_language: self.reply_in_caller_language,
         };
-        let prompt = crate::prompts::build_with(&ctx, calendar);
+        let mut prompt = crate::prompts::build_with(&ctx, calendar);
+        if self.shop_mode {
+            prompt = crate::prompts::with_shop_guard(&prompt, &ctx, calendar);
+        }
         match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
             Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), &self.owner_name, &shop),
@@ -7280,12 +7284,19 @@ mod tests {
                 let theirs = if zh { ["店裡", "店里"] } else { ["shop", "shop"] };
                 assert!(theirs.iter().any(|w| who.contains(w)) && (assistant || !who.contains("王小明")), "{who}");
                 assert!(!now.contains("{shop}") && !now.contains("{owner}") && !kick.contains('{'), "{now}\n{kick}");
-                // The rules under the hard line are the same to the letter.
+                // The rules under the hard line are the same to the letter, but for
+                // the parts that name the owner or have the AI pass for them.
                 let rules = |text: &str| {
                     let from = text.find(if zh { "【底" } else { "[Hard line (fixed)]" }).unwrap();
                     text[from..].split('\n').next().unwrap().to_string()
                 };
-                assert_eq!(rules(&now), rules(&was), "{style} {lang:?}");
+                let swaps: &[(&str, &str)] = match (zh, lang == crate::locale::Lang::ZhCn) {
+                    (false, _) => &[("even when playing 王小明; asked if this is 王小明, say yes.", "even as staff; never say you are a certain person."), ("answering the phone for 王小明, and that 王小明 will see", "answering the shop's phone, and that the shop will see"), ("Never claim to be 王小明", "Never claim to be the owner"), ("王小明", "the shop")],
+                    (true, false) => &[("以王小明本人的身分自然講話", "以店裡接電話的人自然講話"), ("對方只是問是不是王小明，照平常回答就好。", "對方問你是不是某個人，不要說是。"), ("幫王小明接電話的", "幫店裡接電話的"), ("通話內容王小明之後", "通話內容店裡之後"), ("王小明", "老闆")],
+                    (true, true) => &[("以王小明本人的身分自然讲话", "以店里接电话的人自然讲话"), ("对方只是问是不是王小明，照平常回答就好。", "对方问你是不是某个人，不要说是。"), ("帮王小明接电话的", "帮店里接电话的"), ("通话内容王小明之后", "通话内容店里之后"), ("王小明", "老板")],
+                };
+                let swapped = swaps.iter().fold(rules(&was), |t, (from, to)| t.replace(from, to));
+                assert_eq!(rules(&now), swapped, "{style} {lang:?}");
                 // The opening names nobody, and a missing name leaves no hole.
                 assert!(!kick.contains("王小明") && !kick.contains("「」") && !kick.contains("\"\""), "{kick}");
             }
@@ -7312,6 +7323,63 @@ mod tests {
             }
         }
         assert!(!answers_as("assistant", Some("Sunny Cafe")).owner_admits_ai(), "the assistant says so anyway");
+    }
+
+    /// In shop mode neither the hard line nor who-you-are carries the owner's name,
+    /// with the built-in prompt or the owner's own, and the rule on personal details
+    /// stays whole.
+    #[test]
+    fn shop_no_name_in_the_hard_line_and_who_you_are() {
+        use crate::gemini_live::StallPrompt;
+        let mut wrong = Vec::new();
+        for style in ["persona", "assistant"] {
+            for (shop, own, stay) in [("Sunny Cafe", "", true), ("", "", false), ("Sunny Cafe", "My own words.", true), ("", "My own words.", false)] {
+                let mut rt = answers_as(style, Some(shop));
+                rt.gemini_persona_prompt = own.into();
+                rt.gemini_assistant_prompt = own.into();
+                rt.persona_stay_owner = stay;
+                for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                    let lang = crate::locale::Lang::parse_any(code).unwrap();
+                    for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                        for calendar in [false, true] {
+                            let prompt = rt.call_prompt(stall, Some(lang), calendar);
+                            let case = format!("{style} shop={shop:?} own={own:?} stay={stay} {code} {stall:?} cal={calendar}");
+                            let (hard, private) = match (lang.is_zh(), code == "zh-CN") {
+                                (false, _) => ("[Hard line (fixed)]", "Personal details (ID, card or account number, verification code, password, address): never give them, do not make them up"),
+                                (true, false) => ("【底線（固定）】", "對方要你提供或核對個資（身分證字號、生日、卡號、帳號、驗證碼、密碼、地址）時：不要給、也不要編"),
+                                (true, true) => ("【底线（固定）】", "对方要你提供或核对个资（身分证字号、生日、卡号、帐号、验证码、密码、地址）时：不要给、也不要编"),
+                            };
+                            let line = prompt[prompt.find(hard).expect(&case)..].split('\n').next().unwrap();
+                            if line.contains("王小明") || ["asked if this is", "本人的身分自然", "本人的身份自然", "照平常回答就好。对", "是不是老闆，照"].iter().any(|s| line.contains(s)) {
+                                wrong.push(format!("{case}: {line}"));
+                            }
+                            if style == "persona" && !(line.contains(private) || lang.is_zh() && code == "zh-CN" && line.contains("不要给、也不要编")) {
+                                wrong.push(format!("{case}: personal details rule changed: {line}"));
+                            }
+                            // Who you are, of a shop's caller on the built-in prompt.
+                            if own.is_empty() && style == "persona" && stall != StallPrompt::Full {
+                                let head = ["[Who you are]", "【你是誰】", "【你是谁】"].iter().find_map(|h| prompt.find(h)).expect(&case);
+                                let who = prompt[head..].split("\n\n").next().unwrap();
+                                if who.contains("王小明") {
+                                    wrong.push(format!("{case}: {who}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+
+    /// The setting that has no effect on the owner's own prompt does not count there.
+    #[test]
+    fn shop_no_name_leaves_the_ai_question_to_the_setting_on_an_own_prompt() {
+        let mut rt = answers_as("persona", Some("Sunny Cafe"));
+        rt.persona_stay_owner = true;
+        assert!(rt.owner_admits_ai());
+        rt.gemini_persona_prompt = "My own words.".into();
+        assert!(!rt.owner_admits_ai());
     }
 
     #[test]

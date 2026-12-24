@@ -9646,9 +9646,14 @@ fn dialled_number(caller_id: &str, sim_country: Option<&str>) -> Option<(&'stati
 /// the caller's own words and is never sent back from the owner's number (it
 /// could carry a link or a chat ID). No owner name set: the greeting goes without it.
 pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> String {
+    greeted(lang, owner, &sms_body(lang, appt, word))
+}
+
+/// [`sms_text`] without the greeting.
+fn sms_body(lang: Lang, appt: &Appointment, word: Word) -> String {
     let p = locale::words(lang);
     let when = appt.start_text(lang);
-    let body = match word {
+    match word {
         Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
         Word::Declined => locale::fill(&p.ap_sms_no, &when),
         // They called it off themselves: no apology, only that it is done.
@@ -9657,13 +9662,41 @@ pub fn sms_text(lang: Lang, owner: &str, appt: &Appointment, word: Word) -> Stri
         Word::Moved => locale::fill(&p.ap_sms_moved, &when),
         Word::Restored => locale::fill(&p.ap_sms_restored, &when),
         Word::Kept => locale::fill_in(lang, &p.ap_sms_kept, &[("new", when.as_str()), ("old", other_text(lang, appt).as_str())]),
-    };
-    greeted(lang, owner, &body)
+    }
 }
 
-/// The reminder text ([`crate::reminders`]): the time and the owner's name only.
+/// The reminder text ([`crate::reminders`]): the time and who is texting only.
+fn reminder_text(rt: &RuntimeSettings, appt: &Appointment) -> String {
+    let lang = callback_lang(appt);
+    signed(rt, lang, &remind_body(lang, appt))
+}
+
+fn remind_body(lang: Lang, appt: &Appointment) -> String {
+    locale::fill(&locale::words(lang).ap_sms_remind, &appt.start_text(lang))
+}
+
+/// [`reminder_text`] as the owner, for other modules' tests.
+#[cfg(test)]
 pub(crate) fn remind_text(lang: Lang, owner: &str, appt: &Appointment) -> String {
-    greeted(lang, owner, &locale::fill(&locale::words(lang).ap_sms_remind, &appt.start_text(lang)))
+    greeted(lang, owner, &remind_body(lang, appt))
+}
+
+/// `body` greeted as the owner, or in shop mode as the shop: never the owner's
+/// name then, whatever prompt answers the calls.
+fn signed(rt: &RuntimeSettings, lang: Lang, body: &str) -> String {
+    if !rt.shop_mode {
+        return greeted(lang, &rt.owner_name, body);
+    }
+    let p = locale::words(lang);
+    let shop = crate::prompts::shop_label(&rt.shop_name);
+    // A downloaded language without the line yet reads English's: no name then.
+    let untranslated = matches!(lang, Lang::Ext(_)) && p.ap_sms_hi_shop == locale::words(Lang::En).ap_sms_hi_shop;
+    let hi = if shop.is_empty() || untranslated {
+        p.ap_sms_hi.to_string()
+    } else {
+        locale::fill(&p.ap_sms_hi_shop, &shop)
+    };
+    cut_text(&format!("{hi}{body}"))
 }
 
 /// `body` after the greeting of a text to a caller.
@@ -9680,7 +9713,11 @@ fn greeted(lang: Lang, owner: &str, body: &str) -> String {
     } else {
         locale::fill(&p.ap_sms_hi_owner, owner)
     };
-    format!("{hi}{body}")
+    cut_text(&format!("{hi}{body}"))
+}
+
+fn cut_text(text: &str) -> String {
+    text
         .trim()
         .chars()
         .take(SMS_TEXT_MAX)
@@ -9903,7 +9940,8 @@ fn console_call_url(console: &str, call_id: &str) -> String {
 /// ([`callback_lang`]; a language the AI has no setting for: English), not the
 /// owner's.
 fn caller_text(rt: &RuntimeSettings, appt: &Appointment, word: Word) -> String {
-    sms_text(callback_lang(appt), &rt.owner_name, appt, word)
+    let lang = callback_lang(appt);
+    signed(rt, lang, &sms_body(lang, appt, word))
 }
 
 /// Send the caller the text for this decision ([`Appointment::word`]) through
@@ -11895,7 +11933,10 @@ impl Drop for ClearCallbackContacts {
 fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointment, word: Word, found: Option<&crate::contacts::Contact>) -> String {
     let lang_given = lang;
     let lang = lang.unwrap_or(Lang::En);
-    let owner = crate::prompts::owner_label(lang, &active.owner);
+    let owner = match &active.shop_self {
+        Some(shop) => crate::prompts::shop_caller(shop),
+        None => crate::prompts::owner_label(lang, &active.owner),
+    };
     let contact = callback_contact_paragraph(found);
     let language = match lang_given {
         // A language outside the nine is named by its own name. The core
@@ -11909,7 +11950,9 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     // the instructions: it goes in the data block below.
     let about = String::new();
     let contact = format!("{contact}{}", callback_caller_paragraph(appt));
-    let who = if active.assistant {
+    let who = if active.shop_self.is_some() {
+        crate::prompts::shop_callback_who(&owner, active.assistant)
+    } else if active.assistant {
         EN_APPOINTMENTS_CALLBACK_WHO_ASSISTANT.fill(&[("owner", &owner)])
     } else {
         EN_APPOINTMENTS_CALLBACK_WHO_SELF.fill(&[("owner", &owner)])
@@ -11928,7 +11971,7 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     let ai_disclosure = if active.assistant {
         EN_APPOINTMENTS_CALLBACK_PROMPT_IN.get()
     } else if active.owner_admits_ai {
-        std::borrow::Cow::Owned(format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)])))
+        std::borrow::Cow::Owned(format!("\n{}", crate::prompts::callback_ai_disclosure(&owner, active.shop_self.is_some())))
     } else {
         std::borrow::Cow::Borrowed("")
     };
@@ -13803,7 +13846,9 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         let now = local_now();
-        let (Some(from), Some(start)) = (span_of(&appt), NaiveDateTime::parse_from_str(start.trim(), STAMP).ok()) else {
+        // A year far out would overflow the time arithmetic below.
+        let start = NaiveDateTime::parse_from_str(start.trim(), STAMP).ok().filter(|t| (1970..=9999).contains(&t.year()));
+        let (Some(from), Some(start)) = (span_of(&appt), start) else {
             return Ok(Err(Refusal::BadRequest));
         };
         match appt.status.as_str() {
@@ -14893,8 +14938,7 @@ impl<'a> Owner<'a> {
         // Left like this only by a program that stopped mid-send ([`crate::reminders`]).
         self.store.set_reminder(task_id, start, "sending", None).await?;
         drop(claim);
-        let lang = callback_lang(&appt);
-        let text = remind_text(lang, &self.rt.owner_name, &appt);
+        let text = reminder_text(self.rt, &appt);
         // Tried again it is the same text; agreed anew at this time, another.
         let id = text_id(&task, &format!("r{}", text_key(&format!("{start} {} {text}", appt.agreed_at))));
         let (code, _) = text_caller_saying(self.rt, self.control, &task, &appt, None, &id, text).await;
@@ -16191,6 +16235,73 @@ mod tests {
         a.title.clear();
         a.caller_name.clear();
         assert!(!callback_prompt_in(&me, Some(Lang::En), &a, true, "").contains("caller_data"));
+    }
+
+    fn shop_settings(style: &str, shop: &str, own: &str) -> RuntimeSettings {
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt = own.into();
+        rt.gemini_assistant_prompt = own.into();
+        rt.owner_name = "王小明".into();
+        rt.answer_style = style.into();
+        rt.shop_mode = true;
+        rt.shop_name = shop.into();
+        rt
+    }
+
+    /// Shop mode: none of the seven texts and neither call-back carries the
+    /// owner's name, with a shop name or without.
+    #[test]
+    fn shop_no_name_in_texts_and_call_backs() {
+        let mut wrong = Vec::new();
+        for style in ["persona", "assistant"] {
+            for (shop, own) in [("Sunny Cafe", ""), ("", ""), ("Sunny Cafe", "My own words."), ("", "My own words.")] {
+                let rt = shop_settings(style, shop, own);
+                for code in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt", "th", "ar", "vi"] {
+                    let lang = Lang::parse_any(code).unwrap();
+                    let mut a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+                    a.set_call_lang(lang);
+                    let mut said = vec![reminder_text(&rt, &a)];
+                    for word in [Word::Accepted, Word::Declined, Word::Cancelled, Word::Moved, Word::Kept, Word::Restored] {
+                        said.push(caller_text(&rt, &a, word));
+                        said.push(callback_prompt_for(&rt.locale_active(), Some(lang), &a, word, ""));
+                    }
+                    for s in said {
+                        if s.contains("王小明") || s.contains("yourself,") {
+                            wrong.push(format!("{style} {shop:?} {code}: {s}"));
+                        }
+                    }
+                }
+                let text = caller_text(&rt, &appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing"), Word::Accepted);
+                assert_eq!(text.contains("Sunny Cafe"), !shop.is_empty(), "{text}");
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+
+    /// Shop mode off: the texts are the owner's, as before.
+    #[test]
+    fn shop_no_name_leaves_texts_alone_while_off() {
+        let mut rt = shop_settings("persona", "Sunny Cafe", "");
+        rt.shop_mode = false;
+        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        for word in [Word::Accepted, Word::Declined, Word::Cancelled, Word::Moved, Word::Kept, Word::Restored] {
+            assert_eq!(caller_text(&rt, &a, word), sms_text(callback_lang(&a), "王小明", &a, word));
+        }
+        assert!(reminder_text(&rt, &a).contains("王小明"));
+        assert!(callback_prompt_in(&rt.locale_active(), Some(Lang::En), &a, true, "").contains("王小明"));
+    }
+
+    /// Another greeting never sends a text that went already: it keeps no key.
+    #[test]
+    fn shop_no_name_greeting_never_resends_a_sent_text() {
+        let mut rt = shop_settings("persona", "Sunny Cafe", "");
+        rt.shop_mode = false;
+        let mut a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        a.number_text(&caller_text(&rt, &a, Word::Accepted));
+        a.texted("sent");
+        rt.shop_mode = true;
+        assert!(a.sms_key.is_empty() && text_key(&caller_text(&rt, &a, Word::Accepted)) != a.sms_key);
     }
 
     /// Calling back as the owner with `persona_stay_owner` off: asked
@@ -21234,6 +21345,18 @@ pub(crate) mod calendar_calls {
         let span = span_of(t.appointment.as_ref().unwrap()).unwrap();
         w.store.desk().hold(Hold { tag: "another".into(), number: None, span, until: span.start }, local_now());
         assert_eq!(o.decide(&t.id, true, None, Some(false)).await.unwrap().2, Decision::Refused(Refusal::Conflict));
+    }
+
+    /// A new time in a year far out is refused, not a crash of the time arithmetic.
+    #[tokio::test]
+    async fn a_new_time_in_an_extreme_year_is_a_bad_request() {
+        let w = world("rw").await;
+        let (rt, calls) = (w.texting("hold").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        let booked = w.after("direct", &on(3, 10)).await;
+        for start in ["+262142-12-31T23:59", "-262143-01-01T00:00", "1969-12-31T23:59", "+10000-01-01T00:00"] {
+            assert_eq!(why(o.move_to(&booked.id, start, None, true).await), "bad_request", "{start}");
+        }
     }
 
     #[tokio::test]

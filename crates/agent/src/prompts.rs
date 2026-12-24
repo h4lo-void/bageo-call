@@ -269,6 +269,13 @@ crate::prompt_book::prompt_texts! {
     /// of a shop's phone in each language.
     ZH_EVERYDAY_BLOCK = "zh-TW/everyday_block";
     EN_EVERYDAY_BLOCK = "en/everyday_block";
+    /// Shop mode: the parts of the hard line and of who-you-are that name the
+    /// owner, and what stands there instead ([with_shop_guard]).
+    ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
+    EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
+    EN_SHOP_CALLBACK_WHO_ASSISTANT = "en/appointments_callback_who_shop_assistant";
+    EN_SHOP_CALLBACK_AI_DISCLOSURE = "en/appointments_callback_ai_disclosure_shop";
     ZH_SHOP_BLOCK = "zh-TW/shop_block";
     ZH_SHOP_BLOCK_NAME = "zh-TW/shop_block_name";
     ZH_SHOP_KICK = "zh-TW/shop_kick";
@@ -1241,6 +1248,41 @@ pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &
     };
     let prompt = with_section(&with_section(prompt, &fill(pickup)), &fill(who));
     insert_before_guard(&prompt, lang, &text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK))
+}
+
+/// `prompt`, built from `ctx`, of a call in shop mode, the owner's own prompt
+/// included: its hard line never names the owner or has the AI pass for them.
+/// Only those parts change; the rest of the line stays.
+pub fn with_shop_guard(prompt: &str, ctx: &Ctx, calendar: bool) -> String {
+    let p = pack_with(ctx.lang, calendar && ctx.stall != StallPrompt::Full);
+    let guard = p.guard_with(ctx.assistant, ctx.owner_admits_ai, ctx.stall);
+    let swaps = if zh_ins(ctx.lang) {
+        zh_text(ctx.lang, ZH_SHOP_GUARD_SWAPS.get().to_string())
+    } else {
+        EN_SHOP_GUARD_SWAPS.get().to_string()
+    };
+    let shop = swap_pairs(&swaps).iter().fold(guard.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
+    prompt.replace(&guard.replace("{owner}", &owner_label(ctx.lang, ctx.owner)), &shop)
+}
+
+/// Who a shop's call-back is for, in its English script.
+pub fn shop_caller(shop: &str) -> String {
+    if shop.is_empty() { "the shop".to_string() } else { shop.to_string() }
+}
+
+/// Who is calling on a shop's call-back ([shop_caller]).
+pub fn shop_callback_who(shop: &str, assistant: bool) -> String {
+    let text = if assistant { &EN_SHOP_CALLBACK_WHO_ASSISTANT } else { &EN_SHOP_CALLBACK_WHO };
+    text.fill(&[("shop", &shop)])
+}
+
+/// The line on a call-back as the owner, or for a shop, on being asked whether it is an AI.
+pub fn callback_ai_disclosure(name: &str, shop: bool) -> String {
+    if shop {
+        EN_SHOP_CALLBACK_AI_DISCLOSURE.fill(&[("shop", &name)])
+    } else {
+        crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &name)])
+    }
 }
 
 /// `prompt` with `section`, which starts with its heading in brackets, in place of
