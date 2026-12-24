@@ -73,6 +73,8 @@
     "appointments_cal_say_time": "{month}月{day}日{weekday}曜日{part}{hour12}時{mins}",
     "appointments_cal_owner_thinks_booked": "相手にはまだ確かな返事をしていません。返事をしてください。",
     "appointments_cal_owner_cancel_not_done": "相手がキャンセルを希望しましたが、まだ取り消していません。",
+    "appointments_cal_owner_taken_back": "相手が後から取りやめるような話をしました。確認してください。",
+    "appointments_cal_owner_told_done": "AIは「済んだ」と伝えましたが、実際はまだです。相手は済んだと思っています。",
     "appointments_cal_owner_hung_up": "話が終わる前に相手が電話を切りました。まず相手に日時を確認してください。",
     "appointments_cal_owner_not_kept_limit": "枠は確保していません。この番号の予約がすでに{max}件あります。",
     "appointments_cal_owner_not_kept_taken": "枠は確保していません。その時間にはすでに予定があります。",

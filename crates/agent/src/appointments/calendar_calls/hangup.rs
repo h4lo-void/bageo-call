@@ -841,7 +841,8 @@ async fn one_more_leaves_the_first_alone() {
         c.goes(&lines);
         c.over().await;
         assert_eq!(c.w.events().len(), left, "{lines:?}");
-        assert!(left == 0 || c.left().iter().all(|a| a.cancel_asked), "the owner is to know: {lines:?}");
+        // None is said to be the one they want off.
+        assert!(left == 0 || c.left().iter().all(|a| !a.cancel_asked && !a.taken_back.is_empty()), "the owner is to know: {lines:?}");
     }
 }
 
@@ -1326,7 +1327,7 @@ async fn both_of_three_is_not_all_of_them() {
                 }
             }
             c.over().await;
-            if c.w.events().len() != left || !c.left().iter().all(|a| a.cancel_asked) {
+            if c.w.events().len() != left || !c.left().iter().all(|a| !a.cancel_asked && !a.taken_back.is_empty()) {
                 wrong.push(format!("{said} on_the_call={on_the_call}: {:?}", c.w.events()));
             }
         }
@@ -1340,8 +1341,9 @@ async fn both_of_three_is_not_all_of_them() {
     c.ai("都訂好了。");
     c.caller("兩個都取消。");
     let out = c.over().await;
-    if c.w.events().len() != 3 || !out.todo.unwrap_or_default().contains("沒有執行") {
-        wrong.push(format!("one from before: {:?}", c.w.events()));
+    let said = format!("{} {}", out.todo.unwrap_or_default(), out.note.unwrap_or_default());
+    if c.w.events().len() != 3 || said.contains("沒有執行") || !said.contains("沒說清楚是哪一筆") || !c.left().iter().all(|a| !a.cancel_asked && !a.taken_back.is_empty()) {
+        wrong.push(format!("one from before: {said} {:?}", c.w.events()));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -1554,6 +1556,272 @@ async fn a_cancellation_is_not_lost_when_the_program_starts_anew() {
         match how {
             "done" => assert_eq!((c.w.events().len(), a.cancelled.as_str(), notes), (0, "caller", 0)),
             _ => assert_eq!((c.w.events(), a.cancel_asked, notes), (vec![at.clone()], true, 1), "{how}"),
+        }
+    }
+}
+
+// ----- from the 58 calls of 2026-12-24
+
+/// What the owner reads under "to do" of what was set on the call.
+fn todo_of(c: &Call) -> String {
+    let set = c.s.book.outcome();
+    [todo_line(set.as_ref(), &[]).unwrap_or_default(), set.as_ref().map(|a| summary_line(a, "")).unwrap_or_default()].join("\n")
+}
+
+/// y_regret: just booked, and they want it no more and are gone.
+#[tokio::test]
+async fn one_they_take_back_and_are_gone_is_off() {
+    let at = next(Weekday::Tue, 10);
+    for (lang, done, said) in [
+        (Lang::ZhTw, "好的，我已經幫您將會議時間安排在{when}了。請問還有其他事情需要我轉達嗎？", "啊，等等，其實不用了，算了，先不要訂好了。我再考慮一下，晚點再打，拜拜！"),
+        (Lang::Ja, "承知いたしました。それでは、{when}にて、王との打ち合わせを確かに承りました。当日をお待ちしております。", "あ、ちょっと待ってください。やっぱなしでお願いします。またかけ直します、失礼します!"),
+        (Lang::En, "Done, you're booked for {when}. Anything else?", "Ah, wait, actually no, forget it, don't book it. I'll think it over and call again. Bye!"),
+    ] {
+        let c = Call::new(world("rw").await, &usual("direct"), lang).await;
+        c.caller("...");
+        c.books(&at).await;
+        c.ai(&done.replace("{when}", &say(&at, lang)));
+        c.caller(said);
+        c.over().await;
+        assert!(c.w.events().is_empty() && c.left().is_empty(), "{said}: {:?} {}", c.w.events(), todo_of(&c));
+    }
+}
+
+/// Not as clear as that, or one of several: it stands, and the owner does not just read
+/// that it is booked.
+#[tokio::test]
+async fn one_they_may_not_want_is_not_just_booked() {
+    let (at, other) = (next(Weekday::Tue, 10), next(Weekday::Wed, 11));
+    for (said, several) in [("嗯，我再想想好了，掰掰。", false), ("算了，掰掰。", false), ("Hmm, let me think about it. Bye.", false), ("啊，等等，先不要訂好了，掰掰！", true)] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.caller("...");
+        if several {
+            c.books(&other).await;
+        }
+        c.books(&at).await;
+        c.ai("好的，已經幫您安排好了。");
+        c.caller(said);
+        c.over().await;
+        let todo = todo_of(&c);
+        let lines: Vec<&str> = todo.split([' ', '\n']).collect();
+        assert_eq!(c.w.events().len(), 1 + usize::from(several), "{said}");
+        assert!(todo.contains("對方後來說先不要，請確認。") && todo.contains(said.trim()), "{said}: {todo}");
+        assert_eq!(todo.matches("已排入預約").count(), if several { 2 } else { 0 }, "{said}: {lines:?}");
+        // No text says it is booked.
+        let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        let tasks = c.w.tasks_of(&c.s, CALLER).await;
+        for t in tasks.iter().filter(|t| t.appointment.as_ref().is_some_and(|a| a.start == at)) {
+            let (title, body) = card_text(&rt, t, t.appointment.as_ref().unwrap(), "");
+            assert!(!title.contains("已排入") && body.contains("請確認"), "{title} {body}");
+        }
+        drop(calls);
+    }
+    // Said, and settled after all; or only goodbye.
+    for lines in [vec!["沒有了，謝謝，掰掰。"], vec!["不客氣，到時候見。"], vec!["我再想想。", "那要幫您取消嗎？", "不用取消，就這樣。"]] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.caller("...");
+        c.books(&at).await;
+        c.ai("好的，已經幫您安排好了。請問還有其他事情嗎？");
+        c.goes(&lines);
+        c.over().await;
+        let todo = todo_of(&c);
+        assert!(c.w.events().len() == 1 && todo.contains("已排入預約") && !todo.contains("請確認"), "{lines:?}: {todo}");
+    }
+}
+
+/// x_nocancel_id: "Yes. Don't cancel it, just move it" is a yes to the new time.
+#[tokio::test]
+async fn just_move_it_moves_it() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for on_the_call in [true, false] {
+        let c = Call::again(&old, Lang::parse_any("id").unwrap()).await;
+        c.caller("Halo, saya Siti Aminah. Saya mau minta tolong ubah jadwal janji temu saya hari Senin. Diganti ke hari Selasa jam 11.00 siang ya.");
+        assert_eq!(changes::manage(&c.s, "reschedule", json!({ "new_start": new })).await["moved"], false);
+        c.ai(&format!("Baik Bu Siti, saya ulangi: janji temu Anda dipindah ke {}, betul?", say(&new, Lang::En)));
+        c.caller("Iya, betul. Jangan dibatalkan ya. Dipindah saja ke hari Selasa jam 11.00 siang itu.");
+        if on_the_call {
+            assert_eq!(changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await["status"], "moved");
+        }
+        c.over().await;
+        assert_eq!(c.w.events(), vec![new.clone()], "on_the_call={on_the_call}");
+    }
+}
+
+/// y_move2_en: which of two was never said in full. The AI is told what is missing and
+/// what to say; when it says "confirmed" all the same, the owner is told so.
+#[tokio::test]
+async fn a_change_not_taken_says_why_and_what_the_caller_thinks() {
+    let (tue, wed, new) = (next(Weekday::Tue, 10), next(Weekday::Wed, 13), next(Weekday::Wed, 11));
+    let w = world("rw").await;
+    w.had("direct", &tue, "Alex").await;
+    w.had("direct", &wed, "Alex").await;
+    let c = Call::new(w, &usual("direct"), Lang::En).await;
+    c.caller("Hi, I'm calling to see if I could change the time of one of my upcoming appointments.");
+    assert_eq!(changes::manage(&c.s, "reschedule", json!({})).await["status"], "which_one");
+    c.ai(&format!("You have two: {} and {}. Which one would you like to change?", say(&tue, Lang::En), say(&wed, Lang::En)));
+    c.caller("I need to move the Wednesday afternoon appointment to 11:00 in the morning on that same day.");
+    let args = json!({ "date": &wed[..10], "time": "13:00", "new_start": new });
+    changes::manage(&c.s, "reschedule", args.clone()).await;
+    c.ai(&format!("So, just to confirm, you'd like to move your appointment to {}, right?", say(&new, Lang::En)));
+    c.caller("Yes, that's right. Could you let me know where my two appointments now stand?");
+    let mut yes = args;
+    yes["confirmed_by_caller"] = json!(true);
+    let v = changes::manage(&c.s, "reschedule", yes).await;
+    let tell = v["tell_caller"].as_str().unwrap();
+    assert!(v["moved"] == false && tell.contains(&format!("still on {}", say(&wed, Lang::En))) && tell.contains("more than one") && tell.contains(&say(&new, Lang::En)) && !tell.contains('{'), "{v}");
+    c.ai(&format!("That is now confirmed for {}, while your other appointment remains scheduled for {}.", say(&new, Lang::En), say(&tue, Lang::En)));
+    c.caller("Great, thanks for your help. Goodbye!");
+    c.over().await;
+    assert_eq!(sorted(c.w.events()), sorted(vec![tue, wed]));
+    let todo = todo_of(&c);
+    assert!(todo.contains("對方以為已經好了") && !todo.contains("已排入預約"), "{todo}");
+}
+
+/// x_recancel_ja: "please cancel all of it", the AI says it does and calls nothing.
+#[tokio::test]
+async fn all_of_it_off_is_off_though_nothing_was_called() {
+    let (first, at) = (next(Weekday::Tue, 10), next(Weekday::Tue, 13));
+    let c = Call::new(world("rw").await, &usual("direct"), Lang::Ja).await;
+    c.caller(&format!("{}にお願いしたいんですけど。空いてますか?", say(&first, Lang::Ja)));
+    propose(&c.s, &first, json!({})).await;
+    c.ai("承知いたしました。お預かりいたします。確認が取れ次第、改めてご連絡いたしますね。");
+    c.caller("あ、すみません。ちょっと都合が悪くなってしまって。同じ日の午後1時に変更できますか?");
+    c.ai(&format!("かしこまりました。{}、こちらへの変更でよろしいでしょうか?", say(&at, Lang::Ja)));
+    c.caller("はい、そうです。その日時でお願いします。");
+    assert_eq!(propose(&c.s, &at, json!({ "confirmed_by_caller": true, "replaces_previous": true })).await["status"], "booked");
+    c.goes(&[]);
+    c.ai("承知いたしました。ご予約を確定いたしました。それでは失礼いたします。");
+    c.goes(&[
+        "あ、ごめんなさい。やっぱり全部キャンセルしてください。",
+        "とんでもございません。かしこまりました。先ほどのご予約をすべてキャンセルさせていただきます。",
+        "ありがとうございます。あと他に予約が入ってないか確認してもいいですか?",
+        "あいにく私の権限では、特定の日時以外のスケジュールを確認することができかねます。",
+        "そうですか、分かりました。では、失礼します。",
+    ]);
+    c.over().await;
+    assert!(c.w.events().is_empty() && c.left().is_empty(), "{:?} {}", c.w.events(), todo_of(&c));
+}
+
+/// The phone would not take it off, and the AI said it did.
+#[tokio::test]
+async fn one_said_to_be_cancelled_that_is_not_says_so() {
+    let at = next(Weekday::Tue, 10);
+    let c = Call::again(&at, Lang::ZhTw).await;
+    c.w.unplug().await;
+    c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw)), "對，取消。", "好的，已經幫您取消了。", "謝謝，掰掰。"]);
+    let todo = c.over().await.todo.unwrap_or_default();
+    assert!(todo.contains("沒有執行") && todo.contains("對方以為已經好了"), "{todo}");
+}
+
+/// y_two3: two of three named in one breath. Those two go, or the one that does not is
+/// the owner's to see to; the third is never said to be cancelled.
+#[tokio::test]
+async fn two_of_three_named_are_the_two() {
+    let (tue, wed, thu) = (next(Weekday::Tue, 10), next(Weekday::Wed, 13), next(Weekday::Thu, 11));
+    let zh = |at: &String| say(at, Lang::ZhTw);
+    let ja = |at: &String| say(at, Lang::Ja);
+    let zh_wish = "喂，你好。我想跟他改一下時間。我原本禮拜二早上10點還有禮拜三下午1點的約想取消。不過禮拜四早上11點的那一場我會準時過去。".to_string();
+    let ja_wish = format!("あ、佐藤です。予約の件でお電話したんですが。{}と{}の予約をキャンセルして。{}はそのままでお願いできますか?", ja(&tue), ja(&wed), ja(&thu));
+    for (lang, wish, question, yes, left) in [
+        (Lang::ZhTw, zh_wish.clone(), format!("要取消{}的約，對嗎？", zh(&tue)), "對對對，麻煩把那兩個都取消，謝謝喔，掰掰！", vec![thu.clone()]),
+        (Lang::ZhTw, zh_wish.clone(), format!("要取消{}的約，對嗎？", zh(&tue)), "對，掰掰！", vec![wed.clone(), thu.clone()]),
+        (Lang::ZhTw, zh_wish, "請問還有什麼事嗎？".to_string(), "沒有了，掰掰！", vec![tue.clone(), wed.clone(), thu.clone()]),
+        (Lang::Ja, ja_wish, format!("{}と、{}のご予約をキャンセルということで、お間違いございませんか?{}のご予定はそのまま承知いたしました。", ja(&tue), ja(&wed), ja(&thu)), "はい、両方キャンセルでお願いします。失礼します!", vec![thu.clone()]),
+    ] {
+        let w = world("rw").await;
+        for at in [&tue, &wed, &thu] {
+            w.had("direct", at, "Alex").await;
+        }
+        let c = Call::new(w, &usual("direct"), lang).await;
+        c.caller(&wish);
+        let v = changes::manage(&c.s, "cancel", json!({ "date": &tue[..10], "time": "10:00" })).await;
+        assert!(v["tell_caller"].as_str().unwrap().contains(&format!("also named {}", say(&wed, lang))) && !v["tell_caller"].as_str().unwrap().contains(&say(&thu, lang)), "{v}");
+        c.ai(&question);
+        c.caller(yes);
+        let out = c.over().await;
+        assert_eq!(sorted(c.w.events()), sorted(left.clone()), "{question} {yes}");
+        let todo = out.todo.unwrap_or_default();
+        for at in [&tue, &wed] {
+            let day = parse_local(at).unwrap().format("%-m/%-d（").to_string();
+            assert_eq!(todo.split(" / ").any(|l| l.starts_with(&day) && l.contains("沒有執行")), left.contains(at), "{question} {yes}: {todo}");
+        }
+        let day = parse_local(&thu).unwrap().format("%-m/%-d（").to_string();
+        assert!(!todo.contains(&day), "{question} {yes}: {todo}");
+        for t in c.w.store.list(0).await {
+            let a = t.appointment.unwrap();
+            assert!(a.start != thu || (!a.cancel_asked && a.caller_notes.is_empty()), "{:?}", a.caller_notes);
+        }
+    }
+}
+
+/// One of three by number only: which ones the owner asks, and none is said to be it.
+#[tokio::test]
+async fn two_of_three_not_named_are_asked_about() {
+    let days = [next(Weekday::Tue, 10), next(Weekday::Wed, 13), next(Weekday::Thu, 11)];
+    let w = world("rw").await;
+    for at in &days {
+        w.had("direct", at, "Alex").await;
+    }
+    let c = Call::new(w, &usual("direct"), Lang::ZhTw).await;
+    c.goes(&["我有三個預約，幫我取消其中兩個。", "好的，會幫您轉達。", "好，掰掰。"]);
+    let out = c.over().await;
+    let said = format!("{} {}", out.todo.unwrap_or_default(), out.note.unwrap_or_default());
+    assert!(c.w.events().len() == 3 && said.contains("沒說清楚是哪一筆") && !said.contains("對方要求取消"), "{said}");
+}
+
+/// It is cancelled as they asked: nobody has to be told that it was changed.
+#[tokio::test]
+async fn one_cancelled_as_they_asked_is_not_said_to_be_unheard() {
+    let at = next(Weekday::Tue, 10);
+    let c = Call::again(&at, Lang::ZhTw).await;
+    c.goes(&["我想取消預約。", &format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)), "對，取消。掰掰。"]);
+    let before = c.w.cal.lock().unwrap().asked("status");
+    assert_eq!(changes::manage(&c.s, "cancel", YES()).await["status"], "cancelled");
+    // Looked at once before it goes; the phone checks again itself.
+    assert!(c.w.cal.lock().unwrap().asked("status") - before <= 2, "{}", c.w.cal.lock().unwrap().asked("status") - before);
+    let todo = c.over().await.todo.unwrap_or_default();
+    assert!(c.w.events().is_empty() && !todo.contains("可能沒聽到"), "{todo}");
+}
+
+/// Done once the phone is back: the record of the call says so as well.
+#[tokio::test]
+async fn the_record_says_so_once_it_is_done() {
+    let at = next(Weekday::Mon, 10);
+    let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap();
+    let c = Call::again(&at, Lang::ZhTw).await;
+    c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw))]);
+    c.w.unplug().await;
+    c.caller("對，取消，掰掰");
+    let todo = c.over().await.todo.unwrap();
+    assert!(todo.contains("沒有執行"), "{todo}");
+    let (mut rt, calls) = (c.w.texting("direct").await, c.w.calls());
+    rt.appointment_caller_changes = true;
+    let record = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    let id = calls.finalize(record, "ended").await.id;
+    calls.save_notes(&id, &crate::calls::CallNotes { summary: format!("對方：Alex\n要處理：{todo}"), ..Default::default() }).await.unwrap();
+    let o = c.w.owner(&rt, &calls);
+    o.note_record(&c.s.book, &id).await;
+    let cal = c.w.cal.clone();
+    let _phone = FakePhone::connect(&c.w.reg, PHONE, Some("rw"), move |req| cal.lock().unwrap().answer(req)).await;
+    o.finish_left(&Client::new(), noon).await;
+    assert!(c.w.events().is_empty());
+    let said = calls.load_notes(&id).await.unwrap().summary;
+    assert!(!said.contains("沒有執行") && said.contains("對方取消了預約"), "{said}");
+}
+
+/// d_pickday: asked when it would suit for a meal, days are named and not the rest of
+/// today, near a mealtime.
+#[tokio::test]
+async fn a_meal_with_no_day_gets_several_days_at_mealtimes() {
+    for (wish, meal) in [("我想找老王吃飯啦，下禮拜哪天有空？", true), ("他什麼時候有空？", false)] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.caller(wish);
+        for args in [json!({ "when_free": true }), json!({ "when_free": true, "date": &on(0, 0)[..10] })] {
+            let v = check(&c.s, args).await;
+            let starts: Vec<String> = v["openings"].as_array().unwrap().iter().map(|o| o["start"].as_str().unwrap().to_string()).collect();
+            let days: std::collections::HashSet<&str> = starts.iter().map(|s| &s[..10]).collect();
+            assert!(starts.len() > 1 && days.len() == starts.len() && !days.contains(&on(0, 0)[..10]), "{wish}: {starts:?}");
+            assert!(!meal || starts.iter().all(|s| ["T11", "T12", "T13"].iter().any(|h| s.contains(h))), "{wish}: {starts:?}");
         }
     }
 }

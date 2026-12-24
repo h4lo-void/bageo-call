@@ -8781,6 +8781,30 @@ async fn replay_change_a_new_time_set_like_any_other_moves_it() {
     }
 }
 
+/// The caller has answered before the turnComplete of the question is here, as on a
+/// slow line: the AI is told all the same.
+#[tokio::test]
+async fn replay_change_an_answer_before_the_turn_is_complete_is_told_too() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let w = rings_again(&crate::appointments::calendar_calls::on(2, 10)).await;
+    let mut s = asked_to_cancel();
+    // The question's turnComplete, after their answer.
+    let question = s.iter().rposition(|step| matches!(step, Step::Send(v) if v.pointer("/serverContent/turnComplete").is_some())).unwrap();
+    let complete = s.remove(question);
+    s.extend([complete, Step::Send(model_audio(400)), Step::Send(turn_complete()), Step::Pause(30_000)]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, _book) = change_call(&w).await;
+    answer_after(&call, 800).await;
+    let told = || fake.of(0, "clientContent").into_iter().any(|v| cc_text(&v).contains("is not cancelled, whatever has been said"));
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !told() && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let was_told = told();
+    call.hang_up().await;
+    assert!(was_told, "the AI is told");
+}
+
 /// They said yes, the AI says it is cancelled and calls nothing: told once in
 /// the pause. Still nothing: it stands and the owner sees which one it is.
 #[tokio::test]

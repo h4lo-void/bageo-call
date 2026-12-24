@@ -10287,6 +10287,9 @@ fn ai_talk_tg_summary_now(
             }
             Err(e) => warn!("call notes save failed id={call_id}: {e:#}"),
         }
+        if let Some(book) = &appointment_book {
+            owner.note_record(book, &call_id).await;
+        }
         if crate::config::is_embedded() && !errand_call && !interrupted {
             let ct_name = contacts::lookup(&caller, notice_sim.as_deref()).map(|c| c.name);
             let caller_disp = contacts::named_number(&display_caller_id(&caller), ct_name.as_deref());
