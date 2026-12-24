@@ -593,11 +593,11 @@ pub(crate) const QUOTA_MARGIN_SECS: i64 = 120;
 
 /// When no model wrote the summary: the time to try again if the quota ran
 /// out — a daily quota on any model, or "too many requests" from every one —
-/// else `None` (a timeout, a server error, a bad key). A daily quota is not
-/// pulled earlier by a per-minute retry. A timeout or a server error is tried
-/// again by the caller, but not as a quota. The time is the longest wait the
-/// service named for that kind, else the next midnight in California (when
-/// Google's daily quotas start over), at most a day away.
+/// else `None` (a timeout, a server error, a bad key: not a quota). The time is
+/// the longest wait the service named, else the next midnight in California
+/// (when Google's daily quotas start over), at most a day away. The summary
+/// itself retries at the earliest model that can still answer; this is only
+/// the wait a quota answer names.
 pub fn quota_back_at(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
     if refusals.is_empty() {
         return None;
@@ -609,15 +609,7 @@ pub fn quota_back_at(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>) -
     }
     let most = chrono::Duration::hours(QUOTA_WAIT_MAX_HOURS);
     let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
-    // A per-minute retry must not pull a daily quota earlier than the day resets.
-    let named = if daily {
-        refusals.iter().filter_map(|r| match r {
-            Refusal::DailyQuota { retry } => *retry,
-            _ => None,
-        }).max()
-    } else {
-        refusals.iter().filter_map(|r| r.retry()).max()
-    };
+    let named = refusals.iter().filter_map(|r| r.retry()).max();
     let wait = match named {
         Some(d) => chrono::Duration::from_std(d).unwrap_or(most) + margin,
         None => next_pacific_midnight(now) - now + margin,
@@ -760,6 +752,9 @@ pub struct Summary {
     /// and it was not a refused key: when to try again. Not a quota, so the
     /// stand-in stays the ordinary one.
     pub retry_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// A daily quota is still out until this time. A retry may run sooner, but
+    /// must try once after this before giving up.
+    pub daily_until: Option<chrono::DateTime<chrono::Utc>>,
     /// What the caller wanted, when `transcript` asks for it ([`add_booking_check`])
     /// and the model said so.
     pub wish: Option<BookingWish>,
@@ -811,7 +806,7 @@ async fn summarize_inner(
     let errand = trimmed.starts_with(ERRAND_HEADER);
     let prompt = if trusted && !errand && !trimmed.is_empty() { format!("{asked}{TRUSTED_CALLER_NOTE}") } else { asked };
     let caller = caller_id.trim();
-    let stand_in = |text: String| Summary { text, answered: false, quota_back: None, retry_at: None, wish: None };
+    let stand_in = |text: String| Summary { text, answered: false, quota_back: None, retry_at: None, daily_until: None, wish: None };
     if trimmed.is_empty() {
         return stand_in(empty_transcript_summary(lang));
     }
@@ -867,7 +862,7 @@ async fn summarize_inner(
                         crate::urgent_call::masked(caller),
                         text.chars().count()
                     );
-                    return Summary { text, answered: true, quota_back: None, retry_at: None, wish };
+                    return Summary { text, answered: true, quota_back: None, retry_at: None, daily_until: None, wish };
                 }
                 Ok(_) => {
                     warn!("call summary empty model={model}");
@@ -892,43 +887,107 @@ async fn summarize_inner(
         }
     }
     let now = chrono::Utc::now();
-    let quota = quota_back_at(&refusals, now).map(|at| {
-        if !is_gemini(&endpoint) {
-            return at;
+    // A refused key, or no request at all, is not tried again. Anything else is:
+    // the next try is the earliest model that might still answer.
+    let busy = tried && !only_refused_keys && (refusals.iter().any(|r| matches!(r, Refusal::Other)) || refusals.is_empty());
+    let plan = retry_plan(&refusals, now, is_gemini(&endpoint).then_some(&endpoint), busy);
+    if plan.quota {
+        if let Some(at) = plan.next {
+            warn!("call summary: the summary quota ran out; back at {}", at.to_rfc3339());
+            let text = if retry_later {
+                quota_stand_in(lang, &trimmed, at)
+            } else {
+                fallback_summary_in(lang, caller, &trimmed)
+            };
+            return Summary {
+                text,
+                answered: false,
+                quota_back: Some(at),
+                retry_at: None,
+                daily_until: plan.daily_until,
+                wish: None,
+            };
         }
-        let keys = gemini_keys_of(&endpoint.key);
-        // A daily limit is still out: do not come back at a per-minute rest.
-        // The model is not asked before `daily`, so that is the retry.
-        if let Some(daily) = crate::model_plan::daily_back(&endpoint.url, &keys, &endpoint.models, now) {
-            return daily;
-        }
-        // Otherwise the first model that comes back can write it.
-        crate::model_plan::quota_back(&endpoint.url, &keys, &endpoint.models, now).unwrap_or(at)
-    });
-    if let Some(at) = quota {
-        warn!("call summary: the summary quota ran out; back at {}", at.to_rfc3339());
-        let text = if retry_later {
-            quota_stand_in(lang, &trimmed, at)
-        } else {
-            fallback_summary_in(lang, caller, &trimmed)
-        };
-        return Summary { text, answered: false, quota_back: Some(at), retry_at: None, wish: None };
     }
-    // Busy, too slow, or cut off: try again later, but do not say the quota ran out.
-    // A refused key, or no request at all, is not tried again.
-    if tried && !only_refused_keys {
-        let at = now + chrono::Duration::minutes(crate::summary_retry::FAILED_WAIT_MINUTES);
+    // Busy, too slow, or cut off, and no quota to wait for: try again later,
+    // but do not say the quota ran out.
+    if let Some(at) = plan.next {
         warn!("call summary: no model answered; trying again at {}", at.to_rfc3339());
         return Summary {
             text: fallback_summary_in(lang, caller, &trimmed),
             answered: false,
             quota_back: None,
             retry_at: Some(at),
+            daily_until: None,
             wish: None,
         };
     }
     warn!("call summary: no model answered; using the caller's first words");
     stand_in(fallback_summary_in(lang, caller, &trimmed))
+}
+
+/// When the next try is, and whether a daily quota is still out.
+struct RetryPlan {
+    next: Option<chrono::DateTime<chrono::Utc>>,
+    daily_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// A daily or per-minute limit: the stand-in says the summary will be filled in.
+    quota: bool,
+}
+
+/// The next try is the earliest model that might still answer. A per-minute
+/// limit comes back in about a minute; a busy, slow or cut-off answer in
+/// [`crate::summary_retry::FAILED_WAIT_MINUTES`]; a daily quota at the next
+/// midnight in California. Mixed, the earliest of those. `daily_until` is set
+/// whenever a daily quota is still out, so the last try is not spent before it.
+fn retry_plan(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>, gemini: Option<&Endpoint>, busy: bool) -> RetryPlan {
+    let most = chrono::Duration::hours(QUOTA_WAIT_MAX_HOURS);
+    let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
+    let from_retry = |retry: Option<std::time::Duration>, fallback: chrono::Duration| {
+        let wait = match retry {
+            Some(d) => chrono::Duration::from_std(d).unwrap_or(fallback) + margin,
+            None => fallback + margin,
+        };
+        now + wait.min(most)
+    };
+    let mut daily_until = refusals.iter().any(|r| matches!(r, Refusal::DailyQuota { .. })).then(|| {
+        let named = refusals.iter().filter_map(|r| match r {
+            Refusal::DailyQuota { retry: Some(d) } => Some(*d),
+            _ => None,
+        }).max();
+        match named {
+            Some(d) => from_retry(Some(d), most),
+            None => {
+                let wait = (next_pacific_midnight(now) - now + margin).min(most);
+                now + wait
+            }
+        }
+    });
+    let mut minute = refusals.iter().any(|r| matches!(r, Refusal::TooMany { .. })).then(|| {
+        let named = refusals.iter().filter_map(|r| match r {
+            Refusal::TooMany { retry: Some(d) } => Some(*d),
+            _ => None,
+        }).min();
+        from_retry(named, chrono::Duration::seconds(60))
+    });
+    if let Some(endpoint) = gemini {
+        let keys = gemini_keys_of(&endpoint.key);
+        if let Some(d) = crate::model_plan::daily_back(&endpoint.url, &keys, &endpoint.models, now) {
+            daily_until = Some(d);
+        }
+        if let Some(m) = crate::model_plan::minute_back(&endpoint.url, &keys, &endpoint.models, now) {
+            minute = Some(m);
+        }
+    }
+    let quota = daily_until.is_some() || minute.is_some();
+    let mut early = Vec::new();
+    if let Some(m) = minute {
+        early.push(m);
+    }
+    if busy {
+        early.push(now + chrono::Duration::minutes(crate::summary_retry::FAILED_WAIT_MINUTES));
+    }
+    let next = if early.is_empty() { daily_until } else { early.into_iter().min() };
+    RetryPlan { next, daily_until, quota }
 }
 
 /// A key the service refused (401/403, or a 400 that says the key is no good).
@@ -3809,9 +3868,15 @@ mod tests {
         let started = chrono::Utc::now();
         let reset = next_pacific_midnight(started);
         let mut backs = Vec::new();
-        for _ in 0..3 {
+        let mut first_text = String::new();
+        let mut first_daily = None;
+        for i in 0..3 {
             let got = summarize_full(&Client::new(), &s, "", "對方：包裹到了", false, true).await;
             assert!(!got.answered, "{got:?}");
+            if i == 0 {
+                first_text = got.text.clone();
+                first_daily = got.daily_until;
+            }
             backs.push(got.quota_back.expect("a used-up quota is tried again"));
         }
         let soon = started + chrono::Duration::minutes(15);
@@ -3819,6 +3884,9 @@ mod tests {
             backs[0] < reset && backs[0] <= soon,
             "first retry {backs:?} should be within minutes, not the daily reset {reset} (started {started})"
         );
+        assert!(says_quota(&first_text) && !is_fallback_summary(&first_text), "a quota limit says it will be filled in: {first_text}");
+        assert!(first_daily.is_some_and(|at| at >= reset), "the last try is kept for after the reset: {first_daily:?}");
+        // A success on that early retry ends it. The hold for a string of failures is tested on the queue.
         let mut p = crate::summary_retry::Pending {
             call_id: "c-mix".into(),
             caller: "+15555550123".into(),
@@ -3833,38 +3901,50 @@ mod tests {
             call_at: started,
             due: backs[0],
             tries: 0,
+            daily_until: first_daily,
         };
-        let mut now = backs[0];
-        let mut steps = Vec::new();
-        for _ in 0..3 {
-            let step = crate::summary_retry::after(&p, crate::summary_retry::Attempt::Quota(backs[0]), now);
-            steps.push(step.clone());
-            match step {
-                crate::summary_retry::Step::Later(at) => {
-                    assert!(at >= reset, "retry {at} is before the daily reset {reset}");
-                    p.tries += 1;
-                    p.due = at;
-                    now = at;
-                }
-                crate::summary_retry::Step::GiveUp(_) => break,
-                other => panic!("unexpected {other:?}"),
-            }
-        }
-        assert!(matches!(steps.last(), Some(crate::summary_retry::Step::GiveUp(_))), "{steps:?}");
-        assert!(steps.len() == 3 && now >= reset, "{steps:?}");
+        assert_eq!(
+            crate::summary_retry::after(&p, crate::summary_retry::Attempt::Done("About: parcel".into()), backs[0]),
+            crate::summary_retry::Step::Done("About: parcel".into())
+        );
     }
 
-    /// A daily quota must not be pulled earlier by a per-minute retry on another
-    /// model. The same rule is what a custom service uses (no model plan).
-    #[test]
-    fn summary_retry_gap_daily_quota_is_not_shortened_by_a_minute_limit() {
-        let now = utc("2026-12-07T06:35:36Z");
-        let daily = Refusal::DailyQuota { retry: None };
-        let minute = Refusal::TooMany { retry: Some(std::time::Duration::from_secs(17)) };
-        let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
-        let reset = utc("2026-12-07T08:00:00Z") + margin;
-        assert_eq!(quota_back_at(&[daily, minute], now), Some(reset));
-        assert_eq!(quota_back_at(&[minute, daily, Refusal::Other], now), Some(reset));
+    /// Four models on a daily limit and two busy. The next try is the busy wait,
+    /// not the next day; the last try is still kept for after the daily reset.
+    #[tokio::test]
+    async fn summary_retry_gap_daily_and_busy_retries_in_half_an_hour() {
+        let mut script = Vec::new();
+        for _ in 0..4 {
+            for _ in 0..4 {
+                script.push((429, DAILY_LIMIT, 0));
+            }
+            script.push((503, "busy", 0));
+            script.push((503, "busy", 0));
+        }
+        let (url, _) = chat_stand_in(script).await;
+        test_gemini::set(&url, std::time::Duration::from_secs(5));
+        let started = chrono::Utc::now();
+        let got = summarize_full(&Client::new(), &planned_settings(), "", "對方：包裹到了", false, true).await;
+        let reset = next_pacific_midnight(started);
+        let at = got.quota_back.expect("a quota limit is tried again");
+        let wait = at - chrono::Utc::now();
+        assert!(wait > chrono::Duration::minutes(20) && wait < chrono::Duration::minutes(40), "next try {at} is not the half-hour wait");
+        assert!(at < reset, "does not wait until the daily reset for the first try");
+        assert!(says_quota(&got.text) && !is_fallback_summary(&got.text), "{got:?}");
+        assert!(got.daily_until.is_some_and(|d| d >= reset) && got.retry_at.is_none(), "{got:?}");
+    }
+
+    /// Every model on a daily limit: wait for the reset, no empty try before it.
+    #[tokio::test]
+    async fn summary_retry_gap_all_daily_waits_for_the_reset() {
+        let (url, asked) = chat_stand_in(vec![(429, DAILY_LIMIT, 0); 8]).await;
+        test_gemini::set(&url, std::time::Duration::from_secs(5));
+        let started = chrono::Utc::now();
+        let got = summarize_full(&Client::new(), &planned_settings(), "", "對方：包裹到了", false, true).await;
+        let reset = next_pacific_midnight(started);
+        assert!(got.quota_back.is_some_and(|at| at >= reset), "all daily waits for the reset: {got:?}");
+        assert!(got.daily_until.is_some_and(|at| at >= reset), "{got:?}");
+        assert_eq!(asked.lock().unwrap().len(), crate::model_plan::AFTER_CALL.len(), "one round, then they rest");
     }
 
     #[tokio::test]
@@ -3921,7 +4001,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn summary_retry_gap_minute_limit_mixed_with_busy_is_retried_without_a_quota_note() {
+    async fn summary_retry_gap_minute_limit_mixed_with_busy_retries_at_the_minute() {
         let mut script = Vec::new();
         for _ in 0..3 {
             for _ in 0..5 {
@@ -3931,10 +4011,12 @@ mod tests {
         }
         let (url, _) = chat_stand_in(script).await;
         test_gemini::set(&url, std::time::Duration::from_secs(5));
+        let started = chrono::Utc::now();
         let got = summarize_full(&Client::new(), &planned_settings(), "", "對方：包裹到了", false, true).await;
-        assert!(!got.answered && got.quota_back.is_none(), "a mix with a server error is not told as a used-up quota: {got:?}");
-        assert!(is_fallback_summary(&got.text) && !says_quota(&got.text), "{got:?}");
-        assert!(got.retry_at.is_some(), "{got:?}");
+        let at = got.quota_back.expect("a per-minute limit is a quota");
+        assert!(at <= started + chrono::Duration::minutes(15), "the minute model is sooner than the busy wait: {at}");
+        assert!(says_quota(&got.text) && !is_fallback_summary(&got.text), "{got:?}");
+        assert!(got.retry_at.is_none() && got.daily_until.is_none(), "{got:?}");
     }
 
     #[tokio::test]

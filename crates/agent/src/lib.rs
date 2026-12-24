@@ -10018,6 +10018,8 @@ fn ai_talk_tg_summary_now(
         let mut quota_back: Option<chrono::DateTime<chrono::Utc>> = None;
         // Busy, too slow, or cut off: tried again, without saying the quota ran out.
         let mut retry_at: Option<chrono::DateTime<chrono::Utc>> = None;
+        // A daily quota is still out until this. One try is kept for after it.
+        let mut daily_until: Option<chrono::DateTime<chrono::Utc>> = None;
         // The question goes to the summary alone, now or later.
         let summary_input = match &wish_check {
             Some(check) if !transcript.trim().is_empty() => summary::add_booking_check(&transcript, check, looked_up),
@@ -10039,6 +10041,7 @@ fn ai_talk_tg_summary_now(
                 if later {
                     quota_back = s.quota_back;
                     retry_at = s.retry_at;
+                    daily_until = s.daily_until;
                 }
                 wish = s.wish;
                 s.text
@@ -10293,6 +10296,7 @@ fn ai_talk_tg_summary_now(
                         call_at: chrono::Utc::now(),
                         due,
                         tries: 0,
+                        daily_until,
                     });
                 }
             }
@@ -10946,7 +10950,7 @@ mod late_summary_notice_tests {
             let p = summary_retry::Pending {
                 call_id: call_id.clone(), caller: "0912000001".into(), serial: crate::appointments::calendar_calls::PHONE.into(), input, trusted: false,
                 stand_in: notes.summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
-                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
             };
             let redo = SummaryRedo { state: state.clone() };
             let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
@@ -11016,7 +11020,7 @@ mod late_summary_notice_tests {
                     let p = summary_retry::Pending {
                         call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
                         stand_in: summary.clone(), notify: true, callback: false, scam: false, sim_country: None,
-                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
                     };
                     let redo = SummaryRedo { state: state.clone() };
                     let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
@@ -11076,7 +11080,7 @@ mod late_summary_notice_tests {
                     let p = summary_retry::Pending {
                         call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
                         stand_in: summary.clone(), notify: true, callback: false, scam: false, sim_country: None,
-                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
                     };
                     let redo = SummaryRedo { state: state.clone() };
                     let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
@@ -11126,7 +11130,7 @@ mod late_summary_notice_tests {
                 let p = summary_retry::Pending {
                     call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
                     stand_in: notes.summary, notify: true, callback: false, scam: false, sim_country: None,
-                    call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                    call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
                 };
                 let redo = SummaryRedo { state: state.clone() };
                 let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };
@@ -11179,7 +11183,7 @@ mod late_summary_notice_tests {
                     let p = summary_retry::Pending {
                         call_id: call_id.clone(), caller: "0912000001".into(), serial: PHONE.into(), input, trusted: false,
                         stand_in: summary.clone(), notify: true, callback: false, scam: false, sim_country: Some("tw".into()),
-                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0,
+                        call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
                     };
                     let redo = SummaryRedo { state: state.clone() };
                     let summary_retry::Attempt::Done(text) = redo.summarize(&p).await else { panic!("no summary") };

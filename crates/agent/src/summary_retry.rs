@@ -68,6 +68,10 @@ pub struct Pending {
     /// Tries made so far (not counting the summary at the end of the call).
     #[serde(default)]
     pub tries: u32,
+    /// A daily quota is still out until this time. Missing on an older queue
+    /// file. Written only when set, so an older program ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "stamp::opt")]
+    pub daily_until: Option<DateTime<Utc>>,
 }
 
 impl Pending {
@@ -93,6 +97,30 @@ mod stamp {
             .map(|t| t.with_timezone(&Utc))
             .map_err(serde::de::Error::custom)
     }
+
+    /// [`Option<DateTime>`] the same way. Absent or null is none.
+    pub mod opt {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(t: &Option<DateTime<Utc>>, s: S) -> Result<S::Ok, S::Error> {
+            match t {
+                Some(t) => {
+                    let text = t.to_rfc3339_opts(SecondsFormat::Secs, true);
+                    s.serialize_some(&text)
+                }
+                None => s.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
+            match Option::<String>::deserialize(d)? {
+                None => Ok(None),
+                Some(text) => DateTime::parse_from_rfc3339(&text)
+                    .map(|t| Some(t.with_timezone(&Utc)))
+                    .map_err(serde::de::Error::custom),
+            }
+        }
+    }
 }
 
 /// How one try went.
@@ -111,6 +139,9 @@ pub enum Attempt {
 pub enum Step {
     Done(String),
     Later(DateTime<Utc>),
+    /// Wait until `at` without using up the last try. A daily quota is still
+    /// out, so one try is kept for after it comes back.
+    Hold(DateTime<Utc>),
     GiveUp(&'static str),
 }
 
@@ -128,8 +159,12 @@ pub fn give_up_before(p: &Pending, now: DateTime<Utc>) -> Option<&'static str> {
 /// The step after a try (`p.tries` not yet counting it).
 pub fn after(p: &Pending, attempt: Attempt, now: DateTime<Utc>) -> Step {
     let tries = p.tries + 1;
+    // The short tries may run out while a daily quota is still out. Keep one
+    // try for after it comes back, instead of giving up.
+    let hold = p.daily_until.filter(|d| now < *d);
     match attempt {
         Attempt::Done(text) => Step::Done(text),
+        _ if tries >= MAX_TRIES && hold.is_some() => Step::Hold(hold.unwrap()),
         _ if tries >= MAX_TRIES => Step::GiveUp("tried 3 times"),
         Attempt::Quota(at) => Step::Later(at.max(now)),
         Attempt::Failed => Step::Later(now + chrono::Duration::minutes(FAILED_WAIT_MINUTES)),
@@ -227,6 +262,18 @@ impl Store {
         self.save(&list);
     }
 
+    /// The last try is kept for after a daily quota comes back: the due moves,
+    /// the try is not counted.
+    fn hold(&self, call_id: &str, at: DateTime<Utc>) {
+        let mut list = self.lock();
+        for p in list.iter_mut() {
+            if p.call_id == call_id {
+                p.due = at;
+            }
+        }
+        self.save(&list);
+    }
+
     /// Woken when a call is added.
     pub async fn woken(&self) {
         self.wake.notified().await
@@ -288,6 +335,10 @@ pub(crate) async fn run_one<R: Redo>(store: &Store, redo: &R, now: DateTime<Utc>
             info!("summary retry later call_id={} try={} quota={quota} due={}", p.call_id, p.tries + 1, at.to_rfc3339());
             store.later(&p.call_id, *at, quota);
         }
+        Step::Hold(at) => {
+            info!("summary retry held call_id={} try={} due={}", p.call_id, p.tries, at.to_rfc3339());
+            store.hold(&p.call_id, *at);
+        }
         Step::GiveUp(why) => {
             warn!("summary retry given up call_id={}: {why}", p.call_id);
             redo.give_up(&p).await;
@@ -336,6 +387,7 @@ mod tests {
             call_at: t(call_at),
             due: t(due),
             tries: 0,
+            daily_until: None,
         }
     }
 
@@ -457,6 +509,7 @@ mod tests {
         assert!(!got[0].scam && !got[0].callback);
         assert_eq!(got[0].contact_region(), None);
         assert_eq!(got[0].caller, "+15555550199");
+        assert_eq!(got[0].daily_until, None, "an older queue file has no daily hold");
 
         let marked = Pending {
             call_id: "c-new".into(),
@@ -558,6 +611,54 @@ mod tests {
         let later = again[0].due;
         assert_eq!(run_one(&store, &redo, later).await, Some(Step::Done("About: parcel".into())));
         assert!(store.list().is_empty(), "a finished call is not tried twice");
+        assert_eq!(redo.finished.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Three short quota failures, then one try after the daily quota comes
+    /// back, then give up. A success on an early try ends it instead.
+    #[tokio::test]
+    async fn summary_retry_gap_three_short_tries_then_one_after_the_daily_reset() {
+        let path = temp_file("hold");
+        let store = Store::open(path.clone());
+        let soon = t("2026-12-07T08:05:00Z");
+        let daily = t("2026-12-08T08:02:00Z");
+        let mut p = pending("c1", "2026-12-07T05:00:00Z", "2026-12-07T08:05:00Z");
+        p.daily_until = Some(daily);
+        store.add(p);
+        let redo = fake(vec![
+            Attempt::Quota(soon),
+            Attempt::Quota(soon),
+            Attempt::Quota(soon),
+            Attempt::Quota(soon),
+        ]);
+        let mut now = soon;
+        let mut steps = Vec::new();
+        for _ in 0..5 {
+            let Some(due) = store.next_due() else { break };
+            now = now.max(due);
+            steps.push((now, run_one(&store, &redo, now).await.unwrap()));
+        }
+        assert_eq!(
+            steps,
+            vec![
+                (soon, Step::Later(soon)),
+                (soon, Step::Later(soon)),
+                (soon, Step::Hold(daily)),
+                (daily, Step::GiveUp("tried 3 times")),
+            ],
+            "times: {steps:?}"
+        );
+        assert_eq!(*redo.asked.lock().unwrap(), 4, "three short tries, then one after the reset");
+        assert!(store.list().is_empty());
+
+        // The early retry succeeding ends it; the daily hold is not waited for.
+        let mut p = pending("c2", "2026-12-07T05:00:00Z", "2026-12-07T08:05:00Z");
+        p.daily_until = Some(daily);
+        store.add(p);
+        let redo = fake(vec![Attempt::Done("About: parcel".into())]);
+        assert_eq!(run_one(&store, &redo, soon).await, Some(Step::Done("About: parcel".into())));
+        assert!(store.list().is_empty());
         assert_eq!(redo.finished.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
