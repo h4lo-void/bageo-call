@@ -24,7 +24,7 @@ Bageo 是自架的 AI 電話助理。錄音、逐字稿、通訊錄和設定留�
 | 備份檔 | `data/calls/backups/`（或你指定的資料夾）。自動與手動備份包含金鑰、密碼和連線，除非匯出時不勾或用密碼加密（`.bageo`）。 | 沒有別人；檔案只留在你電腦上。 |
 | 記錄檔 | 預設不寫通話內容（`LOG_CALL_TEXT` 關閉，只記字數），來電號碼也會遮罩。 | 沒有別人，除非你把記錄檔給別人看。 |
 | Bageo Status（Windows／macOS） | 只連你設的 Bageo 控制台網址，控制台密碼存在系統鑰匙圈；只有你按「下載」時才從 Google 下載 `adb`。 | 沒有別人。 |
-| 「更新」頁 | 打開控制台或 App 時，一小時最多一次（查不到時，十分鐘後再試）向 GitHub（`h4lo-void/bageo-call`、`h4lo-void/bageo-packs`）下載一份小清單，看有沒有新版；不在背景做。只直接連 GitHub，不經第三方。可在「進階」→「自動檢查更新」關掉，關掉後不會主動提示 Bageo、資料包或語言包的更新（Docker 或封閉網路也可設 `BAGEO_NO_UPDATE_CHECK=1`）。只有你按「更新」「檢查資料更新」「檢查 Bageo 新版」，或下載額外語言時，才下載更新檔。資料更新是 `bageo-update.vpk`。 | GitHub 看得到你的 IP，以及你下載了哪個檔。 |
+| 「更新」頁 | 每次打開或切回控制台或 App 時（一分鐘最多一次），以及畫面一直開著時每小時一次，向 GitHub（`h4lo-void/bageo-call`、`h4lo-void/bageo-packs`）下載一份小清單，看有沒有新版；不在背景做。只直接連 GitHub，不經第三方。可在「進階」→「自動檢查更新」關掉，關掉後不會主動提示 Bageo、資料包或語言包的更新（Docker 或封閉網路也可設 `BAGEO_NO_UPDATE_CHECK=1`）。只有你按「更新」「檢查資料更新」「檢查 Bageo 新版」，或下載額外語言時，才下載更新檔。資料更新是 `bageo-update.vpk`。 | GitHub 看得到你的 IP，以及你下載了哪個檔。 |
 
 表格裡幾列的細節：
 
