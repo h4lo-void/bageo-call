@@ -703,11 +703,11 @@ mod tests {
         let task = phone_task("Do you open on Saturday?");
         for style in ["persona", "assistant"] {
             for shop in ["Sunny Cafe", ""] {
-                for stay in [true, false] {
+                for (stay, own) in [(true, ""), (false, ""), (true, "My own words.")] {
                     let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
                     rt.gemini_persona_mode = true;
-                    rt.gemini_persona_prompt.clear();
-                    rt.gemini_assistant_prompt.clear();
+                    rt.gemini_persona_prompt = own.into();
+                    rt.gemini_assistant_prompt = own.into();
                     rt.answer_style = style.into();
                     rt.persona_stay_owner = stay;
                     rt.owner_name = "王小明".into();

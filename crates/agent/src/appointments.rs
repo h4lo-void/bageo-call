@@ -16392,7 +16392,11 @@ mod tests {
                     let mut said = vec![reminder_text(&rt, &a)];
                     for word in [Word::Accepted, Word::Declined, Word::Cancelled, Word::Moved, Word::Kept, Word::Restored] {
                         said.push(caller_text(&rt, &a, word));
-                        said.push(callback_prompt_for(&rt.locale_active(), Some(lang), &a, word, ""));
+                        let call = callback_prompt_for(&rt.locale_active(), Some(lang), &a, word, "");
+                        if !call.contains("you are an AI") {
+                            wrong.push(format!("{style} {shop:?} {own:?} {code} does not say it is an AI: {call}"));
+                        }
+                        said.push(call);
                     }
                     for s in said {
                         if s.contains("王小明") || s.contains("yourself,") {

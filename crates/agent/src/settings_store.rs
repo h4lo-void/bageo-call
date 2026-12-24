@@ -2205,9 +2205,10 @@ impl RuntimeSettings {
     /// assistant, a turned-off `gemini_persona_mode` outside Traditional
     /// Chinese included, never reads the setting; the console shows the switch
     /// exactly when this can be true or AI errands default to the owner. A shop's
-    /// customer who asks in earnest is told in any case ([`Self::shop`]).
+    /// customer who asks in earnest is told in any case (`shop_mode`), also with
+    /// the owner's own prompt: the texts and call-backs are the shop's then too.
     pub fn owner_admits_ai(&self) -> bool {
-        !self.is_assistant_style() && (self.shop().is_some() || !self.persona_stay_owner)
+        !self.is_assistant_style() && (self.shop_mode || !self.persona_stay_owner)
     }
 
     /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
@@ -7403,14 +7404,22 @@ mod tests {
         assert!(wrong.is_empty(), "{} wrong, first: {:#?}", wrong.len(), &wrong[..wrong.len().min(6)]);
     }
 
-    /// The setting that has no effect on the owner's own prompt does not count there.
+    /// With the owner's own prompt a shop's customer who asks in earnest is told
+    /// too, whatever `persona_stay_owner` says; with shop mode off it decides.
     #[test]
-    fn shop_no_name_leaves_the_ai_question_to_the_setting_on_an_own_prompt() {
-        let mut rt = answers_as("persona", Some("Sunny Cafe"));
-        rt.persona_stay_owner = true;
-        assert!(rt.owner_admits_ai());
-        rt.gemini_persona_prompt = "My own words.".into();
-        assert!(!rt.owner_admits_ai());
+    fn a_shop_on_an_own_prompt_says_it_is_an_ai_when_asked_in_earnest() {
+        use crate::gemini_live::StallPrompt;
+        for shop in [true, false] {
+            let mut rt = answers_as("persona", shop.then_some("Sunny Cafe"));
+            rt.gemini_persona_prompt = "My own words.".into();
+            rt.persona_stay_owner = true;
+            let mut admits = rt.clone();
+            admits.persona_stay_owner = false;
+            assert_eq!(rt.locale_active().owner_admits_ai, shop);
+            for lang in SHOP_LANGS {
+                assert_eq!(rt.call_prompt(StallPrompt::Off, Some(lang), true) == admits.call_prompt(StallPrompt::Off, Some(lang), true), shop, "{lang:?}");
+            }
+        }
     }
 
     #[test]
