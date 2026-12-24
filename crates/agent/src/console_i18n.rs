@@ -298,6 +298,20 @@ mod tests {
         assert!(!MOBILE_TEMPLATE.contains("I18N[\""), "a language block is in standalone.html");
     }
 
+    /// A tapped notice of a booking leads to that booking, by the page's function and by
+    /// its address.
+    #[test]
+    fn a_notice_opens_its_booking_on_the_bookings_tab() {
+        for wired in [
+            "window.__openMobileTab = function (tab, item) {",
+            "setHash(name === \"bookings\" && item ? name + \"/\" + item : name);",
+            "if (view === \"bookings\") { if (sub) boSeek = sub; boRender(); loadAppts(); }",
+            "const sought = boFind(list);",
+        ] {
+            assert_eq!(MOBILE_TEMPLATE.matches(wired).count(), 1, "{wired}");
+        }
+    }
+
     #[test]
     fn mobile_page_css_is_logical_and_supports_rtl() {
         let from = MOBILE_TEMPLATE.find("<style>").expect("mobile <style>");

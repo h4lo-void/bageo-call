@@ -89,6 +89,8 @@ class StandaloneUi(private val activity: Activity) {
     private var pendingOpenCallId: String? = null
     /** The tab a tapped notice asked for (`open_tab`), switched to once the page is ready. */
     private var pendingOpenTab: String? = null
+    /** What that notice is about, on that tab (`open_item`). */
+    private var pendingOpenItem: String = ""
     private var pendingAutoAiAfterPerms = false
     private var pendingStarredToWhitelist = true
     private var embeddedSettingsSynced = false
@@ -1009,10 +1011,7 @@ class StandaloneUi(private val activity: Activity) {
         val tab = pendingOpenTab ?: return
         if (!consoleLoaded || !pageReady || !::webView.isInitialized || activity.isDestroyed) return
         pendingOpenTab = null
-        webView.evaluateJavascript(
-            "if(window.__openMobileTab)window.__openMobileTab(${JSONObject.quote(tab)});",
-            null,
-        )
+        com.pixelcallai.streamer.live.LocalNotices.openScript(tab, pendingOpenItem)?.let { webView.evaluateJavascript(it, null) }
     }
 
     private fun pushContactsSyncResult(res: PhoneContactsSync.SyncResult) {
@@ -1978,7 +1977,9 @@ class StandaloneUi(private val activity: Activity) {
     private fun handleLaunchIntent(intent: Intent?) {
         val openCall = intent?.getStringExtra("open_call_id")?.trim()?.takeIf { it.isNotBlank() }
         val openTab = intent?.getStringExtra("open_tab")?.trim()?.takeIf { it.isNotBlank() && it.length <= 32 }
+        val openItem = intent?.getStringExtra("open_item").orEmpty()
         intent?.removeExtra("open_tab")
+        intent?.removeExtra("open_item")
         openCall?.let { callId ->
             pendingOpenCallId = callId
             checkEmbeddedReady()
@@ -1986,6 +1987,7 @@ class StandaloneUi(private val activity: Activity) {
         // A call's page wins over a tab (a notice names one of them only).
         if (openCall == null && openTab != null) {
             pendingOpenTab = openTab
+            pendingOpenItem = openItem
             openPendingTab()
         }
         if (launchServiceAction(intent?.action) != null && hasRequiredPerms()) CallAudioService.ensureArmed(activity)
