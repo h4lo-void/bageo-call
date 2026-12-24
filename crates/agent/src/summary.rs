@@ -3791,11 +3791,11 @@ mod tests {
         text.contains("額度") || text.contains("额度") || text.contains(locale::words(Lang::En).s_quota_wait.split("{time}").next().unwrap_or("quota"))
     }
 
-    /// Five models on a daily limit and one on a per-minute limit, three times.
-    /// The retry must not be the few-minute rest: that would use up the three
-    /// tries before the daily quota comes back.
+    /// Five models on a daily limit and one on a per-minute limit. The first
+    /// retry is when the per-minute model can answer, not the next day. Waiting
+    /// until the daily reset would miss a model that still has quota.
     #[tokio::test]
-    async fn summary_retry_gap_five_daily_and_one_minute_waits_for_the_reset() {
+    async fn summary_retry_gap_five_daily_and_one_minute_retries_within_minutes() {
         let mut script = Vec::new();
         for _ in 0..3 {
             for _ in 0..5 {
@@ -3814,9 +3814,10 @@ mod tests {
             assert!(!got.answered, "{got:?}");
             backs.push(got.quota_back.expect("a used-up quota is tried again"));
         }
+        let soon = started + chrono::Duration::minutes(15);
         assert!(
-            backs.iter().all(|at| *at >= reset),
-            "three tries at {backs:?} are before the daily reset {reset} (started {started})"
+            backs[0] < reset && backs[0] <= soon,
+            "first retry {backs:?} should be within minutes, not the daily reset {reset} (started {started})"
         );
         let mut p = crate::summary_retry::Pending {
             call_id: "c-mix".into(),
