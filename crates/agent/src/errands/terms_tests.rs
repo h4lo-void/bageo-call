@@ -130,11 +130,12 @@ fn answer(limits: Vec<Value>, actions: &[(&str, &str)], public: &str) -> Value {
 /// of one and how many), the currency they named, all fees in.
 fn offer(b: &UniversalBrief, action: &str, total: Option<i64>, unit: Option<(i64, u32)>, currency: &str) -> Proposal {
     let mut args = json!({"action": action, "currency": currency, "currency_explicit": !currency.is_empty(), "includes_all_fees": true, "clarifying_with_callee": false});
+    let said = |minor: i64| minor as f64 / 10f64.powi(universal::minor_exponent(currency) as i32);
     if let Some(t) = total {
-        args["total_minor"] = json!(t);
+        args["total"] = json!(said(t));
     }
     if let Some((u, q)) = unit {
-        args["unit_minor"] = json!(u);
+        args["unit_price"] = json!(said(u));
         args["quantity"] = json!(q);
     }
     Proposal::from_tool_args(&args, "p1", b.revision, 1)

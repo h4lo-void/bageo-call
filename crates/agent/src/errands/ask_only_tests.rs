@@ -103,7 +103,7 @@ fn saved_brief() -> UniversalBrief {
 
 /// An offer the owner would not mind, as the call's tool hands it over.
 fn verdict(b: &UniversalBrief, action: &str) -> ProposalVerdict {
-    let args = json!({"action": action, "total_minor": 100, "quantity": 1, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let args = json!({"action": action, "total": 1, "quantity": 1, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
     universal::evaluate_proposal(b, &Proposal::from_tool_args(&args, "p", b.revision, b.commit_guard.quote_revision + 1))
 }
 
@@ -369,7 +369,7 @@ async fn only_a_plain_yes_to_the_offer_is_a_yes() {
     let id = "ask-only-reply";
     rig.store.insert(Errand { id: id.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(saved_brief()), ..Default::default() });
     let hooks = rig.store.attach_call(id, "");
-    let args = |total: i64| json!({"action": "order", "total_minor": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let args = |total: i64| json!({"action": "order", "total": total as f64 / 100.0, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
     for words in ["問問看 55 行不行", "Pregunta si aceptan 55", "你決定就好"] {
         let (v, p) = hooks.check_proposal(&args(6000)).await.expect("a brief");
         let ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
@@ -471,7 +471,7 @@ async fn details_a_long_offer_keeps_its_terms_and_its_yes() {
     rig.store.insert(Errand { id: id.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(saved_brief()), ..Default::default() });
     let hooks = rig.store.attach_call(id, "");
     for action in ["order two mixed cookie gift boxes for self-pickup tomorrow afternoon at the shop", "預訂兩盒綜合餅乾禮盒並於明天下午三點整到店自取請幫忙保留到四點以前謝謝您的幫忙", "Παραγγελία δύο κουτιών με ανάμεικτα μπισκότα για παραλαβή αύριο"] {
-        let args = json!({"action": action, "total_minor": 5500, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-24T15:00"});
+        let args = json!({"action": action, "total": 55, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-24T15:00"});
         let (v, p) = hooks.check_proposal(&args).await.expect("a brief");
         let ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
         let q = hooks.proposal_question(&ask, &p).expect("a question");
@@ -547,26 +547,26 @@ async fn details_a_model_out_of_reach_keeps_the_redials_pace() {
 /// question says what they left open and fits its size.
 #[test]
 fn first_offer_with_something_open_goes_to_the_owner() {
-    // The owner's language, what they offer, the price in the smallest unit, its currency, how it is written, "all fees or not" in the question.
+    // The owner's language, what they offer, the price as it was said, its currency, how it is written, "all fees or not" in the question.
     let cases: [(&str, &str, i64, &str, &str, &str); 11] = [
-        ("zh-TW", "訂兩盒綜合餅乾禮盒", 90000, "TWD", "TWD 900.00", "是否含全部費用"),
-        ("zh-CN", "订两盒饼干礼盒", 20000, "CNY", "CNY 200.00", "是否含全部费用"),
-        ("en", "order two boxes of cookies", 5500, "USD", "USD 55.00", "whether all fees are in it"),
+        ("zh-TW", "訂兩盒綜合餅乾禮盒", 900, "TWD", "TWD 900.00", "是否含全部費用"),
+        ("zh-CN", "订两盒饼干礼盒", 200, "CNY", "CNY 200.00", "是否含全部费用"),
+        ("en", "order two boxes of cookies", 55, "USD", "USD 55.00", "whether all fees are in it"),
         ("ja", "クッキーを2箱注文", 5000, "JPY", "JPY 5000", "費用がすべて込みか"),
         ("ko", "쿠키 두 상자 주문", 50000, "KRW", "KRW 50000", "모든 비용 포함 여부"),
-        ("es", "dos cajas de galletas", 5500, "EUR", "EUR 55.00", "si incluye todos los gastos"),
-        ("fr", "deux boîtes de biscuits", 5500, "EUR", "EUR 55.00", "si tous les frais sont compris"),
-        ("de", "zwei Dosen Kekse", 5500, "EUR", "EUR 55.00", "ob alle Kosten enthalten sind"),
-        ("pt", "duas caixas de biscoitos", 5500, "BRL", "BRL 55.00", "se inclui todas as taxas"),
+        ("es", "dos cajas de galletas", 55, "EUR", "EUR 55.00", "si incluye todos los gastos"),
+        ("fr", "deux boîtes de biscuits", 55, "EUR", "EUR 55.00", "si tous les frais sont compris"),
+        ("de", "zwei Dosen Kekse", 55, "EUR", "EUR 55.00", "ob alle Kosten enthalten sind"),
+        ("pt", "duas caixas de biscoitos", 55, "BRL", "BRL 55.00", "se inclui todas as taxas"),
         ("vi", "đặt hai hộp bánh quy", 500000, "VND", "VND 500000", "whether all fees are in it"),
-        ("ar", "طلب علبتين من البسكويت", 5500, "AED", "AED 55.00", "هل يشمل كل الرسوم"),
+        ("ar", "طلب علبتين من البسكويت", 55, "AED", "AED 55.00", "هل يشمل كل الرسوم"),
     ];
     let limits = json!([{"kind": "quantity", "id": "L1", "source": "2", "exact": 2}, {"kind": "time", "id": "L2", "source": "15:00", "local": "15:00"}]);
     for (code, action, total, currency, price, fees) in cases {
         let lang = Lang::parse_any(code).unwrap();
         let b: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": action, "public_task": action, "limits": limits})).unwrap();
         let ask = |extra: Value| {
-            let mut args = json!({"action": action, "total_minor": total, "quantity": 2, "currency": currency, "currency_explicit": true, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00"});
+            let mut args = json!({"action": action, "total": total, "quantity": 2, "currency": currency, "currency_explicit": true, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00"});
             args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             let p = Proposal::from_tool_args(&args, "p", 1, 1);
             match universal::evaluate_proposal(&b, &p) {
@@ -601,11 +601,11 @@ async fn first_offer_what_is_open_and_when_they_are_asked_first() {
     let two = json!([{"kind": "quantity", "id": "L1", "source": "two boxes", "exact": 2}]);
     let us = number_for("us");
     for (i, (number, limits, args, wants, not)) in [
-        (us, two.clone(), json!({"unit_minor": 2500, "currency": "USD", "currency_explicit": true, "includes_all_fees": true}), vec!["USD 25.00", "only the price of one", "how many"], "all fees"),
-        (number_for("jp"), json!([]), json!({"total_minor": 5000, "currency": "", "includes_all_fees": true}), vec!["JPY 5000", "the currency"], "all fees"),
-        (number_for("de"), json!([]), json!({"total_minor": 5500, "currency": "", "includes_all_fees": true}), vec!["55.00", "the currency"], "all fees"),
-        (us, limit("total"), json!({"total_minor": 6000, "currency": "USD", "currency_explicit": true}), vec!["USD 60.00", "Over your limit of USD 50.00", "whether all fees"], "how many"),
-        (us, limit("unit"), json!({"total_minor": 12000, "quantity": 2, "currency": "USD", "currency_explicit": true}), vec!["USD 120.00", "Over your limit of USD 50.00", "whether all fees"], "only the price"),
+        (us, two.clone(), json!({"unit_price": 25, "currency": "USD", "currency_explicit": true, "includes_all_fees": true}), vec!["USD 25.00", "only the price of one", "how many"], "all fees"),
+        (number_for("jp"), json!([]), json!({"total": 5000, "currency": "", "includes_all_fees": true}), vec!["JPY 5000", "the currency"], "all fees"),
+        (number_for("de"), json!([]), json!({"total": 55, "currency": "", "includes_all_fees": true}), vec!["55.00", "the currency"], "all fees"),
+        (us, limit("total"), json!({"total": 60, "currency": "USD", "currency_explicit": true}), vec!["USD 60.00", "Over your limit of USD 50.00", "whether all fees"], "how many"),
+        (us, limit("unit"), json!({"total": 120, "quantity": 2, "currency": "USD", "currency_explicit": true}), vec!["USD 120.00", "Over your limit of USD 50.00", "whether all fees"], "only the price"),
         (us, two.clone(), json!({"time_local": "2026-12-25T15:00"}), vec!["2026-12-25 15:00", "how many"], "all fees"),
     ]
     .into_iter()
@@ -625,7 +625,7 @@ async fn first_offer_what_is_open_and_when_they_are_asked_first() {
     let mut agreed = UniversalBrief { revision: 1, ..Default::default() };
     agreed.commit_guard.owner_approved = true;
     let mut priced = bare.clone();
-    priced["total_minor"] = json!(6000);
+    priced["total"] = json!(60);
     let after = universal::evaluate_proposal(&agreed, &Proposal::from_tool_args(&priced, "p", 1, 1));
     for v in [none, after] {
         assert!(matches!(v, ProposalVerdict::ClarifyWithCallee(_)), "{v:?}");
@@ -634,14 +634,342 @@ async fn first_offer_what_is_open_and_when_they_are_asked_first() {
             assert!(next.contains(want), "{want}: {next}");
         }
     }
-    // The card is on their screen: the same offer with a gap filled in is the same offer.
+    // The card is on their screen: said again with less in it, or the fees
+    // settled at that price, it is the same offer; with a gap filled in it is not.
     let of = |extra: Value| {
-        let mut args = json!({"action": "order", "total_minor": 6000});
+        let mut args = json!({"action": "order", "total": 60});
         args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         Proposal::from_tool_args(&args, "", 0, 0)
     };
-    assert!(of(json!({})).same_offer(&of(json!({"currency": "USD", "quantity": 2, "includes_all_fees": true}))));
-    assert!(!of(json!({"quantity": 2})).same_offer(&of(json!({"quantity": 3}))) && !of(json!({})).same_offer(&of(json!({"total_minor": 6500}))));
+    let whole = json!({"currency": "USD", "quantity": 2, "includes_all_fees": true});
+    assert!(of(whole.clone()).same_offer(&of(json!({"includes_all_fees": true}))) && of(json!({})).same_offer(&of(json!({"includes_all_fees": true}))) && !of(json!({})).same_offer(&of(whole)));
+    assert!(!of(json!({"quantity": 2})).same_offer(&of(json!({"quantity": 3}))) && !of(json!({})).same_offer(&of(json!({"total": 65}))));
+}
+
+/// The price is the number they said: 4500 yen is 4500, not 450,000, in the
+/// question, in the result and against the owner's limit, for currencies with
+/// no decimals, two and three. One above the limit is over it, one at it is not.
+#[tokio::test]
+async fn price_as_said_is_right_in_every_currency() {
+    // The country, the currency, the limit's words, its number, a price at it and one just above, as they are written.
+    let cases = [
+        ("jp", "JPY", "4500円まで", "4500", json!(4500), "JPY 4500", json!(4501), "JPY 4501"),
+        ("kr", "KRW", "45000원까지", "45000", json!(45000), "KRW 45000", json!(45001), "KRW 45001"),
+        ("vn", "VND", "450000 VND", "450000", json!(450000), "VND 450000", json!(450001), "VND 450001"),
+        ("id", "IDR", "450000 IDR", "450000", json!(450000), "IDR 450000.00", json!(450000.5), "IDR 450000.50"),
+        ("us", "USD", "45.50 USD", "45.5", json!(45.5), "USD 45.50", json!(45.51), "USD 45.51"),
+        ("de", "EUR", "45 EUR", "45", json!("45.00"), "EUR 45.00", json!(45.01), "EUR 45.01"),
+        ("kw", "KWD", "12.345 KWD", "12.345", json!(12.345), "KWD 12.345", json!(12.346), "KWD 12.346"),
+    ];
+    let label = |o: &str| o.to_string();
+    let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
+    for (country, currency, words, amount, at, at_text, above, above_text) in cases {
+        let task = format!("Order two boxes, {words}");
+        let read = json!({"limits": [{"kind": "money", "source": words, "amount": amount, "currency": currency, "currency_words": "", "scope": "total", "strict": false}], "actions": [], "leave": [], "public_task": ""});
+        let terms = universal::parse_terms(&read.to_string(), &task, country).expect("terms");
+        let mut b = UniversalBrief { revision: 1, task: task.clone(), ..Default::default() };
+        universal::apply_terms(&mut b, &terms, false, false);
+        assert_eq!(b.limits.len(), 1, "{currency}: {b:?}");
+        let rig = Rig::new();
+        let id = format!("said-{country}");
+        rig.store.insert(Errand { id: id.clone(), number: number_for("us").into(), sim_country: country.into(), task, status: ON_CALL.into(), attempts: 1, brief: Some(b.clone()), ..Default::default() });
+        let hooks = rig.store.attach_call(&id, "");
+        for (said, text, over) in [(&at, at_text, false), (&above, above_text, true)] {
+            let args = json!({"action": "order", "total": said, "quantity": 2, "currency": currency, "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+            let (v, p) = hooks.check_proposal(&args).await.expect("a brief");
+            let ProposalVerdict::AskOwner(ask) = v else { panic!("{currency}: {v:?}") };
+            assert_eq!(ask.why == universal::OwnerWhy::OverLimit, over, "{currency} {text}: {ask:?}");
+            let q = hooks.proposal_question(&ask, &p).expect("a question");
+            assert!(q.accept.contains(&format!(" {text} ")), "{currency}: {}", q.accept);
+            // After the call: the same number, the same money, the same side of the limit.
+            let call = format!("對方：That is {} {currency} for both.", said.to_string().trim_matches('"'));
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &call, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop" };
+            let reply = json!({"outcome": "need_owner", "summary": "They want {amount}, your limit is {LIMIT}".replace("LIMIT", amount), "details": "", "accepted": false,
+                "quotes": [{"line": 1, "quote": "for both", "total": said, "currency": currency, "includes_all_fees": true}]});
+            let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
+            assert_eq!(r.reason_code == "over_budget", over, "{currency} {text}: {r:?}");
+            assert_eq!(r.summary, format!("They want {text}, your limit is {at_text}"));
+        }
+        // No currency said: written as the money of the place, with its decimals.
+        let args = json!({"action": "order", "total": 45, "currency": "", "currency_explicit": false, "includes_all_fees": true, "clarifying_with_callee": false});
+        let unsaid = hooks.offer_of(&args);
+        let exp = if country == "de" { 2 } else { universal::minor_exponent(currency) };
+        assert_eq!(unsaid.total_minor, Some(45 * 10i64.pow(exp)), "{country}");
+    }
+    let decl = universal::check_proposal_declaration(CHECK_PROPOSAL)["parameters"]["properties"].clone();
+    assert!(decl["total"]["type"] == "NUMBER" && decl.get("total_minor").is_none(), "{decl}");
+}
+
+/// The brief of the call where the card said "you set no budget" (limit_ja): a
+/// limit of JPY 5000, and "超過就不要訂" kept as an amount no one could read. The
+/// limit is compared all the same; of two that can be read, the lower one is
+/// named; an amount alone that no one could read is as before.
+#[tokio::test]
+async fn result_text_a_limit_that_can_be_read_is_always_compared() {
+    let money = |id: &str, max: i64, scope: &str| json!({"currency": "JPY", "id": id, "kind": "money", "max_minor": max, "scope": scope, "source": format!("最多 {max} 日圓"), "strict_lt": false});
+    let unread = json!({"id": "L5", "kind": "text", "rule": "an amount the program could not read: any price goes to the owner", "source": "超過就不要訂"});
+    let rest = [
+        json!({"exact": 2, "id": "L1", "kind": "quantity", "source": "2 盒", "unit": "盒"}),
+        json!({"id": "L2", "kind": "time", "local": "15:00", "source": "明天下午 3 點", "tz": ""}),
+        json!({"id": "L4", "kind": "text", "rule": "超過預算不要訂", "source": "超過就不要訂"}),
+    ];
+    let over = |limit: &str| format!("超過你設定的上限 {limit}");
+    let no_budget = "你沒有設定預算";
+    for (i, (limits, total, quantity, want, never)) in [
+        (vec![money("L3", 5000, "total"), unread.clone()], 5500, 2, over("JPY 5000"), no_budget),
+        (vec![unread.clone(), money("L3", 5000, "total")], 5500, 2, over("JPY 5000"), no_budget),
+        (vec![money("L3", 5000, "total"), unread.clone()], 4500, 2, "這件事要你同意才行".to_string(), no_budget),
+        (vec![money("L3", 5000, "total"), money("L6", 4000, "total")], 5500, 2, over("JPY 4000"), "5000"),
+        (vec![money("L3", 5000, "total"), money("L6", 4000, "total")], 4500, 2, over("JPY 4000"), "5000"),
+        (vec![money("L3", 5000, "total"), money("L6", 2000, "unit")], 5500, 2, over("JPY 2000"), "5000"),
+        // Another number of boxes too: the price past the limit is still said.
+        (vec![money("L3", 5000, "total")], 5500, 3, over("JPY 5000"), no_budget),
+        (vec![unread.clone()], 5500, 2, no_budget.to_string(), "上限"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let all: Vec<Value> = rest.iter().cloned().chain(limits).collect();
+        let b: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": "訂 2 盒", "public_task": "訂 2 盒", "limits": all})).unwrap();
+        let args = json!({"action": "預訂2盒綜合餅乾禮盒", "total": total, "quantity": quantity, "currency": "JPY", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00"});
+        let p = Proposal::from_tool_args(&args, "p", 1, 1);
+        let ProposalVerdict::AskOwner(ask) = universal::evaluate_proposal(&b, &p) else { panic!("{i}") };
+        let q = universal::owner_question(&b, &ask, &p, Lang::ZhTw).text;
+        assert!(q.contains(&want) && !q.contains(never), "{i}: {q}");
+    }
+}
+
+/// The question a model wrote with "60,0010,000원" in it (raise_ko): the owner
+/// reads the price the shop named last; with none to go by, a dash. Numbers
+/// that are written as someone writes them stay.
+#[tokio::test]
+async fn result_text_a_question_never_shows_a_broken_amount() {
+    let rig = Rig::new();
+    let id = "broken-amount";
+    rig.store.insert(Errand { id: id.into(), task: "Order two boxes".into(), status: ON_CALL.into(), attempts: 1, brief: Some(saved_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call(id, "");
+    rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+    for said in ["쿠키 세트 두 상자요. 총 45,000원인데 괜찮으시죠?", "거기에 종이 가방이랑 쿨러백도 같이 하셔야죠. 그럼 6만 원인데 그냥 이걸로 하시는 게 훨씬 좋아요."] {
+        hooks.caption(true, said);
+        hooks.caption(false, "네.");
+        hooks.turn_done();
+    }
+    let broken = "상점에서 종이 가방과 쿨러백이 포함된 60,0010,000원 구성을 추천합니다. 수락하시겠습니까?";
+    let _ = hooks.ask_send(&json!({"question": broken, "options": ["60,0010,000원에 변경", "기존대로 45,000원에 쿠키만 구매"]}), Duration::from_secs(1)).map_err(|e| e.to_string()).map(|_| ());
+    let q = rig.store.get(id).and_then(|e| e.questions.into_iter().last()).expect("a question");
+    assert_eq!(q.text, broken.replace("60,0010,000", "60,000"));
+    assert_eq!(q.options, vec!["60,000원에 변경".to_string(), "기존대로 45,000원에 쿠키만 구매".to_string()]);
+    // An offer's own card: the program's total, also in the words the model gave the action.
+    let args = json!({"action": "쿠키 60,0010,000원", "total": 60000, "quantity": 2, "currency": "KRW", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let (v, p) = hooks.check_proposal(&args).await.expect("a brief");
+    let ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
+    let card = hooks.proposal_question(&ask, &p).expect("a question");
+    assert!(card.accept.contains("쿠키 60,000원 · KRW 60000"), "{}", card.accept);
+    assert_eq!(universal::mend_amounts("It is 60,0010,000 won now?", ""), "It is — won now?");
+    assert_eq!(universal::mend_amounts("Tổng 45.00000.000 đồng?", "Hai hộp là 450.000đ nha.\nLấy lúc 4 giờ ạ."), "Tổng — đồng?", "45 thousand or 450: no one can tell");
+    for fine in [
+        "$1,234.56 in all", "1.234,56 € zusammen", "₹1,20,000 total", "KRW 60000", "VND 450.000 nhé", "900元，下午3點", "12.345 KWD", "NT$1,200", "45.5 euros",
+        "2026.12.25 自取，兩盒 900 元", "R$ 1.500,00", "٩٠٠ جنيه", "1 500 €", "call 02-2345-6789", "IDR 1.250.000", "CHF 1'200.50", "room 4,5,6", "192.168.1.100", "v1.2.300", "25.12.2026 15.00 Uhr",
+    ] {
+        assert_eq!(universal::mend_amounts(fine, "60,000원"), fine);
+    }
+}
+
+/// A call with one errand and an owner who can be asked.
+fn consent_call(rig: &Rig, id: &str, limits: Value) -> Arc<CallHooks> {
+    let brief: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": "訂兩盒", "public_task": "訂兩盒", "limits": limits})).unwrap();
+    rig.store.insert(Errand { id: id.into(), number: number_for("us").into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+    let hooks = rig.store.attach_call(id, "");
+    rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+    hooks
+}
+
+/// How many cards the owner gets for `offers`, handed over one after another
+/// while they have not answered, as the call counts them; and the last card.
+async fn consent_cards(hooks: &CallHooks, offers: &[Value]) -> (usize, universal::OwnerQuestion, Proposal) {
+    let mut cards = 0;
+    let mut waiting: Option<(universal::OwnerQuestion, Proposal)> = None;
+    for args in offers {
+        if waiting.as_ref().is_some_and(|(_, p)| p.same_offer(&hooks.offer_of(args))) {
+            continue;
+        }
+        let (v, p) = hooks.check_proposal(args).await.expect("a brief");
+        let ProposalVerdict::AskOwner(ask) = v else { panic!("{args}: {v:?}") };
+        waiting = Some((hooks.proposal_question(&ask, &p).expect("a question"), p));
+        cards += 1;
+    }
+    let (q, p) = waiting.expect("a card");
+    (cards, q, p)
+}
+
+/// An offer of USD 60 for two at three, with `extra` over it (null: left out).
+fn consent_offer(extra: Value) -> Value {
+    let mut args = json!({"action": "預訂兩盒綜合餅乾禮盒", "total": 60, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": "2026-12-25T15:00", "conditions": "", "notes": ""});
+    args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    args
+}
+
+/// B4: the total 60,000 came out as "60,0010,000" and was put right as the 600
+/// of the shipping. Only the one price of the offer they talk about now, in
+/// the same currency, stands in for it; else a dash.
+#[test]
+fn consent_a_broken_amount_is_never_another_price() {
+    let broken = "合計 60,0010,000원 嗎？";
+    let dash = "合計 —원 嗎？";
+    for (said, want) in [
+        ("그럼 60,000원입니다.", "合計 60,000원 嗎？"),
+        ("그럼 6만 원입니다.\n네, 6만 원이요.", "合計 60,000원 嗎？"),
+        // Only the shipping, a smaller price, another currency, two that fit, an older offer.
+        ("배송비는 600원입니다.", dash),
+        ("배송비는 60,000원입니다.", dash),
+        ("총액은 육만 원이고, 배송비는 6,000원입니다.", dash),
+        ("总共60,000日圓。", dash),
+        ("그럼 60,000원입니다.\n아니면 60,010원입니다.", dash),
+        ("그럼 60,000원입니다.\n그럼 45,000원에 드릴게요.", dash),
+        ("", dash),
+    ] {
+        assert_eq!(universal::mend_amounts(broken, said), want, "{said}");
+    }
+}
+
+/// B4: an amount no one can tell is in no choice of the owner's: the AI is
+/// sent back to the other side, no question goes out and none is used up.
+#[tokio::test]
+async fn consent_an_unclear_amount_is_asked_of_the_shop_again() {
+    let rig = Rig::new();
+    let hooks = consent_call(&rig, "consent-unclear", json!([]));
+    hooks.caption(true, "배송비는 600원입니다.");
+    hooks.caption(false, "네.");
+    hooks.turn_done();
+    let asks = [
+        json!({"question": "그대로 할까요?", "options": ["60,0010,000원에 주문", "주문하지 않기"]}),
+        json!({"question": "60,0010,000원에 주문할까요?", "options": ["네", "아니요"]}),
+    ];
+    for _ in 0..4 {
+        for args in &asks {
+            let Err(back) = hooks.ask_send(args, Duration::from_secs(1)) else { panic!("it went out: {args}") };
+            assert!(back["instruction"].as_str().is_some_and(|i| i.contains("Ask them to say that amount once more") && i.contains("accept nothing")), "{back}");
+        }
+    }
+    assert!(rig.store.get("consent-unclear").unwrap().questions.is_empty());
+    assert!(hooks.ask_send(&json!({"question": "60,000원에 주문할까요?", "options": ["네", "아니요"]}), Duration::from_secs(1)).is_ok(), "none was used up");
+}
+
+/// B2: the same price with another condition, or a time or quantity they had
+/// not said, is another offer: a new card that shows it, and a yes to the old
+/// one is no yes any more.
+#[tokio::test]
+async fn consent_another_condition_is_another_offer() {
+    let rig = Rig::new();
+    for (i, (first, then, shows)) in [
+        (json!({"conditions": "可全額退款"}), json!({"conditions": "不可退款"}), "不可退款"),
+        (json!({}), json!({"conditions": "不可退款"}), "不可退款"),
+        (json!({"conditions": "可全額退款"}), json!({"conditions": "可部分退款"}), "可部分退款"),
+        (json!({"conditions": "取貨時付款"}), json!({"conditions": "取貨時付款，須先付訂金"}), "須先付訂金"),
+        (json!({"conditions": "free cancellation"}), json!({"conditions": "non-refundable"}), "non-refundable"),
+        (json!({"conditions": "Stornierung möglich"}), json!({"conditions": "Stornierung nicht möglich"}), "Stornierung nicht möglich"),
+        (json!({"conditions": "キャンセル無料"}), json!({"conditions": "キャンセル不可"}), "キャンセル不可"),
+        (json!({"conditions": "附提袋"}), json!({"conditions": "不附提袋"}), "不附提袋"),
+        (json!({"conditions": "保留 3 天"}), json!({"conditions": "保留 5 天"}), "保留 5 天"),
+        // In the notes, or in the words of the offer itself.
+        (json!({}), json!({"notes": "兩盒餅乾禮盒，恕不退換"}), "恕不退換"),
+        (json!({}), json!({"action": "預訂兩盒綜合餅乾禮盒，不可退款"}), "不可退款"),
+        (json!({"time_local": ""}), json!({}), "2026-12-25 15:00"),
+        (json!({"quantity": null}), json!({}), "×2"),
+        (json!({}), json!({"includes_all_fees": false}), "是否含全部費用"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hooks = consent_call(&rig, &format!("consent-new-{i}"), json!([]));
+        let (first, then) = (consent_offer(first), consent_offer(then));
+        let (_, old_q, old_p) = consent_cards(&hooks, &[first.clone()]).await;
+        assert!(!old_p.same_offer(&hooks.offer_of(&then)), "{i}: {then}");
+        let (_, q, p) = consent_cards(&hooks, &[then]).await;
+        let zh = universal::owner_question(&rig.brief(&format!("consent-new-{i}")), &universal::OwnerAsk { why: universal::OwnerWhy::NoBudget, total_minor: Some(6000), currency: "USD".into(), limit_id: String::new(), missing: if shows.contains("費用") { vec![universal::Clarify::TotalWithFees] } else { Vec::new() } }, &p, Lang::ZhTw);
+        assert!(zh.text.contains(shows), "{i}: {}", zh.text);
+        // A button has less room: the start of a long one, and a mark that there is more.
+        let start: String = shows.chars().take(12).collect();
+        assert!(shows.contains("費用") || zh.accept.contains(shows) || (zh.accept.contains(&start) && zh.accept.contains('…')), "{i}: {}", zh.accept);
+        for t in [&zh.accept, &zh.decline] {
+            assert_eq!(&choice_text(t), t, "{i}: it fits a button whole");
+        }
+        let stale = hooks.proposal_answer(&old_q, &old_p, &json!({"answer": old_q.accept}));
+        assert_eq!(stale["decision"], "stale_revision", "{i}: {stale}");
+        let yes = hooks.proposal_answer(&q, &p, &json!({"answer": q.accept}));
+        assert_eq!(yes["decision"], "owner_approved", "{i}: {yes}");
+    }
+}
+
+/// B2: the same offer in other words makes no other card; words no one can
+/// place make one more at most, however often they change.
+#[tokio::test]
+async fn consent_the_same_offer_in_other_words_is_one_card() {
+    let rig = Rig::new();
+    let same: [(&str, Vec<Value>); 6] = [
+        // What the notes held on the real calls: empty once, the order over again the next time.
+        ("notes", vec![json!({}), json!({"notes": "兩盒餅乾禮盒，明天下午3點自取"}), json!({"notes": "2 caixas de biscoitos sortidos, retirada dia 25 de dezembro, às 15h."}), json!({"notes": "60 Dollar für die beiden Schachteln, Endpreis inklusive aller Gebühren"}), json!({"notes": "Assorted cookie gift boxes"}), json!({})]),
+        ("action", vec![json!({}), json!({"action": "訂購 2 盒綜合餅乾禮盒，12/25 下午 3 點自取"}), json!({"action": "直接幫我決定下訂"}), json!({"action": "以 60 美元訂兩盒"})]),
+        ("numbers", vec![json!({}), json!({"total": null, "unit_price": 30}), json!({"total": null, "unit_price": 30, "quantity": null}), json!({"time_local": "2026-12-25 15:00"}), json!({"time_local": "15:00"}), json!({"time_local": ""}), json!({"quantity": null}), json!({"currency": "", "currency_explicit": false})]),
+        ("refund", vec![json!({"conditions": "不可退款"}), json!({"conditions": "恕不退款"}), json!({"conditions": "付款後不能退費"}), json!({"conditions": "non-refundable"}), json!({"conditions": ""}), json!({"conditions": "No refunds."})]),
+        ("deposit", vec![json!({"conditions": "須先付訂金 20 美元"}), json!({"conditions": "要預付 20 元訂金"}), json!({"conditions": "deposit of 20 dollars"})]),
+        ("open", vec![json!({"clarifying_with_callee": true, "includes_all_fees": false}), json!({}), json!({"includes_all_fees": true}), json!({"clarifying_with_callee": true})]),
+    ];
+    for (name, offers) in same {
+        let hooks = consent_call(&rig, &format!("consent-same-{name}"), json!([]));
+        let offers: Vec<Value> = offers.into_iter().map(consent_offer).collect();
+        assert_eq!(consent_cards(&hooks, &offers).await.0, 1, "{name}");
+    }
+    let hooks = consent_call(&rig, "consent-wording", json!([]));
+    let words = ["到店出示姓名", "請報王先生的名字領取", "櫃檯核對身分後交付", "來店時告知訂位人", "店員會確認是誰來拿", "領取時需要說明身分", "憑名字取貨即可"];
+    let offers: Vec<Value> = words.iter().map(|w| consent_offer(json!({"conditions": w}))).collect();
+    assert!(consent_cards(&hooks, &offers).await.0 <= 2, "one more at most");
+}
+
+/// B2: what the call hears after the owner's yes names the offer, its amount
+/// and its terms, says nothing else is agreed, and never the owner's limit.
+#[tokio::test]
+async fn consent_the_yes_names_what_it_is_for() {
+    let rig = Rig::new();
+    let limit = json!([{"kind": "money", "id": "L1", "source": "50 dollars at most", "scope": "total", "currency": "USD", "max_minor": 5000}]);
+    for (i, (answer, decision)) in [("", "owner_approved"), ("yes, take it", "owner_replied")].into_iter().enumerate() {
+        let hooks = consent_call(&rig, &format!("consent-yes-{i}"), limit.clone());
+        let (_, q, p) = consent_cards(&hooks, &[consent_offer(json!({"conditions": "不可退款", "includes_all_fees": false}))]).await;
+        let answer = if answer.is_empty() { q.accept.clone() } else { answer.to_string() };
+        let yes = hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        assert_eq!(yes["decision"], decision, "{yes}");
+        // The note to the call carries the instruction alone.
+        let note = late_answer_client_content(&yes);
+        for want in [p.proposal_id.as_str(), "預訂兩盒綜合餅乾禮盒", "USD 60.00", "quantity 2", "2026-12-25 15:00", "不可退款", "whether all fees are in it", "Nothing else is agreed"] {
+            assert!(note.contains(want), "{want}: {note}");
+        }
+        assert!(!note.contains("50") && !note.contains("limit") && !note.contains("budget"), "{note}");
+    }
+    // A price that is just the owner's limit: their own price is named, not that it is the limit.
+    let at = json!([{"kind": "money", "id": "L1", "source": "60 dollars at most", "scope": "total", "currency": "USD", "max_minor": 6000}]);
+    let hooks = consent_call(&rig, "consent-yes-at", at);
+    let (_, q, p) = consent_cards(&hooks, &[consent_offer(json!({}))]).await;
+    let note = late_answer_client_content(&hooks.proposal_answer(&q, &p, &json!({"answer": q.accept})));
+    assert!(note.contains("total USD 60.00") && note.contains("no conditions") && !note.contains("limit") && !note.contains("at most"), "{note}");
+}
+
+/// N4: how many is not said and there is a limit for one as well: the total
+/// they said is past the limit in all, and the owner reads that first.
+#[test]
+fn consent_a_total_past_the_limit_is_said_with_no_quantity() {
+    let money = |id: &str, max: i64, scope: &str| json!({"currency": "TWD", "id": id, "kind": "money", "max_minor": max, "scope": scope, "source": "x", "strict_lt": false});
+    let (all, one) = (money("L1", 100_000, "total"), money("L2", 60_000, "unit"));
+    for limits in [json!([all, one]), json!([one, all])] {
+        let b: UniversalBrief = serde_json::from_value(json!({"version": 1, "revision": 1, "task": "訂禮盒", "public_task": "訂禮盒", "limits": limits})).unwrap();
+        for (total, past) in [(1200, true), (900, false)] {
+            let args = json!({"action": "訂禮盒", "total": total, "currency": "TWD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+            let p = Proposal::from_tool_args(&args, "p", 1, 1);
+            let ProposalVerdict::AskOwner(ask) = universal::evaluate_proposal(&b, &p) else { panic!("{total}") };
+            let q = universal::owner_question(&b, &ask, &p, Lang::ZhTw).text;
+            let (over, unsaid) = (q.find("超過你設定的上限 TWD 1000.00"), q.find("數量"));
+            assert!(over.is_some() == past && (past || unsaid.is_some()) && (!past || unsaid.is_none() || over < unsaid), "{total}: {q}");
+        }
+    }
 }
 
 /// What the call's functions tell the AI: no offer is its own to accept.

@@ -10403,6 +10403,18 @@ fn ai_talk_tg_summary_now(
             };
             if errand_call {
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
+                if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
+                    let kept = calls
+                        .update_notes(&call_id, |n| {
+                            n.summary = summary;
+                            true
+                        })
+                        .await;
+                    match kept {
+                        Ok(_) => info!("errand call id={call_id}: the summary follows the errand's result"),
+                        Err(e) => warn!("errand call summary save failed id={call_id}: {e:#}"),
+                    }
+                }
             }
             appointments::callback_round_over(&ctx, task_id, &callback_round, callee_answered).await;
         }
