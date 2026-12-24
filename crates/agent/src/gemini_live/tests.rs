@@ -3,14 +3,16 @@
     use std::task::{Context, Poll};
 
     /// While the owner's answer is out: once the AI has told them it is asking,
-    /// a turn that says so again or runs on is cut, once; not before it told
-    /// them, not a word or two, and not its goodbye when they cannot wait.
+    /// a turn that runs on is cut, once; not before it told them, not a line
+    /// that it is still waiting, a word or two, or its goodbye when they
+    /// cannot wait.
     #[test]
-    fn a_waiting_turn_that_says_it_again_is_cut_once() {
-        assert!(waiting_turn_cut_due(true, false, "아직 확인 중이에요. 잠시만요"));
-        assert!(waiting_turn_cut_due(true, false, "알레르기는 특별히 없다고 하셨고 창가 자리로 부탁드립니다"));
-        assert!(!waiting_turn_cut_due(false, false, "林先生に確認しますので、少々お待ちください"), "the turn that tells them");
-        assert!(!waiting_turn_cut_due(true, true, "還在確認中，請稍等"), "this turn was cut already");
+    fn a_waiting_turn_that_runs_on_is_cut_once() {
+        let on = "알레르기는 특별히 없다고 하셨고 창가 자리로 부탁드립니다";
+        assert!(waiting_turn_cut_due(true, false, on));
+        assert!(!waiting_turn_cut_due(false, false, on), "the turn that tells them");
+        assert!(!waiting_turn_cut_due(true, true, on), "this turn was cut already");
+        assert!(!waiting_turn_cut_due(true, false, "아직 확인 중이에요. 잠시만요"), "still open: heard whole");
         assert!(!waiting_turn_cut_due(true, false, "好的"));
         assert!(!waiting_turn_cut_due(true, false, "Okay, sure."));
         assert!(!waiting_turn_cut_due(true, false, "No problem, Mr. Lin will get back to you about it later today. Thank you, goodbye."));
@@ -1363,14 +1365,14 @@
             assert!(!r.should_ask_confirm(80, false), "once a call: {verdict:?} {confidence:?}");
         }
         // Unmistakable scam-only words from a non-protected caller engage at once
-        // without waiting for an HTTP review or spending a follow-up confirm call;
-        // a saved contact still gets a review first.
+        // without waiting for an HTTP review; a saved contact still gets a review
+        // first. They are checked like the others afterwards.
         let mut r = StallReview::default();
         assert!(!r.engage_hard_at_once(true, true, true));
         assert!(r.engage_hard_at_once(true, true, false));
         assert_eq!(r.why, EngageWhy::HardWords);
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm(80, false));
+        assert!(r.should_ask_confirm(80, false));
     }
 
     #[test]
@@ -1393,7 +1395,7 @@
     /// Stalling, the caller asks whether they are talking to an AI (in any
     /// language): one more check whether the call was judged wrongly, even right
     /// after stalling started or after the regular check said "carry on"; once a
-    /// call, and only when the review judged it.
+    /// call, whatever stalled it.
     #[test]
     fn asking_if_it_is_an_ai_while_stalling_gets_one_more_check() {
         use crate::stall_review::{Confidence::*, Verdict::*};
@@ -1428,11 +1430,11 @@
         // Words only scammers say still keep the caller.
         let hard = StallFacts { hard_hit: true, ..StallFacts::default() };
         assert_eq!(r.decide(&review_of(Normal, High), 0, 0, hard), StallVerdictStep::KeepForHardWords);
-        // Stalled for scam-only words, not by the review: no check.
+        // Stalled for scam-only words, not by the review: checked too.
         let mut r = StallReview::default();
         assert!(r.engage_hard_at_once(true, true, false));
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm_for_identity(true));
+        assert!(r.should_ask_confirm_for_identity(true));
     }
 
     /// The check while stalling did not answer (too slow, a server error): it is
@@ -2102,8 +2104,8 @@
         ];
         for line in warnings {
             let said = Some(Arc::new(std::sync::Mutex::new(format!("對方：{line}\n接聽：Okay."))));
+            assert!(crate::scam_db::has_hard_hit(line), "the warning uses a scammer's words: {line}");
             let hard_hit = hard_words_said(&[], false, &said);
-            assert!(hard_hit, "the warning uses a scammer's words: {line}");
             let mut r = StallReview::default();
             assert!(r.should_ask(true, 3));
             let facts = StallFacts { flagged: true, hard_hit, protected: true, ..StallFacts::default() };

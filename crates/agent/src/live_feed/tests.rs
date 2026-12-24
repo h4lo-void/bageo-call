@@ -585,6 +585,7 @@ fn a_scam_is_shown_only_when_the_look_is_fairly_sure() {
         confidence: confidence.into(),
         source: "review".into(),
         released: false,
+        not_cleared: false,
     };
     for lang in [Lang::ZhTw, Lang::En, Lang::Ja, Lang::De] {
         assert!(scam_verdict(lang, &j("low", "scam")).is_none());
@@ -900,6 +901,7 @@ fn badge_judgement(kind: &str, source: &str, released: bool) -> ScamJudgement {
         confidence: "high".into(),
         source: source.into(),
         released,
+        not_cleared: false,
     }
 }
 

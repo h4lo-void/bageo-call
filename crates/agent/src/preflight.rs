@@ -2019,7 +2019,7 @@ pub(crate) async fn with_model_base<T>(base: &str, fut: impl std::future::Future
     MODEL_BASE_OVERRIDE.scope(base.to_string(), fut).await
 }
 
-/// A local model endpoint returning an empty response for tests.
+/// A local model endpoint for tests: an empty reading (no kind, no terms in the words).
 #[cfg(test)]
 pub(crate) fn empty_model_base() -> String {
     static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -2065,7 +2065,7 @@ async fn empty_model_answer(sock: &mut tokio::net::TcpStream) {
             break;
         }
     }
-    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).to_string();
+    let answer = serde_json::json!({"candidates": [{"content": {"parts": [{"text": r#"{"limits": [], "actions": [], "public_task": ""}"#}]}}]}).to_string();
     let resp = format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
     let _ = sock.write_all(resp.as_bytes()).await;
     let _ = sock.shutdown().await;
@@ -2394,12 +2394,12 @@ fn kept_terms() -> &'static KeptTerms {
 /// The owner's terms in their words `task` (masked here, as in
 /// [universal_brief]) before a universal errand dials (§4.2): one read by the
 /// text model with the Gemini keys in turn, within `limit`, checked by the
-/// program ([crate::errands::universal::parse_terms]). No key, no answer, a
-/// late or unreadable one: [crate::errands::universal::unread_terms], never
-/// "no limit". `country` (ISO 3166) is where the call goes out or to, for
+/// program ([crate::errands::universal::parse_terms]). None: no key, no
+/// answer, a late or unreadable one; never taken for "no limit".
+/// `country` (ISO 3166) is where the call goes out or to, for
 /// a currency the words leave open. A recent read for the same task and country
 /// can be reused when the owner confirms their card.
-pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &str, country: &str, limit: Duration) -> crate::errands::universal::Terms {
+pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &str, country: &str, limit: Duration) -> Option<crate::errands::universal::Terms> {
     use crate::errands::universal;
     let masked = redact_for_model(task.trim());
     let key = format!("{}\n{}\n{}", base.trim_end_matches('/'), country.trim().to_ascii_uppercase(), masked);
@@ -2407,11 +2407,11 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         let mut kept = kept_terms().lock().unwrap_or_else(|e| e.into_inner());
         kept.retain(|(at, _, _)| at.elapsed() < TERMS_KEEP);
         if let Some((_, _, t)) = kept.iter().find(|(_, k, _)| *k == key) {
-            return t.clone();
+            return Some(t.clone());
         }
     }
     if keys.iter().all(|k| k.trim().is_empty()) {
-        return universal::unread_terms(&masked);
+        return None;
     }
     let terms = {
         let masked_words = masked.as_str();
@@ -2426,27 +2426,30 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
             let mut last = anyhow::anyhow!("not asked");
             loop {
                 tokio::select! {
-                    answer = tries.next() => match answer {
-                        Some(Ok(text)) => return Ok(text),
-                        Some(Err(e)) => {
-                            last = e;
-                            tries.extend(models.next().map(one));
+                    answer = tries.next() => {
+                        match answer {
+                            Some(Ok(text)) => match universal::parse_terms(&text, masked_words, country) {
+                                Some(terms) => return Ok(terms),
+                                None => last = anyhow::anyhow!("the answer does not read"),
+                            },
+                            Some(Err(e)) => last = e,
+                            None => return Err(last),
                         }
-                        None => return Err(last),
-                    },
+                        tries.extend(models.next().map(one));
+                    }
                     _ = tokio::time::sleep(TERMS_PAUSE), if models.len() > 0 => tries.extend(models.next().map(one)),
                 }
             }
         };
         match tokio::time::timeout(limit, asked).await {
-            Ok(Ok(text)) => universal::parse_terms(&text, &masked, country),
+            Ok(Ok(terms)) => terms,
             Ok(Err(e)) => {
                 tracing::warn!("owner's terms not read: {e:#}");
-                return universal::unread_terms(&masked);
+                return None;
             }
             Err(_) => {
                 tracing::warn!("owner's terms not read: too slow");
-                return universal::unread_terms(&masked);
+                return None;
             }
         }
     };
@@ -2455,7 +2458,7 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
         kept.remove(0);
     }
     kept.push((Instant::now(), key, terms.clone()));
-    terms
+    Some(terms)
 }
 
 /// One key's answer text to the read of the owner's terms; `Err` carries the
