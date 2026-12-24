@@ -868,6 +868,22 @@ pub struct Proposal {
     pub clarifying_with_callee: bool,
     pub time_local: String,
     pub notes: String,
+    /// What they tie the offer to (refunds, a deposit): on the owner's card.
+    pub conditions: String,
+    /// The money of the place called, for a price with no currency said.
+    pub local_currency: String,
+    /// Cards before this one that only its wording set apart from it.
+    pub reworded: u32,
+}
+
+/// What a later offer has that the one on the owner's card has not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// Nothing: it is that offer.
+    None,
+    /// Words the program can place nowhere: a new term, or the same said anew.
+    Wording,
+    Terms,
 }
 
 impl Proposal {
@@ -898,31 +914,187 @@ impl Proposal {
             clarifying_with_callee: b("clarifying_with_callee"),
             time_local: s("time_local"),
             notes: s("notes"),
+            conditions: s("conditions"),
+            local_currency: local.to_string(),
+            reworded: 0,
         }
     }
 
-    /// The same offer once more (the model handed it over twice): the same
-    /// price, how many and when; with no price, the same action too.
+    /// `other`, handed over while the owner is asked about this one, is this
+    /// one: a yes to it covers all that `other` says. Words no one can place
+    /// make one new card, not one each time they change.
     pub fn same_offer(&self, other: &Proposal) -> bool {
+        match self.change_to(other) {
+            Change::None => true,
+            Change::Wording => self.reworded > 0,
+            Change::Terms => false,
+        }
+    }
+
+    /// What `other` says that this offer does not. Something left out of
+    /// `other` is no change; something filled in is.
+    pub fn change_to(&self, other: &Proposal) -> Change {
         // A price of one only stands for itself.
-        let price = |p: &Proposal| {
-            let total = program_total(p).ok().flatten();
+        let price = |p: &Proposal, quantity: Option<u32>| {
+            let total = program_total(&Proposal { quantity, ..p.clone() }).ok().flatten();
             (total, p.unit_minor.filter(|_| total.is_none()))
         };
-        let time = |p: &Proposal| Some(p.time_local.trim().to_string()).filter(|t| !t.is_empty());
-        let currency = |p: &Proposal| p.currency.as_deref().and_then(iso_currency);
-        price(self) == price(other)
-            && same_or_open(currency(self), currency(other))
-            && same_or_open(self.quantity, other.quantity)
-            && same_or_open(time(self), time(other))
-            && (price(self) != (None, None) || super::same_question(&self.action, &other.action))
+        let currency = |p: &Proposal| p.currency.as_deref().and_then(|c| iso_currency(c).or_else(|| currency_named(c))).or_else(|| iso_currency(&p.local_currency));
+        let covers = |mine: Option<String>, theirs: Option<String>| theirs.is_none() || mine == theirs;
+        let priced = price(self, self.quantity);
+        if priced != price(other, other.quantity.or(self.quantity))
+            || !covers(currency(self), currency(other))
+            || other.quantity.is_some_and(|q| self.quantity != Some(q))
+            || !time_covered(&self.time_local, &other.time_local)
+            || (priced != (None, None) && self.includes_all_fees && !other.includes_all_fees)
+        {
+            return Change::Terms;
+        }
+        let words = self.change_of_words(other);
+        if words == Change::None && priced == (None, None) && !super::same_question(&self.action, &other.action) {
+            return Change::Wording;
+        }
+        words
+    }
+
+    /// [Self::change_to] for the texts of the two.
+    fn change_of_words(&self, other: &Proposal) -> Change {
+        let texts = |p: &Proposal| [p.action.clone(), p.conditions.clone(), p.notes.clone()].join("\n");
+        let mine = clauses(&texts(self));
+        let marks: Vec<(usize, bool)> = mine.iter().flat_map(|c| term_marks(c)).collect();
+        let known = self.known_numbers(&texts(self));
+        let new_mark = |c: &String| term_marks(c).iter().any(|m| !marks.contains(m));
+        let new_number = |c: &String| numbers_not_in(c, &known);
+        // "With a bag" that is now "without a bag".
+        let turned = |c: &String| {
+            let mut like = mine.iter().filter(|m| super::same_question(m, c)).peekable();
+            like.peek().is_some() && like.all(|m| negates(m) != negates(c))
+        };
+        let action = clauses(&other.action);
+        let (conditions, notes) = (clauses(&other.conditions), clauses(&other.notes));
+        if action.iter().any(|c| new_mark(c) || turned(c) || money_mentions(c).iter().any(|m| numbers_not_in(m, &known)))
+            || conditions.iter().any(|c| new_mark(c) || new_number(c) || turned(c))
+            || notes.iter().any(|c| new_mark(c) || new_number(c) || (negates(c) && turned(c)))
+        {
+            return Change::Terms;
+        }
+        // "No refund" and "a deposit" are told by what they say, whatever the
+        // words; a refund there is may be all of it or half.
+        let whole = texts(self);
+        let strict = |c: &String| Some(term_marks(c)).is_some_and(|m| !m.is_empty() && m.iter().all(|(i, not)| *not == (*i < 2)));
+        let placed = |c: &String| strict(c) || mostly_in(c, &whole) || mine.iter().any(|m| super::same_question(m, c));
+        match conditions.iter().all(placed) {
+            true => Change::None,
+            false if self.conditions.trim().is_empty() => Change::Terms,
+            false => Change::Wording,
+        }
+    }
+
+    /// The numbers (thousandths) this offer has, `text` among them.
+    fn known_numbers(&self, text: &str) -> Vec<i128> {
+        let mut out = numbers_in(text);
+        let code = self.currency.as_deref().and_then(|c| iso_currency(c).or_else(|| currency_named(c))).unwrap_or_else(|| self.local_currency.clone());
+        let prices = [program_total(self).ok().flatten(), self.total_minor, self.unit_minor];
+        out.extend(prices.into_iter().flatten().map(|t| i128::from(t) * MILLI / 10i128.pow(minor_exponent(&code))));
+        out.extend(self.quantity.map(|q| i128::from(q) * MILLI));
+        out.extend(numbers_in(&self.time_local.replace(['-', ':', 'T'], " ; ")));
+        if let Some(t) = parse_local(&self.time_local) {
+            use chrono::{Datelike as _, Timelike as _};
+            let parts = [t.month(), t.day(), t.hour(), t.hour12().1, t.minute()];
+            out.extend(parts.map(|n| i128::from(n) * MILLI));
+        }
+        out
+    }
+
+    /// The conditions the owner reads: those handed over as such, and what the
+    /// notes say of refunds, a deposit, another number or a "not".
+    fn terms(&self) -> String {
+        let said = [self.action.clone(), self.conditions.clone()].join("\n");
+        let marks: Vec<(usize, bool)> = clauses(&said).iter().flat_map(|c| term_marks(c)).collect();
+        let known = self.known_numbers(&said);
+        let mut out: Vec<String> = Some(self.conditions.trim().to_string()).filter(|c| !c.is_empty()).into_iter().collect();
+        out.extend(clauses(&self.notes).into_iter().filter(|c| term_marks(c).iter().any(|m| !marks.contains(m)) || numbers_not_in(c, &known) || negates(c)));
+        one_line(&out.join("; "), ITEM_MAX)
     }
 }
 
-/// The same, or one of them not said: the owner's question already names
-/// what was left open ([OwnerAsk::missing]).
-fn same_or_open<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
-    a == b || (!ai_may_decide() && (a.is_none() || b.is_none()))
+/// The time `new` is on a card that says `old`: the same, or less of it.
+fn time_covered(old: &str, new: &str) -> bool {
+    let (old, new) = (old.trim(), new.trim());
+    let of_day = |s: &str| chrono::NaiveTime::parse_from_str(s, "%H:%M").ok();
+    match (parse_local(old), parse_local(new)) {
+        _ if new.is_empty() => true,
+        (Some(a), Some(b)) => a == b,
+        (Some(a), None) if of_day(new).is_some() => of_day(new) == Some(a.time()),
+        (None, None) => super::same_question(old, new) && numbers_in(old) == numbers_in(new),
+        _ => false,
+    }
+}
+
+/// `text` in the parts its punctuation makes; a mark inside a number is none.
+fn clauses(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = vec![String::new()];
+    for (i, ch) in c.iter().enumerate() {
+        let in_number = matches!(ch, '.' | ',' | ':' | '/') && i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit);
+        if !in_number && "，。；、！？：（）()【】,.;!?:/·\n|".contains(*ch) {
+            out.push(String::new());
+        } else if let Some(last) = out.last_mut() {
+            last.push(*ch);
+        }
+    }
+    out.into_iter().map(|s| s.trim().to_string()).filter(|s| s.chars().any(char::is_alphanumeric)).collect()
+}
+
+/// `text` says a number that is not in `known`. "One" alone says little
+/// ("一下"), and a long one is a phone or an order number.
+fn numbers_not_in(text: &str, known: &[i128]) -> bool {
+    // "1.200" reads as 1200 and 1.2: one of them known will do.
+    let known_as = |n: i128| [Some(n), n.checked_mul(1000), (n % 1000 == 0).then_some(n / 1000)].into_iter().flatten().any(|n| known.contains(&n));
+    numbers_in(text).into_iter().any(|n| n != MILLI && n < 10_000_000 * MILLI && !known_as(n))
+}
+
+/// Most of the letter pairs of `part` are in `whole`.
+fn mostly_in(part: &str, whole: &str) -> bool {
+    let pairs = |s: &str| -> Vec<(char, char)> {
+        let v: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        v.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (part, mut whole) = (pairs(part), pairs(whole));
+    let all = part.len();
+    let hits = part.into_iter().filter(|p| whole.iter().position(|w| w == p).map(|i| whole.swap_remove(i)).is_some()).count();
+    all > 0 && hits * 2 >= all
+}
+
+/// What offers are most often tied to, by the start or the middle of the words
+/// for it: money back or an exchange, calling it off, money ahead.
+const TERM_WORDS: [&[&str]; 3] = [
+    &[
+        "退款", "退費", "退费", "退錢", "退钱", "退貨", "退货", "退換", "退换", "可退", "不退", "能退", "換貨", "换货", "返金", "払い戻", "返品", "환불", "반품", "교환", "refund", "money back",
+        "returnable", "no returns", "exchangeable", "reembols", "devoluci", "devoluç", "rembours", "erstatt", "rückgabe", "umtausch", "hoàn tiền", "đổi trả", "استرداد", "استرجاع", "คืนเงิน", "คืนสินค้า",
+    ],
+    &["取消", "キャンセル", "취소", "cancel", "annul", "stornier", "storno", "hủy", "huỷ", "إلغاء", "ยกเลิก"],
+    &[
+        "訂金", "定金", "订金", "押金", "預付", "预付", "先付", "前金", "前払", "デポジット", "保証金", "계약금", "예약금", "보증금", "선불", "선입금", "deposit", "depósito", "prepay", "prepaid",
+        "in advance", "upfront", "anticipo", "por adelantado", "adiantad", "acompte", "arrhes", "d'avance", "anzahlung", "kaution", "vorkasse", "đặt cọc", "tiền cọc", "trả trước", "عربون", "مقدما", "มัดจำ", "จ่ายล่วงหน้า",
+    ],
+];
+
+/// Which of [TERM_WORDS] `clause` is about, and whether it says "not".
+fn term_marks(clause: &str) -> Vec<(usize, bool)> {
+    let low = clause.to_lowercase();
+    let not = negates(clause);
+    TERM_WORDS.iter().enumerate().filter(|(_, words)| words.iter().any(|w| low.contains(w))).map(|(i, _)| (i, not)).collect()
+}
+
+/// `clause` says "not" or "without", in the languages the calls are in.
+fn negates(clause: &str) -> bool {
+    const INSIDE: &[&str] = &["不", "沒", "没", "無", "无", "非", "恕", "勿", "ない", "なし", "ません", "できず", "없", "않", "못", "불가", "ไม่", "n't", "n’t", "nonref", "nonret", "noncan"];
+    const WORDS: &[&str] = &["no", "not", "non", "never", "cannot", "without", "sin", "sans", "pas", "nicht", "ohne", "não", "sem", "không", "chưa", "غير", "لا", "بدون", "ليس", "لن"];
+    // "Free of charge", "no problem", "always"; "no dia" is "on the day".
+    const OTHER: &[&str] = &["無料", "无料", "沒問題", "没问题", "沒關係", "没关系", "非常", "no problem", "no dia"];
+    let low = OTHER.iter().fold(clause.to_lowercase(), |s, w| s.replace(w, " "));
+    INSIDE.iter().any(|w| low.contains(w)) || low.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w) || w.starts_with("kein"))
 }
 
 /// What to ask the other side first.
@@ -1144,8 +1316,11 @@ fn first_offer(brief: &UniversalBrief, p: &Proposal) -> Option<OwnerAsk> {
                     q.unit_minor = Some(total / n + i64::from(total % n > 0));
                     continue;
                 }
-                _ => {
-                    b.limits.retain(|l| !matches!(l.kind, LimitRule::Money { .. }));
+                // Only what is held against one of them needs how many: a
+                // limit on the whole stays.
+                (_, total, _) => {
+                    let kept = total.is_some();
+                    b.limits.retain(|l| !matches!(&l.kind, LimitRule::Money { scope, .. } if !kept || scope.trim().eq_ignore_ascii_case("unit")));
                     open = Clarify::Quantity;
                 }
             },
@@ -1273,6 +1448,9 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     ProposalVerdict::Allow { total_minor: checked.map(|(t, _)| t) }
 }
 
+/// `check_proposal`'s `conditions`.
+pub const CONDITIONS_ARG: &str = "Every condition they tie it to (no refund, no cancelling, a deposit, how it must be paid, something else than was asked for), each in a few words and in the same words each time; empty when they named none. Not the price, the quantity or the time.";
+
 /// The `check_proposal` declaration for the call's Live session. The model
 /// hands over the other side's own numbers only.
 pub fn check_proposal_declaration(name: &str) -> Value {
@@ -1291,6 +1469,7 @@ pub fn check_proposal_declaration(name: &str) -> Value {
                 "includes_all_fees": {"type": "BOOLEAN", "description": "They said the total has every tax and fee in it."},
                 "clarifying_with_callee": {"type": "BOOLEAN", "description": "You are still asking them what they meant."},
                 "time_local": {"type": "STRING", "description": "The time they offered, YYYY-MM-DDTHH:MM, when the offer has one."},
+                "conditions": {"type": "STRING", "description": CONDITIONS_ARG},
                 "notes": {"type": "STRING"}
             },
             "required": ["action", "currency_explicit", "includes_all_fees", "clarifying_with_callee"]
@@ -1647,7 +1826,7 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
 
 /// [result_input] for an errand that only asks or passes something on
 /// ([UniversalBrief::only_asks]).
-const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers it or agrees to it (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add one more key to the object, \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. confirmed is their words that answer the errand.\n";
+const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers or agrees to every one of them (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add two more keys to the object. \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. \"requests\": [{\"what\": \"one thing the errand asks or tells them\", \"answer\": \"yes\" | \"no\" | \"open\", \"said\": \"what they answered to it\", \"line\": n, \"quote\": \"the other side's words that answer this very one\"}], one for each separate thing in the errand, none left out, what and said in the owner's language; answer is yes only when their words agree to it or answer it, and open when they said nothing of it, have to check, or you are not sure. unanswered then leaves out what requests has a yes to. confirmed is their words that answer the errand.\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -2026,8 +2205,19 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         reason = "owner_unanswered".into();
     }
 
-    // They agreed to the owner's own message and to nothing else: done, also
-    // when the AI had asked the owner about it and nobody answered.
+    // They agreed to all of the owner's own message and to nothing else: done,
+    // also when the AI had asked the owner about it and nobody answered. Every
+    // thing in it needs a yes in their words; no list of them, or a question
+    // that is not about what they agreed to, leaves it with the owner.
+    let agreed_to: Option<Vec<String>> = v.get("requests").and_then(Value::as_array).filter(|a| !a.is_empty()).and_then(|a| {
+        a.iter()
+            .map(|r| {
+                let (_, quote) = evidence(&lines, Some(r), Side::Callee)?;
+                (r.get("answer").and_then(Value::as_str) == Some("yes")).then(|| [str_of(r.get("what"), ITEM_MAX), str_of(r.get("said"), ITEM_MAX), quote].join("\n"))
+            })
+            .collect()
+    });
+    let all_agreed = agreed_to.is_some_and(|agreed| unanswered_by_owner.iter().all(|u| agreed.iter().any(|a| mostly_in(u, a) && !numbers_not_in(u, &numbers_in(a)))));
     let answered_message = ctx.brief.only_asks
         && !ai_may_decide()
         && !without_yes
@@ -2037,6 +2227,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         && confirmed.is_some()
         && priced_at.is_none()
         && added.is_empty()
+        && all_agreed
         && v.get("beyond").and_then(Value::as_str).is_some_and(|b| b.trim().is_empty());
     if answered_message {
         outcome = "done".into();
@@ -3281,12 +3472,23 @@ fn badly_grouped(number: &str) -> bool {
     !(threes || india) || thousands.iter().any(|m| *m != first)
 }
 
+/// Words for a charge beside the price of the thing itself.
+const CHARGE_WORDS: &[&str] = &[
+    "運費", "运费", "手續費", "手续费", "服務費", "服务费", "送料", "配送", "手数料", "배송", "배달", "수수료", "shipping", "delivery", "fee", "charge", "envío", "gastos", "recargo", "livraison", "frais",
+    "versand", "liefer", "gebühr", "frete", "entrega", "taxa", "phí", "شحن", "توصيل", "رسوم", "ค่าส่ง", "ค่าบริการ", "ค่าธรรมเนียม",
+];
+
 /// `text` (a model's question to the owner) with every amount whose digits make
-/// no number ([badly_grouped]) as the price it is about: the latest in `said`
-/// (what the other side said, the last line last; or the program's own total)
-/// that begins with the same digits, else one of `text` itself. None: a dash,
-/// never the broken digits.
+/// no number ([badly_grouped]) put right from `said` (what the other side said,
+/// the last line last; or the program's own total). Only by the one price in it
+/// that these digits can be: in the same currency, of the offer they talk about
+/// now (the last line with a price, no shipping or deposit). Else a dash.
 pub fn mend_amounts(text: &str, said: &str) -> String {
+    mended(text, said).0
+}
+
+/// [mend_amounts], and whether an amount was left as a dash.
+pub fn mended(text: &str, said: &str) -> (String, bool) {
     let numbers = |s: &str| -> Vec<String> {
         s.split(|c: char| digit_value(c).is_none() && (!number_sep(c) || c.is_whitespace()))
             .map(|n| n.trim_matches(|c: char| digit_value(c).is_none()).to_string())
@@ -3299,21 +3501,61 @@ pub fn mend_amounts(text: &str, said: &str) -> String {
         let groups: Vec<usize> = n.split(|c: char| digit_value(c).is_none()).map(|g| g.chars().count()).collect();
         groups.last() == Some(&3) && groups[1..].iter().any(|g| *g > 3)
     };
-    let broken: Vec<String> = money_mentions(text).iter().flat_map(|m| numbers(m)).chain(numbers(text).into_iter().filter(thousands)).collect();
+    let mentions = money_mentions(text);
+    let mut broken: Vec<(String, Option<String>)> = mentions.iter().flat_map(|m| numbers(m).into_iter().map(|n| (n, money_sign(m)))).collect();
+    let unnamed: Vec<_> = numbers(text).into_iter().filter(|n| thousands(n) && !broken.iter().any(|(b, _)| b == n)).map(|n| (n, None)).collect();
+    broken.extend(unnamed);
     if broken.is_empty() {
-        return text.to_string();
+        return (text.to_string(), false);
     }
-    let largest = |s: &str| numbers_in(s).into_iter().max().filter(|n| n % MILLI == 0).map(|n| n / MILLI);
-    let priced = |line: &str| -> Vec<i128> { money_mentions(line).iter().rev().filter(|m| numbers(m).is_empty()).filter_map(|m| largest(m)).collect() };
-    let plain = |line: &str| -> Vec<i128> { numbers_in(line).into_iter().filter(|n| *n >= 1000 * MILLI && n % MILLI == 0).map(|n| n / MILLI).collect() };
-    let prices: Vec<String> = said.lines().rev().flat_map(priced).chain(priced(text)).chain(said.lines().rev().flat_map(plain)).map(|n| n.to_string()).collect();
+    struct Price {
+        line: usize,
+        value: i128,
+        sign: Option<String>,
+        charge: bool,
+    }
+    let mut prices: Vec<Price> = Vec::new();
+    for (line, words) in said.lines().enumerate() {
+        for clause in clauses(words) {
+            let low = clause.to_lowercase();
+            let charge = CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w));
+            for m in money_mentions(&clause).iter().filter(|m| numbers(m).is_empty()) {
+                if let Some(n) = numbers_in(m).into_iter().max().filter(|n| n % MILLI == 0) {
+                    prices.push(Price { line, value: n / MILLI, sign: money_sign(m), charge });
+                }
+            }
+        }
+    }
+    let now = prices.iter().filter(|p| !p.charge).map(|p| p.line).max();
     let mut out = text.to_string();
-    for number in broken {
-        let digits: String = number.chars().filter_map(digit_value).filter_map(|d| char::from_digit(d, 10)).collect();
-        let price = prices.iter().find(|p| p.len() <= digits.len() && p.as_str() != "0" && digits.starts_with(p.trim_end_matches('0')));
-        out = out.replace(&number, &price.map_or_else(|| "—".to_string(), |p| grouped(p)));
+    let mut unclear = false;
+    for (number, sign) in broken {
+        let fits: Vec<&Price> = prices.iter().filter(|p| may_be(&number, p.value) && (p.sign == sign || p.sign.is_none())).collect();
+        let one = fits.first().filter(|f| fits.iter().all(|p| p.value == f.value)).map(|f| f.value);
+        let sure = one.filter(|_| sign.is_some() && fits.iter().any(|p| Some(p.line) == now && !p.charge && p.sign == sign));
+        unclear |= sure.is_none();
+        out = out.replace(&number, &sure.map_or_else(|| "—".to_string(), |v| grouped(&v.to_string())));
     }
-    out
+    (out, unclear)
+}
+
+/// The currency of a [money_mentions] item: its code, or the word it has.
+fn money_sign(mention: &str) -> Option<String> {
+    currency_named(mention).or_else(|| {
+        let word: String = mention.chars().filter(|c| digit_value(*c).is_none() && !number_sep(*c) && cjk_digit(*c).is_none() && cjk_unit(*c).is_none()).collect();
+        Some(word.to_lowercase()).filter(|w| !w.is_empty())
+    })
+}
+
+/// The digits of `broken` begin as `value` does written in groups of three:
+/// "60,0010,000" as 60,000, never as 600 or 6,000.
+fn may_be(broken: &str, value: i128) -> bool {
+    let digits: String = broken.chars().map(|c| digit_value(c).and_then(|d| char::from_digit(d, 10)).unwrap_or(',')).collect();
+    let whole = grouped(&value.to_string());
+    let (mut a, mut b) = (digits.split(','), whole.split(','));
+    let head = a.next() == b.next();
+    let same = a.next().unwrap_or_default().chars().zip(b.next().unwrap_or_default().chars()).take_while(|(x, y)| x == y).count();
+    head && same >= 2
 }
 
 /// Plain digits in groups of three: `60,000`.
@@ -3709,10 +3951,11 @@ impl OwnerQuestion {
     }
 }
 
-/// The offer `p` as the owner reads it: the action, the total the program
-/// worked out (written once), the quantity and the time. All of it fits a
-/// choice's button: a long action is cut between words, the rest never.
-fn offer_text(p: &Proposal, ask: &OwnerAsk) -> String {
+/// The offer `p` as the owner reads it: the action, its conditions, the total
+/// the program worked out (written once), the quantity and the time. All of it
+/// fits a choice's button (`room` letters more elsewhere): a long action is cut
+/// between words, then the conditions, the rest never.
+fn offer_text(p: &Proposal, ask: &OwnerAsk, room: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(t) = ask.total_minor.filter(|_| !ask.currency.is_empty() || ask.missing.contains(&Clarify::Currency)) {
         parts.push(format_money(t, &ask.currency).trim().to_string());
@@ -3726,9 +3969,20 @@ fn offer_text(p: &Proposal, ask: &OwnerAsk) -> String {
     // "Rechazar: " and the like before it, " · " after it.
     let taken: usize = parts.iter().map(|t| graphemes(t) + 3).sum::<usize>() + 14;
     let action = one_line(&mend_amounts(&p.action, &ask.total_minor.map(|t| format_money(t, &ask.currency)).unwrap_or_default()), ITEM_MAX);
-    let short = super::clip_words(&action, super::OPTION_MAX_CHARS.saturating_sub(taken).max(16));
+    let cut = |s: &str, max: usize| {
+        let short = super::clip_words(s, max);
+        if short == s { short } else { format!("{short}…") }
+    };
+    let mut left = (super::OPTION_MAX_CHARS + room).saturating_sub(taken).max(16);
+    let terms = p.terms();
+    if !terms.is_empty() {
+        let terms = cut(&terms, left.saturating_sub(graphemes(&action).min(8) + 4).max(8));
+        left = left.saturating_sub(graphemes(&terms) + 4).max(8);
+        parts.insert(0, terms);
+    }
+    let short = cut(&action, left);
     if !short.is_empty() {
-        parts.insert(0, if short == action { short } else { format!("{short}…") });
+        parts.insert(0, short);
     }
     parts.join(" · ")
 }
@@ -3777,9 +4031,12 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
             _ => format!("{why} {unsaid}"),
         }
     };
-    let offer = offer_text(p, ask);
+    let offer = offer_text(p, ask, 0);
+    let text = |offer: &str| w.ask.replace("{offer}", offer).replace("{why}", &why);
+    // The question has more room than a button: the conditions whole there.
+    let room = super::QUESTION_MAX_CHARS.saturating_sub(graphemes(&text(&offer)));
     OwnerQuestion {
-        text: w.ask.replace("{offer}", &offer).replace("{why}", &why),
+        text: if p.terms().is_empty() { text(&offer) } else { text(&offer_text(p, ask, room)) },
         accept: w.accept.replace("{offer}", &offer),
         decline: w.decline.replace("{offer}", &offer),
     }
@@ -3796,7 +4053,49 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
         limit_id: String::new(),
         missing: Vec::new(),
     };
-    one_line(&b.scrub(&offer_text(p, &ask)), ITEM_MAX)
+    one_line(&b.scrub(&offer_text(p, &ask, 0)), ITEM_MAX)
+}
+
+/// [owner_reply_for_live] to the question `q` about the offer `p`: a yes names
+/// the offer it is for, its amount and its terms, as the owner read them. The
+/// amount is the other side's own; nothing says what the owner's limit is.
+pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuestion, p: &Proposal) -> Value {
+    let mut out = owner_reply_for_live(b, reply);
+    if !matches!(reply, OwnerReply::Approved | OwnerReply::Said(_)) {
+        return out;
+    }
+    let code = p.currency.as_deref().and_then(|c| iso_currency(c).or_else(|| currency_named(c))).unwrap_or_else(|| p.local_currency.clone());
+    let money = |minor: i64| format_money(minor, &code).trim().to_string();
+    let total = program_total(p).ok().flatten();
+    // A long condition cut on the card was agreed to as far as it was there.
+    let terms: Vec<char> = p.terms().chars().collect();
+    let read = (0..=terms.len()).rev().map(|n| terms[..n].iter().collect::<String>()).find(|t| q.text.contains(t.as_str())).unwrap_or_default();
+    let mut parts = vec![b.scrub(&one_line(&mend_amounts(&p.action, &total.map(money).unwrap_or_default()), ITEM_MAX))];
+    match (total, p.unit_minor) {
+        (Some(t), _) => parts.push(format!("total {}", money(t))),
+        (None, Some(u)) => parts.push(format!("{} for one", money(u))),
+        _ => {}
+    }
+    parts.extend(p.quantity.map(|n| format!("quantity {n}")));
+    if !p.time_local.trim().is_empty() {
+        parts.push(format!("time {}", one_line(&p.time_local, 40).replace('T', " ")));
+    }
+    parts.push(if read.trim().is_empty() { "no conditions".to_string() } else { format!("conditions: {}", b.scrub(&read)) });
+    let mut open: Vec<&str> = Vec::new();
+    if total.is_some() || p.unit_minor.is_some() {
+        open.extend((!p.includes_all_fees).then_some("whether all fees are in it"));
+        open.extend((!p.currency_explicit).then_some("the currency"));
+    }
+    open.extend(p.quantity.is_none().then_some("how many"));
+    open.extend(p.time_local.trim().is_empty().then_some("the time"));
+    let open = if open.is_empty() { String::new() } else { format!(" They had left open, so it is not agreed: {}.", open.join(", ")) };
+    let offer = parts.join("; ").replace(['«', '»'], "\"");
+    let told = out["instruction"].as_str().unwrap_or_default().to_string();
+    out["instruction"] = json!(format!(
+        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that you will get back to them.",
+        p.proposal_id
+    ));
+    out
 }
 
 /// What the owner said to an offer's question.
@@ -3842,7 +4141,7 @@ pub fn with_owner_live_json() -> Value {
 /// asked about (`sent`: the question reached them): nothing new to do.
 pub fn same_offer_live_json(sent: bool) -> Value {
     let next = if sent {
-        "The person you call for already has this very offer and has not answered yet. Do not accept it and do not hand it over again; their answer comes as a note."
+        "The person you call for already has this very offer and has not answered yet. Do not accept it and do not hand it over again; their answer comes as a note. Only when the other side changes it or adds something (a condition, the time, how many, another thing) hand it over again, with that in it."
     } else {
         "This very offer is on its way to the person you call for. Do not accept it, and say nothing until it has reached them."
     };

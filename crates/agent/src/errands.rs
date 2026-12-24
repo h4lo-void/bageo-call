@@ -164,6 +164,8 @@ const NOTE_MAX_CHARS: usize = 200;
 const QUESTION_MAX_CHARS: usize = 200;
 /// Lines of the other side's a question's price is looked for in.
 const PRICE_LINES: usize = 12;
+/// The answer to a question with choices and an amount no one can tell.
+const UNCLEAR_AMOUNT: &str = "This question did not go out: the digits of an amount in it make no number, and nothing the other side said settles which one it is. Ask them to say that amount once more, accept nothing meanwhile, then ask again with the amount in plain digits.";
 
 /// Characters of a question about payment terms: their words go whole
 /// Longest choice kept, in letters as written ([clip_words]).
@@ -2811,6 +2813,7 @@ impl ErrandStore {
             line,
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
+            last_offer: Mutex::new(None),
             script_plan,
             spoken,
             script_lang,
@@ -2888,6 +2891,8 @@ pub struct CallHooks {
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
     asked: std::sync::atomic::AtomicU32,
+    /// The offer `check_proposal` had last ([`universal::Proposal::reworded`]).
+    last_offer: Mutex<Option<universal::Proposal>>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
@@ -3053,26 +3058,37 @@ impl CallHooks {
         // A model wrote these: an amount whose digits make no number is the
         // price they last named.
         let said = self.store.callee_tail(&self.errand_id, PRICE_LINES);
+        let (question, question_unclear) = universal::mended(args.get("question").and_then(Value::as_str).unwrap_or(""), &said);
         // Payment terms are asked with their words whole (plan §14.0 question 2).
-        let question = one_line(&universal::mend_amounts(args.get("question").and_then(Value::as_str).unwrap_or(""), &said), QUESTION_MAX_CHARS);
+        let question = one_line(&question, QUESTION_MAX_CHARS);
         if question.is_empty() {
             return Err(json!({"error": EN_ERRANDS_ASK_WITHIN.get()}));
         }
-        if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
-            return Err(json!({"error": "unavailable"}));
-        }
+        let mut unclear = false;
         let options: Vec<String> = args
             .get("options")
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
-                    .map(|o| choice_text(&universal::mend_amounts(o, &said)))
+                    .map(|o| {
+                        let (o, dash) = universal::mended(o, &said);
+                        unclear |= dash;
+                        choice_text(&o)
+                    })
                     .filter(|o| !o.is_empty())
                     .take(OPTIONS_MAX)
                     .collect()
             })
             .unwrap_or_default();
+        // A choice is a yes to an amount: never to one no one can tell.
+        if unclear || (question_unclear && !options.is_empty()) {
+            info!(errand = self.errand_id.as_str(), "errand question not sent: an amount in it is unclear");
+            return Err(json!({"sent": false, "error": "unclear_amount", "instruction": UNCLEAR_AMOUNT}));
+        }
+        if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
+            return Err(json!({"error": "unavailable"}));
+        }
         // The AI asks in the language of the call (a question in the owner's
         // language came out aloud on the call): it goes out as asked. An
         // errand sends nothing to a translation service (plan §14.0, scope cut
@@ -3344,7 +3360,9 @@ impl CallHooks {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
             let quote = b.commit_guard.quote_revision.saturating_add(1);
-            let p = universal::Proposal::from_call_args(args, &format!("{attempt}-{quote}"), b.revision, quote, &local);
+            let mut p = universal::Proposal::from_call_args(args, &format!("{attempt}-{quote}"), b.revision, quote, &local);
+            let mut last = self.last_offer.lock().unwrap_or_else(|p| p.into_inner());
+            p.reworded = last.as_ref().filter(|l| l.change_to(&p) == universal::Change::Wording).map_or(0, |l| l.reworded + 1);
             let mut verdict = universal::evaluate_proposal(b, &p);
             // A price with no currency said: written in the money of the place called.
             if let universal::ProposalVerdict::AskOwner(ask) = &mut verdict {
@@ -3361,6 +3379,7 @@ impl CallHooks {
                 b.commit_guard.revision = b.revision;
                 b.commit_guard.attempt = attempt;
             }
+            *last = Some(p.clone());
             out = Some((verdict, p));
         });
         if out.is_some() {
@@ -3427,7 +3446,7 @@ impl CallHooks {
             universal::OwnerReply::None => "no answer",
         };
         info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), reply = label, "errand offer: the owner's reply");
-        universal::owner_reply_for_live(&brief.unwrap_or_default(), &reply)
+        universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p)
     }
 
     /// The owner's question for an offer only they can decide, in their language.
@@ -3868,11 +3887,12 @@ pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
     if !universal::ai_may_decide() {
         let what = format!("What they offer that you would accept, in a few words, in {}: the person you call for reads it.", locale::notify_lang().name_en());
         decl["parameters"]["properties"]["action"]["description"] = json!(what);
+        decl["parameters"]["properties"]["conditions"]["description"] = json!(format!("{} In {}: they read it.", universal::CONDITIONS_ARG, locale::notify_lang().name_en()));
         let when = decl["description"].as_str().unwrap_or_default().to_string();
         // Said before it, a word of the reply was heard as the yes (and is no
         // longer heard at all: the reply starts over, later).
         decl["description"] = json!(format!(
-            "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, nor for one they already said yes to."
+            "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, unless the other side changed or added something, nor for one they already said yes to."
         ));
     }
     if explicit_blocking {
