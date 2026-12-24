@@ -1434,7 +1434,7 @@ async fn keep_calls_for_restart(state: &AppState) {
 /// The end of `call`, which the last run was stopped before it had seen to: read
 /// and told of as any call that ended, with the tasks there are already. In the
 /// background.
-async fn see_to_after_call(state: AppState, mut call: CallRecord, left: calls::AfterCall, words: String) {
+async fn see_to_after_call(state: AppState, mut call: CallRecord, mut left: calls::AfterCall, words: String) {
     let _wrap_up = state.calls.wrap_up();
     // The phone's app connects a moment after the start: its calendar and its
     // notices go through it.
@@ -1447,7 +1447,14 @@ async fn see_to_after_call(state: AppState, mut call: CallRecord, left: calls::A
         }
         tokio::time::sleep(INTERRUPT_PHONE_LOOK).await;
     }
-    if !left.read {
+    // Deleted by the owner while the phone was waited for: like the others whose call
+    // is deleted, the appointments still wanted stay, and nothing of the call does.
+    let deleted = state.calls.get(&call.id).await.is_none();
+    if deleted && !left.read {
+        info!("the call of an end seen to after a restart was deleted call_id={}", call.id);
+        call.appointment = appointments::as_tasked(&state.task_store, &call.id, &left.appointment, left.tasks.is_some()).await;
+        left.tasks = Some(tasks_of_deleted_call(&state, &call, &words).await);
+    } else if !left.read {
         info!("the end of a call is seen to after a restart call_id={}", call.id);
         call.appointment = appointments::as_tasked(&state.task_store, &call.id, &left.appointment, left.tasks.is_some()).await;
         if !words.trim().is_empty() {
@@ -1461,12 +1468,52 @@ async fn see_to_after_call(state: AppState, mut call: CallRecord, left: calls::A
     let eff = rt.effective(&state.settings);
     let console = settings_store::effective_console_url(&eff);
     let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+    // A deleted call has no page.
+    let page = if deleted { String::new() } else { notify::call_detail_url(&eff, &call.id) };
     for id in left.tasks.unwrap_or_default() {
         if let Some(task) = state.task_store.get(&id).await {
-            appointments::after_summary(&state.http, &owner, &task, &notify::call_detail_url(&eff, &call.id)).await;
+            appointments::after_summary(&state.http, &owner, &task, &page).await;
         }
     }
     state.calls.after_call_done(&call.id).await;
+}
+
+/// The tasks of what the deleted `call` had agreed to: of what waits for the owner or
+/// is still to come. None for a sales / scam call or one the AI did not answer, by
+/// what is known without a summary: what it had set is taken off.
+async fn tasks_of_deleted_call(state: &AppState, call: &CallRecord, words: &str) -> Vec<String> {
+    let Some(agreed) = &call.appointment else {
+        return Vec::new();
+    };
+    let has = |ev: &str| call.events.iter().any(|e| e == ev);
+    let sim = call.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&call.serial)));
+    let judged = scam_at_end(&call_snap::for_this_call(), &call.caller_id, sim.as_deref(), &call.events, call.scam.as_ref(), words);
+    let stalled = has("persona_stall_spam") && !has("persona_stall_released");
+    let said = gemini_live::merge_dialogue_fragments(words.trim());
+    let sells = !has(SCAM_DEFENCE_OFF) && !judged.trusted && !gemini_live::dialogue_own_matter(&said) && gemini_live::dialogue_is_sales_for(&said, judged.owner_flagged);
+    if stalled || judged.scam.is_some() || judged.uncleared.is_some() || sells || record_had_ai_fail_hangup(&call.events) {
+        state.task_store.desk().stand_down(agreed);
+        let events = appointments::events_without_task(&state.task_store, &call.id, agreed).await;
+        let left = appointments::void_events(state.control.as_ref(), &call.serial, &events).await;
+        info!("appointments of a deleted sales / scam call taken off call_id={} events={} not_deleted={}", call.id, events.len(), left.len());
+        let rt = state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+        owner.call_off_sales(&state.http, &call.id).await;
+        return Vec::new();
+    }
+    let now = chrono::Local::now().naive_local();
+    let mut wanted = agreed.each().into_iter().filter(|a| TaskStore::still_wanted(a, now));
+    let Some(mut first) = wanted.next() else {
+        return Vec::new();
+    };
+    first.more = wanted.collect();
+    let made = appointments::tasks_at_end(&state.task_store, call, &first).await;
+    for task in &made {
+        if let Some(sub) = call.sim_sub_id {
+            state.control.remember_task_sim(&task.id, &call.serial, sub).await;
+        }
+    }
+    made.into_iter().map(|t| t.id).collect()
 }
 
 /// The calls the last run was stopped in the middle of: their recordings are

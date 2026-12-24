@@ -293,7 +293,7 @@ impl TaskStore {
 
     /// An appointment that waits for the owner, or whose time is still to come: it
     /// outlives its call.
-    fn still_wanted(appt: &crate::appointments::Appointment, local_now: chrono::NaiveDateTime) -> bool {
+    pub(crate) fn still_wanted(appt: &crate::appointments::Appointment, local_now: chrono::NaiveDateTime) -> bool {
         if appt.status == crate::appointments::PENDING {
             return true;
         }
@@ -577,6 +577,7 @@ fn save_task_file(root: &Path, task: &TaskRecord) -> Result<()> {
 }
 
 fn load_task_file(root: &Path, id: &str) -> Result<TaskRecord> {
+    anyhow::ensure!(crate::calls_http::task_id_safe(id), "task not found: not an id");
     let path = task_file_path(root, id);
     let mut f = File::open(&path).with_context(|| format!("open {}", path.display()))?;
     let mut buf = String::new();
@@ -858,6 +859,21 @@ mod tests {
             }
             assert!(s.get(&ids[2]).await.is_none() && s.get(&ids[3]).await.is_none());
         }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// An id names a task, never a file somewhere else.
+    #[tokio::test]
+    async fn an_id_that_is_no_file_name_reads_nothing() {
+        let root = std::env::temp_dir().join(format!("bageo-task-id-{}", Uuid::new_v4()));
+        let store = TaskStore::new(root.join("tasks"));
+        let task = store.create(draft_from_voicemail("c", "s1", "0900000001", "", ReplyMethod::Phone, None, false)).await.unwrap();
+        fs::write(root.join("other.json"), serde_json::to_vec(&task).unwrap()).unwrap();
+        for id in ["../other", "..\\other", "", root.join("other").to_str().unwrap()] {
+            assert!(store.get(id).await.is_none(), "{id}");
+            assert!(store.patch(id, TaskPatch::default()).await.is_err(), "{id}");
+        }
+        assert!(store.get(&task.id).await.is_some());
         let _ = fs::remove_dir_all(root);
     }
 

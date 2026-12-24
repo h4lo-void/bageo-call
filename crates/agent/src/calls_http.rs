@@ -358,7 +358,7 @@ fn channel_error_response(status: StatusCode, kind: &str, e: &anyhow::Error) -> 
     (status, Json(channel_error_body(kind, e))).into_response()
 }
 
-fn task_id_safe(id: &str) -> bool {
+pub(crate) fn task_id_safe(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
