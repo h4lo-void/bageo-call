@@ -10393,8 +10393,9 @@ fn ai_talk_tg_summary_now(
         for task in appointment_tasks {
             appointments::after_summary(&http, &owner, &task, &detail_url).await;
         }
-        // Nobody is texted by itself after a sales / scam call.
-        if let Some(book) = appointment_book.as_ref().filter(|_| !says_sales) {
+        // Nobody is texted by itself after a sales / scam call, whether that was
+        // decided during the call or only once it was read.
+        if let Some(book) = appointment_book.as_ref().filter(|_| !(says_sales || scam_call)) {
             owner.text_changes(&http, book).await;
         }
         if let Some(task_id) = &callback_task {
@@ -11088,6 +11089,61 @@ mod late_summary_notice_tests {
                 let _ = std::fs::remove_dir_all(root);
             }
         }
+    }
+
+    /// Cancelled on the call, then judged sales / scam before it ended: the change
+    /// stands, and nobody is texted about it afterwards.
+    #[tokio::test]
+    async fn a_cancel_that_succeeded_before_a_sales_judgement_is_not_texted() {
+        use crate::appointments::calendar_calls::{on, world, PHONE};
+        use crate::appointments::{ToolCall, MANAGE};
+        let at = on(2, 10);
+        let w = world("rw").await;
+        w.reg.set_supports_sms(PHONE, true).await;
+        let had = w.had("direct", &at, "Alex").await;
+        let s = w.call_again("direct").await;
+        let day = &at[..10];
+        let hour = &at[11..];
+        let first = s
+            .run_tool(&ToolCall {
+                id: "c1".into(),
+                name: MANAGE.into(),
+                args: json!({ "action": "cancel", "date": day, "time": hour }),
+                seq: 1,
+                after: 0,
+            })
+            .await;
+        assert_eq!(first["status"], "confirm_first", "{first}");
+        // The AI asks, they say yes: the same turn the existing cancel tests use.
+        let talk = appointments::Talk { ai: 2, ai_at_caller: 2, caller: 1, lang: None };
+        s.book.note_talk(talk);
+        s.book.heard("好", &talk);
+        let done = s
+            .run_tool(&ToolCall {
+                id: "c2".into(),
+                name: MANAGE.into(),
+                args: json!({ "action": "cancel", "date": day, "time": hour, "confirmed_by_caller": true }),
+                seq: 2,
+                after: 0,
+            })
+            .await;
+        assert_eq!(done["status"], "cancelled", "{done}");
+        let (url, _) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+        let (state, root) = state_with(&w, &url);
+        state.settings_store.apply_patch(&json!({ "appointment_sms": true, "appointment_accept": "direct" })).unwrap();
+        let judged = calls::ScamJudgement { kind: "sales".into(), source: "review".into(), ..Default::default() };
+        let (_, notes) = summed_up_judged(&state, &s, ONESHOT, &[], Some(judged)).await;
+        let texts = w.cal.lock().unwrap().texts.clone();
+        assert!(texts.is_empty(), "a sales call texted the caller anyway: {texts:?}");
+        let kept = state.task_store.get(&had.id).await.unwrap().appointment.unwrap();
+        assert_eq!(kept.cancelled.as_str(), "caller");
+        assert_ne!(kept.sms.as_str(), "sent", "{kept:?}");
+        let rt = state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+        let booking = owner.booking(&had.id).await;
+        assert_eq!(booking["notice"]["way"], "none", "the owner cannot see that nobody was told: {booking}");
+        assert!(notes.summary.contains("取消") || booking["state"] == "cancelled", "{}", notes.summary);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// The caller could not say which appointment they rang about: the "to do"
