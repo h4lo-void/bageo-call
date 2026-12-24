@@ -870,7 +870,7 @@ const CANCEL_VI: &[&str] = &["hủy", "huỷ"];
 /// What goes with it and adds nothing, beside [`LIGHT`] and the words for yes.
 const CANCEL_LIGHT: &[&str] = &[
     "my", "our", "want", "need", "like", "have", "must", "let", "let's", "i'd", "you'll", "i've", "we'd", "we'll", "go", "ahead", "appointment", "booking", "reservation", "visit", "slot", "now", "again", "sorry", "afraid", "off", "kindly", "mind",
-    "altogether", "completely", "entirely", "actually", "but", "both", "them", "appointments", "bookings", "ambas", "ambos", "citas", "deux", "beide", "beiden", "termine", "duas", "dois", "둘", "모두",
+    "altogether", "completely", "entirely", "actually", "but", "both", "three", "tres", "trois", "drei", "them", "appointments", "bookings", "ambas", "ambos", "citas", "deux", "beide", "beiden", "termine", "duas", "dois", "둘", "다", "모두",
     "quiero", "quisiera", "querría", "necesito", "tengo", "deseo", "cita", "reserva", "turno", "ahora", "mismo", "puede", "puedes", "podría", "podrías", "les", "perdón", "disculpe", "disculpa", "siento", "lamento", "mejor", "así",
     "veux", "voudrais", "voudrait", "souhaite", "souhaiterais", "aimerais", "dois", "faut", "rendez-vous", "rdv", "réservation", "pouvez", "pourriez", "peux", "svp", "désolé", "désolée", "bien", "sûr", "ma", "mon", "notre",
     "möchte", "will", "wollen", "wollte", "würde", "muss", "müssen", "mein", "meinen", "meine", "reservierung", "buchung", "sie", "ihn", "es", "können", "könnten", "kannst", "könntest", "du", "entschuldigung", "leider", "tut", "leid", "lieber",
@@ -891,7 +891,7 @@ const CANCEL_LIGHT: &[&str] = &[
     "दीजिए", "दो", "दें", "करें", "करना", "है", "चाहता", "चाहती", "हूँ", "हूं", "मैं", "कृपया", "अपॉइंटमेंट", "बुकिंग",
 ];
 const CANCEL_LIGHT_GLUED: &[&str] = &[
-    "想要", "想", "要", "幫我", "幫忙", "幫", "給我", "請你", "請您", "請", "麻煩你", "麻煩您", "麻煩", "你們", "你", "您", "直接", "先", "全部", "兩個", "兩筆", "都", "完全", "預約", "這筆", "那筆", "這一筆", "那一筆", "這一個", "那一個", "這場", "那場", "這一場", "那一場", "這次", "那次", "訂位",
+    "想要", "想", "要", "幫我", "幫忙", "幫", "給我", "請你", "請您", "請", "麻煩你", "麻煩您", "麻煩", "你們", "你", "您", "直接", "先", "全部", "兩個", "兩筆", "三個", "三筆", "両方", "都", "完全", "預約", "這筆", "那筆", "這一筆", "那一筆", "這一個", "那一個", "這場", "那場", "這一場", "那一場", "這次", "那次", "訂位",
     "約", "掉", "一下", "把", "它", "將", "確認", "行", "必須", "需要", "決定", "還是", "原本", "原來", "剛剛", "剛才", "剛", "說", "謝謝", "感謝", "多謝", "辛苦了", "再見", "拜拜", "掰掰", "不好意思", "對不起", "抱歉", "能否", "能", "嗎", "呢", "啦",
     "してください", "して下さい", "してほしい", "して欲しい", "しておいて", "しといて", "してもらえ", "していただけ", "して頂け", "もらえ", "いただけ", "頂け", "くれ", "ますか", "ませんか", "ないでしょうか", "ますでしょうか", "ください", "下さい", "して", "したい", "する",
     "させていただきます", "させていただき", "させて", "いただきます", "いただき", "お願いできますか", "んですけど", "んですが", "のですが", "んです", "すみません", "すいません", "申し訳ありません", "申し訳ございません", "ありがとう", "一旦", "とりあえず", "やっぱり", "やはり",
@@ -1151,6 +1151,32 @@ const WITH_OWNER: &[&str] = &[
 ];
 const WITH_OWNER_GLUED: &[&str] = &["轉達", "轉告", "再跟您", "再跟你", "再回覆", "再通知", "先生確認", "小姐確認", "跟他確認", "王生確認", "話你知", "伝え", "確認のうえ", "確認の上", "折り返し", "전달", "다시연락", "연락드리", "แจ้งให้", "ติดต่อกลับ"];
 
+/// To look something up first: a yes to that is one to looking, and what is found then
+/// is asked about anew.
+const LOOKS: &[&str] = &[
+    "look up", "look it up", "look that up", "check if", "check whether", "check that", "check it", "check first", "check availability", "check the calendar", "check the schedule", "me to check", "me check", "i check", "see if", "see whether", "whether",
+    "compruebe", "comprobar", "consultar", "consulte", "consulto", "que revise", "que verifique", "que mire", "mirar si", "miro si", "que busque", "vérifie", "vérifier si", "vérifier d'abord", "que je regarde", "je regarde", "regarder si", "consulter", "que je cherche",
+    "nachsehen", "nachschauen", "nachsehe", "nachschaue", "prüfen", "prüfe", "überprüfen", "überprüfe", "ob", "que eu verifique", "verificar se", "que eu veja", "ver se", "checar se", "que eu cheque", "que eu confira", "que eu olhe",
+    "em kiểm tra", "tôi kiểm tra", "kiểm tra giúp", "kiểm tra trước", "kiểm tra lại", "kiểm tra xem", "xem giúp", "xem thử", "tra giúp", "saya cek", "cek dulu", "cekkan", "saya periksa", "periksa dulu", "lihat dulu", "أشوف", "أشوفلك", "نشوف", "أتحقق", "أتأكد إذا", "أراجع", "أبحث",
+];
+const LOOKS_GLUED: &[&str] = &[
+    "幫您查", "幫你查", "幫忙查", "查一下", "查查", "查詢", "查看", "先查", "我查", "幫您看", "幫你看", "我看一下", "先看一下", "先看看", "確認一下有沒有", "調べ", "確認してみ", "確認しましょうか", "確認いたしましょうか", "確認しておき", "空きを確認", "空き状況", "알아볼", "알아봐", "조회", "찾아볼", "찾아봐", "확인해볼", "확인해드릴", "확인해봐",
+    // Thai has no marks between sentences: only where it is offered.
+    "ให้เช็ก", "ให้เช็ค", "ให้ตรวจสอบ", "ให้ดิฉันเช็ก", "ให้ดิฉันเช็ค", "ให้ดิฉันตรวจสอบ", "เช็กก่อน", "เช็คก่อน", "ตรวจสอบก่อน", "ดูให้ก่อน",
+];
+/// That was done before, or is the owner's to do: what is asked with it is another matter.
+const LOOKED: &[&str] = &["check with", "ai vérifié", "avons vérifié", "ai regardé", "đã kiểm tra", "kiểm tra thấy", "kiểm tra thì", "kiểm tra rồi", "sudah saya cek", "sudah cek", "sudah dicek", "saya cek tadi"];
+const LOOKED_GLUED: &[&str] = &[
+    "檢查", "有幫您查詢", "有幫你查詢", "有幫您查", "有幫你查", "查到", "查了一下", "查了", "查過", "查好", "查詢了", "查詢到", "查詢過", "查詢結果", "查看了", "看了一下", "看了", "看到", "調べました", "調べたところ", "調べしたところ", "調べしました", "調べいたしました", "조회한", "조회했", "조회결과", "조회해보니", "알아보니",
+];
+
+/// Whether they need anything else, in the AI's words: a no is to that.
+const ELSE: &[&str] = &[
+    "anything else", "something else", "anything more", "what else", "any other", "algo más", "alguna otra", "algún otro", "otra cosa", "autre chose", "d'autres", "d'autre", "sonst noch", "noch etwas", "noch was", "etwas anderes", "weitere", "mais alguma", "algo mais", "mais algum", "outra coisa",
+    "gì nữa", "gì khác", "thêm gì", "ada lagi", "ada yang lain", "hal lain", "lainnya", "حاجة تانية", "شيء آخر", "شي تاني", "أي خدمة تانية",
+];
+const ELSE_GLUED: &[&str] = &["其他", "其它", "別的", "還有什麼", "還有事", "還需要什麼", "還需要幫", "還需要協助", "還需要我", "仲有咩", "仲有冇", "他に", "ほかに", "その他", "다른", "더필요", "더도와", "또필요", "อะไรอีก", "อย่างอื่น", "เรื่องอื่น", "เพิ่มเติม"];
+
 /// Of making or changing an appointment: in the AI's question, or what the caller
 /// rang for. "Tuesday at ten, right?" by itself may be about anything.
 const SETS: &[&str] = &[
@@ -1176,9 +1202,13 @@ const NO_MORE: &[&str] = &[
 const NO_MORE_GLUED: &[&str] = &["沒有了", "沒有其他", "沒有別的", "沒別的", "沒了", "不用了", "沒事了", "冇喇", "冇啦", "特にありません", "特にない", "ありません", "大丈夫です", "ไม่มีแล้ว", "ไม่มีครับ", "ไม่มีค่ะ"];
 /// The "no" itself, before what else they say.
 const NO_WORD: &[&str] = &["no", "nope", "non", "nein", "não", "아니", "아니요", "아뇨", "không", "tidak", "nggak", "لا", "nee"];
+const NO_WORD_GLUED: &[&str] = &["不用了", "不用", "不要了", "不要", "不必", "不了", "不", "算了", "唔使", "唔好", "いいえ", "いえ", "いや", "ไม่"];
 
 struct Asked {
     aside: Lists,
+    looks: Lists,
+    looked: Lists,
+    other: Lists,
     with_owner: Lists,
     sets: Lists,
     that_time: Lists,
@@ -1187,6 +1217,9 @@ struct Asked {
 
 static ASKED: LazyLock<Asked> = LazyLock::new(|| Asked {
     aside: Lists::of(ASIDE, ASIDE_GLUED),
+    looks: Lists::of(LOOKS, LOOKS_GLUED),
+    looked: Lists::of(LOOKED, LOOKED_GLUED),
+    other: Lists::of(ELSE, ELSE_GLUED),
     with_owner: Lists::of(WITH_OWNER, WITH_OWNER_GLUED),
     sets: Lists::of(SETS, SETS_GLUED),
     that_time: Lists::of(THAT_TIME, THAT_TIME_GLUED),
@@ -1195,6 +1228,17 @@ static ASKED: LazyLock<Asked> = LazyLock::new(|| Asked {
 
 fn has(list: &Lists, text: &str) -> bool {
     list.is_in(&fold_spaced(text), &fold_compact(text))
+}
+
+/// Something is to be looked up first.
+fn looks_up(text: &str) -> bool {
+    let (spaced, compact) = ASKED.looked.cut(&fold_spaced(text), &fold_compact(text));
+    ASKED.looks.is_in(&spaced, &compact)
+}
+
+/// It is not settled with this: the owner is to decide, or it is to be looked up.
+fn leaves_open(text: &str) -> bool {
+    has(&ASKED.with_owner, text) || (looks_up(text) && !has(&WORDS.if_done, text))
 }
 
 /// What the AI can put to a caller for their yes.
@@ -1234,8 +1278,9 @@ struct Question {
 
 /// The AI asks the caller in `ai` for just this: the question is about the thing
 /// itself, with the time in it or right before it, in full and to the minute, and no
-/// other time but `offered`. Not whether to pass it on, how it goes or what it
-/// costs; and not when it says after it that the owner is to decide.
+/// other time but `offered`. Not whether to look it up or pass it on, how it goes or
+/// what it costs; and not when it says after it that it is still to be looked up, or
+/// the owner to decide.
 fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question> {
     let lines = lines_of(ai);
     let at = deal.at();
@@ -1250,7 +1295,7 @@ fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question>
     };
     let is = |i: usize| -> Option<(bool, usize)> {
         let q = lines[i];
-        if !invites(q) || has(&ASKED.aside, q) {
+        if !invites(q) || has(&ASKED.aside, q) || looks_up(q) {
             return None;
         }
         let named = timed(i)?;
@@ -1264,7 +1309,7 @@ fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question>
     };
     let (i, (plain, named)) = (0..lines.len()).rev().find_map(|i| is(i).map(|found| (i, found)))?;
     let after = &lines[i + 1..];
-    if after.iter().any(|s| has(&ASKED.with_owner, s)) {
+    if after.iter().any(|s| leaves_open(s)) {
         return None;
     }
     let several = offered.iter().any(|o| *o != at && Some(*o) != deal.from() && names_in_full(lines[named], *o));
@@ -1278,12 +1323,37 @@ pub fn asks_to_cancel(ai: &str, at: NaiveDateTime) -> bool {
 
 static WORDS_RIGHT: LazyLock<Lists> = LazyLock::new(|| Lists::of(RIGHT, RIGHT_GLUED));
 
-/// `turn` answers "anything else?" and not what they agreed to before. A no in it
-/// that is no answer to that ("No, I can't make it") is one to what they agreed to.
+/// What stands between two marks of any kind.
+fn clauses_of(turn: &str) -> impl DoubleEndedIterator<Item = &str> {
+    let marks = ['.', '!', '?', '。', '！', '？', '؟', '।', '…', '\n', ';', '；', ',', '，', '、', '،'];
+    turn.split(marks).filter(|c| c.chars().any(char::is_alphanumeric)).collect::<Vec<_>>().into_iter()
+}
+
+/// "No", "不用了", "No, thanks", and nothing else.
+fn bare_no(clause: &str) -> bool {
+    static NO: LazyLock<(Vec<String>, std::collections::HashSet<String>)> = LazyLock::new(|| (glued(NO_WORD_GLUED), words(&[NO_WORD])));
+    let (spaced, compact) = (fold_spaced(clause), fold_compact(clause));
+    let mut list = spaced.split_whitespace();
+    begins(&compact, &NO.0).is_some_and(|rest| all_of(rest, &[&WORDS.particles])) || (list.next().is_some_and(|w| NO.1.contains(w)) && list.all(|w| WORDS.light.contains(w)))
+}
+
+/// A no, and with it at most thanks and a goodbye: "No, it is another day" is more.
+fn refuses_plainly(turn: &str) -> bool {
+    let polite = |c: &str| took_leave(c) || has(&ASKED.no_more, c) || fold_spaced(c).split_whitespace().all(|w| WORDS.light.contains(w)) || all_of(&fold_compact(c), &[&WORDS.goes_on, &WORDS.fillers]);
+    clauses_of(turn).any(bare_no) && clauses_of(turn).all(|c| bare_no(c) || polite(c))
+}
+
+/// `turn` answers "anything else?" or a goodbye, and not what they agreed to before. A
+/// no to any other question ("Are you sure?"), or one that is no answer to that ("No, I
+/// can't make it"), is one to what they agreed to.
 fn of_something_else(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
-    let asked = lines_of(ai).iter().any(|q| is_question(q)) && !wants_cancel(ai) && !names_in_full(ai, at);
-    let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(turn), &fold_compact(turn));
-    let spaced = NO_WORD.iter().map(|w| fold_spaced(w)).find_map(|w| spaced.strip_prefix(w.as_str()).map(|rest| format!(" {rest}"))).unwrap_or(spaced);
+    let questions: Vec<&str> = lines_of(ai).into_iter().filter(|q| is_question(q)).collect();
+    let parts = || !wants_cancel(ai) && !speaks_of_moving(ai) && !names_in_full(ai, at) && took_leave(ai);
+    let asked = if questions.is_empty() { parts() } else { questions.iter().all(|q| has(&ASKED.other, q)) };
+    let said_no = clauses_of(turn).any(bare_no);
+    let rest = clauses_of(turn).filter(|c| !bare_no(c)).collect::<Vec<_>>().join(" ");
+    let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(&rest), &fold_compact(&rest));
+    let spaced = NO_WORD.iter().filter(|_| !said_no).map(|w| fold_spaced(w)).find_map(|w| spaced.strip_prefix(w.as_str()).map(|rest| format!(" {rest}"))).unwrap_or(spaced);
     let compact = if spaced.trim().is_empty() { String::new() } else { compact };
     let no = {
         let (spaced, compact) = WORDS.with_no.cut(&spaced, &compact);
@@ -1334,10 +1404,10 @@ pub fn cancel_agreed(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime],
     };
     let raised = talk[..=i + 1].iter().any(|l| l.caller && wants_cancel(&l.text));
     let to_it = !question.more || has(&ASKED.that_time, first) || names_exactly(first, at, &[]) || wants_cancel(first);
-    // "Yes, and check with him": the owner is to decide.
+    // "Yes, and check with him": it is not settled with that.
     raised
         && to_it
-        && !has(&ASKED.with_owner, first)
+        && !leaves_open(first)
         && is_the_one(talk, i, at, others, None)
         && agrees_off(first, at, lang) == Some(true)
         && !later.iter().any(|(ai, turn)| agrees_off(turn, at, lang) == Some(false) && !of_something_else(ai, turn, at))
@@ -1368,8 +1438,8 @@ pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>
     let one = from.is_none_or(|from| is_the_one(talk, i, from, theirs, Some(at)));
     let beside: Vec<NaiveDateTime> = if question.several { others.iter().copied().filter(|o| names_in_full(&talk[i].text, *o)).collect() } else { Vec::new() };
     let only = !question.several && (!question.more || has(&ASKED.that_time, first));
-    // "Yes, and check with him": the owner is to decide.
-    meant && one && !has(&ASKED.with_owner, first) && agrees(&[first], at, &beside, only, lang) && kept(&later, at, lang)
+    // "Yes, and check with him": it is not settled with that.
+    meant && one && !leaves_open(first) && agrees(&[first], at, &beside, only, lang) && kept(&later, at, lang)
 }
 
 fn kept(later: &[(&str, &str)], at: NaiveDateTime, lang: Option<Lang>) -> bool {
@@ -1385,7 +1455,7 @@ pub fn time_settled(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime
         return false;
     };
     let turn = talk[i].text.as_str();
-    if puts_off(turn) || !names_exactly(turn, at, &beside) || !has(&ASKED.sets, turn) || speaks_of_moving(turn) != from.is_some() {
+    if puts_off(turn) || leaves_open(turn) || !names_exactly(turn, at, &beside) || !has(&ASKED.sets, turn) || speaks_of_moving(turn) != from.is_some() {
         return false;
     }
     let said = sentences(turn, at, lang);
@@ -1400,12 +1470,13 @@ pub fn time_settled(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime
 
 /// They asked by themselves to have the appointment at `at` taken off, and have not
 /// taken that back since: "cancel it, please". A mere yes is none. `only`: there is
-/// no other they can mean; else they have to name it, or say all of them.
-pub fn calls_off(talk: &[Line], at: NaiveDateTime, only: bool, lang: Option<Lang>) -> bool {
+/// no other they can mean; else they have to name it, or say all of them, which are
+/// `count`.
+pub fn calls_off(talk: &[Line], at: NaiveDateTime, only: bool, count: usize, lang: Option<Lang>) -> bool {
     let asks_for_it = |turn: &str| {
         agrees_off(turn, at, lang) == Some(true)
             && sentences(turn, at, lang).iter().any(|s| s.clauses.iter().any(Clause::cancels))
-            && (only || names_exactly(turn, at, &[]) || takes_all_off(turn))
+            && (only || names_exactly(turn, at, &[]) || takes_all_off(turn) == Some(count) || takes_all_off(turn) == Some(0))
     };
     let Some(i) = talk.iter().rposition(|l| l.caller && asks_for_it(&l.text)) else {
         return false;
@@ -1413,18 +1484,32 @@ pub fn calls_off(talk: &[Line], at: NaiveDateTime, only: bool, lang: Option<Lang
     !after(talk, i).iter().any(|(ai, turn)| agrees_off(turn, at, lang) == Some(false) && !of_something_else(ai, turn, at))
 }
 
-/// They ask to cancel every appointment there is: "all" goes with the cancelling
-/// itself. "Cancel it, that's all" is one.
-fn takes_all_off(turn: &str) -> bool {
-    static ALL: LazyLock<Lists> = LazyLock::new(|| {
-        Lists::of(
-            &["all", "both", "todo", "todas", "todos", "ambas", "ambos", "tout", "tous", "toutes", "les deux", "alle", "alles", "beide", "beiden", "tudo", "os dois", "as duas", "전부", "모두", "다", "둘 다", "tất cả", "cả hai", "semua", "semuanya", "keduanya", "كل", "كلها", "الاثنين معا"],
-            &["全部", "都取消", "兩個都", "兩筆都", "全て", "すべて", "両方", "ทั้งหมด", "ทั้งสอง"],
-        )
+/// They ask to cancel several at once, and how many they say there are; 0: all, however
+/// many. It goes with the cancelling itself: "cancel it, that's all" is one.
+pub fn takes_all_off(turn: &str) -> Option<usize> {
+    static SAID: LazyLock<[(usize, Lists); 3]> = LazyLock::new(|| {
+        [
+            (
+                3,
+                Lists::of(
+                    // Not "a las tres", which is an hour.
+                    &["all three", "three of them", "los tres", "las tres citas", "les trois", "alle drei", "os três", "as três consultas", "세 개", "세 건", "셋 다", "cả ba", "ketiganya", "الثلاثة"],
+                    &["三個", "三筆", "3個", "3筆", "三つ", "3つ", "三件", "3件", "ทั้งสาม"],
+                ),
+            ),
+            (
+                2,
+                Lists::of(
+                    &["both", "two of them", "ambas", "ambos", "los dos", "las dos citas", "les deux", "beide", "beiden", "os dois", "as duas consultas", "두 개", "두 건", "둘 다", "cả hai", "keduanya", "الاثنين معا"],
+                    &["兩個", "兩筆", "2個", "2筆", "両方", "二つ", "2つ", "二件", "2件", "ทั้งสอง"],
+                ),
+            ),
+            (0, Lists::of(&["all", "todo", "todas", "todos", "tout", "tous", "toutes", "alle", "alles", "tudo", "전부", "모두", "다", "tất cả", "semua", "semuanya", "كل", "كلها"], &["全部", "都取消", "全て", "すべて", "ทั้งหมด"])),
+        ]
     });
-    turn.split(['.', '!', '?', '。', '！', '？', '؟', '\n', ';', '；', ',', '，', '、', '،']).any(|part| {
-        let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(part), &fold_compact(part));
-        wants_cancel(part) && ALL.is_in(&spaced, &compact)
+    clauses_of(turn).filter(|c| wants_cancel(c)).find_map(|c| {
+        let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(c), &fold_compact(c));
+        SAID.iter().find(|(_, said)| said.is_in(&spaced, &compact)).map(|(n, _)| *n)
     })
 }
 
@@ -1443,7 +1528,8 @@ static WORDS_KEEP: LazyLock<Lists> = LazyLock::new(|| Lists::of(KEEPS, KEEPS_GLU
 /// "Does cancelling cost anything?" asks for nothing.
 pub fn may_want(talk: &[Line], moves: bool) -> Option<&str> {
     for l in talk.iter().rev().filter(|l| l.caller) {
-        if has(&WORDS_KEEP, &l.text) {
+        // "I'm not cancelling, I want another time" keeps nothing as it is.
+        if has(&WORDS_KEEP, &l.text) && !(moves && crate::booking::asks_to_move(&l.text)) {
             return None;
         }
         let wants = if moves { crate::booking::asks_to_move(&l.text) } else { wants_cancel(&l.text) };
@@ -1452,6 +1538,27 @@ pub fn may_want(talk: &[Line], moves: bool) -> Option<&str> {
         }
     }
     None
+}
+
+/// The caller's last word on cancelling is that it is not to be: "no, keep it", or a no
+/// to whether to. With it, which of `theirs` that is about, when it is clear: named
+/// there, in the question before it, or the only one.
+pub fn keeps(talk: &[Line], theirs: &[NaiveDateTime]) -> Option<Option<NaiveDateTime>> {
+    // "Keep Friday for me" is another matter.
+    let says_so = |text: &str| has(&WORDS_KEEP, text) && !names_beyond(text, theirs);
+    let (i, l) = talk.iter().enumerate().rev().filter(|(_, l)| l.caller).find(|(i, l)| {
+        let asked = || talk[..*i].last().is_some_and(|q| !q.caller && lines_of(&q.text).iter().any(|q| is_question(q) && wants_cancel(q) && !has(&ASKED.aside, q) && !looks_up(q)));
+        says_so(&l.text) || wants_cancel(&l.text) || (refuses_plainly(&l.text) && asked())
+    })?;
+    if !says_so(&l.text) && wants_cancel(&l.text) {
+        return None;
+    }
+    let of = |text: &str| {
+        let mut named = theirs.iter().filter(|t| lines_of(text).iter().any(|s| names_exactly(s, **t, &[])));
+        named.next().filter(|_| named.next().is_none()).copied()
+    };
+    let only = if let [one] = theirs { Some(*one) } else { None };
+    Some(of(&l.text).or_else(|| talk[..i].iter().rev().find(|q| !q.caller && wants_cancel(&q.text)).and_then(|q| of(&q.text))).or(only))
 }
 
 /// Which of `theirs` the caller speaks of: the only one, or the one they named last,
@@ -1466,15 +1573,39 @@ pub fn meant(talk: &[Line], theirs: &[NaiveDateTime]) -> Option<NaiveDateTime> {
     })?
 }
 
-/// They have asked for another time in `talk`, or said that the one named was wrong.
-pub fn wants_other_time(talk: &[Line]) -> bool {
+/// What the caller wants with a time that comes up after one was set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wish {
+    /// To have it instead of the one before, or that one was wrong.
+    Instead,
+    /// One more, or no other time for the one before.
+    Beside,
+}
+
+/// The last they said on that in `talk`; what the AI makes of it is no word of theirs.
+/// "No, not another time, one more" is one more.
+pub fn instead_or_beside(talk: &[Line]) -> Option<Wish> {
     static CORRECTS: LazyLock<Lists> = LazyLock::new(|| {
         Lists::of(
             &["i meant", "i mean", "instead", "not that", "wrong", "sorry no", "perdón", "mejor", "me equivoqué", "plutôt", "je me suis trompé", "je me suis trompée", "lieber", "doch", "na verdade", "me enganei", "nhầm", "à không", "maksud saya", "salah", "bukan", "أقصد", "قصدي", "غلط"],
             &["不對", "不是", "說錯", "講錯", "記錯", "搞錯", "換", "違い", "違う", "間違え", "やっぱり", "じゃなくて", "아니", "잘못", "말고", "ไม่ใช่", "ผิด"],
         )
     });
-    talk.iter().any(|l| speaks_of_moving(&l.text) || (l.caller && has(&CORRECTS, &l.text)))
+    talk.iter().rev().filter(|l| l.caller).flat_map(|l| clauses_of(&l.text).rev()).find_map(|c| {
+        if speaks_of_moving(c) {
+            Some(Wish::Instead)
+        } else if crate::booking::wants_another(c) || crate::booking::refuses_move(c) {
+            Some(Wish::Beside)
+        } else {
+            has(&CORRECTS, c).then_some(Wish::Instead)
+        }
+    })
+}
+
+/// The AI's last question about `at` was whether to move one there. `others`: the times
+/// it may have named with it.
+pub fn put_as_a_move(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime]) -> bool {
+    put(talk, Deal::Time { at, from: None }, others).is_some_and(|(i, _)| lines_of(&talk[i].text).iter().any(|q| invites(q) && speaks_of_moving(q)))
 }
 
 /// Words that they will be late. Said of an appointment it stays at its time.

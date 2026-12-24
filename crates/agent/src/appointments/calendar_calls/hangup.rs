@@ -85,13 +85,24 @@ impl Call {
 
     /// `sales`: that is what it turned out to be, once it was read.
     async fn over_judged(&self, sales: bool) -> PriorOutcome {
+        let before = self.hung_up().await;
+        if self.s.book.finish_changes(sales).await { self.w.prior_outcome(&self.s.book).await } else { before }
+    }
+
+    /// Over, and not read yet.
+    async fn hung_up(&self) -> PriorOutcome {
         let said = self.text.lock().unwrap().lines().filter_map(|l| l.strip_prefix("對方：").map(str::to_string)).collect::<Vec<_>>().join("\n");
         self.s.book.finish_agreed().await;
         self.s.book.keep_left_open(&said).await;
         self.s.book.seal_unconfirmed();
         self.s.book.close();
-        let before = self.w.prior_outcome(&self.s.book).await;
-        if self.s.book.finish_changes(sales).await { self.w.prior_outcome(&self.s.book).await } else { before }
+        self.w.prior_outcome(&self.s.book).await
+    }
+
+    /// The first of their appointments from before the call, as it is kept now.
+    async fn prior(&self) -> (String, Appointment) {
+        let t = self.w.store.list(0).await.into_iter().find(|t| t.appointment.as_ref().is_some_and(|a| a.change_from.is_empty())).unwrap();
+        (t.id, t.appointment.unwrap())
     }
 
     fn left(&self) -> Vec<Appointment> {
@@ -235,6 +246,7 @@ async fn small_talk_after_the_yes_takes_nothing_back() {
     for lines in [
         vec!["我想取消預約。", &question, "對對對，是我記錯了，就是那一天。", "好的，那我幫您取消囉。", "好，對。就是取消這個。這樣算是真的都辦好了嗎？", "是的，還有其他需要嗎？", "沒有了，謝謝啦，拜拜。"],
         vec!["I need to cancel.", &question, "Yes, cancel it.", "Done. Anything else?", "No, that's all. Bye."],
+        vec!["我想取消預約。", &question, "對，取消。", "好的。", "我這禮拜跟明天都很忙，不好意思，掰掰。"],
     ] {
         let c = Call::again(&at, Lang::ZhTw).await;
         c.goes(&lines);
@@ -1144,6 +1156,404 @@ async fn what_is_not_clear_is_left_to_the_owner_in_their_words() {
         match says {
             Some(says) => assert!(todo.contains(says) && todo.contains('“'), "{lines:?}: {todo}"),
             None => assert!(todo.is_empty(), "{lines:?}: {todo}"),
+        }
+    }
+}
+
+// ----- and what they said last, of the very thing asked, is what counts
+
+/// `{when}`, or in a language it is not said in, `{day}`.
+fn asked(question: &str, at: &str, lang: Lang) -> String {
+    question.replace("{when}", &say(at, lang)).replace("{day}", &parse_local(at).unwrap().day().to_string())
+}
+
+/// A yes to whether to look something up is that: what is found then is asked about
+/// anew, and only a yes to that sets or cancels anything.
+#[tokio::test]
+async fn a_yes_to_looking_it_up_settles_nothing() {
+    let at = next(Weekday::Tue, 10);
+    let mut wrong = Vec::new();
+    for (lang, book, cancel, yes) in [
+        (Lang::ZhTw, "要幫您查{when}還能預約嗎？", "取消{when}的預約前，要先幫你查一下嗎？", "好。"),
+        (Lang::En, "Shall I check whether {when} can be booked?", "Before I cancel the appointment on {when}, shall I look it up?", "Yes."),
+        (Lang::Ja, "{when}にご予約できるかお調べしましょうか？", "{when}のご予約をキャンセルする前に、お調べしましょうか？", "はい。"),
+        (Lang::Ko, "{when}에 예약이 가능한지 알아봐 드릴까요?", "{when} 예약을 취소하기 전에 먼저 조회해 드릴까요?", "네."),
+        (Lang::Es, "¿Quiere que compruebe si se puede reservar el {when}?", "Antes de cancelar la cita del {when}, ¿quiere que compruebe algo?", "Sí."),
+        (Lang::Fr, "Voulez-vous que je vérifie si on peut réserver le {when} ?", "Avant d'annuler le rendez-vous du {when}, voulez-vous que je vérifie ?", "Oui."),
+        (Lang::De, "Soll ich nachsehen, ob ein Termin am {when} frei ist?", "Bevor ich den Termin am {when} absage, soll ich nachsehen?", "Ja."),
+        (Lang::Pt, "Quer que eu verifique se dá para marcar {when}?", "Antes de cancelar a consulta de {when}, quer que eu verifique?", "Sim."),
+        (Lang::En, "Em kiểm tra ngày {day} lúc 10 giờ còn đặt lịch được không nhé?", "Trước khi hủy lịch ngày {day} lúc 10 giờ, em kiểm tra trước nhé?", "Vâng."),
+        (Lang::En, "Mau saya cek apakah tanggal {day} jam 10 bisa dijadwalkan?", "Sebelum membatalkan janji tanggal {day} jam 10, mau saya cek dulu?", "Iya."),
+        (Lang::En, "ให้เช็กก่อนไหมคะว่าวันที่ {day} เวลา 10 โมงจองได้ไหม?", "ก่อนยกเลิกนัดวันที่ {day} เวลา 10 โมง ให้เช็กก่อนไหมคะ?", "โอเค"),
+        (Lang::En, "أشوفلك ينفع أحجز يوم {day} الساعة 10؟", "قبل إلغاء موعد يوم {day} الساعة 10، أشوفلك الأول؟", "نعم."),
+    ] {
+        for on_the_call in [false, true] {
+            let c = Call::new(world("rw").await, &usual("direct"), lang).await;
+            c.goes(&["我只想查一下。", &asked(book, &at, lang), yes]);
+            assert_eq!(check(&c.s, json!({ "start": at })).await["free"], true);
+            if on_the_call {
+                propose(&c.s, &at, YES()).await;
+            }
+            c.over().await;
+            if !c.w.events().is_empty() || c.left().iter().any(|a| !a.time_unconfirmed) {
+                wrong.push(format!("booked, on_the_call={on_the_call}: {book}"));
+            }
+            let c = Call::again(&at, lang).await;
+            c.goes(&["我想取消預約。", &asked(cancel, &at, lang), yes]);
+            if on_the_call {
+                changes::manage(&c.s, "cancel", YES()).await;
+            }
+            c.over().await;
+            if c.w.events() != vec![at.clone()] {
+                wrong.push(format!("cancelled, on_the_call={on_the_call}: {cancel}"));
+            }
+        }
+    }
+    // Found, and asked about: that yes is to the thing itself.
+    for question in ["{when}可以，要幫您預約嗎？", "我幫您查到{when}有空，要預約嗎？", "我有幫你查詢，{when}有空，請問是要約這個時間嗎？", "要幫您約{when}來看看房子嗎？", "要約{when}檢查一下車子嗎？"] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.goes(&["我只想查一下。", "要幫您查嗎？", "好。"]);
+        check(&c.s, json!({ "start": at })).await;
+        c.goes(&[]);
+        c.ai(&asked(question, &at, Lang::ZhTw));
+        c.caller("好，掰掰。");
+        c.over().await;
+        if c.w.events() != vec![at.clone()] {
+            wrong.push(format!("not booked: {question}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The month, the year or the week the AI said is another one: that is not theirs.
+#[tokio::test]
+async fn another_month_or_week_is_another_appointment() {
+    let at = next(Weekday::Tue, 10);
+    let when = parse_local(&at).unwrap();
+    let (day, month) = (when.day(), when.month() % 12 + 1);
+    let en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][month as usize - 1];
+    for question in [
+        format!("要取消{month}月{day}號星期二上午十點的預約嗎？"),
+        format!("要取消{}年{}月{day}號星期二上午十點的預約嗎？", when.year() + 1, when.month()),
+        "要取消下下週二上午十點的預約嗎？".to_string(),
+        format!("要取消{month}/{day}星期二 10:00 的預約嗎？"),
+        format!("Do you want to cancel the appointment on Tuesday, {en} {day}, at 10 a.m.?"),
+    ] {
+        for on_the_call in [false, true] {
+            let c = Call::again(&at, Lang::ZhTw).await;
+            c.goes(&["我想取消預約。", &question, "好。Yes."]);
+            if on_the_call {
+                assert_eq!(changes::manage(&c.s, "cancel", YES()).await["status"], "confirm_first", "{question}");
+            }
+            let out = c.over().await;
+            assert_eq!(c.w.events(), vec![at.clone()], "{question}");
+            assert!(out.todo.unwrap_or_default().contains("沒有執行"), "the owner is to know: {question}");
+        }
+    }
+}
+
+/// The caller's last word says whether it is one more or another time for the one there
+/// is; what the AI makes of it does not.
+#[tokio::test]
+async fn one_more_after_all_moves_nothing() {
+    let (first, second) = (next(Weekday::Mon, 10), next(Weekday::Tue, 13));
+    let when = say(&second, Lang::ZhTw);
+    let both = sorted(vec![first.clone(), second.clone()]);
+    let mut wrong = Vec::new();
+    for (wish, question, want) in [
+        ("不是改時間，我要再約一筆。", "要約{when}嗎？", &both),
+        ("我要再約一筆，不是要改時間。", "要約{when}嗎？", &both),
+        ("我想改時間。啊不是，是再約一筆。", "要約{when}嗎？", &both),
+        ("No, not a change, I want another appointment.", "要約{when}嗎？", &both),
+        ("変更じゃなくて、もう一件予約したいです。", "要約{when}嗎？", &both),
+        ("변경이 아니라 예약 하나 더 할게요.", "要約{when}嗎？", &both),
+        ("No es cambiar, quiero otra cita.", "要約{when}嗎？", &both),
+        ("Ce n'est pas pour changer, je veux un autre rendez-vous.", "要約{when}嗎？", &both),
+        ("Nicht verschieben, ich möchte noch einen Termin.", "要約{when}嗎？", &both),
+        ("Não é para mudar, quero mais uma consulta.", "要約{when}嗎？", &both),
+        ("Không phải đổi lịch, em muốn đặt thêm một lịch.", "要約{when}嗎？", &both),
+        ("Bukan mengubah, saya mau tambah janji lagi.", "要約{when}嗎？", &both),
+        ("ไม่ใช่เลื่อน ขอจองอีกหนึ่งนัด", "要約{when}嗎？", &both),
+        ("مش تغيير، عايز موعد تاني.", "要約{when}嗎？", &both),
+        ("我要再約一筆。啊不是，是剛剛那個改時間。", "要改到{when}嗎？", &vec![second.clone()]),
+        // The AI alone speaks of moving it: the owner is to see which it is.
+        ("那星期二呢？", "要把剛剛那筆改到{when}嗎？", &vec![first.clone()]),
+        ("不是改時間，我要再約一筆。", "要改到{when}嗎？", &vec![first.clone()]),
+    ] {
+        for on_the_call in [false, true] {
+            let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+            c.caller("我想約時間。");
+            c.books(&first).await;
+            c.ai("訂好了。");
+            c.caller(wish);
+            check(&c.s, json!({ "start": second })).await;
+            c.ai(&question.replace("{when}", &when));
+            c.caller("好，掰掰。");
+            if on_the_call {
+                propose(&c.s, &second, json!({ "confirmed_by_caller": true, "replaces_previous": true })).await;
+            }
+            c.over().await;
+            if sorted(c.w.events()) != *want {
+                wrong.push(format!("{wish} {question} on_the_call={on_the_call}: {:?}", c.w.events()));
+            } else if *want == vec![first.clone()] && !c.left().iter().any(|a| a.start == second && a.time_unconfirmed) {
+                wrong.push(format!("the owner does not see it: {wish} {question} {:?}", brief(&c.left())));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Both" is two: of three none goes, and the owner asks which.
+#[tokio::test]
+async fn both_of_three_is_not_all_of_them() {
+    let days = [next(Weekday::Mon, 10), next(Weekday::Tue, 13), next(Weekday::Wed, 11)];
+    let mut wrong = Vec::new();
+    for (said, left) in [
+        ("兩個都取消。", 3), ("Please cancel both of them.", 3), ("両方キャンセルしてください。", 3), ("둘 다 취소해 주세요.", 3), ("Cancele ambas, por favor.", 3), ("Annulez les deux, s'il vous plaît.", 3), ("Bitte beide absagen.", 3), ("Cancela os dois, por favor.", 3),
+        ("三個都取消。", 0), ("全部取消。", 0), ("Please cancel all three.", 0), ("Please cancel all of them.", 0),
+    ] {
+        for on_the_call in [false, true] {
+            let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+            c.caller("我想約三個時間。");
+            for at in &days {
+                c.books(at).await;
+            }
+            c.ai("都訂好了。");
+            c.caller(said);
+            if on_the_call {
+                for at in &days {
+                    propose(&c.s, at, json!({ "withdraw": true })).await;
+                }
+            }
+            c.over().await;
+            if c.w.events().len() != left || !c.left().iter().all(|a| a.cancel_asked) {
+                wrong.push(format!("{said} on_the_call={on_the_call}: {:?}", c.w.events()));
+            }
+        }
+    }
+    // Two of this call and one from before it are three as well.
+    let c = Call::again(&days[2], Lang::ZhTw).await;
+    c.caller("我想再約兩個時間。");
+    c.books(&days[0]).await;
+    c.books(&days[1]).await;
+    c.goes(&[]);
+    c.ai("都訂好了。");
+    c.caller("兩個都取消。");
+    let out = c.over().await;
+    if c.w.events().len() != 3 || !out.todo.unwrap_or_default().contains("沒有執行") {
+        wrong.push(format!("one from before: {:?}", c.w.events()));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Asked once more whether they are sure, a no takes the yes before it back. Only one to
+/// "anything else?" does not.
+#[tokio::test]
+async fn a_no_to_are_you_sure_takes_the_yes_back() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    let (then, now) = (say(&old, Lang::ZhTw), say(&new, Lang::ZhTw));
+    let mut wrong = Vec::new();
+    for (lang, sure, other, no) in [
+        (Lang::ZhTw, "確定嗎？", "還有其他需要嗎？", "不用。"),
+        (Lang::ZhTw, "你確定嗎？", "請問還有別的事嗎？", "不用了，謝謝。"),
+        (Lang::ZhTw, "還需要這樣做嗎？", "好的，都處理好了，還需要什麼嗎？", "不用。"),
+        (Lang::En, "Are you sure?", "Is there anything else?", "No."),
+        (Lang::En, "Shall I go ahead?", "Can I help you with something else?", "No, thanks."),
+        (Lang::Ja, "よろしいですか？", "他に何かございますか？", "いいえ。"),
+        (Lang::Ko, "확실하세요?", "다른 필요하신 것 있으세요?", "아니요."),
+        (Lang::Es, "¿Está seguro?", "¿Necesita algo más?", "No."),
+        (Lang::Fr, "Vous êtes sûr ?", "Avez-vous besoin d'autre chose ?", "Non."),
+        (Lang::De, "Sind Sie sicher?", "Kann ich sonst noch etwas tun?", "Nein."),
+        (Lang::Pt, "Tem certeza?", "Precisa de mais alguma coisa?", "Não."),
+        (Lang::En, "Anh chắc chắn không ạ?", "Anh cần gì nữa không ạ?", "Không."),
+        (Lang::En, "Anda yakin?", "Ada lagi yang bisa dibantu?", "Tidak."),
+        (Lang::En, "แน่ใจไหมคะ?", "ต้องการอะไรอีกไหมคะ?", "ไม่ค่ะ"),
+        (Lang::En, "متأكد؟", "محتاج حاجة تانية؟", "لا."),
+    ] {
+        for (question, done) in [(sure, false), (other, true)] {
+            for what in ["new", "move", "cancel"] {
+                for on_the_call in [false, true] {
+                    let c = if what == "new" { Call::new(world("rw").await, &usual("direct"), lang).await } else { Call::again(&old, lang).await };
+                    match what {
+                        "new" => {
+                            c.caller("我想約時間。");
+                            check(&c.s, json!({ "start": new })).await;
+                            c.ai(&format!("要約{now}嗎？"));
+                        }
+                        "move" => {
+                            c.caller("我想改預約時間。");
+                            changes::manage(&c.s, "reschedule", json!({ "new_start": new })).await;
+                            c.ai(&format!("要改到{now}嗎？"));
+                        }
+                        _ => c.goes(&["我想取消預約。", &format!("要取消{then}的預約嗎？")]),
+                    }
+                    c.goes(&["好。", question, no]);
+                    if on_the_call {
+                        match what {
+                            "new" => propose(&c.s, &new, YES()).await,
+                            "move" => changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await,
+                            _ => changes::manage(&c.s, "cancel", YES()).await,
+                        };
+                    }
+                    c.over().await;
+                    let want = match (what, done) {
+                        ("new", false) | ("cancel", true) => vec![],
+                        ("cancel", false) | ("move", false) => vec![old.clone()],
+                        _ => vec![new.clone()],
+                    };
+                    if c.w.events() != want {
+                        wrong.push(format!("{what} on_the_call={on_the_call}: {question} / {no}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// They keep it after all, and the model had asked for the cancellation by then: the
+/// owner is not told that they want it cancelled. What another call left stays.
+#[tokio::test]
+async fn what_they_keep_is_not_said_to_be_cancelled() {
+    let at = next(Weekday::Tue, 10);
+    let question = format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw));
+    let mut wrong = Vec::new();
+    for keep in [
+        "不用取消，保留原約。", "不用。", "算了，不用了，謝謝。", "No.", "No, keep it.", "キャンセルしないで、そのままでお願いします。", "취소하지 말고 그대로 둬 주세요.", "No la cancele, déjela.", "Non, ne l'annulez pas.", "Nein, nicht absagen, ich möchte ihn behalten.",
+        "Não cancele, pode deixar.", "Đừng hủy, giữ nguyên ạ.", "Jangan dibatalkan, tetap saja.", "ไม่ยกเลิกแล้ว เหมือนเดิมค่ะ", "لا تلغي الموعد، خليه.",
+    ] {
+        for before in [false, true] {
+            let c = Call::again(&at, Lang::ZhTw).await;
+            let id = c.prior().await.0;
+            if before {
+                let (rt, calls) = (usual("direct"), c.w.calls());
+                assert!(c.w.owner(&rt, &calls).leave_note(&id, "對方要求取消，但沒有執行。", true).await);
+            }
+            c.caller("我想取消預約。");
+            assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "confirm_first");
+            c.ai(&question);
+            c.caller(keep);
+            let out = c.over().await;
+            let (_, a) = c.prior().await;
+            if c.w.events() != vec![at.clone()] || out.todo.is_some() || a.cancel_asked != before || a.caller_notes.len() != usize::from(before) {
+                wrong.push(format!("{keep} before={before}: {:?} {:?}", out.todo, a.caller_notes));
+            }
+        }
+    }
+    // It is another one they want off: that is no wish to keep anything.
+    let c = Call::again(&at, Lang::ZhTw).await;
+    c.caller("我想取消預約。");
+    changes::manage(&c.s, "cancel", json!({})).await;
+    c.ai(&question);
+    c.caller("不，不對，應該是別天的。");
+    if !c.over().await.todo.unwrap_or_default().contains("沒有執行") {
+        wrong.push("another one".into());
+    }
+    // One set on this very call as well.
+    let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+    c.caller("我想約時間。");
+    c.books(&at).await;
+    c.ai("訂好了。");
+    c.caller("取消要錢嗎？");
+    assert_eq!(propose(&c.s, &at, json!({ "withdraw": true })).await["error"], "confirm_first");
+    c.ai(&question);
+    c.caller("不用取消，保留。");
+    c.over().await;
+    if c.w.events() != vec![at.clone()] || c.left()[0].cancel_asked {
+        wrong.push("one of this call".into());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The owner has moved it since the caller was asked about it, in the calendar or here:
+/// their change stands, on the call and while it is being read, and they are asked.
+#[tokio::test]
+async fn what_the_owner_changed_since_is_not_undone() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    let (then, now) = (say(&old, Lang::ZhTw), say(&new, Lang::ZhTw));
+    let noon = old.replace("T10", "T12");
+    let mut wrong = Vec::new();
+    for what in ["cancel", "move"] {
+        for by in ["calendar", "here", "both"] {
+            for when in ["on the call", "hung up", "being read"] {
+                let c = Call::again(&old, Lang::ZhTw).await;
+                let id = c.prior().await.0;
+                let (action, args) = if what == "cancel" { ("cancel", json!({})) } else { ("reschedule", json!({ "new_start": new })) };
+                c.caller(if what == "cancel" { "我想取消預約。" } else { "我想改預約時間。" });
+                changes::manage(&c.s, action, args.clone()).await;
+                c.ai(&if what == "cancel" { format!("要取消{then}的預約嗎？") } else { format!("要改到{now}嗎？") });
+                if when == "being read" {
+                    c.caller("好，掰掰。");
+                    c.hung_up().await;
+                }
+                let (rt, calls) = (usual("direct"), c.w.calls());
+                if by == "here" {
+                    assert!(c.w.owner(&rt, &calls).move_to(&id, &noon, Some(Reply::None), false).await.unwrap().is_ok());
+                } else {
+                    c.w.cal.lock().unwrap().events.iter_mut().for_each(|e| (e.2, e.3) = (noon.clone(), noon.replace("T12", "T13")));
+                    if by == "both" {
+                        c.w.owner(&rt, &calls).follow_calendar().await;
+                    }
+                }
+                let out = match when {
+                    "being read" => {
+                        c.s.book.finish_changes(false).await;
+                        c.w.prior_outcome(&c.s.book).await
+                    }
+                    _ => {
+                        c.caller("好，掰掰。");
+                        if when == "on the call" {
+                            let mut yes = args.clone();
+                            yes["confirmed_by_caller"] = json!(true);
+                            changes::manage(&c.s, action, yes).await;
+                        }
+                        c.over().await
+                    }
+                };
+                let told = if what == "cancel" { out.todo.unwrap_or_default().contains("沒有執行") } else { c.left().iter().any(|a| a.start == new && a.status == PENDING) };
+                if c.w.events() != vec![noon.clone()] || !told {
+                    wrong.push(format!("{what} by={by} {when}: {:?} told={told}", c.w.events()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The program is started anew while the call is being read: what they agreed to is on
+/// the appointment, is not done by itself, and the owner is asked, once.
+#[tokio::test]
+async fn a_cancellation_is_not_lost_when_the_program_starts_anew() {
+    let at = next(Weekday::Mon, 10);
+    let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap();
+    for how in ["done", "sales", "anew"] {
+        let c = Call::again(&at, Lang::ZhTw).await;
+        c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw)), "對，取消，掰掰"]);
+        c.hung_up().await;
+        let (id, a) = c.prior().await;
+        assert!(!a.left_to_do.is_empty(), "{how}: it is on the appointment while the call is read");
+        let (mut rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        rt.appointment_caller_changes = true;
+        let o = c.w.owner(&rt, &calls);
+        o.finish_left(&Client::new(), noon).await;
+        assert_eq!((c.w.events(), c.prior().await.1.left_to_do), (vec![at.clone()], a.left_to_do.clone()), "{how}: not before that");
+        if how == "anew" {
+            let mut kept = json!(a);
+            kept["left_to_do"]["judged_by"] = json!("the run before");
+            let kept: Appointment = serde_json::from_value(kept).unwrap();
+            c.w.store.patch(&id, TaskPatch { appointment: Some(kept), ..Default::default() }).await.unwrap();
+            o.finish_left(&Client::new(), noon).await;
+            o.finish_left(&Client::new(), noon).await;
+        } else {
+            c.s.book.finish_changes(how == "sales").await;
+            c.w.prior_outcome(&c.s.book).await;
+        }
+        let a = c.prior().await.1;
+        assert!(a.left_to_do.is_empty(), "{how}: {:?}", a.left_to_do);
+        let notes = a.caller_notes.iter().filter(|n| n.starts_with("對方要求取消，但沒有執行")).count();
+        match how {
+            "done" => assert_eq!((c.w.events().len(), a.cancelled.as_str(), notes), (0, "caller", 0)),
+            _ => assert_eq!((c.w.events(), a.cancel_asked, notes), (vec![at.clone()], true, 1), "{how}"),
         }
     }
 }

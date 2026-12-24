@@ -1,5 +1,6 @@
 //! Booking rules: which times a caller may be offered. No I/O and no clock —
-//! busy times and `now` are passed in, all in the phone's local time.
+//! busy times and `now` are passed in, all in the phone's local time. Only "next
+//! week" and the like in somebody's words are read from today.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -1240,6 +1241,16 @@ pub fn speaks_of_moving(text: &str) -> bool {
     wishes(text, CHANGE_WORDS) || wishes(text, MOVE_WORDS)
 }
 
+/// They say that it is not to be at another time: "no, not a change".
+pub fn refuses_move(text: &str) -> bool {
+    let holds = |p: &Part, word: &str| {
+        let folded = crate::urgency::fold_spaced(word);
+        let latin = !folded.chars().any(|c| is_in(c, HAN) || is_in(c, HANGUL) || is_in(c, THAI));
+        if latin { !p.hits(&p.said.split_whitespace().collect::<Vec<_>>(), folded.trim()).is_empty() } else { p.compact.contains(&crate::urgency::fold_compact(word)) }
+    };
+    !speaks_of_moving(text) && parts(text).iter().any(|p| CHANGE_WORDS.iter().chain(MOVE_WORDS).any(|w| holds(p, w)))
+}
+
 /// Said by itself, this can only be about the time of an appointment.
 const MOVES_ONE: &[&str] = &["改期", "改時間", "改個時間", "改到", "改約", "改預約", "延期", "reschedul", "change the time", "remarcar"];
 /// An appointment they have, or in some languages any.
@@ -1262,6 +1273,7 @@ const ANOTHER_WORDS: &[&str] = &[
     "additional appointment", "additional booking", "extra appointment", "separate appointment", "otra cita", "otra reserva", "una cita más", "cita adicional",
     "segunda cita", "un autre rendez-vous", "encore un rendez-vous", "deuxième rendez-vous", "rendez-vous supplémentaire", "noch einen termin", "weiteren termin",
     "zweiten termin", "zusätzlichen termin", "outra reserva", "outra consulta", "outro agendamento", "mais uma reserva", "mais uma consulta", "mais um agendamento",
+    "đặt thêm", "thêm một lịch", "thêm một cuộc hẹn", "janji lagi", "satu janji lagi", "tambah janji", "موعد تاني", "موعد ثاني", "موعد آخر", "ميعاد تاني", "حجز تاني", "อีกนัด", "อีกหนึ่งนัด", "จองอีก", "จองเพิ่ม", "นัดเพิ่ม",
 ];
 
 pub fn wants_another(text: &str) -> bool {
@@ -1352,13 +1364,13 @@ fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> boo
     if framed.into_iter().any(has) || (h12 == 1 && ["la una", "a uma", "une heure"].iter().any(|w| has(w.to_string()))) {
         return true;
     }
-    // "Ten doesn't work", but not "for ten people". One and two are too common.
+    // "Ten doesn't work", but not "for ten people" or "all three". One and two are too common.
     let word = HOURS_EN[h12];
     let words: Vec<&str> = spaced.split_whitespace().collect();
     words.iter().enumerate().filter(|(_, w)| **w == word).any(|(i, _)| {
         let (before, after) = (i.checked_sub(1).map_or("", |i| words[i]), words.get(i + 1).copied().unwrap_or_default());
         let clock = matches!(before, "at" | "my") || matches!(after, "o" | "oclock" | "am" | "pm" | "thirty" | "fifteen");
-        clock || (h12 > 2 && before != "for" && !matches!(after, "people" | "persons" | "of" | "minutes" | "days" | "weeks" | "months" | "years" | "more"))
+        clock || (h12 > 2 && !matches!(before, "for" | "all") && !matches!(after, "people" | "persons" | "of" | "minutes" | "days" | "weeks" | "months" | "years" | "more"))
     })
 }
 
@@ -1559,6 +1571,10 @@ fn says_other_part(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
 /// The words name a weekday, a day of the month or an hour, and it is not that
 /// of `at`: whatever else they say, they are not (only) about `at`.
 pub fn speaks_of_another(text: &str, at: NaiveDateTime) -> bool {
+    // Not "I'm busy this week, cancel it".
+    if other_date(text, &[at], None) {
+        return true;
+    }
     let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
     let (weekday, of_month) = names_day(&spaced, &compact, at);
     if !weekday && (1..7).any(|d| names_day(&spaced, &compact, at + Duration::days(d)).0) {
@@ -1637,9 +1653,167 @@ fn minutes_zh(m: usize) -> String {
     format!("{tens}{}", NUMBERS_ZH[m % 10])
 }
 
-/// The words name a weekday, a day of the month or a time of day that is of none
-/// of `known`; with none known, any.
+/// January first; Vietnamese has a list of its own ([`MONTHS_VI`]).
+const MONTHS: [&[&str]; 12] = [
+    &["january", "enero", "janvier", "januar", "jänner", "janeiro", "januari", "มกราคม", "يناير"],
+    &["february", "febrero", "février", "februar", "fevereiro", "februari", "กุมภาพันธ์", "فبراير"],
+    &["march", "marzo", "mars", "märz", "março", "maret", "มีนาคม", "مارس"],
+    &["april", "abril", "avril", "เมษายน", "أبريل"],
+    &["may", "mayo", "mai", "maio", "mei", "พฤษภาคม", "مايو"],
+    &["june", "junio", "juin", "juni", "junho", "มิถุนายน", "يونيو"],
+    &["july", "julio", "juillet", "juli", "julho", "กรกฎาคม", "يوليو"],
+    &["august", "agosto", "août", "agustus", "สิงหาคม", "أغسطس"],
+    &["september", "septiembre", "setiembre", "septembre", "setembro", "กันยายน", "سبتمبر"],
+    &["october", "octubre", "octobre", "oktober", "outubro", "ตุลาคม", "أكتوبر"],
+    &["november", "noviembre", "novembre", "novembro", "พฤศจิกายน", "نوفمبر"],
+    &["december", "diciembre", "décembre", "dezember", "dezembro", "desember", "ธันวาคม", "ديسمبر"],
+];
+/// After "tháng": "sáu" (six) is "sau" (next) without its accent.
+const MONTHS_VI: [&str; 12] = ["một", "hai", "ba", "tư", "năm", "sáu", "bảy", "tám", "chín", "mười", "mười một", "mười hai"];
+/// A month is one beside a day or after one of these: April and Marco call too.
+const BEFORE_MONTHS: &[&str] = &["in", "en", "em", "im", "bulan", "شهر"];
+/// "Monday at 10, may I…".
+const AFTER_MAY: &[&str] = &["i", "we", "you", "he", "she", "they"];
+
+/// Weeks, months, years and days said from today, and how many on. The longer ones
+/// first: what is found is cut out.
+const FROM_TODAY: &[(Step, i64, &[&str])] = &[
+    (Step::Week, 2, &["下下週", "下下個禮拜", "下下禮拜", "下下星期", "下下個星期", "再来週", "다다음 주", "week after next", "übernächste woche", "übernächster woche"]),
+    (Step::Week, 1, &["下週", "下禮拜", "下個禮拜", "下星期", "下個星期", "来週", "다음 주", "สัปดาห์หน้า", "อาทิตย์หน้า", "next week", "próxima semana", "semana que viene", "semana que vem", "semaine prochaine", "nächste woche", "nächster woche", "tuần sau", "tuần tới", "minggu depan", "الأسبوع القادم", "الأسبوع الجاي", "الأسبوع المقبل"]),
+    (Step::Week, 0, &["這週", "本週", "這禮拜", "這個禮拜", "這星期", "這個星期", "今週", "이번 주", "สัปดาห์นี้", "อาทิตย์นี้", "this week", "esta semana", "cette semaine", "diese woche", "dieser woche", "tuần này", "minggu ini", "هذا الأسبوع", "الأسبوع ده"]),
+    (Step::Month, 1, &["下個月", "来月", "다음 달", "เดือนหน้า", "next month", "próximo mes", "mes que viene", "mois prochain", "nächsten monat", "mês que vem", "tháng tới", "bulan depan", "الشهر القادم", "الشهر الجاي"]),
+    (Step::Month, 0, &["這個月", "本月", "今月", "이번 달", "เดือนนี้", "this month", "este mes", "ce mois", "diesen monat", "tháng này", "bulan ini", "هذا الشهر", "الشهر ده"]),
+    (Step::Year, 1, &["明年", "来年", "내년", "ปีหน้า", "next year", "año que viene", "próximo año", "année prochaine", "nächstes jahr", "nächsten jahres", "ano que vem", "năm sau", "sang năm", "tahun depan", "السنة القادمة", "السنة الجاية"]),
+    (Step::Year, 0, &["今年", "올해", "ปีนี้", "this year", "este año", "cette année", "dieses jahr", "dieses jahres", "năm nay", "tahun ini", "هذه السنة", "السنة دي"]),
+    (Step::Day, 2, &["後天", "明後日", "あさって", "모레", "มะรืน", "day after tomorrow", "pasado mañana", "après-demain", "übermorgen", "depois de amanhã", "ngày kia", "lusa", "بعد بكرة", "بعد غد"]),
+    (Step::Day, 1, &["明天", "明日", "あした", "내일", "พรุ่งนี้", "tomorrow", "demain", "amanhã", "ngày mai", "besok", "بكرة", "غدا"]),
+];
+/// Beside a weekday: the one to come, or the one after it.
+const NEXT_ONE: &[&str] = &["next", "this", "proximo", "este", "prochain", "ce", "nachsten", "nachster", "kommenden", "diesen", "proxima", "esta"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+impl Step {
+    /// `at` is `n` of these on from `today`. A week may begin on a Sunday.
+    fn fits(self, n: i64, at: NaiveDate, today: NaiveDate) -> bool {
+        let week = |shift: i64| {
+            let monday = |d: NaiveDate| d - Duration::days((i64::from(d.weekday().num_days_from_monday()) + shift) % 7);
+            (monday(at) - monday(today)).num_days() == 7 * n
+        };
+        let months = |d: NaiveDate| i64::from(d.year()) * 12 + i64::from(d.month());
+        match self {
+            Step::Day => (at - today).num_days() == n,
+            Step::Week => week(0) || week(1),
+            Step::Month => months(at) - months(today) == n,
+            Step::Year => i64::from(at.year() - today.year()) == n,
+        }
+    }
+}
+
+/// The months the words name, "March 7th", 三月七號.
+fn months_said(text: &str, spaced: &str, compact: &str) -> Vec<u32> {
+    static NAMES: LazyLock<Vec<(String, String, u32)>> = LazyLock::new(|| {
+        let all = MONTHS.iter().zip(1..).flat_map(|(names, m)| names.iter().map(move |w| (*w, m)));
+        all.map(|(w, m)| (crate::urgency::fold_spaced(w).trim().to_string(), crate::urgency::fold_compact(w), m)).collect()
+    });
+    let mut out = Vec::new();
+    for n in 1..=12usize {
+        let said = |word: String, but: &str| numbers(compact, &word).any(|i| !compact[i + word.len()..].starts_with(but));
+        if said(format!("{n}月"), "曜") || said(format!("{}月", date_zh(n)), "曜") || said(format!("{n}월"), "요일") {
+            out.push(n as u32);
+        }
+    }
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let of_day = |w: &str| w.starts_with(|c: char| c.is_ascii_digit()) || IN_WORDS.of_day.iter().any(|d| d.contains(w));
+    let is_month = |i: usize| {
+        let link = |w: &str| matches!(w, "de" | "of" | "the");
+        let before = list[..i].iter().rev().copied().find(|w| !link(w)).unwrap_or_default();
+        let after = list[i + 1..].iter().copied().find(|w| !link(w)).unwrap_or_default();
+        // "Ngày mai 10 giờ" is tomorrow.
+        let other = (list[i] == "may" && AFTER_MAY.contains(&after)) || (list[i] == "mai" && list.contains(&"gio"));
+        !other && (of_day(before) || of_day(after) || BEFORE_MONTHS.contains(&before))
+    };
+    for (word, glued, m) in NAMES.iter() {
+        let thai = word.chars().next().is_some_and(|c| is_in(c, THAI));
+        let said = if thai { compact.contains(glued.as_str()) } else { list.iter().enumerate().any(|(i, w)| w == word && is_month(i)) };
+        if said {
+            out.push(*m);
+        }
+    }
+    let mut lower = text.to_lowercase();
+    if lower.contains("tháng ") {
+        for (i, w) in MONTHS_VI.iter().enumerate().rev() {
+            let word = format!("tháng {w}");
+            if lower.contains(&word) {
+                out.push(i as u32 + 1);
+                lower = lower.replace(&word, " ");
+            }
+        }
+        out.extend((1..=12).filter(|n| spaced.contains(&format!(" thang {n} "))));
+    }
+    out
+}
+
+/// The words say a year, a month, a week or a day from today that is that of none of
+/// `known`: "March 7th" is not February 7th, though both are a Monday. `today` None: what
+/// is said from today does not count.
+fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> bool {
+    let (mut spaced, mut compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    if months_said(text, &spaced, &compact).iter().any(|m| !known.iter().any(|k| k.month() == *m)) {
+        return true;
+    }
+    let years = text.split(|c: char| !c.is_ascii_digit()).filter(|n| n.len() == 4).filter_map(|n| n.parse::<i32>().ok()).filter(|y| (2000..2100).contains(y));
+    if years.into_iter().any(|y| !known.iter().any(|k| k.year() == y)) {
+        return true;
+    }
+    // "3/7": the month first or the day.
+    let slashed = text.match_indices('/').filter_map(|(i, _)| {
+        let before: String = text[..i].chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+        let after: String = text[i + 1..].chars().take_while(char::is_ascii_digit).collect();
+        Some((before.parse::<u32>().ok()?, after.parse::<u32>().ok()?)).filter(|d| (1..=31).contains(&d.0) && (1..=31).contains(&d.1) && *d != (24, 7))
+    });
+    if slashed.into_iter().any(|(a, b)| !known.iter().any(|k| (a, b) == (k.month(), k.day()) || (b, a) == (k.month(), k.day()))) {
+        return true;
+    }
+    let Some(today) = today else {
+        return false;
+    };
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let weekday = |w: Option<&&str>| w.is_some_and(|w| DAYS.iter().flat_map(|d| d.iter()).any(|d| d.split(' ').next() == Some(*w)));
+    let next = |i: usize| weekday(list.get(i + 1)) || (list[i].starts_with("prochain") && i > 0 && weekday(list.get(i - 1)));
+    if (0..list.len()).any(|i| NEXT_ONE.contains(&list[i]) && next(i)) && !known.iter().any(|k| (0..=14).contains(&(k.date() - today).num_days())) {
+        return true;
+    }
+    for (step, n, words) in FROM_TODAY {
+        for w in *words {
+            // "Tháng sau", next month, is "tháng sáu", June, once it is folded: not among them.
+            let (folded, glued) = (crate::urgency::fold_spaced(w), crate::urgency::fold_compact(w));
+            let latin = !w.chars().any(|c| is_in(c, HAN) || is_in(c, HANGUL) || is_in(c, THAI));
+            let said = if latin { spaced.contains(&folded) } else { compact.contains(&glued) };
+            if !said {
+                continue;
+            }
+            if !known.iter().any(|k| step.fits(*n, k.date(), today)) {
+                return true;
+            }
+            (spaced, compact) = (spaced.replace(&folded, " | "), compact.replace(&glued, "|"));
+        }
+    }
+    false
+}
+
+/// The words name a date, a weekday or a time of day that is of none of `known`; with
+/// none known, any weekday, day of the month or time.
 pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
+    if !known.is_empty() && other_date(text, known, Some(chrono::Local::now().date_naive())) {
+        return true;
+    }
     let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
     let base = known.first().copied().unwrap_or_default();
     if (0..7).map(|d| base + Duration::days(d)).any(|t| names_day(&spaced, &compact, t).0 && !known.iter().any(|k| k.weekday() == t.weekday())) {
@@ -1821,6 +1995,37 @@ mod tests {
         // The one it is a new time of may be named with it.
         let said = "把週二十一點的改到週一十點";
         assert!(!names_exactly(said, ten, &[]) && names_exactly(said, ten, &[at(8, 11, 0)]));
+    }
+
+    /// The month, the year and "next week" have to fit as well: in 2027 February 7th and
+    /// March 7th are both a Sunday.
+    #[test]
+    fn a_time_named_exactly_is_in_the_month_that_was_said() {
+        let of = |y: i32, m: u32, d: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let (feb, march) = (of(2027, 2, 7), of(2027, 3, 7));
+        let wrong: Vec<&str> = [
+            "三月7號星期日上午十點", "3月7號星期日上午十點", "3月7日日曜日の午前10時", "3월 7일 일요일 오전 10시", "Sunday, March 7th at 10 am", "the 7th of March, Sunday at ten", "el domingo 7 de marzo a las 10", "dimanche 7 mars à 10 h", "Sonntag, den 7. März um 10 Uhr",
+            "domingo, 7 de março às 10h", "ngày 7 tháng 3 lúc 10 giờ", "ngày 7 tháng ba lúc 10 giờ", "tanggal 7 Maret jam 10", "วันที่ 7 มีนาคม เวลา 10 โมง", "يوم 7 مارس الساعة 10", "3/7 星期日 10:00", "2027年3月7號星期日上午十點",
+        ]
+        .into_iter()
+        .filter(|said| !names_exactly(said, march, &[]) || names_exactly(said, feb, &[]))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for said in ["Sunday the 7th at 10, may I cancel it?", "April, Sunday the 7th at ten, right?", "Marco, domingo 7 a las 10, ¿verdad?", "ngày mai 10 giờ", "二月七號星期日上午十點", "2/7 星期日 10:00"] {
+            assert!(!other_date(said, &[feb], Some(feb.date() - Duration::days(1))), "{said}");
+        }
+        // A Thursday; the Monday after it, and the one after that.
+        let (today, monday, later) = (NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(), of(2026, 12, 28), of(2027, 1, 4));
+        for (said, fits, not) in [
+            ("下週一上午十點", monday, later), ("下禮拜一上午十點", monday, later), ("下下週一上午十點", later, monday), ("来週の月曜10時", monday, later), ("다음 주 월요일 10시", monday, later), ("Monday next week at ten", monday, later), ("el lunes de la próxima semana", monday, later),
+            ("lundi, la semaine prochaine", monday, later), ("Montag nächste Woche", monday, later), ("segunda da semana que vem", monday, later), ("thứ hai tuần sau", monday, later), ("Senin minggu depan", monday, later), ("الاثنين الأسبوع القادم", monday, later), ("วันจันทร์สัปดาห์หน้า", monday, later),
+            ("明年一月四號", later, monday), ("下個月四號", later, monday), ("next month on the 4th", later, monday), ("今年", monday, later), ("next Monday at ten", later, of(2027, 2, 1)), ("明天上午十點", of(2026, 12, 25), monday), ("tomorrow at ten", of(2026, 12, 25), monday), ("the day after tomorrow", of(2026, 12, 26), monday),
+        ] {
+            assert!(!other_date(said, &[fits], Some(today)) && other_date(said, &[not], Some(today)), "{said}");
+        }
+        for said in ["I'll wait till then", "三個月", "那個禮拜一", "這次的星期一十點", "24/7", "月曜の十時"] {
+            assert!(!other_date(said, &[monday], Some(today)), "{said}");
+        }
     }
 
     fn span(day: u32, from: (u32, u32), to: (u32, u32)) -> Span {
