@@ -7592,6 +7592,206 @@ async fn replay_offer_first_words_dropped_at_the_call_are_owned_up_to() {
     assert!(answer["response"]["unheard"].as_str().is_some_and(|t| t.contains("heard nothing")), "{answer}");
 }
 
+// ------------------------------------------------------------ the edges of a reply asked for again
+
+/// The call so far: the opening, the shop's 900, handed over and with the
+/// owner, and the AI's word that it is asking.
+fn asked_about_900() -> Vec<Step> {
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Send(in_text("總共900塊喔，好嗎？")));
+    s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+    s.push(Step::Await("toolResponse", 1));
+    s.extend(short_turn("還沒決定，我正在問王先生。"));
+    s.push(Step::Pause(300));
+    s
+}
+
+/// The note that asks for the offer first, among the notes of the call.
+fn asked_for_the_offer(fake: &Fake) -> usize {
+    client_texts(fake, 0).iter().filter(|t| t.contains("did not hear what you just began")).count()
+}
+
+/// A reply asked for again is cut off with `interrupted` alone (they spoke
+/// over it: no turnComplete comes for a cut turn). What the model says next
+/// is the answer, not the rest of the dropped reply: it is heard.
+#[tokio::test]
+async fn replay_offer_edges_a_reply_cut_off_without_a_turn_end_does_not_swallow_the_next() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "edge-cut";
+    let (root, store) = cookie_errand(id, false);
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Pause(100));
+    s.push(Step::Send(in_text("總共900塊喔，我幫你記下來囉。")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("好。")));
+    s.push(Step::Await("clientContent", 2));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::Pause(400));
+    s.extend(short_turn("還沒決定，請先不要登記。"));
+    s.push(Step::Pause(1_500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let opening = GATE_OPENING_BYTES * 2;
+    let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) >= opening + GATE_OPENING_BYTES).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(heard && bytes == opening + GATE_OPENING_BYTES, "{bytes}");
+    assert!(words.contains("請先不要登記") && !words.contains("好。"), "{words}");
+}
+
+/// The owner says yes while a reply is being asked for again (the shop named
+/// another price as they tapped): the yes withdraws the asking, and the line
+/// that confirms what they agreed to is heard, once.
+#[tokio::test]
+async fn replay_offer_edges_the_owners_yes_during_a_reask_is_heard_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "edge-yes";
+    let (root, store) = cookie_errand(id, false);
+    let (asked, wait_asked) = tokio::sync::oneshot::channel();
+    let (agreed, wait_agreed) = tokio::sync::oneshot::channel();
+    let mut s = asked_about_900();
+    s.push(Step::Send(in_text("含袋子的話是950元喔，我直接登記950囉。")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("好的，")));
+    s.push(Step::AwaitSignal(wait_asked));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::AwaitSignal(wait_agreed));
+    s.extend(short_turn("王先生同意900元的方案，袋子先不用。"));
+    s.push(Step::Pause(1_500));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let before = GATE_OPENING_BYTES * 3;
+    let told = wait_until(|| asked_for_the_offer(&fake) == 1).await;
+    let _ = asked.send(());
+    let q = store.get(id).and_then(|e| e.questions.into_iter().next()).expect("the owner was asked");
+    crate::errands::say(&store, id, &q.options[0], Some(&q.id)).unwrap();
+    let yes = wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("agreed to this exact offer"))).await;
+    let _ = agreed.send(());
+    let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) >= before + GATE_OPENING_BYTES).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(told && yes, "asked again: {told}, the owner's yes reached the call: {yes}");
+    assert!(heard && bytes == before + GATE_OPENING_BYTES, "heard once: {bytes}");
+    assert!(words.contains("王先生同意900元") && !words.contains("好的，"), "{words}");
+}
+
+/// The owner said yes and the AI has confirmed. The shop reads out an order
+/// number and asks for a phone number: no price, nothing to hand over, and
+/// the reply goes out as it comes.
+#[tokio::test]
+async fn replay_offer_edges_an_order_number_after_the_owners_yes_is_no_new_price() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "edge-number";
+    let (root, store) = cookie_errand(id, false);
+    let (agreed, wait_agreed) = tokio::sync::oneshot::channel();
+    let mut s = asked_about_900();
+    s.push(Step::AwaitSignal(wait_agreed));
+    s.extend(short_turn("王先生同意了，兩盒900元，麻煩您。"));
+    s.push(Step::Pause(200));
+    s.push(Step::Send(in_text("好的，訂單編號是5566，取貨時報電話0912345678就可以。")));
+    let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
+    s.extend(short_turn("好的，謝謝您。"));
+    s.push(Step::Pause(1_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let q = store.get(id).and_then(|e| e.questions.into_iter().next()).expect("the owner was asked");
+    crate::errands::say(&store, id, &q.options[0], Some(&q.id)).unwrap();
+    assert!(wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("agreed to this exact offer"))).await);
+    let _ = agreed.send(());
+    assert!(wait_until(|| fake.sent() > n).await);
+    let sent = tokio::time::Instant::now();
+    let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) > GATE_OPENING_BYTES * 4).await;
+    let late = sent.elapsed();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (bytes, again) = (call.downlink.load(Ordering::Relaxed), asked_for_the_offer(&fake));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(heard && late < Duration::from_millis(250), "{late:?}");
+    assert_eq!((again, bytes), (0, GATE_OPENING_BYTES * 5), "not asked again, and heard whole");
+}
+
+/// Their words come in two pieces and the price is in the second, after the
+/// reply has begun: the reply stops there and the offer is asked for.
+#[tokio::test]
+async fn replay_offer_edges_a_price_in_words_that_come_late_stops_the_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "edge-late";
+    let (root, store) = cookie_errand(id, false);
+    let (asked, wait_asked) = tokio::sync::oneshot::channel();
+    let mut s = asked_about_900();
+    s.push(Step::Send(in_text("另外還要")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("好的，")));
+    s.push(Step::Pause(150));
+    s.push(Step::Send(in_text("加80元的提袋喔。")));
+    s.push(Step::Pause(50));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("沒問題。")));
+    s.push(Step::AwaitSignal(wait_asked));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(800));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let before = GATE_OPENING_BYTES * 3;
+    let sent = tokio::time::Instant::now();
+    let told = wait_until(|| asked_for_the_offer(&fake) == 1 || sent.elapsed() > Duration::from_secs(4)).await && asked_for_the_offer(&fake) == 1;
+    let _ = asked.send(());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(told, "the offer is asked for");
+    assert!(bytes <= before + GATE_OPENING_BYTES / 2 && !words.contains("沒問題"), "{bytes} {words}");
+}
+
+/// The shop names its price and says goodbye; the model hands the offer over.
+/// Nobody is left to wait 40 s for the owner: the call hears at once that
+/// there is no answer, says so and closes.
+#[tokio::test]
+async fn replay_offer_edges_an_offer_handed_over_at_their_goodbye_does_not_wait_for_the_owner() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "edge-bye";
+    let (root, store) = cookie_errand(id, false);
+    let mut s = opened();
+    s.extend(short_turn(COOKIES_OPENING));
+    s.push(Step::Pause(100));
+    s.push(Step::Send(in_text("兩盒900塊，那就這樣說定囉，謝謝，拜拜！")));
+    s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+    s.push(Step::Await("toolResponse", 1));
+    s.extend(short_turn("還沒決定，請先不要登記，我會再跟您聯絡。"));
+    s.push(Step::Pause(1_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let sent = tokio::time::Instant::now();
+    let answered = wait_until(|| fake.count(0, "toolResponse") == 1 || sent.elapsed() > Duration::from_secs(5)).await && fake.count(0, "toolResponse") == 1;
+    let answer = tool_answer(&fake, 0);
+    let q = store.get(id).map(|e| e.questions).unwrap_or_default();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(answered, "answered at once");
+    assert_eq!(answer["response"]["decision"], "owner_unanswered", "{answer}");
+    assert!(answer["response"]["sent"].is_null() && q.len() == 1, "{answer} {q:?}");
+}
+
 /// The model hands the same offer over twice: the owner gets one question,
 /// and their yes to it still counts.
 #[tokio::test]
