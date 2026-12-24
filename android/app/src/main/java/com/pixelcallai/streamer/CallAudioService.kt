@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.PowerManager
 import android.os.SystemClock
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
@@ -222,6 +223,10 @@ class CallAudioService : Service() {
         }
     }
 
+    /** Until when (elapsed realtime) a normal phone stays connected for a reminder text; 0: not. */
+    @Volatile private var remindUntil = 0L
+    private var remindLock: PowerManager.WakeLock? = null
+
     /** Standalone normal phone with the console not on screen: the service has nothing to do. */
     private fun isStandaloneQuietNormal(): Boolean =
         BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this) && !consoleLinkWanted()
@@ -250,6 +255,49 @@ class CallAudioService : Service() {
         Log.i(TAG, "standalone normal phone: console on screen, control connected, calls untouched")
     }
 
+    /**
+     * Standalone normal phone, woken for a reminder text: the agent and the control
+     * connection until the texts have gone, then the service stops. Calls are left alone:
+     * no phone callbacks, and a dial the agent asks for is refused ([handlePlaceCall]).
+     */
+    private fun openRemindLink(dueAt: Long) {
+        if (remindLock == null) {
+            remindLock = getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bageo:reminder")
+                ?.apply { setReferenceCounted(false) }
+        }
+        keepRemindLink((dueAt - System.currentTimeMillis()).coerceIn(0L, WakeAlarm.LEAD_MS + WakeAlarm.MIN_STEP_MS))
+        // After [remindUntil] is set: the service stays in the foreground while it is.
+        enterForeground()
+        startControlClient()
+        Log.i(TAG, "standalone normal phone: connected for a reminder text, calls left alone")
+    }
+
+    /** Any thread: stay connected for [REMIND_LINGER_MS] after `waitMs` from now. */
+    private fun keepRemindLink(waitMs: Long = 0L) {
+        val delay = waitMs + REMIND_LINGER_MS
+        remindUntil = maxOf(remindUntil, SystemClock.elapsedRealtime() + delay)
+        val left = remindUntil - SystemClock.elapsedRealtime()
+        remindLock?.acquire(left + REMIND_LINGER_MS)
+        mainHandler.removeCallbacks(remindLinkEnd)
+        mainHandler.postDelayed(remindLinkEnd, left)
+    }
+
+    private val remindLinkEnd = Runnable { closeRemindLink() }
+
+    private fun closeRemindLink() {
+        remindUntil = 0L
+        remindLock?.let { if (it.isHeld) it.release() }
+        // In use for something else by now: that decides when the service ends.
+        if (Prefs.isAiCallEnabled(this) || PhoneModeManager.isSwitchingTo(Prefs.PHONE_MODE_AI)) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        if (consoleLinkWanted()) return
+        stopControlClient()
+        stopSelf()
+        Log.i(TAG, "standalone normal phone: reminder done, service stopped")
+    }
+
     private val consoleLinkCheck = Runnable { closeConsoleLinkIfUnused() }
 
     private fun scheduleConsoleLinkCheck(delayMs: Long = 0L) {
@@ -269,6 +317,8 @@ class CallAudioService : Service() {
         callStateWatchdogJob?.cancel()
         callStateWatchdogJob = null
         unregisterPhoneCallbacks()
+        // A reminder text is still on its way: [closeRemindLink] ends the service after it.
+        if (remindUntil > 0L) return
         stopControlClient()
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
@@ -329,6 +379,8 @@ class CallAudioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        // A normal phone sending a reminder text: a plain start does not end that early.
+        if (remindUntil > 0L && isPlainStart(action) && isStandaloneQuietNormal()) return START_NOT_STICKY
         if (BuildConfig.STANDALONE && action != ACTION_STOP && !Prefs.isAiCallEnabled(this)) {
             // The phone may have become an AI phone behind the app's back (the module's
             // script run by hand): follow it before a normal phone stops here (quick reads only).
@@ -471,6 +523,13 @@ class CallAudioService : Service() {
             ACTION_CONSOLE_VISIBLE -> {
                 if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) openConsoleLink() else armWatcher()
             }
+            ACTION_REMIND -> {
+                if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) {
+                    openRemindLink(intent.getLongExtra(EXTRA_REMIND_AT, 0L))
+                    return START_NOT_STICKY
+                }
+                armWatcher()
+            }
             else -> armWatcher()
         }
         return START_STICKY
@@ -517,7 +576,8 @@ class CallAudioService : Service() {
             !anyCallBusy &&
             !callActive &&
             !answerScheduled &&
-            !ownerHandlingCallFlag
+            !ownerHandlingCallFlag &&
+            remindUntil == 0L
 
     private fun armWatcher() {
         enterForeground()
@@ -2236,6 +2296,7 @@ class CallAudioService : Service() {
                 hello.put("phone_mode", Prefs.phoneMode(this))
                 hello.put("in_call", busy)
                 hello.put("audio_fit", UplinkTuneStore.fit(this).id)
+                putCalendar(hello)
                 // The agent sends console_url and agent_version again after this hello.
                 Prefs.setConsoleUrl(this, null)
                 Prefs.setAgentVersion(this, null)
@@ -2248,6 +2309,8 @@ class CallAudioService : Service() {
                 flushPendingControl()
                 // Text message results the agent may have missed while disconnected.
                 smsSender?.replay()
+                PhoneCalendar.replay { msg -> controlClient?.sendJson(msg) }
+                refreshCalendarSoon()
             },
             linkKey = { Prefs.linkKey(this) },
         )
@@ -2397,7 +2460,16 @@ class CallAudioService : Service() {
             "set_mode" -> handleSetMode(obj)
             "uplink_fit" -> handleUplinkFit(obj)
             "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
-            "send_sms" -> smsSender?.handle(obj)
+            "send_sms" -> {
+                if (remindUntil > 0L) mainHandler.post { if (remindUntil > 0L) keepRemindLink() }
+                smsSender?.handle(obj)
+            }
+            // Not queued when the connection is down: replay() covers what has to arrive.
+            "calendar_request" -> PhoneCalendar.handle(this, obj) { msg ->
+                controlClient?.sendJson(msg)
+                // The request may have found a permission or the calendar gone.
+                refreshCalendarSoon()
+            }
             "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
             "call_verdict" -> {
                 val id = obj.optString("call_id")
@@ -2621,12 +2693,37 @@ class CallAudioService : Service() {
             .put("mode", Prefs.phoneMode(this))
             .put("in_call", inCall)
         if (BuildConfig.STANDALONE) EmergencyPause.endsAt(this)?.let { status.put("emergency_pause_until", it) }
+        putCalendar(status)
         try {
             SimList.read(this)?.let { status.put("sims", it) }
         } catch (e: Exception) {
             Log.w(TAG, "status sims failed: ${e.message}")
         }
         controlClient?.sendJson(status)
+    }
+
+    /** `calendar`: what the phone's calendar allows; left out in the linked app. */
+    private fun putCalendar(message: org.json.JSONObject) {
+        PhoneCalendar.report(this)?.let { message.put("calendar", it) }
+    }
+
+    /** Never from a call: while one rings or is on, the look at the calendars waits. */
+    private val calendarRefresh = object : Runnable {
+        override fun run() {
+            if (isCallBusy()) {
+                mainHandler.postDelayed(this, CALENDAR_BUSY_WAIT_MS)
+                return
+            }
+            PhoneCalendar.refresh(this@CallAudioService) {
+                mainHandler.post { if (instance === this@CallAudioService) sendStatus() }
+            }
+        }
+    }
+
+    /** Any thread. */
+    private fun refreshCalendarSoon() {
+        mainHandler.removeCallbacks(calendarRefresh)
+        mainHandler.post(calendarRefresh)
     }
 
     /**
@@ -2663,6 +2760,11 @@ class CallAudioService : Service() {
         // on the call); the phone stays a normal phone and nothing is muted.
         val normalPhoneLink = BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this) && consoleLinkWanted()
         if (!Prefs.isAiCallEnabled(this) && !normalPhoneLink) {
+            // Connected for a reminder text only: the agent keeps its dial for later.
+            if (remindUntil > 0L) {
+                fail("busy")
+                return
+            }
             fail("ai_call_disabled")
             return
         }
@@ -3170,6 +3272,7 @@ class CallAudioService : Service() {
     }
 
     private fun postUplinkMissing() {
+        if (!NotifyPolicy.allOn(this)) return
         val nm = getSystemService(NotificationManager::class.java)
         val lc = Prefs.localized(this)
         val channelId = NotifyPolicy.legacyChannel(
@@ -3410,6 +3513,9 @@ class CallAudioService : Service() {
         stopLocalRingtone()
         mainHandler.removeCallbacks(emergencyPauseOver)
         mainHandler.removeCallbacks(consoleLinkCheck)
+        mainHandler.removeCallbacks(remindLinkEnd)
+        remindLock?.let { if (it.isHeld) it.release() }
+        mainHandler.removeCallbacks(calendarRefresh)
         if (instance === this) instance = null
         // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
         // and so does a call the owner has that is still up (the service may come back for it).
@@ -3694,7 +3800,7 @@ class CallAudioService : Service() {
             enabled -> standaloneString("sa_call_idle_text", "AI answers your calls first")
             else -> lc.getString(R.string.notification_text_normal)
         }
-        val persistentIdle = Prefs.isStandalonePersistentNotif(this)
+        val persistentIdle = Prefs.isStandalonePersistentNotif(this) && NotifyPolicy.allOn(this)
         // The call this notice is about: its buttons act on that call only.
         val noticeInstance = if (live) currentCallInstanceForTelephony() else NO_CALL_INSTANCE
         // The AI's call as the live preview sees it: newest line, verdict, "tell the AI".
@@ -4499,6 +4605,10 @@ class CallAudioService : Service() {
         const val ACTION_SWITCH_TO_NORMAL = "com.pixelcallai.streamer.SWITCH_TO_NORMAL"
         /** Standalone normal phone: the console came on screen ([onConsoleVisible]). */
         const val ACTION_CONSOLE_VISIBLE = "com.pixelcallai.streamer.CONSOLE_VISIBLE"
+        const val ACTION_REMIND = "com.pixelcallai.streamer.REMIND"
+        const val EXTRA_REMIND_AT = "remind_at_ms"
+        /** Kept this long after the reminder's time, and after each text asked for. */
+        private const val REMIND_LINGER_MS = 90_000L
         const val EXTRA_URGENT_ID = "urgent_id"
         /** The call a call-screen or notice button acts on (its instance); that call only. */
         const val EXTRA_BUTTON_CALL = "button_call_instance"
@@ -4532,6 +4642,7 @@ class CallAudioService : Service() {
         internal const val CONSOLE_LINK_LINGER_MS = 120_000L
         /** Console gone but the link still needed (AI call in progress): look again this often. */
         private const val CONSOLE_LINK_RECHECK_MS = 15_000L
+        private const val CALENDAR_BUSY_WAIT_MS = 30_000L
         /** The AI's call notice with the newest line: rebuilt at most this often. */
         private const val LIVE_NOTICE_GAP_MS = 1_000L
         /** The ring wait looks again this often whether the ring preview's time applies. */
@@ -4589,6 +4700,11 @@ class CallAudioService : Service() {
         internal fun answeredOutsideBageo(answerScheduled: Boolean, issuedFor: Long?, activeInstance: Long): Boolean =
             answerScheduled &&
                 (issuedFor == null || (issuedFor != NO_CALL_INSTANCE && activeInstance != NO_CALL_INSTANCE && activeInstance != issuedFor))
+
+        /** A calendar permission or the calendar to write into may have changed. */
+        fun onCalendarAccessChanged() {
+            instance?.refreshCalendarSoon()
+        }
 
         /**
          * The emergency call pause began or was ended early ([EmergencyPause]): the agent

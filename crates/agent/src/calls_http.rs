@@ -1309,6 +1309,45 @@ pub fn parse_decision_body(body: &[u8]) -> Result<Option<crate::appointments::Re
     }
 }
 
+/// The body of a change on the bookings page ([`parse_change_body`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChangeBody {
+    /// [`parse_decision_body`].
+    pub reply: Option<crate::appointments::Reply>,
+    /// Go on although the time is taken.
+    pub force: bool,
+    /// The new time (`move`).
+    pub start: String,
+    /// How to tell the caller (`notify`).
+    pub way: Option<crate::appointments::Reply>,
+}
+
+/// `{"reply"?, "force"?, "start"?, "way"?}`; empty is `{}`. Err: a field of
+/// another type or an unknown way (`bad_request`).
+pub fn parse_change_body(body: &[u8]) -> Result<ChangeBody, &'static str> {
+    let reply = parse_decision_body(body)?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ChangeBody::default());
+    }
+    let v: Value = serde_json::from_slice(body).map_err(|_| "bad_request")?;
+    let force = match &v["force"] {
+        Value::Null => false,
+        Value::Bool(force) => *force,
+        _ => return Err("bad_request"),
+    };
+    let start = match &v["start"] {
+        Value::Null => String::new(),
+        Value::String(start) => start.trim().to_string(),
+        _ => return Err("bad_request"),
+    };
+    let way = match &v["way"] {
+        Value::Null => None,
+        Value::String(way) => Some(crate::appointments::Reply::parse(way).ok_or("bad_request")?),
+        _ => return Err("bad_request"),
+    };
+    Ok(ChangeBody { reply, force, start, way })
+}
+
 /// CSV export of the filtered call list (same query params as `/api/list`).
 /// Ignores UI pagination: returns up to 2000 matching rows (newest first).
 async fn export_csv(
@@ -4070,13 +4109,15 @@ async fn tasks_list(
         return unauthorized();
     }
     let rt = state.settings_store.snapshot();
-    let tasks: Vec<Value> = state
-        .task_store
-        .list(200)
-        .await
-        .iter()
-        .map(|t| task_json(t, &rt))
-        .collect();
+    let mut tasks = Vec::new();
+    for t in state.task_store.list(200).await {
+        let mut v = task_json(&t, &rt);
+        // An appointment kept after its call was deleted: no page to open.
+        if t.appointment.is_some() && state.store.get(&t.call_id).await.is_none() {
+            v["call_gone"] = json!(true);
+        }
+        tasks.push(v);
+    }
     Json(json!({"ok": true, "tasks": tasks})).into_response()
 }
 
@@ -4098,12 +4139,12 @@ async fn tasks_confirm(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid task id");
     }
-    let reply = match parse_decision_body(&body) {
-        Ok(r) => r,
-        Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\"}"),
+    let change = match parse_change_body(&body) {
+        Ok(change) => change,
+        Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\", \"force\": true}"),
     };
     let rt = state.settings_store.snapshot();
-    if let Some(r) = appointment_decision(&state, &rt, &id, true, reply).await {
+    if let Some(r) = appointment_decision(&state, &rt, &id, true, change).await {
         return r;
     }
     match on_confirm(
@@ -4136,12 +4177,12 @@ async fn tasks_ignore(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid task id");
     }
-    let reply = match parse_decision_body(&body) {
-        Ok(r) => r,
+    let change = match parse_change_body(&body) {
+        Ok(change) => change,
         Err(code) => return api_error(StatusCode::BAD_REQUEST, code, "the body must be {} or {\"reply\": \"sms\" | \"call\" | \"none\"}"),
     };
     let rt = state.settings_store.snapshot();
-    if let Some(r) = appointment_decision(&state, &rt, &id, false, reply).await {
+    if let Some(r) = appointment_decision(&state, &rt, &id, false, change).await {
         return r;
     }
     match on_ignore(&state.task_store, &id).await {
@@ -4235,6 +4276,11 @@ async fn appointment_retry_sms(
             info!(task_id = id.as_str(), sms = sms.as_str(), "appointment sms retried");
             Json(json!({"ok": sms == "sent", "sms": sms, "message": line})).into_response()
         }
+        Ok(crate::appointments::RetrySms::Limited { sms, why }) => (
+            StatusCode::CONFLICT,
+            Json(json!({"ok": false, "sms": sms, "code": why.code(), "error": crate::appointments::refusal_text(why, None)})),
+        )
+            .into_response(),
         Ok(crate::appointments::RetrySms::NotAllowed { sms }) => (
             StatusCode::CONFLICT,
             Json(json!({
@@ -4250,39 +4296,237 @@ async fn appointment_retry_sms(
 }
 
 /// An appointment task (the AI took it on a call) is confirmed or declined by
-/// [`crate::appointments::decide_from_web`] (the caller told the way `reply`
+/// [`crate::appointments::decide_on_page`] (the caller told the way `reply`
 /// says, else the default; the Telegram card's buttons taken off); None for
-/// any other task.
+/// any other task. With the phone's calendar a decision may not go through
+/// ([`change_refused`]).
 async fn appointment_decision(
     state: &CallsState,
     rt: &crate::settings_store::RuntimeSettings,
     id: &str,
     confirm: bool,
-    reply: Option<crate::appointments::Reply>,
+    change: ChangeBody,
 ) -> Option<Response> {
+    use crate::appointments::{Decision, Refusal};
     let task = state.task_store.get(id).await?;
     task.appointment.as_ref()?;
     let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
-    Some(
-        match crate::appointments::decide_from_web(
-            &state.http,
-            rt,
-            &console,
-            &state.task_store,
-            &state.store,
-            Some(state.control.as_ref()),
-            id,
-            confirm,
-            reply,
-        )
-        .await
-        {
-            Ok((task, message)) => {
-                Json(json!({"ok": true, "task": task_json(&task, rt), "message": message})).into_response()
-            }
-            Err(e) => fulfill_err_response(e),
-        },
-    )
+    let owner = appointment_owner(state, rt, &console);
+    let done = crate::appointments::decide_on_page(&state.http, &owner, id, confirm, change.reply, Some(change.force)).await;
+    Some(match done {
+        Ok((task, message, Decision::Refused(why))) => change_refused(&owner, id, why, &message, Some(task_json(&task, rt))).await,
+        Ok((task, message, Decision::Already)) if rt.appointment_calendar => {
+            change_refused(&owner, id, Refusal::AlreadyDecided, &message, Some(task_json(&task, rt))).await
+        }
+        Ok((task, message, _)) => {
+            let booking = owner.booking(id).await;
+            Json(json!({"ok": true, "task": task_json(&task, rt), "message": message, "notice": notice_of(&booking), "booking": booking})).into_response()
+        }
+        Err(e) => fulfill_err_response(e),
+    })
+}
+
+fn appointment_owner<'a>(state: &'a CallsState, rt: &'a crate::settings_store::RuntimeSettings, console: &'a str) -> crate::appointments::Owner<'a> {
+    crate::appointments::Owner {
+        rt,
+        console,
+        store: &state.task_store,
+        calls: &state.store,
+        control: Some(state.control.as_ref()),
+    }
+}
+
+/// `{way, result}` of a booking's last word to its caller.
+fn notice_of(booking: &Value) -> Value {
+    match &booking["notice"] {
+        Value::Null => json!({ "way": "none", "result": "" }),
+        n => json!({ "way": n["way"], "result": n["result"] }),
+    }
+}
+
+/// A change that did not happen: `{ok: false, error: <code>}` with what to tell
+/// the owner and the booking as it is.
+async fn change_refused(owner: &crate::appointments::Owner<'_>, id: &str, why: crate::appointments::Refusal, message: &str, task: Option<Value>) -> Response {
+    use crate::appointments::Refusal;
+    let status = match why {
+        Refusal::NotFound => StatusCode::NOT_FOUND,
+        Refusal::BadRequest => StatusCode::BAD_REQUEST,
+        _ => StatusCode::CONFLICT,
+    };
+    let mut body = json!({"ok": false, "error": why.code(), "code": why.code(), "message": message, "booking": owner.booking(id).await});
+    if let Some(task) = task {
+        body["task"] = task;
+    }
+    (status, Json(body)).into_response()
+}
+
+/// The bookings page's list ([`crate::appointments::Owner::bookings`]).
+async fn bookings_list(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    let rt = state.settings_store.snapshot();
+    let mut list = appointment_owner(&state, &rt, "").bookings().await;
+    for b in list["bookings"].as_array_mut().into_iter().flatten() {
+        if state.store.get(b["call_id"].as_str().unwrap_or_default()).await.is_none() {
+            b["call_id"] = json!("");
+        }
+    }
+    Json(list).into_response()
+}
+
+/// The days off as the bookings page shows them; `pending`: appointments still
+/// to be cancelled for one.
+fn closures_json(state: &CallsState) -> Value {
+    let file = crate::closures::path(state.task_store.root());
+    let list: Vec<Value> = crate::closures::list(&file, chrono::Local::now().date_naive())
+        .iter()
+        .map(|c| json!({"id": c.id, "from": c.from, "to": c.to, "pending": c.cancel.len()}))
+        .collect();
+    json!({"ok": true, "closures": list})
+}
+
+async fn closures_list(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    Json(closures_json(&state)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct NewClosure {
+    from: String,
+    to: String,
+    /// Cancel what is booked on those days and tell the callers.
+    #[serde(default)]
+    cancel: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct EndClosure {
+    id: String,
+}
+
+/// `POST {from, to, cancel?}` adds days off; they refuse new bookings from
+/// then on, and the cancelling goes on by itself.
+async fn closures_add(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    // JSON only, like a cancellation.
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(new) = serde_json::from_slice::<NewClosure>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let now = chrono::Local::now().naive_local();
+    let cancel = if new.cancel {
+        crate::closures::affected(&state.task_store.list(0).await, &new.from, &new.to, now)
+    } else {
+        Vec::new()
+    };
+    let cancels = !cancel.is_empty();
+    let file = crate::closures::path(state.task_store.root());
+    match crate::closures::add(&file, &new.from, &new.to, cancel, now.date()) {
+        Ok(Ok(_)) => {}
+        Ok(Err(why)) => return api_error(StatusCode::BAD_REQUEST, why.code(), why.code()),
+        Err(e) => {
+            tracing::warn!("time off not saved: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
+        }
+    }
+    if cancels {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let rt = state.settings_store.snapshot();
+            let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
+            crate::closures::run(&appointment_owner(&state, &rt, &console), &state.http).await;
+        });
+    }
+    Json(closures_json(&state)).into_response()
+}
+
+/// `DELETE {id}` ends days off early; what was cancelled stays cancelled.
+async fn closures_end(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(end) = serde_json::from_slice::<EndClosure>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let file = crate::closures::path(state.task_store.root());
+    if let Err(e) = crate::closures::remove(&file, &end.id, chrono::Local::now().date_naive()) {
+        tracing::warn!("time off not saved: {e}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
+    }
+    Json(closures_json(&state)).into_response()
+}
+
+/// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify}`:
+/// `{ok: true, booking, notice}`, or [`change_refused`].
+async fn appointment_change(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Path((id, action)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::appointments::Refusal;
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    // JSON only, like a decision: other web pages cannot cancel a booking or
+    // text a caller from a browser on the network.
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if !task_id_safe(&id) {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "invalid task id");
+    }
+    let Ok(change) = parse_change_body(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let rt = state.settings_store.snapshot();
+    let console = crate::settings_store::effective_console_url(&rt.effective(&state.settings));
+    let owner = appointment_owner(&state, &rt, &console);
+    let done = match (action.as_str(), change.way) {
+        ("cancel", _) => owner.cancel(&id, "owner", change.reply).await,
+        ("restore", _) => owner.restore(&id, change.reply, change.force).await,
+        ("move", _) => owner.move_to(&id, &change.start, change.reply, change.force).await,
+        ("write-calendar", _) => owner.write_calendar(&id, change.force).await,
+        ("notify", Some(way)) => owner.notify(&id, way).await,
+        ("notify", None) => Ok(Err(Refusal::BadRequest)),
+        _ => return api_error(StatusCode::NOT_FOUND, "not_found", "not found"),
+    };
+    match done {
+        Ok(Ok(change)) => {
+            crate::appointments::follow_change(&state.http, &rt, &change);
+            let booking = owner.booking(&id).await;
+            // Writing it into the calendar tells nobody.
+            let notice = if action == "write-calendar" { notice_of(&Value::Null) } else { notice_of(&booking) };
+            Json(json!({"ok": true, "message": change.text, "notice": notice, "booking": booking})).into_response()
+        }
+        Ok(Err(why)) => {
+            let appt = state.task_store.get(&id).await.and_then(|t| t.appointment);
+            let message = crate::appointments::refusal_text(why, appt.as_ref());
+            change_refused(&owner, &id, why, &message, None).await
+        }
+        Err(e) => fulfill_err_response(e),
+    }
 }
 
 /// A record made since streamed recording: its tracks are FLAC, each sealed when
@@ -4917,8 +5161,12 @@ async fn quick_action_run(
         let p = crate::locale::words(lang);
         let name = q.name.as_deref().unwrap_or("").trim();
         let detail = match op {
-            "confirm_task" | "ignore_task" => {
-                let label = if op == "confirm_task" { &p.ap_confirm } else { &p.ap_decline };
+            "confirm_task" | "ignore_task" | "cancel_task" => {
+                let label = match op {
+                    "confirm_task" => &p.ap_confirm,
+                    "cancel_task" => &p.ap_cancel,
+                    _ => &p.ap_decline,
+                };
                 let about = match state.task_store.get(target).await {
                     Some(t) => t.summary.lines().next().unwrap_or("").chars().take(200).collect::<String>(),
                     None => String::new(),
@@ -5000,7 +5248,7 @@ async fn quick_action_run(
     let w = crate::control::words::for_lang(lang);
     let rt = state.settings_store.snapshot();
     match op {
-        "confirm_task" | "ignore_task" => {
+        "confirm_task" | "ignore_task" | "cancel_task" => {
             if !task_id_safe(target) {
                 return reply_out(false, &crate::control::words::fmt(w.not_found, &[target]), target);
             }
@@ -5008,29 +5256,23 @@ async fn quick_action_run(
             let p = crate::locale::words(lang);
             if let Some(task) = state.task_store.get(target).await {
                 if task.appointment.is_some() {
+                    use crate::appointments::Press;
                     let console =
                         crate::settings_store::effective_console_url(&rt.effective(&state.settings));
-                    return match crate::appointments::decide_from_web(
-                        &state.http,
-                        &rt,
-                        &console,
-                        &state.task_store,
-                        &state.store,
-                        Some(state.control.as_ref()),
-                        target,
-                        confirm,
-                        None,
-                    )
-                    .await
-                    {
-                        Ok((_, msg)) => reply_out(
-                            true,
-                            if confirm { &p.ap_confirm } else { &p.ap_decline },
-                            &msg,
-                        ),
+                    let owner = appointment_owner(&state, &rt, &console);
+                    let (press, label) = match op {
+                        "confirm_task" => (Press::Accept, &p.ap_confirm),
+                        "cancel_task" => (Press::Cancel, &p.ap_cancel),
+                        _ => (Press::Decline, &p.ap_decline),
+                    };
+                    return match crate::appointments::press_on_link(&state.http, &owner, target, press).await {
+                        Ok((done, msg)) => reply_out(done, label, &msg),
                         Err(e) => reply_out(false, &crate::control::words::fmt(w.failed, &[""]), &format!("{e:#}")),
                     };
                 }
+            }
+            if op == "cancel_task" {
+                return reply_out(false, &crate::control::words::fmt(w.not_found, &[target]), target);
             }
             let res = if confirm {
                 on_confirm(
@@ -5895,6 +6137,15 @@ pub(crate) mod tests {
         assert_eq!(parse_decision_body(br#"{"reply": "call"}"#), Ok(Some(Reply::Call)));
         assert_eq!(parse_decision_body(br#"{"reply": " SMS "}"#), Ok(Some(Reply::Sms)));
         assert_eq!(parse_decision_body(br#"{"reply": "none"}"#), Ok(Some(Reply::None)));
+        // The bookings page's changes: the same, and what else each takes.
+        assert_eq!(parse_change_body(b" "), Ok(ChangeBody::default()));
+        assert_eq!(
+            parse_change_body(br#"{"reply": "sms", "force": true, "start": " 2030-01-08T10:00 ", "way": "call"}"#),
+            Ok(ChangeBody { reply: Some(Reply::Sms), force: true, start: "2030-01-08T10:00".into(), way: Some(Reply::Call) })
+        );
+        for bad in [&br#"{"force": "yes"}"#[..], br#"{"start": 5}"#, br#"{"way": "fax"}"#, br#"{"reply": "fax"}"#, b"[]", b"x"] {
+            assert_eq!(parse_change_body(bad), Err("bad_request"), "{:?}", String::from_utf8_lossy(bad));
+        }
         for bad in [&br#"{"reply": "fax"}"#[..], br#"{"reply": 1}"#, b"[]", b"reply=call"] {
             assert_eq!(parse_decision_body(bad), Err("bad_request"), "{:?}", String::from_utf8_lossy(bad));
         }
@@ -6914,6 +7165,7 @@ pub(crate) mod tests {
         assert_eq!((sms_thread_keys(&v), v["total"].as_u64()), (vec!["+16505550142".to_string()], Some(1)));
     }
 
+    /// Tests that use this share one password: a sign-in with another ends the rest.
     fn sign_in_cookie_only(password: &str) -> HeaderMap {
         let mut headers = sms_json_headers(None);
         let key = crate::console_session::issue(password);
@@ -6933,7 +7185,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn sms_deletes_need_the_console_password_itself() {
-        let pw = "sms-del-pw-1";
+        let pw = "del-pw-1";
         let mut state = recent_state("sms-del-pw");
         let a = sms_serial("A");
         state.errands.sims.note_list(&a, &json!([{"sub_id": 1, "country": "tw"}]));
@@ -6986,7 +7238,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn call_deletes_need_the_console_password_itself() {
-        let pw = "call-del-pw-1";
+        let pw = "del-pw-1";
         let root = std::env::temp_dir().join(format!("bageo-calldel-pw-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         let state = quick_state(&root);
@@ -7030,6 +7282,37 @@ pub(crate) mod tests {
         let r6 = finished("0900000666").await;
         let r = call_delete(State(state.clone()), sms_headers(None), q(), Extensions::new(), Path(r6.id.clone())).await;
         assert_eq!(r.status(), StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_appointment_outlives_its_call_and_points_at_none() {
+        let root = std::env::temp_dir().join(format!("bageo-calldel-appt-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let mut c = state.store.start("pixel-test-1", "0900000111", 16000, "active").await.unwrap();
+        c.write_uplink(&vec![11u8; 3200]);
+        let call = state.store.finalize(c, "ended").await;
+        let mut task = crate::tasks::draft_from_voicemail(&call.id, "pixel-test-1", "0900000111", "", crate::tasks::ReplyMethod::None, None, false);
+        task.intent = crate::tasks::TaskIntent::Appointment;
+        task.appointment = Some(crate::appointments::Appointment {
+            start: crate::appointments::calendar_calls::on(2, 10),
+            status: crate::appointments::PENDING.into(),
+            ..Default::default()
+        });
+        let id = state.task_store.create(task).await.unwrap().id;
+        let q = || Query(TokenQuery { token: None });
+        let shown = |state: CallsState| async move {
+            let tasks = recent_json(tasks_list(State(state.clone()), sms_headers(None), Query(TokenQuery { token: None })).await).await;
+            let bookings = recent_json(bookings_list(State(state), sms_headers(None), Query(TokenQuery { token: None })).await).await;
+            (tasks["tasks"][0]["call_gone"].clone(), bookings["bookings"][0]["call_id"].clone())
+        };
+        assert_eq!(shown(state.clone()).await, (Value::Null, json!(call.id)));
+
+        let r = call_delete(State(state.clone()), sms_headers(None), q(), Extensions::new(), Path(call.id.clone())).await;
+        assert_eq!(recent_json(r).await["tasks_deleted"], 0);
+        assert!(state.task_store.get(&id).await.is_some());
+        assert_eq!(shown(state.clone()).await, (json!(true), json!("")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -7278,7 +7561,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_channel_test_to_a_new_address_needs_the_password_itself() {
-        let pw = "notify-test-pw-1";
+        let pw = "del-pw-1";
         let mut state = recent_state("notify-test-pw");
         state.settings.calls_ui_token = pw.into();
         let (own, mut at_own) = take_one_request().await;
@@ -7785,6 +8068,131 @@ pub(crate) mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://127.0.0.1:{port}")
+    }
+
+    #[tokio::test]
+    async fn closures_are_added_listed_and_ended_over_http() {
+        let root = std::env::temp_dir().join(format!("bageo-closures-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = quick_state(&root);
+        state.settings.calls_ui_token = "closures-pw".into();
+        let base = spawn_router(state.clone()).await;
+        let url = format!("{base}/api/booking/closures");
+        let client = reqwest::Client::new();
+        let day = |n: i64| (chrono::Local::now().date_naive() + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+        assert_eq!(client.get(&url).send().await.unwrap().status().as_u16(), 401);
+        for method in [reqwest::Method::POST, reqwest::Method::DELETE] {
+            assert_eq!(client.request(method.clone(), &url).json(&json!({})).send().await.unwrap().status().as_u16(), 401);
+            assert_eq!(client.request(method, &url).bearer_auth("closures-pw").send().await.unwrap().status().as_u16(), 400);
+        }
+        for bad in [json!({"from": day(-1), "to": day(1)}), json!({"from": day(2), "to": day(1)}), json!({"from": day(1), "to": day(401)}), json!({"from": day(1)})] {
+            let r = client.post(&url).bearer_auth("closures-pw").json(&bad).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 400, "{bad}");
+        }
+        let added: Value = client.post(&url).bearer_auth("closures-pw").json(&json!({"from": day(1), "to": day(3), "cancel": true})).send().await.unwrap().json().await.unwrap();
+        let c = &added["closures"][0];
+        assert_eq!((&c["from"], &c["to"], &c["pending"]), (&json!(day(1)), &json!(day(3)), &json!(0)), "{added}");
+        let ended: Value = client.delete(&url).bearer_auth("closures-pw").json(&json!({"id": c["id"]})).send().await.unwrap().json().await.unwrap();
+        assert_eq!(ended, json!({"ok": true, "closures": []}));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The bookings page over HTTP, against a phone with a calendar: the
+    /// answers' shape, the console password and JSON on every change.
+    #[tokio::test]
+    async fn bookings_are_listed_and_changed_over_http() {
+        use crate::appointments::{calendar_calls as cal, Appointment, PENDING};
+        let w = cal::world("rw").await;
+        let root = std::env::temp_dir().join(format!("bageo-bookings-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = quick_state(&root);
+        state.control = Arc::new(w.reg.clone());
+        state.settings.calls_ui_token = "bookings-pw".into();
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "appointment_mode": "confirm", "appointment_calendar": true, "appointment_accept": "hold", "appointment_sms": false,
+                // The number has no country code: read by this, not by what other tests noted.
+                "home_country": "tw",
+                "appointment_hours": [{"days": "1234567", "from": "09:00", "to": "15:00"}],
+            }))
+            .unwrap();
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let post = |path: String, body: Value| {
+            let (client, base) = (client.clone(), base.clone());
+            async move {
+                let r = client.post(format!("{base}{path}")).bearer_auth("bookings-pw").json(&body).send().await.unwrap();
+                (r.status().as_u16(), r.json::<Value>().await.unwrap())
+            }
+        };
+        let appt = Appointment { start: cal::on(2, 10), end: cal::on(2, 11), title: "Haircut".into(), caller_name: "Alex".into(), status: PENDING.into(), tag: "tag-http".into(), hold_until: cal::on(1, 10), ..Default::default() };
+        let mut task = crate::tasks::draft_from_voicemail("call-http", cal::PHONE, "0912000001", "", crate::tasks::ReplyMethod::None, None, false);
+        task.intent = crate::tasks::TaskIntent::Appointment;
+        task.appointment = Some(appt);
+        let id = state.task_store.create(task).await.unwrap().id;
+
+        // Signed in, and JSON.
+        assert_eq!(client.get(format!("{base}/api/bookings")).send().await.unwrap().status().as_u16(), 401);
+        for action in ["cancel", "restore", "move", "write-calendar", "notify"] {
+            let url = format!("{base}/api/appointments/{id}/{action}");
+            assert_eq!(client.post(&url).json(&json!({})).send().await.unwrap().status().as_u16(), 401, "{action}");
+            assert_eq!(client.post(&url).bearer_auth("bookings-pw").send().await.unwrap().status().as_u16(), 400, "{action}");
+            let (status, v) = post(format!("/api/appointments/{id}/{action}"), json!({"reply": "fax"})).await;
+            assert_eq!((status, &v["ok"], v["code"].as_str()), (400, &json!(false), Some("bad_request")), "{action}");
+            let (status, v) = post(format!("/api/appointments/no-such/{action}"), json!({"start": cal::on(3, 10), "way": "sms"})).await;
+            assert_eq!((status, v["error"].as_str()), (404, Some("not_found")), "{action}");
+        }
+        assert_eq!(post(format!("/api/appointments/{id}/burn"), json!({})).await.0, 404);
+
+        let list: Value = client.get(format!("{base}/api/bookings")).bearer_auth("bookings-pw").send().await.unwrap().json().await.unwrap();
+        assert_eq!((&list["ok"], &list["calendar"], list["next_free"].as_array().unwrap().len()), (&json!(true), &json!("ok"), 3), "{list}");
+        let b = &list["bookings"][0];
+        for key in [
+            "id", "start", "end", "title", "name", "number", "state", "call_id", "reply", "reply_default", "hold_until", "replaces_start", "in_calendar", "event_id",
+            "owner_changed", "time_unconfirmed", "unheard", "caller_notes", "notice", "cancelled_by", "can",
+        ] {
+            assert!(b.get(key).is_some(), "{key}: {b}");
+        }
+        assert_eq!((b["id"].as_str(), b["name"].as_str(), b["state"].as_str(), &b["notice"]), (Some(id.as_str()), Some("Alex"), Some("pending"), &Value::Null));
+        assert_eq!(b["reply"], json!({"sms": false, "call": true}));
+
+        // Taken: nothing changes until it is sent with `force`.
+        w.cal.lock().unwrap().busy.push((cal::on(2, 10), cal::on(2, 11)));
+        for _ in 0..2 {
+            let (status, v) = post(format!("/api/tasks/{id}/confirm"), json!({"reply": "none"})).await;
+            assert_eq!((status, &v["ok"], v["error"].as_str(), v["booking"]["state"].as_str()), (409, &json!(false), Some("conflict"), Some("conflict")), "{v}");
+        }
+        let (status, v) = post(format!("/api/tasks/{id}/confirm"), json!({"reply": "none", "force": true})).await;
+        assert_eq!((status, &v["ok"], v["booking"]["state"].as_str(), &v["notice"]), (200, &json!(true), Some("confirmed"), &json!({"way": "none", "result": ""})), "{v}");
+        assert!(v["task"]["appointment"].is_object() && v["message"].is_string(), "what the console has read so far");
+        assert_eq!(post(format!("/api/tasks/{id}/confirm"), json!({})).await.1["error"], "already_decided");
+
+        let (_, v) = post(format!("/api/appointments/{id}/move"), json!({"start": cal::on(2, 12), "reply": "none"})).await;
+        assert_eq!((&v["ok"], &v["booking"]["start"]), (&json!(true), &json!(cal::on(2, 12))), "{v}");
+        let (_, v) = post(format!("/api/appointments/{id}/cancel"), json!({"reply": "none"})).await;
+        assert_eq!((&v["ok"], v["booking"]["state"].as_str(), v["booking"]["cancelled_by"].as_str()), (&json!(true), Some("cancelled"), Some("owner")), "{v}");
+        assert!(w.cal.lock().unwrap().events.is_empty());
+        let (status, v) = post(format!("/api/appointments/{id}/cancel"), json!({})).await;
+        assert_eq!((status, v["error"].as_str()), (409, Some("already_decided")));
+        let (_, v) = post(format!("/api/appointments/{id}/restore"), json!({"reply": "none"})).await;
+        assert_eq!((&v["ok"], v["booking"]["state"].as_str()), (&json!(true), Some("confirmed")), "{v}");
+        assert_eq!(post(format!("/api/appointments/{id}/write-calendar"), json!({})).await.1["error"], "already_decided");
+        // No phone to dial: said so on the booking, not as a failure of the change.
+        let (_, v) = post(format!("/api/appointments/{id}/notify"), json!({"way": "sms"})).await;
+        assert_eq!(v["error"], "bad_request", "texts are off: {v}");
+
+        // The one-tap links: the second of two presses finds it done.
+        let raw = Some(format!("op=cancel_task&target={id}&exp=1&sig=x"));
+        let press = |method| quick_action_run(state.clone(), method, HeaderMap::new(), raw.clone(), quick_query("cancel_task", &id), crate::calendar::QuickLink::Valid, None);
+        let page = body_text(press(axum::http::Method::GET).await).await;
+        assert!(page.contains("<form") && page.contains(&*crate::locale::notify_words().ap_cancel), "{page}");
+        assert_eq!(press(axum::http::Method::POST).await.status(), StatusCode::OK);
+        assert!(w.cal.lock().unwrap().events.is_empty());
+        let again = press(axum::http::Method::POST).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        assert!(body_text(again).await.contains(&*crate::locale::notify_words().ap_already));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -9016,6 +9424,9 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/tasks/{id}/ignore", post(tasks_ignore))
         .route("/api/tasks/{id}/event.ics", get(task_event_ics))
         .route("/api/appointments/{id}/retry-sms", post(appointment_retry_sms))
+        .route("/api/appointments/{id}/{action}", post(appointment_change))
+        .route("/api/bookings", get(bookings_list))
+        .route("/api/booking/closures", get(closures_list).post(closures_add).delete(closures_end))
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
         .merge(crate::backup::router())

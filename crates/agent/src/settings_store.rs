@@ -273,6 +273,13 @@ pub struct RuntimeSettings {
     /// it is an AI talking for the owner, and a stalled caller is kept talking.
     #[serde(default = "default_persona_stay_owner")]
     pub persona_stay_owner: bool,
+    /// Answer the phone as a shop does ([`RuntimeSettings::shop`]). Off unless
+    /// the owner turns it on.
+    #[serde(default)]
+    pub shop_mode: bool,
+    /// The shop's name for [`Self::shop_mode`]; may be empty.
+    #[serde(default)]
+    pub shop_name: String,
     /// Facts the AI may answer from (opening hours, address, what to tell
     /// couriers…). Anything not written here it must not make up. Sections
     /// after a `[Contacts only]` / `【僅限聯絡人】` heading are withheld from
@@ -413,6 +420,55 @@ pub struct RuntimeSettings {
     /// `sms` or `call`. Also what the AI promises on the call.
     #[serde(default = "default_auto")]
     pub appointment_reply: String,
+    /// Look in the phone's calendar for appointments ([`crate::booking`]).
+    #[serde(default)]
+    pub appointment_calendar: bool,
+    /// The phone app shows bookings (its tab and settings row). Turning it
+    /// off there also sets `appointment_mode` to `off`.
+    #[serde(default = "default_true")]
+    pub appointment_ui: bool,
+    /// What a free time gets: `hold` (default, the owner accepts), `direct` or
+    /// `direct_contacts`.
+    #[serde(default = "default_appointment_accept")]
+    pub appointment_accept: String,
+    /// What to ask a caller who books, on top of the time: `name`, `phone`,
+    /// `people`, `purpose`, `note`. Empty (default) = nothing.
+    #[serde(default)]
+    pub appointment_ask: Vec<String>,
+    /// The owner's own items to ask (at most 3, 20 characters each).
+    #[serde(default)]
+    pub appointment_ask_custom: Vec<String>,
+    /// Days and hours that can be booked.
+    #[serde(default = "crate::booking::default_hours")]
+    pub appointment_hours: Vec<crate::booking::Hours>,
+    /// Length of a booking, minutes (5–480).
+    #[serde(default = "default_appointment_minutes")]
+    pub appointment_minutes: u32,
+    /// Kept free between bookings, minutes (0–120).
+    #[serde(default)]
+    pub appointment_buffer_minutes: u32,
+    /// Earliest notice, minutes (0–10080); 0 = not set
+    /// ([`crate::booking::DEFAULT_NOTICE_MINUTES`]).
+    #[serde(default)]
+    pub appointment_min_notice_minutes: u32,
+    /// How long an unanswered time stays held, minutes (30–10080).
+    #[serde(default = "default_appointment_hold_minutes")]
+    pub appointment_hold_minutes: u32,
+    /// Remind the owner this long before a booking, minutes (0–10080); 0 = off.
+    #[serde(default)]
+    pub appointment_event_reminder_minutes: u32,
+    /// How many days ahead can be booked (1–180).
+    #[serde(default = "default_appointment_horizon_days")]
+    pub appointment_horizon_days: u32,
+    /// Callers may cancel or move their booking by calling again.
+    #[serde(default)]
+    pub appointment_caller_changes: bool,
+    /// Text the caller a reminder.
+    #[serde(default)]
+    pub appointment_remind_sms: bool,
+    /// How long before the booking that text goes, minutes (60–10080).
+    #[serde(default = "default_appointment_remind_minutes")]
+    pub appointment_remind_minutes: u32,
     /// Who the AI is on the calls it makes for the owner ([`crate::errands`]):
     /// `assistant` (the owner's assistant; default) or `owner` (the owner
     /// in person). Each errand may pick its own.
@@ -794,6 +850,26 @@ fn default_appointment_mode() -> String {
     "off".to_string()
 }
 
+fn default_appointment_accept() -> String {
+    "hold".to_string()
+}
+
+fn default_appointment_minutes() -> u32 {
+    60
+}
+
+fn default_appointment_hold_minutes() -> u32 {
+    2880
+}
+
+fn default_appointment_horizon_days() -> u32 {
+    30
+}
+
+fn default_appointment_remind_minutes() -> u32 {
+    1440
+}
+
 fn default_errand_identity() -> String {
     "assistant".to_string()
 }
@@ -978,6 +1054,77 @@ fn sanitize_reject_mode(s: &str) -> String {
 /// `off` / `confirm` (an old `auto` is `confirm`); anything else is off.
 fn sanitize_appointment_mode(s: &str) -> String {
     crate::appointments::Mode::parse(s).as_str().to_string()
+}
+
+/// `appointment_ask` as stored: the known ones, each once, in a fixed order.
+fn clean_appointment_ask(list: &[String]) -> Vec<String> {
+    ["name", "phone", "people", "purpose", "note"]
+        .into_iter()
+        .filter(|k| list.iter().any(|w| w.trim().eq_ignore_ascii_case(k)))
+        .map(String::from)
+        .collect()
+}
+
+/// Characters that show nothing but can hide or reorder text.
+fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// `appointment_ask`_custom as stored: one line each, no unseen characters,
+/// at most 20 characters, no repeats, the first 3.
+fn clean_appointment_ask_custom(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in list {
+        let seen: String = s.chars().filter(|c| !is_unseen(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let words = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let s = words.chars().take(20).collect::<String>().trim_end().to_string();
+        if s.is_empty() || out.iter().any(|o| o.to_lowercase() == s.to_lowercase()) {
+            continue;
+        }
+        out.push(s);
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// `direct` / `direct_contacts`; anything else is `hold`.
+fn sanitize_appointment_accept(s: &str) -> String {
+    match s.trim().to_ascii_lowercase().as_str() {
+        v @ ("direct" | "direct_contacts") => v.to_string(),
+        _ => default_appointment_accept(),
+    }
+}
+
+/// The appointment lengths of time, each within what it may be.
+fn clamp_appointment_minutes(v: u32) -> u32 {
+    v.clamp(5, 480)
+}
+
+fn clamp_appointment_buffer(v: u32) -> u32 {
+    v.min(120)
+}
+
+/// `appointment_min_notice_minutes` and `appointment_event_reminder_minutes`.
+fn clamp_appointment_lead(v: u32) -> u32 {
+    v.min(10080)
+}
+
+fn clamp_appointment_hold(v: u32) -> u32 {
+    v.clamp(30, 10080)
+}
+
+fn clamp_appointment_horizon(v: u32) -> u32 {
+    v.clamp(1, 180)
+}
+
+fn clamp_appointment_remind(v: u32) -> u32 {
+    v.clamp(60, 10080)
+}
+
+fn read_appointment_hours<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<crate::booking::Hours>>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.as_ref().and_then(crate::booking::hours_from_value))
 }
 
 fn sanitize_language(s: &str) -> String {
@@ -1868,6 +2015,8 @@ impl RuntimeSettings {
             owner_aliases: clean_owner_aliases(&split_list(&env_or("OWNER_ALIASES", "")), &env_or("OWNER_NAME", "")),
             answer_style: sanitize_answer_style(&env_or("ANSWER_STYLE", "assistant")),
             persona_stay_owner: env_bool("PERSONA_STAY_OWNER", default_persona_stay_owner()),
+            shop_mode: env_bool("SHOP_MODE", false),
+            shop_name: env_or("SHOP_NAME", ""),
             knowledge_notes: env_or("KNOWLEDGE_NOTES", ""),
             contact_knowledge_notes: env_or("CONTACT_KNOWLEDGE_NOTES", ""),
             knowledge_contacts_only: env_bool("KNOWLEDGE_CONTACTS_ONLY", false),
@@ -1899,6 +2048,21 @@ impl RuntimeSettings {
             appointment_mode: sanitize_appointment_mode(&env_or("APPOINTMENT_MODE", "off")),
             appointment_sms: env_bool("APPOINTMENT_SMS", false),
             appointment_reply: crate::appointments::sanitize_reply_setting(&env_or("APPOINTMENT_REPLY", "auto")),
+            appointment_calendar: false,
+            appointment_ui: true,
+            appointment_accept: default_appointment_accept(),
+            appointment_ask: Vec::new(),
+            appointment_ask_custom: Vec::new(),
+            appointment_hours: crate::booking::default_hours(),
+            appointment_minutes: default_appointment_minutes(),
+            appointment_buffer_minutes: 0,
+            appointment_min_notice_minutes: 0,
+            appointment_hold_minutes: default_appointment_hold_minutes(),
+            appointment_event_reminder_minutes: 0,
+            appointment_horizon_days: default_appointment_horizon_days(),
+            appointment_caller_changes: false,
+            appointment_remind_sms: false,
+            appointment_remind_minutes: default_appointment_remind_minutes(),
             errand_identity: sanitize_errand_identity(&env_or("ERRAND_IDENTITY", "assistant")),
             errand_booking_name: sanitize_errand_booking_name(&env_or("ERRAND_BOOKING_NAME", "")),
             errand_callback_number: sanitize_errand_callback_number(&env_or("ERRAND_CALLBACK_NUMBER", "")),
@@ -2040,9 +2204,10 @@ impl RuntimeSettings {
     /// answering prompt does not read it) with `persona_stay_owner` off. The AI
     /// assistant, a turned-off `gemini_persona_mode` outside Traditional
     /// Chinese included, never reads the setting; the console shows the switch
-    /// exactly when this can be true or AI errands default to the owner.
+    /// exactly when this can be true or AI errands default to the owner. A shop's
+    /// customer who asks in earnest is told in any case (`shop_mode`).
     pub fn owner_admits_ai(&self) -> bool {
-        !self.is_assistant_style() && !self.persona_stay_owner
+        !self.is_assistant_style() && (self.shop_mode || !self.persona_stay_owner)
     }
 
     /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
@@ -2131,7 +2296,22 @@ impl RuntimeSettings {
             name_fixes: crate::locale::parse_name_fixes(&self.name_corrections),
             home_country: Some(self.home_country.clone()).filter(|c| !c.is_empty()),
             talk_style: self.uses_builtin_prompt().then_some(self.talk_style_level.clamp(1, 5)),
+            shop: self.shop(),
         }
+    }
+
+    /// Shop mode in effect: the shop's name as it goes into a prompt (empty:
+    /// none given). None while it is off, or with the owner's own prompt,
+    /// which says how to talk itself.
+    pub fn shop(&self) -> Option<String> {
+        (self.shop_mode && self.uses_builtin_prompt()).then(|| crate::prompts::shop_label(&self.shop_name))
+    }
+
+    /// Whether a call is defended against sales / scam. Not while shop mode is in
+    /// effect ([`Self::shop`]); a number on the owner's Stall list still is. The
+    /// saved settings are never changed, so they come back with shop mode off.
+    pub fn scam_defence(&self, stall_listed: bool) -> bool {
+        stall_listed || self.shop().is_none()
     }
 
     /// What else than a SIM's own row makes a call speak Cantonese: the voice
@@ -2165,7 +2345,8 @@ impl RuntimeSettings {
     /// A call's prompt in `lang` (None: the setting `language`). A call in a SIM's
     /// own language (setting `sim_languages`, [`crate::gemini_live::CallLangPlan::prompt_lang`])
     /// gets its prompt, its rules and the identity guard in that language.
-    fn call_prompt(&self, stall: crate::gemini_live::StallPrompt, lang: Option<crate::locale::Lang>) -> String {
+    /// `calendar`: the call looks at the phone's calendar.
+    fn call_prompt(&self, stall: crate::gemini_live::StallPrompt, lang: Option<crate::locale::Lang>, calendar: bool) -> String {
         let lang = lang.unwrap_or_else(|| self.lang());
         let (pub_kb, _) = crate::prompts::split_knowledge(&self.knowledge_notes);
         let kb = if self.knowledge_contacts_only { "" } else { pub_kb.as_str() };
@@ -2179,10 +2360,11 @@ impl RuntimeSettings {
             about.work.clear();
             about.extra.clear();
         }
-        crate::prompts::build(&crate::prompts::Ctx {
+        let ctx = crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
-            owner_admits_ai: self.owner_admits_ai(),
+            // Kept talking as a sales / scam call, nobody is a shop's customer.
+            owner_admits_ai: self.owner_admits_ai() && (stall != crate::gemini_live::StallPrompt::Full || !self.persona_stay_owner),
             owner: &self.owner_name,
             aliases: &self.owner_aliases,
             custom: self.active_custom_prompt(),
@@ -2192,7 +2374,15 @@ impl RuntimeSettings {
             about: Some(&about),
             carrier_note: lang == crate::locale::Lang::ZhTw,
             auto_language: self.reply_in_caller_language,
-        })
+        };
+        let prompt = crate::prompts::build_with(&ctx, calendar);
+        match self.shop() {
+            // A call judged sales / scam is not answered as a shop's customer.
+            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), &self.owner_name, &shop),
+            // Nor as somebody the owner knows; the owner's own prompt says itself how to talk.
+            None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, &self.owner_name),
+            _ => prompt,
+        }
     }
 
     /// Extra background context appended only when the caller matches a saved
@@ -2284,7 +2474,7 @@ impl RuntimeSettings {
 
     /// [`Self::persona_stall_system_prompt`] in `lang` (None: the setting's).
     pub fn persona_stall_system_prompt_in(&self, lang: Option<crate::locale::Lang>) -> String {
-        self.call_prompt(crate::gemini_live::StallPrompt::Full, lang)
+        self.call_prompt(crate::gemini_live::StallPrompt::Full, lang, false)
     }
 
     /// Persona-mode normal-call cap in seconds (setting clamped to 3–30 minutes).
@@ -2319,15 +2509,22 @@ impl RuntimeSettings {
     /// [`Self::gemini_system_prompt_for_call`]; persona mode builds it in `lang`
     /// (None: the setting's).
     pub fn gemini_system_prompt_for_call_in(&self, lang: Option<crate::locale::Lang>) -> String {
+        self.gemini_system_prompt_for_call_with(lang, false)
+    }
+
+    /// [`Self::gemini_system_prompt_for_call_in`]; `calendar`: the call looks at the
+    /// phone's calendar ([`crate::appointments::calendar_accept`]).
+    pub fn gemini_system_prompt_for_call_with(&self, lang: Option<crate::locale::Lang>, calendar: bool) -> String {
         if self.persona_flow_active() {
             use crate::gemini_live::StallPrompt;
             return self.call_prompt(
-                if self.persona_stall_spam {
+                if self.persona_stall_spam && self.scam_defence(false) {
                     StallPrompt::ListenFirst
                 } else {
                     StallPrompt::Off
                 },
                 lang,
+                calendar,
             );
         }
         let base = if self.gemini_system_prompt.trim().is_empty() {
@@ -2425,6 +2622,7 @@ impl RuntimeSettings {
             notify_language,
             sim_languages,
             owner_name,
+            shop_name,
             owner_aliases,
             answer_style,
             knowledge_notes,
@@ -2452,6 +2650,10 @@ impl RuntimeSettings {
             appointment_mode,
             calendar_app,
             appointment_reply,
+            appointment_accept,
+            appointment_ask,
+            appointment_ask_custom,
+            appointment_hours,
             errand_identity,
             errand_booking_name,
             errand_callback_number,
@@ -2552,9 +2754,20 @@ impl RuntimeSettings {
             ambience_level,
             reply_in_caller_language,
             persona_stay_owner,
+            shop_mode,
             knowledge_contacts_only,
             calendar_suggest,
             appointment_sms,
+            appointment_calendar,
+            appointment_minutes,
+            appointment_buffer_minutes,
+            appointment_min_notice_minutes,
+            appointment_hold_minutes,
+            appointment_event_reminder_minutes,
+            appointment_horizon_days,
+            appointment_caller_changes,
+            appointment_remind_sms,
+            appointment_remind_minutes,
             ui_password_prompted,
             talk_style_level,
             update_check,
@@ -2594,6 +2807,17 @@ impl RuntimeSettings {
         self.appointment_mode = sanitize_appointment_mode(&self.appointment_mode);
         self.calendar_app = crate::calendar::sanitize_app(&self.calendar_app);
         self.appointment_reply = crate::appointments::sanitize_reply_setting(&self.appointment_reply);
+        self.appointment_accept = sanitize_appointment_accept(&self.appointment_accept);
+        self.appointment_ask = clean_appointment_ask(&self.appointment_ask);
+        self.appointment_ask_custom = clean_appointment_ask_custom(&self.appointment_ask_custom);
+        self.appointment_hours = crate::booking::sanitize_hours(&self.appointment_hours);
+        self.appointment_minutes = clamp_appointment_minutes(self.appointment_minutes);
+        self.appointment_buffer_minutes = clamp_appointment_buffer(self.appointment_buffer_minutes);
+        self.appointment_min_notice_minutes = clamp_appointment_lead(self.appointment_min_notice_minutes);
+        self.appointment_hold_minutes = clamp_appointment_hold(self.appointment_hold_minutes);
+        self.appointment_event_reminder_minutes = clamp_appointment_lead(self.appointment_event_reminder_minutes);
+        self.appointment_horizon_days = clamp_appointment_horizon(self.appointment_horizon_days);
+        self.appointment_remind_minutes = clamp_appointment_remind(self.appointment_remind_minutes);
         self.knowledge_notes = crate::prompts::sanitize_knowledge(&self.knowledge_notes);
         self.contact_knowledge_notes = crate::prompts::sanitize_knowledge(&self.contact_knowledge_notes);
         self.owner_aliases = clean_owner_aliases(&self.owner_aliases, &self.owner_name);
@@ -2621,6 +2845,9 @@ impl RuntimeSettings {
         let held = crate::backup::parse_items(&backup_items_of(ov)).unwrap_or_else(|| crate::backup::DEFAULT_ITEMS.to_vec());
         self.backup_items = held.iter().map(|s| s.to_string()).collect();
         self.backup_include_calls = held.contains(&"calls");
+        if let Some(v) = ov.appointment_ui {
+            self.appointment_ui = v;
+        }
         if let Some(v) = ov.sms_receive {
             self.sms_receive = v;
         }
@@ -3038,6 +3265,10 @@ struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     persona_stay_owner: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    shop_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shop_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     knowledge_notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     contact_knowledge_notes: Option<String>,
@@ -3099,6 +3330,39 @@ struct Overrides {
     appointment_sms: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_reply: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_calendar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ui: Option<bool>,
+    /// `appointment_mode` as it was when `appointment_ui` was switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_mode_hidden: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_accept: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ask: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_ask_custom: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_appointment_hours")]
+    appointment_hours: Option<Vec<crate::booking::Hours>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_buffer_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_min_notice_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_hold_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_event_reminder_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_horizon_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_caller_changes: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_remind_sms: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_remind_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     errand_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3897,6 +4161,14 @@ fn masked(rt: &RuntimeSettings) -> Value {
             "persona": crate::prompts::default_prompt_template(rt.lang(), false),
         }),
     );
+    // Which saved prompts are a built-in one kept as it was.
+    m.insert(
+        "builtin_prompts".into(),
+        json!({
+            "assistant": crate::prompts::is_unedited_default(&rt.gemini_assistant_prompt, true, &rt.owner_name),
+            "persona": crate::prompts::is_unedited_default(&rt.gemini_persona_prompt, false, &rt.owner_name),
+        }),
+    );
     // Lists the page builds its menus from.
     m.insert(
         "voices".into(),
@@ -4403,6 +4675,11 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.owner_name.take() {
         ov.owner_name = Some(v.chars().filter(|c| !c.is_control()).take(40).collect());
     }
+    p_bool(patch, "shop_mode", &mut ov.shop_mode);
+    p_string(patch, "shop_name", &mut ov.shop_name);
+    if let Some(v) = ov.shop_name.take() {
+        ov.shop_name = Some(v.chars().filter(|c| !c.is_control()).take(40).collect());
+    }
     p_list(patch, "owner_aliases", &mut ov.owner_aliases);
     if let Some(v) = ov.owner_aliases.take() {
         ov.owner_aliases = Some(clean_owner_aliases(&v, ov.owner_name.as_deref().unwrap_or("")));
@@ -4507,15 +4784,67 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.calendar_app.take() {
         ov.calendar_app = Some(crate::calendar::sanitize_app(&v));
     }
+    let (mode_before, ui_before) = (ov.appointment_mode.clone(), ov.appointment_ui != Some(false));
     p_string(patch, "appointment_mode", &mut ov.appointment_mode);
     if let Some(v) = ov.appointment_mode.take() {
         ov.appointment_mode = Some(sanitize_appointment_mode(&v));
+    }
+    if let Some(v) = strs("appointment_ask") {
+        ov.appointment_ask = Some(clean_appointment_ask(&v));
+    }
+    if let Some(v) = strs("appointment_ask_custom") {
+        ov.appointment_ask_custom = Some(clean_appointment_ask_custom(&v));
     }
     p_bool(patch, "appointment_sms", &mut ov.appointment_sms);
     p_string(patch, "appointment_reply", &mut ov.appointment_reply);
     if let Some(v) = ov.appointment_reply.take() {
         ov.appointment_reply = Some(crate::appointments::sanitize_reply_setting(&v));
     }
+    p_bool(patch, "appointment_calendar", &mut ov.appointment_calendar);
+    p_bool(patch, "appointment_ui", &mut ov.appointment_ui);
+    // Turned on where the switch is not shown (the computer's console): what the AI takes
+    // down has to be seen, so the bookings page comes back.
+    if patch.get("appointment_ui").is_none()
+        && patch.get("appointment_mode").is_some()
+        && ov.appointment_mode.as_deref().is_some_and(|m| m != "off")
+        && ov.appointment_ui == Some(false)
+    {
+        ov.appointment_ui = Some(true);
+    }
+    // The switch off and on again brings back how bookings were taken.
+    let ui = ov.appointment_ui != Some(false);
+    if ui_before && !ui {
+        ov.appointment_mode_hidden = mode_before.filter(|m| m != "off");
+    } else if !ui_before && ui {
+        if let Some(kept) = ov.appointment_mode_hidden.take() {
+            if patch.get("appointment_mode").is_none() {
+                ov.appointment_mode = Some(kept);
+            }
+        }
+    }
+    p_string(patch, "appointment_accept", &mut ov.appointment_accept);
+    if let Some(v) = ov.appointment_accept.take() {
+        ov.appointment_accept = Some(sanitize_appointment_accept(&v));
+    }
+    if let Some(v) = patch.get("appointment_hours").and_then(crate::booking::hours_from_value) {
+        ov.appointment_hours = Some(v);
+    }
+    p_u32(patch, "appointment_minutes", &mut ov.appointment_minutes);
+    ov.appointment_minutes = ov.appointment_minutes.map(clamp_appointment_minutes);
+    p_u32(patch, "appointment_buffer_minutes", &mut ov.appointment_buffer_minutes);
+    ov.appointment_buffer_minutes = ov.appointment_buffer_minutes.map(clamp_appointment_buffer);
+    p_u32(patch, "appointment_min_notice_minutes", &mut ov.appointment_min_notice_minutes);
+    ov.appointment_min_notice_minutes = ov.appointment_min_notice_minutes.map(clamp_appointment_lead);
+    p_u32(patch, "appointment_hold_minutes", &mut ov.appointment_hold_minutes);
+    ov.appointment_hold_minutes = ov.appointment_hold_minutes.map(clamp_appointment_hold);
+    p_u32(patch, "appointment_event_reminder_minutes", &mut ov.appointment_event_reminder_minutes);
+    ov.appointment_event_reminder_minutes = ov.appointment_event_reminder_minutes.map(clamp_appointment_lead);
+    p_u32(patch, "appointment_horizon_days", &mut ov.appointment_horizon_days);
+    ov.appointment_horizon_days = ov.appointment_horizon_days.map(clamp_appointment_horizon);
+    p_bool(patch, "appointment_caller_changes", &mut ov.appointment_caller_changes);
+    p_bool(patch, "appointment_remind_sms", &mut ov.appointment_remind_sms);
+    p_u32(patch, "appointment_remind_minutes", &mut ov.appointment_remind_minutes);
+    ov.appointment_remind_minutes = ov.appointment_remind_minutes.map(clamp_appointment_remind);
     p_string(patch, "errand_identity", &mut ov.errand_identity);
     if let Some(v) = ov.errand_identity.take() {
         ov.errand_identity = Some(sanitize_errand_identity(&v));
@@ -5949,7 +6278,27 @@ mod tests {
         let rt2 = again.apply_patch(&json!({ "calendar_suggest": false })).unwrap();
         assert_eq!((rt.appointment_mode.as_str(), rt2.appointment_mode.as_str()), ("confirm", "confirm"));
         assert!(rt2.appointment_sms);
-        assert_eq!(SettingsStore::load(base).snapshot().appointment_mode, "confirm");
+        assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_mode, "confirm");
+
+        // What to ask a caller: nothing by default, kept clean.
+        let rt = SettingsStore::load(base.clone()).snapshot();
+        assert!(rt.appointment_ask.is_empty() && rt.appointment_ask_custom.is_empty());
+        let rt = again
+            .apply_patch(&json!({
+                "appointment_ask": ["Note", "phone", "bogus", "phone", " name "],
+                "appointment_ask_custom": ["  車牌\u{200b}號碼\n ", "車牌號碼", "", "\u{202e}", "A very long item that goes past twenty", "寵物", "第四項"],
+            }))
+            .unwrap();
+        assert_eq!(rt.appointment_ask, ["name", "phone", "note"]);
+        assert_eq!(rt.appointment_ask_custom, ["車牌號碼", "A very long item tha", "寵物"]);
+        let back = SettingsStore::load(base.clone());
+        assert_eq!(back.snapshot().appointment_ask, rt.appointment_ask);
+        assert_eq!(back.snapshot().appointment_ask_custom, rt.appointment_ask_custom);
+        assert_eq!(back.masked_json()["appointment_ask"], json!(["name", "phone", "note"]));
+        let kept = back.apply_patch(&json!({ "calendar_suggest": true })).unwrap();
+        assert_eq!(kept.appointment_ask_custom, rt.appointment_ask_custom);
+        let cleared = back.apply_patch(&json!({ "appointment_ask": [], "appointment_ask_custom": [] })).unwrap();
+        assert!(cleared.appointment_ask.is_empty() && cleared.appointment_ask_custom.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6013,6 +6362,123 @@ mod tests {
         assert_eq!(store.apply_patch(&json!({ "appointment_reply": " Call " })).unwrap().appointment_reply, "call");
         assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_reply, "call");
         assert_eq!(store.apply_patch(&json!({ "appointment_reply": "fax" })).unwrap().appointment_reply, "auto");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn appointment_values(rt: &RuntimeSettings) -> (bool, &str, [u32; 7], bool, bool) {
+        (
+            rt.appointment_calendar,
+            rt.appointment_accept.as_str(),
+            [
+                rt.appointment_minutes,
+                rt.appointment_buffer_minutes,
+                rt.appointment_min_notice_minutes,
+                rt.appointment_hold_minutes,
+                rt.appointment_event_reminder_minutes,
+                rt.appointment_horizon_days,
+                rt.appointment_remind_minutes,
+            ],
+            rt.appointment_caller_changes,
+            rt.appointment_remind_sms,
+        )
+    }
+
+    #[test]
+    fn appointment_booking_settings_default_off_clamp_and_persist() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-booking-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let path = dir.join("config").join("settings.json");
+        std::fs::write(&path, r#"{"appointment_mode":"auto"}"#).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        // An older file: nothing optional is on, and `auto` does not book.
+        assert_eq!(rt.appointment_mode, "confirm");
+        let defaults = (false, "hold", [60, 0, 0, 2880, 0, 30, 1440], false, false);
+        assert_eq!(appointment_values(&rt), defaults);
+        assert_eq!(rt.appointment_hours, crate::booking::default_hours());
+        let shown = store.masked_json();
+        assert_eq!(shown["appointment_calendar"], false);
+        assert!(rt.appointment_ui && shown["appointment_ui"] == true);
+        // Hiding bookings is kept in the file; the other booking settings stay.
+        let off = store.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert!(!off.appointment_ui && off.appointment_mode == "off");
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["appointment_ui"], false);
+        let loaded = SettingsStore::load(base.clone());
+        assert!(!loaded.snapshot().appointment_ui);
+        assert_eq!(loaded.masked_json()["appointment_ui"], false);
+        // A value that is no switch changes nothing.
+        assert!(!loaded.apply_patch(&json!({ "appointment_ui": "yes please" })).unwrap().appointment_ui);
+        assert!(loaded.apply_patch(&json!({ "appointment_ui": true, "appointment_mode": "confirm" })).unwrap().appointment_ui);
+        // Bookings turned on without the switch: the page is shown again.
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert!(!loaded.apply_patch(&json!({ "appointment_mode": "off" })).unwrap().appointment_ui);
+        assert!(!loaded.apply_patch(&json!({ "appointment_sms": true })).unwrap().appointment_ui);
+        assert!(loaded.apply_patch(&json!({ "appointment_mode": "confirm" })).unwrap().appointment_ui);
+        // The switch off and on again: the way bookings were taken comes back.
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        loaded.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        let back = SettingsStore::load(base.clone()).apply_patch(&json!({ "appointment_ui": true })).unwrap();
+        assert_eq!((back.appointment_ui, back.appointment_mode.as_str()), (true, "confirm"));
+        // It was off before: it stays off.
+        let other = SettingsStore::load(base.clone());
+        other.apply_patch(&json!({ "appointment_mode": "off" })).unwrap();
+        other.apply_patch(&json!({ "appointment_ui": false, "appointment_mode": "off" })).unwrap();
+        assert_eq!(other.apply_patch(&json!({ "appointment_ui": true })).unwrap().appointment_mode, "off");
+        loaded.apply_patch(&json!({ "appointment_mode": "confirm" })).unwrap();
+        // Telling nobody is a way of its own.
+        assert_eq!(other.apply_patch(&json!({ "appointment_reply": " None " })).unwrap().appointment_reply, "none");
+        assert_eq!(SettingsStore::load(base.clone()).snapshot().appointment_reply, "none");
+        other.apply_patch(&json!({ "appointment_reply": "auto" })).unwrap();
+
+        assert_eq!(shown["appointment_accept"], "hold");
+        assert_eq!(shown["appointment_hours"], json!([{ "days": "12345", "from": "09:00", "to": "15:00" }]));
+        assert_eq!(shown["appointment_hold_minutes"], 2880);
+
+        let hours = json!([{ "days": "67", "from": "10:00", "to": "00:00" }]);
+        let rt = store
+            .apply_patch(&json!({
+                "appointment_calendar": true, "appointment_accept": " Direct_Contacts ", "appointment_hours": hours,
+                "appointment_minutes": 1, "appointment_buffer_minutes": 999, "appointment_min_notice_minutes": 10,
+                "appointment_hold_minutes": 1, "appointment_event_reminder_minutes": 99999,
+                "appointment_horizon_days": 0, "appointment_caller_changes": true,
+                "appointment_remind_sms": true, "appointment_remind_minutes": 1
+            }))
+            .unwrap();
+        let set = (true, "direct_contacts", [5, 120, 10, 30, 10080, 1, 60], true, true);
+        assert_eq!(appointment_values(&rt), set);
+        let again = SettingsStore::load(base.clone());
+        assert_eq!(appointment_values(&again.snapshot()), set);
+        assert_eq!(again.masked_json()["appointment_hours"], hours);
+        // Values of the wrong kind, and other keys, leave what is saved.
+        let rt = again
+            .apply_patch(&json!({ "appointment_calendar": "no", "appointment_minutes": -5, "appointment_hours": "x", "appointment_sms": true }))
+            .unwrap();
+        assert_eq!(appointment_values(&rt), set);
+        assert_eq!(rt.appointment_hours[0].days, "67");
+        assert_eq!(again.apply_patch(&json!({ "appointment_accept": "auto" })).unwrap().appointment_accept, "hold");
+        let rt = again.apply_patch(&json!({ "appointment_hours": [{ "days": "9" }] })).unwrap();
+        assert_eq!(rt.appointment_hours, crate::booking::default_hours());
+
+        // A file edited by hand.
+        std::fs::write(
+            &path,
+            json!({
+                "appointment_calendar": "yes", "appointment_accept": "auto", "appointment_minutes": 9999,
+                "appointment_buffer_minutes": "5", "appointment_horizon_days": 999,
+                "appointment_hours": [{ "days": "1", "from": "15:00", "to": "09:00" }, { "days": "2", "from": "09:00", "to": "10:00" }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rt = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!(appointment_values(&rt), (false, "hold", [480, 0, 0, 2880, 0, 180, 1440], false, false));
+        assert_eq!(rt.appointment_hours.len(), 1);
+        assert_eq!(rt.appointment_hours[0].days, "2");
+        std::fs::write(&path, r#"{"appointment_hours":7}"#).unwrap();
+        assert_eq!(SettingsStore::load(base).snapshot().appointment_hours, crate::booking::default_hours());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6656,6 +7122,244 @@ mod tests {
     }
 
     #[test]
+    fn shop_mode_is_off_until_turned_on_and_kept() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"language":"zh-TW"}"#).unwrap();
+        let store = SettingsStore::load(base.clone());
+        let old = store.snapshot();
+        assert!(!old.shop_mode && old.shop_name.is_empty() && old.shop().is_none());
+        assert!(!String::from_utf8(store.overrides_json()).unwrap().contains("shop_"));
+        // Cleaned like the owner's name: no line breaks, 40 characters.
+        let name = format!("Sunny\nCafe{}", "x".repeat(60));
+        let on = store.apply_patch(&json!({ "shop_mode": true, "shop_name": name })).unwrap();
+        assert!(on.shop_mode && on.shop_name.starts_with("SunnyCafe") && on.shop_name.chars().count() == 40);
+        let again = SettingsStore::load(base.clone());
+        assert_eq!(again.snapshot().shop_name, on.shop_name);
+        assert_eq!(again.masked_json()["shop_mode"], json!(true));
+        assert_eq!(again.masked_json()["shop_name"], json!(on.shop_name));
+        let backup = String::from_utf8(store.overrides_json()).unwrap();
+        store.apply_patch(&json!({ "shop_mode": false, "shop_name": "" })).unwrap();
+        let back = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(back.shop_mode && back.shop_name == on.shop_name);
+        // The page's note for an own prompt: a saved built-in copy of another language is not one.
+        let copy = crate::prompts::default_prompt_template(crate::locale::Lang::En, false);
+        store.apply_patch(&json!({ "gemini_persona_prompt": copy })).unwrap();
+        assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(true));
+        store.apply_patch(&json!({ "gemini_persona_prompt": "My own words." })).unwrap();
+        assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shop_mode_direction_is_in_answered_calls_only_while_on() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut base = RuntimeSettings::from_base(&Settings::from_env());
+        base.gemini_persona_mode = true;
+        base.gemini_persona_prompt.clear();
+        base.gemini_assistant_prompt.clear();
+        base.shop_mode = false;
+        base.shop_name.clear();
+        for style in ["persona", "assistant"] {
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+                let mut rt = base.clone();
+                rt.answer_style = style.into();
+                let plain = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                // Off: nothing of shop mode, whatever name is kept.
+                rt.shop_name = "Sunny「Cafe」{owner}".into();
+                let off = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                let marks = ["【店家模式】", "[Shop mode]", "SunnyCafe"];
+                assert!(!marks.iter().any(|m| plain.contains(m) || off.contains(m)), "{style} {lang:?}: {off}");
+                // Off is a way of its own: people the owner knows.
+                let everyday = crate::prompts::with_everyday("", lang, &rt.owner_name);
+                assert!(!everyday.is_empty() && !everyday.contains('{') && plain.contains(&everyday) && plain == off, "{style} {lang:?}: {plain}");
+                assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains(&everyday), "{style} {lang:?}");
+                assert!(rt.locale_active().shop.is_none());
+                rt.shop_mode = true;
+                assert_eq!(rt.locale_active().shop.as_deref(), Some("SunnyCafeowner"));
+                let on = rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false);
+                assert!(on.contains(marks[if lang.is_zh() { 0 } else { 1 }]) && on.contains("SunnyCafeowner") && !on.contains(&everyday), "{style} {lang:?}: {on}");
+                // Not on a call judged sales / scam.
+                assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains("SunnyCafeowner"));
+                // The owner's own prompt says how to talk itself.
+                rt.gemini_persona_prompt = "My own words.".into();
+                rt.gemini_assistant_prompt = "My own words.".into();
+                assert!(rt.shop().is_none());
+                assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains("SunnyCafeowner"));
+                rt.shop_mode = false;
+                assert!(!rt.call_prompt(StallPrompt::ListenFirst, Some(lang), false).contains(&everyday), "{style} {lang:?}");
+            }
+        }
+    }
+
+    const SHOP_LANGS: [crate::locale::Lang; 9] = {
+        use crate::locale::Lang::*;
+        [ZhTw, ZhCn, En, Ja, Ko, Es, Fr, De, Pt]
+    };
+
+    fn answers_as(style: &str, shop: Option<&str>) -> RuntimeSettings {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt.clear();
+        rt.gemini_assistant_prompt.clear();
+        rt.owner_name = "王小明".into();
+        rt.answer_style = style.into();
+        rt.shop_mode = shop.is_some();
+        rt.shop_name = shop.unwrap_or("Sunny Cafe").into();
+        rt
+    }
+
+    /// With shop mode off the prompt and the opening are what they were before a
+    /// shop's phone had an identity of its own, to the letter.
+    #[test]
+    fn with_shop_mode_off_nothing_that_goes_out_has_changed() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        use sha2::{Digest, Sha256};
+        let mut all = String::new();
+        for style in ["persona", "assistant"] {
+            let rt = answers_as(style, None);
+            for lang in SHOP_LANGS {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    for calendar in [false, true] {
+                        all.push_str(&rt.call_prompt(stall, Some(lang), calendar));
+                    }
+                }
+                let assistant = style == "assistant";
+                for opening in [None, Some(Lang::En), Some(Lang::Ja), Some(Lang::ZhTw)] {
+                    all.push_str(&crate::prompts::kick_open_call(lang, assistant, opening, true));
+                }
+                for hello in [crate::prompts::local_hello("it").unwrap(), crate::prompts::cantonese_hello()] {
+                    all.push_str(&crate::prompts::kick_open_local(lang, assistant, &hello, false));
+                }
+            }
+        }
+        let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(digest, "3d581e395fa2bde6dd6d1f28b58282b5ff9364116928081166bdfb2d63ddf87f");
+    }
+
+    /// A shop's caller does not know the owner: who answers and the first line are
+    /// the shop's, in place of the everyday ones and no longer than those were. The
+    /// fixed rules, who the AI is when asked in earnest among them, stay word for word.
+    #[test]
+    fn shop_mode_answers_as_the_shop_and_not_as_the_owner() {
+        use crate::gemini_live::StallPrompt;
+        // Prompt and opening before, with a name and without, in the order of SHOP_LANGS.
+        let before: [(&str, &str, [usize; 9]); 4] = [
+            ("persona", "Sunny Cafe", [2954, 2839, 4645, 4038, 4117, 4558, 4683, 4649, 4546]),
+            ("persona", "", [2889, 2774, 4508, 3905, 3984, 4418, 4546, 4512, 4409]),
+            ("assistant", "Sunny Cafe", [2459, 2344, 4392, 3803, 3960, 4419, 4471, 4476, 4364]),
+            ("assistant", "", [2394, 2279, 4255, 3670, 3827, 4279, 4334, 4339, 4227]),
+        ];
+        let mut wrong = Vec::new();
+        for (style, name, lengths) in before {
+            let (mut off, on) = (answers_as(style, None), answers_as(style, Some(name)));
+            // Asked in earnest, a shop says that it is an AI ([`RuntimeSettings::owner_admits_ai`]).
+            off.persona_stay_owner = false;
+            let assistant = style == "assistant";
+            for (lang, before) in SHOP_LANGS.into_iter().zip(lengths) {
+                let zh = lang.is_zh();
+                let kick = crate::prompts::kick_open_shop(name, lang, lang, assistant, None, None, false, None);
+                let now = on.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
+                let was = off.call_prompt(StallPrompt::ListenFirst, Some(lang), true);
+                let length = now.chars().count() + kick.chars().count();
+                if length > before {
+                    wrong.push(format!("{style} {name:?} {lang:?}: {length}, was {before}"));
+                }
+                let heads = if zh { [if now.contains("【你是誰】") { "【你是誰】" } else { "【你是谁】" }, if now.contains("【接起來】") { "【接起來】" } else { "【接起来】" }] } else { ["[Who you are]", "[Picking up]"] };
+                let section = |text: &str, head: &str| text[text.find(head).unwrap()..].split("\n\n").next().unwrap().to_string();
+                for head in heads {
+                    assert_eq!(now.matches(head).count(), 1, "{style} {lang:?} {head}: {now}");
+                    assert_ne!(section(&now, head), section(&was, head), "{style} {lang:?}");
+                }
+                let who = section(&now, heads[0]);
+                assert_eq!(who.contains(if name.is_empty() { "Sunny" } else { name }), !name.is_empty(), "{who}");
+                let theirs = if zh { ["店裡", "店里"] } else { ["shop", "shop"] };
+                assert!(theirs.iter().any(|w| who.contains(w)) && (assistant || !who.contains("王小明")), "{who}");
+                assert!(!now.contains("{shop}") && !now.contains("{owner}") && !kick.contains('{'), "{now}\n{kick}");
+                // The rules under the hard line are the same to the letter.
+                let rules = |text: &str| {
+                    let from = text.find(if zh { "【底" } else { "[Hard line (fixed)]" }).unwrap();
+                    text[from..].split('\n').next().unwrap().to_string()
+                };
+                assert_eq!(rules(&now), rules(&was), "{style} {lang:?}");
+                // The opening names nobody, and a missing name leaves no hole.
+                assert!(!kick.contains("王小明") && !kick.contains("「」") && !kick.contains("\"\""), "{kick}");
+            }
+        }
+        assert!(wrong.is_empty(), "longer than before: {wrong:#?}");
+    }
+
+    /// A shop's customer who asks in earnest whether it is a person or an AI hears the
+    /// truth, whatever `persona_stay_owner` says. With shop mode off, and on a call kept
+    /// talking as sales or scam, that setting decides as before.
+    #[test]
+    fn a_shop_says_it_is_an_ai_when_asked_in_earnest() {
+        use crate::gemini_live::StallPrompt;
+        for (shop, stay) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut rt = answers_as("persona", shop.then_some("Sunny Cafe"));
+            rt.persona_stay_owner = stay;
+            assert_eq!(rt.locale_active().owner_admits_ai, shop || !stay, "shop={shop} stay={stay}");
+            assert_eq!(rt.errand_admits_ai("owner"), !stay, "an errand is no shop's customer");
+            for lang in SHOP_LANGS {
+                let mut other = rt.clone();
+                other.persona_stay_owner = !stay;
+                let same = |stall| rt.call_prompt(stall, Some(lang), true) == other.call_prompt(stall, Some(lang), true);
+                assert_eq!((same(StallPrompt::Off), same(StallPrompt::ListenFirst), same(StallPrompt::Full)), (shop, shop, false), "{lang:?} shop={shop}");
+            }
+        }
+        assert!(!answers_as("assistant", Some("Sunny Cafe")).owner_admits_ai(), "the assistant says so anyway");
+    }
+
+    #[test]
+    fn shop_no_scam_answers_without_listening_for_a_pitch() {
+        use crate::locale::Lang;
+        let mut base = RuntimeSettings::from_base(&Settings::from_env());
+        base.gemini_persona_mode = true;
+        base.gemini_persona_prompt.clear();
+        base.gemini_assistant_prompt.clear();
+        base.answer_style = "persona".into();
+        base.persona_stall_spam = true;
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            for (shop, own, defended) in [(true, "", false), (true, "My own words.", true), (false, "", true)] {
+                let mut rt = base.clone();
+                rt.shop_mode = shop;
+                rt.gemini_persona_prompt = own.into();
+                let mut quiet = rt.clone();
+                quiet.persona_stall_spam = false;
+                let same = rt.gemini_system_prompt_for_call_in(Some(lang)) == quiet.gemini_system_prompt_for_call_in(Some(lang));
+                assert_eq!(same, !defended, "{lang:?} shop={shop} own={own}");
+            }
+        }
+    }
+
+    #[test]
+    fn shop_no_scam_leaves_the_saved_settings_alone() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-scam-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base);
+        for (stall, blind) in [(true, false), (false, true), (true, true)] {
+            let was = store.apply_patch(&json!({ "shop_mode": false, "persona_stall_spam": stall, "scam_review_without_keywords": blind })).unwrap();
+            assert!(was.scam_defence(false));
+            let on = store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+            assert!(!on.scam_defence(false), "shop mode: no defence");
+            assert!(on.scam_defence(true), "the owner's Stall list is still stalled");
+            assert_eq!((on.persona_stall_spam, on.scam_review_without_keywords), (stall, blind));
+            let off = store.apply_patch(&json!({ "shop_mode": false })).unwrap();
+            assert!(off.scam_defence(false));
+            assert_eq!((off.persona_stall_spam, off.scam_review_without_keywords), (stall, blind));
+        }
+        let own = store.apply_patch(&json!({ "shop_mode": true, "gemini_persona_prompt": "My own words.", "gemini_assistant_prompt": "My own words." })).unwrap();
+        assert!(own.scam_defence(false), "the owner's own prompt: shop mode is not in effect");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reply_in_the_callers_language_is_on_unless_turned_off() {
         let dir = std::env::temp_dir().join(format!("bageo-call-reply-lang-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
@@ -6758,9 +7462,9 @@ mod tests {
                     let case = format!("{lang} {style} persona_mode={persona_mode} custom={custom}");
                     for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
                         rt.persona_stay_owner = true;
-                        let stay = rt.call_prompt(stall, None);
+                        let stay = rt.call_prompt(stall, None, false);
                         rt.persona_stay_owner = false;
-                        let admit = rt.call_prompt(stall, None);
+                        let admit = rt.call_prompt(stall, None, false);
                         assert_eq!(stay != admit, as_owner, "{case} {stall:?}");
                     }
                     for stay_owner in [true, false] {

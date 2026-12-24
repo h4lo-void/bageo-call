@@ -43,7 +43,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
     let b = builtin_book();
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     assert_eq!(b.langs.len(), BUILTIN_FILES.len());
-    let hold = ["short_text_hold", "short_text_not_human"];
+    let hold = ["short_text_hold", "short_text_hold_cal", "short_text_not_human"];
     for (lang, keys) in [
         (
             "zh-TW",
@@ -63,6 +63,17 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "history_note_stall",
                 "injection_guard",
                 "off_topic_guard",
+                "everyday_block",
+                "shop_who",
+                "shop_who_assistant",
+                "shop_pickup",
+                "shop_pickup_assistant",
+                "shop_block",
+                "shop_block_name",
+                "shop_kick",
+                "shop_kick_assistant",
+                "shop_kick_in",
+                "shop_kick_name",
                 "live_persona_hold_off_default",
                 "live_persona_hold_off_line",
                 "live_persona_hold_off_stall",
@@ -109,6 +120,11 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_urgent_intro_whitelist_assistant_cn",
                 "contacts_urgent_intro_contact_self_cn",
                 "contacts_urgent_intro_contact_assistant_cn",
+                "live_persona_hold_off_default_cal",
+                "live_persona_guard_cal",
+                "guard_assistant_cal",
+                "knowledge_block_cal",
+                "auto_language_note_cal",
             ][..],
         ),
         (
@@ -127,14 +143,27 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "history_note_stall",
                 "injection_guard",
                 "off_topic_guard",
+                "shop_who",
+                "shop_who_assistant",
+                "shop_pickup",
+                "shop_pickup_assistant",
+                "shop_block",
+                "shop_block_name",
+                "shop_kick",
+                "shop_kick_assistant",
+                "shop_kick_in",
+                "shop_kick_name",
                 "hold_off_line",
                 "hold_off_stall",
                 "short_text_hold",
                 "short_text_not_human",
                 "sys",
                 "errands_ai_disclosure_owner",
+                "appointments_clock",
+                "appointments_new_day",
                 "appointments_callback_prompt_in",
                 "appointments_callback_contact",
+                "appointments_callback_caller_words",
                 "kick_open_assistant",
                 "kick_open_assistant_in",
                 "contacts_caller_block_self",
@@ -179,6 +208,59 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "stall_review_system_prompt",
                 "owner_note_persona",
                 "owner_note_assistant",
+                "appointments_cal_rule",
+                "appointments_cal_stub",
+                "appointments_cal_tell_taken",
+                "appointments_cal_tell_unknown",
+                "appointments_cal_tell_held",
+                "appointments_cal_tell_kept",
+                "appointments_cal_tell_free_agreed",
+                "appointments_cal_tell_change",
+                "appointments_cal_tell_booked",
+                "appointments_cal_ask_back",
+                "appointments_cal_unfinished_note",
+                "appointments_cal_end_first",
+                "appointments_end_ask_first",
+                "everyday_block",
+                "appointments_everyday_rule",
+                "appointments_everyday_stub",
+                "appointments_everyday_note_rule",
+                "appointments_everyday_change_note_rule",
+                "appointments_everyday_tell_taken",
+                "appointments_everyday_tell_held",
+                "appointments_everyday_ask_back",
+                "appointments_everyday_ask_back_owner",
+                "appointments_everyday_tell_pass_on",
+                "appointments_everyday_tell_noted",
+                "appointments_everyday_tell_several",
+                "appointments_ask_rule",
+                "appointments_ask_custom",
+                "appointments_cal_change_rule",
+                "appointments_cal_change_note_rule",
+                "appointments_cal_change_tell_which",
+                "appointments_cal_change_tell_none",
+                "appointments_cal_change_tell_either",
+                "appointments_cal_change_tell_found",
+                "appointments_cal_change_ask_cancel",
+                "appointments_cal_change_tell_cancelled",
+                "appointments_cal_change_tell_late",
+                "appointments_cal_change_tell_not_done",
+                "appointments_cal_change_tell_taken",
+                "appointments_cal_change_tell_waits_yes",
+                "appointments_cal_change_ask_back",
+                "appointments_cal_change_tell_not_moved",
+                "appointments_cal_change_why_several",
+                "appointments_cal_change_one_by_one",
+                "appointments_cal_change_tell_moved",
+                "appointments_cal_change_tell_noted",
+                "appointments_cal_change_tell_pass_on",
+                "appointments_cal_change_open_cancel",
+                "appointments_cal_change_open_move",
+                "appointments_cal_change_end_first",
+                "short_text_hold_cal",
+                "guard_persona_cal",
+                "guard_assistant_cal",
+                "knowledge_block_cal",
             ][..],
         ),
         ("ja", &hold[..]),
@@ -338,6 +420,7 @@ fn the_hard_lines_of_every_language_are_locked() {
                 || key.contains("ai_disclosure")
                 || key.starts_with("contacts_caller_block")
                 || key == "short_text_hold"
+                || key == "short_text_hold_cal"
                 || key == "sys"
             {
                 seen += 1;
@@ -345,7 +428,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 28);
+    assert_eq!(seen, 40);
 }
 
 // ---- the download ------------------------------------------------------------------------------

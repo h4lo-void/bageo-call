@@ -26,6 +26,10 @@ use tokio::sync::{oneshot, Mutex};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::phone_calendar::{
+    self, BookRequest, Busy, CalendarError, CalendarPort, Capability, EventRef, EventStatus, LateWrite,
+    MoveRequest, Op, Reply, Span, Written,
+};
 use crate::tasks::TaskStore;
 
 pub type WsSink = Arc<Mutex<SplitSink<WebSocket, Message>>>;
@@ -294,6 +298,19 @@ fn control_serials(serial: &str) -> Vec<String> {
 
 type SmsWaiters = HashMap<String, (String, oneshot::Sender<SmsOutcome>)>;
 
+/// `calendar_request` sent, waiting for its result: id → (serial, op, answer).
+type CalendarWaiters = HashMap<String, (String, Op, oneshot::Sender<Result<Reply, CalendarError>>)>;
+
+/// A `book`, `move` or `cancel` sent, kept so a result that comes after the
+/// wait is still known for what it was.
+#[derive(Clone)]
+struct CalendarWrite {
+    /// `result` is filled in by the phone's answer.
+    write: LateWrite,
+    /// Answered: the phone resends its recent results after reconnecting.
+    settled: bool,
+}
+
 const CALLBACK_SESSIONS_MAX: usize = 512;
 
 /// Connected idle-control WebSocket clients and in-flight callback sessions.
@@ -318,6 +335,14 @@ pub struct ControlRegistry {
     /// What each recent text came to, also when its answer came after the wait
     /// ended (the phone resends its last result after reconnecting).
     sms_reports: Arc<Mutex<Recent<SmsReport>>>,
+    /// What each phone's app may do with its calendar (`calendar` in hello and status).
+    calendar_caps: Arc<Mutex<HashMap<String, Capability>>>,
+    calendar_waiters: Arc<Mutex<CalendarWaiters>>,
+    /// Recent calendar writes by request id. Locked after `calendar_waiters`.
+    calendar_writes: Arc<Mutex<Recent<CalendarWrite>>>,
+    /// Results no request was waiting for, oldest first, until taken.
+    calendar_late: Arc<std::sync::Mutex<VecDeque<LateWrite>>>,
+    calendar_late_added: Arc<tokio::sync::Notify>,
     /// The phone and SIM (subscription id) of the call each recent task came
     /// from, so its call-back dials out on the SIM the caller called.
     task_sims: Arc<Mutex<Recent<(String, i64)>>>,
@@ -537,6 +562,203 @@ impl ControlRegistry {
         self.reject_capable.lock().await.remove(serial);
         // Dropping the senders wakes the waiters.
         self.sms_waiters.lock().await.retain(|_, (s, _)| s != serial);
+        self.calendar_caps.lock().await.remove(serial);
+        self.calendar_waiters.lock().await.retain(|_, (s, _, _)| s != serial);
+    }
+
+    /// Record what the phone's app may do with its calendar (from its control
+    /// hello and status); None = it does not say, so it is sent no requests.
+    pub async fn set_calendar(&self, serial: &str, cap: Option<Capability>) {
+        let mut caps = self.calendar_caps.lock().await;
+        match cap {
+            Some(cap) => caps.insert(serial.to_string(), cap),
+            None => caps.remove(serial),
+        };
+    }
+
+    /// What the phone connected for `serial` may do with its calendar; None =
+    /// not connected, connection not checked, or an app without the calendar.
+    pub async fn calendar_capability(&self, serial: &str) -> Option<Capability> {
+        let picked = {
+            let clients = self.clients.lock().await;
+            let untrusted = self.untrusted.lock().await;
+            control_serials(serial)
+                .into_iter()
+                .find(|s| clients.contains_key(s))
+                .filter(|s| !untrusted.contains(s))
+        };
+        self.calendar_caps.lock().await.get(&picked?).copied()
+    }
+
+    /// The phone for `serial` is connected (under its own serial or its main app's).
+    pub async fn is_connected(&self, serial: &str) -> bool {
+        let clients = self.clients.lock().await;
+        control_serials(serial).iter().any(|s| clients.contains_key(s))
+    }
+
+    /// The connected phones whose app has the calendar, and what each may do
+    /// with it, by serial.
+    pub async fn calendar_phones(&self) -> Vec<(String, Capability)> {
+        let mut out = Vec::new();
+        for serial in self.connected_serials().await {
+            if let Some(cap) = self.calendar_capability(&serial).await {
+                out.push((serial, cap));
+            }
+        }
+        out
+    }
+
+    /// Send `request` (no `id` yet) to the phone for `serial` and wait for its
+    /// answer. `write`: what to remember of a `book`, `move` or `cancel`.
+    async fn calendar_call(
+        &self,
+        serial: &str,
+        op: Op,
+        mut request: Value,
+        write: Option<(String, Option<String>, Span)>,
+    ) -> Result<Reply, CalendarError> {
+        let id = Uuid::new_v4().to_string();
+        let started = tokio::time::Instant::now();
+        let deadline = started + op.wait();
+        let failed = |e: CalendarError| {
+            info!(op = op.as_str(), id, ms = started.elapsed().as_millis() as u64, error = e.code(), "calendar_request failed");
+            e
+        };
+        let picked = {
+            let clients = self.clients.lock().await;
+            let untrusted = self.untrusted.lock().await;
+            control_serials(serial)
+                .into_iter()
+                .find_map(|s| clients.get(&s).map(|sink| (untrusted.contains(&s), s, sink.clone())))
+        };
+        let Some((untrusted, serial, sink)) = picked else {
+            return Err(failed(CalendarError::Offline));
+        };
+        if untrusted || !self.calendar_caps.lock().await.contains_key(&serial) {
+            return Err(failed(CalendarError::Unsupported));
+        }
+        request["id"] = json!(id);
+        let (tx, mut rx) = oneshot::channel();
+        {
+            let mut waiters = self.calendar_waiters.lock().await;
+            waiters.retain(|_, (_, _, tx)| !tx.is_closed());
+            waiters.insert(id.clone(), (serial.clone(), op, tx));
+            if let Some((tag, event_id, span)) = write {
+                let write = LateWrite { serial, op, tag, event_id, span, result: Ok(()) };
+                self.calendar_writes.lock().await.insert(&id, CalendarWrite { write, settled: false });
+            }
+        }
+        info!(op = op.as_str(), id, "calendar_request");
+        match tokio::time::timeout_at(deadline, send_ws_json(&sink, request)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => {
+                self.calendar_waiters.lock().await.remove(&id);
+                return Err(failed(CalendarError::Offline));
+            }
+            Err(_) => {
+                self.calendar_waiters.lock().await.remove(&id);
+                return Err(failed(CalendarError::Timeout));
+            }
+        }
+        let out = match tokio::time::timeout_at(deadline, &mut rx).await {
+            Ok(Ok(out)) => out,
+            Ok(Err(_)) => Err(CalendarError::Offline),
+            Err(_) => {
+                // Gone already: the answer was handed over (under this lock) just now.
+                match self.calendar_waiters.lock().await.remove(&id) {
+                    Some(_) => Err(CalendarError::Timeout),
+                    None => rx.try_recv().unwrap_or(Err(CalendarError::Timeout)),
+                }
+            }
+        };
+        out.map_err(failed).inspect(|reply| {
+            let count = match reply {
+                Reply::Busy(b) => b.busy.len(),
+                Reply::Status(items) => items.len(),
+                Reply::Written(_) | Reply::Cancelled | Reply::Described => 1,
+            };
+            info!(op = op.as_str(), id, count, ms = started.elapsed().as_millis() as u64, "calendar_result");
+        })
+    }
+
+    /// A `calendar_result` from the phone `serial`; true when a waiting request
+    /// took it. Only the phone that was asked is heard. A write's result that
+    /// nobody waits for is kept for [`Self::next_late_calendar_write`], once.
+    pub async fn handle_calendar_result(&self, serial: &str, msg: &Value) -> bool {
+        if msg.get("type").and_then(Value::as_str) != Some("calendar_result") {
+            return false;
+        }
+        let Some(id) = msg.get("id").and_then(Value::as_str) else {
+            return false;
+        };
+        let mut waiters = self.calendar_waiters.lock().await;
+        let mut writes = self.calendar_writes.lock().await;
+        let asked = waiters
+            .get(id)
+            .map(|(s, op, _)| (s.clone(), *op))
+            .or_else(|| writes.get(id).map(|w| (w.write.serial.clone(), w.write.op)));
+        // The id is not logged until it is known to be one of ours.
+        let Some((asked, op)) = asked else {
+            info!("calendar_result ignored: nothing waits for it");
+            return false;
+        };
+        if asked != serial {
+            warn!(op = op.as_str(), id, "calendar_result ignored: not the phone that was asked");
+            return false;
+        }
+        if writes.get(id).is_some_and(|w| w.settled) && !waiters.contains_key(id) {
+            info!(op = op.as_str(), id, "calendar_result repeated: already counted");
+            return false;
+        }
+        let parsed = phone_calendar::parse_reply(op, msg);
+        let readable = parsed.is_ok();
+        let out = parsed.unwrap_or_else(|_| {
+            warn!(op = op.as_str(), id, error = "provider_error", "calendar_result unreadable");
+            Err(CalendarError::ProviderError)
+        });
+        let write = writes.get(id).cloned();
+        if let (true, Some(mut w)) = (readable, write.clone()) {
+            w.settled = true;
+            writes.insert(id, w);
+        }
+        let out = match waiters.remove(id) {
+            Some((_, _, tx)) => match tx.send(out) {
+                Ok(()) => return true,
+                Err(out) => out,
+            },
+            None => out,
+        };
+        if let (true, Some(CalendarWrite { mut write, .. })) = (readable, write) {
+            if let Ok(Reply::Written(w)) = &out {
+                write.event_id = Some(w.event_id.clone());
+            }
+            write.result = out.map(|_| ());
+            info!(
+                op = op.as_str(),
+                id,
+                error = write.result.err().map(CalendarError::code),
+                "calendar_result after the wait ended: kept"
+            );
+            let mut late = self.calendar_late.lock().unwrap_or_else(|e| e.into_inner());
+            late.push_back(write);
+            while late.len() > RECENT_MAX {
+                late.pop_front();
+            }
+            self.calendar_late_added.notify_one();
+        }
+        false
+    }
+
+    /// The oldest calendar write result that came after its request gave up,
+    /// waiting until there is one. Meant for one consumer.
+    pub async fn next_late_calendar_write(&self) -> LateWrite {
+        loop {
+            let next = self.calendar_late.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            if let Some(write) = next {
+                return write;
+            }
+            self.calendar_late_added.notified().await;
+        }
     }
 
     /// Have the phone that took a call (`serial`) text `to` and wait up to
@@ -1310,6 +1532,54 @@ fn callback_sim(subs: &[(i64, String)], task_sub: Option<i64>, target: &str, abr
         return Some(Some(sub));
     }
     (abroad_ok || subs.is_empty()).then_some(task_sub)
+}
+
+impl CalendarPort for ControlRegistry {
+    async fn busy(&self, serial: &str, range: Span, exclude: Option<&str>) -> Result<Busy, CalendarError> {
+        let request = phone_calendar::busy_request(range, exclude)?;
+        match self.calendar_call(serial, Op::Busy, request, None).await? {
+            Reply::Busy(busy) => phone_calendar::check_clock(busy, chrono::Local::now().naive_local())
+                .inspect_err(|e| warn!(op = "busy", error = e.code(), "calendar_result: the phone's clock is off")),
+            _ => Err(CalendarError::ProviderError),
+        }
+    }
+
+    async fn book(&self, serial: &str, req: &BookRequest) -> Result<Written, CalendarError> {
+        let request = phone_calendar::book_request(req)?;
+        let write = Some((req.tag.clone(), None, req.span));
+        match self.calendar_call(serial, Op::Book, request, write).await? {
+            Reply::Written(w) => Ok(w),
+            _ => Err(CalendarError::ProviderError),
+        }
+    }
+
+    async fn move_event(&self, serial: &str, req: &MoveRequest) -> Result<Written, CalendarError> {
+        let request = phone_calendar::move_request(req)?;
+        let write = Some((req.tag.clone(), Some(req.event_id.clone()), req.new));
+        match self.calendar_call(serial, Op::Move, request, write).await? {
+            Reply::Written(w) => Ok(w),
+            _ => Err(CalendarError::ProviderError),
+        }
+    }
+
+    async fn cancel(&self, serial: &str, event: &EventRef) -> Result<(), CalendarError> {
+        let request = phone_calendar::cancel_request(event)?;
+        let write = Some((event.tag.clone(), Some(event.event_id.clone()), event.span));
+        self.calendar_call(serial, Op::Cancel, request, write).await.map(|_| ())
+    }
+
+    async fn describe(&self, serial: &str, event: &EventRef, description: &str) -> Result<(), CalendarError> {
+        let request = phone_calendar::describe_request(event, description)?;
+        self.calendar_call(serial, Op::Describe, request, None).await.map(|_| ())
+    }
+
+    async fn status(&self, serial: &str, events: &[EventRef]) -> Result<Vec<EventStatus>, CalendarError> {
+        let request = phone_calendar::status_request(events)?;
+        match self.calendar_call(serial, Op::Status, request, None).await? {
+            Reply::Status(items) => phone_calendar::match_status(events, items),
+            _ => Err(CalendarError::ProviderError),
+        }
+    }
 }
 
 pub async fn send_ws_json(sink: &WsSink, payload: Value) -> Result<()> {
@@ -2431,5 +2701,175 @@ mod tests {
         assert!(!send.await.unwrap(), "sent to a phone that did not prove itself");
         assert!(test_socket::next_json(&mut unproved_phone, Duration::from_millis(200)).await.is_none());
         reg.unregister_client(serial).await;
+    }
+
+    use crate::phone_calendar::fake_phone::*;
+    use crate::phone_calendar::EventState;
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    #[tokio::test]
+    async fn phone_calendar_every_request_gets_its_answer() {
+        let reg = ControlRegistry::default();
+        let _phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), |req| {
+            Some(match req["op"].as_str()? {
+                "busy" => busy_reply(),
+                "book" | "move" => written(),
+                "cancel" => json!({"ok": true}),
+                _ => json!({"ok": true, "items": [{"tag": "tag-1", "event_id": "dev:41", "state": "moved",
+                    "start": "2030-01-08T12:00", "end": "2030-01-08T13:00"}]}),
+            })
+        })
+        .await;
+        let busy = reg.busy("pixel-1", day(), None).await.unwrap();
+        assert_eq!(busy.busy, vec![sp("2030-01-08T13:00", "2030-01-08T14:00")]);
+        assert_eq!(reg.book("pixel-1", &book()).await.unwrap().event_id, "dev:41");
+        let moved = MoveRequest {
+            tag: "tag-1".into(),
+            event_id: "dev:41".into(),
+            old: event().span,
+            new: sp("2030-01-08T12:00", "2030-01-08T13:00"),
+            buffer: 0,
+            force: false,
+            zone: String::new(),
+            new_zone: String::new(),
+        };
+        assert!(reg.move_event("pixel-1", &moved).await.is_ok());
+        assert_eq!(reg.cancel("pixel-1", &event()).await, Ok(()));
+        let status = reg.status("pixel-1", &[event()]).await.unwrap();
+        assert_eq!(status[0].state, EventState::Moved(moved.new));
+        // An answer for another event is not an answer.
+        let other = EventRef { event_id: "dev:42".into(), ..event() };
+        assert_eq!(reg.status("pixel-1", &[other]).await, Err(CalendarError::ProviderError));
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_errors_bad_answers_and_a_wrong_clock() {
+        let reg = ControlRegistry::default();
+        let mut n = 0;
+        let _phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), move |_| {
+            n += 1;
+            Some(match n {
+                1 => json!({"ok": false, "error": "no_calendar"}),
+                2 => json!({"ok": true}),
+                _ => json!({"ok": true, "busy": [], "now": "2001-01-01T00:00", "zone": "Etc/UTC"}),
+            })
+        })
+        .await;
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::NoCalendar));
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::ProviderError));
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::ProviderError));
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_a_write_that_answers_after_the_wait_is_kept_once() {
+        let reg = ControlRegistry::default();
+        let mut phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), |_| None).await;
+        assert_eq!(reg.book("pixel-1", &book()).await, Err(CalendarError::Timeout));
+        let req = phone.next_request(SEC).await.unwrap();
+        assert!(!phone.reply(&req, written()).await);
+        // The phone resends it after reconnecting.
+        assert!(!phone.reply(&req, written()).await);
+        let late = reg.next_late_calendar_write().await;
+        assert_eq!(
+            late,
+            LateWrite {
+                serial: "pixel-1".into(),
+                op: Op::Book,
+                tag: "tag-1".into(),
+                event_id: Some("dev:41".into()),
+                span: book().span,
+                result: Ok(()),
+            }
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(50), reg.next_late_calendar_write()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_a_read_that_times_out_leaves_nothing() {
+        let reg = ControlRegistry::default();
+        let mut phone = FakePhone::connect(&reg, "pixel-1", Some("r"), |_| None).await;
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::Timeout));
+        let req = phone.next_request(SEC).await.unwrap();
+        assert!(!phone.reply(&req, busy_reply()).await);
+        assert!(tokio::time::timeout(Duration::from_millis(50), reg.next_late_calendar_write()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_only_the_asked_phone_answers_and_a_repeat_counts_once() {
+        let reg = ControlRegistry::default();
+        let mut phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), |_| None).await;
+        let port = reg.clone();
+        let call = tokio::spawn(async move { port.cancel("pixel-1", &event()).await });
+        let req = phone.next_request(SEC).await.unwrap();
+        let forged = json!({"type": "calendar_result", "id": req["id"], "ok": false, "error": "gone"});
+        assert!(!reg.handle_calendar_result("pixel-2", &forged).await);
+        assert!(phone.reply(&req, json!({"ok": true})).await);
+        assert_eq!(call.await.unwrap(), Ok(()));
+        assert!(!phone.reply(&req, json!({"ok": true})).await);
+        assert!(!reg.handle_calendar_result("pixel-2", &forged).await);
+        assert!(tokio::time::timeout(Duration::from_millis(50), reg.next_late_calendar_write()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_a_dropped_connection_ends_the_wait_and_the_replay_is_kept() {
+        let reg = ControlRegistry::default();
+        let mut phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), |_| None).await;
+        let port = reg.clone();
+        let call = tokio::spawn(async move { port.book("pixel-1", &book()).await });
+        let req = phone.next_request(SEC).await.unwrap();
+        reg.unregister_client_sink("pixel-1", &phone.sink).await;
+        assert_eq!(call.await.unwrap(), Err(CalendarError::Offline));
+        assert_eq!(reg.calendar_capability("pixel-1").await, None);
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::Offline));
+        let _again = FakePhone::connect(&reg, "pixel-1", Some("rw"), |_| None).await;
+        assert!(!phone.reply(&req, json!({"ok": false, "error": "taken"})).await);
+        assert_eq!(reg.next_late_calendar_write().await.result, Err(CalendarError::Taken));
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_an_answer_after_the_caller_gave_up_is_kept() {
+        let reg = ControlRegistry::default();
+        let mut phone = FakePhone::connect(&reg, "pixel-1", Some("rw"), |_| None).await;
+        let port = reg.clone();
+        let call = tokio::spawn(async move { port.book("pixel-1", &book()).await });
+        let req = phone.next_request(SEC).await.unwrap();
+        call.abort();
+        assert!(call.await.unwrap_err().is_cancelled());
+        assert!(!phone.reply(&req, written()).await);
+        assert_eq!(reg.next_late_calendar_write().await.result, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_unchecked_and_older_phones_are_sent_nothing() {
+        let reg = ControlRegistry::default();
+        let mut old = FakePhone::connect(&reg, "pixel-1", None, |_| None).await;
+        assert_eq!(reg.busy("pixel-1", day(), None).await, Err(CalendarError::Unsupported));
+        assert_eq!(reg.book("pixel-1", &book()).await, Err(CalendarError::Unsupported));
+        assert!(old.next_request(Duration::from_millis(100)).await.is_none());
+
+        let mut unchecked = FakePhone::connect(&reg, "pixel-2", Some("rw"), |_| None).await;
+        reg.register_phone("pixel-2".into(), unchecked.sink.clone(), false).await;
+        assert_eq!(reg.calendar_capability("pixel-2").await, None);
+        assert_eq!(reg.book("pixel-2", &book()).await, Err(CalendarError::Unsupported));
+        assert!(unchecked.next_request(Duration::from_millis(100)).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn phone_calendar_the_capability_follows_hello_and_status() {
+        let reg = ControlRegistry::default();
+        let _phone = FakePhone::connect(&reg, "pixel-10341", Some("rw"), |_| None).await;
+        assert_eq!(reg.calendar_capability("pixel-10341").await, Some(Capability::ReadWrite));
+        // The work-profile copy goes by its main app's connection.
+        assert_eq!(reg.calendar_capability("pixel-1010341").await, Some(Capability::ReadWrite));
+        for (status, want) in [
+            (json!({"calendar": "r"}), Some(Capability::ReadOnly)),
+            (json!({"calendar": "none"}), Some(Capability::NoAccess)),
+            (json!({"calendar": "yes"}), None),
+            (json!({}), None),
+        ] {
+            reg.set_calendar("pixel-10341", Capability::from_msg(&status)).await;
+            assert_eq!(reg.calendar_capability("pixel-10341").await, want);
+        }
     }
 }

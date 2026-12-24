@@ -629,6 +629,21 @@ class NotifyPolicyTest {
         assertEquals(LocalNotices.OpenTarget("", "rec_demo_1"), LocalNotices.openTarget(NotifyEvent.SUMMARY, " ", "rec_demo_1"))
         assertEquals(LocalNotices.OpenTarget("calls", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, "", ""))
         assertEquals(LocalNotices.OpenTarget("settings", ""), LocalNotices.openTarget(NotifyEvent.SUMMARY, " settings ", "rec_demo_1"))
+        // A booking notice names the bookings tab, which wins over its call.
+        assertEquals(LocalNotices.OpenTarget("bookings", ""), LocalNotices.openTarget(NotifyEvent.REMINDER, "bookings", "rec_demo_1"))
+        // The booking it is about; nothing that could not be one, and on no other tab.
+        assertEquals(LocalNotices.OpenTarget("bookings", "", "task-1"), LocalNotices.openTarget(NotifyEvent.REMINDER, "bookings", "rec_demo_1", " task-1 "))
+        assertEquals(LocalNotices.OpenTarget("bookings", ""), LocalNotices.openTarget(NotifyEvent.REMINDER, "bookings", "rec_demo_1", "a')+b"))
+        assertEquals(LocalNotices.OpenTarget("errands", ""), LocalNotices.openTarget(NotifyEvent.ERRAND_RESULT, "", "rec_demo_1", "task-1"))
+        assertEquals(
+            "if(window.__openMobileTab)window.__openMobileTab('bookings','task-1');else location.hash='bookings/task-1';",
+            LocalNotices.openScript("bookings", "task-1"),
+        )
+        assertEquals(
+            "if(window.__openMobileTab)window.__openMobileTab('errands','');else location.hash='errands';",
+            LocalNotices.openScript("errands", "a')+b"),
+        )
+        assertNull(LocalNotices.openScript("x')", ""))
     }
 
     @Test

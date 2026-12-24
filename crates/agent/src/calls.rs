@@ -2474,6 +2474,8 @@ impl CallStore {
     /// recorded and the words so far go to disk. The next start closes it.
     pub async fn keep_for_restart(&self, mut call: ActiveCall) {
         let mut rec = call.to_record(None, None, 0);
+        // A time still waiting for their yes is not one the caller agreed to.
+        rec.appointment = rec.appointment.and_then(|a| a.agreed_only());
         // Dropping the call removes its spool folder: take it first.
         if let Some(spool) = call.spool.take() {
             for t in [&mut call.remote_mix, &mut call.tts_mix, &mut call.bed_mix] {

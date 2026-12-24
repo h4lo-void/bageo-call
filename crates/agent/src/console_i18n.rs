@@ -264,6 +264,17 @@ mod tests {
 
     /// The note under a summary waiting for the quota: every language has its
     /// own words with the time, and both pages show it.
+    /// Two fields with one id: a switch would turn the other one on too.
+    #[test]
+    fn no_id_is_used_twice_on_a_page() {
+        for page in [TEMPLATE, MOBILE_TEMPLATE] {
+            let mut seen = BTreeSet::new();
+            let ids = page.split(" id=\"").skip(1).filter_map(|rest| rest.split('"').next()).filter(|id| !id.contains(['$', '\'', '+']));
+            let twice: Vec<_> = ids.filter(|id| !seen.insert(*id)).collect();
+            assert!(twice.is_empty(), "ids used twice: {twice:?}");
+        }
+    }
+
     #[test]
     fn the_quota_note_is_in_every_language_and_on_both_pages() {
         let en = parsed("en");
@@ -285,6 +296,20 @@ mod tests {
         assert!(!TEMPLATE.contains("I18N[\""), "a language block is back in calls.html");
         assert_eq!(MOBILE_TEMPLATE.matches(MARKER).count(), 1);
         assert!(!MOBILE_TEMPLATE.contains("I18N[\""), "a language block is in standalone.html");
+    }
+
+    /// A tapped notice of a booking leads to that booking, by the page's function and by
+    /// its address.
+    #[test]
+    fn a_notice_opens_its_booking_on_the_bookings_tab() {
+        for wired in [
+            "window.__openMobileTab = function (tab, item) {",
+            "setHash(name === \"bookings\" && item ? name + \"/\" + item : name);",
+            "if (view === \"bookings\") { if (sub) boSeek = sub; boRender(); loadAppts(); }",
+            "const sought = boFind(list);",
+        ] {
+            assert_eq!(MOBILE_TEMPLATE.matches(wired).count(), 1, "{wired}");
+        }
     }
 
     #[test]

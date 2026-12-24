@@ -173,6 +173,9 @@ pub struct Words {
     pub ap_card_title: String,
     pub ap_what: String,
     pub ap_name: String,
+    pub ap_d_phone: String,
+    pub ap_d_people: String,
+    pub ap_d_note: String,
     pub ap_sms: String,
     pub ap_sms_will: String,
     pub ap_sms_off: String,
@@ -211,6 +214,42 @@ pub struct Words {
     pub ap_web_console: String,
     /// Label of the web link on the Telegram card.
     pub ap_web_label: String,
+    // With the phone's calendar.
+    /// In the calendar since the call.
+    pub ap_booked: String,
+    /// The button on a booked appointment's card.
+    pub ap_cancel: String,
+    pub ap_cancelled: String,
+    pub ap_restored: String,
+    pub ap_moved: String,
+    /// The caller wants another time; `{}` = the one it has.
+    pub ap_change_from: String,
+    /// The call ended before the AI could say that it is booked.
+    pub ap_unheard: String,
+    /// It got into the calendar after the caller was told it waits.
+    pub ap_untold: String,
+    // Why a button did nothing.
+    pub ap_busy_again: String,
+    pub ap_open_app: String,
+    pub ap_not_in_calendar: String,
+    /// The owner changed the event in the calendar; `{}` = when and what.
+    pub ap_event_edited: String,
+    pub ap_change_failed: String,
+    pub ap_past: String,
+    /// Before a time kept for a caller is let go; `{}` = the time.
+    pub ap_hold_ending: String,
+    /// The event of a call that does not count was deleted; `{}` = when and what.
+    pub ap_voided: String,
+    // Texts to the caller; `{}` = the time.
+    pub ap_sms_cancelled: String,
+    pub ap_sms_moved: String,
+    pub ap_sms_remind: String,
+    pub ap_remind_missed: String,
+    pub ap_remind_unknown: String,
+    pub ap_on_time_off: String,
+    /// `{new}` = the time that does not work, `{old}` = the one that stands.
+    pub ap_sms_kept: String,
+    pub ap_sms_restored: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
@@ -445,18 +484,19 @@ mod tests {
     /// `n_fit_` texts about a phone's call audio, then `s_quota_wait` and
     /// `s_late_summary` for a summary that waits for the quota, five
     /// `n_errand_ask_` labels for questions during a call, and the 49
-    /// `n_live_` words of the phone app's live call screens. Update the hashes
-    /// here when changing the files.
+    /// `n_live_` words of the phone app's live call screens, then the 20 `ap_`
+    /// ones for appointments in the phone's calendar. Update the hashes here
+    /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "a83dda15e569b7741548abb37daed963f4f20d09a7aba53b8dab6b3c2583d6a0", 219),
-        ("zh-TW", "8019af54d2ef38dd8bbf40deb6aa591e9de2fc2fc3a9f4811ae4648b23abfec8", 219),
-        ("zh-CN", "34e507398af93916dbec606088f9925e47b377191377bcbe992c616e2c096f4b", 219),
-        ("ja", "9b639c592d874868ac44f349984f083e28d6dac77bc9c2d551d8f9dbacb71641", 219),
-        ("ko", "00dd6ad24ce1d0997e25fd0fee4baf6054f44a020e5dfedf0a7daab40d26762c", 219),
-        ("es", "915d6e5e6aed362b9ef00f14a96cb9fb0e91f0093548c38072c430df5698526c", 219),
-        ("fr", "f4e35bc1080a93f70a372be443761587cb79b4d055e42f3143563400efacded0", 219),
-        ("de", "6514d2d3f366e9bca531f73a80362dad50edc812464bf77cfcce322cfd3ab887", 219),
-        ("pt", "03135aa0b64d3b252a364a9d0f1f912609a0f969c3a8d1c826283ec31cb8e08d", 219),
+        ("en", "26a76df7666b2331f65316103f69500d8b032212a32025e0a54f467174ebeb56", 246),
+        ("zh-TW", "890a402e6d252877d839364ce9b6ef56aee848e8408e9dc2ff7d387eefd4f170", 246),
+        ("zh-CN", "60ba178e5502b9ab7e888cb61c522e7dbff6d0af9b128555a882c9c7eae2401b", 246),
+        ("ja", "0d2e0f52d08403f017d472b06632d95381b741b126dca84cee93bb640eec27a7", 246),
+        ("ko", "91ca6a7a1502963b1c53fc1ae844a8d939be47515ca2560cdfd12ba0c2a40e3f", 246),
+        ("es", "bf1f10946d62ae433ce375016745943b670e3c9c6ffa9fa9ec6e336fdf3628a0", 246),
+        ("fr", "33b786cb57fbe411b6b06be08d3d067f46f62415e28f9b194223a63517020232", 246),
+        ("de", "292a13b01426b31b0940532fcb9fd765065d092970f816e50791563d0085b3cd", 246),
+        ("pt", "17820231504703591142cab96d9a17caf327982ef56e8fe75acf5c49c07abf43", 246),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

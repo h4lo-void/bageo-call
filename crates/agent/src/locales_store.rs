@@ -1266,7 +1266,7 @@ mod tests {
         let t = use_gz(&gz(builtin().version + 1, |v| {
             v["langs"]["th"]["speech"].as_object_mut().unwrap().remove("hello");
             let s = v["langs"]["it"]["notify"]["strings"].as_object_mut().unwrap();
-            let keys: Vec<String> = s.keys().take(10).cloned().collect();
+            let keys: Vec<String> = s.keys().take(20).cloned().collect();
             for k in keys {
                 s.remove(&k);
             }
@@ -1641,7 +1641,8 @@ mod tests {
         let notify_raw = std::fs::read_to_string(dir.join("data/i18n/notify/_meta.json")).unwrap();
         let console_raw = std::fs::read_to_string(dir.join("static/i18n/_meta.json")).unwrap();
 
-        assert!(CONSOLE_META.len() < 40_000, "CONSOLE_META too large: {} bytes", CONSOLE_META.len());
+        // 48,000 since the booking features added their texts.
+        assert!(CONSOLE_META.len() < 48_000, "CONSOLE_META too large: {} bytes", CONSOLE_META.len());
         assert!(CONSOLE_META.len() * 4 < console_raw.len(), "CONSOLE_META {} vs {}", CONSOLE_META.len(), console_raw.len());
         assert!(NOTIFY_META.len() * 4 < notify_raw.len(), "NOTIFY_META {} vs {}", NOTIFY_META.len(), notify_raw.len());
 

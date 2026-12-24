@@ -122,7 +122,7 @@ pub struct TaskRecord {
     #[serde(default)]
     pub events: Vec<String>,
     /// An appointment the AI took on a call (intent `appointment`): its time,
-    /// what it is and how far it got. Decided by [`crate::appointments::decide`].
+    /// what it is and how far it got. Decided and changed by [`crate::appointments::Owner`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appointment: Option<crate::appointments::Appointment>,
 }
@@ -156,18 +156,44 @@ struct TaskIndex {
 pub struct TaskStore {
     root: PathBuf,
     index: Mutex<TaskIndex>,
+    /// The times kept for callers, in step with the appointments here.
+    desk: Arc<crate::appointments::Desk>,
 }
 
 impl TaskStore {
+    #[cfg(test)]
     pub fn new(root: PathBuf) -> Arc<Self> {
+        Self::new_in(root, None)
+    }
+
+    /// Take one task out, as if it had never been here.
+    #[cfg(test)]
+    pub(crate) async fn forget(&self, id: &str) {
+        let mut idx = self.index.lock().await;
+        if let Some(at) = idx.tasks.iter().position(|t| t.id == id) {
+            self.desk.forget(&idx.tasks.remove(at));
+        }
+    }
+
+    /// `home`: the owner's country ([`crate::phone_region::home_region`]), how a
+    /// caller's number without a country code reads when no SIM is known.
+    pub fn new_in(root: PathBuf, home: Option<String>) -> Arc<Self> {
         if let Err(e) = crate::private_file::create_dir_private(&root) {
             warn!("tasks dir create {}: {e}", root.display());
         }
         let index = load_or_rebuild_index(&root).unwrap_or_default();
+        let desk = Arc::new(crate::appointments::Desk::new(home));
+        index.tasks.iter().for_each(|t| desk.sync(t));
         Arc::new(Self {
             root,
             index: Mutex::new(index),
+            desk,
         })
+    }
+
+    /// The times kept for callers and the bookings to come.
+    pub fn desk(&self) -> Arc<crate::appointments::Desk> {
+        self.desk.clone()
     }
 
     pub fn root(&self) -> &Path {
@@ -186,6 +212,7 @@ impl TaskStore {
                 continue;
             }
             save_task_file(&self.root, &t)?;
+            self.desk.sync(&t);
             idx.tasks.push(t);
             added += 1;
         }
@@ -197,7 +224,7 @@ impl TaskStore {
     }
 
     /// Remove task metadata older than the call retention window, keeping any
-    /// unfinished tasks or appointments whose scheduled date has not yet aged out.
+    /// appointments whose scheduled date has not yet aged out, answered or not.
     pub async fn purge_expired(&self, retention_days: u32) {
         let days = i64::from(retention_days.clamp(1, 3650));
         let cutoff = Utc::now() - Duration::days(days);
@@ -209,6 +236,7 @@ impl TaskStore {
                 if Self::should_retain_on_purge(task, cutoff, local_now, days) {
                     true
                 } else {
+                    self.desk.forget(task);
                     expired.push(task.id.clone());
                     false
                 }
@@ -243,15 +271,13 @@ impl TaskStore {
         retention_days: i64,
     ) -> bool {
         if let Some(appt) = task.appointment.as_ref() {
-            if appt.status == crate::appointments::PENDING {
-                return true;
-            }
             let start = chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M")
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M:%S"));
-            if let Ok(dt) = start {
-                if dt + Duration::days(retention_days) > local_now {
-                    return true;
-                }
+            match start {
+                Ok(dt) if appt.here(dt) + Duration::days(retention_days) > local_now => return true,
+                // One that waits for the owner goes once its time is that long past.
+                Err(_) if appt.status == crate::appointments::PENDING => return true,
+                _ => {}
             }
         }
         let stamp = if task.updated_at.trim().is_empty() {
@@ -264,8 +290,21 @@ impl TaskStore {
             .unwrap_or(false)
     }
 
+    /// An appointment that waits for the owner, or whose time is still to come: it
+    /// outlives its call.
+    fn still_wanted(appt: &crate::appointments::Appointment, local_now: chrono::NaiveDateTime) -> bool {
+        if appt.status == crate::appointments::PENDING {
+            return true;
+        }
+        chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M")
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(appt.start.trim(), "%Y-%m-%dT%H:%M:%S"))
+            .is_ok_and(|start| appt.here(start) > local_now)
+    }
+
     /// Delete every task belonging to any of `call_ids` (used when call history
-    /// is deleted from the console). Returns the number of removed tasks.
+    /// is deleted from the console). An appointment to come or waiting for the
+    /// owner stays, without what was said on the call. Returns the number of
+    /// removed tasks.
     pub async fn delete_by_call_ids(
         &self,
         call_ids: &std::collections::HashSet<String>,
@@ -273,18 +312,30 @@ impl TaskStore {
         if call_ids.is_empty() {
             return 0;
         }
+        let local_now = chrono::Local::now().naive_local();
         let mut removed = Vec::new();
         {
             let mut idx = self.index.lock().await;
-            idx.tasks.retain(|task| {
-                if call_ids.contains(&task.call_id) {
-                    removed.push(task.id.clone());
-                    false
-                } else {
-                    true
+            let mut stripped = false;
+            idx.tasks.retain_mut(|task| {
+                if !call_ids.contains(&task.call_id) {
+                    return true;
                 }
+                if task.appointment.as_ref().is_some_and(|a| Self::still_wanted(a, local_now)) {
+                    task.summary.clear();
+                    task.transcript.clear();
+                    task.voicemail_path = None;
+                    stripped = true;
+                    if let Err(e) = save_task_file(&self.root, task) {
+                        warn!("task save after call delete failed: {e:#}");
+                    }
+                    return true;
+                }
+                self.desk.forget(task);
+                removed.push(task.id.clone());
+                false
             });
-            if !removed.is_empty() {
+            if stripped || !removed.is_empty() {
                 if let Err(e) = save_index(&self.root, &idx) {
                     warn!("task index save after call delete failed: {e:#}");
                 }
@@ -315,7 +366,13 @@ impl TaskStore {
         }
         task.summary = normalize_task_text(&task.summary);
         task.transcript = normalize_task_text(&task.transcript);
+        if let Some(a) = task.appointment.as_mut() {
+            a.note_agreed(None, Utc::now().timestamp());
+        }
         self.persist(&task).await?;
+        if task.appointment.is_some() {
+            crate::reminders::changed();
+        }
         info!(
             "task create id={} call_id={} status={:?}",
             task.id, task.call_id, task.status
@@ -356,9 +413,17 @@ impl TaskStore {
             idx.tasks.insert(0, loaded);
             0
         };
+        let before = idx.tasks[pos].appointment.clone();
         f(&mut idx.tasks[pos]);
+        if let Some(a) = idx.tasks[pos].appointment.as_mut() {
+            a.note_agreed(before.as_ref(), Utc::now().timestamp());
+        }
+        if before != idx.tasks[pos].appointment {
+            crate::reminders::changed();
+        }
         idx.tasks[pos].updated_at = now_rfc3339();
         let updated = idx.tasks[pos].clone();
+        self.desk.sync(&updated);
         save_task_file(&self.root, &updated)?;
         idx.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         if let Err(e) = save_index(&self.root, &idx) {
@@ -414,6 +479,18 @@ impl TaskStore {
         .await
     }
 
+    /// Note the reminder of the time `start` and how it went; `sent`: a text
+    /// left the phone then (unix seconds).
+    pub(crate) async fn set_reminder(&self, id: &str, start: &str, result: &str, sent: Option<i64>) -> Result<TaskRecord> {
+        self.mutate(id, |task| {
+            if let Some(a) = task.appointment.as_mut() {
+                (a.reminded_for, a.reminder) = (start.to_string(), result.to_string());
+                a.sent_at.extend(sent);
+            }
+        })
+        .await
+    }
+
     pub async fn push_event(&self, id: &str, event: &str) -> Result<TaskRecord> {
         let evt = event.to_string();
         self.mutate(id, |task| {
@@ -424,6 +501,7 @@ impl TaskStore {
 
     async fn persist(&self, task: &TaskRecord) -> Result<()> {
         save_task_file(&self.root, task)?;
+        self.desk.sync(task);
         let mut idx = self.index.lock().await;
         if let Some(slot) = idx.tasks.iter_mut().find(|t| t.id == task.id) {
             *slot = task.clone();
@@ -677,7 +755,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn purge_expired_keeps_pending_and_future_appointments() {
+    async fn purge_expired_goes_by_the_time_of_an_appointment_answered_or_not() {
         let root = temp_tasks_root();
         let store = TaskStore::new(root.clone());
         let old_ts = (Utc::now() - Duration::days(20)).to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -699,7 +777,15 @@ mod tests {
             ..Default::default()
         });
         let pending_id = pending_appt.id.clone();
+        let mut pending_future = pending_appt.clone();
+        pending_future.id = "pending-future".to_string();
+        pending_future.appointment.as_mut().unwrap().start = future_start.clone();
+        let mut pending_unread = pending_appt.clone();
+        pending_unread.id = "pending-unread".to_string();
+        pending_unread.appointment.as_mut().unwrap().start = "next week".to_string();
         store.create(pending_appt).await.unwrap();
+        store.create(pending_future).await.unwrap();
+        store.create(pending_unread).await.unwrap();
 
         let mut future_confirmed = draft_from_voicemail("c2", "s1", "0900000002", "", ReplyMethod::Phone, None, false);
         future_confirmed.created_at = old_ts.clone();
@@ -729,9 +815,48 @@ mod tests {
 
         store.purge_expired(15).await;
 
-        assert!(store.get(&pending_id).await.is_some(), "pending appointment must not be purged");
+        assert!(store.get(&pending_id).await.is_none(), "a pending one goes once its time is long past");
+        assert!(store.get("pending-future").await.is_some(), "a pending one to come must not be purged");
+        assert!(store.get("pending-unread").await.is_some(), "nor one whose time cannot be read");
         assert!(store.get(&future_id).await.is_some(), "future confirmed appointment must not be purged");
         assert!(store.get(&ignored_id).await.is_none(), "old declined appointment should be purged");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_call_keeps_the_appointments_to_come_without_what_was_said() {
+        let root = temp_tasks_root();
+        let store = TaskStore::new(root.clone());
+        let at = |days: i64| (chrono::Local::now().naive_local() + Duration::days(days)).format("%Y-%m-%dT%H:%M").to_string();
+        let mut ids = Vec::new();
+        for (n, appt) in [
+            Some((crate::appointments::PENDING, at(-20))),
+            Some((crate::appointments::CONFIRMED, at(3))),
+            Some((crate::appointments::CONFIRMED, at(-1))),
+            None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut t = draft_from_voicemail("c-del", "s1", "0900000001", "2026-08-01/c-del_vm.wav", ReplyMethod::Phone, None, false);
+            t.summary = format!("summary {n}");
+            t.transcript = format!("transcript {n}");
+            t.appointment = appt.map(|(status, start)| crate::appointments::Appointment { start, status: status.into(), ..Default::default() });
+            ids.push(store.create(t).await.unwrap().id);
+        }
+
+        let removed = store.delete_by_call_ids(&std::collections::HashSet::from(["c-del".to_string()])).await;
+
+        assert_eq!(removed, 2, "a past appointment and a message go");
+        let again = TaskStore::new(root.clone());
+        for s in [&store, &again] {
+            for id in &ids[..2] {
+                let t = s.get(id).await.expect("an appointment to come stays");
+                assert_eq!((t.summary.as_str(), t.transcript.as_str(), t.voicemail_path), ("", "", None));
+                assert_eq!(t.call_id, "c-del");
+            }
+            assert!(s.get(&ids[2]).await.is_none() && s.get(&ids[3]).await.is_none());
+        }
         let _ = fs::remove_dir_all(root);
     }
 

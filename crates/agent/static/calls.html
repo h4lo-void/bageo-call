@@ -930,8 +930,8 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
 #sheets dialog:not(.bottom){padding:0;overflow:hidden;inset-block-start:50%;max-block-size:calc(100vh - 32px);max-block-size:calc(100dvh - 32px);transform:translate(-50%,calc(-50% - 4rem))}
 #sheets dialog:not(.bottom):is([open],.active){transform:translate(-50%,-50%)}
 #sheets dialog:not(.bottom)>form{max-block-size:calc(100vh - 34px);max-block-size:calc(100dvh - 34px);overflow-y:auto;overscroll-behavior:contain}
-#sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end}
-#sheets dialog .dlg-btns>button{flex:0 0 auto;min-block-size:40px;padding-inline:20px}
+#sheets dialog .dlg-btns{margin:20px 0 0;padding:0;position:static;background:none;justify-content:flex-end;flex-wrap:wrap}
+#sheets dialog .dlg-btns>button{flex:0 1 auto;min-block-size:40px;max-inline-size:100%;padding-inline:20px;white-space:normal;overflow-wrap:anywhere;text-align:center}
 .beer .btn{border-radius:999px}
 .beer .btn.primary{border-color:transparent}
 .beer .ex-list{background:transparent;border-color:var(--outline-variant)}
@@ -1679,6 +1679,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <div class="bfld"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
               <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div></div>
           </div>
+          <div class="bfld" id="scamShopOff" hidden><div class="help" data-i18n="f_shop_no_scam"></div></div>
         </div></div>
 
         <!-- About you (the card keeps its old id and #settings/prompt address) -->
@@ -1794,13 +1795,14 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <select id="f-appointment_mode" data-k="appointment_mode" data-t="text" style="max-width:20rem">
               <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_confirm"></option>
             </select>
-            <div class="help" data-i18n="f_appt_mode_h"></div></div>
+            <div class="help" data-i18n="f_appt_mode_h"></div>
+            <div class="help" id="apptCalOnly" data-i18n="f_appt_cal_only" hidden></div></div>
           <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <div class="bfld"><label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
             <select id="f-appointment_reply" data-k="appointment_reply" data-t="text" style="max-width:20rem">
-              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option><option value="none" data-i18n="ap_reply_none"></option>
             </select>
-            <div class="help" data-i18n="f_appt_reply_h"></div></div>
+            <div class="help" id="apptReplyHelp" data-i18n="appt_auto_now"></div></div>
         </div></div>
 
         <!-- Backup -->
@@ -3488,7 +3490,8 @@ function downloadCallWav(c, tr) {
 }
 async function deleteCallRecord(c) {
   if (!c || isLive(c)) return;
-  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b"), ok: t("d_del_call"), danger: true });
+  const kept = apptTasks.some((tk) => tk.call_id === c.id && apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("d_del_call_t"), body: t("d_del_call_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("d_del_call"), danger: true });
   if (!yes) return;
   try {
     await api("/call/" + encodeURIComponent(c.id), { method: "DELETE" });
@@ -3505,7 +3508,8 @@ async function deleteCallRecord(c) {
 }
 async function clearAllCalls() {
   if (!calls.some((c) => !isLive(c))) return;
-  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b"), ok: t("calls_clear_all"), danger: true });
+  const kept = apptTasks.some((tk) => apptKeptAfterCall(tk.appointment));
+  const yes = await ask({ title: t("calls_clear_t"), body: t("calls_clear_b") + (kept ? " " + t("d_del_appt_kept") : ""), ok: t("calls_clear_all"), danger: true });
   if (!yes) return;
   $("btnClearCalls").disabled = true;
   try {
@@ -4307,7 +4311,9 @@ $("btnBlock").addEventListener("click", async () => {
   if (!num) return;
   const known = contactOf(c);
   if (known && known.kind === "blacklist") return toast(t("d_blocked_already", { num }));
-  const reason = await ask({ title: t("d_block_title", { num }), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
+  // Blocking moves a Whitelist or Stall list contact onto the Blacklist. Say which list first.
+  const leave = known && (known.kind === "whitelist" || known.kind === "stall") ? t(known.kind === "whitelist" ? "d_block_leave_wl" : "d_block_leave_stall") : "";
+  const reason = await ask({ title: t("d_block_title", { num }), body: leave, label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
   if (reason == null) return;
   try {
     // On the Blacklist in Contacts: the contact with this number, else a new one.
@@ -4987,6 +4993,16 @@ function wlModeHelp() {
   help.textContent = t(help.dataset.i18n);
 }
 $("f-whitelist_mode").addEventListener("change", wlModeHelp);
+// Unless it is a text or nothing, the AI rings them as soon as "Accept" is tapped.
+function apptReplyHelp() {
+  const way = $("f-appointment_reply").value, help = $("apptReplyHelp");
+  const texts = document.querySelector('[data-k="appointment_sms"]').checked;
+  help.hidden = way === "none" || (way === "sms" && texts);
+  help.dataset.i18n = way === "auto" && texts ? "appt_auto_now" : "appt_call_now";
+  help.textContent = t(help.dataset.i18n);
+}
+$("f-appointment_reply").addEventListener("change", apptReplyHelp);
+document.querySelector('[data-k="appointment_sms"]').addEventListener("change", apptReplyHelp);
 // The full transfer terms: in the docs, in the console's language when there is a copy.
 const WL_TERMS_DOC = {
   "zh-TW": "zh-TW/PRIVACY_AND_LEGAL.md#部署者獨立法律責任免責與雙重授權",
@@ -6316,7 +6332,7 @@ function switchPromptStyle() {
   $("defaultPrompt").textContent = curDefaultPrompt();
 }
 function isDirty(el) {
-  if (!S) return false;
+  if (!S || el.dataset.shopOff) return false;
   if (el.dataset.k === "gemini_persona_prompt") {
     syncPromptDraft();
     return promptDraft.persona.trim() !== String(S.gemini_persona_prompt || "").trim()
@@ -6386,6 +6402,9 @@ function populate() {
   relabelSettings(true);
   langPartialSync();
   wlModeHelp();
+  apptReplyHelp();
+  // Only a restored phone backup brings this setting here, where it does nothing.
+  $("apptCalOnly").hidden = S.appointment_calendar !== true;
   updateDirty();
   rejectTextCount();
   refreshRejectWords();
@@ -6397,6 +6416,7 @@ function populate() {
   pkLoad();
   // The environment's bot can take commands only when it is set up.
   $("tgEnvCtl").hidden = !(S.telegram_bot_token_set && String(S.telegram_chat_id || "").trim());
+  syncLiveSwitch();
 }
 // Everything on the Settings view whose text is made in code (called on a
 // language switch too; it must not lose what is typed but not saved).
@@ -7651,7 +7671,19 @@ function upApplyState(d) {
   for (const k of [...upHowIds]) if (!keep.has(k)) upHowIds.delete(k);
   for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
   upState = { kind: String(d.kind || ""), items: next };
+  syncLiveSwitch();
   upRender();
+}
+// Phone standalone always writes AI answering back on. The same install kind
+// /updates already reports: hide the switch there. Computer and Docker keep it.
+function syncLiveSwitch() {
+  const el = document.querySelector('#setForm [data-k="gemini_live_enabled"]');
+  const row = el && el.closest("label.bsw");
+  if (!row) return;
+  const hide = upState.kind === "phone_standalone";
+  row.hidden = hide;
+  const hr = row.previousElementSibling;
+  if (hr && hr.classList.contains("hr")) hr.hidden = hide;
 }
 async function upRefresh() {
   try {
@@ -8810,6 +8842,20 @@ function tsRender(animate) {
     if (level === 1) tsReplay(wing, "bts-wave"); else wing.classList.remove("bts-wave");
   }
 }
+// Shop mode (set on the phone, here after a restored backup) switches sales / scam
+// protection off and keeps the saved values: they show as off, cannot be pressed, and
+// are never counted as changed.
+function syncShopScam(shop) {
+  for (const k of ["persona_stall_spam", "scam_review_without_keywords", "persona_stall_max_min"]) {
+    const el = form.querySelector(`[data-k="${k}"]`);
+    if (el.type === "checkbox") {
+      if (shop) { el.dataset.shopOff = "1"; el.checked = false; }
+      else if (el.dataset.shopOff) { delete el.dataset.shopOff; el.checked = !!S[k]; }
+    }
+    el.disabled = shop;
+  }
+  $("scamShopOff").hidden = !shop;
+}
 // After any edit: the AI assistant wears a headset, "As me" holds the phone; the slider
 // stays adjustable at all times; answer 3 follows the answer style.
 function tsSync() {
@@ -8823,6 +8869,10 @@ function tsSync() {
   const own = !!cur && cur !== String(curDefaultPrompt() || "").trim() && cur !== String(curDefaultTemplate() || "").trim();
   $("f-talk_style_level").disabled = false;
   $("tsCustomNote").hidden = !own;
+  // Bageo also knows a saved copy of an older or other-language built-in prompt.
+  const style = pickedStyle();
+  const savedCopy = !!(S && S.builtin_prompts && S.builtin_prompts[style]) && cur === String(S[`gemini_${style}_prompt`] || "").trim();
+  syncShopScam(!!(S && S.shop_mode) && (!own || savedCopy));
   $("tsField").classList.remove("off");
   $("abExtraCount").textContent = String(textLen($("f-about_extra").value));
   tsRender(false);
@@ -9779,6 +9829,8 @@ function apptWhen(a) {
   return full(s) + (s.toDateString() === e.toDateString() ? "–" + strf(f.end, e, "") : " – " + full(e));
 }
 const apptPending = () => apptTasks.filter((tk) => tk.appointment.status === "pending");
+// The agent's rule (tasks.rs still_wanted) for what outlives a deleted call.
+const apptKeptAfterCall = (a) => a.status === "pending" || (a.status !== "declined" && (parseStamp(a.start) || 0) > Date.now());
 // One appointment of a call as it stands now: its task (fresher than the call's
 // notes; a call's appointments are told apart by their tag) and its status.
 function apptView(callId, ap) {
@@ -9935,7 +9987,7 @@ function renderAppts() {
           h("dt", { text: t("ap_k_who") }), h("dd", { text: apptWho(tk) }),
           h("dt", { text: t("ap_k_what") }), h("dd", { text: a.title || "—" }),
           h("dt", { text: t("ap_k_when") }), h("dd", { text: apptWhen(a) })),
-        h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
+        tk.call_gone ? null : h("div", { class: "appt-sub" }, h("a", { href: "#call=" + encodeURIComponent(tk.call_id), text: t("ap_open_call") })),
         // An Accept the calendar did not take: it still waits, press again.
         st === "pending" && a.write_error ? h("p", { class: "note", text: a.write_error }) : null,
         // Kept without the caller's yes to the time read back: check it with them first.
@@ -9967,7 +10019,7 @@ async function decideAppt(id, confirm) {
   try {
     const d = await api("/tasks/" + encodeURIComponent(id) + (confirm ? "/confirm" : "/ignore"), jsonBody("POST", reply ? { reply } : {}));
     apptShown.add(id);
-    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? d.task : x));
+    if (d.task && d.task.appointment) apptTasks = apptTasks.map((x) => (x.id === id ? { ...d.task, call_gone: x.call_gone } : x));
   } catch (e) {
     apptResult = { id, text: e.message };
   } finally {

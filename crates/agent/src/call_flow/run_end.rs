@@ -42,9 +42,17 @@ pub(crate) async fn run_gemini_session_to_end(
         urgent_reason,
         urgent_call: urgent_ctl,
         caller,
+        scam_defence,
         ..
     } = core;
     let caller_at_end = caller.clone();
+    if !scam_defence {
+        if let Some(_lease) = media_call_guard.lease_current().await {
+            if let Some(c) = active_call.lock().await.as_mut() {
+                c.push_event(SCAM_DEFENCE_OFF);
+            }
+        }
+    }
     // What the caller agrees to goes with this call's record.
     if let Some(book) = appointments {
         if let Some(_lease) = media_call_guard.lease_current().await {

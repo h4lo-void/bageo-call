@@ -604,5 +604,45 @@ object Prefs {
         sp(ctx).edit().putLong(KEY_STANDALONE_DND_AI_AT, nowMs).apply()
     }
 
+    /** The phone calendar Bageo writes into; null = none picked. Ids only mean something on this phone. */
+    fun calendarWrite(ctx: Context): Long? =
+        sp(ctx).getLong(KEY_CALENDAR_WRITE, NO_CALENDAR).takeIf { it != NO_CALENDAR }
+
+    fun setCalendarWrite(ctx: Context, id: Long?) {
+        sp(ctx).edit().putLong(KEY_CALENDAR_WRITE, id ?: NO_CALENDAR).apply()
+    }
+
+    /** Phone calendars Bageo does not look at. */
+    fun calendarExcluded(ctx: Context): Set<Long> =
+        sp(ctx).getStringSet(KEY_CALENDAR_EXCLUDED, null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+
+    fun setCalendarExcluded(ctx: Context, ids: Set<Long>) {
+        sp(ctx).edit().putStringSet(KEY_CALENDAR_EXCLUDED, ids.map { it.toString() }.toSet()).apply()
+    }
+
+    /** Event id to calendar id for the events Bageo wrote or looked at, oldest first. */
+    fun calendarEvents(ctx: Context): Map<Long, Long> {
+        val out = LinkedHashMap<Long, Long>()
+        for (pair in sp(ctx).getString(KEY_CALENDAR_EVENTS, "").orEmpty().split(',')) {
+            val event = pair.substringBefore(':').toLongOrNull() ?: continue
+            out[event] = pair.substringAfter(':').toLongOrNull() ?: continue
+        }
+        return out
+    }
+
+    fun rememberCalendarEvent(ctx: Context, eventId: Long, calendarId: Long) {
+        val kept = LinkedHashMap(calendarEvents(ctx))
+        if (kept[eventId] == calendarId) return
+        kept.remove(eventId)
+        kept[eventId] = calendarId
+        val text = kept.entries.toList().takeLast(MAX_CALENDAR_EVENTS).joinToString(",") { "${it.key}:${it.value}" }
+        sp(ctx).edit().putString(KEY_CALENDAR_EVENTS, text).apply()
+    }
+
+    private const val KEY_CALENDAR_EVENTS = "CALENDAR_EVENT_CALENDARS"
+    private const val MAX_CALENDAR_EVENTS = 500
+    private const val KEY_CALENDAR_WRITE = "CALENDAR_WRITE_ID"
+    private const val KEY_CALENDAR_EXCLUDED = "CALENDAR_EXCLUDED_IDS"
+    private const val NO_CALENDAR = -1L
     private const val NO_SUB_ID = -1
 }

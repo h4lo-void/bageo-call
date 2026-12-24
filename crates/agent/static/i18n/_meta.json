@@ -319,6 +319,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "ap_call_limit": {
+    "where": "a label or sentence in the console. English: Told too many times. Contact them yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ap_call_failed": {
     "where": "a label or sentence in the console. English: The AI's call-back couldn't be placed",
     "who": "the owner",
@@ -463,6 +468,31 @@
   },
   "ap_res_yes_sent": {
     "where": "a label or sentence in the console. English: Accepted, text sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_paid_number": {
+    "where": "a label or sentence in the console. English: paid or service number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_abroad": {
+    "where": "a label or sentence in the console. English: number abroad, not texted automatically",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_c_limit": {
+    "where": "a label or sentence in the console. English: told too many times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_too_many": {
+    "where": "a label or sentence in the console. English: Told too many times. Contact them yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_too_soon": {
+    "where": "a label or sentence in the console. English: Just sent. Try again in a minute.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1728,6 +1758,16 @@
       "{num}"
     ]
   },
+  "d_block_leave_stall": {
+    "where": "confirmation when blocking a Stall list number. English: Leaves “Stall list”.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_block_leave_wl": {
+    "where": "confirmation when blocking a Whitelist number. English: Leaves “Whitelist”.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_block_ok": {
     "where": "a label or sentence in the console. English: Add to Blacklist",
     "who": "the owner",
@@ -1779,6 +1819,31 @@
   },
   "d_del_call_b": {
     "where": "a label or sentence in the console. English: Summary, transcript and recording go too. Can't undo.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_del_appt_kept": {
+    "where": "Added to the delete-call and clear-all confirmations when bookings remain. English: Booked appointments stay.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_call_now": {
+    "where": "Booking settings, help under 'how to tell the caller' when AI phone call is picked. English: The AI calls the caller as soon as you tap Accept.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_auto_now": {
+    "where": "Booking settings, help under 'how to tell the caller' when Automatic is picked. English: Texts when it can. If not, the AI calls the caller as soon as you tap Accept.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_ring_off": {
+    "where": "Important callers page, warning when the chosen way needs a ring but that alert is switched off. English: “{name}” alerts are off, so the phone won't ring.",
+    "who": "the owner",
+    "placeholders": ["{name}"]
+  },
+  "imp_ring_off_go": {
+    "where": "Button on that warning that opens the notification page. English: Notification settings",
     "who": "the owner",
     "placeholders": []
   },
@@ -3903,6 +3968,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_shop_mode": {
+    "where": "Phone app, Settings > Speaking, a switch under Talk style: the AI answers the phone as shop staff do. English: Shop mode",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_mode_h": {
+    "where": "the one line under the Shop mode switch. English: Treats callers as customers. Off: chats as with friends, family or colleagues.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_name": {
+    "where": "a text field shown when Shop mode is on. English: Shop name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_name_ph": {
+    "where": "example text in the empty Shop name field. English: e.g. Sunny Cafe",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_shop_no_scam": {
+    "where": "one line under the Shop name field and at the end of the scam settings card, while Shop mode is on. English: Scam protection is off while shop mode is on.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_reply_lang": {
     "where": "a label or sentence in the console. English: Reply in the caller's language",
     "who": "the owner",
@@ -3954,7 +4044,7 @@
     "placeholders": []
   },
   "f_stall_h": {
-    "where": "a label or sentence in the console. English: Gives nothing and agrees to nothing. Off: declines and hangs up.",
+    "where": "a label or sentence in the console. English: Off: declines and hangs up. “Stall list” still talks.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6942,6 +7032,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "ts_custom_shop": {
+    "where": "Phone app, Settings > Speaking, under Talk style when the owner's own prompt is in use. English: Your own prompt is in use, so the talk style and shop mode are not applied.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ts_formal": {
     "where": "a label or sentence in the console. English: Formal",
     "who": "the owner",
@@ -8684,6 +8779,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "m_nset_all": {
+    "where": "the master switch at the top of the phone's notification settings (like Android's \"All notifications\" switch). English: All phone notifications",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_all_off": {
+    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. No other alerts, even AI questions.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_setup_left": {
     "where": "a label or sentence in the console. English: Steps left: {n}",
     "who": "the owner",
@@ -9464,6 +9569,683 @@
   },
   "er_reason_fallback_taken": {
     "where": "Result reason, never the raw code. English: Backup followed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_call_mode": {
+    "where": "a label or sentence in the console. English: Booking calls",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_note": {
+    "where": "a label or sentence in the console. English: Take a note and ask me",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal": {
+    "where": "a label or sentence in the console. English: Check phone calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_note_h": {
+    "where": "a label or sentence in the console. English: Decide on the “Bookings” tab or in the notification.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_accept": {
+    "where": "a label or sentence in the console. English: When free",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_hold": {
+    "where": "a label or sentence in the console. English: Hold until I accept",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_direct": {
+    "where": "a label or sentence in the console. English: Book right away",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_direct_contacts": {
+    "where": "a label or sentence in the console. English: Book contacts right away",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_direct_h": {
+    "where": "a label or sentence in the console. English: Adds it to your calendar and tells you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_days": {
+    "where": "a label or sentence in the console. English: Days",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_hours": {
+    "where": "a label or sentence in the console. English: Hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_from": {
+    "where": "a label or sentence in the console. English: From",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_to": {
+    "where": "a label or sentence in the console. English: To",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_len": {
+    "where": "a label or sentence in the console. English: Length",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_range2": {
+    "where": "a label or sentence in the console. English: Second time range",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_buffer": {
+    "where": "a label or sentence in the console. English: Gap between",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_notice": {
+    "where": "a label or sentence in the console. English: Earliest notice",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_hold": {
+    "where": "a label or sentence in the console. English: Hold for",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_event_remind": {
+    "where": "Settings, bookings: switch for a calendar reminder before a booked event; hours and minutes follow. English: Remind me before",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_horizon": {
+    "where": "a label or sentence in the console. English: Book up to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_caller_changes": {
+    "where": "a label or sentence in the console. English: Callers can cancel or change",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_calendars": {
+    "where": "a label or sentence in the console. English: Calendars",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_write": {
+    "where": "a label or sentence in the console. English: Add bookings to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_watch": {
+    "where": "a label or sentence in the console. English: Check these",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "unit_hours": {
+    "where": "a label or sentence in the console. English: hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_range_dur": {
+    "where": "a label or sentence in the console. English: Enter {min} to {max}",
+    "who": "the owner",
+    "placeholders": [
+      "{min}",
+      "{max}"
+    ]
+  },
+  "appt_err_days": {
+    "where": "a label or sentence in the console. English: Pick at least one day",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_err_hours": {
+    "where": "a label or sentence in the console. English: End must be after start",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_need": {
+    "where": "a label or sentence in the console. English: Allow calendar access to check times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_readonly": {
+    "where": "a label or sentence in the console. English: Read only: bookings are not added",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_none": {
+    "where": "a label or sentence in the console. English: No calendar to check. Show one in your calendar app",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_gone": {
+    "where": "a label or sentence in the console. English: The chosen calendar is gone. Pick another",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_err": {
+    "where": "a label or sentence in the console. English: Couldn't read the calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_cal_phone": {
+    "where": "a label or sentence in the console. English: Set this on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cal_only": {
+    "where": "a label or sentence in the console. English: Calendar checking works only in the standalone phone app",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "tab_bookings": {
+    "where": "Bookings tab of the phone app. English: Bookings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_settings": {
+    "where": "Bookings tab of the phone app. English: Booking settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_next_free": {
+    "where": "Bookings tab of the phone app. English: Next open times",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_sec_wait": {
+    "where": "Bookings tab of the phone app. English: Needs you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_sec_past": {
+    "where": "Bookings tab of the phone app. English: Past and cancelled",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_cal": {
+    "where": "Bookings tab of the phone app. English: When someone calls to book, the AI checks your calendar and lists it here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_direct": {
+    "where": "Bookings tab of the phone app. English: Open times are booked into your calendar and listed here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_empty_note": {
+    "where": "Bookings tab of the phone app. English: When someone calls to book, the AI takes a note for you to decide here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_conflict": {
+    "where": "Bookings tab of the phone app. English: Time conflict",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_expired": {
+    "where": "Bookings tab of the phone app. English: Hold ended",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_change": {
+    "where": "Bookings tab of the phone app. English: Wants a new time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_not_in_cal": {
+    "where": "Bookings tab of the phone app. English: Not in calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_owner_changed": {
+    "where": "Bookings tab of the phone app. English: Time changed by you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cal_deleted": {
+    "where": "Bookings tab of the phone app. English: Deleted in your calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_by_caller": {
+    "where": "Bookings tab of the phone app. English: Cancelled by the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_expired_h": {
+    "where": "Bookings tab of the phone app. English: The caller hasn't heard back yet",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_unheard": {
+    "where": "Bookings tab of the phone app. English: The caller may not have heard it was booked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_was": {
+    "where": "Bookings tab: the earlier time of a booking the caller wants to move; {time} is a date and time. English: Was {time}",
+    "who": "the owner",
+    "placeholders": [
+      "{time}"
+    ]
+  },
+  "bo_hold_until": {
+    "where": "Bookings tab: until when a held time is kept; {time} is a date and time. English: Held until {time}",
+    "who": "the owner",
+    "placeholders": [
+      "{time}"
+    ]
+  },
+  "f_appt_remind": {
+    "where": "a label or sentence in the console. English: Text callers a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_h": {
+    "where": "a label or sentence in the console. English: Sent from your number; may cost money",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_remind_before": {
+    "where": "a label or sentence in the console. English: How long before",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_sent": {
+    "where": "a label or sentence in the console. English: Reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_missed": {
+    "where": "a label or sentence in the console. English: Not reminded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_unknown": {
+    "where": "a label or sentence in the console. English: Reminder may not have been sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_remind_cannot": {
+    "where": "a label or sentence in the console. English: Can't text a reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_notes": {
+    "where": "Bookings tab of the phone app. English: Caller's message",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel": {
+    "where": "Bookings tab of the phone app. English: Cancel booking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel_q": {
+    "where": "Bookings tab of the phone app. English: Cancel this booking?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_cancel_cal": {
+    "where": "Bookings tab of the phone app. English: Removes it from your calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_restore_q": {
+    "where": "Bookings tab of the phone app. English: Restore this booking?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_rewrite": {
+    "where": "Bookings tab of the phone app. English: Add again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_tell": {
+    "where": "Bookings tab of the phone app. English: Tell the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_cal": {
+    "where": "Bookings tab of the phone app. English: View in calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_no_cal_app": {
+    "where": "Bookings tab of the phone app. English: No calendar app can open it",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_conflict": {
+    "where": "Bookings tab of the phone app. English: This time is taken. Press again to book anyway.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_already_decided": {
+    "where": "Bookings tab of the phone app. English: This one was already handled.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_not_found": {
+    "where": "Bookings tab of the phone app. English: This booking is no longer there.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_past": {
+    "where": "Bookings tab of the phone app. English: That time has passed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_outside_rules": {
+    "where": "Bookings tab of the phone app. English: Outside your booking hours. Pick another time.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_offline": {
+    "where": "Bookings tab of the phone app. English: Open Bageo on the phone, then try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_no_permission": {
+    "where": "Bookings tab of the phone app. English: Allow calendar access, then try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_read_only": {
+    "where": "Bookings tab of the phone app. English: Your calendar is read-only.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_changed": {
+    "where": "Bookings tab of the phone app. English: This event was edited. Check it yourself.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_gone": {
+    "where": "Bookings tab of the phone app. English: The event is no longer in your calendar.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_tell": {
+    "where": "Booking settings in the phone app. English: How to tell the caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_tell_call": {
+    "where": "Booking settings in the phone app. English: AI phone call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_booked_sms": {
+    "where": "Booking settings in the phone app. English: Text the caller once booked",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask": {
+    "where": "Booking settings: the row and the sheet title. English: What to ask",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_none": {
+    "where": "Right side of that row when nothing is asked. English: Nothing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_name": {
+    "where": "Item the AI asks a caller who books. English: Name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_phone": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_people": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Party size",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_purpose": {
+    "where": "Item the AI asks a caller who books: what the visit is for. English: What it's for",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_note": {
+    "where": "Item the AI asks a caller who books; also the label in an opened booking. English: Please note",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_add_ph": {
+    "where": "Placeholder of the box to type the owner's own item. English: Add your own",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_add": {
+    "where": "Button that adds the owner's own item. English: Add",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_safe": {
+    "where": "One line under the list: what is never asked. English: No card numbers, passwords or codes are asked.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_empty": {
+    "where": "Error when Add is pressed with an empty box. English: Type something first",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_dup": {
+    "where": "Error when the item is already there. English: Already on the list",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ask_long": {
+    "where": "Error when the item is too long. English: Up to {n} characters",
+    "who": "the owner",
+    "placeholders": ["{n}"]
+  },
+  "f_appt_ask_del": {
+    "where": "Screen reader name of the remove button; {x} = the item. English: Remove {x}",
+    "who": "the owner",
+    "placeholders": ["{x}"]
+  },
+  "f_appt_ask_sep": {
+    "where": "Between a label and its value in an opened booking (colon). English: : ",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_keep": {
+    "where": "Bookings tab: closes a confirmation sheet without doing anything. Must not read like the Cancel booking button. English: Not now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_restore": {
+    "where": "Bookings tab of the phone app. English: Restore",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_call": {
+    "where": "Bookings tab of the phone app. English: Call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_go_set": {
+    "where": "Bookings tab of the phone app. English: Open settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_retell": {
+    "where": "Bookings tab of the phone app. English: Tell them again",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_new_time": {
+    "where": "Bookings tab of the phone app. English: New time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_ui_h": {
+    "where": "Phone app, Advanced: the line under the Bookings switch. English: Off: bookings are hidden and the AI takes none.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_q": {
+    "where": "Confirmation before turning bookings off. English: Turn off bookings?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_b": {
+    "where": "Confirmation before turning bookings off; {n} is how many are waiting or still to come. English: Bookings still open: {n}. Calendar events stay.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_off_unknown": {
+    "where": "Confirmation before turning bookings off. English: Events already in your calendar stay.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_ok": {
+    "where": "Confirmation before turning bookings off. English: Turn off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_add": {
+    "where": "Bookings tab: screen reader name of the + button, which opens the calendar app's new event. English: Add to calendar",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff": {
+    "where": "Bookings tab: header button and dialog title for days on which callers cannot book. English: Time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_from": {
+    "where": "Time off dialog: the first day. English: From",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_to": {
+    "where": "Time off dialog: the last day. English: To",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_next": {
+    "where": "Time off dialog: button to see the bookings on those days. English: Next",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_none": {
+    "where": "Time off dialog: nothing is booked on those days. English: No bookings on these days.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_booked": {
+    "where": "Time off dialog: heading over the bookings on those days; {n} is how many. English: Bookings on these days: {n}",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_timeoff_cancel": {
+    "where": "Time off dialog: button that cancels those bookings and tells the callers. English: Cancel and notify",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_stop": {
+    "where": "Time off dialog: button that keeps those bookings and only refuses new ones. English: Just stop new bookings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_way_sms": {
+    "where": "Time off dialog: short line above the buttons, how 'Cancel and notify' tells the callers. English: Notifying sends a text",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_way_call": {
+    "where": "Time off dialog: the same line when the AI calls them. English: Notifying is an AI phone call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_off_way_none": {
+    "where": "Time off dialog: the same line when nobody gets told. English: Nobody will be told",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_until": {
+    "where": "Bookings tab: line shown during time off; {day} is the last day. English: Time off until {day}",
+    "who": "the owner",
+    "placeholders": [
+      "{day}"
+    ]
+  },
+  "bo_timeoff_range": {
+    "where": "Bookings tab: line for time off that has not started; {from} and {to} are dates. English: Time off {from}-{to}",
+    "who": "the owner",
+    "placeholders": [
+      "{from}",
+      "{to}"
+    ]
+  },
+  "bo_timeoff_day": {
+    "where": "Bookings tab: line for one day off that has not come; {day} is the date. English: Time off on {day}",
+    "who": "the owner",
+    "placeholders": [
+      "{day}"
+    ]
+  },
+  "bo_timeoff_end": {
+    "where": "Bookings tab: button that ends the time off early. English: End time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_pending": {
+    "where": "Bookings tab: added to the time off line while bookings are still being cancelled; {n} is how many. English: {n} still to cancel",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_timeoff_err_date": {
+    "where": "Time off dialog: error for a date in the past or too far ahead. English: Pick today or later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_timeoff_err_full": {
+    "where": "Time off dialog: error when 20 periods exist already. English: You can keep 20 periods of time off.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_more_n": {
+    "where": "Bookings tab: a button showing the other waiting bookings; {n} is how many. English: {n} more",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bo_not_told": {
+    "where": "Bookings tab: a short mark on a booking whose message did not reach the caller. English: Caller not told",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_err_calendar_error": {
+    "where": "Bookings tab: the calendar did not take a change. English: The calendar didn't take it. Try again.",
     "who": "the owner",
     "placeholders": []
   }

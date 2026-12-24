@@ -125,7 +125,7 @@ const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "erran
 /// owner's names, the desk note, what the AI is told about the owner, the
 /// owner's own prompts and spoken texts (they can hold the name), numbers and
 /// names. Settings with any of them set are personal data too ([`settings_personal`]).
-const PERSONAL_SETTINGS: [&str; 22] = [
+const PERSONAL_SETTINGS: [&str; 23] = [
     "owner_name",
     "owner_aliases",
     "owner_status_text",
@@ -134,6 +134,7 @@ const PERSONAL_SETTINGS: [&str; 22] = [
     "about_avoid",
     "about_parcel",
     "about_extra",
+    "shop_name",
     "knowledge_notes",
     "contact_knowledge_notes",
     "gemini_system_prompt",
@@ -3910,6 +3911,28 @@ mod tests {
         assert!(crate::errands::backup_copy(b"{not json").is_none(), "a broken file is left out");
     }
 
+    /// The days off on the bookings page go in with the settings and come back
+    /// to the same place.
+    #[test]
+    fn a_backup_takes_the_days_off() {
+        let (ra, rb) = (temp_root("closures-a"), temp_root("closures-b"));
+        let file = crate::closures::path(&ra.join("tasks"));
+        let today = Local::now().date_naive();
+        let day = today.format("%Y-%m-%d").to_string();
+        crate::closures::add(&file, &day, &day, Vec::new(), today).unwrap().unwrap();
+        let a = state_at(&ra);
+        let out = ra.join("closures.zip");
+        write_backup(&Layout::of(&a), b"{}", File::create(&out).unwrap(), Kind::Export, &["settings"], Local::now()).unwrap();
+        let mut z = ZipIn::open(File::open(&out).unwrap()).unwrap();
+        let name = "data/config/booking_closures.json";
+        assert!(z.read_entry(name, 1 << 20).unwrap().is_some());
+        let b = state_at(&rb);
+        assert_eq!(Layout::of(&b).target("config/booking_closures.json"), Some(crate::closures::path(&rb.join("tasks"))));
+        assert_eq!(item_of("config/booking_closures.json.tmp"), None);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
     #[test]
     fn item_lists_are_checked() {
         assert_eq!(parse_items(&["contacts", "settings", "contacts"]), Some(vec!["settings", "contacts"]));
@@ -4644,7 +4667,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_a_backup_needs_the_console_password_itself() {
-        let pw = "backup-del-pw-1";
+        let pw = "del-pw-1";
         let root = temp_root("delete-pw");
         let open = state_at(&root);
         let mut locked = open.clone();
