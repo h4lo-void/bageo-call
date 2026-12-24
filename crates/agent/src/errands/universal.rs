@@ -308,9 +308,19 @@ const SIX_LINES: [&str; 6] = [
 /// The third and the last of [SIX_LINES] while the AI decides nothing on its
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
-    "You decide nothing for the person you call for, whatever the task below says. When the other side names a price, a time or an offer, take it down, even one that fits the task, and ask the person you call for, or say you will pass it on and get back to them. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
+    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you will pass it on and get back to them, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
     "End with thanks; of what comes next, say at most that you will pass it on and get back to them.",
 ];
+
+/// The third line of a call that is to order, buy or book something while the
+/// AI decides nothing on its own, in place of [ASK_FIRST_LINES]'s. On real
+/// calls a shop took "I would like to order" for the order and "can you hold
+/// it?" for the go-ahead, and the AI read "take it down" out as "I have put it
+/// down for you". A call that only asks or passes something on has the other
+/// line: a table the owner already has may be held, and "we will keep it
+/// until half past seven" to "please keep the table" is no offer to ask them
+/// about (in Chinese the AI asked the owner whether to accept it).
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile.";
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -449,6 +459,7 @@ impl UniversalBrief {
                 }
             } else {
                 let line = match i {
+                    2 if !ai_may_decide() && !self.only_asks => ORDER_FIRST_LINE,
                     2 if !ai_may_decide() => ASK_FIRST_LINES[0],
                     5 if !ai_may_decide() => ASK_FIRST_LINES[1],
                     _ => line,
@@ -1003,7 +1014,7 @@ impl ProposalVerdict {
             }
             ProposalVerdict::ClarifyWithCallee(_) => "Do not accept yet. First ask them to make clear what ask_about names, then check the offer again.",
             ProposalVerdict::AskOwner(_) => {
-                "Do not accept yet. Tell them you need to check with the person you are calling for, and ask whether they can hold it and until when."
+                "Do not accept yet: nothing is decided. Tell them in one short sentence that begins with no word of agreement: it is not decided yet, and you ask them not to place or register it yet."
             }
             ProposalVerdict::Deny => "Do not accept this. Decline politely.",
             ProposalVerdict::QueryExistingOnly => "An order or booking may already exist. Only ask about the existing one; do not make another.",
@@ -2891,7 +2902,7 @@ fn time_rule(item: &Value, source: &str) -> Option<LimitRule> {
 }
 
 /// A number kept in thousandths, so 12.5 and 12 500 compare exactly.
-const MILLI: i128 = 1000;
+pub(crate) const MILLI: i128 = 1000;
 
 /// `s` as a plain decimal (`5000`, `12.5`, digits of any script), in thousandths.
 fn plain_decimal(s: &str) -> Option<i128> {
@@ -3164,7 +3175,9 @@ fn names_money(text: &str) -> bool {
     !money_mentions(text).is_empty()
         || CURRENCY_NAMES.iter().map(|(n, _)| *n).chain(MONEY_WORDS.iter().copied()).filter(|w| !OTHER_USES.contains(w)).any(|w| {
             let w = w.to_lowercase();
-            if w.is_ascii() { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
+            // A name with a sign in it is that name with its sign: as words, "A$"
+            // was the "a" of "a bag", "C$" the "c" of "c'est", "AU$" the "au" of "au revoir".
+            if w.chars().all(|c| c.is_ascii_alphabetic()) { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
         })
 }
 
@@ -3811,12 +3824,16 @@ pub fn owner_reply(q: &OwnerQuestion, response: &Value, same: impl Fn(&str, &str
     }
 }
 
-/// What the call hears once an offer's question is with the owner: to hold
-/// off and ask the other side to hold it; never the question itself.
+/// What the call hears once an offer's question is with the owner: to say at
+/// once that nothing is decided, that it is not to be placed yet and that the
+/// owner is being asked; never the question itself. (Told to ask whether they
+/// can hold it, the AI asked a shop to keep the order, and the shop did.)
 pub fn with_owner_live_json() -> Value {
-    let mut v = ProposalVerdict::AskOwner(OwnerAsk { why: OwnerWhy::NotAuthorized, total_minor: None, currency: String::new(), limit_id: String::new(), missing: Vec::new() }).to_live_json();
-    v["sent"] = json!(true);
-    v
+    json!({
+        "decision": "ask_owner",
+        "sent": true,
+        "next": "This offer is with the person you call for now, and nothing is decided. Tell the other side at once, in one short sentence that begins with no word of agreement: it is not decided yet, you ask them not to place or register it yet, and you are asking the person you call for right now. Then wait quietly; their answer comes as a note.",
+    })
 }
 
 /// What the call hears when it hands over an offer the owner is already being
@@ -3849,9 +3866,14 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
             "instruction": "This is what the person you call for said about that offer. A plain yes to it: you may accept that one offer, as it was made, and nothing else. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes: put it to the other side, accept nothing, and check what they answer again.",
         }),
         OwnerReply::Superseded => json!({"answer": Value::Null, "owner_available": false, "superseded": true}),
-        OwnerReply::None => json!({
+        // A call that only passes something on may have a table to keep.
+        OwnerReply::None if b.only_asks => json!({
             "decision": "owner_unanswered",
             "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing; ask the other side whether they can hold it, and until when.",
+        }),
+        OwnerReply::None => json!({
+            "decision": "owner_unanswered",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }

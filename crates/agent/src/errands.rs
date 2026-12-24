@@ -3869,7 +3869,11 @@ pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
         let what = format!("What they offer that you would accept, in a few words, in {}: the person you call for reads it.", locale::notify_lang().name_en());
         decl["parameters"]["properties"]["action"]["description"] = json!(what);
         let when = decl["description"].as_str().unwrap_or_default().to_string();
-        decl["description"] = json!(format!("{when} Not again for an offer they are being asked about, nor for one they already said yes to."));
+        // Said before it, a word of the reply was heard as the yes (and is no
+        // longer heard at all: the reply starts over, later).
+        decl["description"] = json!(format!(
+            "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, nor for one they already said yes to."
+        ));
     }
     if explicit_blocking {
         decl["behavior"] = json!("BLOCKING");
@@ -3955,6 +3959,30 @@ fn ask_owner_declaration(explicit_blocking: bool, as_owner: bool) -> Value {
 pub fn ask_response(id: &str, response: Value, blocking: bool) -> Value {
     let scheduling = if blocking { None } else { Some("WHEN_IDLE") };
     crate::gemini_live::tools::function_response(id, ASK_OWNER, response, scheduling)
+}
+
+/// A function's answer after words of the AI's were held back and dropped
+/// when it called (`unheard`): it takes them for said, and said nothing more
+/// while the owner was asked (11 s of silence on real calls).
+pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
+    if let Some(o) = response.as_object_mut().filter(|_| unheard) {
+        let text = format!(
+            "The other side heard nothing you said since they last spoke. Say what this answer has you tell them now, in one short sentence that begins with no word of agreement. {}",
+            CALL_LANGUAGE.get()
+        );
+        o.insert("unheard".into(), json!(text));
+    }
+    response
+}
+
+/// Told to the AI when it began to answer a price of theirs, or their first
+/// answer to what it calls for, without a function call first: nothing of
+/// that reply was heard.
+pub fn offer_first_client_content() -> String {
+    crate::prompts::client_turn(&format!(
+        "[System note, not said by the other person] The other side did not hear what you just began to say: your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start. {}",
+        CALL_LANGUAGE.get()
+    ))
 }
 
 /// The other side picked up and spoke, and the AI has not started.
