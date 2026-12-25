@@ -54,6 +54,8 @@ pub struct Parsed {
     pub last_item: Option<String>,
     pub saw_prices: bool,
     pub saw_qa: bool,
+    /// The text asked to change only some items. Delete-together stays off.
+    pub changes_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -167,6 +169,16 @@ impl SettingChange {
     }
 }
 
+/// A value the import read and did not apply. `field` is a label key
+/// (`rules.length`, `section.closures`). `reason` is `out_of_range`,
+/// `too_far`, or `too_many`. The page names the field and explains the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotApplied {
+    pub field: &'static str,
+    pub reason: &'static str,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
     pub added: Vec<Item>,
@@ -177,6 +189,8 @@ pub struct Preview {
     pub setting_changes: Vec<SettingChange>,
     pub rejected_settings: Vec<String>,
     pub unknown_fields: Vec<String>,
+    /// Read, then left unused: which field, and why it was not applied.
+    pub not_applied: Vec<NotApplied>,
     pub errors: Vec<LineError>,
     pub closures_to_add: Vec<ClosureNote>,
     pub omitted: Vec<String>,
@@ -229,6 +243,7 @@ pub fn parse(text: &str) -> Parsed {
             last_item: None,
             saw_prices: false,
             saw_qa: false,
+            changes_only: false,
         };
     }
     let cat = Catalog::load();
@@ -251,6 +266,7 @@ pub fn parse(text: &str) -> Parsed {
         last_item: None,
         saw_prices: false,
         saw_qa: false,
+        changes_only: false,
     };
     let mut section = Section::None;
     let mut saw_section = false;
@@ -265,6 +281,14 @@ pub fn parse(text: &str) -> Parsed {
         if line.is_empty() {
             after_blank = true;
             continue;
+        }
+        // A marker before the first section means "only these items". Later
+        // lines are data, so a price that happens to contain the words does
+        // not turn delete off. Any of the nine languages or English counts,
+        // including a marker the model moved off the first line or wrapped
+        // in punctuation. A file with no marker keeps the current rules.
+        if !saw_section && cat.is_changes_line(&line) {
+            out.changes_only = true;
         }
         if let Some(ver) = version_of(&line) {
             out.version = ver;
@@ -537,6 +561,7 @@ fn blank_item(kind: Kind, name: String) -> Item {
 pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveDate) -> Preview {
     let mut next = cur.clone();
     let mut setting_changes = Vec::new();
+    let mut not_applied = Vec::new();
     let mut hours_skipped = false;
     if let Some(hours) = &parsed.hours {
         merge_hours(&mut next, hours);
@@ -548,7 +573,7 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         if let Some(v) = rules.other.as_deref().filter(|s| !s.is_empty()) {
             next.rules.other = v.to_string();
         }
-        push_booking(&mut setting_changes, settings, rules, &mut hours_skipped);
+        push_booking(&mut setting_changes, settings, rules, &mut hours_skipped, &mut not_applied);
     }
     if let Some(info) = &parsed.info {
         merge_info(&mut next, info, settings, &mut setting_changes);
@@ -572,14 +597,25 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         }
         let end_ok = raw.to <= today + Duration::days(crate::closures::MAX_DAYS_AHEAD);
         if !end_ok {
+            not_applied.push(NotApplied {
+                field: "section.closures",
+                reason: "too_far",
+                detail: format!("{}..{}", raw.from, raw.to),
+            });
             continue;
         }
         closures_to_add.push(ClosureNote { from, to: raw.to, reason: raw.reason.clone() });
     }
     if closures_to_add.len() > crate::closures::MAX_PERIODS {
-        closures_to_add.truncate(crate::closures::MAX_PERIODS);
+        for extra in closures_to_add.drain(crate::closures::MAX_PERIODS..) {
+            not_applied.push(NotApplied {
+                field: "section.closures",
+                reason: "too_many",
+                detail: format!("{}..{}", extra.from, extra.to),
+            });
+        }
     }
-    let spoken = spoken_from(settings, &next);
+    let spoken = spoken_from(settings);
     let block = prompt_block(&next, &closures_to_add, &spoken, today, Lang::En, true);
     let slow = grapheme_len(&block.text) + settings.knowledge_chars > PROMPT_MAX;
     Preview {
@@ -590,6 +626,7 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         setting_changes,
         rejected_settings: parsed.rejected_settings.clone(),
         unknown_fields: parsed.unknown_fields.clone(),
+        not_applied,
         errors: parsed.errors.clone(),
         closures_to_add,
         omitted: block.omitted,
@@ -598,7 +635,7 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         too_large: parsed.too_large,
         format_newer: parsed.format_newer,
         hours_skipped,
-        can_delete: !parsed.incomplete && !parsed.too_large && !parsed.format_newer,
+        can_delete: !parsed.incomplete && !parsed.too_large && !parsed.format_newer && !parsed.changes_only,
         last_item: parsed.last_item.clone(),
         next,
         delete_ids,
@@ -642,7 +679,13 @@ fn merge_info(next: &mut Faq, info: &ParsedInfo, settings: &ImportSettings, chan
     }
 }
 
-fn push_booking(changes: &mut Vec<SettingChange>, settings: &ImportSettings, rules: &ParsedRules, hours_skipped: &mut bool) {
+fn push_booking(
+    changes: &mut Vec<SettingChange>,
+    settings: &ImportSettings,
+    rules: &ParsedRules,
+    hours_skipped: &mut bool,
+    skipped: &mut Vec<NotApplied>,
+) {
     if rules.days.is_some() || rules.slots.is_some() {
         if hours_complex(&settings.hours) {
             *hours_skipped = true;
@@ -652,16 +695,20 @@ fn push_booking(changes: &mut Vec<SettingChange>, settings: &ImportSettings, rul
             }
         }
     }
-    push_num(changes, rules.length, settings.minutes, 5, 480, NumKind::Length);
-    push_num(changes, rules.gap, settings.buffer_minutes, 0, 120, NumKind::Gap);
-    push_num(changes, rules.soonest, settings.min_notice_minutes, 0, 10080, NumKind::Soonest);
-    if let Some(days) = rules.horizon.filter(|n| *n > 0) {
-        if (1..=180).contains(&days) && days != settings.horizon_days {
+    push_num(changes, rules.length, settings.minutes, 5, 480, NumKind::Length, "rules.length", skipped);
+    push_num(changes, rules.gap, settings.buffer_minutes, 0, 120, NumKind::Gap, "rules.gap", skipped);
+    push_num(changes, rules.soonest, settings.min_notice_minutes, 0, 10080, NumKind::Soonest, "rules.soonest", skipped);
+    if let Some(days) = rules.horizon {
+        if !(1..=180).contains(&days) {
+            skipped.push(NotApplied { field: "rules.horizon", reason: "out_of_range", detail: days.to_string() });
+        } else if days != settings.horizon_days {
             changes.push(SettingChange::AppointmentHorizon { old: settings.horizon_days, new: days });
         }
     }
-    if let Some(mins) = rules.cancel.filter(|n| *n <= CANCEL_MAX_MINUTES) {
-        if mins != settings.cancel_notice_minutes {
+    if let Some(mins) = rules.cancel {
+        if mins > CANCEL_MAX_MINUTES {
+            skipped.push(NotApplied { field: "rules.cancel", reason: "out_of_range", detail: mins.to_string() });
+        } else if mins != settings.cancel_notice_minutes {
             changes.push(SettingChange::CancelNoticeMinutes { old: settings.cancel_notice_minutes, new: mins });
         }
     }
@@ -673,9 +720,22 @@ enum NumKind {
     Soonest,
 }
 
-fn push_num(changes: &mut Vec<SettingChange>, incoming: Option<u32>, old: u32, lo: u32, hi: u32, kind: NumKind) {
+fn push_num(
+    changes: &mut Vec<SettingChange>,
+    incoming: Option<u32>,
+    old: u32,
+    lo: u32,
+    hi: u32,
+    kind: NumKind,
+    field: &'static str,
+    skipped: &mut Vec<NotApplied>,
+) {
     let Some(n) = incoming else { return };
-    if n < lo || n > hi || n == old {
+    if n < lo || n > hi {
+        skipped.push(NotApplied { field, reason: "out_of_range", detail: n.to_string() });
+        return;
+    }
+    if n == old {
         return;
     }
     changes.push(match kind {
@@ -722,8 +782,8 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
     let mut modified = Vec::new();
     let mut used = vec![false; next.items.len()];
     let mut price_changes = Vec::new();
-    for item in incoming {
-        let idx = find_item(&next.items, &used, item);
+    let matched = match_items(&next.items, incoming);
+    for (item, idx) in incoming.iter().zip(matched) {
         if let Some(i) = idx {
             used[i] = true;
             let have = &next.items[i];
@@ -789,16 +849,64 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
     (added, modified, deleted, delete_ids, price_changes)
 }
 
-fn find_item(have: &[Item], used: &[bool], item: &Item) -> Option<usize> {
-    let full = |i: &Item| (norm_match(&i.group), norm_match(&i.name));
-    let want = full(item);
-    if !want.0.is_empty() {
-        if let Some(i) = have.iter().enumerate().position(|(n, h)| !used[n] && h.kind == item.kind && full(h) == want) {
-            return Some(i);
+/// Category+name first, for every incoming item. Name-only after that, and only
+/// when one side has no category or that name has one item left on each side.
+/// A first-come name match must not take an item a later line matches exactly.
+fn match_items(have: &[Item], incoming: &[Item]) -> Vec<Option<usize>> {
+    let mut used = vec![false; have.len()];
+    let mut matched = vec![None; incoming.len()];
+    for (n, item) in incoming.iter().enumerate() {
+        if norm_match(&item.group).is_empty() {
+            continue;
+        }
+        if let Some(i) = find_full(have, &used, item) {
+            used[i] = true;
+            matched[n] = Some(i);
         }
     }
+    for (n, item) in incoming.iter().enumerate() {
+        if matched[n].is_some() {
+            continue;
+        }
+        if let Some(i) = find_name(have, &used, incoming, &matched, item) {
+            used[i] = true;
+            matched[n] = Some(i);
+        }
+    }
+    matched
+}
+
+fn find_full(have: &[Item], used: &[bool], item: &Item) -> Option<usize> {
+    let group = norm_match(&item.group);
     let name = norm_match(&item.name);
-    have.iter().enumerate().position(|(n, h)| !used[n] && h.kind == item.kind && norm_match(&h.name) == name)
+    have.iter().enumerate().position(|(n, h)| {
+        !used[n] && h.kind == item.kind && norm_match(&h.group) == group && norm_match(&h.name) == name
+    })
+}
+
+fn find_name(have: &[Item], used: &[bool], incoming: &[Item], matched: &[Option<usize>], item: &Item) -> Option<usize> {
+    let name = norm_match(&item.name);
+    let candidates: Vec<usize> = have
+        .iter()
+        .enumerate()
+        .filter(|(n, h)| !used[*n] && h.kind == item.kind && norm_match(&h.name) == name)
+        .map(|(n, _)| n)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let incoming_left = incoming
+        .iter()
+        .enumerate()
+        .filter(|(n, other)| matched[*n].is_none() && other.kind == item.kind && norm_match(&other.name) == name)
+        .count();
+    if candidates.len() == 1 && incoming_left == 1 {
+        return Some(candidates[0]);
+    }
+    if norm_match(&item.group).is_empty() {
+        return Some(candidates[0]);
+    }
+    candidates.into_iter().find(|i| norm_match(&have[*i].group).is_empty())
 }
 
 fn next_id(have: &[Item], added: &[Item]) -> String {
@@ -813,7 +921,7 @@ fn next_id(have: &[Item], added: &[Item]) -> String {
     format!("i{}", max + 1)
 }
 
-fn spoken_from(settings: &ImportSettings, faq: &Faq) -> SpokenSettings {
+fn spoken_from(settings: &ImportSettings) -> SpokenSettings {
     SpokenSettings {
         booking_on: settings.booking_on,
         hours: settings.hours.clone(),
@@ -823,17 +931,6 @@ fn spoken_from(settings: &ImportSettings, faq: &Faq) -> SpokenSettings {
         horizon_days: settings.horizon_days,
         cancel_notice_minutes: settings.cancel_notice_minutes,
         parcel: settings.parcel.clone(),
-    }
-    .with_faq(faq)
-}
-
-trait WithFaq {
-    fn with_faq(self, _: &Faq) -> Self;
-}
-
-impl WithFaq for SpokenSettings {
-    fn with_faq(self, _: &Faq) -> Self {
-        self
     }
 }
 
@@ -1050,11 +1147,24 @@ fn reverse(change: &SettingChange) -> SettingChange {
 }
 
 /// Put the book back from the last import, without covering a later manual edit.
-pub fn undo(store: &Store, current: &Faq, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
+///
+/// The whole read-plan-write holds the same lock as [Store::save] and [apply].
+/// The plan is computed from the file re-read under that lock. `current` is
+/// ignored: a caller can be holding a copy from before another write.
+pub fn undo(store: &Store, _current: &Faq, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
+    super::with_write(|| undo_locked(store, settings, closures, expected_rev))
+}
+
+fn undo_locked(store: &Store, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
     let bytes = std::fs::read(store.undo_path()).map_err(|_| SaveError::Rejected("nothing"))?;
     let snap: UndoSnapshot = serde_json::from_slice(&bytes).map_err(|_| SaveError::Rejected("nothing"))?;
-    let plan = plan_undo(&snap, current, settings, closures);
-    store.save(&plan.faq, expected_rev)?;
+    let current = match store.load_locked() {
+        Loaded::Ready(faq) => faq,
+        Loaded::Newer { version } => return Err(SaveError::Newer { version }),
+        _ => Faq::empty(),
+    };
+    let plan = plan_undo(&snap, &current, settings, closures);
+    store.save_locked(&plan.faq, expected_rev)?;
     let _ = std::fs::remove_file(store.undo_path());
     Ok(plan)
 }
@@ -1221,31 +1331,48 @@ fn info_lines(faq: &Faq, opts: &ExportOpts<'_>) -> Vec<String> {
 /// Languages outside the nine use the English text.
 pub fn guide(lang: Lang, today: NaiveDate) -> String {
     let lang = if lang.is_core() { lang } else { Lang::En };
-    let (prose, follow) = guide_parts(lang);
-    let mut out = prose.replace("{today}", &today.format("%Y-%m-%d").to_string());
-    out = out.replace("{price}", label(lang, "item.price"));
+    let (prose, _) = guide_parts(lang);
+    let mut out = fill_guide(&prose, lang, today);
     out = out.replace("{addon}", label(lang, "item.addon"));
     out = out.replace("{note}", label(lang, "item.detail"));
     out = out.replace("{add}", label(lang, "addon_add"));
     out.push_str("\n\n");
     out.push_str(&example(lang));
-    let _ = follow;
     out
+}
+
+/// Short instructions for changing a few items. The model is told to output
+/// only changed or new items. That reply carries a marker, so import will not
+/// offer delete-together. Languages outside the nine use the English text.
+pub fn guide_changes(lang: Lang, today: NaiveDate, current: &str) -> String {
+    let lang = if lang.is_core() { lang } else { Lang::En };
+    let mut out = fill_guide(&short_prose(lang), lang, today);
+    out = out.replace("{marker}", label(lang, "changes"));
+    out.push_str("\n\n");
+    out.push_str(&example_changes(lang));
+    out.push_str("\n\n");
+    out.push_str(current);
+    out
+}
+
+fn fill_guide(prose: &str, lang: Lang, today: NaiveDate) -> String {
+    prose.replace("{today}", &today.format("%Y-%m-%d").to_string()).replace("{price}", label(lang, "item.price"))
 }
 
 /// The guide plus the current export, for "include what I have now".
 pub fn guide_with_current(lang: Lang, today: NaiveDate, current: &str) -> String {
     let lang = if lang.is_core() { lang } else { Lang::En };
     let mut out = guide(lang, today);
+    let follow = guide_parts(lang).1;
     out.push_str("\n\n");
-    out.push_str(guide_parts(lang).1);
+    out.push_str(&follow);
     out.push_str("\n\n");
     out.push_str(current);
     out
 }
 
-fn guide_parts(lang: Lang) -> (&'static str, &'static str) {
-    let raw = match lang {
+fn guide_file(lang: Lang) -> &'static str {
+    match lang {
         Lang::ZhTw => include_str!("../../data/faq/zh-TW.txt"),
         Lang::ZhCn => include_str!("../../data/faq/zh-CN.txt"),
         Lang::Ja => include_str!("../../data/faq/ja.txt"),
@@ -1255,8 +1382,36 @@ fn guide_parts(lang: Lang) -> (&'static str, &'static str) {
         Lang::De => include_str!("../../data/faq/de.txt"),
         Lang::Pt => include_str!("../../data/faq/pt.txt"),
         _ => include_str!("../../data/faq/en.txt"),
-    };
-    raw.split_once("\n---\n").unwrap_or((raw, ""))
+    }
+}
+
+fn short_file(lang: Lang) -> &'static str {
+    match lang {
+        Lang::ZhTw => include_str!("../../data/faq/zh-TW.short.txt"),
+        Lang::ZhCn => include_str!("../../data/faq/zh-CN.short.txt"),
+        Lang::Ja => include_str!("../../data/faq/ja.short.txt"),
+        Lang::Ko => include_str!("../../data/faq/ko.short.txt"),
+        Lang::Es => include_str!("../../data/faq/es.short.txt"),
+        Lang::Fr => include_str!("../../data/faq/fr.short.txt"),
+        Lang::De => include_str!("../../data/faq/de.short.txt"),
+        Lang::Pt => include_str!("../../data/faq/pt.short.txt"),
+        _ => include_str!("../../data/faq/en.short.txt"),
+    }
+}
+
+/// The shipped guide files use CRLF. Split on LF after folding those.
+fn normalize_newlines(raw: &str) -> String {
+    raw.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn guide_parts(lang: Lang) -> (String, String) {
+    let raw = normalize_newlines(guide_file(lang));
+    let (prose, follow) = raw.split_once("\n---\n").unwrap_or((raw.as_str(), ""));
+    (prose.to_string(), follow.trim().to_string())
+}
+
+fn short_prose(lang: Lang) -> String {
+    normalize_newlines(short_file(lang)).trim().to_string()
 }
 
 fn example(lang: Lang) -> String {
@@ -1321,6 +1476,35 @@ fn example(lang: Lang) -> String {
     let opts = ExportOpts { lang, include_contacts: false, settings: &settings, closures: &[] };
     let _ = (item, large, mid);
     export(&faq, &opts)
+}
+
+fn example_changes(lang: Lang) -> String {
+    let item = match lang {
+        Lang::ZhTw | Lang::ZhCn => "紅茶",
+        Lang::Ja => "紅茶",
+        Lang::Ko => "홍차",
+        Lang::Es => "té",
+        Lang::Fr => "thé",
+        Lang::De => "Tee",
+        Lang::Pt => "chá",
+        _ => "black tea",
+    };
+    let large = match lang {
+        Lang::ZhTw | Lang::ZhCn => "大杯 40",
+        Lang::Ja => "大 40",
+        Lang::Ko => "라지 40",
+        _ => "large 40",
+    };
+    [
+        format!("{} {}", label(lang, "header"), label(lang, "changes")),
+        String::new(),
+        format!("[{}]", label(lang, "section.prices")),
+        format!("{}: {item}", label(lang, "item.name")),
+        format!("{}: {large}", label(lang, "item.price")),
+        String::new(),
+        format!("[{}]", label(lang, "end")),
+    ]
+    .join("\n")
 }
 
 // --- text helpers ----------------------------------------------------------
@@ -1467,6 +1651,7 @@ struct Catalog {
     yes: HashSet<String>,
     no: HashSet<String>,
     ends: HashSet<String>,
+    changes: Vec<String>,
     tos: Vec<String>,
     units: Vec<(String, Unit)>,
     unlimited: HashSet<String>,
@@ -1490,6 +1675,7 @@ impl Catalog {
             yes: HashSet::new(),
             no: HashSet::new(),
             ends: HashSet::new(),
+            changes: Vec::new(),
             tos: Vec::new(),
             units: Vec::new(),
             unlimited: HashSet::new(),
@@ -1509,6 +1695,12 @@ impl Catalog {
             match *key {
                 "end" => {
                     cat.ends.insert(n);
+                }
+                "changes" => {
+                    let packed = compact_marker(value);
+                    if !packed.is_empty() && !cat.changes.contains(&packed) {
+                        cat.changes.push(packed);
+                    }
                 }
                 "closed" => {
                     cat.closed.insert(n);
@@ -1644,6 +1836,11 @@ impl Catalog {
         bracket_inner(line).is_some_and(|inner| self.ends.contains(&norm_label(inner)))
     }
 
+    fn is_changes_line(&self, line: &str) -> bool {
+        let packed = compact_marker(line);
+        self.changes.iter().any(|m| !m.is_empty() && packed.contains(m.as_str()))
+    }
+
     fn field(&self, label: &str) -> Option<Field> {
         self.fields.get(&norm_label(label)).copied()
     }
@@ -1741,6 +1938,20 @@ fn bracket_inner(line: &str) -> Option<&str> {
 fn norm_label(s: &str) -> String {
     let folded = fold_width(&strip_marks(s.trim().trim_matches('*')));
     folded.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Marker match: drop spaces and punctuation so "changes-only", "（只改）" and
+/// "Changes Only" still hit the table. Compared as a packed substring.
+fn compact_marker(s: &str) -> String {
+    norm_label(s).chars().filter(|c| !c.is_whitespace() && !is_marker_punct(*c)).collect()
+}
+
+fn is_marker_punct(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(
+            c,
+            '「' | '」' | '『' | '』' | '“' | '”' | '‘' | '’' | '（' | '）' | '【' | '】' | '《' | '》' | '：' | '，' | '。' | '、' | '！' | '？'
+        )
 }
 
 fn norm_match(s: &str) -> String {

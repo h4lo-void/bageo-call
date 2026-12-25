@@ -22,8 +22,8 @@ use crate::locale::Lang;
 pub mod import;
 
 pub use import::{
-    apply, diff, export, guide, guide_with_current, parse, plan_undo, undo, ExportOpts, ImportSettings, LineError, Parsed, Preview,
-    SettingChange, UndoPlan, UndoSnapshot,
+    apply, diff, export, guide, guide_changes, guide_with_current, parse, plan_undo, undo, ExportOpts, ImportSettings, LineError,
+    NotApplied, Parsed, Preview, SettingChange, UndoPlan, UndoSnapshot,
 };
 
 /// `config/faq.json` under the data folder.
@@ -50,7 +50,9 @@ pub const NOTE_MAX: usize = 300;
 /// Cancel-ahead, in minutes. 0 means no limit. 30 days.
 pub const CANCEL_MAX_MINUTES: u32 = 30 * 24 * 60;
 
-const WRITE: Mutex<()> = Mutex::new(());
+/// One lock for save, import apply, and undo. A `const` mutex is a new lock on
+/// every use, so two writes with the same `rev` could both land.
+static WRITE: Mutex<()> = Mutex::new(());
 
 pub(crate) fn with_write<T>(f: impl FnOnce() -> T) -> T {
     let binding = &WRITE;

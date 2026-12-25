@@ -334,7 +334,7 @@ fn field_names_come_from_the_pack_and_other_languages_use_english() {
     let keys = [
         "header", "end", "section.hours", "section.closures", "section.rules", "section.info", "section.prices", "section.qa",
         "section.refuse", "day.1", "day.7", "closed", "hours.last_order", "rules.cancel", "info.parcel", "item.name", "item.price",
-        "yes", "no", "qa.q", "qa.a", "to", "unit.minute", "unit.day", "addon_add", "unlimited",
+        "yes", "no", "qa.q", "qa.a", "to", "unit.minute", "unit.day", "addon_add", "unlimited", "changes",
     ];
     for lang in label_langs() {
         for key in keys {
@@ -646,4 +646,299 @@ fn the_guide_uses_each_language_and_english_for_the_rest() {
     let text = guide(ext, day);
     assert!(text.contains(label(Lang::En, "section.hours")));
     assert!(text.contains("Turn the data"));
+}
+
+fn named(id: &str, group: &str, name: &str, price: &str, contacts_only: bool, detail: &str) -> Item {
+    Item {
+        id: id.into(),
+        kind: Kind::Price,
+        group: group.into(),
+        name: name.into(),
+        prices: vec![price.into()],
+        addons: vec![],
+        detail: detail.into(),
+        from: None,
+        until: None,
+        contacts_only,
+        updated_at: String::new(),
+    }
+}
+
+#[test]
+fn two_saves_with_the_same_rev_and_apply_and_undo_share_one_lock() {
+    for n in 0..12 {
+        let dir = root(&format!("lock{n}"));
+        let store = Store::new(&dir);
+        store.save(&Faq::empty(), 0).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for i in 0..2 {
+            let store = store.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let mut faq = Faq::empty();
+                faq.info.address = format!("road {i}");
+                store.save(&faq, 1)
+            }));
+        }
+        let mut ok = 0;
+        let mut changed = 0;
+        for handle in handles {
+            match handle.join().unwrap() {
+                Ok(_) => ok += 1,
+                Err(err) if err.just_changed() => changed += 1,
+                Err(err) => panic!("round {n}: {err:?}"),
+            }
+        }
+        assert_eq!((ok, changed), (1, 1), "round {n}");
+        assert_eq!(store.load().faq().unwrap().rev, 2);
+        drop_root(&dir);
+    }
+
+    for n in 0..4 {
+        let dir = root(&format!("lock-apply{n}"));
+        let store = Store::new(&dir);
+        let saved = store.save(&Faq::empty(), 0).unwrap();
+        let parsed = parse("[Prices]\nItem: tea\nPrice: 40\n[End]");
+        let preview = diff(&saved, &ImportSettings::empty(), &parsed, today());
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let left = store.clone();
+        let right = store.clone();
+        let left_barrier = barrier.clone();
+        let right_barrier = barrier.clone();
+        let applied = std::thread::spawn(move || {
+            left_barrier.wait();
+            apply(&left, &preview, false, 1)
+        });
+        let saved_other = std::thread::spawn(move || {
+            right_barrier.wait();
+            let mut faq = Faq::empty();
+            faq.info.address = "other".into();
+            right.save(&faq, 1)
+        });
+        let left_ok = applied.join().unwrap().is_ok();
+        let right_ok = saved_other.join().unwrap().is_ok();
+        assert_eq!(left_ok as u8 + right_ok as u8, 1, "apply/save round {n}");
+        drop_root(&dir);
+    }
+
+    for n in 0..4 {
+        let dir = root(&format!("lock-undo{n}"));
+        let store = Store::new(&dir);
+        let saved = store.save(&Faq::empty(), 0).unwrap();
+        let parsed = parse("[Basic info]\nAddress: imported\n[End]");
+        let preview = diff(&saved, &ImportSettings::empty(), &parsed, today());
+        apply(&store, &preview, false, saved.rev).unwrap();
+        let rev = store.load().faq().unwrap().rev;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let left = store.clone();
+        let right = store.clone();
+        let left_barrier = barrier.clone();
+        let right_barrier = barrier.clone();
+        let undone = std::thread::spawn(move || {
+            left_barrier.wait();
+            undo(&left, &Faq::empty(), &ImportSettings::empty(), &[], rev)
+        });
+        let saved_other = std::thread::spawn(move || {
+            right_barrier.wait();
+            let mut faq = Faq::empty();
+            faq.info.payment = "card".into();
+            right.save(&faq, rev)
+        });
+        let left_ok = undone.join().unwrap().is_ok();
+        let right_ok = saved_other.join().unwrap().is_ok();
+        assert_eq!(left_ok as u8 + right_ok as u8, 1, "undo/save round {n}");
+        drop_root(&dir);
+    }
+}
+
+#[test]
+fn undo_uses_the_file_reread_under_the_lock_not_the_caller_copy() {
+    let dir = root("undo-reread");
+    let store = Store::new(&dir);
+    let mut cur = Faq::empty();
+    cur.info.address = "old".into();
+    let saved = store.save(&cur, 0).unwrap();
+    let parsed = parse("[Basic info]\nAddress: imported\n[End]");
+    let preview = diff(&saved, &ImportSettings::empty(), &parsed, today());
+    apply(&store, &preview, false, saved.rev).unwrap();
+    let disk = store.load().faq().unwrap().clone();
+    assert_eq!(disk.info.address, "imported");
+    let mut lie = disk.clone();
+    lie.info.address = "lie".into();
+    let plan = undo(&store, &lie, &ImportSettings::empty(), &[], disk.rev).unwrap();
+    assert_eq!(plan.faq.info.address, "old");
+    assert!(!plan.kept_manual.iter().any(|k| k == "address"));
+    assert_eq!(store.load().faq().unwrap().info.address, "old");
+    drop_root(&dir);
+}
+
+#[test]
+fn same_name_different_group_does_not_steal_a_private_item() {
+    let private = named("i1", "飲料", "紅茶", "secret 100", true, "private");
+    let orders = [
+        "[Prices]\nItem: 紅茶\nGroup: 茶葉\nPrice: 40\n\nItem: 紅茶\nGroup: 飲料\nPrice: 50\n[End]",
+        "[Prices]\nItem: 紅茶\nGroup: 飲料\nPrice: 50\n\nItem: 紅茶\nGroup: 茶葉\nPrice: 40\n[End]",
+    ];
+    for (n, text) in orders.iter().enumerate() {
+        let mut cur = Faq::empty();
+        cur.items.push(private.clone());
+        let preview = diff(&cur, &ImportSettings::empty(), &parse(text), today());
+        let drinks = preview.next.items.iter().find(|i| i.group == "飲料" && i.name == "紅茶").unwrap();
+        assert_eq!(drinks.id, "i1", "order {n}");
+        assert!(drinks.contacts_only, "order {n}");
+        assert_eq!(drinks.detail, "private", "order {n}");
+        assert_eq!(drinks.prices, ["50"], "order {n}");
+        let leaves = preview.next.items.iter().find(|i| i.group == "茶葉").unwrap();
+        assert_ne!(leaves.id, "i1", "order {n}");
+        assert!(!leaves.contacts_only, "order {n}");
+        assert_eq!(leaves.prices, ["40"], "order {n}");
+        assert_ne!(leaves.detail, "private", "order {n}");
+        assert!(preview.added.iter().any(|i| i.group == "茶葉"), "order {n}");
+        assert!(preview.modified.iter().any(|i| i.id == "i1"), "order {n}");
+    }
+
+    let mut bare = Faq::empty();
+    bare.items.push(named("i1", "", "紅茶", "30", false, ""));
+    let preview = diff(&bare, &ImportSettings::empty(), &parse("[Prices]\nItem: 紅茶\nPrice: 40\n[End]"), today());
+    assert_eq!(preview.next.items.len(), 1);
+    assert_eq!(preview.next.items[0].id, "i1");
+    assert_eq!(preview.next.items[0].prices, ["40"]);
+
+    let mut one = Faq::empty();
+    one.items.push(named("i1", "飲料", "紅茶", "secret 100", true, "private"));
+    let preview = diff(&one, &ImportSettings::empty(), &parse("[Prices]\nItem: 紅茶\nGroup: 茶葉\nPrice: 40\n[End]"), today());
+    assert_eq!(preview.next.items.len(), 1);
+    assert_eq!(preview.next.items[0].id, "i1");
+    assert_eq!(preview.next.items[0].group, "茶葉");
+    assert!(preview.next.items[0].contacts_only);
+    assert_eq!(preview.next.items[0].detail, "private");
+}
+
+#[test]
+fn skipped_booking_numbers_and_closures_are_listed() {
+    let mut lines = String::from(
+        "[Booking rules]\nLength: 1 minute\nGap: 999 minutes\nSoonest: 200 hours\nHow far ahead: 400 days\nCancel ahead: 31 days\n[Time off]\n",
+    );
+    lines.push_str("2026-12-01 to 2026-12-02: past\n");
+    for i in 0..21 {
+        let day = NaiveDate::from_ymd_opt(2027, 2, 1).unwrap() + chrono::Duration::days(i);
+        lines.push_str(&format!("{day} to {day}: n{i}\n"));
+    }
+    lines.push_str("2028-06-01 to 2028-06-02: far\n[End]");
+    let parsed = parse(&lines);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let preview = diff(&Faq::empty(), &ImportSettings::empty(), &parsed, today());
+    let reasons = |field: &str| -> Vec<&str> {
+        preview.not_applied.iter().filter(|row| row.field == field).map(|row| row.reason).collect()
+    };
+    assert_eq!(reasons("rules.length"), ["out_of_range"]);
+    assert_eq!(reasons("rules.gap"), ["out_of_range"]);
+    assert_eq!(reasons("rules.soonest"), ["out_of_range"]);
+    assert_eq!(reasons("rules.horizon"), ["out_of_range"]);
+    assert_eq!(reasons("rules.cancel"), ["out_of_range"]);
+    assert!(preview.not_applied.iter().any(|row| row.field == "section.closures" && row.reason == "too_far" && row.detail.contains("2028-06-01")));
+    assert_eq!(preview.not_applied.iter().filter(|row| row.reason == "too_many").count(), 1);
+    assert!(!preview.not_applied.iter().any(|row| row.detail.contains("2026-12")));
+    assert!(preview.setting_changes.is_empty(), "{:?}", preview.setting_changes);
+    assert_eq!(preview.closures_to_add.len(), crate::closures::MAX_PERIODS);
+
+    let ok = parse("[Booking rules]\nLength: 90 minutes\n[End]");
+    let applied = diff(&Faq::empty(), &ImportSettings::empty(), &ok, today());
+    assert!(applied.not_applied.is_empty(), "{:?}", applied.not_applied);
+    assert!(applied.setting_changes.iter().any(|c| matches!(c, SettingChange::AppointmentMinutes { new: 90, .. })));
+}
+
+#[test]
+fn a_crlf_guide_still_splits_off_the_follow_up_sentence() {
+    let day = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+    let text = guide(Lang::En, day);
+    assert!(!text.contains('\r'), "guide text should be LF");
+    assert!(!text.contains("The following is the current data"));
+    assert!(text.contains("Turn the data"));
+    let with = guide_with_current(Lang::En, day, "CURRENT-DATA");
+    assert!(with.contains("The following is the current data"));
+    assert!(with.contains("CURRENT-DATA"));
+    let zh = guide(Lang::ZhTw, day);
+    assert!(!zh.contains("以下是目前的資料"));
+    assert!(guide_with_current(Lang::ZhTw, day, "現在").contains("以下是目前的資料"));
+}
+
+#[test]
+fn a_short_guide_changes_one_item_and_cannot_delete() {
+    let day = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+    let mut cur = Faq::empty();
+    cur.items.push(named("i1", "drinks", "black tea", "large 40", false, ""));
+    cur.items.push(named("i2", "food", "rice", "80", true, "private"));
+    cur.info.address = "1 Example Road".into();
+    for lang in crate::locale::CORE {
+        let text = guide_changes(lang, day, "CURRENT");
+        assert!(text.contains("2027-03-01"), "{}", lang.code());
+        assert!(text.contains(label(lang, "changes")), "{}", lang.code());
+        assert!(text.contains(label(lang, "item.price")), "{}", lang.code());
+        assert!(text.contains("CURRENT"), "{}", lang.code());
+        assert!(text.contains("??"), "{}", lang.code());
+        assert!(!text.contains("NT$"), "{}", lang.code());
+        assert!(!text.contains("台北"));
+        assert!(!text.contains("台灣"));
+        assert!(!text.contains("台湾"));
+        assert!(text.len() < guide(lang, day).len(), "{} short {} full {}", lang.code(), text.len(), guide(lang, day).len());
+
+        let reply = format!(
+            "{header} {marker}\n\n[{section}]\n{name}: black tea\n{price}: large 50\n\n[{end}]",
+            header = label(lang, "header"),
+            marker = label(lang, "changes"),
+            section = label(lang, "section.prices"),
+            name = label(lang, "item.name"),
+            price = label(lang, "item.price"),
+            end = label(lang, "end"),
+        );
+        let parsed = parse(&reply);
+        assert!(parsed.changes_only, "{}", lang.code());
+        assert!(!parsed.incomplete, "{} {:?}", lang.code(), parsed.unknown_fields);
+        let preview = diff(&cur, &ImportSettings::empty(), &parsed, today());
+        assert!(!preview.can_delete, "{}", lang.code());
+        assert_eq!(preview.next.items.len(), 2, "{}", lang.code());
+        assert_eq!(preview.next.items[0].prices, ["large 50"], "{}", lang.code());
+        assert_eq!(preview.next.items[1].prices, ["80"], "{}", lang.code());
+        assert!(preview.next.items[1].contacts_only, "{}", lang.code());
+        assert_eq!(preview.next.items[1].detail, "private", "{}", lang.code());
+        assert_eq!(preview.next.info.address, "1 Example Road", "{}", lang.code());
+        assert_eq!(counts(&preview).0, 0, "{}", lang.code());
+
+        let dir = root(&format!("short-{}", lang.code()));
+        let store = Store::new(&dir);
+        apply(&store, &preview, true, 0).unwrap();
+        let saved = store.load().faq().unwrap().clone();
+        assert_eq!(saved.items.len(), 2, "{}", lang.code());
+        assert_eq!(saved.items[0].prices, ["large 50"], "{}", lang.code());
+        assert!(saved.items[1].contacts_only, "{}", lang.code());
+        assert_eq!(saved.items[1].detail, "private", "{}", lang.code());
+        drop_root(&dir);
+    }
+    let ext = Lang::parse_any("ar-EG").unwrap();
+    let text = guide_changes(ext, day, "");
+    assert!(text.contains("changes only"));
+    assert!(text.contains("Today is"));
+
+    let marked = format!("Hello\n{} （{}）\n\n[Prices]\nItem: black tea\nPrice: large 50\n[End]", label(Lang::En, "header"), label(Lang::ZhTw, "changes"));
+    let preview = diff(&cur, &ImportSettings::empty(), &parse(&marked), today());
+    assert!(!preview.can_delete);
+    assert_eq!(preview.next.items[1].detail, "private");
+
+    let forgotten = "[Prices]\nItem: black tea\nPrice: large 50\n[End]";
+    let preview = diff(&cur, &ImportSettings::empty(), &parse(forgotten), today());
+    assert!(preview.can_delete);
+    assert_eq!(preview.next.items[1].detail, "private");
+    assert!(preview.next.items[1].contacts_only);
+    let dir = root("forgot-marker");
+    let store = Store::new(&dir);
+    apply(&store, &preview, false, 0).unwrap();
+    assert_eq!(store.load().faq().unwrap().items.len(), 2);
+    drop_root(&dir);
+
+    let no_end = "[Prices]\nItem: black tea\nPrice: large 50\n";
+    let preview = diff(&cur, &ImportSettings::empty(), &parse(no_end), today());
+    assert!(!preview.can_delete);
 }
