@@ -2511,4 +2511,26 @@ fn every_cancel_or_move_for_a_caller_is_listed() {
 }
 
 /// (function, call, how often, what holds it)
-const LISTED: [(&str, &str, usize, &str); 0] = [];
+const LISTED: [(&str, &str, usize, &str); 21] = [
+    ("finish_changes", ".take_off(", 1, "take_off checks the deadline"),
+    ("finish_changes", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("settle_time", ".take_off(", 1, "take_off checks the deadline"),
+    ("of_earlier", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("manage", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("cancel_prior", ".take_off(", 1, "checked before it asks, and in take_off"),
+    ("take_off", ".cancel_for_caller(", 1, "after the deadline check"),
+    ("take_off", ".cancel_as(", 1, "after the deadline check"),
+    ("take_off", "\"caller\", Some(", 1, "after the deadline check"),
+    ("move_prior", ".shift(", 1, "only when the deadline lets it be direct"),
+    ("do_left", ".cancel_for_caller(", 1, "agreed in time; finish_left holds back what is too close"),
+    ("do_left", ".book_left(", 1, "agreed in time; finish_left holds back what is too close"),
+    ("do_left", "\"caller\", Some(", 1, "a waiting new time, not the booking"),
+    ("call_off_quietly", "\"caller\", Some(", 1, "waiting new times, not the booking"),
+    ("cancel_for_caller", "\"caller\", Some(", 1, "reached from take_off and do_left"),
+    ("let_go_tentative", "\"caller\", Some(", 1, "a time nobody confirmed"),
+    ("cancel", ".cancel_as(", 1, "its caller argument is only for waiting new times"),
+    ("cancel_unasked", ".cancel_as(", 1, "the owner"),
+    ("cancel_untold", ".cancel_as(", 1, "the owner"),
+    ("move_to", ".shift(", 1, "the owner"),
+    ("settle_wish", ".take_off(", 1, "take_off checks the deadline"),
+];
