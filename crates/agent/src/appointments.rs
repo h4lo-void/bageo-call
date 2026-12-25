@@ -1374,7 +1374,7 @@ static THIS_RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| uuid:
 
 impl LeftToDo {
     fn new(what: &str, appt: &Appointment, before: Option<&Appointment>, earlier: bool) -> Self {
-        Self { what: what.into(), stood: stands_as(appt, before), earlier, ..Default::default() }
+        Self { what: what.into(), stood: stands_as(appt, before), earlier, hung_at: stamp(local_now()), ..Default::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -9004,6 +9004,7 @@ impl Owner<'_> {
         neu.caller_notes.clear();
         neu.notice = None;
         neu.hold_until.clear();
+        neu.remind_at.clear();
         neu.tag = format!("mv{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let lang = locale::notify_lang();
         let created = TaskRecord {
@@ -9076,10 +9077,11 @@ impl Owner<'_> {
             Ok(taken) => taken,
             Err(why) => return Ok(Err(why)),
         };
-        if appt.notice.as_ref().is_some_and(|n| n.kind == Word::Stays.as_str()) {
+        let wanted = appt.cancel_asked || !appt.taken_back.is_empty() || known_why(&appt.cancel_why).is_some();
+        // Kept before, and the caller asked again since: that is a new one to decide.
+        if !wanted && appt.notice.as_ref().is_some_and(|n| n.kind == Word::Stays.as_str()) {
             return Ok(Err(Refusal::AlreadyDecided));
         }
-        let wanted = appt.cancel_asked || !appt.taken_back.is_empty() || known_why(&appt.cancel_why).is_some();
         let to_come = appt.here_span().is_some_and(|s| s.start > local_now());
         if !appt.stands() || !to_come || !wanted {
             return Ok(Err(Refusal::BadRequest));
@@ -9088,7 +9090,9 @@ impl Owner<'_> {
         appt.cancel_why.clear();
         appt.taken_back.clear();
         appt.left_to_do.clear();
-        appt.caller_notes.clear();
+        // Only what was said of the cancelling: the caller's other words stay.
+        let (not_done, offline) = (OWNER_CANCEL_NOT_DONE.for_owner(), texts().ap_offline_long.clone());
+        appt.caller_notes.retain(|n| !n.starts_with(&not_done) && *n != offline);
         let line = self.tell(&task, &mut appt, Word::Stays, String::new(), reply, false).await?;
         self.finish(&task, appt, &texts().ap_stays, vec![line]).await
     }

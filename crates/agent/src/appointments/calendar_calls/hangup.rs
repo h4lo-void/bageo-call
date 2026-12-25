@@ -1926,6 +1926,65 @@ async fn a_cancel_the_caller_asked_waits_and_keep_sends_once() {
     }
 }
 
+/// Kept, and then the caller calls again to cancel: it can be kept again. What else
+/// they had said is still there.
+#[tokio::test]
+async fn a_booking_kept_once_can_be_kept_again() {
+    let at = next(Weekday::Mon, 10);
+    let c = Call::again(&at, Lang::ZhTw).await;
+    let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+    let o = c.w.owner(&rt, &calls);
+    let id = c.prior().await.0;
+    for round in 1..=2 {
+        let mut a = c.prior().await.1;
+        a.cancel_asked = true;
+        a.caller_notes = vec!["會帶兩個小孩".to_string(), super::super::OWNER_CANCEL_NOT_DONE.for_owner()];
+        c.w.store.patch(&id, TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        c.w.texts();
+        let done = o.keep(&id, Some(Reply::Sms)).await.unwrap();
+        assert!(done.is_ok(), "round {round}: {done:?}");
+        assert_eq!(c.w.texts().len(), 1, "round {round}");
+        let a = c.prior().await.1;
+        assert!(!a.cancel_asked && a.caller_notes == ["會帶兩個小孩"], "round {round}: {a:?}");
+    }
+}
+
+/// The phone stays offline after a new time was agreed: too close to it, it is the
+/// owner's, and it is not set when the phone comes back.
+#[tokio::test]
+async fn a_new_time_left_offline_is_handed_over_when_too_close() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    let c = Call::again(&old, Lang::ZhTw).await;
+    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw))]);
+    changes::manage(&c.s, "reschedule", json!({ "new_start": new })).await;
+    c.w.unplug().await;
+    c.caller("好，沒問題，掰掰");
+    c.over().await;
+    c.w.tasks_of(&c.s, CALLER).await;
+    let find = || async {
+        let t = c.w.store.list(0).await.into_iter().find(|t| t.appointment.as_ref().is_some_and(|a| a.start == new)).unwrap();
+        (t.id.clone(), t.appointment.unwrap())
+    };
+    let (id, mut a) = find().await;
+    assert!(a.left_to_do.what == "book" && !a.left_to_do.hung_at.is_empty(), "{:?}", a.left_to_do);
+    a.left_to_do.hung_at = stamp(chrono::NaiveDateTime::parse_from_str(&new, "%Y-%m-%dT%H:%M").unwrap() - chrono::Duration::days(1));
+    c.w.store.patch(&id, TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+    let (mut rt, calls) = (c.w.texting("direct").await, c.w.calls());
+    rt.appointment_caller_changes = true;
+    let o = c.w.owner(&rt, &calls);
+    // An hour before the new time.
+    let near = chrono::NaiveDateTime::parse_from_str(&new, "%Y-%m-%dT%H:%M").unwrap() - chrono::Duration::hours(1);
+    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    o.finish_left(&Client::new(), near).await;
+    let a = find().await.1;
+    assert!(a.left_to_do.is_empty() && a.status == PENDING, "{a:?}");
+    assert_eq!(crate::appointments::NOTICED.lock().unwrap().len() - before, 1, "told once");
+    let cal = c.w.cal.clone();
+    let _phone = FakePhone::connect(&c.w.reg, PHONE, Some("rw"), move |req| cal.lock().unwrap().answer(req)).await;
+    o.finish_left(&Client::new(), near).await;
+    assert_eq!(c.w.events(), vec![old.clone()], "not moved by itself any more");
+}
+
 /// A reschedule agreed before the program starts again waits as a new time.
 /// One that was judged is not made again.
 #[tokio::test]
