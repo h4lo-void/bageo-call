@@ -403,6 +403,11 @@ pub struct Errand {
     /// again gets this errand back, never a second one. Empty: none sent.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub idempotency_key: String,
+    /// They named a price and the call ended before it was settled: either the
+    /// AI never handed the quote over, or it did and they said goodbye first.
+    /// The result says it may already be registered. Not an agreement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote_left: bool,
 }
 
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -2064,6 +2069,8 @@ struct Live {
     /// answer to a question.
     yes_at: Option<u64>,
     answer_at: Option<u64>,
+    /// The other side said goodbye while a question was still waiting.
+    left_while_asking: bool,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -3121,6 +3128,9 @@ impl CallHooks {
         let Some(p) = l.pending.as_mut() else { return false };
         let closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
         p.cancel_notification = None;
+        if closed {
+            l.left_while_asking = true;
+        }
         closed
     }
 
@@ -6053,6 +6063,33 @@ fn status_of(outcome: &str) -> &'static str {
     }
 }
 
+/// They named a price and the call ended before it was settled. Two ways:
+/// the other side said an amount and the AI never handed that quote over, or
+/// it did and they said goodbye while the owner was still being asked.
+fn quote_then_left(dialogue: &str, handed: bool, left_first: bool) -> bool {
+    let priced = dialogue.lines().filter(|l| l.trim_start().starts_with("對方")).any(|l| !universal::money_mentions(l).is_empty());
+    (priced && !handed) || (handed && left_first)
+}
+
+/// The owner's result line for [quote_then_left]. Not "already booked", and
+/// not a yes they gave: a done reading is put back with them to check.
+fn note_quote_left(outcome: &mut Outcome) {
+    let line = words(locale::notify_lang()).er_quote_left.clone();
+    if matches!(outcome.outcome.as_str(), "done" | "partial") {
+        outcome.outcome = "need_owner".into();
+        outcome.event = None;
+        outcome.over_limit_accepted = false;
+        if outcome.reason_code.is_empty() || outcome.reason_code == "ok" {
+            outcome.reason_code = "missing_evidence".into();
+        }
+        outcome.summary = line;
+        return;
+    }
+    if !outcome.summary.contains(line.as_str()) {
+        outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
+    }
+}
+
 /// The errand's call is over and its summary written (`record_id`: its call
 /// record; `dialogue`: its merged dialogue; `answered`: the other side spoke):
 /// what came of it, and the notification. An errand cancelled meanwhile only
@@ -6086,7 +6123,11 @@ pub async fn after_call(
         }
         return;
     };
-    let vm_silent = store.live().get(id).is_some_and(|l| l.vm_silent);
+    let (vm_silent, left_first) = {
+        let live = store.live();
+        let l = live.get(id);
+        (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking))
+    };
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
@@ -6134,7 +6175,15 @@ pub async fn after_call(
                 }
             };
             let one_answer = e.questions.iter().filter(|q| q.answered_by.as_deref() == Some("owner")).count() == 1;
+            let handed = brief.commit_guard.quote_revision > 0;
+            let quote_left = quote_then_left(dialogue, handed, left_first);
+            if quote_left {
+                store.update(id, |e| e.quote_left = true);
+            }
             let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
+            if quote_left {
+                note_quote_left(&mut r);
+            }
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
             }
@@ -9993,6 +10042,56 @@ mod tests {
         assert!(next.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
         let again = next.ask_within(&json!({"question": "שמונה בערב אפשר?"}), Duration::from_millis(10)).await;
         assert_eq!(again["owner_available"].as_bool(), Some(false), "{again}");
+    }
+
+    /// A price they hung up on is written as maybe registered, never as booked,
+    /// and never as a yes the owner gave. Both ways: the quote was never handed
+    /// over, and it was handed over but they said goodbye first.
+    #[tokio::test]
+    async fn a_quote_they_hung_up_on_is_not_written_as_booked() {
+        let line = words(locale::notify_lang()).er_quote_left.clone();
+        assert!(!line.contains("已訂") && !line.to_lowercase().contains("booked"), "{line}");
+        assert!(quote_then_left("對方：總共900元，我先登記。\n接聽：好的", false, false), "a price never handed over");
+        assert!(quote_then_left("AI：我問一下\n對方：那我先掛了", true, true), "handed over, then they left");
+        assert!(!quote_then_left("對方：好，那就900元。\n接聽：謝謝", true, false), "restating the total after it was handed over");
+        assert!(!quote_then_left("對方：再見。", false, false));
+        let mut booked = Outcome { outcome: "done".into(), summary: "已訂好".into(), event: Some(Slot { title: "order".into(), ..Default::default() }), ..Default::default() };
+        note_quote_left(&mut booked);
+        assert_eq!((booked.outcome.as_str(), booked.event.is_none(), booked.summary.as_str()), ("need_owner", true, line.as_str()));
+        let rig = Rig::new();
+        let id = "e-quote-left";
+        rig.store.insert(Errand { id: id.into(), number: "0223456706".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, ..Default::default() });
+        let hooks = rig.store.attach_call(id, "rec-quote");
+        hooks.picked_up();
+        let env = rig.env(vec![]);
+        after_call(&env.cb(), &rig.store, id, "rec-quote", "對方：總共900元，要不要我先登記？", "", true).await;
+        let e = rig.store.get(id).unwrap();
+        assert!(e.quote_left, "recorded on the errand");
+        let r = e.result.unwrap();
+        assert_ne!(r.outcome, "done");
+        assert!(r.summary.contains(&line), "{r:?}");
+        let id2 = "e-quote-bye";
+        rig.store.insert(Errand {
+            id: id2.into(),
+            number: "0223456707".into(),
+            task: "訂兩盒".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            brief: Some(universal::prepare(None, "訂兩盒", "訂兩盒", "", "", "")),
+            ..Default::default()
+        });
+        rig.store.update(id2, |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.commit_guard.quote_revision = 1;
+            }
+        });
+        rig.store.attach_call(id2, "rec-bye").picked_up();
+        rig.store.live().entry(id2.to_string()).or_default().left_while_asking = true;
+        after_call(&env.cb(), &rig.store, id2, "rec-bye", "對方：那我先掛了，等等回你。", "", true).await;
+        let e2 = rig.store.get(id2).unwrap();
+        assert!(e2.quote_left);
+        assert!(e2.brief.as_ref().is_some_and(|b| !b.commit_guard.owner_approved), "not treated as the owner's yes");
+        assert!(e2.result.unwrap().summary.contains(&line));
     }
 
     #[tokio::test]

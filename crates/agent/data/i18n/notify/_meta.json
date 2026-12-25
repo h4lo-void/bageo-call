@@ -9,6 +9,7 @@
   "n_errand_ask_question": {"where": "notification row label before the question the AI wants the owner to answer", "who": "the owner", "placeholders": []},
   "n_errand_ask_options": {"where": "notification row label before the optional list of choices", "who": "the owner", "placeholders": []},
   "n_errand_ask_link": {"where": "notification row label before the link to answer in the errand's console card", "who": "the owner", "placeholders": []},
+  "er_quote_left": {"where": "line added to an errand result when the shop quoted a price and hung up before it was settled; says it may already be registered and to check with the shop, never that it is booked", "who": "the owner", "placeholders": []},
   "n_blocked": {"where": "title of the notification for a blocked caller", "who": "the owner", "placeholders": []},
   "n_voicemail": {"where": "title of the voicemail notification", "who": "the owner", "placeholders": []},
   "n_number": {"where": "row label for the phone number on notification and appointment cards", "who": "the owner", "placeholders": []},
