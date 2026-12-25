@@ -256,6 +256,14 @@ pub struct Words {
     pub ap_sms_restored: String,
     /// The phone was offline too long to do what the caller agreed; the owner decides.
     pub ap_offline_long: String,
+    /// Title: a caller wants a booking cancelled.
+    pub ap_wants_cancel: String,
+    /// `{who}`, `{when}`: they asked after the deadline, so the owner decides.
+    pub ap_late_cancel: String,
+    /// Why a new time waits: asked after the deadline.
+    pub ap_late_why: String,
+    /// Agreed before the deadline and not done by itself; the owner decides.
+    pub ap_said_in_time: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
@@ -494,15 +502,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "24d78cd876faa5c71b2f5d34c35142b098a1050408b88df44e1407dcc8a5247c", 248),
-        ("zh-TW", "eebba782e2dbf384c55ca6fce02cb18595e1a8afb9597b3628dc4172d10f4549", 248),
-        ("zh-CN", "6d2c3639293652252851bfeec9619fc2e6a8d93dd0668efbb6a2a52e6743a94c", 248),
-        ("ja", "cdaa55566e4d26016eec8286a369b10dec506b05e79be9b6fd405b1cb93a3680", 248),
-        ("ko", "96dacae4ac02ba5cf00e2a5abd443661884521b47869a92dd470028c3b9205d4", 248),
-        ("es", "05f0b24a3311fbad7f954f78189a485eec322c754eb393ed7c7196792a930d33", 248),
-        ("fr", "be32d108bbf0fc2c2c67fbd26474d5c65c3e37729c25ab2f6a751a6e8eaf4032", 248),
-        ("de", "c57bad874d34ba46181bc02eb9631ec60d64c69640bebdeb84e3f6992d192887", 248),
-        ("pt", "c2fbdc989be49feb1adcad8a124b9bf6f436505f8f8e965eb3fc6473b338cbad", 248),
+        ("en", "0bed590c8f11ea9d7891e58273b2a2e07389c88e45f1c6e78bef8227ceb597a4", 254),
+        ("zh-TW", "b84149021e6c0de74c8b760b19c0f6ecd4b444f31e835f17bd6f5cbfb1111f06", 254),
+        ("zh-CN", "5a4f4117d2ee6c10a220d681292ce0bca7a552c7d1418bedff1e7c2ad5eee7ee", 254),
+        ("ja", "a72f2a62998bf0efbd3449fb6134b2743adbac31237b81dafaf8c716f9208433", 254),
+        ("ko", "f95b608de2bef6ccd17ae76b953696bcca4440a09a259f4fd96cde98c23d30cf", 254),
+        ("es", "0a14cf676346bb77b2d574bf933d2aae17154f309f3a614c315a39c04875fa62", 254),
+        ("fr", "45c431d420f84575af105c2bad627e80836a45a0cb74d97fb114112240fbfe8b", 254),
+        ("de", "17f0a454f06613a30fd2ab845ac7929c275840fa3ddcd422ec2b003e2022abb7", 254),
+        ("pt", "3670d89b257a31a4f78c13af321c666d1f38db22a702079cbba2d5b539bbb450", 254),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
