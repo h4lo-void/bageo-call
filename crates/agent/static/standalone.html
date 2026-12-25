@@ -968,8 +968,8 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #view-bookings .bo-cal{flex:0 0 auto;min-width:48px;padding:0;color:var(--accent)}
 .bo-amber{color:#8a5000}
 :root[data-theme=dark] .bo-amber{color:#ffb951}
-.bo-decide{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin-top:10px}
-#view-bookings .bo-decide .btn{min-height:48px;padding-inline:8px;overflow-wrap:anywhere}
+.bo-decide{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#view-bookings .bo-decide .btn{min-height:48px;flex:1 1 9em;padding-inline:8px;overflow-wrap:anywhere}
 .bo-msg{margin-top:6px;font-size:14px}
 .bo-msg.bad,.bo-detail .bad{color:var(--red)}
 .bo-detail{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
@@ -6048,6 +6048,7 @@ const boOffDay = (b) => String(b.start || "").slice(0, 10);
 const boOffFailed = (b) => b.state === "cancelled" && !!(b.can && b.can.notify) && (!!b.off_untold || !!(boNotice(b.notice) || {}).bad
   && ((boData && boData.closures) || []).some((c) => boOffDay(b) >= c.from && boOffDay(b) <= c.to));
 function boGroup(b) {
+  if (b.can && b.can.keep) return "wait";
   if (BO_WAIT.includes(b.state) || boOffFailed(b)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
   // "Tell nobody" is an answer too.
@@ -6400,8 +6401,10 @@ function boFillWays(sel, b, pick) {
   }
   sel.value = pick;
 }
-function boButton(b, act, label, onclick, cls) {
-  return h("button", { type: "button", class: "btn " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label });
+function boButton(b, act, label, onclick, cls, aria) {
+  const attrs = { type: "button", class: "btn " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label };
+  if (aria) attrs.attr = { "aria-label": aria };
+  return h("button", attrs);
 }
 // At most one word, only when the booking needs a look: the weightiest one.
 function boTag(b) {
@@ -6414,6 +6417,7 @@ function boTag(b) {
     : b.state === "not_in_calendar" && boData.calendar !== "off" ? ["bo_st_not_in_cal", "bo-amber"]
     : b.state === "conflict" ? ["bo_st_conflict", "bo-amber"]
     : b.state === "expired" ? ["bo_st_expired", "bo-amber"]
+    : b.cancel_asked ? [b.cancel_why === "late" ? "bo_wants_cancel_late" : "bo_wants_cancel", "bo-amber"]
     : b.owner_changed ? ["bo_owner_changed", "bo-amber"]
     : b.state === "change" ? ["bo_st_change", "accent"]
     : b.state === "declined" ? ["d_appt_declined", ""]
@@ -6509,10 +6513,13 @@ function boRow(b, group) {
     : null;
   const row = h("div", { class: "call bo-row" + (boJust.has(b.id) ? " bo-new" : ""), dataset: { bo: b.id } },
     h("div", { class: "bo-line" }, head, cal));
-  if (group === "wait" && (can.accept || can.decline)) {
+  if (group === "wait" && (can.keep || can.accept || can.decline)) {
+    const named = (key) => t(key) + ", " + boIso(boShort(b.start));
     row.append(h("div", { class: "bo-decide" },
-      can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary") : null,
-      can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline")) : null));
+      can.keep ? boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger", named("bo_cancel")) : null,
+      can.keep ? boButton(b, "keep", t("bo_stays"), () => boAsk(b, "keep"), "primary", named("bo_stays")) : null,
+      !can.keep && can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary", named("ap_confirm")) : null,
+      !can.keep && can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline"), "", named("ap_decline")) : null));
   }
   if (boBusy.has(b.id)) row.append(h("p", { class: "bo-msg" }, h("span", { class: "spin sm" }), " " + t("ap_working")));
   else if (boNote.has(b.id)) row.append(h("p", { class: "bo-msg bad", role: "alert", text: boNote.get(b.id) }));
@@ -6629,7 +6636,7 @@ async function boAct(b, action, body) {
   else {
     boJust.add(id);
     setTimeout(() => boJust.delete(id), 1500);
-    const said = { accept: "ap_res_yes", decline: "ap_res_no", cancel: "er_st_cancelled" }[action];
+    const said = { accept: "ap_res_yes", decline: "ap_res_no", cancel: "er_st_cancelled", keep: "bo_kept" }[action];
     if (said) toast(t(said));
   }
   boRender();
@@ -6646,7 +6653,7 @@ function boAsk(b, action) {
   if (typeof d.showModal !== "function" || boBusy.has(b.id)) return;
   applyI18n(d);
   boSheet = { b, action, sending: false };
-  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell" }[action];
+  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell", keep: "bo_stays_q" }[action];
   $("boDlgTitle").textContent = t(title);
   const body = action === "cancel" && b.in_calendar && boData.calendar !== "off" ? t("bo_cancel_cal") : "";
   $("boDlgBody").textContent = body;
@@ -6655,7 +6662,7 @@ function boAsk(b, action) {
   $("boDlgStart").value = String(b.start || "").slice(0, 16);
   boFillWays($("boDlgWay"), b, boReplyPick(b));
   $("boDlgErr").hidden = true;
-  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell" }[action]);
+  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell", keep: "bo_stays" }[action]);
   $("boDlgOk").className = "btn " + (action === "cancel" ? "danger" : "primary");
   $("boDlgOk").disabled = false;
   d.showModal();

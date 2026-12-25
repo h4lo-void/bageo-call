@@ -4478,7 +4478,7 @@ async fn closures_end(
     Json(closures_json(&state)).into_response()
 }
 
-/// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify}`:
+/// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify|keep}`:
 /// `{ok: true, booking, notice}`, or [`change_refused`].
 async fn appointment_change(
     State(state): State<CallsState>,
@@ -4512,6 +4512,7 @@ async fn appointment_change(
         ("write-calendar", _) => owner.write_calendar(&id, change.force).await,
         ("notify", Some(way)) => owner.notify(&id, way).await,
         ("notify", None) => Ok(Err(Refusal::BadRequest)),
+        ("keep", _) => owner.keep(&id, change.reply).await,
         _ => return api_error(StatusCode::NOT_FOUND, "not_found", "not found"),
     };
     match done {
@@ -8136,7 +8137,7 @@ pub(crate) mod tests {
 
         // Signed in, and JSON.
         assert_eq!(client.get(format!("{base}/api/bookings")).send().await.unwrap().status().as_u16(), 401);
-        for action in ["cancel", "restore", "move", "write-calendar", "notify"] {
+        for action in ["cancel", "restore", "move", "write-calendar", "notify", "keep"] {
             let url = format!("{base}/api/appointments/{id}/{action}");
             assert_eq!(client.post(&url).json(&json!({})).send().await.unwrap().status().as_u16(), 401, "{action}");
             assert_eq!(client.post(&url).bearer_auth("bookings-pw").send().await.unwrap().status().as_u16(), 400, "{action}");
@@ -8146,6 +8147,27 @@ pub(crate) mod tests {
             assert_eq!((status, v["error"].as_str()), (404, Some("not_found")), "{action}");
         }
         assert_eq!(post(format!("/api/appointments/{id}/burn"), json!({})).await.0, 404);
+        // Not yet booked: it cannot be kept.
+        let (status, v) = post(format!("/api/appointments/{id}/keep"), json!({"reply": "none"})).await;
+        assert_eq!((status, v["error"].as_str()), (400, Some("bad_request")), "pending is not kept: {v}");
+        let booked = Appointment {
+            start: cal::on(4, 10),
+            end: cal::on(4, 11),
+            title: "Trim".into(),
+            caller_name: "Alex".into(),
+            status: crate::appointments::BOOKED.into(),
+            tag: "tag-keep".into(),
+            cancel_asked: true,
+            ..Default::default()
+        };
+        let mut keep_task = crate::tasks::draft_from_voicemail("call-keep", cal::PHONE, "0912000001", "", crate::tasks::ReplyMethod::None, None, false);
+        keep_task.intent = crate::tasks::TaskIntent::Appointment;
+        keep_task.appointment = Some(booked);
+        let kid = state.task_store.create(keep_task).await.unwrap().id;
+        let (status, v) = post(format!("/api/appointments/{kid}/keep"), json!({"reply": "none"})).await;
+        assert_eq!((status, &v["ok"], v["booking"]["can"]["keep"].as_bool(), v["booking"]["cancel_asked"].as_bool()), (200, &json!(true), Some(false), Some(false)), "{v}");
+        let (status, v) = post(format!("/api/appointments/{kid}/keep"), json!({"reply": "none"})).await;
+        assert_eq!((status, v["error"].as_str()), (409, Some("already_decided")), "{v}");
 
         let list: Value = client.get(format!("{base}/api/bookings")).bearer_auth("bookings-pw").send().await.unwrap().json().await.unwrap();
         assert_eq!((&list["ok"], &list["calendar"], list["next_free"].as_array().unwrap().len()), (&json!(true), &json!("ok"), 3), "{list}");

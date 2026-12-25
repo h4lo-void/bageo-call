@@ -223,6 +223,8 @@ pub struct Words {
     pub ap_cancel: String,
     pub ap_cancelled: String,
     pub ap_restored: String,
+    /// The owner kept an appointment the caller wanted cancelled.
+    pub ap_stays: String,
     pub ap_moved: String,
     /// The caller wants another time; `{}` = the one it has.
     pub ap_change_from: String,
@@ -252,6 +254,8 @@ pub struct Words {
     /// `{new}` = the time that does not work, `{old}` = the one that stands.
     pub ap_sms_kept: String,
     pub ap_sms_restored: String,
+    /// The phone was offline too long to do what the caller agreed; the owner decides.
+    pub ap_offline_long: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
