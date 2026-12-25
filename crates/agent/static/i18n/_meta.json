@@ -9894,6 +9894,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bo_keep": {
+    "where": "Bookings tab of the phone app. Button when the caller wants to cancel a booking that stands. English: Keep",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_keep_q": {
+    "where": "Bookings tab of the phone app. Confirm keeping a booking the caller wanted cancelled. English: Keep this booking?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_kept": {
+    "where": "Bookings tab of the phone app. Shown after Keep. English: Booking kept",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_wants_cancel": {
+    "where": "Bookings tab of the phone app. Label on a booking the caller wants cancelled. English: They want to cancel",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_wants_cancel_late": {
+    "where": "Bookings tab of the phone app. Label when the cancel request was past the deadline. English: They want to cancel (past the deadline)",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bo_cancel_q": {
     "where": "Bookings tab of the phone app. English: Cancel this booking?",
     "who": "the owner",

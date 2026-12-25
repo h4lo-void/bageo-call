@@ -1917,9 +1917,11 @@ async fn a_cancel_the_caller_asked_waits_and_keep_sends_once() {
         let sent = c.w.texts();
         assert_eq!(sent.len(), 1, "{name}: {sent:?}");
         let again = o.keep(&id, Some(Reply::Sms)).await.unwrap();
-        assert!(again.unwrap_err() == Refusal::AlreadyDecided, "{name}: {again:?}");
+        let err = again.unwrap_err();
+        assert!(err == Refusal::AlreadyDecided, "{name}: {err:?}");
         assert!(c.w.texts().is_empty(), "{name}: a second press sends nothing");
-        let b = row(&o.bookings().await, &id);
+        let list = o.bookings().await;
+        let b = row(&list, &id);
         assert_eq!(b["can"]["keep"].as_bool(), Some(false), "{name}: {b}");
     }
 }
