@@ -3483,6 +3483,109 @@ async fn replay_sixth_question_lets_an_undelivered_fifth_play() {
 }
 
 
+/// Shop follow-up while a delivered question waits: one short reply, and not a second.
+#[tokio::test]
+async fn replay_errand_chase_reply_fires_once_after_a_follow_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-once", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(20_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-once"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the question was delivered");
+    assert!(wait_until(|| chase_notes(&fake, 0) == 1).await, "one short reply was asked for");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let n = chase_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("chase_once", &fake, &r, force);
+    assert_eq!(n, 1, "a second quiet stretch does not ask again");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Not delivered, no follow-up, the owner already answered, or the AI already spoke: no reply is asked for.
+#[tokio::test]
+async fn replay_errand_chase_reply_stays_quiet_unless_they_follow_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-held", false);
+    let mut asked = gate_errand_notifications(&store);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(5_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-held"));
+    let _permit = tokio::time::timeout(WAIT, asked.recv()).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "not delivered");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-wait", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("I will wait.")));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-wait"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "no follow-up");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-spoke", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-spoke"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "the AI already spoke");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-answered", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Pause(1_500));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-answered"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    assert_eq!(crate::errands::say(&store, "chase-answered", "yes", Some("q1")), Ok(()));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "owner already answered");
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const CHASE_MARK: &str = "looking something up";
+
+fn chase_notes(fake: &Fake, conn: usize) -> usize {
+    fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(CHASE_MARK)).count()
+}
+
 fn still_asking_notes(fake: &Fake, conn: usize) -> usize {
     fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(STILL_ASKING_MARK)).count()
 }

@@ -4447,6 +4447,29 @@ pub fn store_chased(said: &str) -> bool {
     said.chars().any(|c| matches!(c, '?' | '？' | '¿' | '؟' | ';' | '՞'))
 }
 
+/// How long the AI may stay silent after the shop asks again, while a
+/// delivered question waits, before it is told to answer in one short sentence.
+pub const CHASE_QUIET: Duration = Duration::from_secs(3);
+
+/// One short reply while a delivered question waits. Separate from the eight
+/// still-asking reminders. Not when the question never arrived, the shop did
+/// not ask again, the owner already answered, or the AI has already spoken.
+pub fn chase_reply_due(delivered: bool, chased: bool, owner_answered: bool, ai_spoke: bool, quiet_for: Duration, already: bool) -> bool {
+    delivered && chased && !owner_answered && !ai_spoke && !already && quiet_for >= CHASE_QUIET
+}
+
+/// Direction for that one sentence: say that the owner is being asked, not
+/// that something is being looked up. Not a line to recite.
+pub fn chase_reply_context(as_owner: bool, lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner);
+    let text = format!(
+        "[System note, not said by the other person] They just asked again while you wait. Answer now with one short sentence, in the language of the call, that {asking}. Do not say you are looking something up, checking, or confirming. Do not agree, book, or repeat a sentence you already said. {}",
+        CALL_LANGUAGE.get()
+    );
+    crate::prompts::client_turn(&text)
+}
+
 /// How many times a call reminds the model that a dropped ask is still
 /// unanswered ([`still_asking_context`]). The note at cancellation and the
 /// note after a later turn share this count.
@@ -10092,6 +10115,24 @@ mod tests {
         assert!(e2.quote_left);
         assert!(e2.brief.as_ref().is_some_and(|b| !b.commit_guard.owner_approved), "not treated as the owner's yes");
         assert!(e2.result.unwrap().summary.contains(&line));
+    }
+
+    #[test]
+    fn a_chase_reply_is_one_short_sentence_and_not_a_lookup() {
+        let quiet = CHASE_QUIET;
+        assert!(chase_reply_due(true, true, false, false, quiet, false));
+        assert!(!chase_reply_due(true, true, false, false, quiet, true), "once per question");
+        assert!(!chase_reply_due(false, true, false, false, quiet, false), "not delivered");
+        assert!(!chase_reply_due(true, false, false, false, quiet, false), "no follow-up");
+        assert!(!chase_reply_due(true, true, true, false, quiet, false), "owner already answered");
+        assert!(!chase_reply_due(true, true, false, true, quiet, false), "the AI already spoke");
+        assert!(!chase_reply_due(true, true, false, false, quiet - Duration::from_millis(1), false));
+        let note = chase_reply_context(false, Lang::En);
+        assert!(note.contains("one short sentence"), "{note}");
+        assert!(note.contains("you are asking"), "{note}");
+        assert!(note.contains("looking something up"), "{note}");
+        assert!(note.contains("\"turnComplete\":true") || note.contains("\"turnComplete\": true"), "{note}");
+        assert!(!note.contains("Say this:") && !note.contains("「"), "{note}");
     }
 
     #[tokio::test]
