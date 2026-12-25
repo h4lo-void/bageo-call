@@ -21767,7 +21767,7 @@ pub(crate) mod calendar_calls {
         assert_eq!((b["state"].as_str(), b["in_calendar"].as_bool(), b["hold_until"].as_str().unwrap().is_empty()), (Some("pending"), Some(false), false), "{b}");
         assert_eq!(
             b["can"],
-            json!({"accept": true, "decline": true, "cancel": false, "move": false, "restore": false, "write_calendar": false, "notify": false, "open_calendar": false})
+            json!({"accept": true, "decline": true, "cancel": false, "move": false, "restore": false, "write_calendar": false, "notify": false, "open_calendar": false, "keep": false})
         );
         let (_, text, done) = o.decide(&t.id, true, None, Some(false)).await.unwrap();
         assert_eq!(done, Decision::Settled, "{text}");
