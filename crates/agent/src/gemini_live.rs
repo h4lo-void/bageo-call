@@ -6739,8 +6739,9 @@ pub async fn run_session(
                 .unwrap_or("-")
         }
     );
-    // Max ~12s of 16 kHz mono s16le held until UnmuteAfterGreet (never inject mid-IVR).
-    const PREBUF_CAP_BYTES: usize = 16_000 * 2 * 12;
+    // 20s of this phone's rate, mono s16le, held until UnmuteAfterGreet.
+    // The bytes stored are already at `phone_sr`, so a 48 kHz phone is 20s too.
+    let prebuf_cap = (phone_sr as usize).saturating_mul(2).saturating_mul(20);
     let mut greets_kicked = callback;
     let mut prebuf: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut prebuf_chunks: u64 = 0;
@@ -6850,10 +6851,10 @@ pub async fn run_session(
                                 if pcm.is_empty() {
                                     return;
                                 }
-                                if prebuf.len() >= PREBUF_CAP_BYTES {
+                                if prebuf.len() >= prebuf_cap {
                                     return;
                                 }
-                                let room = PREBUF_CAP_BYTES.saturating_sub(prebuf.len());
+                                let room = prebuf_cap.saturating_sub(prebuf.len());
                                 let take = pcm.len().min(room);
                                 prebuf.extend_from_slice(&pcm[..take]);
                                 prebuf_chunks = prebuf_chunks.saturating_add(1);
@@ -11221,7 +11222,7 @@ pub async fn run_session(
                                     // Kept until the carrier's prompt has come or not (IntlGate).
                                     intl_gated_turn = true;
                                     let mut capture = |pcm: Vec<u8>| {
-                                        let take = pcm.len().min(PREBUF_CAP_BYTES.saturating_sub(prebuf.len()));
+                                        let take = pcm.len().min(prebuf_cap.saturating_sub(prebuf.len()));
                                         if take > 0 {
                                             prebuf.extend_from_slice(&pcm[..take]);
                                             prebuf_chunks = prebuf_chunks.saturating_add(1);

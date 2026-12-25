@@ -55,6 +55,23 @@ fn hidden_char(c: char) -> bool {
         )
 }
 
+/// What the opening preview says. A typed line (saved or not) is cleaned the
+/// same way a save cleans it. A blank line is the fixed sentence for the
+/// switches now on, when that situation has one. None: no fixed sentence, so
+/// the button stays off and nothing is made.
+pub fn opening_preview_words(rt: &crate::settings_store::RuntimeSettings, typed: Option<&str>) -> Option<String> {
+    let cleaned = crate::prompts::clean_opening(typed.unwrap_or(""));
+    if !cleaned.is_empty() {
+        return Some(cleaned);
+    }
+    if !rt.shop_mode {
+        return None;
+    }
+    let shop = crate::prompts::shop_label(&rt.shop_name);
+    let cantonese = rt.home_speak == crate::settings_store::SPEAK_CANTONESE;
+    crate::prompts::shop_opening_line(rt.lang(), rt.is_assistant_style(), &shop, cantonese)
+}
+
 /// The setting `reject_text` as kept: hidden characters ([hidden_char]) gone,
 /// spaces of any kind (line breaks too) squeezed to one, at most
 /// [REJECT_TEXT_MAX] letters as written (a letter keeps its marks, an emoji
@@ -425,7 +442,7 @@ impl VoicePreviews {
 
     /// Where the owner's own words are kept in `voice`: one file per wording,
     /// whatever the language (the same words are said the same way).
-    fn own_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
+    pub(crate) fn own_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
         self.dir
             .join(model_dir(model))
             .join("own-words")
