@@ -53,7 +53,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, MILLI};
+use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -249,8 +249,9 @@ impl OfferHold {
         let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
             // Money with its number written out ("fifty dollars more").
             || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known))
-            // After a yes, the same amount with an extra charge is a new price.
-            || (approved && added && !amounts.is_empty());
+            // After a yes, the same amount with an extra charge is a new price,
+            // unless they say that charge is already in it.
+            || (approved && added && !amounts.is_empty() && !says_all_included(&words));
         let number = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
         for n in numbers {
             if n != MILLI && !self.known.contains(&n) {
@@ -816,6 +817,34 @@ mod tests {
             h.turn_over(true, 3);
             hear(&mut h, restated);
             assert!(!h.first_audio("thanks", agreed(4), t0), "{restated}");
+        }
+    }
+
+    /// After a yes, the same total said with a charge already in it is no new
+    /// price. One that says the charge is left out or comes on top is.
+    #[test]
+    fn after_yes_a_total_with_the_charge_included_is_not_held() {
+        for (first, included, excluded) in [
+            ("總共80元", "好，總共 80 元，含運費", "好，總共 80 元，不含運費"),
+            ("总共80元", "好，总共 80 元，运费包含在内", "好，总共 80 元，运费另计"),
+            ("That'll be $45 total.", "so $45 including shipping", "so $45, shipping not included"),
+            ("合計4500円です", "送料込みで4500円です", "4500円です、送料は含まれません"),
+            ("총 45,000원입니다", "배송비 포함 45,000원입니다", "45,000원입니다, 배송비 불포함"),
+            ("Son 45 euros", "45 euros con envío incluido", "45 euros, envío no incluido"),
+            ("Ça fait 45 euros", "45 euros, livraison comprise", "45 euros, livraison non comprise"),
+            ("Das macht 45 Euro", "45 Euro inklusive Versand", "45 Euro, Versand nicht enthalten"),
+            ("São 45 euros", "45 euros com frete incluso", "45 euros, frete não incluído"),
+        ] {
+            let t0 = Instant::now();
+            for (again, held) in [(included, false), (excluded, true)] {
+                let mut h = stated();
+                hear(&mut h, first);
+                assert!(h.first_audio("x", turn(2), t0), "{first}");
+                offer(&mut h, 2);
+                h.turn_over(true, 2);
+                hear(&mut h, again);
+                assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+            }
         }
     }
 

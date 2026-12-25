@@ -3679,6 +3679,15 @@ pub fn names_add_charge(text: &str) -> bool {
     crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
 }
 
+/// `text` says what it names is already in the price ("含運費", "including
+/// shipping"), and nothing in it that is left out or comes on top.
+pub fn says_all_included(text: &str) -> bool {
+    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let has = |list: &[&str]| list.iter().any(|w| has_words(&low, &w.to_lowercase()));
+    use crate::core_pack::words::gemini_live::{ADD_CHARGE, ALL_INCLUDED, NOT_INCLUDED};
+    has(ALL_INCLUDED) && !has(NOT_INCLUDED) && !has(ADD_CHARGE)
+}
+
 /// The currency of a [money_mentions] item: its code, or the word it has.
 fn money_sign(mention: &str) -> Option<String> {
     currency_named(mention).or_else(|| {
