@@ -11,6 +11,7 @@
     "n_errand_ask_question": "質問",
     "n_errand_ask_options": "選択肢",
     "n_errand_ask_link": "コンソールで回答",
+    "er_quote_left": "先方が料金を伝えたあと切れました。もう登録されているかもしれません。店に確認してください。",
     "n_blocked": "拒否リストの番号から着信",
     "n_voicemail": "留守番電話",
     "n_number": "番号",

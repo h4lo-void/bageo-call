@@ -53,7 +53,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_new_price, numbers_in, MILLI};
+use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -73,6 +73,10 @@ const DROP_MAX: Duration = Duration::from_secs(1);
 
 /// How long the line stays open for the answer to a note after their goodbye.
 const TOLD_MAX: Duration = Duration::from_secs(3);
+
+/// Characters kept from a fragment that names an extra charge but not yet an
+/// amount, so the next fragment can complete it ("另外加 80" / "元可以嗎").
+const ADD_TAIL: usize = 24;
 
 /// What the call is doing as a reply begins or words of theirs come.
 #[derive(Debug, Clone, Copy, Default)]
@@ -174,6 +178,9 @@ pub struct OfferHold {
     dropping: Option<Dropping>,
     /// The reply being dropped had begun to go out.
     dropping_seen: bool,
+    /// `words` is only the tail of a fragment that named an extra charge and
+    /// no amount yet, kept for the next fragment. A later turn does not inherit it.
+    kept_tail: bool,
 }
 
 impl OfferHold {
@@ -235,11 +242,15 @@ impl OfferHold {
     /// money is one.
     fn take_words(&mut self, approved: bool) -> bool {
         let words = std::mem::take(&mut self.words);
+        self.kept_tail = false;
         let numbers = numbers_in(&words);
         let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
+        let added = names_add_charge(&words);
         let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
             // Money with its number written out ("fifty dollars more").
-            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known));
+            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known))
+            // After a yes, the same amount with an extra charge is a new price.
+            || (approved && added && !amounts.is_empty());
         let number = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
         for n in numbers {
             if n != MILLI && !self.known.contains(&n) {
@@ -251,6 +262,14 @@ impl OfferHold {
             if !self.money.contains(&a) {
                 self.open_money.push(a);
                 self.money.push(a);
+            }
+        }
+        // The amount may be in the next fragment. Keep the end of this one.
+        if added && amounts.is_empty() {
+            let keep: String = words.chars().rev().take(ADD_TAIL).collect::<Vec<_>>().into_iter().rev().collect();
+            if !keep.trim().is_empty() {
+                self.words = keep;
+                self.kept_tail = true;
             }
         }
         money || (number && !approved)
@@ -429,6 +448,10 @@ impl OfferHold {
     /// held, looked at or being dropped. Their words and numbers stay, and a
     /// reply to a price that never went out is still owed its function call.
     pub fn reconnected(&mut self) {
+        if self.kept_tail {
+            self.words.clear();
+            self.kept_tail = false;
+        }
         self.owed |= self.held.as_ref().is_some_and(|h| h.priced) || self.told.is_some() || self.dropping.is_some();
         self.held = None;
         self.looked = false;
@@ -449,6 +472,10 @@ impl OfferHold {
         }
         self.looked = false;
         self.passed = false;
+        if self.kept_tail {
+            self.words.clear();
+            self.kept_tail = false;
+        }
         self.their_turns = their_turns;
         // Cut off while held: the price it answered is still owed its call.
         self.owed |= self.held.as_ref().is_some_and(|h| h.priced);
@@ -737,6 +764,59 @@ mod tests {
         let mut h = stated();
         hear(&mut h, "總共九百");
         assert!(h.first_audio("好", turn(2), t0));
+    }
+
+    /// After a yes, the same amount with an extra charge is a new price. A
+    /// restatement of the total is not. A charge split across two fragments
+    /// is read together.
+    #[test]
+    fn after_yes_the_same_amount_with_an_extra_charge_is_held() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        hear(&mut h, "總共80元");
+        assert!(h.first_audio("x", turn(2), t0));
+        offer(&mut h, 2);
+        h.turn_over(true, 2);
+        hear(&mut h, "80 元，另外包裝再加 80");
+        assert!(h.first_audio("好的", agreed(3), t0), "same 80, but an extra charge");
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        offer(&mut h, 3);
+        h.turn_over(true, 3);
+        hear(&mut h, "好，那就 80 元");
+        assert!(!h.first_audio("thanks", agreed(4), t0), "restating the total is not a new charge");
+        h.turn_over(true, 4);
+        // The amount's currency word is in the next fragment.
+        hear(&mut h, "另外加 80");
+        assert!(!h.first_audio("好", agreed(5), t0), "no amount in the first fragment");
+        assert_eq!(h.their_words("元可以嗎", agreed(5), t0), Heard::Cut, "the two fragments together are a charge");
+        // Other writings: an extra on a number already heard, and a restatement that is not.
+        for (again, extra, restated) in [
+            ("That'll be $45 total.", "plus an extra $45 for the bag", "So, 45 dollars then."),
+            ("合計4500円です", "別途4500円かかります", "それでは4500円で"),
+            ("총 45,000원입니다", "추가로 45,000원입니다", "그러면 45,000원입니다"),
+            ("Son 45 euros", "un recargo de 45 euros", "Entonces 45 euros."),
+            ("Das macht 45 Euro", "Aufpreis 45 Euro", "Also 45 Euro."),
+            ("Ça fait 45 euros", "en plus 45 euros", "Donc 45 euros."),
+            ("São 45 euros", "um adicional de 45 euros", "Então 45 euros."),
+            ("المجموع ٤٥ جنيه", "رسوم إضافية ٤٥ جنيه", "إذن ٤٥ جنيه"),
+            ("รวม $80", "ค่าเพิ่ม $80", "งั้น $80"),
+            ("Tổng cộng 80 đồng", "phụ thu 80 đồng", "Vậy là 80 đồng."),
+            ("Итого $80", "доплата $80", "Тогда $80."),
+            ("הסכום $80", "תוספת $80", "אז $80"),
+            ("कुल 80 रुपये", "अतिरिक्त 80 रुपये", "तो 80 रुपये"),
+        ] {
+            let mut h = stated();
+            hear(&mut h, again);
+            assert!(h.first_audio("x", turn(2), t0), "{again}");
+            offer(&mut h, 2);
+            h.turn_over(true, 2);
+            hear(&mut h, extra);
+            assert!(h.first_audio("ok", agreed(3), t0), "{extra}");
+            offer(&mut h, 3);
+            h.turn_over(true, 3);
+            hear(&mut h, restated);
+            assert!(!h.first_audio("thanks", agreed(4), t0), "{restated}");
+        }
     }
 
     /// The same number is another thing as money: "20 more" when the task is

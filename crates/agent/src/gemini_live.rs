@@ -7394,6 +7394,11 @@ pub async fn run_session(
     // The note at cancellation and the note after a later turn share this count.
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // A delivered question, the shop just asked again, and the AI has been
+    // quiet. One short reply per question, not counted with the reminders above.
+    let mut shop_chase_at: Option<tokio::time::Instant> = None;
+    let mut shop_chase_chunks: u64 = 0;
+    let mut chase_sent: std::collections::HashSet<String> = std::collections::HashSet::new();
     // A question that reached the owner: the AI has had its turn to tell the
     // other side it is asking (`ask_told`), and its first note is still owed
     // after that turn (`ask_note_owed`). While it waits, a turn that says so
@@ -9169,6 +9174,42 @@ pub async fn run_session(
                 wait_playout: None,
             };
         }
+        // A delivered question, the shop just asked again, and the AI has said
+        // nothing for a few seconds: one short reply that it is asking the owner.
+        // Not the quiet-line nudge, and not one of the eight still-asking notes.
+        let chase_key = ask_waiting.iter().find(|k| !ask_not_delivered.contains(k)).cloned();
+        if chase_key.is_none() {
+            shop_chase_at = None;
+        }
+        let chase_quiet = shop_chase_at.map(|t| t.elapsed()).unwrap_or_default();
+        let chase_spoke = shop_chase_at.is_some() && (audio_chunks_out > shop_chase_chunks || model_generating || ai_playing);
+        if crate::errands::chase_reply_due(
+            chase_key.is_some(),
+            shop_chase_at.is_some(),
+            false,
+            chase_spoke,
+            chase_quiet,
+            chase_key.as_ref().is_some_and(|k| chase_sent.contains(k)),
+        ) {
+            if let Some(k) = chase_key {
+                chase_sent.insert(k);
+                shop_chase_at = None;
+                model_turn_pending = true;
+                reply_clock.disarm();
+                match send_text_before_deadline(
+                    &mut sink,
+                    crate::errands::chase_reply_context(errand_as_owner, errand_lang),
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini errand chase reply send",
+                )
+                .await
+                {
+                    Ok(()) => info!("Gemini Live errand chase reply serial={serial} n={}", chase_sent.len()),
+                    Err(e) => warn!("Gemini Live errand chase reply failed serial={serial}: {e:#}"),
+                }
+                last_activity_at = tokio::time::Instant::now();
+            }
+        }
         // A function call open (appointments) is not a quiet line; a recording gets no
         // nudge; nor does an appointment's call-back (the AI talks only when the
         // callee has). An errand's call does get one, but not on voicemail.
@@ -10677,6 +10718,10 @@ pub async fn run_session(
                                     push_tx_window(&mut caller_words_this_turn, if first_words.is_empty() { s_raw } else { &first_words }, 400);
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
                                     store_turn_text.push_str(s);
+                                    if errand.is_some() && crate::errands::store_chased(s) && ask_waiting.iter().any(|k| !ask_not_delivered.contains(k)) {
+                                        shop_chase_at = Some(tokio::time::Instant::now());
+                                        shop_chase_chunks = audio_chunks_out;
+                                    }
                                     let offer_now = offer_hold::Now {
                                         no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
                                             || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
@@ -12109,25 +12154,25 @@ pub async fn run_session(
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
-                    // The owner's decision (or their silence) is what the AI says next:
-                    // a reply asked for again and not yet answered is asked for no longer.
-                    offer_hold.owner_decided();
                 }
                 ask_offers.remove(&done.key);
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
+                let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
                 }
                 if asked && (done.gen != live_gen || !open) {
-                    // Dropped and asked again since: the newer question's answer
-                    // is the one that goes to the AI.
-                    if done.response.get("superseded").and_then(Value::as_bool) == Some(true) {
+                    // The older question ending must not clear the newer one's hold.
+                    if superseded {
                         info!(
                             "Gemini Live errand question asked again serial={serial} id={} — no note for the older one",
                             done.key
                         );
                         continue;
                     }
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    offer_hold.owner_decided();
                     // The model dropped the call (the other side spoke over the
                     // wait) or the socket changed: the owner's answer still
                     // reaches the AI, as a note.
@@ -12154,6 +12199,12 @@ pub async fn run_session(
                         Err(e) => warn!("Gemini Live errand late answer send failed serial={serial}: {e:#}"),
                     }
                     continue;
+                }
+                if asked && !superseded {
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    // A superseded older question does not clear the newer one's hold.
+                    offer_hold.owner_decided();
                 }
                 if done.gen != live_gen || !open {
                     info!(

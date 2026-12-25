@@ -11,6 +11,7 @@
     "n_errand_ask_question": "Question",
     "n_errand_ask_options": "Options",
     "n_errand_ask_link": "Answer in the console",
+    "er_quote_left": "They quoted a price and then hung up. It may already be registered. Please check with the shop.",
     "n_blocked": "Blocked number called",
     "n_voicemail": "Voicemail",
     "n_number": "Number",

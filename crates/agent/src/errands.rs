@@ -403,6 +403,11 @@ pub struct Errand {
     /// again gets this errand back, never a second one. Empty: none sent.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub idempotency_key: String,
+    /// They named a price and the call ended before it was settled: either the
+    /// AI never handed the quote over, or it did and they said goodbye first.
+    /// The result says it may already be registered. Not an agreement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote_left: bool,
 }
 
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -2003,6 +2008,10 @@ struct Pending {
     /// second report, a mismatched id, or one after the question is gone finds
     /// nothing here and is ignored.
     shown: Option<oneshot::Sender<()>>,
+    /// A delivery proof already fired: a chat took it, a page poll returned it,
+    /// the phone reported the notice, or a notification channel took it.
+    /// Not a second judgment — the same proofs that open the wait.
+    delivered: bool,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2060,6 +2069,8 @@ struct Live {
     /// answer to a question.
     yes_at: Option<u64>,
     answer_at: Option<u64>,
+    /// The other side said goodbye while a question was still waiting.
+    left_while_asking: bool,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -2489,6 +2500,7 @@ impl ErrandStore {
         let Some(tx) = p.shown.take() else {
             return false;
         };
+        p.delivered = true;
         tx.send(()).is_ok()
     }
 
@@ -2790,6 +2802,7 @@ impl ErrandStore {
             if let Some(seen) = p.seen.take() {
                 let _ = seen.send(());
             }
+            p.delivered = true;
             if !l.delivered.contains(&p.id) {
                 l.delivered.push(p.id.clone());
                 if l.delivered.len() > DELIVERED_MAX {
@@ -3077,6 +3090,23 @@ impl CallHooks {
         all.entry(self.errand_id.clone()).or_default().cause = Some(EndCause::Queue);
     }
 
+    /// The question still waiting, if the owner has not been shown it yet:
+    /// cancel its notice and end the wait, so the line is not held for a card
+    /// nobody is looking at. One already delivered is left for them to answer.
+    fn dismiss_undelivered(&self) {
+        let mut all = self.store.live();
+        let Some(l) = all.get_mut(&self.errand_id) else { return };
+        let delivered = l.pending.as_ref().is_some_and(|p| p.delivered || l.delivered.contains(&p.id));
+        if delivered {
+            return;
+        }
+        let Some(mut prev) = l.pending.take() else { return };
+        prev.cancel_notification.take();
+        if let Some(tx) = prev.answer.take() {
+            let _ = tx.send(Reply::Superseded);
+        }
+    }
+
     /// The call is ending: a question still waiting is not answered now.
     pub fn end_questions(&self) {
         let mut all = self.store.live();
@@ -3094,11 +3124,13 @@ impl CallHooks {
     /// goodbye too. True when one was waiting.
     pub fn close_question(&self) -> bool {
         let mut all = self.store.live();
-        let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()) else {
-            return false;
-        };
+        let Some(l) = all.get_mut(&self.errand_id) else { return false };
+        let Some(p) = l.pending.as_mut() else { return false };
         let closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
         p.cancel_notification = None;
+        if closed {
+            l.left_while_asking = true;
+        }
         closed
     }
 
@@ -3149,6 +3181,10 @@ impl CallHooks {
             return Err(json!({"sent": false, "error": "unclear_amount", "instruction": UNCLEAR_AMOUNT}));
         }
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
+            // The new question is not sent. An older one the owner has not been
+            // shown yet is still holding the line: drop it, and cancel its notice.
+            // One already delivered stays, so they can still answer it.
+            self.dismiss_undelivered();
             return Err(json!({"error": "unavailable"}));
         }
         // The AI asks in the language of the call (a question in the owner's
@@ -3246,6 +3282,7 @@ impl CallHooks {
                     cancel_notification,
                     seen,
                     shown,
+                    delivered: reached,
                 });
                 Some(rx)
             } else {
@@ -3332,6 +3369,7 @@ impl CallHooks {
                             let mut all = self.store.live();
                             if let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
                                 p.expires_at = question_expiry(wait);
+                                p.delivered = true;
                             }
                         }
                         on_delivery();
@@ -4409,6 +4447,29 @@ pub fn store_chased(said: &str) -> bool {
     said.chars().any(|c| matches!(c, '?' | '？' | '¿' | '؟' | ';' | '՞'))
 }
 
+/// How long the AI may stay silent after the shop asks again, while a
+/// delivered question waits, before it is told to answer in one short sentence.
+pub const CHASE_QUIET: Duration = Duration::from_secs(3);
+
+/// One short reply while a delivered question waits. Separate from the eight
+/// still-asking reminders. Not when the question never arrived, the shop did
+/// not ask again, the owner already answered, or the AI has already spoken.
+pub fn chase_reply_due(delivered: bool, chased: bool, owner_answered: bool, ai_spoke: bool, quiet_for: Duration, already: bool) -> bool {
+    delivered && chased && !owner_answered && !ai_spoke && !already && quiet_for >= CHASE_QUIET
+}
+
+/// Direction for that one sentence: say that the owner is being asked, not
+/// that something is being looked up. Not a line to recite.
+pub fn chase_reply_context(as_owner: bool, lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner);
+    let text = format!(
+        "[System note, not said by the other person] They just asked again while you wait. Answer now with one short sentence, in the language of the call, that {asking}. Do not say you are looking something up, checking, or confirming. Do not agree, book, or repeat a sentence you already said. {}",
+        CALL_LANGUAGE.get()
+    );
+    crate::prompts::client_turn(&text)
+}
+
 /// How many times a call reminds the model that a dropped ask is still
 /// unanswered ([`still_asking_context`]). The note at cancellation and the
 /// note after a later turn share this count.
@@ -4431,7 +4492,12 @@ pub fn still_asking_after_turn(owed: bool, store_spoke: bool, quiet: bool, sent:
 /// The answer to an `ask_owner` call the model no longer waits for (it was
 /// cancelled, or the session changed): `response` as a note.
 pub fn late_answer_client_content(response: &Value) -> String {
-    let instruction = response.get("instruction").and_then(Value::as_str).unwrap_or("");
+    let instruction = response
+        .get("instruction")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| response.get("next").and_then(Value::as_str))
+        .unwrap_or("");
     let text = match response.get("answer").and_then(Value::as_str) {
         Some(a) => EN_ERRANDS_LATE_ANSWER.fill(&[("answer", &one_line(a, SAY_MAX_CHARS).replace(['«', '»'], "\"")), ("instruction", &instruction)]),
         None => instruction.to_string(),
@@ -6020,6 +6086,33 @@ fn status_of(outcome: &str) -> &'static str {
     }
 }
 
+/// They named a price and the call ended before it was settled. Two ways:
+/// the other side said an amount and the AI never handed that quote over, or
+/// it did and they said goodbye while the owner was still being asked.
+fn quote_then_left(dialogue: &str, handed: bool, left_first: bool) -> bool {
+    let priced = dialogue.lines().filter(|l| l.trim_start().starts_with("對方")).any(|l| !universal::money_mentions(l).is_empty());
+    (priced && !handed) || (handed && left_first)
+}
+
+/// The owner's result line for [quote_then_left]. Not "already booked", and
+/// not a yes they gave: a done reading is put back with them to check.
+fn note_quote_left(outcome: &mut Outcome) {
+    let line = words(locale::notify_lang()).er_quote_left.clone();
+    if matches!(outcome.outcome.as_str(), "done" | "partial") {
+        outcome.outcome = "need_owner".into();
+        outcome.event = None;
+        outcome.over_limit_accepted = false;
+        if outcome.reason_code.is_empty() || outcome.reason_code == "ok" {
+            outcome.reason_code = "missing_evidence".into();
+        }
+        outcome.summary = line;
+        return;
+    }
+    if !outcome.summary.contains(line.as_str()) {
+        outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
+    }
+}
+
 /// The errand's call is over and its summary written (`record_id`: its call
 /// record; `dialogue`: its merged dialogue; `answered`: the other side spoke):
 /// what came of it, and the notification. An errand cancelled meanwhile only
@@ -6053,7 +6146,11 @@ pub async fn after_call(
         }
         return;
     };
-    let vm_silent = store.live().get(id).is_some_and(|l| l.vm_silent);
+    let (vm_silent, left_first) = {
+        let live = store.live();
+        let l = live.get(id);
+        (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking))
+    };
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
@@ -6101,7 +6198,15 @@ pub async fn after_call(
                 }
             };
             let one_answer = e.questions.iter().filter(|q| q.answered_by.as_deref() == Some("owner")).count() == 1;
+            let handed = brief.commit_guard.quote_revision > 0;
+            let quote_left = quote_then_left(dialogue, handed, left_first);
+            if quote_left {
+                store.update(id, |e| e.quote_left = true);
+            }
             let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
+            if quote_left {
+                note_quote_left(&mut r);
+            }
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
             }
@@ -9937,11 +10042,97 @@ mod tests {
             }
         }
         assert_eq!(rig.store.get("e-ask-max").unwrap().questions.len(), ASKS_PER_CALL_MAX as usize);
+        // The sixth, while the fifth has not been shown: the fifth is dropped
+        // so the line is not held. One the owner is already looking at stays.
+        let held = rig.on_call("e-ask-sixth");
+        rig.store.arm_local_notice_wait();
+        for i in 0..ASKS_PER_CALL_MAX {
+            assert!(held.ask_send(&json!({"question": format!("待決 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
+        }
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_some());
+        assert!(held.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_none(), "an undelivered fifth is dropped");
+        assert_eq!(say(&rig.store, "e-ask-sixth", "好", Some("q5")), Err("question_closed"));
+        let seen = rig.on_call("e-ask-sixth-seen");
+        for i in 0..ASKS_PER_CALL_MAX {
+            assert!(seen.ask_send(&json!({"question": format!("已看 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
+        }
+        rig.store.live_view("e-ask-sixth-seen", 0).unwrap();
+        assert!(seen.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert_eq!(say(&rig.store, "e-ask-sixth-seen", "可以", Some("q5")), Ok(()), "a delivered fifth can still be answered");
         // A blank question is no question: it does not use one up on a new call.
         let next = rig.store.attach_call("e-ask-max", "rec-2");
         assert!(next.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
         let again = next.ask_within(&json!({"question": "שמונה בערב אפשר?"}), Duration::from_millis(10)).await;
         assert_eq!(again["owner_available"].as_bool(), Some(false), "{again}");
+    }
+
+    /// A price they hung up on is written as maybe registered, never as booked,
+    /// and never as a yes the owner gave. Both ways: the quote was never handed
+    /// over, and it was handed over but they said goodbye first.
+    #[tokio::test]
+    async fn a_quote_they_hung_up_on_is_not_written_as_booked() {
+        let line = words(locale::notify_lang()).er_quote_left.clone();
+        assert!(!line.contains("已訂") && !line.to_lowercase().contains("booked"), "{line}");
+        assert!(quote_then_left("對方：總共900元，我先登記。\n接聽：好的", false, false), "a price never handed over");
+        assert!(quote_then_left("AI：我問一下\n對方：那我先掛了", true, true), "handed over, then they left");
+        assert!(!quote_then_left("對方：好，那就900元。\n接聽：謝謝", true, false), "restating the total after it was handed over");
+        assert!(!quote_then_left("對方：再見。", false, false));
+        let mut booked = Outcome { outcome: "done".into(), summary: "已訂好".into(), event: Some(Slot { title: "order".into(), ..Default::default() }), ..Default::default() };
+        note_quote_left(&mut booked);
+        assert_eq!((booked.outcome.as_str(), booked.event.is_none(), booked.summary.as_str()), ("need_owner", true, line.as_str()));
+        let rig = Rig::new();
+        let id = "e-quote-left";
+        rig.store.insert(Errand { id: id.into(), number: "0223456706".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, ..Default::default() });
+        let hooks = rig.store.attach_call(id, "rec-quote");
+        hooks.picked_up();
+        let env = rig.env(vec![]);
+        after_call(&env.cb(), &rig.store, id, "rec-quote", "對方：總共900元，要不要我先登記？", "", true).await;
+        let e = rig.store.get(id).unwrap();
+        assert!(e.quote_left, "recorded on the errand");
+        let r = e.result.unwrap();
+        assert_ne!(r.outcome, "done");
+        assert!(r.summary.contains(&line), "{r:?}");
+        let id2 = "e-quote-bye";
+        rig.store.insert(Errand {
+            id: id2.into(),
+            number: "0223456707".into(),
+            task: "訂兩盒".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            brief: Some(universal::prepare(None, "訂兩盒", "訂兩盒", "", "", "")),
+            ..Default::default()
+        });
+        rig.store.update(id2, |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.commit_guard.quote_revision = 1;
+            }
+        });
+        rig.store.attach_call(id2, "rec-bye").picked_up();
+        rig.store.live().entry(id2.to_string()).or_default().left_while_asking = true;
+        after_call(&env.cb(), &rig.store, id2, "rec-bye", "對方：那我先掛了，等等回你。", "", true).await;
+        let e2 = rig.store.get(id2).unwrap();
+        assert!(e2.quote_left);
+        assert!(e2.brief.as_ref().is_some_and(|b| !b.commit_guard.owner_approved), "not treated as the owner's yes");
+        assert!(e2.result.unwrap().summary.contains(&line));
+    }
+
+    #[test]
+    fn a_chase_reply_is_one_short_sentence_and_not_a_lookup() {
+        let quiet = CHASE_QUIET;
+        assert!(chase_reply_due(true, true, false, false, quiet, false));
+        assert!(!chase_reply_due(true, true, false, false, quiet, true), "once per question");
+        assert!(!chase_reply_due(false, true, false, false, quiet, false), "not delivered");
+        assert!(!chase_reply_due(true, false, false, false, quiet, false), "no follow-up");
+        assert!(!chase_reply_due(true, true, true, false, quiet, false), "owner already answered");
+        assert!(!chase_reply_due(true, true, false, true, quiet, false), "the AI already spoke");
+        assert!(!chase_reply_due(true, true, false, false, quiet - Duration::from_millis(1), false));
+        let note = chase_reply_context(false, Lang::En);
+        assert!(note.contains("one short sentence"), "{note}");
+        assert!(note.contains("you are asking"), "{note}");
+        assert!(note.contains("looking something up"), "{note}");
+        assert!(note.contains("\"turnComplete\":true") || note.contains("\"turnComplete\": true"), "{note}");
+        assert!(!note.contains("Say this:") && !note.contains("「"), "{note}");
     }
 
     #[tokio::test]
@@ -10837,6 +11028,9 @@ mod tests {
         assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &cancelled));
         assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &cancelled));
         assert!(!owner_answer_owed(asked(&[]).iter(), &cancelled));
+        let expired = late_answer_client_content(&json!({"answer": null, "next": "Tell them it is still not decided."}));
+        assert!(expired.contains("Tell them it is still not decided."), "{expired}");
+        assert!(!expired.contains("\"text\":\"\""), "{expired}");
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }
