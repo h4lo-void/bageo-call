@@ -14174,6 +14174,26 @@ mod call_reattach_tests {
         assert!(CALL_REATTACH_WINDOW <= INCOMING_NOTIFY_DEDUP_WINDOW);
     }
 
+    /// The tail wait is long enough for a poor line, and still inside the
+    /// reconnect window. A redial in those seconds steals the parked call, so
+    /// the park timer finds nothing and does not settle its appointments again.
+    #[tokio::test]
+    async fn caller_tail_redial_within_four_seconds_keeps_the_same_call() {
+        assert!(crate::caller_tail::WAIT >= Duration::from_secs(4));
+        assert!(crate::caller_tail::RECORD_WAIT >= Duration::from_secs(5));
+        assert_eq!(crate::caller_tail::QUIET, Duration::from_millis(300));
+        assert!(CALL_REATTACH_WINDOW > crate::caller_tail::WAIT);
+        assert!(CALL_REATTACH_WINDOW > crate::caller_tail::RECORD_WAIT);
+        let store = temp_store().await;
+        let first = store.start("pixel-1", "0911111111", 16000, "active").await.unwrap();
+        let id = first.id.clone();
+        let registry = CallReattachRegistry::default();
+        registry.park("pixel-1", "0911111111", first).await;
+        let stolen = registry.steal("pixel-1", "0911111111").await.unwrap();
+        assert_eq!(stolen.id, id, "a redial within the tail wait reconnects the same call");
+        assert!(registry.take_parked_by_id(&id).await.is_none(), "stolen: the park timer does not settle it again");
+    }
+
     /// Ring, pickup, reconnect, summary after the reconnect window: the call
     /// reads the data it started ringing with, though new data was published
     /// before each step.
