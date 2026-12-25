@@ -52,8 +52,9 @@ pub const CANCEL_MAX_MINUTES: u32 = 30 * 24 * 60;
 
 const WRITE: Mutex<()> = Mutex::new(());
 
-fn write_lock() -> std::sync::MutexGuard<'static, ()> {
-    WRITE.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn with_write<T>(f: impl FnOnce() -> T) -> T {
+    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    f()
 }
 
 fn is_false(v: &bool) -> bool {
@@ -343,8 +344,7 @@ impl Store {
     }
 
     pub fn load(&self) -> Loaded {
-        let _write = write_lock();
-        self.load_locked()
+        with_write(|| self.load_locked())
     }
 
     fn load_locked(&self) -> Loaded {
@@ -374,7 +374,10 @@ impl Store {
     /// Write `faq` if `expected_rev` is still the file's `rev`. The saved book
     /// has `rev` one higher. A missing file expects 0.
     pub fn save(&self, faq: &Faq, expected_rev: u64) -> Result<Faq, SaveError> {
-        let _write = write_lock();
+        with_write(|| self.save_locked(faq, expected_rev))
+    }
+
+    fn save_locked(&self, faq: &Faq, expected_rev: u64) -> Result<Faq, SaveError> {
         match self.load_locked() {
             Loaded::Newer { version } => return Err(SaveError::Newer { version }),
             Loaded::Ready(cur) if cur.rev != expected_rev => return Err(SaveError::Changed { current: cur.rev }),
@@ -791,7 +794,7 @@ fn days_text(days: u32, lang: Lang) -> String {
 
 /// Field and section names from `data/words/faq_format.json`. Other languages use English.
 pub fn label(lang: Lang, key: &str) -> &'static str {
-    lookup(lang, key).or_else(|| lookup(Lang::En, key)).unwrap_or(key)
+    lookup(lang, key).or_else(|| lookup(Lang::En, key)).unwrap_or("")
 }
 
 fn lookup(lang: Lang, key: &str) -> Option<&'static str> {

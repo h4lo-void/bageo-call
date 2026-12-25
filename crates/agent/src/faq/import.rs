@@ -846,7 +846,10 @@ pub fn apply(store: &Store, preview: &Preview, delete_missing: bool, expected_re
     if preview.format_newer {
         return Err(SaveError::Rejected("newer_text"));
     }
-    let _write = super::write_lock();
+    super::with_write(|| apply_locked(store, preview, delete_missing, expected_rev))
+}
+
+fn apply_locked(store: &Store, preview: &Preview, delete_missing: bool, expected_rev: u64) -> Result<UndoSnapshot, SaveError> {
     match store.load_locked() {
         Loaded::Newer { version } => return Err(SaveError::Newer { version }),
         Loaded::Ready(cur) if cur.rev != expected_rev => return Err(SaveError::Changed { current: cur.rev }),
@@ -1500,7 +1503,7 @@ impl Catalog {
             }
             if let Some(day) = key.strip_prefix("day.").and_then(|rest| rest.chars().next()).and_then(|c| c.to_digit(10)) {
                 if (1..=7).contains(&day) {
-                    cat.days.insert(n, day as u8);
+                    cat.days.insert(n.clone(), day as u8);
                 }
             }
             match *key {
@@ -1786,8 +1789,10 @@ fn fold_digits(s: &str) -> String {
         .map(|c| {
             let bases = ['\u{0660}', '\u{06F0}', '\u{0966}', '\u{0E50}'];
             for base in bases {
-                if (base..=char::from(base as u32 + 9)).contains(&c) {
-                    return char::from(b'0' + (c as u32 - base as u32) as u8);
+                let v = c as u32;
+                let base_u = base as u32;
+                if (base_u..base_u + 10).contains(&v) {
+                    return char::from(b'0' + (v - base_u) as u8);
                 }
             }
             c

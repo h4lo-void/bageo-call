@@ -549,8 +549,8 @@ fn export_then_import_is_unchanged_in_each_language() {
     faq.refuse.push("wholesale cost".into());
     let settings = ImportSettings {
         hours: vec![
-            Hours { days: "23".into(), from: "11:30".into(), to: "13:30".into() },
-            Hours { days: "23".into(), from: "17:30".into(), to: "19:30".into() },
+            crate::booking::Hours { days: "23".into(), from: "11:30".into(), to: "13:30".into() },
+            crate::booking::Hours { days: "23".into(), from: "17:30".into(), to: "19:30".into() },
         ],
         minutes: 90,
         buffer_minutes: 15,
@@ -626,7 +626,7 @@ fn a_stale_rev_does_not_apply_and_a_name_is_cut_on_a_cluster() {
     let got = &parsed.items[0].name;
     assert_eq!(grapheme_len(got), NAME_MAX);
     assert!(got.ends_with(mark) || !name.graphemes(true).nth(NAME_MAX - 1).unwrap().contains('ก'));
-    assert_eq!(got, take_visible(&name, NAME_MAX));
+    assert_eq!(got, &take_visible(&name, NAME_MAX));
 }
 
 #[test]
