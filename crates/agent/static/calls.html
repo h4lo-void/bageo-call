@@ -6331,13 +6331,14 @@ const OPENING_KEYS = ["opening_persona", "opening_assistant", "opening_shop_pers
 function openingDrop(ch) {
   const c = ch.codePointAt(0);
   if (c <= 31 || (c >= 127 && c <= 159)) return true;
-  return "\"'「」『』“”«»‘’‹›{}".includes(ch) || c === 0x200B || c === 0x200E || c === 0x200F || c === 0x2028 || c === 0x2029 || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c === 0xFEFF;
+  return "\"「」『』“”«»‹›{}".includes(ch) || c === 0x200B || c === 0x200E || c === 0x200F || c === 0x2028 || c === 0x2029 || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c === 0xFEFF;
 }
 function openingWide(ch) {
   const c = ch.codePointAt(0);
   return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE10 && c <= 0xFE19) || (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x20000 && c <= 0x3FFFD) || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF);
 }
-function cleanOpening(raw) {
+// As typed: no trimming, or a space could not be typed between two words.
+function clipOpening(raw) {
   const kept = Array.from(String(raw || "")).filter((ch) => !openingDrop(ch)).slice(0, 1920).join("");
   const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
   const parts = seg ? Array.from(seg.segment(kept), (s) => s.segment) : Array.from(kept);
@@ -6347,8 +6348,9 @@ function cleanOpening(raw) {
     if (chars + n > 1920 || units + w > 120) break;
     out += g; chars += n; units += w;
   }
-  return out.trim();
+  return out;
 }
+const cleanOpening = (raw) => clipOpening(raw).trim();
 function openingShopOn() { return !!(S && S.shop_mode); }
 function openingKey() {
   const who = pickedStyle() === "persona" ? "persona" : "assistant";
@@ -9075,8 +9077,8 @@ const selText = (sel) => (sel.selectedOptions[0] ? sel.selectedOptions[0].textCo
 // The language picked in the form (saved or not): the samples are in it.
 const pvLang = () => $("f-language").value || "";
 $("openingLine").addEventListener("compositionstart", () => { openingComposing = true; });
-$("openingLine").addEventListener("compositionend", () => { openingComposing = false; syncOpeningDraft(); $("openingLine").value = openingDraft[openingShown] || ""; showOpening(); updateDirty(); });
-$("openingLine").addEventListener("input", () => { if (!openingComposing) { syncOpeningDraft(); const el = $("openingLine"); const next = openingDraft[openingShown] || ""; if (el.value !== next) { const at = el.selectionStart; el.value = next; try { el.setSelectionRange(at, at); } catch (_) {} } } showOpening(); updateDirty(); });
+$("openingLine").addEventListener("compositionend", () => { openingComposing = false; syncOpeningDraft(); $("openingLine").value = clipOpening($("openingLine").value); showOpening(); updateDirty(); });
+$("openingLine").addEventListener("input", () => { if (!openingComposing) { syncOpeningDraft(); const el = $("openingLine"); const next = clipOpening(el.value); if (el.value !== next) { const at = el.selectionStart; el.value = next; try { el.setSelectionRange(at, at); } catch (_) {} } } showOpening(); updateDirty(); });
 $("btnOpeningHear").addEventListener("click", () => {
   const text = openingHearText();
   if (!text) return;

@@ -1234,13 +1234,14 @@ pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
 }
 
 /// A character that must not go into a name or a first line: a line break, a
-/// control, a brace or quote that could end the quoting, a direction mark.
+/// control, a brace or quote that could end the quoting, a direction mark. An
+/// apostrophe stays ("I'm", "Joe's").
 /// `U+200C` and `U+200D` stay: Persian, Indic and joined emoji need them.
 fn dropped_in_spoken(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '"' | '\'' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '‘' | '’' | '‹' | '›'
+            '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '‹' | '›'
                 | '{' | '}'
                 | '\u{200B}' | '\u{200E}' | '\u{200F}'
                 | '\u{2028}' | '\u{2029}'

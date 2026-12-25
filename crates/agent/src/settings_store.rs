@@ -7446,7 +7446,8 @@ mod tests {
             ("こんにちは。", "こんにちは。"),
             ("안녕하세요.", "안녕하세요."),
             ("Hola, ¿dígame?", "Hola, ¿dígame?"),
-            ("Bonjour.", "Bonjour."),
+            ("Bonjour, ici l’assistant.", "Bonjour, ici l’assistant."),
+            ("Hi, I'm an AI.", "Hi, I'm an AI."),
             ("Guten Tag.", "Guten Tag."),
             ("Olá.", "Olá."),
             ("สวัสดีครับ", "สวัสดีครับ"),
@@ -7473,6 +7474,7 @@ mod tests {
         assert_eq!(clean_opening(&lat).chars().count(), 120);
         // A joiner in a shop name is kept.
         assert!(crate::prompts::shop_label("کتاب\u{200C}خانه").contains('\u{200C}'));
+        assert_eq!(crate::prompts::shop_label("Joe's Cafe"), "Joe's Cafe");
         assert!(!crate::prompts::shop_label("Sunny「Cafe」{owner}").contains('{'));
         // Assistant lines: warn only in a listed language, and not for a Latin
         // word found inside another word.
