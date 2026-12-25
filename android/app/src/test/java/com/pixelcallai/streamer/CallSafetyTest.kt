@@ -480,10 +480,8 @@ class CallSafetyTest {
     fun an_ordinary_ring_through_silence_is_put_back_when_it_stops() {
         val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.NORMAL, dndAllowsCall = true))
         assertTrue(a.passSilence)
-        // Raised 0 -> 5 for the ring, then stopped: back to 0. passSilence does not turn
-        // Do Not Disturb off, so it stays on when the alert stops.
+        // Raised 0 -> 5 for the ring, then stopped: back to 0.
         assertEquals(0, RingHandoffRules.ringVolumeToRestore(before = 0, raisedTo = 5, current = 5, sameModeAsRaise = true))
-        assertTrue(RingHandoffRules.dndStaysAfterPassedSilence(wasOn = true))
     }
 
     @Test

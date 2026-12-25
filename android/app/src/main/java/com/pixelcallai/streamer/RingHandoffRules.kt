@@ -121,11 +121,6 @@ internal object RingHandoffRules {
         if (sameModeAsRaise && current == raisedTo && before != raisedTo) before else null
 
     /**
-     * An alert that passes Bageo's silence does not turn Do Not Disturb off. [wasOn] stays.
-     */
-    fun dndStaysAfterPassedSilence(wasOn: Boolean): Boolean = wasOn
-
-    /**
      * The phone's own settings decide: Do Not Disturb that does not let this call through
      * means no sound and no vibration; a silent ringer the same; a vibrating ringer only
      * vibrates; a normal ringer rings and vibrates when "vibrate for calls" is on.
