@@ -1361,7 +1361,7 @@ pub fn kick_open_own(
         text(&ZH_OWN_KICK, &EN_OWN_KICK)
     };
     let keep = if !shop.is_empty() && line.contains(shop) {
-        crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_KEEP, &EN_OWN_KICK_KEEP), &[("shop", shop)])
+        crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_KEEP, &EN_OWN_KICK_KEEP), &[("shop", &shop)])
     } else {
         String::new()
     };
@@ -1435,12 +1435,12 @@ pub fn shop_opening_line(lang: Lang, assistant: bool, shop: &str, cantonese: boo
             (true, false) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT,
             (true, true) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT_PLAIN,
         };
-        return Some(crate::prompt_book::fill_in(&t.get(), &[("shop", shop)]));
+        return Some(crate::prompt_book::fill_in(&t.get(), &[("shop", &shop)]));
     }
     shop_greeting(lang, assistant).map(|(named, plain)| {
         let t = if shop.is_empty() { plain.get().to_string() } else { named.get().to_string() };
         let t = if lang == Lang::ZhCn { to_cn(&t) } else { t };
-        crate::prompt_book::fill_in(&t, &[("shop", shop)])
+        crate::prompt_book::fill_in(&t, &[("shop", &shop)])
     })
 }
 
@@ -1675,7 +1675,7 @@ pub fn kick_open_shop(
         &template,
         &[
             ("abroad", &abroad),
-            ("caller_language", other.as_deref().unwrap_or("")),
+            ("caller_language", &other.as_deref().unwrap_or("")),
             ("language", &language),
             ("named", &named),
             ("assistant", &who),
