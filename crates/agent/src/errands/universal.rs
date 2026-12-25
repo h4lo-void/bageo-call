@@ -3666,6 +3666,19 @@ pub fn names_charge(text: &str) -> bool {
     CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w))
 }
 
+/// `text` names an extra charge on top of a price already heard: a fee word,
+/// or a word for adding on (nine core languages, plus Arabic, Thai,
+/// Vietnamese, Russian, Hebrew and Hindi). A restatement of the total
+/// ("那就 900 元") is none. Writings without spaces match inside the line;
+/// the others match as their own words, inflected forms included in the list.
+pub fn names_add_charge(text: &str) -> bool {
+    if names_charge(text) {
+        return true;
+    }
+    let low = text.to_lowercase();
+    crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
+}
+
 /// The currency of a [money_mentions] item: its code, or the word it has.
 fn money_sign(mention: &str) -> Option<String> {
     currency_named(mention).or_else(|| {
@@ -4710,6 +4723,20 @@ mod tests {
             b.commit_guard.state = state;
             assert_eq!(evaluate_proposal(&b, &offer(Some(4000), "USD")), ProposalVerdict::QueryExistingOnly);
         }
+    }
+
+    /// After the owner has agreed, asking again with the same amount is not a
+    /// new yes: only the existing order may be asked about.
+    #[test]
+    fn after_the_owner_agrees_the_same_amount_is_not_allowed_again() {
+        let mut b = gift(false);
+        let first = offer(Some(4000), "USD");
+        b.commit_guard.state = CommitState::PossibleCommit;
+        b.commit_guard.owner_approved = true;
+        b.commit_guard.proposal_id = first.proposal_id.clone();
+        let again = offer(Some(4000), "USD");
+        assert_eq!(evaluate_proposal(&b, &again), ProposalVerdict::QueryExistingOnly);
+        assert_ne!(evaluate_proposal(&b, &again), ProposalVerdict::Allow { total_minor: Some(4000) });
     }
 
     /// Never-actions, other quantities and actions the owner did not allow.
