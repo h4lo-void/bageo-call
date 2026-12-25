@@ -66,6 +66,7 @@ mod errand_plan;
 mod errands;
 mod tz_rules;
 mod extract;
+mod faq;
 mod flac;
 mod fulfill;
 mod gemini_live;
