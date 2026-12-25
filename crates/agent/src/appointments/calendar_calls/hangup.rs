@@ -1976,7 +1976,7 @@ async fn a_reschedule_is_not_lost_or_done_twice_when_the_program_starts_anew() {
 /// one that starts before morning is handed over quietly; coming back does not do it.
 #[tokio::test]
 async fn an_offline_phone_does_not_give_up_until_it_is_too_close() {
-    let at = next(Weekday::Wed, 15);
+    let at = next(Weekday::Wed, 10);
     async fn ask(c: &Call, at: &str) {
         c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(at, Lang::ZhTw))]);
         c.w.unplug().await;
