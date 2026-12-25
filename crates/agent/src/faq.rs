@@ -21,6 +21,11 @@ use crate::locale::Lang;
 
 pub mod import;
 
+pub use import::{
+    apply, diff, export, guide, guide_with_current, parse, plan_undo, undo, ExportOpts, ImportSettings, LineError, Parsed, Preview,
+    SettingChange, UndoPlan, UndoSnapshot,
+};
+
 /// `config/faq.json` under the data folder.
 pub const FILE_NAME: &str = "faq.json";
 /// One undo of the last import. Not under `config/`, so a settings backup skips it.
@@ -264,6 +269,8 @@ pub enum SaveError {
     Changed { current: u64 },
     /// The file is from a newer program. The page can show it; nothing here writes.
     Newer { version: u32 },
+    /// The text was too big, or from a newer text format, or there is nothing to undo.
+    Rejected(&'static str),
     Io(io::Error),
 }
 
@@ -272,6 +279,7 @@ impl SaveError {
         match self {
             Self::Changed { .. } => "just_changed",
             Self::Newer { .. } => "newer",
+            Self::Rejected(reason) => reason,
             Self::Io(_) => "io",
         }
     }
@@ -463,6 +471,32 @@ pub struct ClosureNote {
     pub from: NaiveDate,
     pub to: NaiveDate,
     pub reason: Option<String>,
+}
+
+impl Serialize for ClosureNote {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = serializer.serialize_struct("ClosureNote", 3)?;
+        st.serialize_field("from", &self.from.format("%Y-%m-%d").to_string())?;
+        st.serialize_field("to", &self.to.format("%Y-%m-%d").to_string())?;
+        st.serialize_field("reason", &self.reason)?;
+        st.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for ClosureNote {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            from: String,
+            to: String,
+            #[serde(default)]
+            reason: Option<String>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let day = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(serde::de::Error::custom);
+        Ok(Self { from: day(&raw.from)?, to: day(&raw.to)?, reason: raw.reason.filter(|r| !r.is_empty()) })
+    }
 }
 
 /// Booking fields that live in settings, spoken in the same block when the caller has them.
