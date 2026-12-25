@@ -2676,124 +2676,6 @@ mod tests {
         assert!(sys.contains("- harassment_intimidation (scam): "), "{sys}");
         assert!(sys.chars().count() < MAX_INSTRUCTION_CHARS, "{}", sys.chars().count());
     }
-}
-
-#[cfg(test)]
-mod dialect_garble {
-    use super::*;
-
-    fn sales(confidence: Confidence, typology: Option<&str>) -> Review {
-        Review { typology: typology.map(str::to_string), confidence, ..Review::of(Verdict::ScamOrSales) }
-    }
-
-    /// 2026-11-17 bench d_sg_nan_dinner: a friend's dinner invite in Hokkien, as
-    /// speech-to-text wrote it, read as a course demo with no keyword.
-    #[test]
-    fn a_garbled_hokkien_invite_is_only_unsure() {
-        let d = "接聽：Hello?\n對方：喂,王先生啊。你加方位。\n接聽：對,我是。\n對方：今晚得空無。來軟都示範好無。";
-        let r = unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), d, &[]).unwrap();
-        assert_eq!((r.verdict, r.confidence, r.typology.as_deref()), (Verdict::ScamOrSales, Confidence::Low, Some("course_trial_sales")));
-        assert!(unsure_on_dialect(sales(Confidence::Medium, None), d, &[]).is_some());
-    }
-
-    #[test]
-    fn keywords_scam_kinds_and_mandarin_keep_the_answer() {
-        let d = "對方：今晚得空無？來阮兜坐，我共你講一个投資機會。";
-        assert!(unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), d, &["投資".to_string()]).is_none());
-        assert!(unsure_on_dialect(sales(Confidence::High, Some("fake_official")), d, &[]).is_none());
-        assert!(unsure_on_dialect(sales(Confidence::Low, None), d, &[]).is_none());
-        let code = "對方：你好無？共我講你的驗證碼。";
-        assert!(unsure_on_dialect(sales(Confidence::High, None), code, &[]).is_none());
-        let mandarin = "對方：您好，我們有免費的體驗課程，想邀請您週末來試上。";
-        assert!(unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), mandarin, &[]).is_none());
-        assert!(unsure_on_dialect(Review::of(Verdict::Normal), d, &[]).is_none());
-    }
-
-    #[test]
-    fn the_request_warns_of_garbled_dialect_only_when_the_caller_shows_one() {
-        let ctx = CallerContext::default();
-        let text = |d: &str| request_body_for(d, &[], &ctx, Purpose::Content, true).to_string();
-        assert!(text("對方：今晚得空無。來軟都示範好無。").contains("speech-to-text of Hokkien or Hakka"));
-        assert!(!text("對方：您好，我們有免費的體驗課程。").contains("speech-to-text of Hokkien"));
-    }
-}
-
-#[cfg(test)]
-mod words_pack {
-    use std::collections::BTreeMap;
-
-    fn same_slice(new: &[&str], old: &[&str]) {
-        assert_eq!(new.len(), old.len());
-        for (n, o) in new.iter().zip(old) {
-            assert_eq!(n.as_bytes(), o.as_bytes());
-        }
-    }
-
-    fn keep(
-        lists: &BTreeMap<String, serde_json::Value>,
-        alone: &mut BTreeMap<String, serde_json::Value>,
-        key: &str,
-        old: &impl crate::core_pack::export::ToWord,
-    ) {
-        let entry = crate::core_pack::export::entry(old);
-        assert_eq!(lists[key], entry, "{key}");
-        alone.insert(key.to_string(), entry);
-    }
-
-    /// The pack reads each list as the constant it replaced (kept here), and the
-    /// words file is what the exporter writes for those constants.
-    #[test]
-    fn reads_as_the_old_constants() {
-        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("stall_review.json")).unwrap();
-        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
-        let mut alone = BTreeMap::new();
-        macro_rules! slices {
-            ($($name:ident => $old:ident),+ $(,)?) => {$(
-                same_slice(*super::$name, super::$old);
-                keep(&lists, &mut alone, stringify!($name), &super::$old);
-            )+};
-        }
-        macro_rules! texts {
-            ($($name:ident => $old:ident),+ $(,)?) => {$(
-                assert_eq!((*super::$name).as_bytes(), super::$old.as_bytes());
-                keep(&lists, &mut alone, stringify!($name), &super::$old);
-            )+};
-        }
-        slices!(
-            CARD_NAMES => OLD_CARD_NAMES,
-            HAN_VERBS => OLD_HAN_VERBS,
-            HAN_NAMED_KEYS => OLD_HAN_NAMED_KEYS,
-            HAN_KEY_SUFFIXES => OLD_HAN_KEY_SUFFIXES,
-            HAN_PURPOSES => OLD_HAN_PURPOSES,
-            JA_PRESSES_NAMED => OLD_JA_PRESSES_NAMED,
-            JA_PRESSES_LEADS => OLD_JA_PRESSES_LEADS,
-            KEY_ARTICLES => OLD_KEY_ARTICLES,
-            KEY_NOUNS => OLD_KEY_NOUNS,
-            KEY_WORDS => OLD_KEY_WORDS,
-            KO_PRESSES_PRESS => OLD_KO_PRESSES_PRESS,
-            KO_PRESSES_LEADS => OLD_KO_PRESSES_LEADS,
-            PURPOSE_WORDS => OLD_PURPOSE_WORDS,
-            FILLERS => OLD_FILLERS,
-            TH_PRESSES_NUMERALS => OLD_TH_PRESSES_NUMERALS,
-            TH_PRESSES_AFTER => OLD_TH_PRESSES_AFTER,
-            TH_PRESSES_LEADS => OLD_TH_PRESSES_LEADS,
-            TR_VERBS => OLD_TR_VERBS,
-            TR_KEY_ENDINGS => OLD_TR_KEY_ENDINGS,
-            TR_KEY_NOUNS => OLD_TR_KEY_NOUNS,
-            TR_KEY_WORDS => OLD_TR_KEY_WORDS,
-            TR_PURPOSE => OLD_TR_PURPOSE,
-        );
-        texts!(HAN_NUMERALS => OLD_HAN_NUMERALS, CLAUSE_SEPS => OLD_CLAUSE_SEPS, SENTENCE_ENDS => OLD_SENTENCE_ENDS);
-        let new: &[&[&str]] = *super::PRESS_VERBS;
-        let old: &[&[&str]] = super::OLD_PRESS_VERBS;
-        assert_eq!(new.len(), old.len());
-        for (n, o) in new.iter().zip(old) {
-            same_slice(n, o);
-        }
-        keep(&lists, &mut alone, "PRESS_VERBS", &super::OLD_PRESS_VERBS);
-        assert_eq!(lists.len(), alone.len());
-        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
-    }
 
     /// Two attempt caps fit in the review, with time to spare for the request.
     #[test]
@@ -2961,5 +2843,123 @@ mod words_pack {
             last = format!("verdict={v:?} took={took:?} asked={n}");
         }
         panic!("no round stopped after two full tries inside the review: {last}");
+    }
+}
+
+#[cfg(test)]
+mod dialect_garble {
+    use super::*;
+
+    fn sales(confidence: Confidence, typology: Option<&str>) -> Review {
+        Review { typology: typology.map(str::to_string), confidence, ..Review::of(Verdict::ScamOrSales) }
+    }
+
+    /// 2026-11-17 bench d_sg_nan_dinner: a friend's dinner invite in Hokkien, as
+    /// speech-to-text wrote it, read as a course demo with no keyword.
+    #[test]
+    fn a_garbled_hokkien_invite_is_only_unsure() {
+        let d = "接聽：Hello?\n對方：喂,王先生啊。你加方位。\n接聽：對,我是。\n對方：今晚得空無。來軟都示範好無。";
+        let r = unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), d, &[]).unwrap();
+        assert_eq!((r.verdict, r.confidence, r.typology.as_deref()), (Verdict::ScamOrSales, Confidence::Low, Some("course_trial_sales")));
+        assert!(unsure_on_dialect(sales(Confidence::Medium, None), d, &[]).is_some());
+    }
+
+    #[test]
+    fn keywords_scam_kinds_and_mandarin_keep_the_answer() {
+        let d = "對方：今晚得空無？來阮兜坐，我共你講一个投資機會。";
+        assert!(unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), d, &["投資".to_string()]).is_none());
+        assert!(unsure_on_dialect(sales(Confidence::High, Some("fake_official")), d, &[]).is_none());
+        assert!(unsure_on_dialect(sales(Confidence::Low, None), d, &[]).is_none());
+        let code = "對方：你好無？共我講你的驗證碼。";
+        assert!(unsure_on_dialect(sales(Confidence::High, None), code, &[]).is_none());
+        let mandarin = "對方：您好，我們有免費的體驗課程，想邀請您週末來試上。";
+        assert!(unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), mandarin, &[]).is_none());
+        assert!(unsure_on_dialect(Review::of(Verdict::Normal), d, &[]).is_none());
+    }
+
+    #[test]
+    fn the_request_warns_of_garbled_dialect_only_when_the_caller_shows_one() {
+        let ctx = CallerContext::default();
+        let text = |d: &str| request_body_for(d, &[], &ctx, Purpose::Content, true).to_string();
+        assert!(text("對方：今晚得空無。來軟都示範好無。").contains("speech-to-text of Hokkien or Hakka"));
+        assert!(!text("對方：您好，我們有免費的體驗課程。").contains("speech-to-text of Hokkien"));
+    }
+}
+
+#[cfg(test)]
+mod words_pack {
+    use std::collections::BTreeMap;
+
+    fn same_slice(new: &[&str], old: &[&str]) {
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+
+    fn keep(
+        lists: &BTreeMap<String, serde_json::Value>,
+        alone: &mut BTreeMap<String, serde_json::Value>,
+        key: &str,
+        old: &impl crate::core_pack::export::ToWord,
+    ) {
+        let entry = crate::core_pack::export::entry(old);
+        assert_eq!(lists[key], entry, "{key}");
+        alone.insert(key.to_string(), entry);
+    }
+
+    /// The pack reads each list as the constant it replaced (kept here), and the
+    /// words file is what the exporter writes for those constants.
+    #[test]
+    fn reads_as_the_old_constants() {
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("stall_review.json")).unwrap();
+        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+        let mut alone = BTreeMap::new();
+        macro_rules! slices {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                same_slice(*super::$name, super::$old);
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        macro_rules! texts {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                assert_eq!((*super::$name).as_bytes(), super::$old.as_bytes());
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        slices!(
+            CARD_NAMES => OLD_CARD_NAMES,
+            HAN_VERBS => OLD_HAN_VERBS,
+            HAN_NAMED_KEYS => OLD_HAN_NAMED_KEYS,
+            HAN_KEY_SUFFIXES => OLD_HAN_KEY_SUFFIXES,
+            HAN_PURPOSES => OLD_HAN_PURPOSES,
+            JA_PRESSES_NAMED => OLD_JA_PRESSES_NAMED,
+            JA_PRESSES_LEADS => OLD_JA_PRESSES_LEADS,
+            KEY_ARTICLES => OLD_KEY_ARTICLES,
+            KEY_NOUNS => OLD_KEY_NOUNS,
+            KEY_WORDS => OLD_KEY_WORDS,
+            KO_PRESSES_PRESS => OLD_KO_PRESSES_PRESS,
+            KO_PRESSES_LEADS => OLD_KO_PRESSES_LEADS,
+            PURPOSE_WORDS => OLD_PURPOSE_WORDS,
+            FILLERS => OLD_FILLERS,
+            TH_PRESSES_NUMERALS => OLD_TH_PRESSES_NUMERALS,
+            TH_PRESSES_AFTER => OLD_TH_PRESSES_AFTER,
+            TH_PRESSES_LEADS => OLD_TH_PRESSES_LEADS,
+            TR_VERBS => OLD_TR_VERBS,
+            TR_KEY_ENDINGS => OLD_TR_KEY_ENDINGS,
+            TR_KEY_NOUNS => OLD_TR_KEY_NOUNS,
+            TR_KEY_WORDS => OLD_TR_KEY_WORDS,
+            TR_PURPOSE => OLD_TR_PURPOSE,
+        );
+        texts!(HAN_NUMERALS => OLD_HAN_NUMERALS, CLAUSE_SEPS => OLD_CLAUSE_SEPS, SENTENCE_ENDS => OLD_SENTENCE_ENDS);
+        let new: &[&[&str]] = *super::PRESS_VERBS;
+        let old: &[&[&str]] = super::OLD_PRESS_VERBS;
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old) {
+            same_slice(n, o);
+        }
+        keep(&lists, &mut alone, "PRESS_VERBS", &super::OLD_PRESS_VERBS);
+        assert_eq!(lists.len(), alone.len());
+        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
 }
