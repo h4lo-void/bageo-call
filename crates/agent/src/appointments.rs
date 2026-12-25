@@ -8614,18 +8614,7 @@ fn cancelled_line(start: &str, end: &str) -> String {
 
 /// A change finished on the call, for the owner's to-do: already done, nothing to confirm.
 pub(crate) fn done_nothing_to_do(lang: Lang) -> String {
-    let zh = "已完成，不用處理";
-    let text = match lang {
-        Lang::ZhTw | Lang::ZhCn => zh,
-        Lang::Ja => "済んでいます。対応は不要です",
-        Lang::Ko => "이미 처리되었습니다. 따로 하실 일 없습니다",
-        Lang::Es => "Ya está hecho, no hace falta hacer nada",
-        Lang::Fr => "C'est fait, rien à faire",
-        Lang::De => "Erledigt, nichts zu tun",
-        Lang::Pt => "Já está feito, não é preciso fazer nada",
-        Lang::En | Lang::Ext(_) => "Already done, nothing to do",
-    };
-    if lang == Lang::ZhCn { crate::zh_convert::to_cn(text) } else { text.to_string() }
+    locale::words(lang).ap_done_nothing.clone()
 }
 
 /// "This number's bookings, not changed: …"; None: there are none.

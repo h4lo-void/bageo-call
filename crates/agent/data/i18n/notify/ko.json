@@ -126,6 +126,7 @@
     "ap_sms_offline": "휴대폰이 연결되어 있지 않습니다",
     "ap_sms_timeout": "휴대폰이 시간 내에 응답하지 않았습니다",
     "ap_sms_code": "오류 코드 {}",
+    "ap_done_nothing": "이미 처리되었습니다. 따로 하실 일 없습니다",
     "ap_sms_hi_owner": "안녕하세요, {}입니다. ",
     "ap_sms_hi": "안녕하세요. ",
     "ap_sms_hi_shop": "안녕하세요, {}입니다. ",

@@ -196,6 +196,7 @@ pub struct Words {
     pub ap_sms_offline: String,
     pub ap_sms_timeout: String,
     pub ap_sms_code: String,
+    pub ap_done_nothing: String,
     pub ap_sms_hi_owner: String,
     pub ap_sms_hi: String,
     pub ap_sms_hi_shop: String,
