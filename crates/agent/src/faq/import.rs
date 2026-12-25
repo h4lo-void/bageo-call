@@ -1808,7 +1808,7 @@ fn split_list(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for c in s.chars() {
-        if matches!(c, ',' | '，' | '、' | '،' | '；' | ';' | '|' ) {
+        if matches!(c, ',' | '，' | '、' | '،' | '；' | ';' | '؛' | '|') {
             let t = cur.trim().to_string();
             if !t.is_empty() {
                 out.push(t);

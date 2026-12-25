@@ -399,9 +399,9 @@ fn import_tolerates_each_copy_fault() {
     assert_eq!(parsed.items[0].prices, ["large 40"]);
     assert_eq!(parsed.refuse.unwrap(), ["cost"]);
 
-    let slots = "[Booking rules]\nBookable hours: 11:00-12:00，17:00-18:00、19:00-20:00؛21:00-22:00\n[End]";
+    let slots = "[Booking rules]\nBookable hours: 11:00-12:00，17:00-18:00、19:00-20:00،21:00-22:00；23:00-23:30\n[End]";
     let parsed = parse(slots);
-    assert_eq!(parsed.rules.unwrap().slots.unwrap().len(), 4, "list separators");
+    assert_eq!(parsed.rules.unwrap().slots.unwrap().len(), 5, "list separators");
 
     let times = "[Business hours]\nTuesday: 11時-21時\nWednesday: 11時30分-21:00\nThursday: 11:00〜21:00\nFriday: 上午11點-5 PM\n[End]";
     let parsed = parse(times);
