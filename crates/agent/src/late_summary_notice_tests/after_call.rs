@@ -9,6 +9,8 @@ use crate::appointments::calendar_calls::{agree_with, on, propose, settings, wor
 use crate::appointments::Reply;
 use crate::summary_retry::Redo as _;
 
+mod redial;
+
 const CALLER: &str = "0912000001";
 const SAID: &str = "接聽：喂，你好\n對方：我想約時間剪頭髮\n接聽：好，幫您記下了\n對方：謝謝，掰掰\n";
 const PITCH: &str = "對方：業務\n事情：推銷電話：客戶管理軟體\nAI 回覆：約了時間\n要處理：不用";
@@ -131,10 +133,11 @@ async fn a_booking_outlives_a_stop_after_the_hang_up() {
                     being_read(&state, &s, &record, &asked).await.shutdown_background();
                 }
                 drop(s);
-                assert!(standing(&w).await.is_empty(), "{name}");
+                let want: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
+                // Once its end is seen to it has its tasks, before the summary is there.
+                assert_eq!(standing(&w).await, if reading { want.clone() } else { vec![] }, "{name}");
                 anew(&mut state, &mut w, &url);
                 let notes = noted(&state, &record.id).await.unwrap_or_else(|| panic!("{name}: no notes after the start"));
-                let want: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
                 assert_eq!(standing(&w).await, want, "{name}");
                 assert!(notes.summary.contains("對方：Alex"), "{name}: the summary is written after all: {}", notes.summary);
                 assert_eq!(told(&w).await, vec![1; n], "{name}");

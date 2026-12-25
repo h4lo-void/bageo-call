@@ -452,8 +452,26 @@ impl ActiveCall {
     }
 
     /// The call's appointment book (its Live session writes, the record reads at the end).
+    /// After the line had dropped it goes on with what the one before it had come to.
     pub fn set_appointments(&mut self, book: Arc<crate::appointments::CallAppointments>) {
+        if let Some(old) = self.appointments.take().filter(|old| old.goes_on()) {
+            book.go_on_from(&old);
+        }
         self.appointments = Some(book);
+    }
+
+    /// The line had dropped and the same caller is back: the call goes on.
+    pub fn line_back(&mut self) {
+        if let Some(book) = &self.appointments {
+            book.line_dropped();
+        }
+    }
+
+    /// The words of the call so far, those from before its line dropped too.
+    fn words(&self) -> Option<String> {
+        let words = crate::live_text::words(&self.serial, &self.started_at);
+        let before = self.appointments.as_ref().map(|b| b.words_before_last()).unwrap_or_default();
+        if before.is_empty() { words } else { Some(before + &words.unwrap_or_default()) }
     }
 
     /// The call's appointment book, read again after the call (a proposal may
@@ -2403,8 +2421,8 @@ pub struct AfterCall {
     /// told of those in `tasks`.
     #[serde(default)]
     pub read: bool,
-    /// Their tasks. None: not made yet. Not `read`: made because the program was
-    /// about to end.
+    /// Their tasks. None: not made yet, or not all. Not `read`: made at the hang-up,
+    /// or because the program was about to end.
     #[serde(default)]
     pub tasks: Option<Vec<String>>,
 }
@@ -2566,16 +2584,21 @@ impl CallStore {
     }
 
     /// Call `id` is over and its end is still to be seen to: `agreed` is what the
-    /// caller had said yes to. Tasks made of it already stay noted.
+    /// caller had said yes to. Tasks made of all of it already stay noted.
     pub async fn keep_after_call(&self, id: &str, agreed: Option<crate::appointments::Appointment>, words: String) {
         let Some(appointment) = agreed.and_then(|a| a.agreed_only()) else {
             return self.after_call_done(id).await;
         };
-        let change = |was: Option<AfterCall>| Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks) });
+        let change = |was: Option<AfterCall>| {
+            let had = was.as_ref().map(|w| w.appointment.each()).unwrap_or_default();
+            // One said yes to since has no task yet.
+            let all_had = appointment.each().iter().all(|a| had.iter().any(|h| h.same_as(a)));
+            Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks).filter(|_| all_had) })
+        };
         self.change_after_call(id, Some(words), change).await;
     }
 
-    /// The program is about to end: call `id` has these tasks, and is still to be read.
+    /// Call `id` has these tasks, and is still to be read.
     pub async fn after_call_tasks(&self, id: &str, tasks: Vec<String>) {
         // Nothing is there any more: its end was seen to meanwhile.
         self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { tasks: Some(tasks), ..w } })).await;
@@ -2615,6 +2638,11 @@ impl CallStore {
         self.change_after_call(id, None, |_| None).await;
     }
 
+    /// The end of call `id` is still to be read.
+    pub async fn still_to_be_read(&self, id: &str) -> bool {
+        !id.is_empty() && self.after_calls().await.iter().any(|(c, left, _)| c.id == id && !left.read)
+    }
+
     /// The calls whose end is not seen to yet, with the words of each.
     pub async fn after_calls(&self) -> Vec<(CallRecord, AfterCall, String)> {
         let idx = self.index.lock().await;
@@ -2648,6 +2676,7 @@ impl CallStore {
     /// The program is stopping in the middle of `call`: its row, everything
     /// recorded and the words so far go to disk. The next start closes it.
     pub async fn keep_for_restart(&self, mut call: ActiveCall) {
+        let words = call.words().filter(|w| !w.is_empty());
         let mut rec = call.to_record(None, None, 0);
         // A time still waiting for their yes is not one the caller agreed to.
         rec.appointment = rec.appointment.and_then(|a| a.agreed_only());
@@ -2659,7 +2688,7 @@ impl CallStore {
                 }
             }
             if !rec.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
-                if let Some(words) = crate::live_text::words(&rec.serial, &rec.started_at).filter(|w| !w.is_empty()) {
+                if let Some(words) = words {
                     write_transcript(&spool.dir, &words);
                 }
             }
@@ -3152,7 +3181,7 @@ impl CallStore {
         // Before the seal, which may take a while: from the hang-up on, a stop does
         // not lose what the caller agreed to.
         if fallback_record.appointment.is_some() && !fallback_record.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
-            let words = crate::live_text::words(&call.serial, &call.started_at).unwrap_or_default();
+            let words = call.words().unwrap_or_default();
             self.keep_after_call(&call.id, fallback_record.appointment.clone(), words).await;
         }
 

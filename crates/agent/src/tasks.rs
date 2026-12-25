@@ -175,6 +175,29 @@ impl TaskStore {
         }
     }
 
+    /// Take back a task of a call that does not stand after all, once the call was
+    /// read: its time is free again and nothing of it is left. False: it is not here.
+    pub(crate) async fn take_back(&self, id: &str) -> bool {
+        {
+            let mut idx = self.index.lock().await;
+            let Some(at) = idx.tasks.iter().position(|t| t.id == id) else {
+                return false;
+            };
+            self.desk.forget(&idx.tasks.remove(at));
+            if let Err(e) = save_index(&self.root, &idx) {
+                warn!("tasks index save: {e:#}");
+            }
+        }
+        if let Err(e) = fs::remove_file(task_file_path(&self.root, id)) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warn!("task file remove failed id={id}: {e}");
+            }
+        }
+        crate::reminders::changed();
+        info!("task taken back id={id}");
+        true
+    }
+
     /// `home`: the owner's country ([`crate::phone_region::home_region`]), how a
     /// caller's number without a country code reads when no SIM is known.
     pub fn new_in(root: PathBuf, home: Option<String>) -> Arc<Self> {

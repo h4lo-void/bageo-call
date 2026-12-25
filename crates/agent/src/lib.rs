@@ -5386,7 +5386,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     // A persona-mode AI-fail hangup already set phase=Done, but the owner
                                     // still needs a card (else a silent few-second call leaves no notification).
                                     // AI callbacks also finalize state here even if dropped before unmute (400ms settle).
-                                    if should_run_ai_call_summary(was_ai_talk, &record.events) {
+                                    if should_run_ai_call_summary(was_ai_talk, &record.events) || goes_on(appointment_book.as_ref()) {
                                         spawn_ai_talk_tg_summary(
                                             &state,
                                             &record,
@@ -6174,7 +6174,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                 let _wrap_up = store.wrap_up();
                 let record = store.finalize(call, "ended").await;
                 save_reject_list_notes(&notify_state, &record);
-                if should_run_ai_call_summary(trtc_ai_ended, &record.events) {
+                if should_run_ai_call_summary(trtc_ai_ended, &record.events) || goes_on(appointment_book.as_ref()) {
                     spawn_ai_talk_tg_summary(&notify_state, &record, transcript, appointment_book, snap);
                 } else {
                     store.after_call_done(&record.id).await;
@@ -9829,6 +9829,7 @@ fn said_so_far(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
 /// The caller hung up right after speaking: their last words may still be on
 /// their way, and the Live session reads on a moment for them ([caller_tail]):
 /// the record waits for it (at most `caller_tail::RECORD_WAIT`), in the background.
+/// What they had said yes to has its tasks by then.
 fn spawn_ai_talk_tg_summary(
     state: &AppState,
     record: &CallRecord,
@@ -9845,6 +9846,11 @@ fn spawn_ai_talk_tg_summary(
     let wrap_up = state.calls.wrap_up();
     tokio::spawn(async move {
         let _wrap_up = wrap_up;
+        let mut early = appointments::EarlyTasks::default();
+        if may_book(&record, appointment_book.as_ref()) {
+            let agreed = appointment_book.as_ref().map_or_else(|| record.appointment.clone(), |b| b.outcome());
+            early.keep(&state.task_store, &state.calls, &record, agreed.as_ref()).await;
+        }
         let waited = caller_tail::settled(&live_transcript, caller_tail::RECORD_WAIT).await;
         info!(
             "ai talk summary waited for the caller's last words serial={} call_id={} waited_ms={}",
@@ -9852,8 +9858,18 @@ fn spawn_ai_talk_tg_summary(
             record.id,
             waited.as_millis()
         );
-        ai_talk_tg_summary_now(&state, &record, live_transcript, appointment_book, snap);
+        ai_talk_tg_summary_with(&state, &record, live_transcript, appointment_book, snap, early);
     });
+}
+
+/// As far as the record of the call tells: not a sales / scam call, answered by the
+/// AI, and none it made itself.
+fn may_book(record: &CallRecord, book: Option<&Arc<appointments::CallAppointments>>) -> bool {
+    record.scam.is_none()
+        && !record.events.iter().any(|e| e == "persona_stall_spam")
+        && (!record_had_ai_fail_hangup(&record.events) || goes_on(book))
+        && !appointments::is_ai_callback(&record.events)
+        && !errands::is_errand_record(&record.events)
 }
 
 fn ai_talk_tg_summary_now(
@@ -9862,6 +9878,48 @@ fn ai_talk_tg_summary_now(
     live_transcript: Arc<std::sync::Mutex<String>>,
     appointment_book: Option<Arc<appointments::CallAppointments>>,
     snap: Arc<call_snap::CallSnap>,
+) {
+    ai_talk_tg_summary_with(state, record, live_transcript, appointment_book, snap, appointments::EarlyTasks::default());
+}
+
+/// The words of a call from before its line dropped, and where they are on its recording.
+struct EarlierWords {
+    raw: String,
+    said: said_at::Said,
+}
+
+/// [`said_at::Said::line_starts`] of a call in several parts, `lines` in all. A line that
+/// goes on after the drop starts where it did before.
+fn line_starts_of(parts: &[EarlierWords], lines: usize) -> Vec<Option<u64>> {
+    let mut starts: Vec<Option<u64>> = Vec::new();
+    let mut last: Option<bool> = None;
+    for part in parts {
+        let raw = part.raw.trim();
+        let said = gemini_live::merge_dialogue_fragments(raw);
+        let by_caller = |l: &str| l.starts_with("對方：");
+        let (Some(first), Some(end)) = (said.lines().next().map(by_caller), said.lines().last().map(by_caller)) else {
+            continue;
+        };
+        let count = said.lines().count();
+        let mut of_part = part.said.line_starts(raw, count);
+        of_part.resize(count, None);
+        starts.extend(of_part.into_iter().skip(usize::from(last == Some(first))));
+        last = Some(end);
+    }
+    if starts.len() != lines || starts.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    starts
+}
+
+/// [`ai_talk_tg_summary_now`]; `early`: the tasks made of the call so far.
+fn ai_talk_tg_summary_with(
+    state: &AppState,
+    record: &CallRecord,
+    live_transcript: Arc<std::sync::Mutex<String>>,
+    appointment_book: Option<Arc<appointments::CallAppointments>>,
+    snap: Arc<call_snap::CallSnap>,
+    mut early: appointments::EarlyTasks,
 ) {
     let http = state.http.clone();
     let settings = state.settings.clone();
@@ -9888,6 +9946,8 @@ fn ai_talk_tg_summary_now(
     let errand_store = state.errands.clone();
     // A call-back nobody answered ends the AI's way too: no "AI failed".
     let ai_failed = record_had_ai_fail_hangup(&record.events) && !ai_callback;
+    // What was agreed to before the line dropped stands, whoever answered after that.
+    let ai_missed = ai_failed && !goes_on(appointment_book.as_ref());
     // The caller heard the not-available message first, and why the AI failed when
     // the error said (a reached limit, a key that does not work).
     let ai_fail_played = ai_failed && record.events.iter().any(|e| e == "ai_fail_announced");
@@ -9897,7 +9957,19 @@ fn ai_talk_tg_summary_now(
         && !record.events.iter().any(|e| e == "persona_stall_released");
     let scam_defence = !record.events.iter().any(|e| e == SCAM_DEFENCE_OFF);
     let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-    let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
+    // The words from before the line dropped are of this call too: read as one from here on.
+    let words_of = |t: &Arc<std::sync::Mutex<String>>| t.lock().map(|g| g.clone()).unwrap_or_default();
+    let before = appointment_book.as_ref().map(|b| b.words_before(&live_transcript)).unwrap_or_default();
+    let mut parts: Vec<EarlierWords> = before.iter().map(|t| EarlierWords { raw: words_of(t), said: said_at::take(t) }).collect();
+    let last_transcript = live_transcript.clone();
+    let live_transcript = if parts.is_empty() {
+        live_transcript
+    } else {
+        parts.push(EarlierWords { raw: words_of(&live_transcript), said: said_at::take(&live_transcript) });
+        let whole: Vec<&str> = parts.iter().map(|p| p.raw.trim()).filter(|raw| !raw.is_empty()).collect();
+        Arc::new(std::sync::Mutex::new(whole.join("\n")))
+    };
+    let transcript_at_end = words_of(&live_transcript);
     // Where each line starts in the recording, noted while the call went on.
     let said = said_at::take(&live_transcript);
     let ScamAtEnd { trusted, owner_flagged, scam, uncleared, end_hint, remembers, in_contacts, number_key } =
@@ -9944,11 +10016,18 @@ fn ai_talk_tg_summary_now(
         // to the calendar: wait for it. Never one from a sales / scam call or a
         // call the AI did not answer — what such a call put in the calendar
         // (and what was voided during the call) is deleted.
+        // What they had said yes to when they hung up has its tasks before anything else:
+        // ringing again at once, they are asked about those and not given another.
+        let books = !(scam_call || ai_missed || ai_callback || errand_call);
+        if books {
+            let agreed = appointment_book.as_ref().map_or_else(|| recorded_appointment.clone(), |b| b.outcome());
+            early.keep(&task_store, &calls, &call_record, agreed.as_ref()).await;
+        }
         let (agreed, mut voided) = match &appointment_book {
             Some(book) => {
                 book.settled(appointments::TOOL_WAIT).await;
                 // They said yes and were gone before the AI could set it.
-                if !(scam_call || ai_failed || ai_silent) {
+                if !(scam_call || ai_missed || ai_silent) {
                     book.finish_agreed().await;
                     calls.keep_after_call(&call_id, book.outcome(), said_so_far(&live_transcript)).await;
                     book.keep_left_open(&caller_words(&live_transcript)).await;
@@ -9963,8 +10042,19 @@ fn ai_talk_tg_summary_now(
         if !errand_call {
             calls.keep_after_call(&call_id, agreed.clone(), said_so_far(&live_transcript)).await;
         }
+        if books {
+            early.keep(&task_store, &calls, &call_record, agreed.as_ref()).await;
+        } else {
+            early.take_back(&task_store, &call_record).await;
+        }
+        // Answered before the summary is there, the answer goes out from the same SIM.
+        if let Some(sub) = call_record.sim_sub_id {
+            for id in early.ids() {
+                control.remember_task_sim(&id, &serial, sub).await;
+            }
+        }
         let mut appointment = match agreed {
-            Some(a) if scam_call || ai_failed => {
+            Some(a) if scam_call || ai_missed => {
                 task_store.desk().stand_down(&a);
                 voided.extend(appointments::events_without_task(&task_store, &call_id, &a).await);
                 None
@@ -9982,7 +10072,7 @@ fn ai_talk_tg_summary_now(
         // How the times of a call that looked at the calendar really stand: the
         // summary goes by these, not by what was said of them.
         let mut booking_results = match &appointment_book {
-            Some(book) if !(scam_call || ai_failed) => book.results(&void_failed),
+            Some(book) if !(scam_call || ai_missed) => book.results(&void_failed),
             _ => Vec::new(),
         };
         // The appointments this number had before the call, and what the caller
@@ -9997,10 +10087,10 @@ fn ai_talk_tg_summary_now(
         booking_results.append(&mut prior.results);
         // Nothing was set on the call itself: the summary is asked what the caller wanted.
         let wish_check = match &appointment_book {
-            Some(book) if !(scam_call || ai_failed || ai_silent) => book.check_wish(&caller_words(&live_transcript)).await,
+            Some(book) if !(scam_call || ai_missed || ai_silent) => book.check_wish(&caller_words(&live_transcript)).await,
             _ => None,
         };
-        let told = appointment_book.as_ref().filter(|_| !(scam_call || ai_failed || ai_silent)).and_then(|b| b.told());
+        let told = appointment_book.as_ref().filter(|_| !(scam_call || ai_missed || ai_silent)).and_then(|b| b.told());
         // The web record (summary + full dialogue) is kept even with notifications off.
         // An interrupted call has its own notice; the summary is only kept.
         let interrupted = call_record.events.iter().any(|e| e == calls::INTERRUPTED_EVENT);
@@ -10018,14 +10108,18 @@ fn ai_talk_tg_summary_now(
             locale::fix_names(&gemini_live::merge_dialogue_fragments(raw.trim()))
         };
         // Where each of those lines starts in the recording (the console follows it).
-        let starts = if live.is_empty() { Vec::new() } else { said.line_starts(raw.trim(), live.lines().count()) };
+        let starts = match live.lines().count() {
+            0 => Vec::new(),
+            lines if parts.is_empty() => said.line_starts(raw.trim(), lines),
+            lines => line_starts_of(&parts, lines),
+        };
         // Where the AI's voice was cut off, the words it did not get to say: kept
         // apart from `live` (all that reads it takes it as said) for the console
         // only, which shows them greyed.
         let unheard = if ai_silent {
             Vec::new()
         } else {
-            let noted = live_text::take_unheard(&serial, &live_transcript);
+            let noted = live_text::take_unheard(&serial, &last_transcript);
             heard::unheard_for(&live, noted.iter().map(|u| locale::fix_names(&locale::for_owner(u))).collect())
         };
         // Lines said in another language are translated only when the owner asks on
@@ -10260,10 +10354,11 @@ fn ai_talk_tg_summary_now(
                     && gemini_live::dialogue_is_sales_for(&live_full, owner_flagged)));
         let late_sales = says_sales && appointment.is_some();
         // What a call judged during the call had in the calendar is said too.
-        let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, scam_call || ai_failed);
+        let mut sales_voided = appointments::deleted_with_call(voided, &void_failed, scam_call || ai_missed);
         // As the summary was told it stood.
         let mut told_to_summary = appointment.clone();
         if late_sales {
+            early.take_back(&task_store, &call_record).await;
             if let Some(a) = appointment.take() {
                 task_store.desk().stand_down(&a);
                 let events = appointments::events_without_task(&task_store, &call_id, &a).await;
@@ -10281,7 +10376,7 @@ fn ai_talk_tg_summary_now(
         // The call is judged: what the caller had agreed to for an appointment from
         // before it and was gone is done now. Not for a sales / scam call: the owner
         // learns what it asked for, and what was changed on it and can be undone.
-        if let Some(book) = appointment_book.as_ref().filter(|_| !(scam_call || ai_failed || ai_silent)) {
+        if let Some(book) = appointment_book.as_ref().filter(|_| !(scam_call || ai_missed || ai_silent)) {
             if book.finish_changes(says_sales).await {
                 let after = owner.settle_changes(book, &caller, &serial, sim.as_deref(), false).await;
                 (prior.todo, prior.note) = (after.todo, after.note);
@@ -10309,10 +10404,14 @@ fn ai_talk_tg_summary_now(
             }
         }
 
+        // The owner may have answered on it by now, or another call changed it.
+        let stands = early.as_they_stand(&task_store, appointment.as_ref()).await;
+        let open = appointments::open_only(stands.as_ref());
+
         // What is left to do is the program's to say, not read from the call: a
         // caller told "it is cancelled" with the event still there is no "nothing".
         if !booking_results.is_empty() || wish_check.is_some() {
-            let set = (!late_sales).then(|| appointments::todo_line(appointment.as_ref(), &void_failed)).flatten();
+            let set = (!late_sales).then(|| appointments::todo_line(open.as_ref(), &void_failed)).flatten();
             let gone = appointments::taken_off(told_to_summary.as_ref(), appointment.as_ref());
             let todo: Vec<String> = set.into_iter().chain(prior.todo).chain(gone).collect();
             let note = prior.note.filter(|_| !late_sales);
@@ -10397,8 +10496,8 @@ fn ai_talk_tg_summary_now(
             source: note_source.to_string(),
             summary_retry_at: quota_back.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             updated_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            calendar: appointment.as_ref().map(|a| a.calendar_event()),
-            appointment: appointment.clone(),
+            calendar: stands.as_ref().map(|a| a.calendar_event()),
+            appointment: stands.clone(),
         };
         // The same kind and SIM the notice below uses. Kept on the queue so a
         // summary sent later (the quota came back) does not look the contact up
@@ -10462,12 +10561,9 @@ fn ai_talk_tg_summary_now(
         // the text message after the summary.
         // A call can agree on several appointments: one task (and one card or
         // text) each.
-        let mut appointment_tasks = match &appointment {
-            Some(a) => appointments::tasks_at_end(&task_store, &call_record, a).await,
-            None => Vec::new(),
-        };
+        let mut appointment_tasks = early.finish(&task_store, &calls, &call_record, appointment.as_ref()).await;
         // It has some already where the program was stopped before the call was read.
-        let called_off = if appointment.is_none() && (says_sales || scam_call || ai_failed) {
+        let called_off = if appointment.is_none() && (says_sales || scam_call || ai_missed) {
             owner.call_off_sales(&http, &call_id).await
         } else {
             Vec::new()
@@ -10514,7 +10610,7 @@ fn ai_talk_tg_summary_now(
                     body.push_str(&format!("\n{link}"));
                 }
             }
-            if let Some(a) = &appointment {
+            if let Some(a) = &open {
                 body.push('\n');
                 body.push_str(&appointments::summary_line(a, &detail_url));
             }
@@ -11822,6 +11918,12 @@ fn should_run_ai_call_summary(was_ai_talk: bool, events: &[String]) -> bool {
     was_ai_talk || record_had_ai_fail_hangup(events) || appointments::is_ai_callback(events)
 }
 
+/// The line of the call had dropped, and what it had come to by then has to be seen to
+/// even if nobody answered since.
+fn goes_on(book: Option<&Arc<appointments::CallAppointments>>) -> bool {
+    book.is_some_and(|b| b.goes_on())
+}
+
 /// What the caller said, without the AI's lines: the caller's lines of the
 /// merged Live dialogue, else the speech-to-text of the caller's own track.
 fn caller_side_text(dialogue: &str, caller_track: &str) -> String {
@@ -12115,6 +12217,7 @@ async fn ensure_active_call(
 
     if let Some(mut stolen) = state.call_reattach.steal(serial, caller_id).await {
         stolen.set_caller_id(caller_id);
+        stolen.line_back();
         if status == "active" {
             stolen.set_status("active");
             stolen.push_event("hello_reattach");
