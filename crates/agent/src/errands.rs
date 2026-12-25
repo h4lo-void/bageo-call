@@ -2003,6 +2003,10 @@ struct Pending {
     /// second report, a mismatched id, or one after the question is gone finds
     /// nothing here and is ignored.
     shown: Option<oneshot::Sender<()>>,
+    /// A delivery proof already fired: a chat took it, a page poll returned it,
+    /// the phone reported the notice, or a notification channel took it.
+    /// Not a second judgment — the same proofs that open the wait.
+    delivered: bool,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2489,6 +2493,7 @@ impl ErrandStore {
         let Some(tx) = p.shown.take() else {
             return false;
         };
+        p.delivered = true;
         tx.send(()).is_ok()
     }
 
@@ -2790,6 +2795,7 @@ impl ErrandStore {
             if let Some(seen) = p.seen.take() {
                 let _ = seen.send(());
             }
+            p.delivered = true;
             if !l.delivered.contains(&p.id) {
                 l.delivered.push(p.id.clone());
                 if l.delivered.len() > DELIVERED_MAX {
@@ -3077,6 +3083,23 @@ impl CallHooks {
         all.entry(self.errand_id.clone()).or_default().cause = Some(EndCause::Queue);
     }
 
+    /// The question still waiting, if the owner has not been shown it yet:
+    /// cancel its notice and end the wait, so the line is not held for a card
+    /// nobody is looking at. One already delivered is left for them to answer.
+    fn dismiss_undelivered(&self) {
+        let mut all = self.store.live();
+        let Some(l) = all.get_mut(&self.errand_id) else { return };
+        let delivered = l.pending.as_ref().is_some_and(|p| p.delivered || l.delivered.contains(&p.id));
+        if delivered {
+            return;
+        }
+        let Some(mut prev) = l.pending.take() else { return };
+        prev.cancel_notification.take();
+        if let Some(tx) = prev.answer.take() {
+            let _ = tx.send(Reply::Superseded);
+        }
+    }
+
     /// The call is ending: a question still waiting is not answered now.
     pub fn end_questions(&self) {
         let mut all = self.store.live();
@@ -3094,9 +3117,8 @@ impl CallHooks {
     /// goodbye too. True when one was waiting.
     pub fn close_question(&self) -> bool {
         let mut all = self.store.live();
-        let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()) else {
-            return false;
-        };
+        let Some(l) = all.get_mut(&self.errand_id) else { return false };
+        let Some(p) = l.pending.as_mut() else { return false };
         let closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
         p.cancel_notification = None;
         closed
@@ -3149,6 +3171,10 @@ impl CallHooks {
             return Err(json!({"sent": false, "error": "unclear_amount", "instruction": UNCLEAR_AMOUNT}));
         }
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
+            // The new question is not sent. An older one the owner has not been
+            // shown yet is still holding the line: drop it, and cancel its notice.
+            // One already delivered stays, so they can still answer it.
+            self.dismiss_undelivered();
             return Err(json!({"error": "unavailable"}));
         }
         // The AI asks in the language of the call (a question in the owner's
@@ -3246,6 +3272,7 @@ impl CallHooks {
                     cancel_notification,
                     seen,
                     shown,
+                    delivered: reached,
                 });
                 Some(rx)
             } else {
@@ -3332,6 +3359,7 @@ impl CallHooks {
                             let mut all = self.store.live();
                             if let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
                                 p.expires_at = question_expiry(wait);
+                                p.delivered = true;
                             }
                         }
                         on_delivery();
@@ -4431,7 +4459,12 @@ pub fn still_asking_after_turn(owed: bool, store_spoke: bool, quiet: bool, sent:
 /// The answer to an `ask_owner` call the model no longer waits for (it was
 /// cancelled, or the session changed): `response` as a note.
 pub fn late_answer_client_content(response: &Value) -> String {
-    let instruction = response.get("instruction").and_then(Value::as_str).unwrap_or("");
+    let instruction = response
+        .get("instruction")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| response.get("next").and_then(Value::as_str))
+        .unwrap_or("");
     let text = match response.get("answer").and_then(Value::as_str) {
         Some(a) => EN_ERRANDS_LATE_ANSWER.fill(&[("answer", &one_line(a, SAY_MAX_CHARS).replace(['«', '»'], "\"")), ("instruction", &instruction)]),
         None => instruction.to_string(),
@@ -9937,6 +9970,24 @@ mod tests {
             }
         }
         assert_eq!(rig.store.get("e-ask-max").unwrap().questions.len(), ASKS_PER_CALL_MAX as usize);
+        // The sixth, while the fifth has not been shown: the fifth is dropped
+        // so the line is not held. One the owner is already looking at stays.
+        let held = rig.on_call("e-ask-sixth");
+        rig.store.arm_local_notice_wait();
+        for i in 0..ASKS_PER_CALL_MAX {
+            assert!(held.ask_send(&json!({"question": format!("待決 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
+        }
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_some());
+        assert!(held.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_none(), "an undelivered fifth is dropped");
+        assert_eq!(say(&rig.store, "e-ask-sixth", "好", Some("q5")), Err("question_closed"));
+        let seen = rig.on_call("e-ask-sixth-seen");
+        for i in 0..ASKS_PER_CALL_MAX {
+            assert!(seen.ask_send(&json!({"question": format!("已看 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
+        }
+        rig.store.live_view("e-ask-sixth-seen", 0).unwrap();
+        assert!(seen.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert_eq!(say(&rig.store, "e-ask-sixth-seen", "可以", Some("q5")), Ok(()), "a delivered fifth can still be answered");
         // A blank question is no question: it does not use one up on a new call.
         let next = rig.store.attach_call("e-ask-max", "rec-2");
         assert!(next.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
@@ -10837,6 +10888,9 @@ mod tests {
         assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &cancelled));
         assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &cancelled));
         assert!(!owner_answer_owed(asked(&[]).iter(), &cancelled));
+        let expired = late_answer_client_content(&json!({"answer": null, "next": "Tell them it is still not decided."}));
+        assert!(expired.contains("Tell them it is still not decided."), "{expired}");
+        assert!(!expired.contains("\"text\":\"\""), "{expired}");
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }

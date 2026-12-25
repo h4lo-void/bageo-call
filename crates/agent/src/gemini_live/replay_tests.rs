@@ -3441,6 +3441,48 @@ fn cc_text(v: &Value) -> String {
 /// The still-asking note, not the opening or a late answer.
 const STILL_ASKING_MARK: &str = "do not say it again on your own";
 
+/// Fifth question not delivered, sixth refused: the line opens and "還沒決定" plays.
+#[tokio::test]
+async fn replay_sixth_question_lets_an_undelivered_fifth_play() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("sixth-play", false);
+    let mut asked = gate_errand_notifications(&store);
+    let mut s = opened();
+    for i in 1..=5 {
+        s.push(Step::Send(ask_owner(&format!("c{i}"), &format!("Question {i}?"))));
+        if i > 1 {
+            s.push(Step::Await("toolResponse", i - 1));
+        }
+    }
+    s.push(Step::Send(ask_owner("c6", "Question 6?")));
+    s.push(Step::Pause(800));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("還沒決定")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(3_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "sixth-play"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    // Hold every notice: none of the five is delivered.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(8), asked.recv()).await {
+            held.push(p);
+        }
+    }
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES * 2).await;
+    let total = call.downlink.load(Ordering::Relaxed);
+    let (r, force) = call.hang_up().await;
+    drop(held);
+    let _ = std::fs::remove_dir_all(&root);
+    report("sixth_play", &fake, &r, force);
+    assert!(played, "還沒決定 plays after an undelivered fifth is dropped: downlink={total}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+
 fn still_asking_notes(fake: &Fake, conn: usize) -> usize {
     fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(STILL_ASKING_MARK)).count()
 }

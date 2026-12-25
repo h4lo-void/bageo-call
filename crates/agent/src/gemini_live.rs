@@ -12109,25 +12109,25 @@ pub async fn run_session(
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
-                    // The owner's decision (or their silence) is what the AI says next:
-                    // a reply asked for again and not yet answered is asked for no longer.
-                    offer_hold.owner_decided();
                 }
                 ask_offers.remove(&done.key);
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
+                let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
                 }
                 if asked && (done.gen != live_gen || !open) {
-                    // Dropped and asked again since: the newer question's answer
-                    // is the one that goes to the AI.
-                    if done.response.get("superseded").and_then(Value::as_bool) == Some(true) {
+                    // The older question ending must not clear the newer one's hold.
+                    if superseded {
                         info!(
                             "Gemini Live errand question asked again serial={serial} id={} — no note for the older one",
                             done.key
                         );
                         continue;
                     }
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    offer_hold.owner_decided();
                     // The model dropped the call (the other side spoke over the
                     // wait) or the socket changed: the owner's answer still
                     // reaches the AI, as a note.
@@ -12154,6 +12154,12 @@ pub async fn run_session(
                         Err(e) => warn!("Gemini Live errand late answer send failed serial={serial}: {e:#}"),
                     }
                     continue;
+                }
+                if asked && !superseded {
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    // A superseded older question does not clear the newer one's hold.
+                    offer_hold.owner_decided();
                 }
                 if done.gen != live_gen || !open {
                     info!(
