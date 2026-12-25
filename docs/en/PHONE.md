@@ -48,6 +48,8 @@ Once it is installed, this phone is for taking calls:
 
 - Bageo becomes the default phone app and the call-screening app. Google's phone app is disabled, so no call screen appears.
 - Do Not Disturb is on. The ring and notification volumes are at zero.
+- Turning off *Do Not Disturb while AI answers* during a call, or while a mode switch has not finished, does not treat that silence as yours. Important callers and urgent calls still ring. Do Not Disturb turns off after the call or the switch ends.
+- While that is on, an ordinary call the AI does not answer rings and vibrates for you. Silent, vibrate, or Do Not Disturb you set before AI answering is followed. If none was saved, it rings. After the ring, or after you answer and hang up, the phone returns to the quiet state. A call the AI answers stays quiet. Sales calls, blacklist numbers, and calls already judged a scam do not ring because of this.
 - During a call the microphone is muted, the speaker is off, and the earpiece volume is at its lowest.
 
 If you do not want that, switch the phone to a [normal phone](#normal-phone-mode), or [put it back](#putting-the-phone-back).

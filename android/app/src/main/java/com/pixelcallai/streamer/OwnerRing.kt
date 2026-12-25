@@ -356,6 +356,7 @@ object OwnerRing {
             CallAudioService.setOwnerHandlingCall(false)
             if (Prefs.isAiCallEnabled(ctx) && !CallAudioService.isRunning()) CallAudioService.ensureArmed(ctx)
         }
+        if (noCallsLeft) PhoneModeManager.releaseSilenceIfPending(ctx)
     }
 
     private fun onMain(block: () -> Unit) {
@@ -389,9 +390,11 @@ object OwnerRing {
             true
         }
         val dndAllows = dndAllowsCall(ctx, callerId)
-        // The silent AI mode: the ring volume and Do Not Disturb are Bageo's, not the owner's.
+        // The silent AI mode, including a release that has not finished: the ring volume
+        // and Do Not Disturb are Bageo's, not the owner's.
         val aiQuiet = isAiQuiet(ctx)
-        val alert = RingHandoffRules.alertFor(kind, ringer, dndAllows, vibrateForCalls, aiQuiet)
+        val ownerBefore = if (kind == RingHandoffRules.Kind.ORDINARY && aiQuiet) ownerBeforeQuiet(ctx) else null
+        val alert = RingHandoffRules.alertFor(kind, ringer, dndAllows, vibrateForCalls, aiQuiet, ownerBefore)
         Log.i(
             TAG,
             "owner ring: kind=$kind ringer=$ringer dnd_allows=$dndAllows ai_quiet=$aiQuiet " +
@@ -426,7 +429,20 @@ object OwnerRing {
     }
 
     private fun isAiQuiet(ctx: Context): Boolean =
-        Prefs.isAiCallEnabled(ctx) && !Prefs.isStandaloneDailySound(ctx)
+        aiQuietForAlert(
+            Prefs.isAiCallEnabled(ctx),
+            Prefs.isStandaloneDailySound(ctx),
+            Prefs.isSilenceReleasePending(ctx),
+        )
+
+    /** The owner's ringer and Do Not Disturb from before AI answering; null when none was saved. */
+    private fun ownerBeforeQuiet(ctx: Context): RingHandoffRules.OwnerBefore? {
+        val mode = Prefs.ownerRingerBeforeAi(ctx) ?: return null
+        return RingHandoffRules.OwnerBefore(
+            RingHandoffRules.ringerOf(mode, AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE),
+            Prefs.ownerDndAllowsBeforeAi(ctx),
+        )
+    }
 
     /**
      * At start: a ring volume an alert raised from zero and could not put back (the app
@@ -479,6 +495,7 @@ object OwnerRing {
         ringVolumeBefore?.let { before ->
             ringVolumeBefore = null
             try {
+                // The raise was only for this ring. Do Not Disturb is not changed here.
                 ctx.getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_RING, before, 0)
                 raisePrefs(ctx).edit().clear().commit()
             } catch (e: Exception) {

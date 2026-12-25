@@ -62,12 +62,21 @@ internal object RingHandoffRules {
     enum class Kind { ORDINARY, IMPORTANT, EMERGENCY }
 
     /**
+     * The owner's ringer and Do Not Disturb from before AI answering silenced the phone.
+     * Absent when nothing was saved (a handed-back ordinary call then rings).
+     */
+    class OwnerBefore(val ringer: Ringer, val dndAllowsCall: Boolean)
+
+    /**
      * [Kind.IMPORTANT] (whitelist ringing directly, urgent prompt) gets through only the
      * silence Bageo made itself ([aiQuiet]: the silent AI mode turned the ring volume to
-     * zero and Do Not Disturb on); a silent or vibrating ringer or Do Not Disturb the owner
-     * set follow the phone's rules ([alertFor]), Do Not Disturb letting through only the
-     * callers it allows. [Kind.EMERGENCY] (the emergency service calling back, any call
-     * within an hour of an emergency call) always rings and vibrates.
+     * zero and Do Not Disturb on, including a release that has not finished); a silent or
+     * vibrating ringer or Do Not Disturb the owner set follow the phone's rules ([alertFor]),
+     * Do Not Disturb letting through only the callers it allows. [Kind.EMERGENCY] always
+     * rings and vibrates. [Kind.ORDINARY] while [aiQuiet] is a call the AI did not take,
+     * handed back: it follows [ownerBefore], not the silence Bageo set. No record rings
+     * and vibrates. [passSilence] is only for that ring; the quiet AI state is put back
+     * when the alert stops. Sales, blacklist and fraud calls are not handed here.
      */
     fun alertFor(
         kind: Kind,
@@ -75,10 +84,31 @@ internal object RingHandoffRules {
         dndAllowsCall: Boolean,
         vibrateWhenRinging: Boolean,
         aiQuiet: Boolean,
+        ownerBefore: OwnerBefore? = null,
     ): Alert = when {
         kind == Kind.EMERGENCY -> Alert(sound = true, vibrate = true, passSilence = true)
         kind == Kind.IMPORTANT && aiQuiet -> Alert(sound = true, vibrate = true, passSilence = true)
+        kind == Kind.ORDINARY && aiQuiet -> handedOrdinary(ownerBefore, vibrateWhenRinging)
         else -> alertFor(ringer, dndAllowsCall, vibrateWhenRinging)
+    }
+
+    /**
+     * A call the AI did not take, handed back while AI answering has the phone quiet.
+     * Follow the owner's settings from before that silence. No record: ring and vibrate.
+     * [passSilence] so Bageo's own Do Not Disturb and zero ring volume do not block the
+     * parts that should play. The alert does not leave Do Not Disturb off.
+     */
+    fun handedOrdinary(ownerBefore: OwnerBefore?, vibrateWhenRinging: Boolean): Alert {
+        val before = ownerBefore ?: return Alert(sound = true, vibrate = true, passSilence = true)
+        val base = alertFor(before.ringer, before.dndAllowsCall, vibrateWhenRinging)
+        return if (base.sound || base.vibrate) Alert(base.sound, base.vibrate, passSilence = true) else base
+    }
+
+    /** Ringer mode as Android reports it ([silent] / [vibrate] are the platform constants). */
+    fun ringerOf(mode: Int, silent: Int, vibrate: Int): Ringer = when (mode) {
+        silent -> Ringer.SILENT
+        vibrate -> Ringer.VIBRATE
+        else -> Ringer.NORMAL
     }
 
     /**
@@ -89,6 +119,11 @@ internal object RingHandoffRules {
      */
     fun ringVolumeToRestore(before: Int, raisedTo: Int, current: Int, sameModeAsRaise: Boolean): Int? =
         if (sameModeAsRaise && current == raisedTo && before != raisedTo) before else null
+
+    /**
+     * An alert that passes Bageo's silence does not turn Do Not Disturb off. [wasOn] stays.
+     */
+    fun dndStaysAfterPassedSilence(wasOn: Boolean): Boolean = wasOn
 
     /**
      * The phone's own settings decide: Do Not Disturb that does not let this call through
