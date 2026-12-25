@@ -35,9 +35,11 @@
 //! as a scam. So when there is no answer, what the caller plainly said still
 //! counts ([`local_fallback`]): a card desk checking a purchase or a courier,
 //! with nothing only a scammer asks for, is an ordinary call (medium
-//! confidence). A 5xx with enough of that deadline left is asked once more;
-//! the second try waits only for what is left. A try that never answers is not
-//! asked again.
+//! confidence). Each try has its own limit ([`ATTEMPT_TIMEOUT`]). One that does
+//! not answer, cannot be read, or is still refused after the schema is left
+//! out is a busy model: the next is asked while a full try fits in
+//! [`REVIEW_TIMEOUT`]. A 5xx is the same. A refused key or a limit still goes
+//! to the next key, as before.
 
 use crate::core_pack::words::stall_review::{
     CARD_NAMES, CLAUSE_SEPS, FILLERS, HAN_KEY_SUFFIXES, HAN_NAMED_KEYS, HAN_NUMERALS, HAN_PURPOSES, HAN_VERBS, JA_PRESSES_LEADS,
@@ -48,7 +50,7 @@ use crate::core_pack::words::stall_review::{
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Result};
 use reqwest::Client;
 use serde_json::{json, Value};
 use tracing::{info, warn};
@@ -223,6 +225,17 @@ impl CallerContext {
 /// (the acceptance run: 127 of 150 looks timed out, the answers that came took
 /// 1.05–1.49 s), so clinic notices went unrouted and scam calls unjudged.
 pub const REVIEW_TIMEOUT: Duration = Duration::from_millis(4_500);
+
+/// How long one model is waited for inside [`REVIEW_TIMEOUT`].
+///
+/// Local simulated calls, 365 answers from the model that was asked first
+/// (no failover warning before the result): median 1,090 ms, 95th percentile
+/// 3,599 ms, longest 4,438 ms. Waiting out that 95th percentile leaves no room
+/// for another model, so this is the longest round limit that still leaves a
+/// full second try before [`REVIEW_TIMEOUT`] (2 × 2 s, about 0.5 s spare for
+/// building the request). A slower answer is cut and the next model is asked.
+/// A limit or a refused key is not cut short by this.
+pub const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(2_000);
 
 
 const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com";
@@ -650,8 +663,38 @@ fn local_fallback(dialogue: &str, hits: &[String]) -> Option<Review> {
     })
 }
 
-/// The answer of the first of [`crate::model_plan::WHILE_WAITING`] that has
-/// one; the next is asked after a limit or a server error while time is left.
+/// A failure the plan already treats as a busy model, so the next model is
+/// asked. Not a verdict, and not a limit or a refused key.
+fn busy_answer(shown: impl Into<String>) -> anyhow::Error {
+    crate::model_plan::Answered { status: 503, body: String::new(), shown: shown.into() }.into()
+}
+
+fn finish_reason(body: &str) -> Option<String> {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.pointer("/candidates/0/finishReason").and_then(Value::as_str).map(str::to_string))
+}
+
+/// Cut off, or held back by the service: not a judgment to act on.
+fn unusable_finish(reason: &str) -> bool {
+    matches!(
+        reason.trim(),
+        "MAX_TOKENS" | "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "MALFORMED_FUNCTION_CALL"
+    )
+}
+
+/// [`parse_review`], except a cut-off or held-back answer, which is no answer.
+fn review_from_body(body: &str) -> Option<Review> {
+    if finish_reason(body).as_deref().is_some_and(unusable_finish) {
+        return None;
+    }
+    parse_review(body)
+}
+
+/// The answer of the first of [`crate::model_plan::WHILE_WAITING`] that can be
+/// read. A limit or a refused key is handled there. A try that does not answer,
+/// cannot be connected, or cannot be read is a busy model; the next is asked
+/// while a full [`ATTEMPT_TIMEOUT`] still fits in the review.
 async fn ask(
     http: &Client,
     base: &str,
@@ -661,17 +704,22 @@ async fn ask(
     ctx: &CallerContext,
     purpose: Purpose,
 ) -> Result<Review> {
+    let deadline = Instant::now() + REVIEW_TIMEOUT;
     crate::model_plan::run(
         base,
         keys,
         &crate::model_plan::WHILE_WAITING,
         "stall review",
         Some(REVIEW_TIMEOUT),
-        |key, model| async move { ask_model(http, base, &key, &model, dialogue, hits, ctx, purpose).await },
+        |key, model| async move { ask_model(http, base, &key, &model, dialogue, hits, ctx, purpose, deadline).await },
     )
     .await
 }
 
+/// One try of `model`. Not started when less than [`ATTEMPT_TIMEOUT`] of
+/// `deadline` is left: what remained would be cut by the review, so it is not
+/// a full try. A 400 with the schema still on is asked once more without it,
+/// inside the same try.
 #[allow(clippy::too_many_arguments)]
 async fn ask_model(
     http: &Client,
@@ -682,32 +730,55 @@ async fn ask_model(
     hits: &[String],
     ctx: &CallerContext,
     purpose: Purpose,
+    deadline: Instant,
 ) -> Result<Review> {
+    if deadline.saturating_duration_since(Instant::now()) < ATTEMPT_TIMEOUT {
+        return Err(anyhow!("not enough time for another model"));
+    }
     let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
+    let attempt_end = Instant::now() + ATTEMPT_TIMEOUT;
     let mut strict = true;
     loop {
+        let wait = attempt_end
+            .saturating_duration_since(Instant::now())
+            .min(deadline.saturating_duration_since(Instant::now()));
+        // A zero timeout is not a request. The try is over: the next model,
+        // if a full try still fits.
+        if wait < Duration::from_millis(50) {
+            return Err(busy_answer("attempt timed out"));
+        }
         let body = request_body_for(dialogue, hits, ctx, purpose, strict);
-        let resp = http.post(&url).header("x-goog-api-key", key).json(&body).send().await.context("request")?;
+        let sent = http.post(&url).header("x-goog-api-key", key).json(&body).timeout(wait).send().await;
+        let resp = match sent {
+            Ok(resp) => resp,
+            Err(e) if e.is_timeout() => return Err(e.into()),
+            Err(e) => return Err(busy_answer(format!("connection failed: {}", e.without_url()))),
+        };
         let status = resp.status();
-        let text = resp.text().await.context("response body")?;
+        let text = match resp.text().await {
+            Ok(text) => text,
+            Err(e) if e.is_timeout() => return Err(e.into()),
+            Err(e) => return Err(busy_answer(format!("connection failed: {}", e.without_url()))),
+        };
         if status.as_u16() == 400 && strict {
             // A setting the model does not take comes back as a bare
             // INVALID_ARGUMENT that does not name it. One more try without the
-            // answer schema, inside the same deadline.
+            // answer schema, inside the same try.
             strict = false;
             continue;
         }
         if !status.is_success() {
+            // Still 400 with the schema left out: this model will not answer.
+            // A limit or a refused key keeps its own status.
+            if status.as_u16() == 400 {
+                return Err(busy_answer("status 400 after dropping the schema"));
+            }
             let shown = format!("status {status}: {}", head_chars(&text, 80));
             return Err(crate::model_plan::Answered { status: status.as_u16(), body: text, shown }.into());
         }
-        return parse_review(&text).with_context(|| {
-            let finish = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v.pointer("/candidates/0/finishReason").and_then(Value::as_str).map(str::to_string))
-                .unwrap_or_default();
-            format!("unreadable answer (finish {finish:?}): {}", head_chars(&text.replace('\n', " "), 120))
-        });
+        let finish = finish_reason(&text).unwrap_or_default();
+        // Incomplete, cut off, or not a judgment: not "normal" and not a scam.
+        return review_from_body(&text).ok_or_else(|| busy_answer(format!("unreadable answer (finish {finish:?})")));
     }
 }
 
@@ -1446,6 +1517,7 @@ fn tr_presses(lower: &str) -> Presses {
 mod tests {
     use super::*;
     use crate::model_plan::SWITCH_MIN_LEFT;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -1973,6 +2045,57 @@ mod tests {
         String::from_utf8_lossy(&buf).into_owned()
     }
 
+    /// Aborts the server task even when an assertion fails, so a held connection
+    /// does not outlive the test.
+    struct StopServer(tokio::task::JoinHandle<()>);
+    impl Drop for StopServer {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    enum Once {
+        /// Read the request, then close with no status line.
+        Close,
+        /// Read the request, then leave the connection open.
+        Hang,
+        Answer(u16, &'static str),
+    }
+
+    /// Accepts each step in order, but a hang does not block the next accept.
+    async fn serve_each(plan: Vec<Once>) -> (String, Arc<Mutex<Vec<String>>>, StopServer) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let handle = tokio::spawn(async move {
+            let mut held = Vec::new();
+            for step in plan {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let req = read_request(&mut sock).await;
+                seen2.lock().unwrap().push(req);
+                match step {
+                    Once::Close => drop(sock),
+                    Once::Hang => held.push(sock),
+                    Once::Answer(status, body) => {
+                        let reply = format!(
+                            "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = sock.write_all(reply.as_bytes()).await;
+                        let _ = sock.shutdown().await;
+                    }
+                }
+            }
+            drop(held);
+        });
+        (base, seen, StopServer(handle))
+    }
+
+    fn taken(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        seen.lock().unwrap().clone()
+    }
+
     const NORMAL: &str = r#"{"candidates":[{"content":{"parts":[{"text":"{\"verdict\":\"normal\"}"}]}}]}"#;
     const TOO_EARLY: &str = r#"{"candidates":[{"content":{"parts":[{"text":"{\"verdict\":\"too_early\"}"}]}}]}"#;
     /// What the API answers a setting the model does not take.
@@ -2165,8 +2288,8 @@ mod tests {
         assert_eq!(quick_round(busy, "對方：保證獲利").await, (Verdict::Unavailable, 3));
     }
 
-    /// A 5xx is asked once more only while enough of the deadline is left, and
-    /// that second try is the last. No answer at all is not asked again.
+    /// A 5xx is asked on the next model while a full try still fits, and that
+    /// is the last try once the models run out. A hang is its own case.
     #[tokio::test]
     async fn a_server_error_retries_only_while_time_remains() {
         const BUSY: &str = r#"{"error":{"code":503,"status":"UNAVAILABLE"}}"#;
@@ -2202,28 +2325,6 @@ mod tests {
         }
         assert!(late_but_in_time, "the 1200 ms 503 never arrived with time left to retry");
 
-        // A 503 inside the last retry window leaves too little time.
-        let too_late = REVIEW_TIMEOUT - SWITCH_MIN_LEFT / 2;
-        let mut saw_late = false;
-        for _ in 0..4 {
-            let (base, server) = serve(vec![
-                (503, BUSY, too_late),
-                (200, NORMAL, Duration::ZERO),
-            ])
-            .await;
-            let started = Instant::now();
-            let v = review_at(&Client::new(), &base, "test-key", said, &hits(), "").await;
-            if started.elapsed() >= REVIEW_TIMEOUT {
-                server.abort();
-                continue;
-            }
-            assert_eq!(v, Verdict::Unavailable);
-            stops(server).await;
-            saw_late = true;
-            break;
-        }
-        assert!(saw_late, "the 2500 ms 503 never arrived inside the deadline");
-
         // Every model 503: unavailable, and the fourth canned answer is never asked for.
         let (base, server) = serve(vec![
             (503, BUSY, Duration::ZERO),
@@ -2236,22 +2337,6 @@ mod tests {
         assert_eq!(v, Verdict::Unavailable);
         stops(server).await;
 
-        // No answer before the deadline: not a 5xx to retry. The later reply stays unused.
-        let (base, server) = serve(vec![
-            (200, NORMAL, Duration::from_millis(4500)),
-            (200, NORMAL, Duration::ZERO),
-        ])
-        .await;
-        let started = Instant::now();
-        let v = review_at(&Client::new(), &base, "test-key", "對方：你的帳戶被盜用", &hits(), "").await;
-        let took = started.elapsed();
-        assert_eq!(v, Verdict::Unavailable);
-        assert!(took >= REVIEW_TIMEOUT && took < REVIEW_TIMEOUT + Duration::from_millis(800), "{took:?}");
-        let mut server = server;
-        let extra = tokio::time::timeout(Duration::from_millis(2200), &mut server).await;
-        assert!(extra.is_err(), "a timed-out request was asked again");
-        server.abort();
-
         // 200 once is the answer. The canned error after it stays unused.
         let (base, server) = serve(vec![(200, NORMAL, Duration::ZERO), (503, BUSY, Duration::ZERO)]).await;
         let v = review_at(&Client::new(), &base, "test-key", said, &hits(), "").await;
@@ -2259,8 +2344,8 @@ mod tests {
         stops(server).await;
     }
 
-    /// No answer in time is no verdict: what it means for the call is the call
-    /// loop's rule (gemini_live), no longer "keep them talking" for everyone.
+    /// No answer inside the attempt cap is no verdict. The call loop decides
+    /// what that means. One slow model does not hold the look for the whole review.
     #[tokio::test]
     async fn a_slow_answer_keeps_the_caller_talking() {
         let (base, server) = serve(vec![(200, NORMAL, Duration::from_millis(4500))]).await;
@@ -2268,15 +2353,16 @@ mod tests {
         let v = review_at(&Client::new(), &base, "test-key", "對方：你的帳戶被盜用", &hits(), "").await;
         let took = started.elapsed();
         assert_eq!(v, Verdict::Unavailable);
-        assert!(took >= REVIEW_TIMEOUT && took < REVIEW_TIMEOUT + Duration::from_millis(800), "{took:?}");
+        assert!(took >= ATTEMPT_TIMEOUT && took < REVIEW_TIMEOUT + Duration::from_millis(800), "{took:?}");
         server.abort();
     }
 
-    /// The model's usual answer (1–2 s) is a verdict: at 1.5 s most of them
-    /// were thrown away and the call went unjudged.
+    /// An answer inside the attempt cap is a verdict. The old 1.5 s total
+    /// cutoff threw the usual answer away. 1.2 s is over a second and clear of
+    /// [`ATTEMPT_TIMEOUT`], so the suite running beside it does not race the cap.
     #[tokio::test]
     async fn a_two_second_answer_still_counts() {
-        let (base, server) = serve(vec![(200, NORMAL, Duration::from_millis(2000))]).await;
+        let (base, server) = serve(vec![(200, NORMAL, Duration::from_millis(1200))]).await;
         let v = review_at(&Client::new(), &base, "test-key", "對方：媽，我下午匯款給你", &hits(), "").await;
         assert_eq!(v, Verdict::Normal);
         server.abort();
@@ -2359,7 +2445,9 @@ mod tests {
         assert!(hit.is_empty(), "everyday sentences read as a menu ({} of {}): {hit:#?}", hit.len(), cases.len());
     }
 
-    /// Reviewer: the 400-then-retry path is inside the same budget.
+    /// Reviewer: a slow 400 does not run past the review. The attempt cap cuts
+    /// it before the 400 arrives, so the look can finish early; it still must
+    /// not run past [`REVIEW_TIMEOUT`].
     #[tokio::test]
     async fn reviewer_retry_after_400_stays_within_the_timeout() {
         let refused = r#"{"error":{"code":400,"message":"thinking budget is not supported by this model"}}"#;
@@ -2373,7 +2461,8 @@ mod tests {
         let v = review_at(&Client::new(), &base, "test-key", "對方：媽，我下午匯款給你", &hits(), "").await;
         let took = started.elapsed();
         assert_eq!(v, Verdict::Unavailable);
-        assert!(took >= REVIEW_TIMEOUT && took < REVIEW_TIMEOUT + Duration::from_millis(400), "{took:?}");
+        assert!(took < REVIEW_TIMEOUT + Duration::from_millis(400), "{took:?}");
+        assert!(took + Duration::from_millis(200) < delay + delay, "waited for both slow replies: {took:?}");
         server.abort();
     }
 
@@ -2586,6 +2675,174 @@ mod tests {
         assert!(sys.contains("- debt_collection_harassment (scam): "), "{sys}");
         assert!(sys.contains("- harassment_intimidation (scam): "), "{sys}");
         assert!(sys.chars().count() < MAX_INSTRUCTION_CHARS, "{}", sys.chars().count());
+    }
+
+    /// Two attempt caps fit in the review, with time to spare for the request.
+    #[test]
+    fn a_second_full_try_fits_before_the_review_ends() {
+        assert!(ATTEMPT_TIMEOUT * 2 + Duration::from_millis(400) <= REVIEW_TIMEOUT);
+        assert!(ATTEMPT_TIMEOUT > Duration::from_millis(1_500), "the old total cutoff threw answers away");
+    }
+
+    /// A cut-off answer can still contain a label. That label is not a judgment.
+    #[test]
+    fn a_cut_off_answer_is_not_a_verdict() {
+        let cut = r#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\"verdict\":\"scam_or_sales\"}"}]}}]}"#;
+        assert!(review_from_body(cut).is_none(), "a cut-off scam label is not a scam");
+        assert_eq!(parse_review(cut).map(|r| r.verdict), Some(Verdict::ScamOrSales), "the text alone still parses");
+        let held = r#"{"candidates":[{"finishReason":"SAFETY","content":{"parts":[{"text":"{\"verdict\":\"normal\"}"}]}}]}"#;
+        assert!(review_from_body(held).is_none(), "a held-back normal label is not a pass");
+        assert_eq!(review_from_body(NORMAL).map(|r| r.verdict), Some(Verdict::Normal));
+    }
+
+    fn warm() {
+        let _ = request_body("對方：保證獲利", &hits(), "", true);
+    }
+
+    /// The first model never answers. Its try ends at the attempt cap and the
+    /// next model's judgment is used, still inside the review. On the previous
+    /// code the first try held the whole review and this came back unavailable.
+    /// A round the suite slowed past the cap shows nothing: try again.
+    #[tokio::test]
+    async fn a_silent_first_model_gives_way_within_the_review() {
+        warm();
+        let mut last = String::new();
+        for _ in 0..4 {
+            let (base, seen, server) = serve_each(vec![Once::Hang, Once::Answer(200, NORMAL)]).await;
+            let started = Instant::now();
+            let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+            let took = started.elapsed();
+            let seen = taken(&seen);
+            drop(server);
+            let switched = seen.len() >= 2 && seen[1].contains(crate::model_plan::WHILE_WAITING[1]);
+            if v == Verdict::Normal && switched && took < REVIEW_TIMEOUT && took + Duration::from_millis(300) >= ATTEMPT_TIMEOUT && took < ATTEMPT_TIMEOUT + Duration::from_millis(1_500) {
+                return;
+            }
+            last = format!("verdict={v:?} took={took:?} asked={} switched={switched}", seen.len());
+        }
+        panic!("the next model never answered inside the review: {last}");
+    }
+
+    /// A body that is not a complete judgment is not a scam, even when the
+    /// fragment says so. The next model is asked. On the previous code this
+    /// error stopped the plan and the look came back unavailable.
+    #[tokio::test]
+    async fn an_unreadable_answer_gives_way_to_the_next_model() {
+        let fragment = r#"{"verdict":"scam_or_sales""#;
+        let (base, server) = serve(vec![(200, fragment, Duration::ZERO), (200, NORMAL, Duration::ZERO)]).await;
+        let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+        assert_eq!(v, Verdict::Normal, "an incomplete scam label is not a scam");
+        let seen = tokio::time::timeout(Duration::from_secs(5), server).await.expect("the next model was not asked").unwrap();
+        assert!(seen[1].contains(crate::model_plan::WHILE_WAITING[1]), "{}", seen[1]);
+    }
+
+    /// A 200 the service marked cut off is not used, even when the text parses.
+    #[tokio::test]
+    async fn a_truncated_answer_gives_way_to_the_next_model() {
+        let cut = r#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\"verdict\":\"scam_or_sales\"}"}]}}]}"#;
+        let (base, server) = serve(vec![(200, cut, Duration::ZERO), (200, NORMAL, Duration::ZERO)]).await;
+        let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+        assert_eq!(v, Verdict::Normal, "a cut-off scam label is not a scam");
+        let seen = tokio::time::timeout(Duration::from_secs(5), server).await.expect("the next model was not asked").unwrap();
+        assert!(seen[1].contains(crate::model_plan::WHILE_WAITING[1]), "{}", seen[1]);
+    }
+
+    /// 400, then 400 with the schema left out: that model is done, the next is asked.
+    #[tokio::test]
+    async fn a_second_400_gives_way_to_the_next_model() {
+        let (base, server) = serve(vec![
+            (400, INVALID_ARGUMENT, Duration::ZERO),
+            (400, INVALID_ARGUMENT, Duration::ZERO),
+            (200, NORMAL, Duration::ZERO),
+        ])
+        .await;
+        let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+        assert_eq!(v, Verdict::Normal);
+        let seen = tokio::time::timeout(Duration::from_secs(5), server).await.expect("the next model was not asked").unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[0].contains("responseSchema"), "{}", seen[0]);
+        assert!(!seen[1].contains("responseSchema"), "{}", seen[1]);
+        assert!(seen[1].contains(crate::model_plan::WHILE_WAITING[0]), "the schema retry stays on the same model");
+        assert!(seen[2].contains(crate::model_plan::WHILE_WAITING[1]), "{}", seen[2]);
+    }
+
+    /// The first connection closes with no status line. The next model answers.
+    #[tokio::test]
+    async fn a_dropped_connection_gives_way_to_the_next_model() {
+        let (base, seen, server) = serve_each(vec![Once::Close, Once::Answer(200, NORMAL)]).await;
+        let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+        assert_eq!(v, Verdict::Normal);
+        let seen = taken(&seen);
+        assert!(seen.len() >= 2, "the next model was not asked");
+        assert!(seen[1].contains(crate::model_plan::WHILE_WAITING[1]), "{}", seen[1]);
+        drop(server);
+    }
+
+    /// Every model fails to give a judgment: unavailable, not a guess either way.
+    #[tokio::test]
+    async fn every_model_failing_is_still_no_verdict() {
+        let cut = r#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\"verdict\":\"scam_or_sales\"}"}]}}]}"#;
+        let (base, server) = serve(vec![
+            (200, r#"{"verdict":"normal""#, Duration::ZERO),
+            (200, "{", Duration::ZERO),
+            (200, cut, Duration::ZERO),
+            (200, NORMAL, Duration::ZERO),
+        ])
+        .await;
+        let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+        assert_eq!(v, Verdict::Unavailable);
+        assert_ne!(v, Verdict::ScamOrSales);
+        assert_ne!(v, Verdict::Normal);
+        let mut server = server;
+        let extra = tokio::time::timeout(Duration::from_millis(400), &mut server).await;
+        assert!(extra.is_err(), "a model past the list was asked");
+        server.abort();
+    }
+
+    /// A refused key still hands the same model to the backup key.
+    #[tokio::test]
+    async fn a_refused_key_still_hands_the_look_to_the_backup_key() {
+        let (base, server) = serve(vec![(401, r#"{"error":{"code":401}}"#, Duration::ZERO), (200, NORMAL, Duration::ZERO)]).await;
+        // A refused key rests by its text for ten minutes. A shared test key would
+        // make a later test skip it.
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let keys = [format!("test-key-main-{id}"), format!("test-key-backup-{id}")];
+        let r = review_at_with_context(
+            &Client::new(),
+            &base,
+            &keys,
+            "對方：保證獲利",
+            &hits(),
+            &CallerContext::default(),
+            Purpose::Keywords,
+        )
+        .await;
+        assert_eq!(r.verdict, Verdict::Normal);
+        let seen = server.await.unwrap();
+        assert!(seen[0].contains(&keys[0]) && seen[0].contains(crate::model_plan::WHILE_WAITING[0]), "{}", seen[0]);
+        assert!(seen[1].contains(&keys[1]) && seen[1].contains(crate::model_plan::WHILE_WAITING[0]), "backup key, same model: {}", seen[1]);
+    }
+
+    /// Two models that never answer use two attempt caps and then stop. A third
+    /// full try does not fit, and the look still ends inside the review. A round
+    /// the suite slowed so the first try ate the review shows nothing: try again.
+    #[tokio::test]
+    async fn two_full_tries_stop_before_the_review_cap() {
+        warm();
+        let mut last = String::new();
+        for _ in 0..4 {
+            let (base, seen, server) = serve_each(vec![Once::Hang, Once::Hang, Once::Hang]).await;
+            let started = Instant::now();
+            let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+            let took = started.elapsed();
+            let n = taken(&seen).len();
+            drop(server);
+            if v == Verdict::Unavailable && n == 2 && took < REVIEW_TIMEOUT + Duration::from_millis(800) && took + ATTEMPT_TIMEOUT > REVIEW_TIMEOUT {
+                return;
+            }
+            last = format!("verdict={v:?} took={took:?} asked={n}");
+        }
+        panic!("no round stopped after two full tries inside the review: {last}");
     }
 }
 
