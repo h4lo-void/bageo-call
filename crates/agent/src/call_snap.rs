@@ -70,6 +70,43 @@ pub(crate) struct CallSnap {
     pub(crate) packs: Arc<crate::prompts::PackCache>,
     /// Which publish this is: 0 for the first one, one more for each after.
     pub(crate) generation: u64,
+    /// The opening a call uses, fixed when the settings that choose it are
+    /// saved. A call keeps the one it started with: a save during the call
+    /// is the next call's. `set` is false until settings have published one
+    /// (the first snapshot, and tests that never saved settings).
+    pub(crate) opening: Opening,
+}
+
+/// The first line a call was given, and the shop name shop mode uses, as they
+/// were when settings last changed them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Opening {
+    /// The owner's own first line, already cleaned. Empty: the built-in opening.
+    pub line: String,
+    /// Shop mode's switch, not [`crate::settings_store::RuntimeSettings::shop`].
+    pub shop: bool,
+    /// Shop name as it goes into a prompt, when shop mode is on.
+    pub shop_name: String,
+    /// Assistant, as the switch was.
+    pub assistant: bool,
+    /// The setting `language`, frozen with the line.
+    pub lang: crate::locale::Lang,
+    /// Settings have published this. False: the kick still reads
+    /// [`crate::locale::active`], so a test that never saved settings is unchanged.
+    pub set: bool,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Self {
+            line: String::new(),
+            shop: false,
+            shop_name: String::new(),
+            assistant: false,
+            lang: crate::locale::Lang::ZhTw,
+            set: false,
+        }
+    }
 }
 
 /// The scam data of a snapshot, built from the packs' scam tables and the
@@ -87,6 +124,7 @@ impl CallSnap {
             regions: crate::packs_store::builtin(),
             packs: Arc::default(),
             generation: 0,
+            opening: Opening::default(),
         };
         if !cfg!(test) {
             crate::update_pack::put(&mut s, crate::update_pack::load_at_start());
@@ -139,6 +177,25 @@ fn latest() -> Arc<CallSnap> {
 /// else the one a call starting now would take.
 pub(crate) fn current() -> Arc<CallSnap> {
     IN_CALL.try_with(Arc::clone).unwrap_or_else(|_| for_this_call())
+}
+
+/// The call's snapshot, only inside [scope] or [sync_scope]. Outside a call
+/// this is None, so a test that never entered a call still reads
+/// [`crate::locale::active`] and is not affected by a snapshot another test
+/// on the same thread published.
+pub(crate) fn in_call() -> Option<Arc<CallSnap>> {
+    IN_CALL.try_with(Arc::clone).ok()
+}
+
+/// Publishes `opening` when it is not the one published last. A save that
+/// does not change the opening does not publish.
+pub(crate) fn publish_opening(opening: Opening) -> bool {
+    let now = latest();
+    if now.opening.set && now.opening == opening {
+        return false;
+    }
+    publish(|s| s.opening = opening);
+    true
 }
 
 /// `fut` reads `snap` ([current]) to its end, whatever is published meanwhile.

@@ -1644,6 +1644,16 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
               </div></div>
             </div>
           </div>
+          <div class="bfld" id="openingField">
+            <div class="with-btn">
+              <label for="openingLine" data-i18n="f_opening"></label>
+              <button type="button" class="btn xs" id="btnOpeningHear" data-i18n="b_opening_hear"></button>
+            </div>
+            <input type="text" id="openingLine" dir="auto" autocomplete="off" />
+            <div class="help" id="openingAi" hidden data-i18n="f_opening_ai"></div>
+            <div class="pv"><span class="pv-status" id="pvOpeningStatus" aria-live="polite"></span></div>
+            <audio id="pvOpeningAudio" controls preload="none" hidden></audio>
+          </div>
         </div></div>
 
         <!-- AI errands -->
@@ -6314,6 +6324,117 @@ function origValue(el) {
 }
 let promptDraft = { assistant: "", persona: "" };
 let promptStyleShown = "assistant";
+let openingDraft = { opening_persona: "", opening_assistant: "", opening_shop_persona: "", opening_shop_assistant: "" };
+let openingShown = "opening_assistant";
+let openingComposing = false;
+const OPENING_KEYS = ["opening_persona", "opening_assistant", "opening_shop_persona", "opening_shop_assistant"];
+function openingDrop(ch) {
+  const c = ch.codePointAt(0);
+  if (c <= 31 || (c >= 127 && c <= 159)) return true;
+  return "\"「」『』“”«»‹›{}".includes(ch) || c === 0x200B || c === 0x200E || c === 0x200F || c === 0x2028 || c === 0x2029 || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c === 0xFEFF;
+}
+function openingWide(ch) {
+  const c = ch.codePointAt(0);
+  return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE10 && c <= 0xFE19) || (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x20000 && c <= 0x3FFFD) || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF);
+}
+// As typed: no trimming, or a space could not be typed between two words.
+function clipOpening(raw) {
+  const kept = Array.from(String(raw || "")).filter((ch) => !openingDrop(ch)).slice(0, 1920).join("");
+  const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+  const parts = seg ? Array.from(seg.segment(kept), (s) => s.segment) : Array.from(kept);
+  let out = "", units = 0, chars = 0;
+  for (const g of parts) {
+    const n = Array.from(g).length, w = openingWide(g) ? 2 : 1;
+    if (chars + n > 1920 || units + w > 120) break;
+    out += g; chars += n; units += w;
+  }
+  return out;
+}
+const cleanOpening = (raw) => clipOpening(raw).trim();
+function openingShopOn() { return !!(S && S.shop_mode); }
+function openingKey() {
+  const who = pickedStyle() === "persona" ? "persona" : "assistant";
+  return openingShopOn() ? "opening_shop_" + who : "opening_" + who;
+}
+function openingLegacy() {
+  const lang = ($("f-language") && $("f-language").value) || (S && S.language) || "";
+  return !!(S && S.gemini_persona_mode === false && lang === "zh-TW");
+}
+function openingCallLang() {
+  const lang = ($("f-language") && $("f-language").value) || (S && S.language) || "";
+  return lang === "__more__" ? (S && S.language) || "" : lang;
+}
+function openingPlaceholder() {
+  const lines = S && S.opening_shop_lines;
+  if (!openingShopOn() || !lines) return t("f_opening_ph");
+  const yue = S.home_speak === "yue" && String(openingCallLang()).startsWith("zh");
+  const who = pickedStyle() === "persona" ? "persona" : "assistant";
+  const pack = lines[(yue ? "yue_" : "") + who] || {};
+  const name = String(S.shop_name || "").trim();
+  const tpl = name && pack.named ? String(pack.named).split("{shop}").join(name) : (pack.plain || "");
+  return tpl || t("f_opening_ph");
+}
+function openingMentionsAi(lang, text) {
+  const words = S && S.opening_ai_words && S.opening_ai_words[lang];
+  if (!words || !words.length) return true;
+  const lower = String(text || "").toLowerCase();
+  return words.some((w) => {
+    const word = String(w);
+    if (!word) return false;
+    if (openingWide(word)) return String(text || "").includes(word);
+    const want = word.toLowerCase();
+    let rest = lower;
+    while (rest.includes(want)) {
+      const i = rest.indexOf(want);
+      const before = i === 0 ? "" : rest[i - 1];
+      const after = rest[i + want.length] || "";
+      const letter = (ch) => ch && /[A-Za-z\u00C0-\u024F]/.test(ch);
+      if (!letter(before) && !letter(after)) return true;
+      rest = rest.slice(i + want.length);
+    }
+    return false;
+  });
+}
+function syncOpeningDraft() {
+  const el = $("openingLine");
+  if (!el || !openingShown) return;
+  openingDraft[openingShown] = openingComposing ? el.value : cleanOpening(el.value);
+}
+function openingHearText() {
+  const typed = cleanOpening($("openingLine") ? $("openingLine").value : "");
+  if (typed) return typed;
+  const ph = openingPlaceholder();
+  return ph === t("f_opening_ph") ? "" : ph;
+}
+function showOpening() {
+  const el = $("openingLine"), box = $("openingField");
+  if (!el || !box) return;
+  if (openingLegacy()) { box.hidden = true; return; }
+  box.hidden = false;
+  const key = openingKey();
+  if (key !== openingShown) { syncOpeningDraft(); openingShown = key; }
+  if (document.activeElement !== el) el.value = openingDraft[key] || "";
+  el.placeholder = openingPlaceholder();
+  const warn = $("openingAi");
+  if (warn) warn.hidden = pickedStyle() === "persona" || openingMentionsAi(openingCallLang(), el.value);
+  const btn = $("btnOpeningHear");
+  if (btn && !btn.dataset.making) btn.disabled = !openingHearText();
+}
+function openingDirty() {
+  syncOpeningDraft();
+  return OPENING_KEYS.some((k) => (openingDraft[k] || "") !== String((S && S[k]) || ""));
+}
+function openingPatch() {
+  syncOpeningDraft();
+  const patch = {};
+  for (const k of OPENING_KEYS) if ((openingDraft[k] || "") !== String((S && S[k]) || "")) patch[k] = openingDraft[k] || "";
+  return patch;
+}
+function loadOpeningDraft() {
+  for (const k of OPENING_KEYS) openingDraft[k] = String((S && S[k]) || "");
+  openingShown = openingKey();
+  showOpening();
+}
 const pickedStyle = () => {
   const r = form.querySelector('input[name="answer_style"]:checked');
   return r && r.value === "persona" ? "persona" : "assistant";
@@ -6354,6 +6475,7 @@ function updateDirty() {
     const holder = el.closest(".bsw") || el.closest(".bfld");
     if (holder) holder.classList.toggle("dirty", d);
   }
+  if (openingDirty()) n++;
   $("saveBar").classList.toggle("show", n > 0 && view === "settings");
   $("saveBarText").textContent = t("save_bar", { n });
   $("navDirty").hidden = n === 0;
@@ -6396,6 +6518,7 @@ function populate() {
     persona: String(S.gemini_persona_prompt || ""),
   };
   promptStyleShown = pickedStyle();
+  loadOpeningDraft();
   $("f-gemini_persona_prompt").value = promptDraft[promptStyleShown];
   tsTouched = false;
   $("abSuggest").hidden = true;
@@ -6482,6 +6605,7 @@ async function saveSettings() {
       if (el.dataset.clear === "1") patch[k + "_clear"] = true; else patch[k] = el.value.trim();
     } else patch[k] = curValue(el);
   }
+  Object.assign(patch, openingPatch());
   if (!Object.keys(patch).length) { updateDirty(); return; }
   $("btnSave").disabled = true;
   try {
@@ -6794,7 +6918,7 @@ const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b
 // Settings with the owner's name or notes in them (empty unless the owner wrote them; Bageo checks a
 // few more and says so): such settings are personal data like keys and people.
 const BK_PERSONAL = ["owner_name", "owner_aliases", "owner_status_text", "about_work", "about_say", "about_avoid", "about_parcel",
-  "about_extra", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
+  "about_extra", "shop_name", "opening_persona", "opening_assistant", "opening_shop_persona", "opening_shop_assistant", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
   "name_corrections", "spam_blocklist"];
 const bkFilled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : false);
 function bkPlainRisky(items) {
@@ -8873,6 +8997,7 @@ function tsSync() {
   const style = pickedStyle();
   const savedCopy = !!(S && S.builtin_prompts && S.builtin_prompts[style]) && cur === String(S[`gemini_${style}_prompt`] || "").trim();
   syncShopScam(!!(S && S.shop_mode) && (!own || savedCopy));
+  showOpening();
   $("tsField").classList.remove("off");
   $("abExtraCount").textContent = String(textLen($("f-about_extra").value));
   tsRender(false);
@@ -8951,6 +9076,16 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
 const selText = (sel) => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value);
 // The language picked in the form (saved or not): the samples are in it.
 const pvLang = () => $("f-language").value || "";
+$("openingLine").addEventListener("compositionstart", () => { openingComposing = true; });
+$("openingLine").addEventListener("compositionend", () => { openingComposing = false; syncOpeningDraft(); $("openingLine").value = clipOpening($("openingLine").value); showOpening(); updateDirty(); });
+$("openingLine").addEventListener("input", () => { if (!openingComposing) { syncOpeningDraft(); const el = $("openingLine"); const next = clipOpening(el.value); if (el.value !== next) { const at = el.selectionStart; el.value = next; try { el.setSelectionRange(at, at); } catch (_) {} } } showOpening(); updateDirty(); });
+$("btnOpeningHear").addEventListener("click", () => {
+  const text = openingHearText();
+  if (!text) return;
+  const btn = $("btnOpeningHear");
+  btn.dataset.making = "1";
+  playPreview({ clip: "opening", voice: $("f-gemini_voice_name").value, lang: openingCallLang(), text, make: "true" }, $("pvOpeningStatus"), $("pvOpeningAudio"), t("f_opening"), [btn]).finally(() => { delete btn.dataset.making; showOpening(); });
+});
 $("btnPvVoice").addEventListener("click", () => {
   $("pvVoiceBox").hidden = false;
   playPreview({ voice: $("f-gemini_voice_name").value, ambience: "off", lang: pvLang() }, $("pvVoiceStatus"), $("pvVoiceAudio"), selText($("f-gemini_voice_name")), [$("btnPvVoice")]);
