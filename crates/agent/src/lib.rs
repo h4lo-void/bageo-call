@@ -10573,6 +10573,7 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
+                errand_store.note_ended_by(task_id, record.ended_by.as_deref());
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
                 if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
                     let kept = calls

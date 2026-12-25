@@ -4500,7 +4500,7 @@ fn word_chars(s: &str) -> Vec<char> {
 
 /// `needle` stands in `hay` as words of their own ("Lin" is not in "online"),
 /// in any case; in a writing without spaces, anywhere.
-fn has_words(hay: &str, needle: &str) -> bool {
+pub(crate) fn has_words(hay: &str, needle: &str) -> bool {
     let (h, n) = (word_chars(hay), word_chars(needle));
     if n.is_empty() || h.len() < n.len() {
         return false;
