@@ -2324,7 +2324,7 @@ impl RuntimeSettings {
 
     /// The opening frozen into the next call's snapshot: the line the switches
     /// pick, and the shop name shop mode uses. Empty line: the built-in opening.
-    pub fn opening_snap(&self) -> crate::call_snap::Opening {
+    pub(crate) fn opening_snap(&self) -> crate::call_snap::Opening {
         let assistant = self.is_assistant_style();
         let shop = self.shop_mode;
         let shop_name = if shop { crate::prompts::shop_label(&self.shop_name) } else { String::new() };
