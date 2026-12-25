@@ -53,7 +53,8 @@ pub const CANCEL_MAX_MINUTES: u32 = 30 * 24 * 60;
 const WRITE: Mutex<()> = Mutex::new(());
 
 pub(crate) fn with_write<T>(f: impl FnOnce() -> T) -> T {
-    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let binding = &WRITE;
+    let _write = binding.lock().unwrap_or_else(|e| e.into_inner());
     f()
 }
 
