@@ -345,7 +345,7 @@ class CallSafetyTest {
     }
 
     @Test
-    fun an_emergency_callback_always_rings_and_an_ordinary_ring_follows_the_phone() {
+    fun an_emergency_callback_always_rings_and_an_ordinary_handoff_rings_without_a_saved_record() {
         for (ringer in Ringer.values()) {
             for (dnd in listOf(true, false)) {
                 val e = RingHandoffRules.alertFor(RingHandoffRules.Kind.EMERGENCY, ringer, dnd, vibrateWhenRinging = false, aiQuiet = false)
@@ -354,10 +354,155 @@ class CallSafetyTest {
                 assertTrue(e.passSilence)
             }
         }
+        // Was: an ordinary ring in the quiet AI mode followed the phone's current silence
+        // and did not sound. A handed-back ordinary call now rings when no owner record
+        // was saved (the silence on the phone is Bageo's).
         val ordinary = RingHandoffRules.alertFor(RingHandoffRules.Kind.ORDINARY, Ringer.NORMAL, false, vibrateWhenRinging = true, aiQuiet = true)
-        assertFalse(ordinary.sound)
-        assertFalse(ordinary.passSilence)
+        assertTrue(ordinary.sound)
+        assertTrue(ordinary.vibrate)
+        assertTrue(ordinary.passSilence)
     }
+
+    @Test
+    fun turning_silence_off_during_a_call_still_lets_an_important_caller_ring() {
+        // The setting already says daily sound, but the release has not run: a call is up,
+        // or a switch has not finished. Bageo's Do Not Disturb is still on. An important
+        // caller must not be treated as blocked by the owner's own silence.
+        assertTrue(aiQuietForAlert(aiEnabled = true, dailySound = true, silenceReleasePending = true))
+        val alert = RingHandoffRules.alertFor(
+            RingHandoffRules.Kind.IMPORTANT,
+            Ringer.SILENT,
+            dndAllowsCall = false,
+            vibrateWhenRinging = true,
+            aiQuiet = true,
+        )
+        assertTrue(alert.sound)
+        assertTrue(alert.vibrate)
+        assertTrue(alert.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_call_handed_back_in_the_quiet_ai_mode_rings() {
+        // No owner record: the silent ringer and Do Not Disturb are Bageo's. The call
+        // the AI did not take must ring and vibrate.
+        val ordinary = RingHandoffRules.alertFor(
+            RingHandoffRules.Kind.ORDINARY,
+            Ringer.SILENT,
+            dndAllowsCall = false,
+            vibrateWhenRinging = true,
+            aiQuiet = true,
+        )
+        assertTrue(ordinary.sound)
+        assertTrue(ordinary.vibrate)
+        assertTrue(ordinary.passSilence)
+    }
+
+    @Test
+    fun turning_silence_off_during_a_switch_queues_a_release_and_still_rings() {
+        assertTrue(silenceReleaseNeeded(aiEnabled = true, dailySoundNow = true, couldNotApply = true))
+        assertFalse(silenceReleaseNeeded(aiEnabled = true, dailySoundNow = true, couldNotApply = false))
+        assertTrue(
+            resyncAfterSwitch(
+                aiEnabled = true,
+                dailySoundNow = true,
+                appliedNoDnd = false,
+                releasePending = true,
+            ),
+        )
+        // The switch that just ran already skipped Do Not Disturb: do not run it again.
+        assertFalse(
+            resyncAfterSwitch(
+                aiEnabled = true,
+                dailySoundNow = true,
+                appliedNoDnd = true,
+                releasePending = true,
+            ),
+        )
+        assertTrue(aiQuietForAlert(aiEnabled = true, dailySound = true, silenceReleasePending = true))
+    }
+
+    @Test
+    fun an_important_caller_rings_after_silence_is_turned_off_until_the_release_finishes() {
+        val during = RingHandoffRules.alertFor(
+            RingHandoffRules.Kind.IMPORTANT,
+            Ringer.SILENT,
+            dndAllowsCall = false,
+            vibrateWhenRinging = true,
+            aiQuiet = aiQuietForAlert(aiEnabled = true, dailySound = true, silenceReleasePending = true),
+        )
+        assertTrue(during.sound)
+        assertTrue(during.passSilence)
+        // Once the release has finished, the owner's own silence is followed.
+        val after = RingHandoffRules.alertFor(
+            RingHandoffRules.Kind.IMPORTANT,
+            Ringer.SILENT,
+            dndAllowsCall = false,
+            vibrateWhenRinging = true,
+            aiQuiet = aiQuietForAlert(aiEnabled = true, dailySound = true, silenceReleasePending = false),
+        )
+        assertFalse(after.sound)
+        assertFalse(after.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_handoff_rings_when_the_owner_had_sound() {
+        val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.NORMAL, dndAllowsCall = true))
+        assertTrue(a.sound)
+        assertTrue(a.vibrate)
+        assertTrue(a.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_handoff_only_vibrates_when_the_owner_had_vibrate() {
+        val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.VIBRATE, dndAllowsCall = true))
+        assertFalse(a.sound)
+        assertTrue(a.vibrate)
+        assertTrue(a.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_handoff_stays_quiet_when_the_owner_had_silent() {
+        val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.SILENT, dndAllowsCall = true))
+        assertFalse(a.sound)
+        assertFalse(a.vibrate)
+        assertFalse(a.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_handoff_stays_quiet_when_the_owner_had_do_not_disturb() {
+        val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.NORMAL, dndAllowsCall = false))
+        assertFalse(a.sound)
+        assertFalse(a.vibrate)
+        assertFalse(a.passSilence)
+    }
+
+    @Test
+    fun an_ordinary_ring_through_silence_is_put_back_when_it_stops() {
+        val a = handedOrdinary(RingHandoffRules.OwnerBefore(Ringer.NORMAL, dndAllowsCall = true))
+        assertTrue(a.passSilence)
+        // Raised 0 -> 5 for the ring, then stopped: back to 0.
+        assertEquals(0, RingHandoffRules.ringVolumeToRestore(before = 0, raisedTo = 5, current = 5, sameModeAsRaise = true))
+    }
+
+    @Test
+    fun the_owners_quiet_settings_are_saved_only_when_entering_ai_from_a_normal_phone() {
+        assertTrue(shouldSaveOwnerQuiet(hasRecord = false, bageoMuting = false, enteringFromNormal = true))
+        assertFalse(shouldSaveOwnerQuiet(hasRecord = true, bageoMuting = false, enteringFromNormal = true))
+        assertFalse(shouldSaveOwnerQuiet(hasRecord = false, bageoMuting = true, enteringFromNormal = true))
+        assertFalse(shouldSaveOwnerQuiet(hasRecord = false, bageoMuting = false, enteringFromNormal = false))
+        assertTrue(ownerDndAllows(filter = 1, all = 1, unknown = 0))
+        assertFalse(ownerDndAllows(filter = 3, all = 1, unknown = 0))
+    }
+
+    private fun handedOrdinary(before: RingHandoffRules.OwnerBefore?) =
+        RingHandoffRules.alertFor(
+            RingHandoffRules.Kind.ORDINARY,
+            Ringer.SILENT,
+            dndAllowsCall = false,
+            vibrateWhenRinging = true,
+            aiQuiet = true,
+            ownerBefore = before,
+        )
 
     @Test
     fun a_ring_volume_left_raised_by_a_stopped_app_goes_back_at_the_next_start() {
