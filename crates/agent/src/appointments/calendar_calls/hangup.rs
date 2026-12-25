@@ -1994,7 +1994,7 @@ async fn an_offline_phone_does_not_give_up_until_it_is_too_close() {
     let o = brief.w.owner(&rt, &calls);
     o.finish_left(&Client::new(), at_hour(12)).await;
     let a = brief.prior().await.1;
-    assert!(!a.cancel_asked && a.left_to_do.what == "cancel" && brief.w.events() == vec![at.clone()], "{a:?}");
+    assert!(a.left_to_do.what == "cancel" && a.cancel_why.is_empty() && brief.w.events() == vec![at.clone()], "a few minutes is not given up: {a:?}");
 
     // Night, and it starts after morning: wait, and do not ring.
     let night = Call::again(&at, Lang::ZhTw).await;
@@ -2011,7 +2011,7 @@ async fn an_offline_phone_does_not_give_up_until_it_is_too_close() {
     let before = crate::appointments::NOTICED.lock().unwrap().len();
     o.finish_left(&Client::new(), at_hour(7)).await;
     let a = night.prior().await.1;
-    assert!(!a.cancel_asked && a.left_to_do.what == "cancel", "night waits: {a:?}");
+    assert!(a.left_to_do.what == "cancel" && a.cancel_why.is_empty(), "night waits: {a:?}");
     assert_eq!(crate::appointments::NOTICED.lock().unwrap().len(), before);
 
     // Starts before morning: hand it over, without a notice.

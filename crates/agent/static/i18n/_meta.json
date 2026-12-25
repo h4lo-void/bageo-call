@@ -9894,12 +9894,12 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bo_keep": {
+  "bo_stays": {
     "where": "Bookings tab of the phone app. Button when the caller wants to cancel a booking that stands. English: Keep",
     "who": "the owner",
     "placeholders": []
   },
-  "bo_keep_q": {
+  "bo_stays_q": {
     "where": "Bookings tab of the phone app. Confirm keeping a booking the caller wanted cancelled. English: Keep this booking?",
     "who": "the owner",
     "placeholders": []

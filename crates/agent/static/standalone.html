@@ -6510,7 +6510,7 @@ function boRow(b, group) {
     const named = (key) => t(key) + ", " + boIso(boShort(b.start));
     row.append(h("div", { class: "bo-decide" },
       can.keep ? boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger", named("bo_cancel")) : null,
-      can.keep ? boButton(b, "keep", t("bo_keep"), () => boAsk(b, "keep"), "primary", named("bo_keep")) : null,
+      can.keep ? boButton(b, "keep", t("bo_stays"), () => boAsk(b, "keep"), "primary", named("bo_stays")) : null,
       !can.keep && can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary", named("ap_confirm")) : null,
       !can.keep && can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline"), "", named("ap_decline")) : null));
   }
@@ -6646,7 +6646,7 @@ function boAsk(b, action) {
   if (typeof d.showModal !== "function" || boBusy.has(b.id)) return;
   applyI18n(d);
   boSheet = { b, action, sending: false };
-  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell", keep: "bo_keep_q" }[action];
+  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell", keep: "bo_stays_q" }[action];
   $("boDlgTitle").textContent = t(title);
   const body = action === "cancel" && b.in_calendar && boData.calendar !== "off" ? t("bo_cancel_cal") : "";
   $("boDlgBody").textContent = body;
@@ -6655,7 +6655,7 @@ function boAsk(b, action) {
   $("boDlgStart").value = String(b.start || "").slice(0, 16);
   boFillWays($("boDlgWay"), b, boReplyPick(b));
   $("boDlgErr").hidden = true;
-  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell", keep: "bo_keep" }[action]);
+  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell", keep: "bo_stays" }[action]);
   $("boDlgOk").className = "btn " + (action === "cancel" ? "danger" : "primary");
   $("boDlgOk").disabled = false;
   d.showModal();
