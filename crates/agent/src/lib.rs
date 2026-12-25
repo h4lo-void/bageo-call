@@ -3858,6 +3858,11 @@ async fn handle_control_idle_ws(
                         // An appointment's call-back: its call on this phone, or its end.
                         appointment_callbacks(&state, &serial, Some(&parsed)).await;
                     }
+                    // The standalone app posted a question notice. An old app never
+                    // sends this; a mismatched or repeated id is ignored.
+                    "local_notice_shown" => {
+                        errands::note_phone_notice(&state.errands, &parsed);
+                    }
                     // Answer to `send_sms` (appointments: a text to the caller).
                     "send_sms_result" => {
                         state.control.handle_sms_result(&parsed).await;

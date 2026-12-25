@@ -91,6 +91,8 @@ class StandaloneUi(private val activity: Activity) {
     private var pendingOpenTab: String? = null
     /** What that notice is about, on that tab (`open_item`). */
     private var pendingOpenItem: String = ""
+    /** The question a tapped errand notice is about (`open_question`). */
+    private var pendingOpenQuestion: String = ""
     private var pendingAutoAiAfterPerms = false
     private var pendingStarredToWhitelist = true
     private var embeddedSettingsSynced = false
@@ -1017,8 +1019,12 @@ class StandaloneUi(private val activity: Activity) {
     private fun openPendingTab() {
         val tab = pendingOpenTab ?: return
         if (!consoleLoaded || !pageReady || !::webView.isInitialized || activity.isDestroyed) return
+        val item = pendingOpenItem
+        val question = pendingOpenQuestion
         pendingOpenTab = null
-        com.pixelcallai.streamer.live.LocalNotices.openScript(tab, pendingOpenItem)?.let { webView.evaluateJavascript(it, null) }
+        pendingOpenItem = ""
+        pendingOpenQuestion = ""
+        com.pixelcallai.streamer.live.LocalNotices.openScript(tab, item, question)?.let { webView.evaluateJavascript(it, null) }
     }
 
     private fun pushContactsSyncResult(res: PhoneContactsSync.SyncResult) {
@@ -1985,8 +1991,10 @@ class StandaloneUi(private val activity: Activity) {
         val openCall = intent?.getStringExtra("open_call_id")?.trim()?.takeIf { it.isNotBlank() }
         val openTab = intent?.getStringExtra("open_tab")?.trim()?.takeIf { it.isNotBlank() && it.length <= 32 }
         val openItem = intent?.getStringExtra("open_item").orEmpty()
+        val openQuestion = intent?.getStringExtra("open_question").orEmpty()
         intent?.removeExtra("open_tab")
         intent?.removeExtra("open_item")
+        intent?.removeExtra("open_question")
         openCall?.let { callId ->
             pendingOpenCallId = callId
             checkEmbeddedReady()
@@ -1995,6 +2003,7 @@ class StandaloneUi(private val activity: Activity) {
         if (openCall == null && openTab != null) {
             pendingOpenTab = openTab
             pendingOpenItem = openItem
+            pendingOpenQuestion = openQuestion
             openPendingTab()
         }
         if (launchServiceAction(intent?.action) != null && hasRequiredPerms()) CallAudioService.ensureArmed(activity)

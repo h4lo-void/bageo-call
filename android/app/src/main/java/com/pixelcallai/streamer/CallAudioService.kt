@@ -2470,7 +2470,14 @@ class CallAudioService : Service() {
                 // The request may have found a permission or the calendar gone.
                 refreshCalendarSoon()
             }
-            "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
+            "local_notice" -> if (BuildConfig.STANDALONE && LocalNotices.show(this, obj)) {
+                // Posted just now, not a replay: tell the agent this question reached the phone.
+                LocalNotices.shownFields(obj.optString("notice_id"))?.let { fields ->
+                    val msg = org.json.JSONObject()
+                    fields.forEach { (key, value) -> msg.put(key, value) }
+                    sendControlOrQueue(msg)
+                }
+            }
             "call_verdict" -> {
                 val id = obj.optString("call_id")
                 val tag = obj.optString("tag").ifEmpty {

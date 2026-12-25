@@ -33,11 +33,17 @@ object LocalNotices {
 
     /**
      * Where a tap on the notice goes: the app tab, or (when no tab) the call's page. One of them at
-     * most. [item]: the booking the notice is about, shown on the bookings tab.
+     * most. [item]: the booking, or the errand a question notice is about. [questionId]: that question.
      */
-    data class OpenTarget(val tab: String, val callId: String, val item: String = "")
+    data class OpenTarget(val tab: String, val callId: String, val item: String = "", val questionId: String = "")
 
-    fun openTarget(event: NotifyEvent, openTab: String, callId: String, taskId: String = ""): OpenTarget {
+    fun openTarget(
+        event: NotifyEvent,
+        openTab: String,
+        callId: String,
+        taskId: String = "",
+        questionId: String = "",
+    ): OpenTarget {
         val tab = openTab.trim().ifBlank {
             when {
                 event == NotifyEvent.ERRAND_RESULT || event == NotifyEvent.AI_QUESTION -> "errands"
@@ -45,28 +51,84 @@ object LocalNotices {
                 else -> ""
             }
         }
-        val item = taskId.trim().takeIf { tab == "bookings" && ITEM.matches(it) }.orEmpty()
-        return if (tab.isNotBlank()) OpenTarget(tab, "", item) else OpenTarget("", callId.trim())
+        val rawItem = taskId.trim()
+        val qid = questionId.trim().takeIf {
+            event == NotifyEvent.AI_QUESTION && ITEM.matches(rawItem) && ITEM.matches(it)
+        }.orEmpty()
+        val item = rawItem.takeIf {
+            ITEM.matches(it) && (tab == "bookings" || (tab == "errands" && qid.isNotEmpty()))
+        }.orEmpty()
+        return if (tab.isNotBlank()) OpenTarget(tab, "", item, qid) else OpenTarget("", callId.trim())
     }
 
     private val ITEM = Regex("[A-Za-z0-9_-]{1,64}")
     private val TAB = Regex("[a-z]{1,32}")
 
     /** What the page runs to go to [tab] and [item] there; null: nothing it could be. The address does when the page has no function for it. */
-    fun openScript(tab: String, item: String): String? {
+    fun openScript(tab: String, item: String, questionId: String = ""): String? {
         if (!TAB.matches(tab)) return null
         val at = if (ITEM.matches(item)) item else ""
-        val hash = if (at.isEmpty()) tab else "$tab/$at"
-        return "if(window.__openMobileTab)window.__openMobileTab('$tab','$at');else location.hash='$hash';"
+        val q = if (tab == "errands" && ITEM.matches(questionId)) questionId else ""
+        val hash = when {
+            at.isNotEmpty() && q.isNotEmpty() -> "$tab/$at/$q"
+            at.isNotEmpty() -> "$tab/$at"
+            else -> tab
+        }
+        val call = if (q.isNotEmpty()) "window.__openMobileTab('$tab','$at','$q')" else "window.__openMobileTab('$tab','$at')"
+        return "if(window.__openMobileTab)$call;else location.hash='$hash';"
+    }
+
+    /** Stable tag so a later question of the same errand replaces the earlier notice. */
+    fun questionTag(taskId: String): String? {
+        val id = taskId.trim()
+        if (!ITEM.matches(id)) return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+        return "ai-question-" + digest.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Tag and id of an errand question notice. The same pair replaces the previous question. */
+    fun questionSlot(taskId: String): Pair<String, Int>? {
+        val tag = questionTag(taskId) ?: return null
+        return tag to baseId(NotifyEvent.AI_QUESTION)
+    }
+
+    /** Posted, and not a replay of an old notice. */
+    fun reportsShown(posted: Boolean, replay: Boolean): Boolean = posted && !replay
+
+    /**
+     * Report only after a real post. Permission or channel off ([deliverable] false), a blank
+     * body, and a replay are not reported.
+     */
+    fun shouldReport(deliverable: Boolean, hasBody: Boolean, replay: Boolean): Boolean =
+        reportsShown(deliverable && hasBody, replay)
+
+    private val NOTICE = Regex("[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}")
+
+    /** Fields of `local_notice_shown`, or null when the id could not name one question. */
+    fun shownFields(noticeId: String): Map<String, String>? {
+        val id = noticeId.trim()
+        if (!NOTICE.matches(id)) return null
+        return mapOf("type" to "local_notice_shown", "notice_id" to id)
+    }
+
+    /** Extras a tap carries. The page reads `open_tab`, `open_item` and `open_question`. */
+    fun openExtras(target: OpenTarget): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        if (target.callId.isNotBlank()) out["open_call_id"] = target.callId
+        if (target.tab.isNotBlank()) out["open_tab"] = target.tab
+        if (target.item.isNotBlank()) out["open_item"] = target.item
+        if (target.questionId.isNotBlank()) out["open_question"] = target.questionId
+        return out
     }
 
     const val PREVIEW_MS = 10_000L
     const val PREVIEW_CARD_MS = 8_000L
 
-    fun show(ctx: Context, notice: JSONObject, replay: Boolean = false) {
-        if (!BuildConfig.STANDALONE) return
+    /** True only when a new notice was posted and should be reported. A replay is posted, not reported. */
+    fun show(ctx: Context, notice: JSONObject, replay: Boolean = false): Boolean {
+        if (!BuildConfig.STANDALONE) return false
         val event = NotifyRules.eventForKind(notice.optString("kind"), notice.optBoolean("scam", false))
-        post(ctx, event, notice, if (replay) Mode.REPLAY else Mode.NORMAL)
+        return post(ctx, event, notice, if (replay) Mode.REPLAY else Mode.NORMAL)
     }
 
     /**
@@ -91,16 +153,21 @@ object LocalNotices {
             NotifyPolicy.applyPending(ctx)
         } catch (_: Exception) {
         }
-        if (!NotifyPolicy.isDeliverable(ctx, event)) return false
+        val deliverable = NotifyPolicy.isDeliverable(ctx, event)
         val body = notice.optString("body").trim()
-        if (body.isBlank()) return false
+        // Permission or channel off, or nothing to show: not posted, so not reported.
+        if (!shouldReport(deliverable, body.isNotBlank(), replay = false)) return false
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
         val chId = NotifyPolicy.channel(ctx, event)
         val callId = notice.optString("call_id").trim()
         val callerId = notice.optString("caller_id").trim()
+        val taskId = notice.optString("task_id").trim()
         val title = notice.optString("title").ifBlank { callerId.ifBlank { "AI" } }
         val preview = mode == Mode.PREVIEW
-        val tag = if (mode != Mode.NORMAL) "preview-" + NotifyDefaults.eventKey(event) else summaryTag(event, callId)
+        val tag = when (mode) {
+            Mode.NORMAL -> summaryTag(event, callId) ?: if (event == NotifyEvent.AI_QUESTION) questionTag(taskId) else null
+            else -> "preview-" + NotifyDefaults.eventKey(event)
+        }
         val notifId = baseId(event) + if (tag == null) counter.getAndIncrement() % SLOTS else 0
         // A second "try it" alerts again: the one before goes first.
         if (preview) runCatching { nm.cancel(tag, notifId) }
@@ -109,12 +176,10 @@ object LocalNotices {
         }.getOrDefault(false)
         val alreadyAlerted = mode == Mode.NORMAL && alertedTags.markAndWasSeen(tag)
         val quietUpdate = replacing || alreadyAlerted
-        val target = openTarget(event, notice.optString("open_tab"), callId, notice.optString("task_id"))
+        val target = openTarget(event, notice.optString("open_tab"), callId, taskId, notice.optString("question_id"))
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             identifier = tag
-            if (target.callId.isNotBlank()) putExtra("open_call_id", target.callId)
-            if (target.tab.isNotBlank()) putExtra("open_tab", target.tab)
-            if (target.item.isNotBlank()) putExtra("open_item", target.item)
+            openExtras(target).forEach { (key, value) -> putExtra(key, value) }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val openPi = PendingIntent.getActivity(
@@ -182,7 +247,8 @@ object LocalNotices {
         }
         nm.notify(tag, notifId, builder.build())
         NotifyPolicy.alertLocal(ctx, delivery.appSound, delivery.appVibrate)
-        return true
+        // A replay of an old notice is shown again, and is not a new delivery.
+        return reportsShown(posted = true, replay = mode == Mode.REPLAY)
     }
 
     /** Summary keeps the id range it always had (1000..1199); the other kinds get their own so they never replace each other. */
