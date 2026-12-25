@@ -132,8 +132,9 @@ When an AI errand is unsure and needs you to decide, it asks you first, then goe
 - Within 40 seconds, tap a button or reply to that message.
 - The console can answer too. The first answer counts.
 - It counts only if you are looking at the live view of that errand (the *Errands* page). The console being open on another page does not count.
-- If no chat with commands on can be reached, and you are not looking at that errand, the AI does not wait it out. It notes what is still undecided and wraps up.
-- The question goes only to chats with commands on, and to the console. It does not go out through an ordinary notification channel.
+- On the phone app, a question notice the phone actually shows also counts. You then have 40 seconds, and tapping the notice opens that question. If notifications are off, it does not count. The computer-linked app has no such notice.
+- If no chat with commands on can be reached, you are not looking at that errand, and the phone did not show the notice, the AI does not wait it out. It notes what is still undecided and wraps up.
+- The question goes to chats with commands on, to the console, and, on the phone app, to the phone's own notice. It does not go out through an ordinary notification channel.
 
 The result of an AI errand is still sent as an ordinary notification.
 

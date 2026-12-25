@@ -253,7 +253,7 @@ The AI agrees to nothing on its own. `brief.allowed_actions` and `brief.authorit
 
 Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`, `time_passed`.
 
-During the call the AI can ask you (`ask_owner`). The question shows in the console only while you have that errand's live view open (a read in the last 6 seconds). A chat that takes commands also receives it. It waits only if one of those two was reached, at most 40 seconds, and at most 5 times on one call. If neither was reached, it counts as not asked, and the AI must not pick an answer itself. A call lasts at most 10 minutes, and starts wrapping up at 9 minutes 30 seconds. 70 seconds with nobody speaking counts as no answer. A voice menu can wait up to another 90 seconds.
+During the call the AI can ask you (`ask_owner`). The question shows in the console only while you have that errand's live view open (a read in the last 6 seconds). A chat that takes commands also receives it. On the phone app, a question notice the phone actually shows also counts, and tapping it opens that question. It waits only if one of those was reached, at most 40 seconds from then, and at most 5 times on one call. If none was reached, it counts as not asked, and the AI must not pick an answer itself. A call lasts at most 10 minutes, and starts wrapping up at 9 minutes 30 seconds. 70 seconds with nobody speaking counts as no answer. A voice menu can wait up to another 90 seconds.
 
 ### Testing errands from a script
 

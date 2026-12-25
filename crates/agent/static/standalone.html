@@ -3790,7 +3790,11 @@ function showTab(name, sub) {
   }
 
   if (view === "contacts") loadContacts();
-  if (view === "errands") { loadErrands(); erRenderSimField(); }
+  if (view === "errands") {
+    erSeek = sub || "";
+    loadErrands();
+    erRenderSimField();
+  }
   if (view === "bookings") { if (sub) boSeek = sub; boRender(); loadAppts(); }
   boWatch();
   renderHeader();
@@ -3810,7 +3814,10 @@ function route() {
   }
   if (detail.id) closeDetail();
   boFrom = "";
-  const [name, sub] = raw.split("/");
+  const parts = raw.split("/");
+  const name = parts[0];
+  // An errand notice is errands/<id>/<question>. Other tabs keep a single part.
+  const sub = name === "errands" ? parts.slice(1).join("/") : (parts[1] || "");
   if (name === "system") { showTab("settings", "adv"); return; }
   showTab(TABS.includes(name) ? name : "calls", sub || "");
 }
@@ -7043,6 +7050,8 @@ let erIdTouched = false;
 let erPre = null;
 let erFormLang = "";
 let erTicks = 0;
+let erSeek = "";
+const erAnswered = new Set();
 
 const erOpen = (e) => ER_OPEN.includes(e.status);
 const erPath = (id, tail) => "/" + encodeURIComponent(id) + (tail || "");
@@ -7084,6 +7093,7 @@ async function loadErrands() {
     er.error = e.message;
   }
   renderErrands();
+  if (erSeek && er.state === "ok") erOpenSought();
 }
 
 // The phone's call link is up (always in AI answering; in normal-phone mode while the app is
@@ -7794,9 +7804,43 @@ async function erSay(id, text, qid, btn) {
   } catch (e) { if (e.status !== 401) toast(erErrText(e), true); return false; }
   finally { if (btn) btn.disabled = false; }
 }
+function erQuestionOver(q) {
+  const end = new Date((q && q.expires_at) || "").getTime();
+  return !isNaN(end) && end <= Date.now();
+}
+async function erOpenSought() {
+  if (!erSeek) return;
+  const slash = erSeek.indexOf("/");
+  const id = slash < 0 ? erSeek : erSeek.slice(0, slash);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { erSeek = ""; return; }
+  const card = erCards.get(id);
+  if (!card) return;
+  const seek = erSeek;
+  erLiveState(id);
+  await erPoll(id);
+  if (erSeek !== seek) return;
+  const q = card.el.querySelector(".er-q");
+  const target = q && !q.hidden ? q : card.el;
+  erSeek = "";
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ block: "center" });
+    const focus = q && q.querySelector("input,button");
+    if (focus) focus.focus({ preventScroll: true });
+  });
+}
 async function erAnswer(id, qid, text, btn) {
-  if (!(await erSay(id, text, qid, btn))) return;
+  const key = id + "\n" + qid;
+  if (erAnswered.has(key)) return;
   const st = erLive.get(id);
+  const q = st && st.question;
+  if (q && q.id === qid && erQuestionOver(q)) {
+    erAnswered.add(key);
+    toast(t("er_q_over"), true);
+    if (st.els) erTickQ(st);
+    return;
+  }
+  erAnswered.add(key);
+  if (!(await erSay(id, text, qid, btn))) { erAnswered.delete(key); return; }
   if (st) { st.answered = qid; if (st.els) erRenderQ(id, st); }
 }
 async function erPoll(id) {
@@ -13434,6 +13478,13 @@ window.__bageoHandleBack = function () {
     const name = TABS.includes(tab) ? tab : "calls";
     document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch (_) {} });
     backTo = "";
+    // A question notice passes the question as a third argument. Bookings stay on the line below.
+    const q = arguments[2];
+    if (name === "errands" && typeof item === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(item)) {
+      const qok = typeof q === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(q);
+      setHash(qok ? name + "/" + item + "/" + q : name + "/" + item);
+      return;
+    }
     setHash(name === "bookings" && item ? name + "/" + item : name);
   };
 

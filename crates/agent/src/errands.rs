@@ -27,6 +27,7 @@ pub(crate) mod universal;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1998,6 +1999,10 @@ struct Pending {
     /// Fired by the first poll of the page that returns this question: the
     /// proof an open page gives that it reached the owner ([`ErrandStore::live_view`]).
     seen: Option<oneshot::Sender<()>>,
+    /// Fired by the phone's first `local_notice_shown` for this question. A
+    /// second report, a mismatched id, or one after the question is gone finds
+    /// nothing here and is ignored.
+    shown: Option<oneshot::Sender<()>>,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2321,6 +2326,10 @@ pub struct ErrandStore {
     question_notifier: Mutex<Option<QuestionNotifier>>,
     /// Wakes the timer of scheduled errands and next tries ([ErrandStore::next_due]).
     wake: tokio::sync::Notify,
+    /// Tests arm the phone-report wait. Production standalone arms it by
+    /// [`crate::config::is_embedded`]. Off: no extra wait (an old app, the
+    /// computer-linked app, and the existing "nowhere to send" test).
+    local_notice_wait: AtomicBool,
 }
 
 
@@ -2366,6 +2375,7 @@ impl ErrandStore {
             question_hook: Mutex::new(None),
             question_notifier: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
+            local_notice_wait: AtomicBool::new(false),
         });
         if stopped + resumed > 0 && store.writable {
             if stopped > 0 {
@@ -2446,6 +2456,40 @@ impl ErrandStore {
 
     fn question_notifier(&self) -> Option<QuestionNotifier> {
         self.question_notifier.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The standalone phone can report that it posted the question. The
+    /// computer-linked app has no such report, and tests leave this off unless
+    /// they arm it, so an old app and the existing tests wait nothing extra.
+    fn waits_for_local_notice(&self) -> bool {
+        crate::config::is_embedded() || self.local_notice_wait.load(Ordering::Relaxed)
+    }
+
+    /// Tests: the next questions wait up to [`ASK_NOTIFY_WAIT`] for a phone report.
+    #[cfg(test)]
+    pub fn arm_local_notice_wait(&self) {
+        self.local_notice_wait.store(true, Ordering::Relaxed);
+    }
+
+    /// The phone posted this question's notice. False when the id does not
+    /// match the question still waiting, it was already reported, or it is gone.
+    pub fn note_local_notice_shown(&self, errand_id: &str, question_id: &str) -> bool {
+        let errand_id = errand_id.trim();
+        let question_id = question_id.trim();
+        if errand_id.is_empty() || question_id.is_empty() {
+            return false;
+        }
+        let mut all = self.live();
+        let Some(p) = all.get_mut(errand_id).and_then(|l| l.pending.as_mut()) else {
+            return false;
+        };
+        if p.id != question_id {
+            return false;
+        }
+        let Some(tx) = p.shown.take() else {
+            return false;
+        };
+        tx.send(()).is_ok()
     }
 
     pub fn get(&self, id: &str) -> Option<Errand> {
@@ -3128,7 +3172,7 @@ impl CallHooks {
         let chat_text = for_chat(&self.store, &self.errand_id, &question);
         let chat_options: Vec<String> = options.iter().map(|o| for_chat(&self.store, &self.errand_id, o)).collect();
         let hook = self.store.question_hook();
-        let (owner_question, rx, notification, polled) = {
+        let (owner_question, rx, notification, polled, phone_rx) = {
             let mut all = self.store.live();
             let Some(l) = all.get_mut(&self.errand_id).filter(|l| !l.cancel
                 && l.say.as_ref().is_some_and(|tx| self.line.upgrade().is_some_and(|s| tx.same_channel(&s))))
@@ -3159,11 +3203,21 @@ impl CallHooks {
             // reads it (a phone left on that page): the question reaches the
             // owner once a poll of that page returns it, or the owner's
             // notifications take it, whichever comes first; the AI says it
-            // is asking only then.
+            // is asking only then. The phone's own notice is a third proof,
+            // on its own channel, not this one.
             let reached = pushed;
             let watching = !pushed && l.watching();
             let notify = if pushed { None } else { self.store.question_notifier() };
             let (seen, polled) = if watching {
+                let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            // Own pipe for the phone's report. At most 3 seconds, and it does
+            // not change the external notification's window below.
+            let phone_wait = !pushed && self.store.waits_for_local_notice();
+            let (shown, phone_rx) = if phone_wait {
                 let (tx, rx) = oneshot::channel();
                 (Some(tx), Some(rx))
             } else {
@@ -3176,7 +3230,7 @@ impl CallHooks {
                 }
                 None => (None, None),
             };
-            let rx = if reached || notification.is_some() || polled.is_some() {
+            let rx = if reached || notification.is_some() || polled.is_some() || phone_rx.is_some() {
                 let (tx, rx) = oneshot::channel();
                 let wait = if reached { wait } else { wait.saturating_add(ASK_NOTIFY_WAIT) };
                 l.pending = Some(Pending {
@@ -3191,12 +3245,13 @@ impl CallHooks {
                     answer: Some(tx),
                     cancel_notification,
                     seen,
+                    shown,
                 });
                 Some(rx)
             } else {
                 None
             };
-            (owner_question, rx, notification, polled)
+            (owner_question, rx, notification, polled, phone_rx)
         };
         let watching = polled.is_some();
         let qid = owner_question.question_id.clone();
@@ -3235,9 +3290,17 @@ impl CallHooks {
         });
         let notified = delivery.is_some();
         // The page open: the first of its poll and the send is the proof.
+        // `window` above stays the external send's own limit (40 seconds only
+        // while the page is open). The phone report is not folded into it.
         let delivery = match (delivery, polled) {
             (Some(sent), Some(seen)) => Some(first_proof(sent, seen)),
             (None, Some(seen)) => Some(first_proof_within(seen, ASK_NOTIFY_WAIT)),
+            (sent, None) => sent,
+        };
+        let phone_proof = phone_rx.map(|rx| first_proof_within(rx, ASK_NOTIFY_WAIT));
+        let delivery = match (delivery, phone_proof) {
+            (Some(sent), Some(shown)) => Some(first_ok(sent, shown)),
+            (None, Some(shown)) => Some(shown),
             (sent, None) => sent,
         };
         Ok(AskTicket { qid, question, rx, wait, delivery, notified })
@@ -3742,6 +3805,42 @@ impl AskTicket {
     }
 }
 
+/// `errand_id/question_id` on a phone notice. Errand ids have no slash.
+pub fn notice_id(errand_id: &str, question_id: &str) -> String {
+    format!("{}/{}", errand_id.trim(), question_id.trim())
+}
+
+/// The phone's `local_notice_shown`. A bad id, a mismatched question, one
+/// already taken, or one for a question that is gone is ignored.
+pub fn note_phone_notice(store: &ErrandStore, msg: &serde_json::Value) -> bool {
+    let Some((errand, qid)) = notice_parts(msg) else {
+        return false;
+    };
+    store.note_local_notice_shown(&errand, &qid)
+}
+
+fn notice_parts(msg: &serde_json::Value) -> Option<(String, String)> {
+    if let Some(id) = msg.get("notice_id").and_then(|v| v.as_str()) {
+        if let Some((e, q)) = id.trim().split_once('/') {
+            let (e, q) = (e.trim(), q.trim());
+            if !e.is_empty() && !q.is_empty() && !e.contains('/') && !q.contains('/') {
+                return Some((e.to_string(), q.to_string()));
+            }
+        }
+    }
+    let e = msg
+        .get("errand_id")
+        .or_else(|| msg.get("task_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let q = msg.get("question_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if e.is_empty() || q.is_empty() || e.contains('/') || q.contains('/') {
+        return None;
+    }
+    Some((e.to_string(), q.to_string()))
+}
+
 fn question_expiry(wait: Duration) -> String {
     let expires = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::seconds(40));
     expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
@@ -3776,6 +3875,38 @@ fn first_proof(sent: oneshot::Receiver<()>, seen: oneshot::Receiver<()>) -> ones
             }
         };
         if tokio::time::timeout(ASK_NOTIFY_WAIT, either).await.unwrap_or(false) {
+            let _ = tx.send(());
+        }
+    });
+    rx
+}
+
+/// The first of two proofs, each with its own deadline already applied.
+/// One failing does not cut the other's wait short, and one success is
+/// the only success (a page poll and a phone report together count once).
+fn first_ok(a: oneshot::Receiver<()>, b: oneshot::Receiver<()>) -> oneshot::Receiver<()> {
+    let (tx, rx) = oneshot::channel();
+    crate::call_snap::spawn_in_scope(async move {
+        tokio::pin!(a, b);
+        let (mut a_over, mut b_over) = (false, false);
+        let ok = loop {
+            tokio::select! {
+                r = &mut a, if !a_over => {
+                    if r.is_ok() {
+                        break true;
+                    }
+                    a_over = true;
+                }
+                r = &mut b, if !b_over => {
+                    if r.is_ok() {
+                        break true;
+                    }
+                    b_over = true;
+                }
+                else => break false,
+            }
+        };
+        if ok {
             let _ = tx.send(());
         }
     });
@@ -11474,6 +11605,131 @@ mod tests {
         assert_eq!(answer["instruction"], unreachable_instruction(false, &owner_in_ask_instruction(), "どちらの席がいいですか？"));
         assert!(!hooks.question_open());
         assert_eq!(e.questions[0].options, ["屋内", "テラス"]);
+    }
+
+    /// The phone posted the question: the owner has the full wait from that
+    /// report, not from the send. Second 39 is still in time.
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_notice_gives_the_full_wait_from_the_report() {
+        let rig = Rig::new();
+        let id = "e-phone";
+        rig.store.arm_local_notice_wait();
+        let hooks = rig.on_call(id);
+        let start = tokio::time::Instant::now();
+        let ticket = hooks.ask_send(&json!({"question": "屋内でいいですか？", "options": ["はい", "いいえ"]}), ASK_WAIT).unwrap();
+        assert!(!ticket.reached_owner());
+        let (delivered, ack) = oneshot::channel();
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move {
+            h.ask_wait_with_delivery(ticket, || { delivered.send(()).unwrap(); }).await
+        });
+        assert!(rig.store.note_local_notice_shown(id, "q1"));
+        ack.await.unwrap();
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        tokio::time::sleep(Duration::from_secs(39)).await;
+        assert_eq!(say(&rig.store, id, "はい", Some("q1")), Ok(()));
+        assert_eq!(waiting.await.unwrap()["answer"], "はい");
+        assert_eq!(start.elapsed(), Duration::from_secs(39));
+    }
+
+    /// No report within 3 seconds: not delivered, and not the 40-second wait.
+    /// An open page does not stretch this pipe (that limit belongs to the external send).
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_phone_report_does_not_wait_for_the_owner() {
+        let rig = Rig::new();
+        rig.store.arm_local_notice_wait();
+        let hooks = rig.on_call("e-phone-off");
+        rig.store.live_view("e-phone-off", 0).unwrap();
+        rig.store.set_question_notifier(Arc::new(|_, _| Box::pin(std::future::pending::<()>())));
+        let start = tokio::time::Instant::now();
+        let ticket = hooks.ask_send(&json!({"question": "外でいいですか？"}), ASK_WAIT).unwrap();
+        let answer = hooks.ask_wait_with_delivery(ticket, || panic!("no phone report")).await;
+        assert_eq!(start.elapsed(), ASK_NOTIFY_WAIT);
+        assert_eq!(answer["owner_available"], false);
+        assert_eq!(rig.store.get("e-phone-off").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
+    }
+
+    /// A report for the question that was replaced does not deliver the new one.
+    #[tokio::test(start_paused = true)]
+    async fn an_old_phone_report_does_not_deliver_the_new_question() {
+        let rig = Rig::new();
+        let id = "e-phone-old";
+        rig.store.arm_local_notice_wait();
+        let hooks = rig.on_call(id);
+        let _old = hooks.ask_send(&json!({"question": "第一問"}), ASK_WAIT).unwrap();
+        let ticket = hooks.ask_send(&json!({"question": "第二問"}), ASK_WAIT).unwrap();
+        assert!(!rig.store.note_local_notice_shown(id, "q1"));
+        assert!(!note_phone_notice(&rig.store, &json!({"notice_id": format!("{id}/q1")})));
+        let (delivered, ack) = oneshot::channel();
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move {
+            h.ask_wait_with_delivery(ticket, || { delivered.send(()).unwrap(); }).await
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        assert!(note_phone_notice(&rig.store, &json!({"notice_id": format!("{id}/q2")})));
+        ack.await.unwrap();
+        tokio::time::sleep(Duration::from_secs(39)).await;
+        assert_eq!(say(&rig.store, id, "可以", Some("q2")), Ok(()));
+        assert_eq!(waiting.await.unwrap()["answer"], "可以");
+    }
+
+    /// The page's poll and the phone's report are one delivery, not two waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_poll_and_a_phone_report_count_once() {
+        let rig = Rig::new();
+        let id = "e-phone-both";
+        rig.store.arm_local_notice_wait();
+        let hooks = rig.on_call(id);
+        rig.store.live_view(id, 0).unwrap();
+        let start = tokio::time::Instant::now();
+        let ticket = hooks.ask_send(&json!({"question": "吧台可以嗎？"}), ASK_WAIT).unwrap();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits2 = hits.clone();
+        let (delivered, ack) = oneshot::channel();
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move {
+            h.ask_wait_with_delivery(ticket, || {
+                hits2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = delivered.send(());
+            }).await
+        });
+        assert_eq!(rig.store.live_view(id, 0).unwrap()["question"]["id"], "q1");
+        let _ = rig.store.note_local_notice_shown(id, "q1");
+        ack.await.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tokio::time::sleep(Duration::from_secs(41)).await;
+        assert!(waiting.is_finished(), "page and report together must not add a second wait");
+        assert_eq!(start.elapsed(), Duration::from_secs(41));
+        let answer = waiting.await.unwrap();
+        assert_eq!(answer["owner_available"], false);
+        assert_eq!(rig.store.get(id).unwrap().questions[0].answered_by.as_deref(), Some("timeout"));
+    }
+
+    /// A second report does not start the wait over.
+    #[tokio::test(start_paused = true)]
+    async fn a_repeated_phone_report_does_not_extend_the_wait() {
+        let rig = Rig::new();
+        let id = "e-phone-dup";
+        rig.store.arm_local_notice_wait();
+        let hooks = rig.on_call(id);
+        let start = tokio::time::Instant::now();
+        let ticket = hooks.ask_send(&json!({"question": "午後でいいですか？"}), ASK_WAIT).unwrap();
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move { h.ask_wait(ticket).await });
+        assert!(rig.store.note_local_notice_shown(id, "q1"));
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(!waiting.is_finished());
+        assert!(!rig.store.note_local_notice_shown(id, "q1"));
+        assert!(!note_phone_notice(&rig.store, &json!({"notice_id": "not-a-pair"})));
+        assert!(!note_phone_notice(&rig.store, &json!({"type": "local_notice_shown"})));
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert!(waiting.is_finished(), "a second report must not restart the wait");
+        assert_eq!(start.elapsed(), Duration::from_secs(41));
+        let answer = waiting.await.unwrap();
+        assert_eq!(answer["owner_available"], false);
+        assert_eq!(rig.store.get(id).unwrap().questions[0].answered_by.as_deref(), Some("timeout"));
+        assert_eq!(say(&rig.store, id, "はい", Some("q1")), Err("question_closed"));
     }
 
     #[tokio::test(start_paused = true)]

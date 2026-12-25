@@ -2487,7 +2487,8 @@ pub(crate) async fn notify_errand_question(
     {
         let p = locale::notify_words();
         let (title, body) = errand_question_local_text(&p, question);
-        crate::live_feed::local_task_notice("ai_question", "", &question.errand_id, "", &title, &body, "errands");
+        let notice_id = crate::errands::notice_id(&question.errand_id, &question.question_id);
+        crate::live_feed::local_question_notice(&question.errand_id, &question.question_id, &notice_id, &title, &body);
     }
     if settings.call_notify {
         let link = crate::errands::errand_question_url(settings, &question.errand_id);

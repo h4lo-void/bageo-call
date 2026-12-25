@@ -1621,11 +1621,52 @@ fn default_tab(kind: &str) -> &'static str {
 /// A `local_notice` that names its call and task and the tab a tap opens
 /// (`open_tab` empty: the app picks).
 pub fn local_task_notice(kind: &str, call_id: &str, task_id: &str, number: &str, title: &str, body: &str, open_tab: &str) {
+    local_task_notice_marked(kind, call_id, task_id, number, title, body, open_tab, "", "");
+}
+
+/// A question notice: `notice_id` is the errand and the question, so a tap
+/// and the phone's report name that one question. Empty ids leave the fields out.
+pub fn local_question_notice(errand_id: &str, question_id: &str, notice_id: &str, title: &str, body: &str) {
+    local_task_notice_marked("ai_question", "", errand_id, "", title, body, "errands", notice_id, question_id);
+}
+
+fn local_task_notice_marked(
+    kind: &str,
+    call_id: &str,
+    task_id: &str,
+    number: &str,
+    title: &str,
+    body: &str,
+    open_tab: &str,
+    notice_id: &str,
+    question_id: &str,
+) {
     let Some(hub) = hub() else { return };
     if body.trim().is_empty() {
         return;
     }
-    hub.to_all(notice_json(kind, call_id, task_id, number, title, body, open_tab));
+    hub.to_all(marked_notice(kind, call_id, task_id, number, title, body, open_tab, notice_id, question_id));
+}
+
+fn marked_notice(
+    kind: &str,
+    call_id: &str,
+    task_id: &str,
+    number: &str,
+    title: &str,
+    body: &str,
+    open_tab: &str,
+    notice_id: &str,
+    question_id: &str,
+) -> Value {
+    let mut v = notice_json(kind, call_id, task_id, number, title, body, open_tab);
+    if !notice_id.is_empty() {
+        v["notice_id"] = json!(notice_id);
+    }
+    if !question_id.is_empty() {
+        v["question_id"] = json!(question_id);
+    }
+    v
 }
 
 fn notice_json(kind: &str, call_id: &str, task_id: &str, number: &str, title: &str, body: &str, open_tab: &str) -> Value {
@@ -1674,6 +1715,18 @@ mod notice_tests {
     fn no_tab_leaves_the_field_out() {
         let v = notice_json("x", "", "", "", "T", "B", "");
         assert!(v.get("open_tab").is_none());
+    }
+
+    #[test]
+    fn a_question_notice_names_the_errand_and_the_question() {
+        let v = marked_notice("ai_question", "", "errand-9", "", "T", "Which table?", "errands", "errand-9/q1", "q1");
+        assert_eq!(v["type"], "local_notice");
+        assert_eq!(v["kind"], "ai_question");
+        assert_eq!(v["notice_id"], "errand-9/q1");
+        assert_eq!(v["question_id"], "q1");
+        assert_eq!(v["task_id"], "errand-9");
+        assert_eq!(v["open_tab"], "errands");
+        assert!(marked_notice("ai_question", "", "errand-9", "", "T", "B", "errands", "", "").get("notice_id").is_none());
     }
 
     #[test]
