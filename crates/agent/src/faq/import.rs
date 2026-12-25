@@ -1776,9 +1776,13 @@ fn strip_marks(s: &str) -> String {
 
 fn fold_width(s: &str) -> String {
     s.chars()
-        .map(|c| match c {
-            '\u{FF01}'..='\u{FF5E}' => char::from(c as u8 - 0xFF01 as u8 + 0x21),
-            _ => c,
+        .map(|c| {
+            let v = c as u32;
+            if (0xFF01..=0xFF5E).contains(&v) {
+                char::from_u32(v - 0xFF01 + 0x21).unwrap_or(c)
+            } else {
+                c
+            }
         })
         .collect()
 }
