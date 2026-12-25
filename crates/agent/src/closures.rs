@@ -39,6 +39,9 @@ pub struct Closure {
     pub id: String,
     pub from: String,
     pub to: String,
+    /// Why, when the owner said; callers who ask may be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Tasks whose appointment is still to be cancelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cancel: Vec<String>,
@@ -101,6 +104,29 @@ pub fn list(path: &Path, today: NaiveDate) -> Vec<Closure> {
     read(path).closures.into_iter().filter(good).collect()
 }
 
+/// `raw` as a reason is kept: cleaned the way the opening line is
+/// ([crate::prompts::clean_opening]), at most [crate::faq::REASON_MAX]
+/// characters. None when nothing is left.
+pub fn clean_reason(raw: &str) -> Option<String> {
+    let cut = crate::faq::take_visible(&crate::prompts::clean_opening(raw), crate::faq::REASON_MAX);
+    Some(cut.trim().to_string()).filter(|r| !r.is_empty())
+}
+
+/// The periods as a call reads them, the ones over left to the reader.
+pub(crate) fn notes(path: &Path) -> Vec<crate::faq::ClosureNote> {
+    list(path, NaiveDate::MIN)
+        .iter()
+        .filter_map(|c| {
+            Some(crate::faq::ClosureNote { from: day(&c.from)?, to: day(&c.to)?, reason: c.reason.as_deref().and_then(clean_reason) })
+        })
+        .collect()
+}
+
+/// A period in the file, over or not, says why.
+pub(crate) fn has_reason(path: &Path) -> bool {
+    read(path).closures.iter().any(|c| c.reason.as_deref().is_some_and(|r| !r.trim().is_empty()))
+}
+
 /// What callers cannot book.
 pub fn spans(path: &Path, today: NaiveDate) -> Vec<Span> {
     list(path, today)
@@ -118,17 +144,27 @@ fn change<T>(path: &Path, today: NaiveDate, f: impl FnOnce(&mut Kept) -> T) -> i
     let out = f(&mut kept);
     let body = serde_json::to_vec_pretty(&kept)?;
     crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body)?;
+    drop(_write);
+    if let Some(root) = path.parent().and_then(Path::parent) {
+        crate::call_snap::faq_changed(root);
+    }
     Ok(out)
 }
 
 pub fn add(path: &Path, from: &str, to: &str, cancel: Vec<String>, today: NaiveDate) -> io::Result<Result<Closure, Bad>> {
+    add_with_reason(path, from, to, None, cancel, today)
+}
+
+/// [add], with why ([clean_reason]).
+pub fn add_with_reason(path: &Path, from: &str, to: &str, reason: Option<&str>, cancel: Vec<String>, today: NaiveDate) -> io::Result<Result<Closure, Bad>> {
     let good = day(from)
         .zip(day(to))
         .is_some_and(|(a, b)| today <= a && a <= b && b <= today + Duration::days(MAX_DAYS_AHEAD));
     if !good {
         return Ok(Err(Bad::Date));
     }
-    let closure = Closure { id: uuid::Uuid::new_v4().to_string(), from: from.into(), to: to.into(), cancel };
+    let reason = reason.and_then(clean_reason);
+    let closure = Closure { id: uuid::Uuid::new_v4().to_string(), from: from.into(), to: to.into(), reason, cancel };
     if list(path, today).len() >= MAX_PERIODS {
         return Ok(Err(Bad::Full));
     }

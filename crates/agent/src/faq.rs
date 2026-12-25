@@ -6,8 +6,7 @@
 //!
 //! The book is not part of settings. Settings are sent to the page as one
 //! object; this file stays on its own. A call reads the snapshot it started
-//! with. Wiring that in is a later change: this module only loads, saves and
-//! formats.
+//! with ([crate::call_snap::FaqSnap]): every write here publishes a new one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -377,7 +376,11 @@ impl Store {
     /// Write `faq` if `expected_rev` is still the file's `rev`. The saved book
     /// has `rev` one higher. A missing file expects 0.
     pub fn save(&self, faq: &Faq, expected_rev: u64) -> Result<Faq, SaveError> {
-        with_write(|| self.save_locked(faq, expected_rev))
+        let saved = with_write(|| self.save_locked(faq, expected_rev));
+        if saved.is_ok() {
+            crate::call_snap::faq_changed(&self.root);
+        }
+        saved
     }
 
     fn save_locked(&self, faq: &Faq, expected_rev: u64) -> Result<Faq, SaveError> {
@@ -469,6 +472,19 @@ fn quarantine(path: &Path) {
     } else {
         tracing::warn!("faq file did not read; renamed aside");
     }
+}
+
+/// The book or the time off under `root` holds something about the owner: a
+/// backup of it is personal data. Reads the files as they are and moves none.
+pub(crate) fn holds_personal(root: &Path) -> bool {
+    let book = std::fs::read(Store::new(root).faq_path()).is_ok_and(|bytes| {
+        // One that does not read, or is a newer program's, may hold anything.
+        match peek(&bytes) {
+            Peek::Ok => serde_json::from_slice::<Faq>(&bytes).map_or(true, |f| !f.is_empty()),
+            _ => true,
+        }
+    });
+    book || crate::closures::has_reason(&root.join("config").join(crate::closures::FILE_NAME))
 }
 
 /// A day off, with the optional reason the later change stores on the closures file.
@@ -827,5 +843,7 @@ pub(crate) fn now_stamp() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+#[cfg(test)]
+mod call_tests;
 #[cfg(test)]
 mod tests;

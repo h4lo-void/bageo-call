@@ -1637,6 +1637,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // Runtime overrides (web console) persisted inside the calls_data volume.
     let settings_store = SettingsStore::load(settings.clone());
     settings_store.snapshot().apply_globals();
+    settings_store.attach_faq(crate::config::is_embedded());
     let hold_pcm = load_hold_music_pcm(
         &settings.transfer_hold_music,
         settings.sample_rate,

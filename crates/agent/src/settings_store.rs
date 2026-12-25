@@ -2456,8 +2456,57 @@ impl RuntimeSettings {
                     prompt = crate::prompts::replace_pickup_if_present(&prompt, lang);
                 }
             }
+            // Shop mode or not, the owner's own prompt or the built-in one.
+            prompt = self.with_faq(prompt, lang, false);
         }
         prompt
+    }
+
+    /// "Things people ask" as this caller may hear it (`contact`: the number is
+    /// in the contacts), from the call's data. None: nothing to give.
+    fn faq_for(&self, lang: crate::locale::Lang, contact: bool) -> Option<(crate::faq::PromptBlock, bool)> {
+        let snap = crate::call_snap::current();
+        let book = &snap.faq.book;
+        if book.is_empty() || (self.knowledge_contacts_only && !contact) {
+            return None;
+        }
+        // A book of contacts-only items and nothing else is no book to a stranger.
+        let mut seen = book.clone();
+        seen.items.retain(|i| contact || !i.contacts_only);
+        if seen.is_empty() {
+            return None;
+        }
+        let today = chrono::Local::now().date_naive();
+        let closures: Vec<_> = snap.faq.closures.iter().filter(|c| c.to >= today).cloned().collect();
+        let spoken = crate::faq::SpokenSettings {
+            booking_on: self.appointment_calendar && crate::appointments::Mode::parse(&self.appointment_mode) != crate::appointments::Mode::Off,
+            hours: self.appointment_hours.clone(),
+            minutes: self.appointment_minutes,
+            buffer_minutes: self.appointment_buffer_minutes,
+            min_notice_minutes: self.appointment_min_notice_minutes,
+            horizon_days: self.appointment_horizon_days,
+            // No such setting yet; the parcel line is already in the about block.
+            ..crate::faq::SpokenSettings::empty()
+        };
+        let block = crate::faq::prompt_block(&seen, &closures, &spoken, today, lang, contact);
+        if block.text.is_empty() {
+            return None;
+        }
+        let address = !book.info.address.is_empty() && block.text.contains(&book.info.address);
+        Some((block, address))
+    }
+
+    /// `prompt` with what [Self::faq_for] gives this caller, in place of any
+    /// block it has, and the address exception when the address is in it.
+    pub(crate) fn with_faq(&self, prompt: String, lang: crate::locale::Lang, contact: bool) -> String {
+        let Some((block, address)) = self.faq_for(lang, contact) else {
+            return prompt;
+        };
+        let prompt = crate::prompts::with_faq(&prompt, lang, &block.text, !block.omitted.is_empty());
+        if !address {
+            return prompt;
+        }
+        crate::prompts::with_faq_address(&prompt, lang, self.is_assistant_style(), self.owner_admits_ai(), self.caller_owner(lang))
     }
 
     /// Extra background context appended only when the caller matches a saved
@@ -3718,6 +3767,17 @@ impl SettingsStore {
         })
     }
 
+    /// Said once at start-up: the phone-only build reads "things people ask"
+    /// into its calls, every other build leaves the file alone.
+    pub fn attach_faq(&self, phone_only: bool) {
+        crate::call_snap::attach_faq(phone_only.then(|| self.data_root()));
+    }
+
+    /// The data folder: the settings file is in its `config`.
+    fn data_root(&self) -> PathBuf {
+        self.path.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_default()
+    }
+
     /// The background sounds whose uploaded ones the settings answer lists.
     pub fn attach_ambience(&self, lib: Arc<crate::ambience::AmbienceLibrary>) {
         let _ = self.ambience.set(lib);
@@ -4068,6 +4128,8 @@ impl SettingsStore {
         let rt = self.snapshot();
         v["opening_shop_lines"] = crate::prompts::shop_opening_templates(rt.lang());
         v["opening_ai_words"] = crate::prompts::opening_ai_words_json();
+        // Whether a plain export has to be asked about first; never the content.
+        v["faq_has_content"] = Value::Bool(crate::faq::holds_personal(&self.data_root()));
         v
     }
 

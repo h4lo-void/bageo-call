@@ -4457,6 +4457,18 @@ fn numbered_sentences(text: &str) -> Vec<String> {
     out
 }
 
+/// Adds what a `usageMetadata` says was cached; left None when it does not say.
+fn add_cached_tokens(sum: &mut Option<u64>, usage: &Value) {
+    if let Some(n) = usage.get("cachedContentTokenCount").and_then(Value::as_u64) {
+        *sum = Some(sum.unwrap_or(0) + n);
+    }
+}
+
+/// The end-of-session log's part for cached tokens: nothing when none were reported.
+fn cached_tokens_text(sum: Option<u64>) -> String {
+    sum.map_or_else(String::new, |n| format!(" tokens_cached={n}"))
+}
+
 /// Seconds in a protobuf JSON Duration (`12s` / `0.5s`); None if unparsable.
 fn parse_duration_secs(v: &Value) -> Option<f64> {
     let s = v.as_str()?;
@@ -7275,6 +7287,8 @@ pub async fn run_session(
     // Billed tokens reported by the server (usageMetadata), summed over the session.
     let mut usage_prompt_tokens: u64 = 0;
     let mut usage_response_tokens: u64 = 0;
+    // Of the prompt tokens, those billed as cached; None until the server says.
+    let mut usage_cached_tokens: Option<u64> = None;
     // Barge-in: the model is still streaming this reply; after the caller cut in,
     // the rest of it is dropped (the player already flushed what was queued).
     let mut model_generating = false;
@@ -9678,6 +9692,7 @@ pub async fn run_session(
                                     let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
                                     usage_prompt_tokens += n("promptTokenCount");
                                     usage_response_tokens += n("responseTokenCount");
+                                    add_cached_tokens(&mut usage_cached_tokens, u);
                                 }
                                 if let Some(g) = v.get("goAway") {
                                     let left = g.get("timeLeft").and_then(parse_duration_secs);
@@ -12995,6 +13010,7 @@ pub async fn run_session(
             backchannels,
             usage_prompt_tokens,
             usage_response_tokens,
+            usage_cached_tokens,
             session_start,
         },
     )
@@ -13956,6 +13972,7 @@ struct SessionFinish<'a> {
     backchannels: u32,
     usage_prompt_tokens: u64,
     usage_response_tokens: u64,
+    usage_cached_tokens: Option<u64>,
     session_start: tokio::time::Instant,
 }
 
@@ -14104,7 +14121,7 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         ctx.reply_clock.unmeasured()
     );
     info!(
-        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={} talk_s={} (API closed)",
+        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={}{} talk_s={} (API closed)",
         end_reason.as_str(),
         ctx.audio_chunks_out,
         ctx.audio_chunks_in,
@@ -14123,6 +14140,7 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         ctx.backchannels,
         ctx.usage_prompt_tokens,
         ctx.usage_response_tokens,
+        cached_tokens_text(ctx.usage_cached_tokens),
         ctx.session_start.elapsed().as_secs()
     );
     Ok(end_reason)
@@ -15264,6 +15282,18 @@ mod call_words_langs;
 #[cfg(test)]
 #[path = "gemini_live/scam_ask_tests.rs"]
 mod scam_ask_tests;
+#[cfg(test)]
+mod usage_tests {
+    #[test]
+    fn faq_cached_tokens_are_logged_only_when_the_server_says() {
+        let mut sum = None;
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"promptTokenCount": 9}));
+        assert_eq!((sum, super::cached_tokens_text(sum).as_str()), (None, ""));
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"cachedContentTokenCount": 4}));
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"cachedContentTokenCount": 0}));
+        assert_eq!(super::cached_tokens_text(sum), " tokens_cached=4");
+    }
+}
 #[cfg(test)]
 #[path = "gemini_live/scam_guard_tests.rs"]
 mod scam_guard_tests;

@@ -1859,7 +1859,7 @@ pub fn with_caller(
 }
 
 /// [`with_caller`] for the contact `c` the number belongs to (None: not in the contacts).
-fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contact>, lang: Lang, urgent: Option<(TransferWho, bool)>) -> String {
+pub(crate) fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contact>, lang: Lang, urgent: Option<(TransferWho, bool)>) -> String {
     if c.is_some_and(|c| c.kind == "blacklist" || c.kind == "stall") {
         return prompt.to_string();
     }
@@ -1869,6 +1869,12 @@ fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contact>, lang: L
         blk = caller_block(lang, rt.is_assistant_style(), rt.caller_owner(lang), &c.name, &c.note);
         blk.push_str(&rt.contact_context_block(lang));
     }
+    // A contact also hears what "things people ask" keeps for contacts.
+    let prompt = match c {
+        Some(_) if rt.persona_flow_active() => rt.with_faq(prompt.to_string(), lang, true),
+        _ => prompt.to_string(),
+    };
+    let prompt = prompt.as_str();
     if let Some((who, will_call)) = urgent {
         blk.push_str(&urgent_block(lang, rt.is_assistant_style(), rt.caller_owner(lang), who, will_call));
     }

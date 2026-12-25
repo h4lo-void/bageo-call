@@ -943,7 +943,11 @@ pub fn apply(store: &Store, preview: &Preview, delete_missing: bool, expected_re
     if preview.format_newer {
         return Err(SaveError::Rejected("newer_text"));
     }
-    super::with_write(|| apply_locked(store, preview, delete_missing, expected_rev))
+    let applied = super::with_write(|| apply_locked(store, preview, delete_missing, expected_rev));
+    if applied.is_ok() {
+        crate::call_snap::faq_changed(store.root());
+    }
+    applied
 }
 
 fn apply_locked(store: &Store, preview: &Preview, delete_missing: bool, expected_rev: u64) -> Result<UndoSnapshot, SaveError> {
@@ -1152,7 +1156,11 @@ fn reverse(change: &SettingChange) -> SettingChange {
 /// The plan is computed from the file re-read under that lock. `current` is
 /// ignored: a caller can be holding a copy from before another write.
 pub fn undo(store: &Store, _current: &Faq, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
-    super::with_write(|| undo_locked(store, settings, closures, expected_rev))
+    let undone = super::with_write(|| undo_locked(store, settings, closures, expected_rev));
+    if undone.is_ok() {
+        crate::call_snap::faq_changed(store.root());
+    }
+    undone
 }
 
 fn undo_locked(store: &Store, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {

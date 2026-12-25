@@ -38,6 +38,7 @@
 //! `tokio::spawn` in `gemini_live.rs` is refused by CI.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
 
@@ -75,6 +76,43 @@ pub(crate) struct CallSnap {
     /// is the next call's. `set` is false until settings have published one
     /// (the first snapshot, and tests that never saved settings).
     pub(crate) opening: Opening,
+    /// "Things people ask" and the time off, as last saved. Empty unless this
+    /// is the phone-only build ([attach_faq]).
+    pub(crate) faq: Arc<FaqSnap>,
+}
+
+/// What the book gives a call. A save, an import or a restore during the call
+/// is the next call's.
+#[derive(Debug, Default)]
+pub(crate) struct FaqSnap {
+    /// The data folder it was read from; None: the book is not read.
+    root: Option<PathBuf>,
+    pub(crate) book: crate::faq::Faq,
+    pub(crate) closures: Vec<crate::faq::ClosureNote>,
+}
+
+impl FaqSnap {
+    fn read(root: PathBuf) -> Self {
+        Self {
+            book: crate::faq::Store::new(&root).load().for_call(),
+            closures: crate::closures::notes(&root.join("config").join(crate::closures::FILE_NAME)),
+            root: Some(root),
+        }
+    }
+}
+
+/// Said once at start-up: the data folder whose book calls read, or None where
+/// there is none (every build but the phone-only one).
+pub(crate) fn attach_faq(root: Option<PathBuf>) {
+    publish(|s| s.faq = Arc::new(root.map(FaqSnap::read).unwrap_or_default()));
+}
+
+/// The book or the time off under `root` was written: read it for the next
+/// call. Nothing for a folder calls do not read.
+pub(crate) fn faq_changed(root: &Path) {
+    if latest().faq.root.as_deref() == Some(root) {
+        publish(|s| s.faq = Arc::new(FaqSnap::read(root.to_path_buf())));
+    }
 }
 
 /// The first line a call was given, and the shop name shop mode uses, as they
@@ -125,6 +163,7 @@ impl CallSnap {
             packs: Arc::default(),
             generation: 0,
             opening: Opening::default(),
+            faq: Arc::default(),
         };
         if !cfg!(test) {
             crate::update_pack::put(&mut s, crate::update_pack::load_at_start());

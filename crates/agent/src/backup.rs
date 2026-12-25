@@ -2757,6 +2757,11 @@ async fn apply_pending(state: &CallsState, p: &Pending, ins: &Inspected, chosen:
         }
     }
     let _ = std::fs::remove_dir_all(&stage);
+    // An undo of the last import is of the book before the restore, whether the
+    // backup brought one or not.
+    if chosen.contains(&"settings") {
+        let _ = std::fs::remove_file(crate::faq::Store::new(&lay.data).undo_path());
+    }
     prune(&before_dir, Kind::BeforeImport, BEFORE_IMPORT_KEEP);
     let warnings = p.warnings.clone();
     info!("backup restored items={chosen:?} restart_needed={} encrypted={}", installed.restart_needed, p.encrypted);
@@ -2911,6 +2916,10 @@ async fn reload_stores(state: &CallsState, items: &HashSet<&'static str>) -> any
     if items.contains("errands") {
         state.errands.reload();
     }
+    // "Things people ask" and the time off are in this part.
+    if items.contains("settings") {
+        crate::call_snap::faq_changed(Path::new(&state.settings.calls_data_dir));
+    }
     Ok(restart)
 }
 
@@ -2952,7 +2961,7 @@ async fn roll_back(state: &CallsState, lay: &Layout, before: &Path, created: &[P
             if let Err(e) = install(state, lay, &stage, &ins.files, &held, SettingsWay::Exact, &mut again).await {
                 warn!("backup: the settings from before could not all be put back ({})", err_kind(&e));
             }
-            let all: HashSet<&'static str> = STORE_ITEMS.into_iter().collect();
+            let all: HashSet<&'static str> = STORE_ITEMS.into_iter().chain(["settings"]).collect();
             if let Err(e) = reload_stores(state, &all).await {
                 warn!("backup: reading the restored files again failed ({})", err_kind(&e));
             }
@@ -3392,7 +3401,8 @@ async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
             return refused;
         }
     }
-    let personal = || want.iter().any(|i| SEALED_ITEMS.contains(i)) || (want.contains(&"settings") && settings_personal(&state.settings_store.overrides_json()));
+    let personal = || want.iter().any(|i| SEALED_ITEMS.contains(i)) || (want.contains(&"settings")
+        && (settings_personal(&state.settings_store.overrides_json()) || crate::faq::holds_personal(Path::new(&state.settings.calls_data_dir))));
     if password.is_none() && !b.allow_plain && personal() {
         return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
     }
@@ -4882,6 +4892,91 @@ mod tests {
         let _ = std::fs::remove_file(&t.path);
         assert!(has(&unpacked(&bytes), FAKE_GEMINI));
         let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    fn faq_book(name: &str) -> crate::faq::Faq {
+        let mut faq = crate::faq::Faq::empty();
+        faq.info.address = name.into();
+        faq
+    }
+
+    fn faq_address(root: &Path) -> String {
+        crate::faq::Store::new(root).load().for_call().info.address
+    }
+
+    /// The book is personal data by itself: a plain export of the settings that
+    /// holds it is asked about first.
+    #[tokio::test]
+    async fn faq_alone_makes_a_settings_export_personal() {
+        let ra = temp_root("faqonly");
+        let a = state_at(&ra);
+        let (status, body) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let _ = std::fs::remove_file(&take_ticket(body["ticket"].as_str().unwrap()).unwrap().path);
+        crate::faq::Store::new(&ra).save(&faq_book("1 Example Road"), 0).unwrap();
+        let (status, res) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")));
+        let (status, res) = call_export(&a, json!({"items": ["settings"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let _ = std::fs::remove_file(&take_ticket(res["ticket"].as_str().unwrap()).unwrap().path);
+        let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// A restore brings the book and reads it at once, keeps this phone's when
+    /// the backup has none, and in both cases the undo of the last import goes.
+    #[tokio::test]
+    async fn faq_is_restored_read_again_and_kept_when_the_backup_has_none() {
+        let (ra, rb, rc) = (temp_root("faqa"), temp_root("faqb"), temp_root("faqc"));
+        let a = state_at(&ra);
+        a.settings_store.apply_patch(&json!({"owner_name": "Faq Example"})).unwrap();
+        let store = crate::faq::Store::new(&ra);
+        store.save(&faq_book("From the backup"), 0).unwrap();
+        std::fs::write(store.undo_path(), b"{}").unwrap();
+        std::fs::write(ra.join("config").join("faq.json.unreadable"), b"junk").unwrap();
+        let (name, bytes) = export_bytes(&a, &["settings"]).await;
+        assert!(!has(&unpacked(&bytes), "junk"));
+        let manifest_text = String::from_utf8_lossy(&unpacked(&bytes)).into_owned();
+        assert!(manifest_text.contains("config/faq.json") && !manifest_text.contains("faq_undo") && !manifest_text.contains("unreadable"));
+
+        let b = state_at(&rb);
+        crate::faq::Store::new(&rb).save(&faq_book("Before"), 0).unwrap();
+        std::fs::write(crate::faq::Store::new(&rb).undo_path(), b"{}").unwrap();
+        b.settings_store.attach_faq(true);
+        let preview = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&b, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "From the backup");
+        assert!(!crate::faq::Store::new(&rb).undo_path().exists());
+
+        // A backup without a book.
+        let c = state_at(&rc);
+        c.settings_store.apply_patch(&json!({"owner_name": "No Book"})).unwrap();
+        let (name, bytes) = export_bytes(&c, &["settings"]).await;
+        std::fs::write(crate::faq::Store::new(&rb).undo_path(), b"{}").unwrap();
+        let preview = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&b, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(faq_address(&rb), "From the backup");
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "From the backup");
+        assert!(!crate::faq::Store::new(&rb).undo_path().exists());
+        for d in [ra, rb, rc] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[tokio::test]
+    async fn faq_is_read_again_after_a_restore_is_rolled_back() {
+        let root = temp_root("faqback");
+        let st = state_at(&root);
+        st.settings_store.apply_patch(&json!({"owner_name": "Back Example"})).unwrap();
+        let store = crate::faq::Store::new(&root);
+        store.save(&faq_book("Before"), 0).unwrap();
+        st.settings_store.attach_faq(true);
+        let lay = Layout::of(&st);
+        let (e, dir, seal) = make_before_import(&st, &lay).await.unwrap();
+        store.save(&faq_book("Half restored"), 1).unwrap();
+        roll_back(&st, &lay, &dir.join(&e.name), &[], seal.as_deref()).await;
+        assert_eq!(faq_address(&root), "Before");
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "Before");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// People, their numbers, SIMs, errands and calls leave in a sealed file, or

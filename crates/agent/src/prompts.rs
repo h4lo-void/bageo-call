@@ -275,6 +275,15 @@ crate::prompt_book::prompt_texts! {
     EN_SHOP_OWNER_NAMES = "en/shop_owner_names";
     ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
     EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    /// "Things people ask" ([with_faq]): the locked words around the owner's
+    /// data, the line when not all of it fit, and the hard line's address
+    /// exception ([with_faq_address]).
+    ZH_FAQ_BLOCK = "zh-TW/faq_block";
+    EN_FAQ_BLOCK = "en/faq_block";
+    ZH_FAQ_PARTIAL = "zh-TW/faq_partial";
+    EN_FAQ_PARTIAL = "en/faq_partial";
+    ZH_FAQ_ADDRESS_SWAPS = "zh-TW/faq_address_swaps";
+    EN_FAQ_ADDRESS_SWAPS = "en/faq_address_swaps";
     EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
     EN_SHOP_CALLBACK_WHO_ASSISTANT = "en/appointments_callback_who_shop_assistant";
     EN_SHOP_CALLBACK_AI_DISCLOSURE = "en/appointments_callback_ai_disclosure_shop";
@@ -1513,6 +1522,52 @@ pub fn with_shop_guard(prompt: &str, ctx: &Ctx, calendar: bool) -> String {
     };
     let shop = swap_pairs(&swaps).iter().fold(guard.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
     prompt.replace(&guard.replace("{owner}", &owner_label(ctx.lang, ctx.owner)), &shop)
+}
+
+/// `prompt` with the owner's "things people ask" `data` before the injection
+/// guard, in place of the block it has. `partial`: not all of it fit.
+pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
+    let pick = |zh: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() };
+    let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
+    let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
+    let mut block = crate::prompt_book::fill_in(&template, &[("data", &data)]);
+    if partial {
+        block.push_str(&more);
+    }
+    if let Some((head, tail)) = template.split_once("{data}") {
+        if let Some(from) = prompt.find(head) {
+            if let Some(at) = prompt[from + head.len()..].find(tail) {
+                let mut end = from + head.len() + at + tail.len();
+                if prompt[end..].starts_with(&more) {
+                    end += more.len();
+                }
+                return format!("{}{block}{}", &prompt[..from], &prompt[end..]);
+            }
+        }
+    }
+    insert_before_guard(prompt, lang, &block)
+}
+
+/// `prompt` of a call that has the owner's address in [with_faq]: the hard
+/// line lets that be said. Nothing else in the line changes. The line is looked
+/// for as it can stand: with or without the calendar, and in shop mode.
+pub fn with_faq_address(prompt: &str, lang: Lang, assistant: bool, owner_admits_ai: bool, owner: &str) -> String {
+    let pairs = |zh: &Text, en: &Text| swap_pairs(&if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() });
+    let shop = pairs(&ZH_SHOP_GUARD_SWAPS, &EN_SHOP_GUARD_SWAPS);
+    let address = pairs(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS);
+    let swap = |text: &str, list: &[(String, String)]| list.iter().fold(text.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
+    let owner = owner_label(lang, owner);
+    let mut out = prompt.to_string();
+    for calendar in [false, true] {
+        let p = pack_with(lang, calendar);
+        let guard = p.guard_with(assistant, owner_admits_ai, StallPrompt::Off);
+        for said in [guard.replace("{owner}", &owner), swap(guard, &shop)] {
+            if !said.is_empty() && out.contains(&said) {
+                out = out.replace(&said, &swap(&said, &address));
+            }
+        }
+    }
+    out
 }
 
 /// Who a shop's call-back is for, in its English script.
