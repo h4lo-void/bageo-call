@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! The line drops in the middle and the same caller is back at once: a new session
+//! goes on with what the one before had come to.
+
+use super::*;
+
+/// The new session of the call, which counts the talk from nothing again.
+struct Back {
+    c: Call,
+    talk: StdMutex<Talk>,
+}
+
+impl Back {
+    async fn new(mut c: Call, rt: &RuntimeSettings) -> Self {
+        let old = c.s.book.clone();
+        let s = c.w.call_with(rt, CALLER).await;
+        old.line_dropped();
+        assert!(old.goes_on());
+        s.book.go_on_from(&old);
+        c.text = Arc::default();
+        s.book.follow(c.text.clone());
+        c.s = s;
+        let back = Self { c, talk: StdMutex::new(Talk { lang: Some(Lang::ZhTw), ..Default::default() }) };
+        back.ai("喂，你好");
+        back
+    }
+
+    fn talk(&self) -> Talk {
+        *self.talk.lock().unwrap()
+    }
+
+    fn ai(&self, line: &str) {
+        self.c.put("接聽", line);
+        self.talk.lock().unwrap().ai += 1;
+        self.c.s.book.note_talk(self.talk());
+    }
+
+    fn caller(&self, line: &str) {
+        self.c.put("對方", line);
+        {
+            let mut t = self.talk.lock().unwrap();
+            t.ai_at_caller = t.ai;
+            t.caller += 1;
+        }
+        self.c.s.book.note_talk(self.talk());
+        self.c.s.book.heard(line, &self.talk());
+    }
+
+    async fn run(&self, name: &str, args: Value) -> Value {
+        self.c.s.run_tool_unless(&call_of(name, args), &AtomicBool::new(false), &self.talk()).await
+    }
+
+    fn standing(&self) -> Vec<String> {
+        self.c.left().into_iter().map(|a| a.start).collect()
+    }
+}
+
+/// Ten o'clock is booked, and the line drops.
+async fn booked_and_dropped(at: &str) -> Back {
+    let rt = usual("direct");
+    let c = Call::new(world("rw").await, &rt, Lang::ZhTw).await;
+    c.caller("我想約時間。");
+    c.books(at).await;
+    Back::new(c, &rt).await
+}
+
+#[tokio::test]
+async fn what_was_booked_before_can_be_moved_or_taken_off() {
+    let (at, to) = (next(Weekday::Tue, 10), next(Weekday::Tue, 13));
+    let b = booked_and_dropped(&at).await;
+    assert_eq!(b.standing(), vec![at.clone()]);
+    b.caller(&format!("剛剛斷線了，我想把{}的改到{}。", say(&at, Lang::ZhTw), say(&to, Lang::ZhTw)));
+    b.ai(&format!("請問是要改到{}嗎？", say(&to, Lang::ZhTw)));
+    b.caller("對，沒錯。");
+    let v = b.run(PROPOSE, json!({ "start": to, "confirmed_by_caller": true, "replaces_previous": true })).await;
+    assert_eq!(v["status"], "booked", "{v}");
+    b.c.over().await;
+    assert_eq!((b.standing(), b.c.w.events()), (vec![to.clone()], vec![to]));
+
+    let b = booked_and_dropped(&at).await;
+    b.caller("剛剛約的那個我要取消。");
+    b.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+    b.caller("對，取消。");
+    let v = b.run(PROPOSE, json!({ "start": at, "withdraw": true, "confirmed_by_caller": true })).await;
+    assert_eq!(v["status"], "withdrawn", "{v}");
+    b.c.over().await;
+    assert!(b.standing().is_empty() && b.c.w.events().is_empty());
+}
+
+/// Back only to say goodbye, or booked once more: there once.
+#[tokio::test]
+async fn what_was_booked_before_is_there_once() {
+    let at = next(Weekday::Tue, 10);
+    for again in [false, true] {
+        let b = booked_and_dropped(&at).await;
+        if again {
+            b.caller("我要約時間。");
+            b.ai(&format!("請問是要約{}嗎？", say(&at, Lang::ZhTw)));
+            b.caller("對，沒錯。");
+            let v = b.run(PROPOSE, json!({ "start": at, "confirmed_by_caller": true, "replaces_previous": false })).await;
+            assert_eq!(v["status"], "booked", "{v}");
+        }
+        b.caller("那就這樣，謝謝，掰掰。");
+        b.c.over().await;
+        assert_eq!((b.standing(), b.c.w.events(), b.c.w.cal.lock().unwrap().asked("book")), (vec![at.clone()], vec![at.clone()], 1), "{again}");
+    }
+}
+
+/// They had an appointment from before the call. What they had done with it, or had
+/// said yes to and the model did not get to, holds; the text about it goes out once.
+#[tokio::test]
+async fn a_change_made_or_agreed_to_before_the_drop_holds() {
+    let (at, to) = (next(Weekday::Tue, 10), next(Weekday::Wed, 11));
+    let question = format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw));
+    let new = format!("請問是要改到{}，對嗎？", say(&to, Lang::ZhTw));
+    for (case, lines, events) in [
+        ("cancel agreed", ["我想取消預約。", &question, "對，取消。"], vec![]),
+        ("moved", ["我想改時間。", &new, "對，沒錯。"], vec![to.clone()]),
+    ] {
+        let c = Call::again(&at, Lang::ZhTw).await;
+        let (texting, calls) = (c.w.texting("direct").await, c.w.calls());
+        c.goes(&lines);
+        if case == "moved" {
+            let v = changes::manage(&c.s, "reschedule", json!({ "new_start": to, "confirmed_by_caller": true })).await;
+            assert_eq!(v["status"], "moved", "{v}");
+        }
+        let b = Back::new(c, &usual("direct")).await;
+        b.caller("喂？剛剛斷線了，那就這樣，掰掰。");
+        b.c.over().await;
+        assert_eq!((b.c.w.events(), b.c.w.store.list(0).await.len()), (events, 1), "{case}");
+        for _ in 0..2 {
+            b.c.w.owner(&texting, &calls).text_changes(&Client::new(), &b.c.s.book).await;
+        }
+        assert_eq!(b.c.w.texts().len(), 1, "{case}");
+    }
+}
+
+/// A time that was only kept stays kept while the two sessions change over, and nobody
+/// else gets it.
+#[tokio::test]
+async fn a_time_kept_before_the_drop_is_nobody_elses() {
+    let at = next(Weekday::Tue, 10);
+    let rt = usual("hold");
+    let c = Call::new(world("rw").await, &rt, Lang::ZhTw).await;
+    c.caller("我想約時間。");
+    c.ai(&format!("請問是要約{}嗎？", say(&at, Lang::ZhTw)));
+    c.caller("對，沒錯。");
+    let v = propose(&c.s, &at, json!({ "confirmed_by_caller": true })).await;
+    assert_eq!(v["held"], true, "{v}");
+    let b = Back::new(c, &rt).await;
+    assert_eq!(b.c.w.held(), vec![at.clone()]);
+    let other = b.c.w.call_with(&settings("hold"), "0912000002").await;
+    assert_eq!(check(&other, json!({ "start": at })).await["free"], false);
+    b.c.over().await;
+    assert_eq!(brief(&b.c.left()).len(), 1);
+}
+
+/// The calendar answers a write only after the line has dropped: it is not lost.
+#[tokio::test]
+async fn a_write_under_way_when_the_line_drops_is_waited_for() {
+    let at = next(Weekday::Tue, 10);
+    let rt = usual("direct");
+    let c = Call::new(world("rw").await, &rt, Lang::ZhTw).await;
+    let old = c.s.book.clone();
+    let running = old.start_proposal();
+    let b = Back::new(c, &rt).await;
+    assert!(b.standing().is_empty());
+    let appt = Appointment { start: at.clone(), end: at.clone(), status: PENDING.into(), ..Default::default() };
+    assert!(old.record(appt));
+    drop(running);
+    b.c.s.book.settled(TOOL_WAIT).await;
+    assert_eq!(b.standing(), vec![at]);
+}
