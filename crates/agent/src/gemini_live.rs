@@ -12191,7 +12191,12 @@ pub async fn run_session(
                         if asked {
                             ask_answer_in = Some(tokio::time::Instant::now());
                         }
-                        if errand.is_none() {
+                        // Only booking or changing a time may replace or clear what the
+                        // caller is still to be asked. A lookup of another slot, or any
+                        // other tool, must not let the AI hang up before that question.
+                        if errand.is_none()
+                            && matches!(done.name.as_str(), crate::appointments::PROPOSE | crate::appointments::MANAGE)
+                        {
                             ask_owed = crate::appointments::to_ask_caller(&done.response)
                                 .map(|ask| crate::end_call::Owed { ask, ai: audio_chunks_out, said: String::new() });
                             if ask_owed.is_some() && end_call_pending.is_some() && !closing_sm.caller_done() {

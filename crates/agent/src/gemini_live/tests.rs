@@ -2810,7 +2810,9 @@
         let runs = LAST_WORDS.iter().map(|&(lang, _, said)| async move {
             let words = Arc::new(std::sync::Mutex::new(String::new()));
             let t = Some(words.clone());
-            let mut socket = late_socket(vec![(2000, caller_said(said[0]))]);
+            // Past the cap, however long that cap is (it used to be 1.5s; 2s is inside 4s).
+            let past = crate::caller_tail::WAIT.as_millis() as u64 + 500;
+            let mut socket = late_socket(vec![(past, caller_said(said[0]))]);
             let t0 = tokio::time::Instant::now();
             let got = read_last_words(&mut socket, &t, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
             let took = t0.elapsed();
@@ -2824,6 +2826,23 @@
         let got = read_last_words(&mut silent, &None, Duration::from_millis(200), crate::caller_tail::QUIET).await;
         assert_eq!(got.why, "cap");
         assert!(t0.elapsed() < Duration::from_millis(600));
+    }
+
+    /// A poor line: the goodbye's text arrives 2–4 seconds after hangup, inside
+    /// the longer cap, and is written. Quiet after the words still ends the wait.
+    #[tokio::test]
+    async fn caller_tail_words_two_to_four_seconds_after_hangup_reach_the_transcript() {
+        for late in [2_500u64, 3_500] {
+            let words = Arc::new(std::sync::Mutex::new(String::new()));
+            let t = Some(words.clone());
+            let mut socket = late_socket(vec![(late, caller_said("好，謝謝，掰掰。"))]);
+            let got = read_last_words(&mut socket, &t, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+            assert_eq!(got.pieces, 1, "late={late} {got:?}");
+            assert!(got.why == "quiet" || got.why == "turn_complete", "late={late} {got:?}");
+            assert!(words.lock().unwrap().contains("掰掰"), "late={late}");
+            assert!(crate::caller_tail::WAIT >= Duration::from_millis(late));
+            assert_eq!(crate::caller_tail::QUIET, Duration::from_millis(300));
+        }
     }
 
     /// The turn completing after the caller's words ends the reading at once;

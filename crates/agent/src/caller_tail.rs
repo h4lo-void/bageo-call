@@ -21,12 +21,15 @@ use tokio::time::Instant;
 /// The caller spoke this recently (or still does) when the line went: their
 /// last words may still be on their way.
 pub const RECENT: Duration = Duration::from_secs(2);
-/// The longest the session reads on for them.
-pub const WAIT: Duration = Duration::from_millis(1500);
+/// The longest the session reads on for them. A poor line can take a few
+/// seconds. Kept shorter than the same-number reconnect window, so a redial
+/// in this time still joins the parked call before that call is settled.
+pub const WAIT: Duration = Duration::from_millis(4000);
 /// After a piece of their words, this long with no more ends the wait.
 pub const QUIET: Duration = Duration::from_millis(300);
 /// The longest the record waits for the session ([`WAIT`] and the socket's close).
-pub const RECORD_WAIT: Duration = Duration::from_millis(2500);
+/// Shorter than the same-number reconnect window, for the same reason as [`WAIT`].
+pub const RECORD_WAIT: Duration = Duration::from_millis(5000);
 
 /// What is known of the sessions writing into one transcript.
 pub struct Tail {

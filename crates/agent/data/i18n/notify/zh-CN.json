@@ -126,6 +126,7 @@
     "ap_sms_offline": "手机没连线",
     "ap_sms_timeout": "手机超时未响应",
     "ap_sms_code": "失败代码 {}",
+    "ap_done_nothing": "已完成，不用处理",
     "ap_sms_hi_owner": "你好，我是{}。",
     "ap_sms_hi": "你好。",
     "ap_sms_hi_shop": "你好，这里是{}。",

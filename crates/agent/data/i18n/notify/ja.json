@@ -126,6 +126,7 @@
     "ap_sms_offline": "スマホが接続されていません",
     "ap_sms_timeout": "スマホが時間内に応答しませんでした",
     "ap_sms_code": "エラーコード {}",
+    "ap_done_nothing": "済んでいます。対応は不要です",
     "ap_sms_hi_owner": "こんにちは、{}です。",
     "ap_sms_hi": "こんにちは。",
     "ap_sms_hi_shop": "お世話になっております。{}でございます。",

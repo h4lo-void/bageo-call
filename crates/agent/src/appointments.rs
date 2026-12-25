@@ -8612,6 +8612,11 @@ fn cancelled_line(start: &str, end: &str) -> String {
     format!("{} ({}; {})", when_range(locale::notify_lang(), start, end), OWNER_CALLER_CANCELLED.for_owner(), OWNER_RESTORE.for_owner())
 }
 
+/// A change finished on the call, for the owner's to-do: already done, nothing to confirm.
+pub(crate) fn done_nothing_to_do(lang: Lang) -> String {
+    locale::words(lang).ap_done_nothing.clone()
+}
+
 /// "This number's bookings, not changed: …"; None: there are none.
 fn untouched_line<'a>(list: impl Iterator<Item = &'a Prior>, lang: Lang) -> Option<String> {
     let each: Vec<String> = list
@@ -8717,12 +8722,23 @@ impl Owner<'_> {
             let was = when_range(lang, &d.start, &d.end);
             let left = self.store.get(&d.task).await.and_then(|t| t.appointment).filter(|a| a.status == DECLINED).and_then(|a| left_event(&a));
             let unheard = !d.told && !texted;
+            let heard_done = |line: String| format!("{line} {}", done_nothing_to_do(lang));
             match &d.to {
-                // Off as they asked, heard or not.
+                // Off as they asked, after the call or unheard: the owner may still undo it.
                 None if d.after || unheard => todo.push(cancelled_line(&d.start, &d.end)),
+                // Heard on the call: the same words, and nothing is left to confirm.
+                None if left.is_none() => {
+                    let line = format!("{} ({})", when_range(lang, &d.start, &d.end), OWNER_CALLER_CANCELLED.for_owner());
+                    todo.push(heard_done(line));
+                }
                 Some((start, end)) if d.after => {
                     let from = OWNER_MOVED_FROM.fill(lang, &[("when", &was)]);
                     todo.push(format!("{} ({}; {from})", when_range(lang, start, end), OWNER_CALLER_MOVED.for_owner()));
+                }
+                Some((start, end)) if !unheard => {
+                    let from = OWNER_MOVED_FROM.fill(lang, &[("when", &was)]);
+                    let line = format!("{} ({}; {from})", when_range(lang, start, end), OWNER_CALLER_MOVED.for_owner());
+                    todo.push(heard_done(line));
                 }
                 _ => {}
             }
@@ -23562,16 +23578,52 @@ pub(crate) mod calendar_calls {
                 o.text_changes(&Client::new(), &s.book).await;
                 let said = w.texts();
                 assert!(said.len() == 1 && said[0].contains("已取消") && !said[0].contains("不好意思"), "{said:?}");
-                // The summary is told, and nothing is left to do.
+                // Heard on the call: the program says it is done, and does not ask the owner to confirm.
                 s.book.mark_told(&at);
                 let out = left(&w, &s).await;
                 assert_eq!((out.results.len(), out.results[0].fact), (1, crate::summary::BookingFact::Withdrawn));
-                assert!(out.todo.is_none() && out.note.is_none(), "{out:?}");
+                let todo = out.todo.unwrap();
+                assert!(todo.contains(&super::super::done_nothing_to_do(crate::locale::notify_lang())) && out.note.is_none() && !todo.contains("沒有執行"), "{todo}");
                 // Cancelled by mistake: back as it was.
                 assert!(o.restore(&t.id, None, false).await.unwrap().is_ok());
                 let a = w.appt(&t.id).await;
                 assert_eq!((a.status == BOOKED, a.cancelled.as_str(), w.held().len() + w.events().len()), (accept == "direct", "", 1));
             }
+        }
+
+        /// Heard on the call: cancel and move are the program's to-do, marked done, and do not
+        /// ask the owner to confirm. Not done: the old line. Other words stay in the matter line
+        /// (the summary prompt), not in this ask.
+        #[tokio::test]
+        async fn summary_a_finished_change_does_not_ask_the_owner() {
+            let phrases: Vec<String> = crate::locale::ALL.iter().map(|l| super::super::done_nothing_to_do(*l)).collect();
+            assert!(phrases.iter().all(|p| !p.is_empty()) && phrases.iter().collect::<std::collections::HashSet<_>>().len() == phrases.len(), "{phrases:?}");
+            let done = super::super::done_nothing_to_do(crate::locale::notify_lang());
+            let w = world("rw").await;
+            let at = on(2, 10);
+            w.had("direct", &at, "Alex").await;
+            let s = w.call_again("direct").await;
+            assert_eq!(cancel(&s, &at).await["status"], "cancelled");
+            s.book.mark_told(&at);
+            let todo = left(&w, &s).await.todo.unwrap();
+            assert!(todo.contains(&done) && todo.contains("對方取消了預約") && !todo.contains("沒有執行"), "{todo}");
+
+            let w = world("rw").await;
+            let (old, new) = (on(2, 10), on(2, 13));
+            w.had("direct", &old, "Alex").await;
+            let s = w.call_again("direct").await;
+            assert_eq!(shift(&s, &old, &new).await["status"], "moved");
+            s.book.mark_told(&new);
+            let todo = left(&w, &s).await.todo.unwrap();
+            assert!(todo.contains(&done) && todo.contains("對方改了預約時間") && !todo.contains("沒有執行"), "{todo}");
+
+            let w = world("rw").await;
+            w.had("direct", &on(3, 10), "Alex").await;
+            let s = w.call_again("direct").await;
+            assert_eq!(manage(&s, "cancel", json!({ "date": day(&on(3, 10)), "name": "Alex" })).await["status"], "confirm_first");
+            exchange(&s);
+            let todo = left(&w, &s).await.todo.unwrap();
+            assert!(todo.contains("沒有執行") && !todo.contains(&done), "{todo}");
         }
 
         /// The AI asked of its own accord before it called anything: no second question.
@@ -23741,7 +23793,8 @@ pub(crate) mod calendar_calls {
             // Not heard of, and no text can tell them: the owner knows it is off.
             assert!(left(&w, &s).await.todo.unwrap().contains("對方取消了預約"));
             s.book.mark_told(&on(2, 10));
-            assert!(left(&w, &s).await.todo.is_none());
+            let heard = left(&w, &s).await.todo.unwrap();
+            assert!(heard.contains(&super::super::done_nothing_to_do(crate::locale::notify_lang())) && !heard.contains("沒有執行"), "{heard}");
         }
 
         #[tokio::test]

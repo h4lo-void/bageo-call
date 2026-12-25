@@ -126,6 +126,7 @@
     "ap_sms_offline": "le téléphone n'est pas connecté",
     "ap_sms_timeout": "Le téléphone n'a pas répondu (délai dépassé)",
     "ap_sms_code": "code d'erreur {}",
+    "ap_done_nothing": "C'est fait, rien à faire",
     "ap_sms_hi_owner": "Bonjour, c'est {}. ",
     "ap_sms_hi": "Bonjour. ",
     "ap_sms_hi_shop": "Bonjour, ici {}. ",

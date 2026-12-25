@@ -126,6 +126,7 @@
     "ap_sms_offline": "das Telefon ist nicht verbunden",
     "ap_sms_timeout": "Telefon hat nicht geantwortet (Zeitüberschreitung)",
     "ap_sms_code": "Fehlercode {}",
+    "ap_done_nothing": "Erledigt, nichts zu tun",
     "ap_sms_hi_owner": "Hallo, hier ist {}. ",
     "ap_sms_hi": "Hallo. ",
     "ap_sms_hi_shop": "Guten Tag, hier ist {}. ",
