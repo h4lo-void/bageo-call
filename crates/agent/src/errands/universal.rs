@@ -3715,46 +3715,75 @@ pub fn names_add_charge(text: &str) -> bool {
     crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
 }
 
-/// Words before an "included" word that turn it round, up to three words back
-/// in the same clause ("livraison non comprise", "chưa bao gồm"). An
-/// apostrophe splits its word ("isn't" is "isn" "t").
+/// Words that deny the "included" after them ("livraison non comprise",
+/// "chưa bao gồm"). An apostrophe splits its word ("isn't" is "isn" "t").
 const DENIES: &[&str] = &[
     "not", "no", "non", "never", "without", "isn", "aren", "wasn", "weren", "doesn", "don", "pas", "sans", "sin", "ni", "sem", "não", "nao", "nicht", "kein", "keine", "keinen", "ohne", "не", "без", "לא", "ללא", "בלי", "אינו", "אינה", "אינם", "ليس",
     "ليست", "غير", "لا", "بدون", "không", "chưa", "chẳng", "नहीं", "बिना",
 ];
-/// The same in Chinese, at most three characters before, and what only looks it.
+/// The only words, beside those of a charge ([CHARGE_WORDS]), that may stand
+/// between such a word and what it denies ("is not yet included", "nicht mit
+/// inbegriffen"). Any other means it denied something else ("no problem,
+/// shipping included").
+const BETWEEN: &[&str] = &[
+    "t", "s", "est", "is", "are", "was", "were", "be", "been", "being", "yet", "actually", "necessarily", "really", "completely", "the", "in", "price", "frais", "port", "de", "le", "la", "les", "dans", "prix", "encore", "toujours", "forcément", "être",
+    "está", "esta", "están", "estan", "va", "van", "ha", "sido", "todavía", "aún", "en", "el", "precio", "estão", "ainda", "o", "foi", "ist", "sind", "war", "mit", "im", "preis", "noch", "в", "стоимость", "цену", "был", "была", "было", "были", "có", "được", "là",
+];
+/// The same in Chinese: right before, but for the words of [HAN_BETWEEN].
 const DENIES_HAN: &[char] = &['不', '沒', '没', '未', '非', '無', '无'];
-const AGREES_HAN: &[&str] = &["沒錯", "没错", "沒問題", "没问题"];
-/// Japanese, Korean and Hindi turn it round after the word ("含まれません",
-/// "포함되지 않", "शामिल नहीं").
-const DENIES_AFTER: &[&str] = &["ません", "ない", "지 않", "지않", "안 됩", "안 돼", "안 되", "아니", "아닙", "아님", "नहीं"];
+const HAN_BETWEEN: &[char] = &['有', '會', '会', '被', '是', '在', '內', '内', '都', '算'];
+/// Japanese, Korean and Hindi deny after the word: these right after it, no
+/// word of its own between ("込みで問題ない" denies no "込み").
+const JA_DENIES: &[&str] = &[
+    "ではない", "ではありません", "ではございません", "ではなく", "じゃない", "じゃありません", "じゃなく", "でない", "でなく", "ません", "ない", "ず", "ておりません", "ておらず", "ていません", "ていない", "てはいません", "てはおりません", "てない", "にはなりません", "にはならない", "とはなりません",
+];
+const JA_BETWEEN: &[&str] = &["の価格", "の値段", "の金額", "の料金"];
+const KO_DENIES: &[&str] = &["아니", "아닙", "아님", "안됩", "안돼", "안됨", "안되", "안해", "안했", "지않", "지는않", "되지않", "되지는않", "되진않", "되어있지않", "되어있지는않", "돼있지않", "하지않"];
+const KO_BETWEEN: &[&str] = &["이", "은", "는", "도", "가"];
+const HI_DENIES: &[&str] = &["नहीं"];
+const HI_BETWEEN: &[&str] = &["है", "हैं", "किया गया"];
 
-/// One of the `included` words in `low` (lower case) is said not to be so.
+/// One of the `included` words in `low` (lower case) is itself denied.
 fn denies_included(low: &str, included: &[&str]) -> bool {
     let joined = |s: &str| word_chars(s).into_iter().collect::<String>();
-    let mut low = low.to_string();
-    for yes in AGREES_HAN {
-        low = low.replace(yes, ", ");
-    }
+    // Without spaces or the marks [word_chars] makes spaces of.
+    let compact = |s: &str| word_chars(s).into_iter().filter(|c| *c != ' ').collect::<String>();
+    let denied_after = |after: &str, between: &[&str], denies: &[&str]| {
+        let after = compact(after);
+        let rest = between.iter().find_map(|w| after.strip_prefix(&compact(w))).unwrap_or(&after);
+        denies.iter().any(|no| rest.starts_with(&compact(no)) || after.starts_with(&compact(no)))
+    };
+    let denied_before = |before: &str| {
+        let word = before
+            .split_whitespace()
+            .rev()
+            .take(6)
+            .find(|t| DENIES.iter().any(|no| joined(no) == *t) || !BETWEEN.iter().chain(CHARGE_WORDS).any(|w| joined(w) == *t));
+        let spaced = word.is_some_and(|t| DENIES.iter().any(|no| joined(no) == t));
+        let han = before.trim_end().trim_end_matches(HAN_BETWEEN).ends_with(DENIES_HAN);
+        // Thai "ไม่" has no space before what it denies.
+        let mut thai = compact(before);
+        for w in ["ได้", "ใช่", "ถูก", "มี"] {
+            if let Some(cut) = thai.strip_suffix(&compact(w)) {
+                thai = cut.to_string();
+            }
+        }
+        // "불포함", "미포함" are one word; "안" and "못" stand before it.
+        let korean = ["불", "미"].iter().any(|no| before.strip_suffix(no).is_some_and(|r| r.is_empty() || r.ends_with(' ')))
+            || matches!(before.split_whitespace().next_back(), Some("안" | "못"));
+        spaced || han || thai.ends_with(&compact("ไม่")) || korean
+    };
     let clauses = low.split(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '，' | '。' | '；' | '：' | '！' | '？' | '、' | '،' | '؛' | '।' | '\n'));
     clauses.into_iter().any(|clause| {
         let clause = joined(clause);
         included.iter().map(|w| joined(w)).filter(|w| !w.is_empty()).any(|w| {
             clause.match_indices(w.as_str()).any(|(at, _)| {
                 let (before, after) = (&clause[..at], &clause[at + w.len()..]);
-                let tail = |n: usize| before.chars().rev().take(n).collect::<Vec<_>>();
-                let near = before.split_whitespace().rev().take(3).any(|t| DENIES.iter().any(|no| joined(no) == t));
-                let han = tail(3).iter().any(|c| DENIES_HAN.contains(c));
-                // Thai "ไม่" has no space before what it denies.
-                let thai = tail(10).into_iter().rev().collect::<String>().contains(&joined("ไม่"));
-                let korean = ["불", "미", "안", "못"].iter().any(|no| before.trim_end().ends_with(no));
-                let next: String = after.chars().take(8).collect();
-                near || han || thai || korean || DENIES_AFTER.iter().any(|no| next.contains(&joined(no)))
+                denied_before(before) || denied_after(after, JA_BETWEEN, JA_DENIES) || denied_after(after, KO_BETWEEN, KO_DENIES) || denied_after(after, HI_BETWEEN, HI_DENIES)
             })
         })
     })
 }
-
 /// `text` says what it names is already in the price ("含運費", "including
 /// shipping"), and nothing in it that is left out or comes on top.
 pub fn says_all_included(text: &str) -> bool {
@@ -4695,6 +4724,61 @@ mod tests {
         }
     }
 
+    /// Only a word that denies "included" itself takes it back, not one that
+    /// denies something else in the same breath.
+    #[test]
+    fn only_a_denial_of_included_takes_it_back() {
+        let mut wrong = Vec::new();
+        for said in [
+            "4500円、送料込みで問題ない",
+            "4500円です、送料込みなので大丈夫ですし問題ありません",
+            "45,000원, 배송비 포함, 문제 아닙니다",
+            "45,000원 배송비 포함 문제 아닙니다",
+            "45,000원 배송비 포함 문제없습니다",
+            "$45 no problem shipping included",
+            "45 euros no hay problema envío incluido",
+            "45 euros pas de souci livraison comprise",
+            "45 Euro kein Problem inklusive Versand",
+            "45 euros sem problema frete incluído",
+            "80₽ без проблем доставка включена",
+            "80 đồng không vấn đề đã bao gồm",
+            "總共 80 元沒問題含運費",
+        ] {
+            if !says_all_included(said) {
+                wrong.push(format!("included, read as not: {said}"));
+            }
+        }
+        for said in [
+            "45 euros, livraison non comprise",
+            "45 euros, la livraison n'est pas encore comprise",
+            "45 Euro, Versand nicht inbegriffen",
+            "45 Euro, Versand ist nicht mit inbegriffen",
+            "$45, shipping not included",
+            "$45, shipping isn't yet included",
+            "$45, no shipping included",
+            "45 euros, el envío no está incluido",
+            "45 euros, o frete não está incluso",
+            "80 元，運費沒有包含",
+            "80 元，运费未包含在内",
+            "4500円、送料込みではない",
+            "4500円、送料込みじゃないです",
+            "4500円、送料込みではございません",
+            "4500円、送料は含まれてはいません",
+            "4500円、送料込みの価格ではありません",
+            "45,000원, 배송비 포함 안 됨",
+            "45,000원, 배송비는 포함되지 않습니다",
+            "45,000원, 배송비 포함이 아닙니다",
+            "45,000원, 배송비 미포함",
+            "80 บาท ยังไม่ได้รวมค่าส่ง",
+            "80 đồng, phí vận chuyển chưa có bao gồm",
+            "₹80 shipping शामिल है नहीं",
+        ] {
+            if says_all_included(said) {
+                wrong.push(format!("not included, read as included: {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
     #[test]
     fn iso_list_is_sorted_and_known_codes_read() {
         assert!(ISO_4217.windows(2).all(|w| w[0] < w[1]));
