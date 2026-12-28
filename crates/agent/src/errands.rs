@@ -12682,6 +12682,52 @@ mod tests {
         }
     }
 
+    /// The shop is hanging up, or cannot wait, and the owner has not answered.
+    /// The note must not promise a reply or a call back for them. Both identities.
+    #[test]
+    fn errand_closing_notes_do_not_promise_a_reply_or_a_call_back() {
+        let promises = [
+            "will get back",
+            "will confirm and",
+            "will call them back",
+            "will call you back",
+            "you will get back",
+            "you will call",
+            "you will think it over",
+            "think it over and get back",
+            "think it over and call",
+        ];
+        for as_owner in [false, true] {
+            let notes = [
+                leaving_instruction(as_owner, "Alex", "Is 7:30 free?"),
+                unreachable_instruction(as_owner, "Alex", "Is 7:30 free?"),
+                still_asking_context(as_owner, Lang::En, &["Is 7:30 free?"]),
+            ];
+            for note in notes {
+                let low = note.to_lowercase();
+                for p in promises {
+                    assert!(!low.contains(p), "promise {p:?} in {note}");
+                }
+                assert!(low.contains("not decided"), "{note}");
+                assert!(low.contains("offered") && low.contains("noted"), "{note}");
+                assert!(low.contains("thank"), "{note}");
+                assert!(low.contains("never promise a reply or a call back"), "{note}");
+                assert!(low.contains("never say when"), "{note}");
+                assert!(low.contains("do not say it is booked or refused"), "{note}");
+                assert!(low.contains("answer honestly that it is not known"), "{note}");
+                let who = if as_owner { "from you or anyone" } else { "or anyone" };
+                assert!(low.contains(who), "{note}");
+                if as_owner {
+                    assert!(!low.contains("alex will"), "{note}");
+                }
+            }
+        }
+        assert!(leaving_instruction(false, "Alex", "Is 7:30 free?").to_lowercase().contains("from alex or anyone"));
+        assert!(unreachable_instruction(false, "Alex", "Is 7:30 free?").to_lowercase().contains("from alex or anyone"));
+        assert!(leaving_instruction(true, "Alex", "Is 7:30 free?").to_lowercase().contains("from you or anyone"));
+        assert!(unreachable_instruction(true, "Alex", "Is 7:30 free?").to_lowercase().contains("from you or anyone"));
+    }
+
     /// Restore the active locale after tests that change the owner name.
     struct ActiveGuard(crate::locale::Active);
 
