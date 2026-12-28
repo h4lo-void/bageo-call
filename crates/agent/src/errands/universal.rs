@@ -3393,7 +3393,7 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
     ("₽", "RUB"), ("₴", "UAH"), ("₦", "NGN"), ("円", "JPY"), ("원", "KRW"), ("美元", "USD"), ("美金", "USD"), ("日元", "JPY"), ("日圓", "JPY"), ("日幣", "JPY"),
     ("日币", "JPY"), ("韓元", "KRW"), ("韩元", "KRW"), ("人民幣", "CNY"), ("人民币", "CNY"), ("港幣", "HKD"), ("港币", "HKD"), ("台幣", "TWD"), ("台币", "TWD"),
     ("歐元", "EUR"), ("欧元", "EUR"), ("英鎊", "GBP"), ("英镑", "GBP"), ("泰銖", "THB"), ("泰铢", "THB"), ("บาท", "THB"), ("euro", "EUR"), ("yen", "JPY"),
-    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"),
+    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"), ("đ", "VND"),
     ("руб", "RUB"), ("рубль", "RUB"), ("рубля", "RUB"), ("рубли", "RUB"), ("рублей", "RUB"), ("рублю", "RUB"), ("рублям", "RUB"), ("рублем", "RUB"), ("рублём", "RUB"), ("рублями", "RUB"), ("рублях", "RUB"),
     ("שקל", "ILS"), ("שקלים", "ILS"), ("ש״ח", "ILS"), ("ש\"ח", "ILS"),
 ];
@@ -3401,7 +3401,7 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
 /// Names of [CURRENCY_NAMES] that are none inside another word ("рубашка",
 /// the weight "משקל").
 const WHOLE_WORDS: &[&str] = &[
-    "reais", "đồng", "vnđ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
+    "reais", "đồng", "vnđ", "đ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
 ];
 /// "đồng" in these is no money: to agree, a clock, a colleague, a uniform, a contract…
 const DONG_WORDS: &[&str] = &[
@@ -3409,12 +3409,27 @@ const DONG_WORDS: &[&str] = &[
     "hợp đồng", "cộng đồng", "hội đồng",
 ];
 
-/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word.
+/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word. A
+/// number written against it ("500руб", "500đ") ends where it starts.
 fn has_currency_word(low: &str, name: &str) -> bool {
-    if name != "đồng" {
-        return has_words(low, name);
+    let mut apart = String::with_capacity(low.len());
+    let mut before = ' ';
+    for ch in low.chars() {
+        if before.is_alphanumeric() && ch.is_alphanumeric() && before.is_numeric() != ch.is_numeric() {
+            apart.push(' ');
+        }
+        apart.push(ch);
+        before = ch;
     }
-    has_words(&DONG_WORDS.iter().fold(low.to_string(), |s, w| s.replace(w, ", ")), name)
+    match name {
+        "đồng" => has_words(&DONG_WORDS.iter().fold(apart, |s, w| s.replace(w, ", ")), name),
+        // One letter: money only right after its number.
+        "đ" => {
+            let words: Vec<&str> = apart.split_whitespace().collect();
+            words.windows(2).any(|w| w[0].ends_with(char::is_numeric) && w[1].trim_end_matches(|c: char| !c.is_alphanumeric()) == name)
+        }
+        _ => has_words(&apart, name),
+    }
 }
 
 /// The one currency `source` names (an ISO code in capitals, or a sign or
@@ -3579,13 +3594,13 @@ pub fn money_mentions(text: &str) -> Vec<String> {
         let named = |s: &str, orig: &str, end: bool| -> Option<usize> {
             let (s, orig) = if end { (s.trim_end(), orig.trim_end()) } else { (s.trim_start(), orig.trim_start()) };
             // [WHOLE_WORDS] end where the word does, read past the window; "đồng"
-            // only follows its number.
+            // and "đ" only follow their number.
             let hit = |w: &str| {
                 if !WHOLE_WORDS.contains(&w) {
                     return if end { s.ends_with(w) } else { s.starts_with(w) };
                 }
                 if end {
-                    w != "đồng" && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
+                    !matches!(w, "đồng" | "đ") && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
                 } else {
                     let rest: String = low[j..(j + 24).min(low.len())].iter().collect();
                     let rest = rest.trim_start();
@@ -4840,7 +4855,7 @@ mod tests {
         let mut wrong = Vec::new();
         for said in [
             "5 рубашек", "новая рубашка за 5", "рубеж 5", "המשקל כבד 5", "משקל 5", "5 משקלים",
-            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm",
+            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm", "5 đi", "phòng đ 5", "5đi", "5рубашек",
         ] {
             if !money_mentions(said).is_empty() || currency_named(said).is_some() {
                 wrong.push(format!("no money: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
@@ -4852,7 +4867,7 @@ mod tests {
             }
         }
         for (said, code) in [
-            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
+            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("500đ", "VND"), ("500.000đ", "VND"), ("500 đ.", "VND"), ("500đồng", "VND"), ("80руб", "RUB"), ("80руб.", "RUB"), ("80ש״ח", "ILS"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
             ("80 שקל", "ILS"), ("80 שקלים", "ILS"), ("80 ש״ח", "ILS"), ("80 ₪", "ILS"), ("50 reais", "BRL"),
         ] {
             if money_mentions(said).is_empty() || currency_named(said).as_deref() != Some(code) {
