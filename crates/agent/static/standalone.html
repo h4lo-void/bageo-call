@@ -12513,6 +12513,9 @@ let faqSnap = "";
 let faqErr = "";
 let faqSeq = 0;
 let faqItemKind = "price";
+let faqImportText = "";
+let faqPreview = null;
+let faqApplied = null;
 
 function faqCall(path, opts) {
   if (typeof window.__faqFetch === "function") return window.__faqFetch(path, opts);
@@ -12613,6 +12616,7 @@ function faqTitleOf(path) {
   if (p[0] === "import" && p[1] === "preview") return t("faq_confirm");
   if (p[0] === "import") return t("faq_import");
   if (p[0] === "export") return t("faq_export");
+  if (p[0] === "guide") return t("faq_guide");
   if (p[0] === "omitted") return t("faq_which_title");
   return t("faq_title");
 }
@@ -12746,6 +12750,7 @@ function faqRender(host, path, live) {
   else if (p[0] === "import" && p[1] === "preview") faqImportPreview(host, live);
   else if (p[0] === "import") faqImport(host, live);
   else if (p[0] === "export") faqExport(host, live);
+  else if (p[0] === "guide") faqGuide(host, live);
   else if (p[0] === "omitted") faqOmittedPage(host, live);
   else faqHome(host, live);
   if (live && faqErr) {
@@ -12825,7 +12830,14 @@ function faqHome(host) {
     host.append(h("ol", {}, h("li", { text: t("faq_step1") }), h("li", { text: t("faq_step2") }), h("li", { text: t("faq_step3") })));
   }
 }
-function faqHomeTools() {}
+function faqHomeTools(host) {
+  host.append(
+    h("button", { type: "button", class: "btn", dataset: { nav: "1" }, text: t("faq_import"), onclick: () => faqGo("import") }),
+    h("button", { type: "button", class: "btn", dataset: { nav: "1" }, text: t("faq_export"), onclick: () => faqGo("export") }),
+    h("button", { type: "button", class: "btn", dataset: { nav: "1" }, text: t("faq_guide"), onclick: () => faqGo("guide") })
+  );
+  if (faqData && faqData.undo) host.append(h("button", { type: "button", class: "btn", text: t("faq_undo"), onclick: () => faqUndo() }));
+}
 function faqHoursFilled() {
   const hours = (faqData && faqData.hours) || {};
   if (String(hours.last_order || hours.holiday || hours.note || "").trim()) return true;
@@ -13358,9 +13370,328 @@ async function faqWrite(path, body, keep, method) {
     return null;
   }
 }
-function faqImport() {}
-function faqImportPreview() {}
-function faqExport() {}
+const FAQ_BYTES = 512 * 1024;
+const FAQ_SET_KEYS = {
+  appointment_hours: "f_appt_hours",
+  appointment_minutes: "f_appt_len",
+  appointment_buffer_minutes: "f_appt_buffer",
+  appointment_min_notice_minutes: "f_appt_notice",
+  appointment_horizon_days: "f_appt_horizon",
+  about_parcel: "ab_parcel",
+  appointment_cancel_notice_minutes: "faq_cancel_notice",
+};
+function faqBytes(text) {
+  return new TextEncoder().encode(String(text || "")).length;
+}
+function faqBinary(buf, mime, name) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0) return true;
+  const type = String(mime || "");
+  if (/^text\//.test(type)) return false;
+  if (/\.(txt|md|text|markdown)$/i.test(name || "")) return false;
+  if (!type || type === "application/octet-stream") return false;
+  return true;
+}
+function faqPickFile() {
+  return new Promise((resolve) => {
+    if (window.BageoAndroid && typeof window.BageoAndroid.pickTextFile === "function") {
+      window.__faqPicked = (r) => resolve(r || { error: "cancelled" });
+      try { window.BageoAndroid.pickTextFile(FAQ_BYTES); }
+      catch (_) { resolve({ error: "cancelled" }); }
+      return;
+    }
+    const input = h("input", { type: "file", accept: ".txt,.md,.text,text/plain,text/markdown" });
+    let settled = false;
+    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
+    input.addEventListener("cancel", () => done({ error: "cancelled" }));
+    input.addEventListener("change", async () => {
+      const f = input.files && input.files[0];
+      if (!f) { done({ error: "cancelled" }); return; }
+      if (f.size > FAQ_BYTES) { done({ error: "too_large" }); return; }
+      const buf = await f.arrayBuffer();
+      if (faqBinary(buf, f.type, f.name)) { done({ error: "not_text" }); return; }
+      done({ text: new TextDecoder("utf-8").decode(buf) });
+    });
+    document.body.append(input);
+    input.click();
+    input.remove();
+  });
+}
+function faqImportErr(code) {
+  const el = $("faqImportErr");
+  if (!el) return;
+  const msg = code === "too_large" ? t("faq_err_big") : code === "not_text" ? t("faq_err_text") : code === "cancelled" ? t("faq_pick_cancel") : t("faq_err_save");
+  el.hidden = false;
+  el.textContent = msg;
+}
+function faqImport(host) {
+  host.append(h("p", { text: t("faq_import_hint") }));
+  const ta = h("textarea", { id: "faqImportText", dir: "auto", value: faqImportText });
+  ta.addEventListener("input", () => { faqImportText = ta.value; });
+  host.append(ta);
+  host.append(h("div", { id: "faqImportErr", class: "banner bad", role: "alert", hidden: true }));
+  host.append(h("div", { class: "faq-acts" },
+    h("button", { type: "button", class: "btn", text: t("faq_pick"), onclick: faqPick }),
+    h("button", { type: "button", class: "btn primary", text: t("faq_next"), onclick: faqPreviewGo })));
+}
+async function faqPick() {
+  const r = await faqPickFile();
+  if (r && r.text != null) {
+    faqImportText = String(r.text);
+    const ta = $("faqImportText");
+    if (ta) ta.value = faqImportText;
+    const el = $("faqImportErr");
+    if (el) el.hidden = true;
+    return;
+  }
+  faqImportErr((r && r.error) || "cancelled");
+}
+async function faqPreviewGo() {
+  const ta = $("faqImportText");
+  if (ta) faqImportText = ta.value;
+  if (faqBytes(faqImportText) > FAQ_BYTES) { faqImportErr("too_large"); return; }
+  try {
+    faqPreview = await faqCall("/faq/import/preview", jsonBody("POST", { text: faqImportText }));
+    faqApplied = null;
+    faqErr = "";
+    faqGo("import/preview", true);
+  } catch (e) {
+    const code = e && e.data && e.data.code;
+    faqImportErr(e && e.status === 413 || code === "too_large" ? "too_large" : "save");
+  }
+}
+function faqSetVal(v) {
+  if (Array.isArray(v)) return v.map((r) => (r && r.from ? r.from + "–" + (r.to || "") : "")).filter(Boolean).join(", ");
+  if (v && typeof v === "object") return "";
+  return v == null ? "" : String(v);
+}
+function faqPriceNode(id) {
+  const neu = [].concat(faqPreview.modified || [], faqPreview.added || []).find((it) => it.id === id);
+  const old = ((faqData && faqData.items) || []).find((it) => it.id === id);
+  const row = h("div");
+  row.append(h("span", { text: (neu && neu.name) || (old && old.name) || id }), " ");
+  const prices = h("bdi", { dir: "ltr" });
+  prices.append(h("span", { text: ((old && old.prices) || []).join(", ") || "—" }));
+  prices.append(h("span", { text: " → " }));
+  prices.append(h("span", { text: ((neu && neu.prices) || []).join(", ") }));
+  row.append(prices);
+  return row;
+}
+function faqWentPublic(it) {
+  const old = ((faqData && faqData.items) || []).find((x) => x.id === it.id);
+  return !!(old && old.contacts_only && it && !it.contacts_only);
+}
+function faqImportPreview(host) {
+  const p = faqPreview;
+  if (!p) { host.append(faqBanner("bad", t("faq_err_save"))); return; }
+  if (faqApplied) {
+    host.append(faqBanner("", t("m_autosaved")));
+    if (faqApplied.settings_failed && faqApplied.settings_failed.length) host.append(faqBanner("warn", t("faq_part_set")));
+    if (faqApplied.closures_failed) host.append(faqBanner("warn", t("faq_part_off")));
+    if (faqApplied.settings_skipped && faqApplied.settings_skipped.length) host.append(faqBanner("", t("faq_rejected")));
+    if (faqApplied.undo) host.append(h("p", {}, h("button", { type: "button", class: "btn", text: t("faq_undo"), onclick: () => faqUndo() })));
+  }
+  host.append(h("p", { text: t("faq_added", { n: (p.added || []).length }) + "  " + t("faq_modified", { n: (p.modified || []).length }) + "  " + t("faq_deleted", { n: (p.deleted || []).length }) }));
+  if (p.format_newer) host.append(faqBanner("warn", t("faq_format_newer")));
+  if (p.hours_skipped) host.append(faqBanner("", t("faq_hours_skip")));
+  if (p.slow) host.append(faqBanner("warn", t("faq_slow")));
+  if ((p.price_changes || []).length) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_price_chg") }));
+    for (const id of p.price_changes) box.append(faqPriceNode(id));
+    host.append(box);
+  }
+  const pub = [].concat(p.modified || [], p.added || []).filter(faqWentPublic);
+  if (pub.length) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_to_public") }));
+    for (const it of pub) box.append(h("div", { text: it.name || it.id }));
+    host.append(box);
+  }
+  if ((p.setting_changes || []).length || (p.closures_to_add || []).length) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_set_chg") }));
+    for (const ch of p.setting_changes || []) {
+      const key = FAQ_SET_KEYS[ch.key] || "";
+      const row = h("div");
+      row.append(h("span", { text: (key && hasText(key) ? t(key) : ch.key) + " " }));
+      const vals = h("bdi", { dir: "ltr" });
+      vals.append(h("span", { text: faqSetVal(ch.old) }), h("span", { text: " → " }), h("span", { text: faqSetVal(ch.new) }));
+      row.append(vals);
+      box.append(row);
+    }
+    for (const c of p.closures_to_add || []) {
+      const when = c.from === c.to ? c.from : c.from + "–" + c.to;
+      const row = h("div");
+      row.append(h("span", { text: t("faq_off_add") + " " }), faqLtr(when));
+      if (c.reason) row.append(h("span", { text: " " + c.reason }));
+      const n = typeof boOffOn === "function" ? boOffOn(c.from, c.to).length : 0;
+      if (n) {
+        row.append(h("span", { text: " " + t("faq_pending_n", { n }) + " " }));
+        row.append(h("button", { type: "button", class: "link", text: t("faq_go_see"), onclick: () => { haptic("tap"); setHash("bookings"); } }));
+      }
+      box.append(row);
+    }
+    host.append(box);
+  }
+  const unsure = [].concat(p.added || [], p.modified || []).filter((it) => it.unsure);
+  if (unsure.length) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_unsure") }));
+    for (const it of unsure) box.append(h("div", {}, h("span", { text: it.name || "" }), " ", h("button", { type: "button", class: "link", text: t("faq_fix"), onclick: () => faqGo("import") })));
+    host.append(box);
+  }
+  if ((p.errors || []).length) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_bad_lines") }));
+    for (const er of p.errors) {
+      const row = h("div");
+      if (er.line) row.append(h("span", { text: t("faq_line", { n: er.line }) + " " }));
+      row.append(h("span", { text: er.text || "" }));
+      box.append(row);
+    }
+    box.append(h("button", { type: "button", class: "link", text: t("faq_back_edit"), onclick: () => faqGo("import") }));
+    host.append(box);
+  }
+  if ((p.omitted || []).length) host.append(faqBanner("warn", t("faq_omitted", { n: p.omitted.length })));
+  if (p.incomplete) {
+    const box = h("div", { class: "bcard" }, h("h3", { class: "gl", text: t("faq_incomplete") }));
+    if (p.last_item) box.append(h("div", { text: p.last_item }));
+    host.append(box);
+  }
+  if ((p.unknown_fields || []).length) host.append(h("p", { text: t("faq_unknown") + " " + p.unknown_fields.join(", ") }));
+  if ((p.rejected_settings || []).length) host.append(faqBanner("", t("faq_rejected")));
+  if ((p.not_applied || []).length) host.append(faqBanner("", t("faq_not_applied")));
+  const missing = (p.delete_ids || p.deleted || []).length;
+  if (missing && !p.format_newer) {
+    const can = p.can_delete !== false && !p.incomplete;
+    const ck = h("input", { type: "checkbox", id: "faqDelMiss", disabled: !can });
+    host.append(h("p", { text: t("faq_keep_n", { n: (p.delete_ids || []).length || (p.deleted || []).length }) }));
+    host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_delete_missing") })), bswitch(ck)));
+  }
+  const lists = h("details", { class: "fold" });
+  const sum = h("summary");
+  sum.append(faqIcon(), h("span", { text: t("faq_see_all") }));
+  const all = h("div");
+  for (const [label, arr] of [[t("faq_added", { n: (p.added || []).length }), p.added], [t("faq_modified", { n: (p.modified || []).length }), p.modified], [t("faq_deleted", { n: (p.deleted || []).length }), p.deleted]]) {
+    if (!(arr || []).length) continue;
+    all.append(h("h3", { class: "gl", text: label }));
+    for (const it of arr) {
+      const row = h("div");
+      row.append(h("span", { text: it.name || it.id || "" }));
+      if (faqWentPublic(it)) row.append(h("span", { class: "faq-mark", text: " · " + t("faq_to_public") }));
+      all.append(row);
+    }
+  }
+  lists.append(sum, all);
+  host.append(lists);
+  if (!p.format_newer && !faqApplied) {
+    const label = (p.errors || []).length ? t("faq_save_part") : t("faq_save_in");
+    host.append(h("div", { class: "faq-foot" },
+      h("button", { type: "button", class: "btn", text: t("cancel"), onclick: () => faqGo("import") }),
+      h("button", { type: "button", class: "btn primary", text: label, onclick: faqApplyImport })));
+  }
+}
+async function faqApplyImport() {
+  const del = $("faqDelMiss") && $("faqDelMiss").checked && !$("faqDelMiss").disabled;
+  try {
+    const d = await faqCall("/faq/import/apply", jsonBody("POST", { rev: Number(faqData.rev) || 0, text: faqImportText, delete_missing: !!del }));
+    faqApplied = d;
+    faqErr = "";
+    try { await faqReload(); } catch (_) { if (d.rev != null) faqData.rev = d.rev; }
+    if (d.undo != null && faqData) faqData.undo = d.undo;
+    faqPaint();
+  } catch (e) {
+    const code = String((e && e.data && e.data.code) || "");
+    if (e && e.status === 413 || code === "too_large") { faqShowStay(t("faq_err_big")); return; }
+    if (e && e.status === 409 && code === "just_changed") {
+      faqErr = t("faq_err_changed");
+      try { await faqReload(); } catch (_) { if (e.data && e.data.rev != null) faqData.rev = e.data.rev; }
+      try { faqPreview = await faqCall("/faq/import/preview", jsonBody("POST", { text: faqImportText })); } catch (_) {}
+      faqPaint();
+      return;
+    }
+    if (e && e.status === 409) { faqShowStay(t("faq_err_newer")); return; }
+    faqShowStay(t("faq_err_save"));
+  }
+}
+async function faqUndo() {
+  try {
+    const d = await faqCall("/faq/import/undo", jsonBody("POST", { rev: Number(faqData.rev) || 0 }));
+    faqApplied = null;
+    try { await faqReload(); } catch (_) { if (d.rev != null && faqData) faqData.rev = d.rev; }
+    if (faqData) faqData.undo = false;
+    faqErr = d.kept_manual && d.kept_manual.length ? t("faq_undo_kept") : "";
+    toast(t("m_autosaved"));
+    faqPaint();
+  } catch (e) {
+    const code = String((e && e.data && e.data.code) || "");
+    if (code === "just_changed") {
+      try { await faqReload(); } catch (_) {}
+      faqShowStay(t("faq_err_changed"));
+      return;
+    }
+    faqShowStay(code === "nothing" ? t("faq_nothing") : t("faq_err_save"));
+  }
+}
+function faqExport(host) {
+  const ck = h("input", { type: "checkbox", id: "faqIncCt" });
+  host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_include_ct") })), bswitch(ck)));
+  host.append(h("div", { class: "faq-acts" },
+    h("button", { type: "button", class: "btn", text: t("faq_copy"), onclick: () => faqRunExport("copy") }),
+    h("button", { type: "button", class: "btn", text: t("faq_save_file"), onclick: () => faqRunExport("file") }),
+    h("button", { type: "button", class: "btn primary", text: t("faq_share_go"), onclick: () => faqRunExport("share") })));
+}
+function faqGuide(host) {
+  host.append(h("p", { text: t("faq_guide") }));
+  host.append(h("div", { class: "faq-acts" },
+    h("button", { type: "button", class: "btn", text: t("faq_copy"), onclick: () => faqRunGuide("copy") }),
+    h("button", { type: "button", class: "btn primary", text: t("faq_share_go"), onclick: () => faqRunGuide("share") })));
+}
+async function faqLoadExport(include) {
+  const q = "/faq/export?lang=" + encodeURIComponent(lang) + (include ? "&include_contacts=1" : "");
+  const d = await faqCall(q);
+  return String((d && d.text) || "");
+}
+function faqSaveTextFile(text, name) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  if (typeof saveBlobViaAndroid === "function" && saveBlobViaAndroid(blob, name)) return;
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+async function faqShare(text, ownData) {
+  if (ownData) {
+    const back = document.activeElement;
+    const ok = await ask({ title: t("faq_share_title"), body: t("faq_share_body"), ok: t("faq_share_go") });
+    if (back && back.focus) { try { back.focus(); } catch (_) {} }
+    if (!ok) return;
+  }
+  if (window.BageoAndroid && typeof window.BageoAndroid.shareText === "function") {
+    window.__faqShareDone = (r) => { if (r && r.code === "no_app") faqShowStay(t("faq_err_share")); };
+    try { window.BageoAndroid.shareText(String(text), t("faq_share_go")); return; }
+    catch (_) {}
+  }
+  if (navigator.share) {
+    try { await navigator.share({ text: String(text) }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  faqShowStay(t("faq_err_share"));
+}
+async function faqRunExport(mode) {
+  try {
+    const text = await faqLoadExport(!!($("faqIncCt") && $("faqIncCt").checked));
+    if (mode === "copy") { await copyWithToast(text); return; }
+    if (mode === "file") { faqSaveTextFile(text, "faq.txt"); return; }
+    await faqShare(text, true);
+  } catch (_) { faqShowStay(t("faq_err_save")); }
+}
+async function faqRunGuide(mode) {
+  try {
+    const d = await faqCall("/faq/guide?kind=full&lang=" + encodeURIComponent(lang));
+    const text = String((d && d.text) || "");
+    if (mode === "copy") { await copyWithToast(text); return; }
+    await faqShare(text, false);
+  } catch (_) { faqShowStay(t("faq_err_save")); }
+}
 window.__faqTest = {
   get avail() { return faqAvail; },
   get data() { return faqData; },
