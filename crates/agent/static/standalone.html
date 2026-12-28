@@ -13189,7 +13189,7 @@ function faqItem(host, id, kindHint, live) {
   const it = found || { kind: kindHint === "qa" ? "qa" : "price", name: "", group: "", prices: [], addons: [], detail: "", from: null, until: null, contacts_only: false };
   faqItemKind = it.kind === "qa" ? "qa" : "price";
   const qa = faqItemKind === "qa";
-  const name = faqCap(h("input", { type: "text", id: "faqItemName", dir: "auto", value: it.name || "", disabled: !faqWritable(), attr: { placeholder: qa ? t("faq_qa_ph") } }), 80);
+  const name = faqCap(h("input", { type: "text", id: "faqItemName", dir: "auto", value: it.name || "", disabled: !faqWritable(), attr: { placeholder: qa ? t("faq_qa_ph") : "" } }), 80);
   if (qa) name.placeholder = t("faq_qa_ph");
   const group = faqCap(h("input", { type: "text", id: "faqItemGroup", dir: "auto", value: it.group || "", disabled: !faqWritable() }), 80);
   const prices = h("textarea", { id: "faqItemPrices", dir: "ltr", value: (it.prices || []).join("\n"), disabled: !faqWritable() });
