@@ -854,6 +854,43 @@ mod tests {
         }
     }
 
+    /// After a yes, the same total said with nothing coming on top is no new
+    /// price, whatever fee word the saying holds. A charge named beside it is.
+    #[test]
+    fn after_yes_a_total_with_no_extra_charge_is_not_held() {
+        for (first, again, held) in [
+            ("總共900元", "總共 900 元，不另收費用", false),
+            ("总共900元", "总共 900 元，不另收费用", false),
+            ("合計4500円です", "4500円です、追加料金はかかりません", false),
+            ("총 45,000원입니다", "45,000원입니다, 추가 요금은 없습니다", false),
+            ("That'll be $45 total.", "so $45, no extra charge", false),
+            ("Son 45 euros", "45 euros, sin cargo extra", false),
+            ("Ça fait 45 euros", "45 euros, sans frais supplémentaires", false),
+            ("Das macht 45 Euro", "45 Euro, ohne Aufpreis", false),
+            ("São 45 euros", "45 euros, sem custo adicional", false),
+            ("المجموع ٤٥ جنيه", "٤٥ جنيه بدون رسوم إضافية", false),
+            ("รวม 80 บาท", "80 บาท ไม่มีค่าใช้จ่ายเพิ่มเติม", false),
+            ("Tổng cộng 80 đồng", "80 đồng, không phụ thu", false),
+            ("Итого 80₽", "80₽ без дополнительной платы", false),
+            ("הסכום ₪80", "₪80 ללא תוספת תשלום", false),
+            ("कुल ₹80", "₹80 कोई अतिरिक्त शुल्क नहीं", false),
+            ("總共900元", "總共 900 元，不收運費，但包裝另加 100 元", true),
+            ("總共900元", "總共 900 元，不收運費，包裝另加", true),
+            ("總共900元", "總共 900 元，沒辦法免運費", true),
+            ("That'll be $45 total.", "$45, no extra charge for the box but a delivery fee on top", true),
+            ("Son 45 euros", "45 euros, sin cargo extra, más el envío aparte", true),
+        ] {
+            let t0 = Instant::now();
+            let mut h = stated();
+            hear(&mut h, first);
+            assert!(h.first_audio("x", turn(2), t0), "{first}");
+            offer(&mut h, 2);
+            h.turn_over(true, 2);
+            hear(&mut h, again);
+            assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+        }
+    }
+
     /// The same number is another thing as money: "20 more" when the task is
     /// for 20 people, and 3 when it is to be collected at 3.
     #[test]

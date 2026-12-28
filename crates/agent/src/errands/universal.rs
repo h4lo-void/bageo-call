@@ -3666,23 +3666,55 @@ pub fn names_charge(text: &str) -> bool {
     CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w))
 }
 
+/// Said right before words of [without_no_charge], they turn them round ("沒辦法免運費").
+const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法", "没办法", "沒有辦法", "没有办法"];
+
+/// `text` in lower case without its words that say no charge comes on top
+/// ("不另收費用", "no extra charge"): they are no charge, whatever fee word
+/// they hold. What else it says stays.
+fn without_no_charge(text: &str) -> String {
+    let mut low = text.to_lowercase().replace('\u{2019}', "'");
+    let mut words: Vec<&str> = crate::core_pack::words::gemini_live::NO_ADD_CHARGE.to_vec();
+    // The longest first: "不另收費用" goes whole, not as "不另收" and a rest.
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    let edge = |next: Option<char>, end: Option<char>| next.is_none_or(|c| !c.is_alphanumeric() || unspaced(c) || end.is_some_and(unspaced));
+    for w in words {
+        let mut from = 0;
+        while let Some(at) = low[from..].find(w).map(|i| from + i) {
+            let end = at + w.len();
+            let before = &low[..at];
+            if edge(before.chars().next_back(), w.chars().next())
+                && edge(low[end..].chars().next(), w.chars().next_back())
+                && !CANNOT.iter().any(|no| before.ends_with(no))
+            {
+                low.replace_range(at..end, ", ");
+                from = at + 2;
+            } else {
+                from = end;
+            }
+        }
+    }
+    low
+}
+
 /// `text` names an extra charge on top of a price already heard: a fee word,
 /// or a word for adding on (nine core languages, plus Arabic, Thai,
 /// Vietnamese, Russian, Hebrew and Hindi). A restatement of the total
 /// ("那就 900 元") is none. Writings without spaces match inside the line;
 /// the others match as their own words, inflected forms included in the list.
+/// Saying that nothing comes on top is none either ([without_no_charge]).
 pub fn names_add_charge(text: &str) -> bool {
-    if names_charge(text) {
+    let low = without_no_charge(text);
+    if names_charge(&low) {
         return true;
     }
-    let low = text.to_lowercase();
     crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
 }
 
 /// `text` says what it names is already in the price ("含運費", "including
 /// shipping"), and nothing in it that is left out or comes on top.
 pub fn says_all_included(text: &str) -> bool {
-    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let low = without_no_charge(text);
     let has = |list: &[&str]| list.iter().any(|w| has_words(&low, &w.to_lowercase()));
     use crate::core_pack::words::gemini_live::{ADD_CHARGE, ALL_INCLUDED, NOT_INCLUDED};
     has(&ALL_INCLUDED) && !has(&NOT_INCLUDED) && !has(&ADD_CHARGE)

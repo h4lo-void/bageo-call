@@ -78,11 +78,12 @@
         keep(&lists, &mut alone, "LATIN_LANG_WORDS", &super::OLD_LATIN_LANG_WORDS);
         // New lists, not replacements of an old constant: the file must still
         // round-trip, and the pack must read what the file holds.
-        for name in ["ADD_CHARGE", "ALL_INCLUDED", "NOT_INCLUDED"] {
+        for name in ["ADD_CHARGE", "ALL_INCLUDED", "NOT_INCLUDED", "NO_ADD_CHARGE"] {
             let got = match name {
                 "ADD_CHARGE" => export_slice(*crate::core_pack::words::gemini_live::ADD_CHARGE),
                 "ALL_INCLUDED" => export_slice(*crate::core_pack::words::gemini_live::ALL_INCLUDED),
                 "NOT_INCLUDED" => export_slice(*crate::core_pack::words::gemini_live::NOT_INCLUDED),
+                "NO_ADD_CHARGE" => export_slice(*crate::core_pack::words::gemini_live::NO_ADD_CHARGE),
                 _ => unreachable!(),
             };
             assert_eq!(lists[name], got, "{name}");
