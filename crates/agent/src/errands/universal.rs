@@ -309,7 +309,7 @@ const SIX_LINES: [&str; 6] = [
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
     "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it is not decided and what they offered is only noted, without promising who will reply or call back or when, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "End with thanks; of what comes next, say at most that it is not decided and what they offered is noted. Do not promise who will reply or call back, or when.",
+    "End with thanks. Do not promise who will reply or call back, or when. Only while an offer is still without an answer, say that it is not decided and what they offered is noted; once it is settled, or when nothing was to be decided, never say it is not decided.",
 ];
 
 /// The third line of a call that is to order, buy or book something while the
@@ -4865,6 +4865,14 @@ mod tests {
         ask_only.only_asks = true;
         let ask = ask_only.six_sentence_prompt_block("Hi").to_lowercase();
         assert!(ask.contains("will call back") && !ask.contains("get back"), "{ask}");
+        // What is settled, or was only passed on, is never called undecided at the end.
+        for block in [&script, &ask] {
+            let end = block.lines().find(|l| l.starts_with("6. ")).unwrap();
+            assert!(end.contains("only while an offer is still without an answer"), "{end}");
+            assert!(end.contains("once it is settled, or when nothing was to be decided, never say it is not decided"), "{end}");
+        }
+        let agreed = owner_reply_about(&b, &OwnerReply::Approved, &q, &p).to_string().to_lowercase();
+        assert!(!agreed.contains("not decided"), "{agreed}");
     }
 
     /// The plan's §4.1 example reads as a brief, and a brief round-trips.
