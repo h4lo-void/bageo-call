@@ -2348,6 +2348,24 @@ fn release_rotation(
     (Some(s), true)
 }
 
+/// Stalling is off and the call was judged sales or scam. Some when this call's
+/// prompt has the question book: the same setup, with that block and the address
+/// exception taken out, and the prompt to keep for a later rotation. None when
+/// there is no book — the caller must not swap, so the call stays as it was.
+pub(crate) fn drop_faq_rotation(
+    setup: &Value,
+    base_prompt: &str,
+    lang: crate::locale::Lang,
+    appt: Option<&crate::appointments::ApptSession>,
+    now: chrono::DateTime<chrono::Local>,
+    appt_block_sent: bool,
+) -> Option<(Value, String)> {
+    let stripped = crate::prompts::without_faq(base_prompt, lang)?;
+    let next_prompt = call_system_prompt(&stripped, appt, now, appt_block_sent);
+    let next = setup_with_system_prompt(setup, &next_prompt);
+    (next != *setup).then_some((next, stripped))
+}
+
 /// The call's system instruction: the stored prompt, then — appointments on —
 /// their short part, or (`full`: times came up on the call) the note with the
 /// dates and the function's details that went in then, at the current local
@@ -6463,7 +6481,7 @@ pub async fn run_session(
     let fam = live_family(model);
     let explicit_blocking = fam.explicit_blocking();
     let end_call_on = persona && outbound == Outbound::Incoming && !END_CALL_REFUSED[fam.idx()].load(Ordering::Relaxed);
-    let base_prompt = if end_call_on {
+    let mut base_prompt = if end_call_on {
         format!("{base_prompt}{}", crate::prompts::pack(prompt_lang).end_call_note)
     } else {
         base_prompt
@@ -6529,7 +6547,7 @@ pub async fn run_session(
     let mut debug_raw_left = debug_raw_budget();
     // Every key tried takes no longer, together, than one key could.
     let open_by = tokio::time::Instant::now() + OPEN_KEYS_BUDGET;
-    let (mut sink, mut stream, setup, mut conn_opened_at, setup_ok) = 'connect: loop {
+    let (mut sink, mut stream, mut setup, mut conn_opened_at, setup_ok) = 'connect: loop {
         let connect_fut = tokio_tungstenite::connect_async(ws_url(keys.key(key_at)));
         let connect_limit = key_try_limit(open_by, CONNECT_TIMEOUT);
         let (ws, resp) = match tokio::time::timeout(connect_limit, connect_fut).await {
@@ -7537,7 +7555,8 @@ pub async fn run_session(
             .and_then(|b| b.lock().ok().map(|g| caller_content(&merge_dialogue_fragments(&g))))
             .unwrap_or((0, 0))
     };
-    // Stalling is on (setting persona_stall_spam); off, a judged call is only marked.
+    // Stalling is on (setting persona_stall_spam). Off, a judged call is marked;
+    // if it was given the question book, that block is taken out on one swap.
     let stall_play = stall.as_ref().is_some_and(|c| c.play_along || c.force_start);
     // Calls no keyword flagged are looked at too (setting scam_review_without_keywords).
     let blind_looks = stall.as_ref().is_some_and(|c| c.review_without_keywords);
@@ -7711,7 +7730,7 @@ pub async fn run_session(
         let errand_asking = errand.as_ref().is_some_and(|e| e.question_open()) || !ask_waiting.is_empty() || errand_queue;
 
         // The second look says sales / scam: the AI starts stalling (stalling off:
-        // the call is only marked so, and the AI goes on as it was).
+        // the call is marked, and the question book is taken out if this call had one).
         if let Some(judged) = stall_engage_now.as_ref().filter(|_| !own_matter && (ivr_since.is_some() || ivr_enter.is_some())) {
             judged_then_recording = true;
             if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
@@ -7738,10 +7757,32 @@ pub async fn run_session(
                     if let Ok(mut j) = c.judgement.lock() {
                         *j = Some(judged.clone());
                     }
-                    info!(
-                        "Persona call judged {} ({}) serial={serial} source={} — stalling is off, marked only",
-                        judged.kind, judged.typology, judged.source
-                    );
+                    // Stalling stays off. A call that was given the question book
+                    // swaps once to the same prompt without that block and without
+                    // the address exception. No book: no swap, the call is unchanged.
+                    // History is the ordinary rotation note, which does not re-open.
+                    if let Some((next, stripped)) = drop_faq_rotation(
+                        &setup,
+                        &base_prompt,
+                        prompt_lang,
+                        appt.as_ref(),
+                        appt_now(appt.as_ref()),
+                        appt_block_sent,
+                    ) {
+                        base_prompt = stripped;
+                        setup = next.clone();
+                        rotate_setup = Some(next);
+                        rotate_due = Some(tokio::time::Instant::now() + Duration::from_secs(STALL_PROMPT_SWITCH_FORCE_SECS));
+                        info!(
+                            "Persona call judged {} ({}) serial={serial} source={} — stalling is off, question book withheld",
+                            judged.kind, judged.typology, judged.source
+                        );
+                    } else {
+                        info!(
+                            "Persona call judged {} ({}) serial={serial} source={} — stalling is off, marked only",
+                            judged.kind, judged.typology, judged.source
+                        );
+                    }
                 } else {
                     stall_on = true;
                     stall_review.note_engaged(caller_said().1);

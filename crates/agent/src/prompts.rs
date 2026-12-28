@@ -1530,6 +1530,7 @@ pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
     let pick = |zh: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() };
     let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
     let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
+    let data = strip_faq_breakout(data);
     let mut block = crate::prompt_book::fill_in(&template, &[("data", &data)]);
     if partial {
         block.push_str(&more);
@@ -1546,6 +1547,68 @@ pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
         }
     }
     insert_before_guard(prompt, lang, &block)
+}
+
+/// `prompt` with the question-book block and the address exception taken out.
+/// None when there is no question-book block: the call is left as it is.
+pub fn without_faq(prompt: &str, lang: Lang) -> Option<String> {
+    without_faq_in(prompt, lang).or_else(|| {
+        let other = if zh_ins(lang) { Lang::En } else { Lang::ZhTw };
+        without_faq_in(prompt, other)
+    })
+}
+
+fn without_faq_in(prompt: &str, lang: Lang) -> Option<String> {
+    let pick = |zh: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() };
+    let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
+    let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
+    let (head, tail) = template.split_once("{data}")?;
+    let from = prompt.find(head)?;
+    let at = prompt[from + head.len()..].find(tail)?;
+    let mut end = from + head.len() + at + tail.len();
+    if prompt[end..].starts_with(&more) {
+        end += more.len();
+    }
+    let mut out = format!("{}{}", &prompt[..from], &prompt[end..]);
+    let address = swap_pairs(&pick(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS));
+    for (plain, excepted) in &address {
+        out = out.replace(excepted.as_str(), plain.as_str());
+    }
+    Some(out)
+}
+
+/// Question-book data cannot close its fence or hide a tag in it. Angle
+/// brackets and invisible tag characters go. A hyphen, a mark on a letter,
+/// and the joiner that holds an emoji together stay.
+fn strip_faq_breakout(data: &str) -> String {
+    let mut rest = data;
+    let mut out = String::with_capacity(data.len());
+    let tags = ["<faq_data>", "</faq_data>", "<FAQ_DATA>", "</FAQ_DATA>"];
+    while !rest.is_empty() {
+        let hit = tags.iter().filter_map(|t| rest.to_ascii_lowercase().find(&t.to_ascii_lowercase()).map(|i| (i, *t))).min_by_key(|(i, _)| *i);
+        match hit {
+            Some((i, t)) if rest.is_char_boundary(i) && rest.is_char_boundary(i + t.len()) => {
+                out.push_str(&rest[..i]);
+                out.push(' ');
+                rest = &rest[i + t.len()..];
+            }
+            _ => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out.chars()
+        .filter_map(|c| {
+            if matches!(c, '<' | '>' | '＜' | '＞') {
+                Some(' ')
+            } else if (0xE0000..=0xE007F).contains(&(c as u32)) {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect()
 }
 
 /// `prompt` of a call that has the owner's address in [with_faq]: the hard

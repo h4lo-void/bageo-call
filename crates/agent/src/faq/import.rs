@@ -56,6 +56,12 @@ pub struct Parsed {
     pub saw_qa: bool,
     /// The text asked to change only some items. Delete-together stays off.
     pub changes_only: bool,
+    /// Item names treated as contacts-only because the field was filled with
+    /// something other than a clear yes or no. The preview lists these.
+    pub assumed_contacts: Vec<String>,
+    /// Item names not applied because the validity date did not read. They are
+    /// not stored, and an existing item of that name is not deleted.
+    pub held: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -204,6 +210,8 @@ pub struct Preview {
     pub last_item: Option<String>,
     pub next: Faq,
     pub delete_ids: Vec<String>,
+    /// Item names marked contacts-only because the field was not a clear no.
+    pub assumed_contacts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +252,8 @@ pub fn parse(text: &str) -> Parsed {
             saw_prices: false,
             saw_qa: false,
             changes_only: false,
+            assumed_contacts: Vec::new(),
+            held: Vec::new(),
         };
     }
     let cat = Catalog::load();
@@ -267,6 +277,8 @@ pub fn parse(text: &str) -> Parsed {
         saw_prices: false,
         saw_qa: false,
         changes_only: false,
+        assumed_contacts: Vec::new(),
+        held: Vec::new(),
     };
     let mut section = Section::None;
     let mut saw_section = false;
@@ -274,6 +286,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut after_blank = false;
     let mut current: Option<Item> = None;
     let mut seq = 0usize;
+    let mut skip_item = false;
     for (idx, raw) in body.split('\n').enumerate() {
         let line_no = idx + 1;
         let raw = raw.trim_end_matches('\r');
@@ -300,11 +313,12 @@ pub fn parse(text: &str) -> Parsed {
         }
         if cat.is_end(&line) {
             saw_end = true;
-            finish_item(&mut current, &mut out, &mut seq);
+            finish_item(&mut current, &mut out, &mut seq, skip_item);
             break;
         }
         if let Some(sec) = cat.section(&line) {
-            finish_item(&mut current, &mut out, &mut seq);
+            finish_item(&mut current, &mut out, &mut seq, skip_item);
+            skip_item = false;
             section = sec;
             saw_section = true;
             ensure_section(&mut out, sec);
@@ -350,9 +364,9 @@ pub fn parse(text: &str) -> Parsed {
             out.rejected_settings.push(clip(&label_raw, 80));
             continue;
         }
-        apply_field(&cat, &mut out, &mut current, &mut seq, section, &label_raw, &value, line_no);
+        apply_field(&cat, &mut out, &mut current, &mut seq, section, &label_raw, &value, line_no, &mut skip_item);
     }
-    finish_item(&mut current, &mut out, &mut seq);
+    finish_item(&mut current, &mut out, &mut seq, skip_item);
     if !saw_end {
         out.incomplete = true;
     }
@@ -407,9 +421,9 @@ fn closure_from_line(cat: &Catalog, line: &str) -> Result<RawClosure, ()> {
     Ok(RawClosure { from, to, reason })
 }
 
-fn finish_item(current: &mut Option<Item>, out: &mut Parsed, seq: &mut usize) {
+fn finish_item(current: &mut Option<Item>, out: &mut Parsed, seq: &mut usize, skip: bool) {
     if let Some(item) = current.take() {
-        if item.name.is_empty() {
+        if skip || item.name.is_empty() {
             return;
         }
         let mut item = item;
@@ -421,7 +435,7 @@ fn finish_item(current: &mut Option<Item>, out: &mut Parsed, seq: &mut usize) {
     }
 }
 
-fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq: &mut usize, section: Section, label_raw: &str, value: &str, line_no: usize) {
+fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq: &mut usize, section: Section, label_raw: &str, value: &str, line_no: usize, skip: &mut bool) {
     let key = cat.field(label_raw).or_else(|| cat.qa_alias(label_raw));
     let day = cat.day(label_raw);
     if day.is_some() && section == Section::Hours {
@@ -489,7 +503,8 @@ fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq:
             }
         }
         Field::ItemName | Field::Question => {
-            finish_item(current, out, seq);
+            finish_item(current, out, seq, *skip);
+            *skip = false;
             let kind = if key == Field::Question || section == Section::Qa { Kind::Qa } else { Kind::Price };
             *current = Some(blank_item(kind, clip_line(value, NAME_MAX)));
         }
@@ -517,8 +532,14 @@ fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq:
                 }
                 Field::Detail | Field::Answer => item.detail = clip_line(value, DETAIL_MAX),
                 Field::Contacts => {
-                    if cat.is_yes(value) {
+                    // Blank stays public. A clear no stays public. Anything else
+                    // filled in is contacts-only; a value that is not a clear yes
+                    // is listed so the preview can mark the guess.
+                    if !value.trim().is_empty() && !cat.is_no(value) {
                         item.contacts_only = true;
+                        if !cat.is_yes(value) {
+                            out.assumed_contacts.push(item.name.clone());
+                        }
                     }
                 }
                 Field::Valid => match parse_range(value, cat) {
@@ -526,7 +547,11 @@ fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq:
                         item.from = Some(from.format("%Y-%m-%d").to_string());
                         item.until = Some(to.format("%Y-%m-%d").to_string());
                     }
-                    Err(()) => out.errors.push(LineError { line: line_no, kind: "bad_date", text: clip(value, 80) }),
+                    Err(()) => {
+                        out.errors.push(LineError { line: line_no, kind: "bad_date", text: clip(value, 80) });
+                        out.held.push(item.name.clone());
+                        *skip = true;
+                    }
                 },
                 _ => {}
             }
@@ -578,13 +603,36 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
     if let Some(info) = &parsed.info {
         merge_info(&mut next, info, settings, &mut setting_changes);
     }
-    let (added, modified, deleted, delete_ids, price_changes) = merge_items(&mut next, &parsed.items, parsed.saw_prices, parsed.saw_qa);
+    let (mut added, mut modified, deleted, delete_ids, mut price_changes) =
+        merge_items(&mut next, &parsed.items, parsed.saw_prices, parsed.saw_qa, &parsed.held);
     if let Some(refuse) = &parsed.refuse {
         for item in refuse {
-            if !next.refuse.iter().any(|have| norm_match(have) == norm_match(item)) {
-                next.refuse.push(item.clone());
+            if next.refuse.iter().any(|have| norm_match(have) == norm_match(item)) {
+                continue;
             }
+            if next.refuse.len() >= REFUSE_MAX {
+                not_applied.push(NotApplied { field: "section.refuse", reason: "too_many", detail: item.clone() });
+                continue;
+            }
+            next.refuse.push(item.clone());
         }
+    }
+    if next.items.len() > MAX_ITEMS {
+        let extra = next.items.split_off(MAX_ITEMS);
+        let dropped: std::collections::HashSet<_> = extra.iter().map(|i| i.id.clone()).collect();
+        added.retain(|i| !dropped.contains(&i.id));
+        modified.retain(|i| !dropped.contains(&i.id));
+        price_changes.retain(|id| !dropped.contains(id));
+        for item in extra {
+            not_applied.push(NotApplied {
+                field: if item.kind == Kind::Qa { "section.qa" } else { "section.prices" },
+                reason: "too_many",
+                detail: item.name,
+            });
+        }
+    }
+    for name in &parsed.held {
+        not_applied.push(NotApplied { field: "item.valid", reason: "bad_date", detail: name.clone() });
     }
     let mut closures_to_add = Vec::new();
     for raw in &parsed.closures {
@@ -617,6 +665,9 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
     }
     let spoken = spoken_from(settings);
     let block = prompt_block(&next, &closures_to_add, &spoken, today, Lang::En, true);
+    for key in block.skipped_fixed {
+        not_applied.push(NotApplied { field: key, reason: "too_long", detail: String::new() });
+    }
     let slow = grapheme_len(&block.text) + settings.knowledge_chars > PROMPT_MAX;
     Preview {
         added,
@@ -639,6 +690,7 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         last_item: parsed.last_item.clone(),
         next,
         delete_ids,
+        assumed_contacts: parsed.assumed_contacts.clone(),
     }
 }
 
@@ -777,7 +829,7 @@ fn same_hours(a: &[Hours], b: &[Hours]) -> bool {
     expand(a) == expand(b)
 }
 
-fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool) -> (Vec<Item>, Vec<Item>, Vec<Item>, Vec<String>, Vec<String>) {
+fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool, held: &[String]) -> (Vec<Item>, Vec<Item>, Vec<Item>, Vec<String>, Vec<String>) {
     let mut added = Vec::new();
     let mut modified = Vec::new();
     let mut used = vec![false; next.items.len()];
@@ -834,16 +886,25 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
     }
     let mut deleted = Vec::new();
     let mut delete_ids = Vec::new();
+    // A default export leaves contacts-only items out. Pasting it back must not
+    // offer to delete them. A file that itself has a contacts-only item is a
+    // full export, and those missing from it can be deleted.
+    let full_export = incoming.iter().any(|i| i.contacts_only);
+    let held_name = |name: &str| held.iter().any(|h| norm_match(h) == norm_match(name));
     for (i, item) in next.items.iter().enumerate() {
         if i < used.len() && !used[i] {
             let kind_seen = match item.kind {
                 Kind::Price => saw_prices,
                 Kind::Qa => saw_qa,
             };
-            if kind_seen {
-                deleted.push(item.clone());
-                delete_ids.push(item.id.clone());
+            if !kind_seen || held_name(&item.name) {
+                continue;
             }
+            if item.contacts_only && !full_export {
+                continue;
+            }
+            deleted.push(item.clone());
+            delete_ids.push(item.id.clone());
         }
     }
     (added, modified, deleted, delete_ids, price_changes)
@@ -1874,6 +1935,17 @@ impl Catalog {
         self.yes.contains(&n) || n == "true"
     }
 
+    /// A clear no, including a trailing period the word list does not have
+    /// (`否。`, `no.`). Anything else filled in is not this.
+    fn is_no(&self, value: &str) -> bool {
+        let n = norm_label(value);
+        if self.no.contains(&n) || n == "false" {
+            return true;
+        }
+        let trimmed = n.trim_end_matches(|c: char| c.is_ascii_punctuation() || matches!(c, '。' | '！' | '？' | '、' | '，' | '；' | '：' | '…'));
+        !trimmed.is_empty() && (self.no.contains(trimmed) || trimmed == "false")
+    }
+
     fn forbidden(&self, label: &str) -> bool {
         self.forbidden.contains(&norm_label(label))
     }
@@ -2134,6 +2206,11 @@ fn parse_date(raw: &str) -> Result<NaiveDate, ()> {
     if nums[0] >= 1000 {
         return date(nums[0], nums[1], nums[2]);
     }
+    // 116/9/30: a year that cannot be a month, and is not a day before a 4-digit year, is a ROC year.
+    if nums[0] > 12 && nums[0] < 1000 && nums[2] < 1000 {
+        let year = nums[0].checked_add(1911).ok_or(())?;
+        return date(year, nums[1], nums[2]);
+    }
     if nums[2] >= 1000 {
         if nums[0] <= 12 && nums[1] <= 12 {
             return Err(());
@@ -2198,6 +2275,15 @@ fn split_range(value: &str, cat: &Catalog) -> (String, Option<String>) {
                 if !left.is_empty() && !right.is_empty() && left.chars().any(|c| c.is_ascii_digit()) {
                     return (left, Some(right));
                 }
+            }
+        }
+    }
+    for (i, c) in folded.char_indices() {
+        if matches!(c, '~' | '～' | '〜' | '至') {
+            let left = folded[..i].trim().to_string();
+            let right = folded[i + c.len_utf8()..].trim().to_string();
+            if !left.is_empty() && !right.is_empty() && left.chars().any(|ch| ch.is_ascii_digit()) {
+                return (left, Some(right));
             }
         }
     }

@@ -89,9 +89,24 @@ fn clip_line(s: &str, max: usize) -> String {
     take_visible(one.trim(), max)
 }
 
+/// A line the caller should not hear: two question marks in a row, half-width,
+/// full-width, or one of each. One question mark is a question, not this.
+/// Computed when reading, not stored.
+pub fn line_unsure(line: &str) -> bool {
+    let mut prev = false;
+    for c in line.chars() {
+        let q = c == '?' || c == '？';
+        if q && prev {
+            return true;
+        }
+        prev = q;
+    }
+    false
+}
+
 /// A price line the caller should not hear. Computed when reading, not stored.
 pub fn price_unsure(line: &str) -> bool {
-    line.contains("??")
+    line_unsure(line)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -562,6 +577,9 @@ pub struct PromptBlock {
     pub text: String,
     /// Item ids that did not fit, whole item left out.
     pub omitted: Vec<String>,
+    /// Fixed sections (hours, closures, rules, info, refuse) that did not fit.
+    /// Label keys, so the caller can say which were left out.
+    pub skipped_fixed: Vec<&'static str>,
 }
 
 /// The data section only. The locked rules around it are added by the call prompt.
@@ -574,12 +592,12 @@ pub fn prompt_block(
     lang: Lang,
     contact: bool,
 ) -> PromptBlock {
-    let mut fixed = Vec::new();
-    push_some(&mut fixed, hours_text(faq, lang));
-    push_some(&mut fixed, closures_text(closures, lang));
-    push_some(&mut fixed, rules_text(faq, spoken, lang));
-    push_some(&mut fixed, info_text(faq, spoken, lang));
-    push_some(&mut fixed, refuse_text(faq, lang));
+    let mut fixed: Vec<(&'static str, String)> = Vec::new();
+    push_fixed(&mut fixed, "section.hours", hours_text(faq, lang));
+    push_fixed(&mut fixed, "section.closures", closures_text(closures, lang));
+    push_fixed(&mut fixed, "section.rules", rules_text(faq, spoken, lang));
+    push_fixed(&mut fixed, "section.info", info_text(faq, spoken, lang));
+    push_fixed(&mut fixed, "section.refuse", refuse_text(faq, lang));
 
     let mut items: Vec<(String, String, u8)> = Vec::new();
     for item in &faq.items {
@@ -597,11 +615,14 @@ pub fn prompt_block(
 
     let mut used = 0usize;
     let mut kept = Vec::new();
-    for block in fixed {
+    let mut skipped_fixed = Vec::new();
+    for (key, block) in fixed {
         let add = grapheme_len(&block) + if kept.is_empty() { 0 } else { 2 };
         if used + add <= PROMPT_MAX {
             used += add;
             kept.push(block);
+        } else {
+            skipped_fixed.push(key);
         }
     }
     let mut omitted = Vec::new();
@@ -614,13 +635,13 @@ pub fn prompt_block(
             omitted.push(id);
         }
     }
-    PromptBlock { text: kept.join("\n\n"), omitted }
+    PromptBlock { text: kept.join("\n\n"), omitted, skipped_fixed }
 }
 
-fn push_some(out: &mut Vec<String>, block: Option<String>) {
+fn push_fixed(out: &mut Vec<(&'static str, String)>, key: &'static str, block: Option<String>) {
     if let Some(b) = block {
         if !b.trim().is_empty() {
-            out.push(b);
+            out.push((key, b));
         }
     }
 }
@@ -644,14 +665,14 @@ fn hours_text(faq: &Faq, lang: Lang) -> Option<String> {
             lines.push(format!("{name}: {slots}"));
         }
     }
-    if !faq.hours.last_order.is_empty() {
-        lines.push(format!("{}: {}", label(lang, "hours.last_order"), faq.hours.last_order));
+    if let Some(v) = speakable(&faq.hours.last_order) {
+        lines.push(format!("{}: {v}", label(lang, "hours.last_order")));
     }
-    if !faq.hours.holiday.is_empty() {
-        lines.push(format!("{}: {}", label(lang, "hours.holiday"), faq.hours.holiday));
+    if let Some(v) = speakable(&faq.hours.holiday) {
+        lines.push(format!("{}: {v}", label(lang, "hours.holiday")));
     }
-    if !faq.hours.note.is_empty() {
-        lines.push(faq.hours.note.clone());
+    if let Some(v) = speakable(&faq.hours.note) {
+        lines.push(v.to_string());
     }
     (lines.len() > 1).then(|| lines.join("\n"))
 }
@@ -668,9 +689,9 @@ fn closures_text(closures: &[ClosureNote], lang: Lang) -> Option<String> {
         } else {
             format!("{} {to} {}", c.from.format("%Y-%m-%d"), c.to.format("%Y-%m-%d"))
         };
-        match &c.reason {
-            Some(r) if !r.is_empty() => lines.push(format!("{span}: {r}")),
-            _ => lines.push(span),
+        match c.reason.as_deref().and_then(speakable) {
+            Some(r) => lines.push(format!("{span}: {r}")),
+            None => lines.push(span),
         }
     }
     Some(lines.join("\n"))
@@ -705,11 +726,11 @@ fn rules_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> 
             lines.push(format!("{}: {}", label(lang, "rules.cancel"), minutes_text(spoken.cancel_notice_minutes, lang)));
         }
     }
-    if !faq.rules.late_hold.is_empty() {
-        lines.push(format!("{}: {}", label(lang, "rules.late"), faq.rules.late_hold));
+    if let Some(v) = speakable(&faq.rules.late_hold) {
+        lines.push(format!("{}: {v}", label(lang, "rules.late")));
     }
-    if !faq.rules.other.is_empty() {
-        lines.push(format!("{}: {}", label(lang, "rules.other"), faq.rules.other));
+    if let Some(v) = speakable(&faq.rules.other) {
+        lines.push(format!("{}: {v}", label(lang, "rules.other")));
     }
     (lines.len() > 1).then(|| lines.join("\n"))
 }
@@ -717,8 +738,8 @@ fn rules_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> 
 fn info_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> {
     let mut lines = vec![format!("[{}]", label(lang, "section.info"))];
     let add = |lines: &mut Vec<String>, key: &str, value: &str| {
-        if !value.is_empty() {
-            lines.push(format!("{}: {value}", label(lang, key)));
+        if let Some(v) = speakable(value) {
+            lines.push(format!("{}: {v}", label(lang, key)));
         }
     };
     add(&mut lines, "info.address", &faq.info.address);
@@ -730,35 +751,50 @@ fn info_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> {
 }
 
 fn refuse_text(faq: &Faq, lang: Lang) -> Option<String> {
-    if faq.refuse.is_empty() {
+    let rows: Vec<_> = faq.refuse.iter().filter_map(|r| speakable(r)).collect();
+    if rows.is_empty() {
         return None;
     }
     let mut lines = vec![format!("[{}]", label(lang, "section.refuse"))];
-    for r in &faq.refuse {
+    for r in rows {
         lines.push(format!("- {r}"));
     }
     Some(lines.join("\n"))
 }
 
+/// The name a line is spoken under. A category stays on the line, so one item
+/// picked on its own is still "熱飲 紅茶", not a bare "紅茶". No category: the
+/// name alone, as before.
+fn titled(item: &Item) -> String {
+    if item.group.is_empty() {
+        item.name.clone()
+    } else {
+        format!("{} {}", item.group, item.name)
+    }
+}
+
 fn item_text(item: &Item) -> Option<String> {
     let mut lines = Vec::new();
+    let title = titled(item);
     match item.kind {
         Kind::Qa => {
-            if item.detail.trim().is_empty() {
+            if speakable(&item.detail).is_none() {
                 return None;
             }
-            lines.push(item.name.clone());
-            lines.push(item.detail.clone());
+            lines.push(title);
+            if let Some(d) = speakable(&item.detail) {
+                lines.push(if item.group.is_empty() { d.to_string() } else { format!("{} {d}", item.group) });
+            }
         }
         Kind::Price => {
             for p in item.speakable_prices() {
-                lines.push(format!("{} {p}", item.name));
+                lines.push(format!("{title} {p}"));
             }
-            for a in &item.addons {
-                lines.push(format!("{} {a}", item.name));
+            for a in item.addons.iter().filter_map(|a| speakable(a)) {
+                lines.push(format!("{title} {a}"));
             }
-            if !item.detail.trim().is_empty() {
-                lines.push(format!("{}: {}", item.name, item.detail));
+            if let Some(d) = speakable(&item.detail) {
+                lines.push(format!("{title}: {d}"));
             }
         }
     }
@@ -766,6 +802,16 @@ fn item_text(item: &Item) -> Option<String> {
         None
     } else {
         Some(lines.join("\n"))
+    }
+}
+
+/// Free text the caller may hear. Empty, or a line marked unsure, is left out.
+fn speakable(value: &str) -> Option<&str> {
+    let v = value.trim();
+    if v.is_empty() || line_unsure(v) {
+        None
+    } else {
+        Some(v)
     }
 }
 

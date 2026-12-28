@@ -4423,6 +4423,35 @@
         assert_eq!(back_explicit_nb.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
     }
 
+    /// Stalling off, judged sales / scam: one swap that keeps the prompt and drops
+    /// the question book and the address exception. No book: no swap. The history
+    /// note of that swap is the ordinary one, which does not open the call again.
+    #[test]
+    fn stall_off_withholds_faq() {
+        use crate::locale::Lang;
+        let now = chrono::Local::now();
+        let excepted = "不給密碼、地址（【常被問的事】裡寫的除外）。";
+        let with = crate::prompts::with_faq(excepted, Lang::ZhTw, "紅茶 40", false);
+        let setup = json!({"setup": {
+            "model": "models/gemini-3.8-live",
+            "systemInstruction": {"parts": [{"text": &with}]},
+            "tools": [{"functionDeclarations": [{"name": "end_call"}]}]
+        }});
+        let (next, stripped) = drop_faq_rotation(&setup, &with, Lang::ZhTw, None, now, false).expect("a book swaps once");
+        assert_eq!(stripped, "不給密碼、地址。");
+        assert!(!stripped.contains("【常被問的事】") && !stripped.contains("紅茶"), "{stripped}");
+        assert_eq!(setup_system_prompt(&next), stripped);
+        assert_eq!(next.pointer("/setup/model"), setup.pointer("/setup/model"));
+        assert_eq!(next.pointer("/setup/tools/0/functionDeclarations/0/name"), Some(&json!("end_call")));
+        let plain = json!({"setup": {"systemInstruction": {"parts": [{"text": "plain"}]}}});
+        assert!(drop_faq_rotation(&plain, "plain", Lang::En, None, now, false).is_none());
+        assert!(crate::prompts::without_faq("plain", Lang::En).is_none());
+        let turns = history_turns_with_note("對方：hello\n接聽：hi", 800, false, Some(Lang::En), None, Lang::En, false, None);
+        let note = &turns[0].1;
+        assert!(note.to_lowercase().contains("do not greet"), "{note}");
+        assert!(!note.contains("judged a sales"), "{note}");
+    }
+
     #[test]
     fn persona_prompt_hears_matters_out() {
         let base = default_persona_prompt();
