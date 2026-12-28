@@ -925,7 +925,8 @@ class StandaloneUi(private val activity: Activity) {
     private fun buildNativeStateJson(): JSONObject {
         val mode = PhoneModeManager.reconcileLocalMirror(activity)
         val ai = mode == Prefs.PHONE_MODE_AI
-        val switching = PhoneModeManager.isSwitching()
+        // During the boot wait the page shows that instead, also while a try is under way.
+        val switching = PhoneModeManager.isSwitching() && !PhoneModeManager.isBootHolding()
 
         val moduleOk = AnswerReadiness.moduleOk(activity)
         val permsOk = runtimePermissions.all { isGranted(it) }
@@ -1743,7 +1744,7 @@ class StandaloneUi(private val activity: Activity) {
                 refreshSoon()
             }
         }
-        pushNativeState()
+        activity.runOnUiThread { if (!activity.isDestroyed) pushNativeState() }
         return waiting
     }
 

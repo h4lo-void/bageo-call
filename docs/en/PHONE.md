@@ -161,7 +161,7 @@ The phone has two modes. You can switch at any time except during a call:
 | *AI answers my calls* (the default) | The state described under [Use a spare phone](#use-a-spare-phone). |
 | Normal phone | Calls ring as usual, and you answer them yourself. The AI does not answer, nothing is muted, and Google's phone app is back. |
 
-**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone mode*, or that the AI is answering again. Right after the phone starts, while this screen stays open, the switch shows “Phone just started. Please wait.” Leaving the screen does not finish it.
+**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone mode*, or that the AI is answering again. Right after the phone starts, the line under the title shows “Phone just started. Please wait.”, and the switch is made once the phone is ready. If the app is closed before that, turn the switch again.
 
 **Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the phone app to switch modes.*.
 

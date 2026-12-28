@@ -17,7 +17,9 @@ import android.util.Log
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -164,6 +166,8 @@ object PhoneModeManager {
     private val busy = AtomicBoolean(false)
     /** Standalone: a switch is held until the helper has reported since this boot. */
     private val bootHold = AtomicBoolean(false)
+    /** Held while an owner switch is counted and queued, and while a held one is checked and sent. */
+    private val holdLock = Any()
     /** Owner switches only. A silence-release re-apply does not move this. */
     private val ownerEpoch = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile
@@ -376,16 +380,21 @@ object PhoneModeManager {
         ownerChoice: Boolean = true,
         onDone: (Result) -> Unit,
     ) {
-        if (ownerChoice) ownerEpoch.incrementAndGet()
-        clearRetry()
-        enqueueSwitch(context, target, callBusy, id, allowRetry = true, onDone = onDone)
+        val dropped = synchronized(holdLock) {
+            ownerEpoch.set(nextOwnerEpoch(ownerEpoch.get(), ownerChoice))
+            val released = ownerChoice && releaseHold()
+            clearRetry()
+            enqueueSwitch(context, target, callBusy, id, allowRetry = true, onDone = onDone)
+            released
+        }
+        if (dropped) notifyHold()
     }
 
     /**
      * Standalone and its Quick Settings tile. While the helper has not reported since this
-     * boot, holds until [SYNC_WAIT_MS] from boot, then runs the normal switch. A clock jump
-     * or a missing module does not hold: those go straight to [requestSwitch], as before.
-     * True when the caller should show the boot wait. The computer edition keeps [requestSwitch].
+     * boot, holds until [SYNC_WAIT_MS] from boot, then runs the normal switch. A missing
+     * module does not hold: that goes straight to [requestSwitch], as before. True when the
+     * caller should show the boot wait. The computer edition keeps [requestSwitch].
      */
     fun requestSwitchAfterBoot(
         context: Context,
@@ -395,15 +404,19 @@ object PhoneModeManager {
         onDone: (Result) -> Unit,
     ): Boolean {
         val ctx = context.applicationContext
-        val epoch = ownerEpoch.incrementAndGet()
-        val readiness = bootReadiness(ctx)
-        if (readiness != BootReadiness.WAIT) {
-            requestSwitch(ctx, target, callBusy, id, ownerChoice = false, onDone = onDone)
+        if (bootReadiness(ctx) != BootReadiness.WAIT) {
+            requestSwitch(ctx, target, callBusy, id, onDone = onDone)
             return false
         }
-        heldEpoch = epoch
-        heldTarget = target
-        bootHold.set(true)
+        val epoch = synchronized(holdLock) {
+            clearRetry()
+            nextOwnerEpoch(ownerEpoch.get(), ownerChoice = true).also {
+                ownerEpoch.set(it)
+                heldEpoch = it
+                heldTarget = target
+                bootHold.set(true)
+            }
+        }
         Thread({
             finishBootHold(ctx, target, id, epoch, onDone)
         }, "phone-mode-boot").apply { isDaemon = true }.start()
@@ -461,33 +474,16 @@ object PhoneModeManager {
         onDone: (Result) -> Unit,
     ) {
         try {
-            if (!stillHeld(epoch)) {
-                dropHold(epoch)
-                return
+            // A call that started on the way waits out, up to the same limit.
+            while (waitUntilBootSettled(ctx, epoch) != BootPoll.DROPPED && waitOutCall(ctx, epoch)) {
+                if (sendHeld(ctx, target, id, epoch, onDone) == HeldSend.OVER) return
+                pause(SYNC_POLL_MS)
             }
-            when (waitUntilBootSettled(ctx, epoch)) {
-                BootPoll.DROPPED -> {
-                    dropHold(epoch)
-                    return
-                }
-                BootPoll.TIMEOUT, BootPoll.READY -> {
-                    if (!stillHeld(epoch)) {
-                        dropHold(epoch)
-                        return
-                    }
-                    // Limit reached, or the clock made a this-boot state look old: still send.
-                    // A call that started on the way waits out, up to the same limit.
-                    if (!waitOutCall(ctx, epoch)) {
-                        dropHold(epoch)
-                        return
-                    }
-                    sendHeld(ctx, target, id, epoch, onDone)
-                }
-            }
+            dropHold(epoch)
         } catch (t: Throwable) {
             Log.e(TAG, "boot hold failed", t)
             if (stillHeld(epoch)) {
-                bootHold.set(false)
+                dropHold(epoch)
                 val failed = Result(false, Prefs.phoneMode(ctx), ERR_FAILED)
                 publishResult(failed)
                 try {
@@ -498,49 +494,70 @@ object PhoneModeManager {
         }
     }
 
-    /** The owner's target, unless a newer owner switch has taken over. Never a silence release. */
+    /**
+     * The ordinary switch, unless a newer owner switch has taken over. A state file left by
+     * the boot before can look like this boot's with its clock off, so a request nobody took
+     * yet keeps the wait and is sent [HeldSend.AGAIN]; at the limit its result stands.
+     */
     private fun sendHeld(
         ctx: Context,
         target: String,
         id: String,
         epoch: Int,
         onDone: (Result) -> Unit,
-    ) {
-        if (!stillHeld(epoch) || heldTarget != target) {
-            dropHold(epoch)
-            return
-        }
+    ): HeldSend {
         val actual = readRootState(ctx)?.takeIf { it.current }?.mode
         if (actual != null && decideBootResume(target, actual) == BootResume.RESTORE &&
-            dialerWatchNow(ctx) != DialerWatch.WAIT
+            dialerWatchNow(ctx) != DialerWatch.WAIT && stillHeld(epoch)
         ) {
             if (Prefs.phoneMode(ctx) != actual) adoptModeLight(ctx, actual)
             dropHold(epoch)
             val done = Result(true, Prefs.phoneMode(ctx), "")
             publishResult(done)
             onDone(done)
-            return
+            return HeldSend.OVER
         }
         val start = SystemClock.elapsedRealtime()
         while (stillHeld(epoch) && isSwitching() && SystemClock.elapsedRealtime() - start < SCRIPT_MAX_MS) {
             if (!pause(SYNC_POLL_MS)) break
         }
-        if (!stillHeld(epoch)) {
-            dropHold(epoch)
-            return
+        val ended = CountDownLatch(1)
+        val again = AtomicBoolean(false)
+        val sent = synchronized(holdLock) {
+            if (!stillHeld(epoch)) {
+                false
+            } else {
+                clearRetry()
+                enqueueSwitch(ctx, target, callBusy = false, id = id, allowRetry = true, absorb = { result ->
+                    val next = afterHeldSwitch(result.ok, result.error, stillHeld(epoch), withinBootWindow())
+                    if (next == HeldResult.SHOW) dropHold(epoch) else clearRetry()
+                    again.set(next == HeldResult.AGAIN)
+                    ended.countDown()
+                    next != HeldResult.SHOW
+                }, onDone = onDone)
+                true
+            }
         }
-        // ownerChoice false: this epoch was already counted. A silence release in between did not move it.
-        requestSwitch(ctx, target, callBusy = false, id = id, ownerChoice = false, onDone = onDone)
-        dropHold(epoch)
+        if (!sent || !ended.await(SCRIPT_START_MS + 2 * SCRIPT_MAX_MS, TimeUnit.MILLISECONDS)) {
+            dropHold(epoch)
+            return HeldSend.OVER
+        }
+        return if (again.get()) HeldSend.AGAIN else HeldSend.OVER
     }
 
-    private fun stillHeld(epoch: Int): Boolean = bootHold.get() && heldEpoch == epoch && heldTarget != null
+    /** The held target is still the owner's last word. */
+    private fun stillHeld(epoch: Int): Boolean = bootHold.get() && heldTarget != null && heldEpoch == epoch &&
+        heldSwitchAfter(epoch, ownerEpoch.get()) == HeldSwitch.KEEP
+
+    /** With [holdLock] held. True when something was held. */
+    private fun releaseHold(): Boolean {
+        heldTarget = null
+        return bootHold.getAndSet(false)
+    }
 
     private fun dropHold(epoch: Int) {
-        if (heldEpoch != epoch) return
-        heldTarget = null
-        bootHold.set(false)
-        notifyHold()
+        val released = synchronized(holdLock) { heldEpoch == epoch && releaseHold() }
+        if (released) notifyHold()
     }
 
     /** This boot's file whose wall clock is off by more than [SAME_BOOT_SLACK_SEC]. */
@@ -556,7 +573,6 @@ object PhoneModeManager {
         val state = readRootState(ctx)
         return decideBootReadiness(
             hasCurrentState = state?.current == true,
-            skewedThisBoot = skewedThisBoot(state),
             moduleOk = AnswerReadiness.moduleOk(ctx),
             elapsedMs = SystemClock.elapsedRealtime(),
             waitLimitMs = SYNC_WAIT_MS,
@@ -615,6 +631,7 @@ object PhoneModeManager {
         callBusy: Boolean,
         id: String,
         allowRetry: Boolean,
+        absorb: (Result) -> Boolean = { false },
         onDone: (Result) -> Unit,
     ) {
         val ctx = context.applicationContext
@@ -628,6 +645,8 @@ object PhoneModeManager {
         }
         if (refused != null) {
             Log.i(TAG, "switch to $target refused: $refused")
+            val result = Result(false, current, refused)
+            if (absorb(result)) return
             if (BuildConfig.STANDALONE && target == Prefs.PHONE_MODE_AI &&
                 (refused == ERR_IN_CALL || refused == ERR_BUSY) &&
                 (isNoDndId(runId) || Prefs.isStandaloneDailySound(ctx))
@@ -635,7 +654,6 @@ object PhoneModeManager {
                 Prefs.setSilenceReleasePending(ctx, true)
                 scheduleSilenceRelease(ctx)
             }
-            val result = Result(false, current, refused)
             publishResult(result)
             onDone(result)
             return
@@ -649,6 +667,7 @@ object PhoneModeManager {
             } finally {
                 busy.set(false)
             }
+            if (absorb(result)) return@execute
             finishSilenceRelease(ctx, target, runId, result)
             Log.i(
                 TAG,
@@ -1602,47 +1621,6 @@ internal fun lateOutcome(
     else -> PhoneModeManager.Result(false, rootMode, PhoneModeManager.ERR_FAILED)
 }
 
-/**
- * What a switch does while the phone may still be starting.
- * [stateSinceBoot]: the helper has written a state since this boot.
- * [elapsedSinceBootMs]: time since boot. [waitLimitMs]: [PhoneModeManager.SYNC_WAIT_MS], unchanged.
- */
-internal enum class BootSwitch { PROCEED, HOLD, GIVE_UP }
-
-internal fun decideBootSwitch(
-    stateSinceBoot: Boolean,
-    elapsedSinceBootMs: Long,
-    waitLimitMs: Long,
-): BootSwitch = when {
-    stateSinceBoot -> BootSwitch.PROCEED
-    elapsedSinceBootMs < waitLimitMs -> BootSwitch.HOLD
-    else -> BootSwitch.GIVE_UP
-}
-
-/** A press while one boot hold is already going must not start another switch. */
-internal enum class BootPress { IGNORE, PROCEED, HOLD, GIVE_UP }
-
-internal fun decideBootPress(
-    alreadyHolding: Boolean,
-    stateSinceBoot: Boolean,
-    elapsedSinceBootMs: Long,
-    waitLimitMs: Long,
-): BootPress = when {
-    alreadyHolding -> BootPress.IGNORE
-    else -> when (decideBootSwitch(stateSinceBoot, elapsedSinceBootMs, waitLimitMs)) {
-        BootSwitch.PROCEED -> BootPress.PROCEED
-        BootSwitch.HOLD -> BootPress.HOLD
-        BootSwitch.GIVE_UP -> BootPress.GIVE_UP
-    }
-}
-
-/**
- * The failure a boot wait uses when the window ends: the same one a missed pickup
- * already returns at that time since boot. Not a new error.
- */
-internal fun bootGiveUpError(elapsedSinceBootMs: Long, graceMs: Long): String =
-    if (elapsedSinceBootMs < graceMs) PhoneModeManager.ERR_BUSY else PhoneModeManager.ERR_NO_ROOT
-
 /** Once the helper has reported: run the switch, or the phone is already in [target]. */
 internal enum class BootResume { COMPLETE, RESTORE }
 
@@ -1652,20 +1630,29 @@ internal fun decideBootResume(target: String, actualMode: String): BootResume =
 /**
  * What a standalone switch does while the phone may still be starting.
  * [SEND] always goes through the ordinary switch, including when the wait limit is
- * reached or the state file's clock is off: never a failure that skips the request.
+ * reached: never a failure that skips the request.
  */
 internal enum class BootReadiness { WAIT, SEND }
 
 internal fun decideBootReadiness(
     hasCurrentState: Boolean,
-    skewedThisBoot: Boolean,
     moduleOk: Boolean,
     elapsedMs: Long,
     waitLimitMs: Long,
-): BootReadiness = when {
-    !moduleOk || hasCurrentState || skewedThisBoot -> BootReadiness.SEND
-    elapsedMs < waitLimitMs -> BootReadiness.WAIT
-    else -> BootReadiness.SEND
+): BootReadiness =
+    if (moduleOk && !hasCurrentState && elapsedMs < waitLimitMs) BootReadiness.WAIT else BootReadiness.SEND
+
+internal enum class HeldSend { OVER, AGAIN }
+
+internal enum class HeldResult { SHOW, AGAIN, HIDE }
+
+/** How a switch sent during the boot wait goes on. */
+internal fun afterHeldSwitch(ok: Boolean, error: String, held: Boolean, withinWindow: Boolean): HeldResult = when {
+    ok -> HeldResult.SHOW
+    // A newer owner switch took over: this failure is no longer theirs to see.
+    !held -> HeldResult.HIDE
+    withinWindow && (error == PhoneModeManager.ERR_BUSY || error == PhoneModeManager.ERR_IN_CALL) -> HeldResult.AGAIN
+    else -> HeldResult.SHOW
 }
 
 /** Wall-clock boot time implied by the state file matches this boot, within [slackSec]. */

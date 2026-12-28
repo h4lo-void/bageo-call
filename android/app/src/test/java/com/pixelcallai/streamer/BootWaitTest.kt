@@ -24,40 +24,35 @@ class BootWaitTest {
     }
 
     @Test
-    fun a_state_file_more_than_30_seconds_before_boot_still_sends() {
-        // The file's wall time is 60s before this boot (more than the 30s slack). Its
-        // uptime still fits this boot: the clock moved, the helper is already up.
-        // Waiting, then failing without a request, is harder than the old switch.
+    fun a_state_file_with_its_clock_off_is_tried_and_tried_again() {
+        // This boot's file, its wall time 60 s before the boot: the clock moved.
         val bootSec = 1_700_000_000L
-        val updated = bootSec - 60
-        val uptime = 15L
-        val elapsed = 40L
-        assertTrue(updated < bootSec - slack)
-        assertFalse(stateLooksCurrent(updated, uptime, bootSec, slack))
-        assertTrue(stateUptimeFitsThisBoot(uptime, elapsed, slack))
-        assertEquals(
-            BootReadiness.SEND,
-            decideBootReadiness(
-                hasCurrentState = false,
-                skewedThisBoot = true,
-                moduleOk = true,
-                elapsedMs = elapsed * 1000,
-                waitLimitMs = waitLimit,
-            ),
-        )
-        // A previous boot that was up for hours is not this case: keep waiting.
-        assertFalse(stateUptimeFitsThisBoot(10_000L, elapsed, slack))
-        assertEquals(
-            BootReadiness.WAIT,
-            decideBootReadiness(false, skewedThisBoot = false, moduleOk = true, 40_000L, waitLimit),
-        )
+        assertFalse(stateLooksCurrent(bootSec - 60, 15L, bootSec, slack))
+        assertTrue(stateUptimeFitsThisBoot(15L, 40L, slack))
+        // The boot before can leave a file that looks the same while the helper is not up
+        // yet: nobody takes the request, and the wait goes on.
+        assertEquals(HeldResult.AGAIN, afterHeldSwitch(false, PhoneModeManager.ERR_BUSY, held = true, withinWindow = true))
+        assertEquals(HeldResult.AGAIN, afterHeldSwitch(false, PhoneModeManager.ERR_IN_CALL, held = true, withinWindow = true))
+        assertEquals(HeldResult.SHOW, afterHeldSwitch(true, "", held = true, withinWindow = true))
+        // At the limit, or for another failure, the owner sees how it went.
+        assertEquals(HeldResult.SHOW, afterHeldSwitch(false, PhoneModeManager.ERR_BUSY, held = true, withinWindow = false))
+        assertEquals(HeldResult.SHOW, afterHeldSwitch(false, PhoneModeManager.ERR_NO_ROOT, held = true, withinWindow = true))
+        // A longer boot before this one is no such case: keep waiting.
+        assertFalse(stateUptimeFitsThisBoot(10_000L, 40L, slack))
+        assertEquals(BootReadiness.WAIT, decideBootReadiness(false, moduleOk = true, 40_000L, waitLimit))
+    }
+
+    @Test
+    fun a_failed_try_is_not_shown_after_a_newer_owner_switch() {
+        assertEquals(HeldResult.HIDE, afterHeldSwitch(false, PhoneModeManager.ERR_BUSY, held = false, withinWindow = true))
+        assertEquals(HeldResult.HIDE, afterHeldSwitch(false, PhoneModeManager.ERR_FAILED, held = false, withinWindow = false))
     }
 
     @Test
     fun the_wait_limit_still_sends_the_ordinary_request() {
         assertEquals(
             BootReadiness.SEND,
-            decideBootReadiness(false, false, moduleOk = true, waitLimit, waitLimit),
+            decideBootReadiness(false, moduleOk = true, waitLimit, waitLimit),
         )
     }
 
@@ -92,7 +87,7 @@ class BootWaitTest {
     fun a_missing_module_does_not_wait() {
         assertEquals(
             BootReadiness.SEND,
-            decideBootReadiness(false, false, moduleOk = false, elapsedMs = 5_000L, waitLimitMs = waitLimit),
+            decideBootReadiness(false, moduleOk = false, elapsedMs = 5_000L, waitLimitMs = waitLimit),
         )
     }
 }
